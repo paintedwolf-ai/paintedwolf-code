@@ -98,9 +98,13 @@ func (r *Reviews) upsertReceiptInTx(ctx context.Context, tx *sql.Tx, rec Review)
 	if err != nil || count >= maxReviews || size+len(b) > maxReviewBytes {
 		return shell.ErrQuota
 	}
+	targets, err := target(rec.Intent)
+	if err != nil {
+		return ErrUnavailable
+	}
 	res, err := tx.ExecContext(ctx,
 		"INSERT INTO reviews VALUES(?,?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET state=excluded.state, payload=excluded.payload WHERE reviews.state IN ('pending','applying')",
-		rec.Intent.RootID, r.entry.root.Authority, rec.Intent.PlanID, target(rec.Intent), rec.State, b)
+		rec.Intent.RootID, r.entry.root.Authority, rec.Intent.PlanID, targets, rec.State, b)
 	if err != nil {
 		return err
 	}
@@ -292,6 +296,9 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 func (r *Reviews) RecoverPending(ctx context.Context) error {
 	if r == nil || r.propose == nil {
 		return nil
+	}
+	if err := r.recoverRetired(ctx); err != nil {
+		return err
 	}
 	var applies, plans []Review
 	err := r.access(ctx, false, func(tx *sql.Tx) error {

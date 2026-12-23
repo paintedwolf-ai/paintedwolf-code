@@ -15,13 +15,12 @@ type Origin struct {
 }
 
 // Intent is an immutable, host-identified selection committed by one
-// statement. Exactly one operation must be present. Ordinal identifies the
-// publication within the operation, Statement selects within the batch, and
-// Row gives distinct identities to multiple requests from one statement.
+// statement. Exactly one operation must be present. Its identity is what was
+// asked, by which host action and of which generation, so asking again through
+// another statement or connection is the same request.
 type Intent struct {
 	Origin                                  Origin `json:",omitzero"`
 	PlanID, RootID, OperationID, SnapshotID string
-	Ordinal, Statement, Row                 int
 	PreviewOnly                             bool              `json:",omitempty"`
 	SourceGeneration                        int64             `json:",omitempty"`
 	SourceDigests                           map[string]string `json:",omitempty"`
@@ -40,6 +39,19 @@ func (in Intent) Outbox() (string, []byte, error) {
 	}
 	id := sha256.Sum256(payload)
 	return hex.EncodeToString(id[:]), payload, nil
+}
+
+// Targets names what the request acts on: the definition a rename selects, or
+// each call site a retarget changes. One plan covers all of them.
+func (in Intent) Targets() []string {
+	if in.Rename != nil {
+		return []string{in.Rename.DefinitionID}
+	}
+	targets := make([]string, len(in.Retarget))
+	for i, site := range in.Retarget {
+		targets[i] = site.SiteID
+	}
+	return targets
 }
 
 func (in Intent) ValidID() bool {

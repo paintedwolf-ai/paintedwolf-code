@@ -68,7 +68,10 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, 
 		if p.Intent.Rename == nil {
 			op = "retarget"
 		}
-		result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.Reason})
+		// The receipt that made the request and one target identify each row.
+		for _, target := range p.Intent.Targets() {
+			result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.OperationID, target, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.Reason})
+		}
 		for i, h := range p.Preview.Hunks {
 			result["edit_hunks"] = append(result["edit_hunks"], []any{p.Intent.PlanID, int64(i + 1), h.Path, int64(h.Start), int64(h.End), h.EvidenceID, fmt.Sprintf("%q -> %q", h.Original, h.Replacement)})
 		}

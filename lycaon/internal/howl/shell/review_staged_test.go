@@ -361,6 +361,19 @@ func (b *cappedBudget) Reserve(_ context.Context, _ string, n int64) (func(), er
 	return func() { b.held -= n }, nil
 }
 
+// peakReservation is what a preflight needs at once, measured on the same
+// request with room to spare.
+func peakReservation(t *testing.T, req shell.PublishStagedRequest) int64 {
+	t.Helper()
+	roomy := &cappedBudget{limit: 1 << 40}
+	req.Invocation.Budget = roomy
+	req.Invocation.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+	prep, err := shell.PreflightStaged(t.Context(), req)
+	testutil.FailErr(t, "measure preflight", err)
+	prep.Release()
+	return roomy.peak
+}
+
 // TestStagedReviewDestructiveCheckpointReservedBeforeApproval verifies that a
 // destructive staged change reserves checkpoint capacity before calling
 // AdmitWrite and refuses when the checkpoint will not fit.
@@ -375,7 +388,7 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 	var admitCalls int
 	tightReq := shell.PublishStagedRequest{
 		Invocation: shell.Invocation{
-			Args: []string{h.operand}, Broker: h.broker, Budget: &cappedBudget{limit: (32 << 20) + 1024}, OperationID: "ckpt-tight",
+			Args: []string{h.operand}, Broker: h.broker, OperationID: "ckpt-tight",
 			AdmitWrite: func(context.Context, shell.Write) error {
 				admitCalls++
 				return nil
@@ -383,6 +396,8 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 		},
 		Stage: stage,
 	}
+	peak := peakReservation(t, tightReq)
+	tightReq.Invocation.Budget = &cappedBudget{limit: peak - 1}
 	if _, err := shell.PreflightStaged(t.Context(), tightReq); err == nil || shell.Kind(err) != shell.BudgetExceeded {
 		t.Fatalf("tight checkpoint preflight = %v (kind=%q), want BudgetExceeded", err, shell.Kind(err))
 	}
@@ -408,13 +423,13 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 
 	// Verify the reservation is actually held under constrained competing demand
 	// until CommitStaged or Release discharges it.
-	shared := &cappedBudget{limit: (32 << 20) + 6000}
+	shared := &cappedBudget{limit: peak}
 	heldReq := okReq
 	heldReq.Invocation.Budget = shared
 	heldReq.Invocation.OperationID = "ckpt-held"
 	heldPrep, err := shell.PreflightStaged(t.Context(), heldReq)
 	testutil.FailErr(t, "preflight holding checkpoint", err)
-	competingBytes := shared.limit - 2048
+	competingBytes := shared.limit
 	if _, compErr := shared.Reserve(t.Context(), "competing", competingBytes); compErr == nil {
 		heldPrep.Release()
 		t.Fatal("competing reservation succeeded while destructive checkpoint reservation should be held")
@@ -557,7 +572,7 @@ func TestStagedReviewRetainedAndPeakMemoryBudget(t *testing.T) {
 	}
 
 	// Constrained budget fails with BudgetExceeded and releases all reservations.
-	tightBudget := &cappedBudget{limit: (32 << 20) + 16000}
+	tightBudget := &cappedBudget{limit: okBudget.peak - 1}
 	tightReq := req
 	tightReq.Invocation.Budget = tightBudget
 	tightReq.Invocation.OperationID = "mem-tight"
@@ -598,16 +613,23 @@ func TestStagedReviewPeakScratchAndOverlappingRoots(t *testing.T) {
 	defer func() { _ = stage.Close() }()
 	execStagedSQL(t, h, stage, fmt.Sprintf("INSERT INTO wide VALUES(1, '%s')", strings.ReplaceAll(escapedWide, "'", "''")))
 
-	// Raw input (~25 KiB) fits, but 3x screening scratch (~75 KiB) exceeds budget.
-	tightScratch := &cappedBudget{limit: (32 << 20) + 40_000}
-	_, err = shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+	// Screening needs several times the raw value, so room for the review
+	// without a screen, plus the raw value, is still not enough.
+	scratch := shell.PublishStagedRequest{
 		Invocation: shell.Invocation{
-			Args: []string{h.operand}, Broker: h.broker, Budget: tightScratch, OperationID: "scratch-tight",
+			Args: []string{h.operand}, Broker: h.broker, OperationID: "scratch-tight",
 			AdmitWrite: func(context.Context, shell.Write) error { return nil },
 		},
-		Stage:  stage,
-		Screen: func(s string) (string, int) { return s, 0 },
-	})
+		Stage: stage,
+	}
+	unscreened := peakReservation(t, scratch)
+	scratch.Screen = func(s string) (string, int) { return s, 0 }
+	if screened := peakReservation(t, scratch); screened < unscreened+int64(len(escapedWide)) {
+		t.Fatalf("screening a %d-byte value reserved %d over %d", len(escapedWide), screened-unscreened, unscreened)
+	}
+	tightScratch := &cappedBudget{limit: unscreened + int64(len(escapedWide)) - 1}
+	scratch.Invocation.Budget = tightScratch
+	_, err = shell.PreflightStaged(t.Context(), scratch)
 	if err == nil || shell.Kind(err) != shell.BudgetExceeded {
 		t.Fatalf("tight scratch preflight = %v (kind=%q), want BudgetExceeded", err, shell.Kind(err))
 	}
@@ -715,8 +737,20 @@ func TestStagedReviewShapeAndMetadataBudget(t *testing.T) {
 		defer func() { _ = stage.Close() }()
 		execStagedSQL(t, h, stage, "INSERT INTO nullwide VALUES("+strings.Join(nulls, ",")+")")
 
-		// Independent shape floor: 64 columns x 128B = 8192B even with 0 payload bytes.
-		tight := &cappedBudget{limit: (32 << 20) + 4096}
+		// Each column costs its cell even when every value is NULL.
+		request := func(h *publishHarness, stage shell.Staging) shell.PublishStagedRequest {
+			return shell.PublishStagedRequest{Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, OperationID: "measure"}, Stage: stage}
+		}
+		narrow := newPublishHarness(t, "CREATE TABLE nullwide(c00 TEXT)")
+		narrowStage, err := narrow.stager.Stage(t.Context(), narrow.operand)
+		testutil.FailErr(t, "stage one column", err)
+		defer func() { _ = narrowStage.Close() }()
+		execStagedSQL(t, narrow, narrowStage, "INSERT INTO nullwide VALUES(NULL)")
+		wide := peakReservation(t, request(h, stage))
+		if one := peakReservation(t, request(narrow, narrowStage)); wide < one+63*128 {
+			t.Fatalf("64 columns reserved %d, one column %d", wide, one)
+		}
+		tight := &cappedBudget{limit: wide - 1}
 		_, err = shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
 			Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: tight, OperationID: "null-tight", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
 			Stage:      stage,
@@ -754,7 +788,11 @@ func TestStagedReviewShapeAndMetadataBudget(t *testing.T) {
 		}
 
 		// Tight budget below independent metadata + file effect size (~12 KiB+) must fail.
-		tight := &cappedBudget{limit: (32 << 20) + 4096}
+		request := shell.PublishStagedRequest{
+			Invocation: shell.Invocation{Args: []string{h.operand}, Broker: h.broker, OperationID: "measure"},
+			Stage:      stage, FileEffects: files,
+		}
+		tight := &cappedBudget{limit: peakReservation(t, request) - 1}
 		_, err = shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
 			Invocation:  shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: tight, OperationID: "meta-tight", AdmitWrite: func(context.Context, shell.Write) error { return nil }},
 			Stage:       stage,

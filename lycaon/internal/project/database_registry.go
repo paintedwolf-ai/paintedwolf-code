@@ -2,7 +2,7 @@ package project
 
 import (
 	"context"
-	"fmt"
+	"database/sql"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -26,11 +26,44 @@ func (r *SQLRegistry) DatabaseRegistry(scope workspace.Scope, view DatabaseView)
 	return &databaseRegistry{registry: r, scope: scope, view: view}
 }
 
-func (r *SQLRegistry) advanceDatabaseEpochLocked(rootID string) {
-	if r.databaseEpochs == nil {
-		r.databaseEpochs = make(map[string]uint64)
+// authorityPrefix keys each root's authority epoch. It is saved with the
+// change that advances it: an epoch that restarted at zero would match
+// approvals given for an earlier name.
+const authorityPrefix = "workspace-authority/v1/"
+
+// advanceDatabaseEpoch saves the next epoch in the caller's transaction and
+// returns the step that publishes it after the commit.
+func (r *SQLRegistry) advanceDatabaseEpoch(ctx context.Context, tx *sql.Tx, rootID string) (func(), error) {
+	var epoch uint64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO store_meta(key,value) VALUES(?,'1')
+ ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) RETURNING CAST(value AS INTEGER)`, authorityPrefix+rootID).Scan(&epoch); err != nil {
+		return nil, err
 	}
-	r.databaseEpochs[rootID]++
+	return func() {
+		if r.databaseEpochs == nil {
+			r.databaseEpochs = make(map[string]uint64)
+		}
+		r.databaseEpochs[rootID] = epoch
+	}, nil
+}
+
+func (r *SQLRegistry) restoreDatabaseEpochsLocked(ctx context.Context) error {
+	rows, err := r.db.QueryContext(ctx, `SELECT substr(key,length(?1)+1),CAST(value AS INTEGER) FROM store_meta WHERE key GLOB ?1||'*'`, authorityPrefix)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	epochs := map[string]uint64{}
+	for rows.Next() {
+		var root string
+		var epoch uint64
+		if err := rows.Scan(&root, &epoch); err != nil {
+			return err
+		}
+		epochs[root] = epoch
+	}
+	r.databaseEpochs = epochs
+	return rows.Err()
 }
 
 func afterLabel(p *Project, id string) string {
@@ -103,7 +136,7 @@ func (d *databaseRegistry) withProject(ctx context.Context, p *Project, fn func(
 		}
 		inv.Roots = append(inv.Roots, workspace.Root{
 			ID: root.ID, Label: root.Label, Variable: root.Variable,
-			Authority: fmt.Sprintf("%d/%q/%q", r.databaseEpochs[root.ID], root.Path, auth),
+			Authority: workspace.RootAuthority{Epoch: r.databaseEpochs[root.ID], Path: root.Path, Actor: auth}.String(),
 			Visible:   visible, ReadOnly: ro, Frozen: p.Promotion != nil && p.Promotion.Phase != PromotionCommitted,
 		})
 	}

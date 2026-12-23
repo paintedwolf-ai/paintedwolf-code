@@ -106,10 +106,14 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
+	advance, err := r.advanceDatabaseEpoch(ctx, tx, root.ID)
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.advanceDatabaseEpochLocked(root.ID)
+	advance()
 	return promotion, nil
 }
 
@@ -369,11 +373,15 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, nil, err
 	}
+	advance, err := r.advanceDatabaseEpoch(ctx, tx, root.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
 	publish()
-	r.advanceDatabaseEpochLocked(root.ID)
+	advance()
 	if root.Variable != "" && root.Variable != promotedVariable {
 		r.recordRetiredVariableLocked(projectID, root.Variable)
 	}

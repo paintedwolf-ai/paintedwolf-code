@@ -248,5 +248,18 @@ func TestMeterWithClockEnforcesInjectedDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("fired clock err = %v, want %v", err, context.DeadlineExceeded)
 	}
+
+	// A limit reached after the commit does not turn it into a failure.
+	err = MeterWithClock(t.Context(), c, StatementDeadline, func(time.Duration) (<-chan time.Time, func()) {
+		return fire, func() {}
+	}, func(ctx context.Context) error {
+		if _, err := c.ExecContext(ctx, "CREATE TABLE committed(n)"); err != nil {
+			return err
+		}
+		fire <- time.Time{}
+		<-ctx.Done()
+		return nil
+	})
+	testutil.FailErr(t, "work that finished before the deadline", err)
 	checkUnmetered(t, c)
 }

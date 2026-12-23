@@ -39,7 +39,9 @@ func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]any,
 		if p.Rename != nil {
 			op = "rename"
 		}
-		catalog["edit_plans"] = append(catalog["edit_plans"], []any{id, p.SnapshotID, op, "pending", int64(0), nil, nil})
+		for _, target := range p.Targets() {
+			catalog["edit_plans"] = append(catalog["edit_plans"], []any{id, p.OperationID, target, p.SnapshotID, op, "pending", int64(0), nil, nil})
+		}
 	}
 	return catalog, nil
 }
@@ -110,7 +112,7 @@ func TestIntentPublication(t *testing.T) {
 		}
 	}
 	run("targets", retarget, 0, "")
-	run("catalog", "SELECT operation,state FROM catalog.edit_plans ORDER BY operation;", 0, "rename|pending\nretarget|pending\n")
+	run("catalog", "SELECT operation,state FROM catalog.edit_plans ORDER BY operation;", 0, "rename|pending\nretarget|pending\nretarget|pending\n")
 	if len(q.plans) != 2 || q.deliveries != 3 {
 		t.Fatalf("unexpected replay %+v", q)
 	}

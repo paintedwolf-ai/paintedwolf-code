@@ -689,7 +689,7 @@ func (p *stagedPublisher) applyStagedObjects(ctx context.Context) error {
 			continue
 		}
 		ti := in.stagedTables[k]
-		if err := p.execAgentDDL(ctx, ti.SQL); err != nil {
+		if err := p.s.execAgentDDL(ctx, ti.SQL); err != nil {
 			return err
 		}
 		if err := copyValues(ctx, in.staged, p.s.store.c, ti.Name, ti.Name); err != nil {
@@ -785,7 +785,7 @@ func (p *stagedPublisher) createStagedDependents(ctx context.Context, recreateOr
 			if kind != "trigger" && inDest && do.SQL == so.SQL && !recreateOrDrop[schema.Fold(so.TblName)] {
 				continue
 			}
-			if err := p.execAgentDDL(ctx, so.SQL); err != nil {
+			if err := p.s.execAgentDDL(ctx, so.SQL); err != nil {
 				return err
 			}
 		}
@@ -793,8 +793,7 @@ func (p *stagedPublisher) createStagedDependents(ctx context.Context, recreateOr
 	return nil
 }
 
-func (p *stagedPublisher) execAgentDDL(ctx context.Context, ddl string) error {
-	s := p.s
+func (s *session) execAgentDDL(ctx context.Context, ddl string) error {
 	toks, _, err := sqlconn.Lex(s.store.c, ddl)
 	if err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
@@ -69,6 +70,7 @@ type session struct {
 	result        Result
 	module        *graphsql.Module
 	deadlineAfter sqlconn.After
+	spent         time.Duration
 	release       func()
 }
 

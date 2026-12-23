@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -28,6 +29,21 @@ import (
 )
 
 type databaseRelease func() error
+
+// commandBroker reads an attached database's name as the command reads its
+// own operand, so every spelling of one database reaches the same entry.
+type commandBroker struct {
+	shell.Broker
+	paths *projectpaths.ProgramPaths
+}
+
+func (b commandBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	path, _, err := projectpaths.DatabaseOperand(b.paths, operand)
+	if err != nil {
+		return nil, err
+	}
+	return b.Broker.Open(ctx, path, readonly)
+}
 
 func (f databaseRelease) Close() error { return f() }
 
@@ -121,7 +137,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
 					origin.MessageID = parent.MessageID
 				}
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
+				// Where evidence was incomplete, output stopped or a partial
+				// change committed, one typed line per statement.
+				var evidence strings.Builder
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: &evidence, Broker: commandBroker{Broker: broker, paths: paths}, Budget: budget, OperationID: execution}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly, "command")
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
@@ -189,7 +208,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						return outcome, renderErr
 					}
 					// Do not relay diagnostic text from saved or revoked inputs.
-					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), meaning)
+					_, err = fmt.Fprintf(streams.Error, "%ssqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", evidence.String(), result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), meaning)
 				}
 				noteLimitedFiles(tc.Effects.DatabaseLimits, result)
 				return outcome, err

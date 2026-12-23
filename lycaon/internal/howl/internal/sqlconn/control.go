@@ -132,10 +132,14 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, a
 	}
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
-		if spent.Load() >= ticks {
-			err = ErrBudget
-		} else if e := context.Cause(limited); e != nil {
-			err = e
+		// A limit reached after the work finished did not stop it, and a
+		// commit must not be reported as a failure.
+		if err != nil {
+			if spent.Load() >= ticks {
+				err = ErrBudget
+			} else if e := context.Cause(limited); e != nil {
+				err = e
+			}
 		}
 		if clearErr != nil {
 			err = errors.Join(err, clearErr)

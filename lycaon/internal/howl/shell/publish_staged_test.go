@@ -390,6 +390,11 @@ func TestPublishStagedReopenedStateGenerator(t *testing.T) {
 			stmts: []string{"INSERT INTO log VALUES(2,10)"},
 		},
 		{
+			name:  "trigger_effects_kept_across_tables",
+			seed:  "CREATE TABLE src(n INTEGER); CREATE TABLE audit(n INTEGER); CREATE TRIGGER note AFTER INSERT ON src BEGIN INSERT INTO audit VALUES(new.n); END; CREATE TRIGGER again AFTER INSERT ON audit WHEN new.n<9 BEGIN INSERT INTO src VALUES(new.n+7); END",
+			stmts: []string{"INSERT INTO src VALUES(1)", "CREATE TRIGGER late AFTER DELETE ON src BEGIN DELETE FROM audit; END", "INSERT INTO audit VALUES(20)"},
+		},
+		{
 			name:  "trigger_effect_on_another_table_undone",
 			seed:  "CREATE TABLE src(n INTEGER); CREATE TABLE audit(n INTEGER); CREATE TRIGGER note AFTER INSERT ON src BEGIN INSERT INTO audit VALUES(new.n); END",
 			stmts: []string{"INSERT INTO src VALUES(1)", "DELETE FROM audit"},
@@ -465,7 +470,6 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 		name       string
 		seed       string
 		stmts      []string
-		stagedSQL  string
 		wantObject string
 	}{
 		shell.ShapeNullableKey: {
@@ -499,18 +503,6 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 				wantObject: "wr_t",
 			},
 		},
-		shell.ShapeCrossTableTrigger: {
-			{
-				name: "trigger_on_changed_table_writes_other_table",
-				seed: "CREATE TABLE src_t(id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE audit_t(msg TEXT)",
-				stmts: []string{
-					"INSERT INTO src_t VALUES(1, 'hello')",
-					"COMMIT",
-				},
-				stagedSQL:  "CREATE TRIGGER tr_audit AFTER INSERT ON src_t BEGIN INSERT INTO audit_t VALUES(NEW.v); END",
-				wantObject: "src_t",
-			},
-		},
 	}
 
 	for _, spec := range catalog {
@@ -523,14 +515,6 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 				h := newPublishHarness(t, tc.seed)
 				beforeGen := h.generation(t)
 				st := h.stageAndRun(t, tc.stmts...)
-				if tc.stagedSQL != "" {
-					sdb, err := sql.Open("sqlite", st.Path())
-					testutil.FailErr(t, "open staged for trigger", err)
-					_, err = sdb.ExecContext(t.Context(), tc.stagedSQL)
-					_ = sdb.Close()
-					testutil.FailErr(t, "install staged trigger", err)
-				}
-
 				_, _, err := publishStaged(t.Context(), shell.PublishStagedRequest{
 					Invocation: shell.Invocation{
 						Args:        []string{h.operand},
@@ -681,7 +665,7 @@ func TestOverlayOutboxHoldsAnySize(t *testing.T) {
 func TestOversizedReviewIsALimit(t *testing.T) {
 	var seed, drop strings.Builder
 	for i := range 65 {
-		fmt.Fprintf(&seed, "CREATE TABLE t%d(n); INSERT INTO t%d VALUES(1);", i, i)
+		fmt.Fprintf(&seed, "CREATE TABLE t%d AS SELECT 1 AS n;", i)
 		fmt.Fprintf(&drop, "DROP TABLE t%d;", i)
 	}
 	h := newPublishHarness(t, seed.String())

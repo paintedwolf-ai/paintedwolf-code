@@ -121,6 +121,9 @@ func readDatabaseSessionHistory(ctx context.Context, conn db.Handle) (map[string
 func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 	r.rootVarMu.Lock()
 	defer r.rootVarMu.Unlock()
+	if err := r.restoreDatabaseEpochsLocked(ctx); err != nil {
+		return err
+	}
 	records, err := readDatabaseSessionHistory(ctx, r.db)
 	if err != nil {
 		return err

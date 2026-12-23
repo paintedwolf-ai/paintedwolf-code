@@ -128,8 +128,6 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		Origin:           s.store.in.Origin,
 		RootID:           s.store.leases["main"].RootID,
 		OperationID:      s.store.in.OperationID,
-		Ordinal:          len(s.result.Commits) + 1,
-		Statement:        s.statements,
 		SourceGeneration: s.store.generations["main"],
 	}
 	if table == "apply_requests" {
@@ -184,7 +182,9 @@ func collectApplyIntents(ctx context.Context, c *sql.Conn, base relation.Intent)
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	seen := map[string]bool{}
+	// A plan with several targets has a row for each, so selecting ready plans
+	// can name one plan more than once.
+	seen := map[string]string{}
 	var intents []relation.Intent
 	for rows.Next() {
 		var rawPlan, rawDigest any
@@ -196,12 +196,14 @@ func collectApplyIntents(ctx context.Context, c *sql.Conn, base relation.Intent)
 		if !ok1 || !ok2 {
 			return nil, fail(Admission, "invalid apply request field")
 		}
-		if seen[planID] {
-			return nil, fail(Admission, "duplicate apply request")
+		if prior, ok := seen[planID]; ok {
+			if prior != digest {
+				return nil, fail(Admission, "conflicting apply requests")
+			}
+			continue
 		}
-		seen[planID] = true
+		seen[planID] = digest
 		item := base
-		item.Row = len(intents) + 1
 		item.Apply = &relation.Apply{PlanID: planID, Digest: digest}
 		intents = append(intents, item)
 	}
@@ -261,7 +263,6 @@ func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, bas
 		}
 		seen[defID] = true
 		item := base
-		item.Row = len(intents) + 1
 		item.PreviewOnly = preview
 		item.Rename = &relation.Rename{DefinitionID: defID, NewName: newName}
 		intents = append(intents, item)
@@ -326,7 +327,6 @@ func collectRetargetIntents(ctx context.Context, rows *sql.Rows, lease *Lease, b
 		return nil, fail(Admission, "no_target_matched")
 	}
 	item := base
-	item.Row = 1
 	item.PreviewOnly = previewFlag
 	item.Retarget = retargets
 	digests, err := lookupSourceDigests(ctx, lease, base.SnapshotID, "retarget_requests", siteIDs)
@@ -347,7 +347,7 @@ func (s *session) enqueueOutbox(ctx context.Context, table string, intents []rel
 		if err != nil {
 			return err
 		}
-		if _, err = s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
+		if _, err = s.store.c.ExecContext(ctx, "INSERT OR IGNORE INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
 			return err
 		}
 	}

@@ -113,3 +113,55 @@ func TestReviewRequiresAccessToHistoricalPeer(t *testing.T) {
 		t.Fatal("reused or offered approval on revoked dependency")
 	}
 }
+
+// TestApprovalSurvivesUnrelatedFolders crosses each change to the project's
+// folders with whether the approved change depended on the folder it touched.
+func TestApprovalSurvivesUnrelatedFolders(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*registry)
+		holds  bool
+	}{
+		"add a folder":             {func(r *registry) { r.Roots = append(r.Roots, root("four", "D")) }, true},
+		"rename an unused folder":  {func(r *registry) { r.Roots[2].Label, r.Roots[2].Authority = "Z", "moved" }, true},
+		"rename the changed root":  {func(r *registry) { r.Roots[0].Label, r.Roots[0].Authority = "Z", "moved" }, false},
+		"rename a root it read":    {func(r *registry) { r.Roots[1].Label, r.Roots[1].Authority = "Z", "moved" }, false},
+		"rename and rename back":   {func(r *registry) { r.Roots[0].Authority = "back again" }, false},
+		"make the root read-only":  {func(r *registry) { r.Roots[0].ReadOnly = true }, false},
+		"remove the root it read":  {func(r *registry) { r.Roots = append(r.Roots[:1], r.Roots[2]) }, false},
+		"remove an unused folder":  {func(r *registry) { r.Roots = r.Roots[:2] }, true},
+		"no change, same approval": {func(*registry) {}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r := roots(root("one", "A"), root("two", "B"), root("three", "C"))
+			d := workspace.NewDirectory(filepath.Join(t.TempDir(), "private"), nil)
+			defer d.Close()
+			f, err := d.Capture(ctx, r, r.Scope)
+			testutil.FailErr(t, "capture", err)
+			e, peer := f.Entries()[0], f.Entries()[1]
+			w := shell.Write{RootID: e.Key, Digest: "typed digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]string{"work": "delete (filtered)"}, Peers: map[string]int64{peer.Key: -1}}
+			if f.WriteGate(e, nil).Admit(ctx, w) == nil {
+				t.Fatal("unreviewed change admitted")
+			}
+			pending, err := f.PendingWrites(ctx, e, 3, nil)
+			if err != nil || len(pending) != 1 {
+				t.Fatal(pending, err)
+			}
+			_, err = f.DecideWrite(ctx, e, 3, pending[0].ID, pending[0].Digest, true, nil)
+			testutil.FailErr(t, "approve", err)
+			c.change(r)
+			r.Generation++
+			f, err = d.Capture(ctx, r, r.Scope)
+			testutil.FailErr(t, "capture again", err)
+			var again workspace.Entry
+			for _, found := range f.Entries() {
+				if found.Key == e.Key {
+					again = found
+				}
+			}
+			if err := f.WriteGate(again, nil).Admit(ctx, w); (err == nil) != c.holds {
+				t.Fatalf("approval held=%v, want %v: %v", err == nil, c.holds, err)
+			}
+		})
+	}
+}

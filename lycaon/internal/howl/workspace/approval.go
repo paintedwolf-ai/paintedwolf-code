@@ -42,8 +42,11 @@ type writeQueue struct {
 	items []WriteChallenge
 }
 
+// writeAuthority names what an approval was given for. An unrelated change to
+// the project's folders does not void it; a change to this one does, because
+// the registry advances the root's own authority.
 func (f *Frame) writeAuthority(e Entry) string {
-	return opaque(e.Key, e.root.Authority, f.Namespace(), e.Name, fmt.Sprint(f.Epoch()))
+	return opaque(e.Key, e.root.Authority, f.Namespace(), e.Name)
 }
 
 func (f *Frame) withWrites(ctx context.Context, e Entry, peers map[string]int64, fn func(*writeQueue) error) error {

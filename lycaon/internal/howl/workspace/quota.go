@@ -106,7 +106,7 @@ func (d *Directory) acquire(ctx context.Context, key string) (func(), error) {
 	}
 	charge := int64(shell.RootBytes) + (before/shell.PageBytes+1)*(shell.PageBytes+8)
 	if charge > SessionBytes-u.reserved {
-		return nil, shell.ErrQuota
+		return nil, noWriterSlot(charge)
 	}
 	if u.writers == nil {
 		u.writers = map[string]bool{}
@@ -163,6 +163,15 @@ func (u *diskUsage) otherStaged(key string) int64 {
 	return total
 }
 
+// noWriterSlot separates waiting for other writers to finish from a file that
+// could never fit on its own.
+func noWriterSlot(charge int64) error {
+	if charge > SessionBytes {
+		return shell.ErrQuota
+	}
+	return ErrBusy
+}
+
 // acquireStaged reserves a staged image's writer slot and rollback journal
 // with the same charge a committed writer takes.
 func (d *Directory) acquireStaged(ctx context.Context, id, path string) (func(), error) {
@@ -186,7 +195,7 @@ func (d *Directory) acquireStaged(ctx context.Context, id, path string) (func(),
 	}
 	charge := int64(shell.RootBytes) + (size/shell.PageBytes+1)*(shell.PageBytes+8)
 	if charge > SessionBytes-u.reserved {
-		return nil, shell.ErrQuota
+		return nil, noWriterSlot(charge)
 	}
 	if u.stagedWriters == nil {
 		u.stagedWriters = map[string]bool{}

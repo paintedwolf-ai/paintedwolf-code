@@ -160,12 +160,18 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	defer func() { _ = db.Close() }()
 	var ready bool
 	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+	if err == nil && !ready && l.ReadOnly {
+		// The first writer stopped before it could save anything. The next
+		// writer finishes that file; until then the database is empty.
+		l.Memory, l.New = true, true
+		return func() {}, nil
+	}
 	if err := privateSidecars(path, l.ReadOnly); err != nil {
 		return nil, err
 	}
 	info, statErr := os.Lstat(path)
 	missing := errors.Is(statErr, os.ErrNotExist)
-	if !missing && (statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 && (ready || l.ReadOnly)) {
+	if !missing && (statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 && ready) {
 		return nil, ErrUnavailable
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -194,9 +200,6 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			return nil, ErrUnavailable
 		}
 		return func() {}, nil
-	}
-	if l.ReadOnly {
-		return nil, ErrUnavailable
 	}
 	if _, busy := initializing.LoadOrStore(path, true); busy {
 		return nil, ErrBusy

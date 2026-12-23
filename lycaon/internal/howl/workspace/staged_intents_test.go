@@ -419,7 +419,8 @@ func TestStagedIntentsParity(t *testing.T) {
 		if len(plans) != 1 || plans[0].State != "ready" || plans[0].Digest == "" {
 			t.Fatalf("%s preview=1 plans = %+v", mode, plans)
 		}
-		applySQL := fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans[0].Intent.PlanID, plans[0].Digest)
+		// A plan with two targets is read back as two rows. It applies once.
+		applySQL := fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%[1]s','%[2]s'),('%[1]s','%[2]s')", plans[0].Intent.PlanID, plans[0].Digest)
 		if mode == "shell" {
 			_, _, err := h.runShell(t, "apply1", applySQL)
 			testutil.FailErr(t, "shell apply_requests", err)
@@ -497,7 +498,6 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	in := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: h1.entry.Key, OperationID: "crash-before-plan", SnapshotID: h1.src.snapID,
-		Ordinal: 1, Statement: 1, Row: 1,
 		SourceDigests: map[string]string{"main.go": h1.src.digest("main.go")},
 		Rename:        &relation.Rename{DefinitionID: "def-alpha", NewName: "AfterCrash"},
 	}
@@ -593,7 +593,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	// Cut point: A1 atomically claims p2 (p2 -> applying with ClaimedBy=A1, no JournalIDs; A1 -> applying) then crashes before publish.
 	applyA1 := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
-		RootID: h3.entry.Key, OperationID: "apply-a1", Ordinal: 1, Statement: 1, Row: 1,
+		RootID: h3.entry.Key, OperationID: "apply-a1",
 		Apply: &relation.Apply{PlanID: p2.Intent.PlanID, Digest: p2.Digest},
 	}
 	a1ID, _, err := applyA1.Outbox()
@@ -684,7 +684,7 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	h2.src.snapID = "snap-v2"
 	applyIn := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
-		RootID: h2.entry.Key, OperationID: "apply-moved", Ordinal: 1, Statement: 1, Row: 1,
+		RootID: h2.entry.Key, OperationID: "apply-moved",
 		Apply: &relation.Apply{PlanID: ready[0].Intent.PlanID, Digest: ready[0].Digest},
 	}
 	applyID, _, err := applyIn.Outbox()
@@ -714,9 +714,11 @@ func TestStagedIntentsTriggerAndUnmatchedRefusal(t *testing.T) {
 	h := newStagedIntentHarness(t, nil)
 	st, r := h.openStaged(t, "refusals")
 	mustRun(t, r, "CREATE TABLE notes(k INTEGER PRIMARY KEY)")
-	if _, err := run(r, "CREATE TRIGGER tr AFTER INSERT ON notes BEGIN INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Bad'); END"); err == nil {
-		t.Fatal("trigger creating request must be refused")
+	mustRun(t, r, "CREATE TRIGGER tr AFTER INSERT ON notes BEGIN INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('snap-v1','def-alpha','Bad'); END")
+	if _, err := run(r, "INSERT INTO notes VALUES(1)"); err == nil {
+		t.Fatal("a trigger made a request")
 	}
+	mustRun(t, r, "DROP TRIGGER tr")
 	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.Admission {
 		t.Fatalf("unmatched request err = %v, want admission refusal", err)
 	}
@@ -737,7 +739,6 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	direct := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: hNoPub.entry.Key, OperationID: "direct-no-pub", SnapshotID: hNoPub.src.snapID,
-		Ordinal: 1, Statement: 1, Row: 1,
 		Rename: &relation.Rename{DefinitionID: "def-alpha", NewName: "NoPub"},
 	}
 	directID, _, err := direct.Outbox()
@@ -830,7 +831,7 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	}
 	applyIn := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
-		RootID: h.entry.Key, OperationID: "reconcile-apply", Ordinal: 1, Statement: 1, Row: 1,
+		RootID: h.entry.Key, OperationID: "reconcile-apply",
 		Apply: &relation.Apply{PlanID: plans[0].Intent.PlanID, Digest: plans[0].Digest},
 	}
 	applyID, _, err := applyIn.Outbox()
@@ -894,7 +895,7 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	// Empty Apply payload and invalid/terminal target refusals.
 	badApply := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
-		RootID: h2.entry.Key, OperationID: "bad-apply", Ordinal: 1, Statement: 1, Row: 1,
+		RootID: h2.entry.Key, OperationID: "bad-apply",
 		Apply: &relation.Apply{},
 	}
 	badID, _, err := badApply.Outbox()
@@ -1026,7 +1027,7 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 	testutil.FailErr(t, "list plans", err)
 	applyIn := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
-		RootID: h.entry.Key, OperationID: "overlap-apply", Ordinal: 1, Statement: 1, Row: 1,
+		RootID: h.entry.Key, OperationID: "overlap-apply",
 		Apply: &relation.Apply{PlanID: plans[0].Intent.PlanID, Digest: plans[0].Digest},
 	}
 	applyID, _, err := applyIn.Outbox()

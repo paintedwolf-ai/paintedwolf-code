@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -94,7 +95,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
+	err := s.meter(ctx, func(ctx context.Context) error {
 		switch schema.Fold(toks[0]) {
 		case "attach", "detach":
 			clear(s.store.evaluated)
@@ -141,6 +142,22 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
+}
+
+// meter bounds one statement. The statements of one command share a deadline;
+// time spent waiting for its input does not count. A program's connection
+// gives each statement its own.
+func (s *session) meter(ctx context.Context, fn func(context.Context) error) error {
+	limit := sqlconn.StatementDeadline
+	if s.reader == nil {
+		limit -= s.spent
+		if limit <= 0 {
+			return context.DeadlineExceeded
+		}
+		start := time.Now()
+		defer func() { s.spent += time.Since(start) }()
+	}
+	return sqlconn.MeterWithClock(ctx, s.store.c, limit, s.deadlineAfter, fn)
 }
 
 // evaluate runs one admitted statement and records what it wrote.

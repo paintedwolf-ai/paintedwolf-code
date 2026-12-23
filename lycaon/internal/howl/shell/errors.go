@@ -127,7 +127,7 @@ func Kind(err error) ErrorKind {
 	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, ErrReviewLimit) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
-	if errors.Is(err, graphsql.ErrGeneration) {
+	if errors.Is(err, graphsql.ErrGeneration) || errors.Is(err, ErrContended) {
 		return Stale
 	}
 	if errors.Is(err, ErrUnknownName) {

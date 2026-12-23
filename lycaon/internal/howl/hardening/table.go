@@ -129,6 +129,7 @@ var approvedModules = []string{
 }
 
 var approvedFunctionSet = makeSet(approvedFunctions)
+var approvedModuleSet = makeSet(approvedModules)
 var ddlFunctionSet = makeSet(ddlFunctions)
 
 func makeSet(items []string) map[string]bool {
@@ -177,3 +178,6 @@ func FunctionAllowed(name string, ddl bool) bool {
 		return false
 	}
 }
+
+// ModuleAllowed reports whether agent SQL may read tables that name supplies.
+func ModuleAllowed(name string) bool { return approvedModuleSet[strings.ToLower(name)] }

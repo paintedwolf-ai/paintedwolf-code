@@ -298,7 +298,7 @@ CREATE TABLE edit_capabilities(lang TEXT NOT NULL, construct TEXT NOT NULL, oper
 ## catalog.edit_plans
 
 ```sql
-CREATE TABLE edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT);
+CREATE TABLE edit_plans(plan_id TEXT NOT NULL, request_id TEXT NOT NULL, target_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT, PRIMARY KEY(plan_id,target_id));
 ```
 
 ## catalog.edit_hunks

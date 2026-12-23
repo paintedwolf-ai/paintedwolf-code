@@ -11,9 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/celldigest"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
-	"modernc.org/sqlite"
 )
 
 // UnsupportedShapeReason is a closed reason from the staged publication shape catalog.
@@ -22,7 +20,6 @@ type UnsupportedShapeReason string
 const (
 	ShapeNullableKey              UnsupportedShapeReason = "nullable_key"
 	ShapeWithoutRowIDSchemaChange UnsupportedShapeReason = "without_rowid_schema_change"
-	ShapeCrossTableTrigger        UnsupportedShapeReason = "cross_table_trigger"
 )
 
 // ShapeSpec defines one entry in the closed unsupported-shape catalog.
@@ -37,7 +34,6 @@ func UnsupportedShapeCatalog() []ShapeSpec {
 	return []ShapeSpec{
 		{Reason: ShapeNullableKey, detect: detectNullableKey},
 		{Reason: ShapeWithoutRowIDSchemaChange, detect: detectWithoutRowIDSchemaChange},
-		{Reason: ShapeCrossTableTrigger, detect: detectCrossTableTrigger},
 	}
 }
 
@@ -397,82 +393,4 @@ func detectWithoutRowIDSchemaChange(_ context.Context, in *stagedInspect) (strin
 		}
 	}
 	return "", false, nil
-}
-
-// detectCrossTableTrigger detects a trigger on a changed table that writes
-// another table, using SQLite's own statement preparation and authorizer.
-func detectCrossTableTrigger(ctx context.Context, in *stagedInspect) (string, bool, error) {
-	for _, k := range slices.Sorted(maps.Keys(in.changedTables)) {
-		if st, ok := in.stagedTables[k]; ok && hasTriggerOn(in.stagedObjs, k) {
-			cross, err := triggerWritesOtherTable(ctx, in.staged, st)
-			if err != nil {
-				return "", false, err
-			}
-			if cross {
-				return st.Name, true, nil
-			}
-		}
-		if dt, ok := in.destTables[k]; ok && hasTriggerOn(in.destObjs, k) {
-			cross, err := triggerWritesOtherTable(ctx, in.dest, dt)
-			if err != nil {
-				return "", false, err
-			}
-			if cross {
-				return dt.Name, true, nil
-			}
-		}
-	}
-	return "", false, nil
-}
-
-func hasTriggerOn(objs map[string]schemaObject, tableFold string) bool {
-	for _, o := range objs {
-		if o.Type == "trigger" && schema.Fold(o.TblName) == tableFold {
-			return true
-		}
-	}
-	return false
-}
-
-func triggerWritesOtherTable(ctx context.Context, c *sql.Conn, ti tableInfo) (bool, error) {
-	tableFold := schema.Fold(ti.Name)
-	var cross bool
-	auth := func(code sqlite.AuthorizerActionCode, x, _ string, _ string, origin string) sqlite.AuthorizerReturnCode {
-		if origin != "" && (code == sqlite.AuthInsert || code == sqlite.AuthUpdate || code == sqlite.AuthDelete) && schema.Fold(x) != tableFold {
-			cross = true
-		}
-		return sqlite.AuthorizerOK
-	}
-	if err := sqlconn.Authorize(c, auth); err != nil {
-		return false, err
-	}
-	defer func() { _ = sqlconn.Authorize(c, nil) }()
-
-	stmts := []string{
-		"INSERT INTO main." + quote(ti.Name) + " DEFAULT VALUES",
-		"DELETE FROM main." + quote(ti.Name),
-	}
-	var sets []string
-	for _, col := range ti.Columns {
-		if col.Hidden == 0 {
-			q := quote(col.Name)
-			sets = append(sets, q+"="+q)
-		}
-	}
-	if len(sets) > 0 {
-		stmts = append(stmts, "UPDATE main."+quote(ti.Name)+" SET "+strings.Join(sets, ","))
-	}
-	for _, text := range stmts {
-		func() {
-			stmt, err := c.PrepareContext(ctx, text)
-			if err != nil {
-				return
-			}
-			defer func() { _ = stmt.Close() }()
-		}()
-		if cross {
-			return true, nil
-		}
-	}
-	return false, nil
 }

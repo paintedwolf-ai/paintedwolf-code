@@ -231,10 +231,9 @@ func declarations(ctx context.Context, from *sql.Conn, name string) ([]declarati
 		if err := rows.Scan(&kind, &text); err != nil {
 			return nil, err
 		}
-		if kind != "table" && kind != "index" {
+		if kind != "table" && kind != "index" && kind != "trigger" {
 			return nil, errors.New("unexpected image object")
 		}
-
 		list = append(list, declaration{kind, text})
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -288,5 +287,25 @@ func independentLayout(ctx context.Context, from *sql.Conn, name string) ([]decl
 	if external {
 		return nil, errors.New("cross-table constraints require a grouped transfer")
 	}
-	return declarations(ctx, from, name)
+	list, err := declarations(ctx, from, name)
+	if err != nil {
+		return nil, err
+	}
+	if _, triggers := splitTriggers(list); len(triggers) != 0 {
+		return nil, errors.New("a table with triggers requires a grouped transfer")
+	}
+	return list, nil
+}
+
+// splitTriggers separates what must exist before a table's rows return from
+// what must not see them return.
+func splitTriggers(list []declaration) (layout, triggers []declaration) {
+	for _, d := range list {
+		if d.Kind == "trigger" {
+			triggers = append(triggers, d)
+		} else {
+			layout = append(layout, d)
+		}
+	}
+	return layout, triggers
 }

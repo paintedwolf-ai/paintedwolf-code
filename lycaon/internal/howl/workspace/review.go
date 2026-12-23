@@ -123,18 +123,22 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 	})
 }
 
-func target(in relation.Intent) string {
-	if in.Apply != nil {
-		return opaque("apply", in.Apply.PlanID, in.PlanID)
+// target is the JSON list of what a request acts on. A later request replaces
+// an earlier ready plan when they share any of it.
+func target(in relation.Intent) (string, error) {
+	names := in.Targets()
+	kind := "retarget"
+	switch {
+	case in.Apply != nil:
+		kind, names = "apply", []string{in.Apply.PlanID + ":" + in.PlanID}
+	case in.Rename != nil:
+		kind = "rename"
 	}
-	if in.Rename != nil {
-		return opaque("rename", in.Rename.DefinitionID)
+	for i, name := range names {
+		names[i] = kind + ":" + name
 	}
-	var ids []string
-	for _, site := range in.Retarget {
-		ids = append(ids, site.SiteID)
-	}
-	return opaque(append([]string{"retarget"}, ids...)...)
+	b, err := json.Marshal(names)
+	return string(b), err
 }
 
 func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, error) {
@@ -267,12 +271,22 @@ func (r *Reviews) insertPending(ctx context.Context, in relation.Intent) error {
 	if err != nil {
 		return err
 	}
+	targets, err := target(in)
+	if err != nil {
+		return err
+	}
 	return r.access(ctx, true, func(tx *sql.Tx) error {
 		count, size, _, err := reviewUsage(ctx, tx, in.PlanID)
 		if err != nil || count >= maxReviews || size+len(pending) > maxReviewBytes {
+			if err := r.discardRetired(ctx, tx); err != nil {
+				return err
+			}
+			count, size, _, err = reviewUsage(ctx, tx, in.PlanID)
+		}
+		if err != nil || count >= maxReviews || size+len(pending) > maxReviewBytes {
 			return shell.ErrQuota
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO NOTHING", in.RootID, r.entry.root.Authority, in.PlanID, target(in), pending)
+		_, err = tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO NOTHING", in.RootID, r.entry.root.Authority, in.PlanID, targets, pending)
 		return err
 	})
 }
@@ -284,6 +298,9 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 	}
 	if in.RootID != r.entry.Key || !in.ValidID() {
 		return ErrUnavailable
+	}
+	if err := r.adoptRetired(ctx, in); err != nil {
+		return err
 	}
 	if in.Apply != nil {
 		return r.enqueueApply(ctx, in)
@@ -352,6 +369,10 @@ func (r *Reviews) save(ctx context.Context, item Review, from string) error {
 	if err != nil {
 		return ErrUnavailable
 	}
+	targets, err := target(item.Intent)
+	if err != nil {
+		return ErrUnavailable
+	}
 	return r.access(ctx, true, func(tx *sql.Tx) error {
 		in := item.Intent
 		_, size, hunks, err := reviewUsage(ctx, tx, in.PlanID)
@@ -366,7 +387,7 @@ func (r *Reviews) save(ctx context.Context, item Review, from string) error {
 			return ErrStale
 		}
 		if item.State == "ready" {
-			_, err = tx.ExecContext(ctx, "UPDATE reviews SET state='canceled' WHERE owner=? AND authority=? AND target=? AND plan<>? AND state='ready'", r.entry.Key, r.entry.root.Authority, target(in), in.PlanID)
+			_, err = tx.ExecContext(ctx, "UPDATE reviews SET state='canceled' WHERE owner=? AND authority=? AND plan<>? AND state='ready' AND EXISTS(SELECT 1 FROM json_each(reviews.target) AS old JOIN json_each(?) AS new ON old.value=new.value)", r.entry.Key, r.entry.root.Authority, in.PlanID, targets)
 		}
 		return err
 	})

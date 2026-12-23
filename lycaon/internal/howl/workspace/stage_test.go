@@ -248,21 +248,24 @@ CREATE TABLE log(n, label);
 INSERT INTO log VALUES(1,'x'),(2,'y');
 CREATE INDEX log_n ON log(n);
 CREATE VIEW seen AS SELECT n FROM log;
+CREATE TRIGGER tidy AFTER INSERT ON notes WHEN new.v IS NULL BEGIN DELETE FROM notes WHERE k=new.k; END;
 COMMIT`
 
 // stagedWrites names at least one statement for every write action the
 // authorizer admits. DML runs on a keyed and a keyless table.
 var stagedWrites = map[sqlite.AuthorizerActionCode][]string{
-	sqlite.AuthInsert:      {"INSERT INTO notes(k,v) VALUES(3,'c')", "INSERT INTO log VALUES(3,'z')"},
-	sqlite.AuthUpdate:      {"UPDATE notes SET v='u' WHERE k=1", "UPDATE log SET label='u' WHERE n=2"},
-	sqlite.AuthDelete:      {"DELETE FROM notes WHERE k=2", "DELETE FROM log WHERE n=1"},
-	sqlite.AuthCreateTable: {"CREATE TABLE extra(a, b)", "CREATE TABLE copied AS SELECT * FROM log"},
-	sqlite.AuthDropTable:   {"DROP TABLE notes"},
-	sqlite.AuthCreateIndex: {"CREATE INDEX notes_v ON notes(v)"},
-	sqlite.AuthDropIndex:   {"DROP INDEX log_n"},
-	sqlite.AuthCreateView:  {"CREATE VIEW recent AS SELECT k FROM notes"},
-	sqlite.AuthDropView:    {"DROP VIEW seen"},
-	sqlite.AuthAlterTable:  {"ALTER TABLE notes ADD COLUMN w", "ALTER TABLE log RENAME TO journal"},
+	sqlite.AuthInsert:        {"INSERT INTO notes(k,v) VALUES(3,'c')", "INSERT INTO log VALUES(3,'z')"},
+	sqlite.AuthUpdate:        {"UPDATE notes SET v='u' WHERE k=1", "UPDATE log SET label='u' WHERE n=2"},
+	sqlite.AuthDelete:        {"DELETE FROM notes WHERE k=2", "DELETE FROM log WHERE n=1"},
+	sqlite.AuthCreateTable:   {"CREATE TABLE extra(a, b)", "CREATE TABLE copied AS SELECT * FROM log"},
+	sqlite.AuthDropTable:     {"DROP TABLE notes"},
+	sqlite.AuthCreateIndex:   {"CREATE INDEX notes_v ON notes(v)"},
+	sqlite.AuthDropIndex:     {"DROP INDEX log_n"},
+	sqlite.AuthCreateView:    {"CREATE VIEW recent AS SELECT k FROM notes"},
+	sqlite.AuthDropView:      {"DROP VIEW seen"},
+	sqlite.AuthAlterTable:    {"ALTER TABLE notes ADD COLUMN w", "ALTER TABLE log RENAME TO journal"},
+	sqlite.AuthCreateTrigger: {"CREATE TRIGGER copy AFTER INSERT ON log BEGIN INSERT INTO notes(v) VALUES(new.label); END"},
+	sqlite.AuthDropTrigger:   {"DROP TRIGGER tidy"},
 }
 
 // For every write the command accepts, staging leaves the committed image
