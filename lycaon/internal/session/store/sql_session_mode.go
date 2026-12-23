@@ -101,16 +101,14 @@ func (s *sqlSessions) setModeLocked(ctx context.Context, id string, mode api.Ses
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	records := sqlModeRecords{core: core, tx: tx}
-	session, err := setModeSnapshot(ctx, records, id, mode)
-	if err != nil {
+	if err := applyModeIntent(ctx, sqlModeRecords{core: core, tx: tx}, id, &mode, false, nil); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	core.outbox.Notify()
-	return session, nil
+	return getSessionSQL(ctx, core, id)
 }
 
 // AdmitModeInTx applies the admission latch and optional intent in the caller's transaction.
@@ -160,26 +158,4 @@ func putRootAuthority(ctx context.Context, s *sqlCore, tx *sql.Tx, root RootAuth
 		return err
 	}
 	return enqueueSessionEvent(ctx, s, tx, sess, api.SessionEventActionUpdated)
-}
-
-func (r sqlModeRecords) SessionSnapshot(ctx context.Context, id string) (*api.Session, error) {
-	q := r.core.queries.WithTx(r.tx)
-	row, err := q.GetSession(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	session, err := sessionFromRow(row)
-	if err != nil {
-		return nil, err
-	}
-	turn, err := q.GetSessionUserTurnOrdinal(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	untrusted, err := q.HasUntrustedEvidence(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	session.CurrentTurn, session.UntrustedContent = int(turn), untrusted != 0
-	return session, nil
 }

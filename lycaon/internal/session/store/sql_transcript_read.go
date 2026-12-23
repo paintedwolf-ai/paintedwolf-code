@@ -52,7 +52,6 @@ func (s *sqlTranscript) GetWorkerJobMessages(ctx context.Context, sessionID, wor
 	return out, nil
 }
 
-// GetMessage reads one transcript projection.
 // ToolResultMessageID names the stored result row of a tool call, or
 // ErrMessageNotFound while the call's result is not stored.
 func (s *sqlTranscript) ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error) {
@@ -93,6 +92,7 @@ func messageOrigins(ctx context.Context, queries *db.Queries, sessionID string, 
 	return out, nil
 }
 
+// GetMessage reads one stored transcript message.
 func (s *sqlTranscript) GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
@@ -126,33 +126,6 @@ func (s *sqlTranscript) GetMessage(ctx context.Context, sessionID, messageID str
 		return api.Message{}, err
 	}
 	return message, tx.Commit()
-}
-
-// GetTranscriptPage reads a consistent transcript window and watermark.
-func (s *sqlTranscript) GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
-	return getTranscriptPageSQL(ctx, s.core, id, q)
-}
-
-func getTranscriptPageSQL(ctx context.Context, s *sqlCore, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
-	if err := ctx.Err(); err != nil {
-		return api.SessionTranscriptPage{}, err
-	}
-	if _, err := s.queries.GetSessionTranscriptSeq(ctx, id); err != nil {
-		if db.IsNoRows(err) {
-			return api.SessionTranscriptPage{}, ErrSessionNotFound
-		}
-		return api.SessionTranscriptPage{}, err
-	}
-	tx, err := s.db.BeginReadTx(ctx)
-	if err != nil {
-		return api.SessionTranscriptPage{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	page, err := readTranscriptPage(ctx, s.queries.WithTx(tx), id, q)
-	if err != nil {
-		return api.SessionTranscriptPage{}, err
-	}
-	return page, tx.Commit()
 }
 
 // readTranscriptPage reads one window, with its watermark and bounds, through qtx.

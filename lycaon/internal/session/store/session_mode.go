@@ -68,14 +68,6 @@ func (a RootAuthority) WithModeIntent(intent *api.SessionMode) (api.SessionMode,
 type modeRecords interface {
 	ReadAuthority(context.Context, string) (RootAuthority, error)
 	StoreAuthority(context.Context, RootAuthority) error
-	SessionSnapshot(context.Context, string) (*api.Session, error)
-}
-
-func setModeSnapshot(ctx context.Context, records modeRecords, id string, mode api.SessionMode) (*api.Session, error) {
-	if err := applyModeIntent(ctx, records, id, &mode, false, nil); err != nil {
-		return nil, err
-	}
-	return records.SessionSnapshot(ctx, id)
 }
 
 func applyModeIntent(ctx context.Context, records modeRecords, id string, intent *api.SessionMode, start bool, validate func(api.SessionMode) error) error {
