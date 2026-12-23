@@ -82,8 +82,8 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 	case stopped == TerminationRootDetached, stopped.RunReason() == processruns.ReasonSessionEnded,
 		errors.Is(cause, ErrTeardownInProgress):
 		return processruns.ReasonTeardown
-	case errors.As(cause, &refused) && refused.Code != "":
-		return processruns.Reason(refused.Code)
+	case errors.As(cause, &refused) && !refused.Code.IsZero():
+		return processruns.Reason(refused.Code.String())
 	case errors.Is(cause, context.Canceled), errors.Is(cause, context.DeadlineExceeded):
 		return processruns.ReasonStartCanceled
 	case errors.Is(cause, ErrBackgroundCapReached), errors.Is(cause, ErrAwaitedCapReached),

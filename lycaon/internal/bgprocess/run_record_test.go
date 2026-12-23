@@ -192,7 +192,7 @@ func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
 		prepare error
 		want    processruns.Reason
 	}{
-		{"refused by policy", refused, processruns.Reason(refused.Code)},
+		{"refused by policy", refused, processruns.Reason(refused.Code.String())},
 		{"canceled", context.Canceled, processruns.ReasonStartCanceled},
 		{"failed", errors.New("no such program"), processruns.ReasonLaunchFailed},
 	} {
