@@ -2,9 +2,11 @@ package workspace_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -306,5 +308,56 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 	})
 	if shell.Kind(err) != shell.Uncertain || errors.Is(err, workspace.ErrStale) {
 		t.Errorf("failure after publication = %v", err)
+	}
+}
+
+// Saved data that contradicts itself stays that way, so it is reported as
+// damage and never as a read worth trying again.
+func TestContradictoryLedgerIsDamage(t *testing.T) {
+	ledger := func(dir string) string { return filepath.Join(dir, "bindings.sqlite") }
+	execute := func(statement string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) {
+			t.Helper()
+			db, err := sql.Open("sqlite", ledger(dir))
+			testutil.FailErr(t, "open ledger", err)
+			result, err := db.ExecContext(t.Context(), statement)
+			testutil.FailErr(t, "change ledger", errors.Join(err, db.Close()))
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				t.Fatalf("%s changed %d rows, %v", statement, n, err)
+			}
+		}
+	}
+	for name, damage := range map[string]func(*testing.T, string){
+		"namespace":  execute("UPDATE namespaces SET name='other'"),
+		"generation": execute("UPDATE generations SET epoch=epoch+1000"),
+		"proposal":   execute("UPDATE reviews SET payload=CAST('{}' AS BLOB)"),
+		"no content": func(t *testing.T, dir string) { testutil.FailErr(t, "empty ledger", os.Truncate(ledger(dir), 0)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			r, dir, d, f, key := reviewFixture(t)
+			propose := func(context.Context, relation.Intent) (relation.Preview, []string, error) {
+				return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", End: 1, Original: "X", Replacement: "Y", Digest: "source"}}}, []string{"base"}, nil
+			}
+			reviews, err := f.Reviews(key, reviewBudget{}, propose)
+			testutil.FailErr(t, "reviews", err)
+			in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: "Y"}}
+			in.PlanID, _, err = in.Outbox()
+			testutil.FailErr(t, "encode", err)
+			submitIntent(t, ctx, reviews, in)
+			testutil.FailErr(t, "close", d.Close())
+			damage(t, dir)
+			again := workspace.NewDirectory(dir, nil)
+			defer func() { _ = again.Close() }()
+			f, err = again.Capture(ctx, r, r.Scope)
+			if err == nil {
+				reviews, err = f.Reviews(key, reviewBudget{}, propose)
+				testutil.FailErr(t, "reviews", err)
+				_, err = reviews.List(ctx)
+			}
+			if shell.Kind(err) != shell.Recovery {
+				t.Errorf("answered %v", err)
+			}
+		})
 	}
 }
