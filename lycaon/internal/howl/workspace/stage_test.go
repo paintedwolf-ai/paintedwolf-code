@@ -807,7 +807,7 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 
 // Staged growth is charged to the session limit with committed work. Running
 // out is the statement's typed error and leaves that statement no effect;
-// committed publication sees the staged charge.
+// another root's publication sees the staged charge.
 func TestStagedGrowthIsChargedAtTheStatement(t *testing.T) {
 	fx := newStageFixture(t)
 	fx.command("CREATE TABLE blobs(b)")
@@ -843,13 +843,19 @@ func TestStagedGrowthIsChargedAtTheStatement(t *testing.T) {
 	if fx.d.usage.stagedTotal <= 0 {
 		t.Fatal("staged growth not charged")
 	}
-	committedRoom := SessionBytes - fx.d.usage.total + fx.d.usage.files[fx.broker.frame.entries[0].Key]
-	release, err := fx.d.acquire(t.Context(), fx.broker.frame.entries[0].Key)
-	testutil.FailErr(t, "acquire committed", err)
-	if err := fx.d.publish(t.Context(), fx.broker.frame.entries[0].Key, committedRoom, func() error { t.Fatal("published over the staged charge"); return nil }); !errors.Is(err, shell.ErrQuota) {
-		t.Fatalf("committed publication ignored the staged charge: %v", err)
+	// The staged growth is what its own root is about to save, so it leaves
+	// that root the whole room and every other root only what remains.
+	fits := errors.New("fits")
+	own := fx.broker.frame.entries[0].Key
+	for key, want := range map[string]error{own: fits, "another": shell.ErrQuota} {
+		room := SessionBytes - fx.d.usage.total + fx.d.usage.files[key]
+		release, err := fx.d.acquire(t.Context(), key)
+		testutil.FailErr(t, "acquire "+key, err)
+		if err := fx.d.publish(t.Context(), key, room, func() error { return fits }); !errors.Is(err, want) {
+			t.Fatalf("publishing %d bytes to %s: %v, want %v", room, key, err, want)
+		}
+		release()
 	}
-	release()
 	testutil.FailErr(t, "discard", st.Close())
 	if fx.d.usage.stagedTotal != 0 {
 		t.Fatalf("charge kept after discard: %d", fx.d.usage.stagedTotal)

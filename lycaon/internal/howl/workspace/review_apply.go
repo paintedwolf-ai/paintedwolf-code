@@ -288,6 +288,7 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 
 // RecoverPending discovers and finishes unfinished pending or applying requests
 // from the durable review ledger with no caller resubmission or live stage.
+// ErrBusy means a running caller still drives that request and will finish it.
 func (r *Reviews) RecoverPending(ctx context.Context) error {
 	if r == nil || r.propose == nil {
 		return nil
@@ -324,7 +325,7 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 	}
 	var errs []error
 	for _, item := range applies {
-		if err := r.Enqueue(ctx, item.Intent); err != nil && !shell.IsDurableOutcome(err) {
+		if err := r.Enqueue(ctx, item.Intent); unfinished(err) {
 			errs = append(errs, err)
 		}
 	}
@@ -338,7 +339,7 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 			continue
 		}
 		if current.State == "pending" {
-			if err := r.Enqueue(ctx, current.Intent); err != nil && !shell.IsDurableOutcome(err) {
+			if err := r.Enqueue(ctx, current.Intent); unfinished(err) {
 				errs = append(errs, err)
 			}
 			continue
@@ -348,14 +349,18 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 			if r.publish == nil {
 				continue
 			}
-			if res, err := r.decideClaimed(ctx, current, current.Digest, r.publish); err != nil && (!isTerminalReviewState(res.State) || !errors.Is(err, ErrStale)) && !shell.IsDurableOutcome(err) {
+			if res, err := r.decideClaimed(ctx, current, current.Digest, r.publish); unfinished(err) && (!isTerminalReviewState(res.State) || !errors.Is(err, ErrStale)) {
 				errs = append(errs, err)
 			}
 		} else {
-			if _, err := r.reconcileApplying(ctx, current.Intent.PlanID, current.Digest); err != nil && !shell.IsDurableOutcome(err) {
+			if _, err := r.reconcileApplying(ctx, current.Intent.PlanID, current.Digest); unfinished(err) {
 				errs = append(errs, err)
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func unfinished(err error) bool {
+	return err != nil && !errors.Is(err, ErrBusy) && !shell.IsDurableOutcome(err)
 }

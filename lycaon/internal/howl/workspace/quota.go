@@ -26,7 +26,10 @@ type diskUsage struct {
 	// separately reserves each staged image's logical base copy against
 	// remaining staged-byte capacity before creation. Staged writer slots are
 	// separate, so they never block a committed audit.
+	// stagedRoots names the root each image publishes to: publication replaces
+	// that growth, so it must not count against the root twice.
 	staged          map[string]int64
+	stagedRoots     map[string]string
 	stagedWriters   map[string]bool
 	stagedTotal     int64
 	stagedCopies    map[string]int64
@@ -135,7 +138,7 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if !u.writers[key] || u.files == nil || commit == nil {
 		return ErrUnavailable
 	}
-	if n <= 0 || n > shell.RootBytes || n > SessionBytes-u.total-u.stagedTotal+u.files[key] {
+	if n <= 0 || n > shell.RootBytes || n > SessionBytes-u.total-u.otherStaged(key)+u.files[key] {
 		return shell.ErrQuota
 	}
 	if err := privateSidecars(filepath.Join(d.dir, key+".sqlite"), false); err != nil {
@@ -147,6 +150,17 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	u.total += n - u.files[key]
 	u.files[key] = n
 	return nil
+}
+
+// otherStaged is the staged growth that publishing key does not replace.
+func (u *diskUsage) otherStaged(key string) int64 {
+	total := u.stagedTotal
+	for id, root := range u.stagedRoots {
+		if root == key {
+			total -= u.staged[id]
+		}
+	}
+	return total
 }
 
 // acquireStaged reserves a staged image's writer slot and rollback journal
@@ -226,13 +240,17 @@ func (d *Directory) publishStaged(ctx context.Context, id, path string, base, n 
 }
 
 // chargeStaged sets a staged image's charge after its connection settled.
-func (d *Directory) chargeStaged(id string, growth int64) {
+func (d *Directory) chargeStaged(id, key string, growth int64) {
 	d.publishMu.Lock()
 	defer d.publishMu.Unlock()
 	u := &d.usage
 	if u.staged == nil {
 		u.staged = map[string]int64{}
 	}
+	if u.stagedRoots == nil {
+		u.stagedRoots = map[string]string{}
+	}
+	u.stagedRoots[id] = key
 	u.stagedTotal += growth - u.staged[id]
 	u.staged[id] = growth
 }
@@ -270,6 +288,7 @@ func (d *Directory) releaseStaged(id string) {
 	u := &d.usage
 	u.stagedTotal -= u.staged[id]
 	delete(u.staged, id)
+	delete(u.stagedRoots, id)
 	u.stagedCopyTotal -= u.stagedCopies[id]
 	delete(u.stagedCopies, id)
 }

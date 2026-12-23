@@ -53,6 +53,7 @@ type Stage struct {
 	seqChanged bool
 	written    bool
 	dropped    map[string]bool
+	inputs     map[string]int64
 	failed     bool
 	closed     bool
 }
@@ -321,7 +322,7 @@ func (st *Stage) record(c shell.StagedClose) error {
 		st.failed = true
 		return ErrUnavailable
 	}
-	st.b.frame.area.directory.chargeStaged(st.id, max(info.Size()-st.baseSize(), 0))
+	st.b.frame.area.directory.chargeStaged(st.id, st.entry.Key, max(info.Size()-st.baseSize(), 0))
 	delta, err := sqlite.ConcatChangesets(st.delta, c.Changeset)
 	if err != nil {
 		var se *sqlite.Error
@@ -338,6 +339,14 @@ func (st *Stage) record(c shell.StagedClose) error {
 	}
 	if c.Written {
 		st.written = true
+	}
+	for id, generation := range c.Inputs {
+		if st.inputs == nil {
+			st.inputs = map[string]int64{}
+		}
+		if prior, seen := st.inputs[id]; !seen || generation > prior {
+			st.inputs[id] = generation
+		}
 	}
 	for _, name := range c.DroppedTables {
 		if st.dropped == nil {
@@ -371,6 +380,7 @@ func (st *Stage) Changes() (shell.StagedChanges, error) {
 		DroppedTables:   dropped,
 		Written:         st.written,
 		Generation:      st.base,
+		Inputs:          maps.Clone(st.inputs),
 	}, nil
 }
 
