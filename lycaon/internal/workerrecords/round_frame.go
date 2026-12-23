@@ -17,6 +17,9 @@ const (
 	WorkspaceRetained  = "retained"
 	WorkspaceRefreshed = "refreshed"
 	WorkspaceReset     = "reset"
+	// WorkspaceRestarted is a workspace prepared for this round, because the
+	// last one ended before any of its work was kept.
+	WorkspaceRestarted = "restarted"
 )
 
 // Bounds keep a worker's round frame and its resident cache bounded across
@@ -38,7 +41,7 @@ type RoundFrame struct {
 	StartedBy    api.WorkerRoundStartedBy
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
-	// Workspace is retained, refreshed or reset; empty on a first round.
+	// Workspace is retained, refreshed, reset or restarted; empty on a first round.
 	Workspace string
 	// PriorChange is landed, rejected, shelved or open for the latest
 	// earlier round that changed files; empty when none did.
@@ -293,6 +296,9 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 			}
 		}
 		frame.Workspace = WorkspaceRetained
+		if rev.PrepCreatedAt > current.CreatedAt {
+			frame.Workspace = WorkspaceRestarted
+		}
 		// A preparation made after the earlier change settled was this round's.
 		if rev.PrepCreatedAt != "" && rev.PriorSettledAt != "" && rev.PrepCreatedAt > rev.PriorSettledAt {
 			switch frame.PriorChange {

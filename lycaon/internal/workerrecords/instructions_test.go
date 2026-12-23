@@ -130,6 +130,37 @@ func TestNamesByJobFollowsTheRound(t *testing.T) {
 	}
 }
 
+// A round after one that kept nothing says so when its workspace had to be
+// prepared for it.
+func TestRoundFrameNamesAWorkspacePreparedForIt(t *testing.T) {
+	f := newFixture(t)
+	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	prepare := func(id, ref string, generation int64) {
+		_, err := f.store.RecordPreparation(t.Context(), f.coord, op(id), w.WorkerID, workerrecords.Preparation{PreparationRef: ref, BindingGeneration: generation})
+		testutil.FailErr(t, id, err)
+	}
+	prepare("prep-1", "/lanes/fixer.1", 1)
+	f.insertResult(t, "result-1", "job-1")
+	f.settle(t, "job-1", "")
+	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
+	_, err := f.store.AdmitRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "go on"})
+	testutil.FailErr(t, "start round 2", err)
+	workspace := func() string {
+		frame, ok, err := f.store.RoundFrame(t.Context(), child)
+		if err != nil || !ok {
+			t.Fatalf("frame: ok=%v err=%v", ok, err)
+		}
+		return frame.Workspace
+	}
+	if got := workspace(); got != workerrecords.WorkspaceRetained {
+		t.Fatalf("workspace of the kept lane = %q", got)
+	}
+	prepare("prep-2", "/lanes/fixer.2", 2)
+	if got := workspace(); got != workerrecords.WorkspaceRestarted {
+		t.Fatalf("workspace prepared for the round = %q", got)
+	}
+}
+
 // A later round's frame carries the charter, every instruction the round has
 // received, how its workspace was prepared and what became of its last
 // changes; a first round's frame carries its charter alone. A new goal

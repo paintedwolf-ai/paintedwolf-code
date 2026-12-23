@@ -19,52 +19,88 @@ import (
 
 var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain work in")
 
-// RetainCanceledWork keeps the bytes of a canceled materialized worker's changed paths before
-// its tree may be deleted. A mounted view is skipped: settlement already salvaged its delta.
-// A tree whose changes cannot be listed is kept whole with unknown scope, because a baseline
-// that may never return must not stop the cancel. A failure to retain leaves the tree in place
-// and reports the worker unresolved. primary is the task's root, which qualifies changed paths
-// when the branch recorded no layout.
-func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error {
-	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return nil
+// StoppedBranch is the branch of a worker that was stopped.
+type StoppedBranch struct {
+	JobID, Root, BaselinePath string
+	// Primary is the task's root, which qualifies changed paths when the branch recorded no layout.
+	Primary projectroot.RootRef
+	// Unpublished says that the branch may hold changes no checkpoint has.
+	Unpublished bool
+}
+
+// ReleaseStoppedBranch releases a stopped worker's view and returns the record of the work it moved to
+// the recovery folder, if any. A checkpoint is published while the view is held, so only what could not be
+// published goes there. A branch that stays afterwards can be captured or rebuilt again.
+func (m *Manager) ReleaseStoppedBranch(ctx context.Context, branch StoppedBranch) (*recovery.InterruptedWorkingRecord, error) {
+	recovered, err := m.settleBranchRuntime(ctx, branch.Root)
+	if err != nil {
+		return nil, err
 	}
-	viewID := jobID
+	if err := RefuseMountedBranch(branch.Root); err != nil {
+		return nil, err
+	}
+	if branch.Unpublished {
+		retained, err := m.RetainCanceledWork(ctx, branch)
+		if err != nil {
+			return nil, err
+		}
+		if retained != nil {
+			recovered = retained
+		}
+	}
+	if m.recovery != nil && BranchTreePresent(branch.Root) && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branch.Root)) {
+		return recovered, m.offerMaterializedBranch(filepath.Clean(branch.Root))
+	}
+	return recovered, nil
+}
+
+// RetainCanceledWork keeps the bytes of a canceled materialized worker's changed paths before
+// its tree may be deleted, and returns their record if there were any. A mounted view is skipped:
+// settlement already salvaged its delta. A tree whose changes cannot be listed is kept whole with
+// unknown scope, because a baseline that may never return must not stop the cancel. A failure to
+// retain leaves the tree in place and reports the worker unresolved.
+func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) (*recovery.InterruptedWorkingRecord, error) {
+	jobID, root := branch.JobID, branch.Root
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	viewID, primary := jobID, branch.Primary
 	primary.IsPrimary = true
 	roots := []projectroot.RootRef{primary}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return unresolvedRetention(jobID, viewID, root, err)
+		return nil, unresolvedRetention(jobID, viewID, root, err)
 	case meta.PreparationKind == adapter.PreparationMounted:
-		return nil
+		return nil, nil
 	default:
 		if strings.TrimSpace(meta.ViewID) != "" {
 			viewID = meta.ViewID
 		}
 		layout, err := layoutFromJobMeta(meta)
 		if err != nil {
-			return unresolvedRetention(jobID, viewID, root, err)
+			return nil, unresolvedRetention(jobID, viewID, root, err)
 		}
 		roots = layout.Roots
 	}
 	if m.recovery == nil {
-		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
+		return nil, unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
 	}
-	changed, err := m.changedWorkingFilesOf(ctx, root, baselinePath, roots)
+	var record *recovery.InterruptedWorkingRecord
+	changed, err := m.changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
 	switch {
 	case err == nil:
-		_, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
+		record, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		_, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		record, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
 	}
 	if err != nil {
-		return unresolvedRetention(jobID, viewID, root, err)
+		return nil, unresolvedRetention(jobID, viewID, root, err)
 	}
-	return nil
+	return record, nil
 }
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.

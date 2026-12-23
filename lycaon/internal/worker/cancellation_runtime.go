@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SpaceReserveReleaser frees room set aside for finishing a cancel on a full volume.
@@ -16,17 +18,14 @@ type SpaceReserveReleaser interface {
 
 var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 
-// WorkerRuntimeSettler proves a worker's view and writers are gone before cancellation commits.
-type WorkerRuntimeSettler interface {
-	SettleBranchRuntime(ctx context.Context, jobID, root string) error
+// StoppedBranchReleaser ends a stopped worker's writers, then proves its view is gone and keeps what
+// no checkpoint holds before cancellation commits.
+type StoppedBranchReleaser interface {
+	EndBranchWriters(ctx context.Context, root string) error
+	ReleaseStoppedBranch(ctx context.Context, branch workspace.StoppedBranch) (*recovery.InterruptedWorkingRecord, error)
 }
 
-// CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
-type CanceledWorkRetainer interface {
-	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) error
-}
-
-var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
+var _ StoppedBranchReleaser = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
@@ -44,27 +43,46 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 	return err
 }
 
-// settleCanceledRuntime runs on every cancellation path because each one finishes here. On
-// failure the job stays cancel-requested, so maintenance retries it and its data stays put.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string) error {
-	task, ok := b.store.getTask(ctx, jobID)
-	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return nil
+// keepStoppedChanges publishes what a stopped round changed. It runs while the view is held, because
+// a released view has nothing left to publish, and after the worker's writers ended, so nothing is
+// written behind the checkpoint.
+func (b *BranchService) keepStoppedChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return keptChanges{}, nil
 	}
-	b.mu.Lock()
-	ws := b.workerWorkspace
-	b.mu.Unlock()
-	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, jobID, task.WorkspaceRoot); err != nil {
-			return err
+	if releaser, ok := b.stoppedBranchReleaser(); ok {
+		if err := releaser.EndBranchWriters(ctx, task.WorkspaceRoot); err != nil {
+			return keptChanges{}, err
 		}
 	}
-	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return err
+	return b.keepChanges(ctx, task)
+}
+
+// releaseStoppedRuntime runs on every cancellation path because each one finishes here. On failure
+// the job stays cancel-requested, so maintenance retries it and its data stays put. The record is of
+// changes that went to the recovery folder because no checkpoint could hold them.
+func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.WorkerTask, kept keptChanges) (*recovery.InterruptedWorkingRecord, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return nil, nil
 	}
-	if retainer, ok := ws.(CanceledWorkRetainer); ok {
-		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+	releaser, ok := b.stoppedBranchReleaser()
+	if !ok {
+		return nil, workspace.RefuseMountedBranch(task.WorkspaceRoot)
 	}
-	return nil
+	b.mu.Lock()
+	lanes := b.lanes
+	b.mu.Unlock()
+	return releaser.ReleaseStoppedBranch(ctx, workspace.StoppedBranch{
+		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
+		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
+		// A tree about to be deleted is compared even when the view reported no changes.
+		Unpublished: kept.unpublished || (kept.checkpointID == "" && !lanes.Holds(ctx, task)),
+	})
+}
+
+func (b *BranchService) stoppedBranchReleaser() (StoppedBranchReleaser, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	releaser, ok := b.workerWorkspace.(StoppedBranchReleaser)
+	return releaser, ok
 }

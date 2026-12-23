@@ -1,0 +1,292 @@
+package workerruntime
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// editingExecutor changes a file in its workspace and then ends as stopped, which is how a round
+// ends at a limit.
+type editingExecutor struct {
+	edit func(jobID string)
+}
+
+func (e editingExecutor) Execute(_ context.Context, task api.WorkerTask, _ worker.WorkerRunContext) (api.WorkerResult, error) {
+	e.edit(task.ID)
+	return api.WorkerResult{Status: string(api.WorkerStatusCanceled)}, nil
+}
+
+func (editingExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+type ignoredOutcomes struct{}
+
+func (ignoredOutcomes) OnWorkerComplete(context.Context, string, api.WorkerResult) error { return nil }
+func (ignoredOutcomes) OnWorkerFailed(context.Context, string, error) error              { return nil }
+func (ignoredOutcomes) OnOutcomeDelivered(context.Context, api.WorkerTask)               {}
+
+func assertChangesKept(t *testing.T, f *engineFixture, jobID string) {
+	t.Helper()
+	got, ok := f.engine.Queue.Get(jobID)
+	if !ok || got.Status != api.WorkerStatusCanceled || got.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("stopped worker = %+v", got)
+	}
+	if got.Result == nil || got.Result.ChangeReport == nil || got.Result.ChangeReport.ChangesInRecoveryFolder ||
+		!slices.Equal(got.Result.ChangeReport.ChangedPaths, []string{"app.txt"}) {
+		t.Fatalf("result of the stopped worker = %+v", got.Result)
+	}
+	records, err := f.engine.Recovery.ListInterruptedRecords(jobID)
+	if err != nil || len(records) != 0 {
+		t.Fatalf("recovery folder also holds the changes: %+v err=%v", records, err)
+	}
+}
+
+// Whoever stops a worker, its result keeps what the worker changed.
+func TestAStoppedWorkersResultKeepsItsChanges(t *testing.T) {
+	const runID = "run-1"
+	stops := map[string]func(*testing.T, *engineFixture, *api.WorkerTask){
+		"person": func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+			_, err := (&worker.CancelService{Queue: f.engine.Queue}).CancelJob(t.Context(), task.ID, "stop")
+			testutil.FailErr(t, "stop", err)
+		},
+		"coordinator": func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+			_, err := (&worker.CancelService{Queue: f.engine.Queue}).CancelForSession(t.Context(), task.ParentSessionID, task.ID, "stop")
+			testutil.FailErr(t, "stop", err)
+		},
+		"run": func(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = ? WHERE id = ?`, runID, task.ID)
+			testutil.FailErr(t, "bind run", err)
+			testutil.FailErr(t, "stop", (&worker.RunStopService{Queue: f.engine.Queue}).CancelWorkersByRunID(t.Context(), runID, "stop"))
+		},
+	}
+	for name, stop := range stops {
+		t.Run(name+"/materialized", func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMaterializedWorker()
+			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "edit\n")
+			stop(t, f, task)
+			assertChangesKept(t, f, task.ID)
+		})
+		t.Run(name+"/mounted", func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
+			stop(t, f, task)
+			assertChangesKept(t, f, task.ID)
+		})
+	}
+}
+
+func TestAWorkerStoppedAtALimitKeepsItsChanges(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(mountedSelector())
+	id, err := f.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
+		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+		AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	poller := worker.NewLocalWorkerPoller(f.engine.Queue, editingExecutor{edit: func(jobID string) {
+		task, err := f.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+		if err != nil {
+			t.Errorf("claim branch: %v", err)
+			return
+		}
+		_, view, _ := f.views.AdapterForView(jobID)
+		if view == nil {
+			t.Errorf("no view for %s", task.WorkspaceRoot)
+			return
+		}
+		if _, err := view.Core.WriteFile(primaryPath, []byte("edit\n"), 0o644); err != nil {
+			t.Errorf("edit: %v", err)
+		}
+	}}, worker.DefaultWorkersConfig(), ignoredOutcomes{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- poller.Run(ctx) }()
+	testutil.WaitFor(t, "the round to settle", func() bool {
+		got, ok := f.engine.Queue.Get(id)
+		return ok && got.Status.IsTerminal()
+	})
+	cancel()
+	<-done
+	assertChangesKept(t, f, id)
+}
+
+// stopAcrossRestart requests a stop that only the next engine gets to finish.
+func stopAcrossRestart(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+	t.Helper()
+	requested, err := f.engine.Queue.RequestCancellation(t.Context(), task.ID)
+	if err != nil || !requested {
+		t.Fatalf("request stop: %t %v", requested, err)
+	}
+	_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`,
+		timelayout.Format(time.Now().Add(-time.Minute).UTC()), task.ID)
+	testutil.FailErr(t, "expire claim", err)
+	engine := f.boot()
+	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+	_, err = engine.Queue.RecoverExpiredClaims(t.Context())
+	testutil.FailErr(t, "finish the stop", err)
+}
+
+func TestAStopFinishedAfterARestartKeepsTheChanges(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "edit\n")
+	stopAcrossRestart(t, f, task)
+	assertChangesKept(t, f, task.ID)
+}
+
+// A view that ended with its engine has nothing left to publish, so its changes are in the recovery
+// folder and the result says so.
+func TestAStopFinishedAfterItsViewWasLostNamesTheRecoveryFolder(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
+	stopAcrossRestart(t, f, task)
+	got, _ := f.engine.Queue.Get(task.ID)
+	if got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil ||
+		!got.Result.ChangeReport.ChangesInRecoveryFolder || !slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
+		t.Fatalf("stopped worker = %+v result %+v", got, got.Result)
+	}
+	if record := onlyRecord(t, f.engine, task.ID); !quarantineHolds(t, record.QuarantineDir, "edit\n") {
+		t.Fatalf("record %+v", record)
+	}
+}
+
+// laneWorker runs the rounds of one worker, whose workspace outlives each of them.
+type laneWorker struct {
+	*engineFixture
+	records  *workerrecords.Store
+	coord    workerrecords.Actor
+	workerID string
+}
+
+func newLaneWorker(t *testing.T) *laneWorker {
+	t.Helper()
+	f := newEngineFixture(t)
+	f.bindWorkspace(mountedSelector())
+	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
+	now := timelayout.Format(time.Now().UTC())
+	_, err := f.database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
+	testutil.FailErr(t, "insert child session", err)
+	records := workerrecords.New(f.database)
+	f.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
+	})
+	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
+	})
+	testutil.FailErr(t, "create worker", err)
+	return &laneWorker{engineFixture: f, records: records, coord: coord, workerID: w.WorkerID}
+}
+
+func (w *laneWorker) startRound(jobID, instruction string) *api.WorkerTask {
+	w.t.Helper()
+	ctx := w.t.Context()
+	_, err := w.engine.Queue.Enqueue(ctx, api.WorkerTask{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		WorkspacePath: w.project, WorkspaceRootID: fixtureRootID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		AgentType: "implementer", Prompt: jobID, Brief: jobID,
+	})
+	testutil.FailErr(w.t, "enqueue "+jobID, err)
+	_, err = w.records.AdmitRound(ctx, w.coord, workerrecords.Op{ID: "admit-" + jobID}, w.workerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: "local", Instruction: instruction,
+	})
+	testutil.FailErr(w.t, "admit "+jobID, err)
+	claimed, err := w.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(w.t, "claim "+jobID, err)
+	if claimed == nil || claimed.ID != jobID {
+		w.t.Fatalf("claimed %+v, want %s", claimed, jobID)
+	}
+	branch, err := w.engine.Queue.Branches.ClaimWorkerBranch(ctx, jobID)
+	testutil.FailErr(w.t, "claim branch "+jobID, err)
+	return branch
+}
+
+func (w *laneWorker) stop(jobID string) *api.WorkerTask {
+	w.t.Helper()
+	testutil.FailErr(w.t, "stop "+jobID, w.engine.Queue.Cancel(w.t.Context(), jobID, nil))
+	testutil.FailErr(w.t, "deliver "+jobID, w.engine.Queue.MarkOutcomeDelivered(w.t.Context(), jobID))
+	got, _ := w.engine.Queue.Get(jobID)
+	return got
+}
+
+func (w *laneWorker) content(task *api.WorkerTask) string {
+	w.t.Helper()
+	raw, err := w.liveView(task.WorkspaceRoot).Core.ReadFile(primaryPath)
+	testutil.FailErr(w.t, "read the round's workspace", err)
+	return string(raw)
+}
+
+// An instruction that starts a stopped worker again goes on with the changes the stopped round kept,
+// and each stopped round reports its own.
+func TestARoundAfterAStopGoesOnWithTheKeptChanges(t *testing.T) {
+	w := newLaneWorker(t)
+	first := w.startRound("job-1", "")
+	mutate(t, w.liveView(first.WorkspaceRoot), "first\n")
+	if got := w.stop("job-1"); got.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("first round = %+v", got)
+	}
+
+	second := w.startRound("job-2", "go on")
+	if got := w.content(second); got != "first\n" {
+		t.Fatalf("second round starts with %q", got)
+	}
+	if got := w.stop("job-2"); len(got.Result.ChangeReport.ChangedPaths) != 0 {
+		t.Fatalf("a round that changed nothing reports %+v", got.Result.ChangeReport)
+	}
+
+	third := w.startRound("job-3", "go on")
+	mutate(t, w.liveView(third.WorkspaceRoot), "third\n")
+	if got := w.stop("job-3"); !slices.Equal(got.Result.ChangeReport.ChangedPaths, []string{"app.txt"}) {
+		t.Fatalf("third round reports %+v", got.Result.ChangeReport)
+	}
+	if got := w.content(w.startRound("job-4", "go on")); got != "third\n" {
+		t.Fatalf("fourth round starts with %q", got)
+	}
+}
+
+// A first round stopped before it changed anything leaves no checkpoint to return to, so the next
+// round gets a new workspace.
+func TestARoundAfterAnEmptyFirstStopGetsAWorkspace(t *testing.T) {
+	w := newLaneWorker(t)
+	w.startRound("job-1", "")
+	w.stop("job-1")
+	if got := w.content(w.startRound("job-2", "go on")); got != "trunk\n" {
+		t.Fatalf("second round starts with %q", got)
+	}
+}
+
+// A stop whose result could not be recorded is retried after its view is gone, and still finds the
+// checkpoint its first attempt published.
+func TestARetriedStopKeepsThePublishedChanges(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	mutate(t, f.liveView(task.WorkspaceRoot), "edit\n")
+	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER refuse_result BEFORE INSERT ON worker_results BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse results", err)
+	if err := f.engine.Queue.Cancel(t.Context(), task.ID, nil); err == nil {
+		t.Fatal("the stop was recorded without its result")
+	}
+	if _, err := os.Stat(filepath.Dir(task.WorkspaceRoot)); err != nil {
+		t.Fatalf("branch directory: %v", err)
+	}
+	_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER refuse_result`)
+	testutil.FailErr(t, "accept results", err)
+	testutil.FailErr(t, "retry", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	assertChangesKept(t, f, task.ID)
+}

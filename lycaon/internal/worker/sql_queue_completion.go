@@ -114,16 +114,19 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			task = loaded
 		}
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	kept, err := q.Branches.keepChanges(ctx, task)
+	if err != nil {
+		return false, err
+	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
-	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
+	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept.checkpointID, criteriaJSON)
 	if err != nil {
 		return false, err
 	}
 	if !won {
 		return false, nil
 	}
-	if task != nil && kept == "" {
+	if task != nil && kept.checkpointID == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
@@ -212,13 +215,13 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything since its previous published checkpoint (or lane base), whether a previous checkpoint exists
+// anything since the last checkpoint a result holds (or lane base), whether a previous checkpoint exists
 // on the lane, and whether the view could answer.
-func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (diverges, hasPrevCP, handled bool) {
+func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask, settled workspace.SettledCheckpoint) (diverges, hasPrevCP, handled bool) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return false, false, false
 	}
-	if changed, prev, ok, err := workspace.HasBranchChangesSinceCheckpoint(ctx, task.WorkspaceRoot); ok {
+	if changed, prev, ok, err := workspace.HasBranchChangesSinceCheckpoint(ctx, task.WorkspaceRoot, settled); ok {
 		return err != nil || changed, prev, true
 	}
 	paths, ok, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot)
