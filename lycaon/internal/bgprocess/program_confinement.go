@@ -128,6 +128,19 @@ func (c JobConfinement) GitTransports() []confine.GitTransportObservation {
 	return out
 }
 
+// RefusalContext is what the job observed that attributes a denial.
+func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses int) confine.RefusalContext {
+	return confine.RefusalContext{
+		MediatedNetwork:        c.Network(),
+		RemotePackageExecution: c.Report.RemotePackageExecution,
+		Running:                running,
+		TerminationReason:      string(reason),
+		SettledProcesses:       settledProcesses,
+		Refusals:               c.Refusals(),
+		GitTransports:          c.GitTransports(),
+	}
+}
+
 // MergedObservation combines stage-level stamped refusal facts with any settled root program observation.
 func (c JobConfinement) MergedObservation(stamped confine.Observation) confine.Observation {
 	if c.settled == nil {

@@ -289,7 +289,8 @@ func TestOutputActivityFollowsTheProgram(t *testing.T) {
 			if notified != expected {
 				t.Fatalf("seed %d: heard %d writes, want %d", seed, notified, expected)
 			}
-			live := reg.LiveRuns("s1")["a"].LastWrite
+			runs, _ := reg.LiveRuns("s1")
+			live := runs["a"].LastWrite
 			if (live != nil) != (want.Writes > 0) || live != nil && *live != want.LastAt {
 				t.Fatalf("seed %d: live last write = %v, want %+v", seed, live, want)
 			}

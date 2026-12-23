@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -337,8 +338,16 @@ type table struct {
 // no other plan, Filter reports the missing value instead of reading.
 const costMissing = 1e12
 
-// BestIndex consumes every usable equality. Omit stays false, so SQLite
-// rechecks each constraint against the returned rows.
+// The index string lists one column per argument. A lower bound carries its
+// operator before the column.
+const (
+	pushAbove   = ">"
+	pushAtLeast = "]"
+)
+
+// BestIndex consumes every usable equality, and every lower bound on a visible
+// integer column. Omit stays false, so SQLite rechecks each constraint against
+// the returned rows.
 func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	pinned := map[int]bool{}
 	var used []string
@@ -358,7 +367,8 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		arg++
 		used = append(used, strconv.Itoa(c.Column))
 	}
-	info.IdxStr = strings.Join(used, ",")
+	bounds := t.pushBounds(info, arg)
+	info.IdxStr = strings.Join(append(used, bounds...), ",")
 	info.EstimatedCost, info.EstimatedRows = 1000, 1000
 	if len(used) > 0 {
 		info.EstimatedCost, info.EstimatedRows = 10, 10
@@ -368,6 +378,28 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		info.EstimatedCost = costMissing
 	}
 	return nil
+}
+
+func (t *table) pushBounds(info *vtab.IndexInfo, arg int) []string {
+	var bounds []string
+	bounded := map[int]bool{}
+	for i, c := range info.Constraints {
+		if !c.Usable || (c.Op != vtab.OpGT && c.Op != vtab.OpGE) || bounded[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
+			continue
+		}
+		if column := t.rel.object.Columns[c.Column]; column.Type != "INTEGER" || column.Hidden {
+			continue
+		}
+		bounded[c.Column] = true
+		info.Constraints[i].ArgIndex = arg
+		arg++
+		push := pushAbove
+		if c.Op == vtab.OpGE {
+			push = pushAtLeast
+		}
+		bounds = append(bounds, push+strconv.Itoa(c.Column))
+	}
+	return bounds
 }
 
 func (t *table) missing(pinned map[int]bool) string {
@@ -411,14 +443,25 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		return err
 	}
 	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}}
+	req := recordrelations.Request{Equal: map[string]any{}, Above: map[string]int64{}}
 	if idxStr != "" {
 		for i, field := range strings.Split(idxStr, ",") {
-			col, err := strconv.Atoi(field)
+			position := strings.TrimLeft(field, pushAbove+pushAtLeast)
+			col, err := strconv.Atoi(position)
 			if err != nil || col < 0 || col >= len(cols) || i >= len(vals) {
 				return errors.New("invalid record filter")
 			}
-			req.Equal[cols[col].Name] = vals[i]
+			if position == field {
+				req.Equal[cols[col].Name] = vals[i]
+				continue
+			}
+			// A bound of another type orders by SQLite's rules, which SQLite applies.
+			if bound, ok := vals[i].(int64); ok && bound > math.MinInt64 {
+				if strings.HasPrefix(field, pushAtLeast) {
+					bound--
+				}
+				req.Above[cols[col].Name] = bound
+			}
 		}
 	}
 	// Table-valued arguments are text; optional (non-required) arguments also
@@ -459,7 +502,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: column}
 		}
 	}
-	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
+	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal) + boundsKey(req.Above)
 	rows, ok := t.m.reads[key]
 	if !ok {
 		switch t.rel.catalog.Name {
@@ -635,6 +678,14 @@ func readCacheKey(alias, object string, eq map[string]any) string {
 			b.WriteString("O:")
 			writeLenStr(fmt.Sprintf("%T=%v", v, v))
 		}
+	}
+	return b.String()
+}
+
+func boundsKey(above map[string]int64) string {
+	var b strings.Builder
+	for _, column := range slices.Sorted(maps.Keys(above)) {
+		fmt.Fprintf(&b, "%s>%d;", column, above[column])
 	}
 	return b.String()
 }
