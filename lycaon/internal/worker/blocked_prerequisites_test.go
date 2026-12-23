@@ -54,8 +54,9 @@ func TestBlockedPrerequisitesResetsWhenUnblockedAndKeysByDependentAndReason(t *t
 			"consumer-1": {ID: "consumer-1", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 			"consumer-2": {ID: "consumer-2", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 		},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) {
+		Notify: func(_ context.Context, parent, consumer, producer, reason string) error {
 			got = append(got, notice{parent, consumer, producer, reason})
+			return nil
 		},
 	}
 
