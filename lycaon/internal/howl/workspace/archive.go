@@ -107,7 +107,10 @@ var ErrConflict = errors.New("operation identity conflict")
 func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, req ArchiveRequest) (ArchiveReview, error) {
 	var out ArchiveReview
 	in, err := f.ReviewOperand(e, budget, true)
-	if err != nil || req.OperationID == "" || req.Generation < 0 || req.Mode != "inspect" && req.Mode != "apply" && req.Mode != "check" || req.Mode == "inspect" && req.Digest != "" || req.Mode != "inspect" && len(req.Digest) != 64 {
+	if err != nil {
+		return out, err
+	}
+	if req.OperationID == "" || req.Generation < 0 || req.Mode != "inspect" && req.Mode != "apply" && req.Mode != "check" || req.Mode == "inspect" && req.Digest != "" || req.Mode != "inspect" && len(req.Digest) != 64 {
 		return out, ErrUnavailable
 	}
 	in.OperationID = "archive:" + req.OperationID

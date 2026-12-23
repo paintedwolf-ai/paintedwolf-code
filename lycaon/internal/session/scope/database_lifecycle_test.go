@@ -111,6 +111,7 @@ type databaseAuthorityStore struct {
 	root      api.Session
 	authority store.RootAuthority
 	err       error
+	jobErr    error
 }
 
 func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session, error) {
@@ -122,8 +123,8 @@ func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session
 func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
 	return s.authority, s.err
 }
-func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool) {
-	return "job", 1, api.WorkerStatusRunning, true
+func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, error) {
+	return "job", 1, api.WorkerStatusRunning, s.jobErr
 }
 
 func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
@@ -171,5 +172,12 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		if ok || !errors.Is(err, invalid.err) {
 			t.Fatal("inconsistent or unavailable root admitted", err)
 		}
+	}
+	unread := *source
+	unread.jobErr = errors.New("worker store busy")
+	s := New(&unread)
+	s.BindDatabaseWorkers(&unread)
+	if _, ok, err := s.databaseAssignment(t.Context(), &worker); ok || !errors.Is(err, unread.jobErr) {
+		t.Fatal("unread assignment reported as missing", err)
 	}
 }

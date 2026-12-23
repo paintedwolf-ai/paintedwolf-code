@@ -13,9 +13,10 @@ import (
 )
 
 // DatabaseWorkers resolves the assignment from the durable queue. Missing or
-// superseded child bindings must never fall back to a coordinator scope.
+// superseded child bindings must never fall back to a coordinator scope: they
+// have an empty id. An error means that the assignment was not read.
 type DatabaseWorkers interface {
-	DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool)
+	DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, err error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -54,11 +55,11 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, false, nil
 	}
-	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
-	if !ok {
-		return databaseAssignment{}, false, nil
+	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	if err != nil {
+		return databaseAssignment{}, false, err
 	}
-	if job := workercontext.Job(ctx); job != "" && job != id {
+	if job := workercontext.Job(ctx); id == "" || job != "" && job != id {
 		return databaseAssignment{}, false, nil
 	}
 	parent, err := m.store.Get(ctx, root.RootSessionID)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -348,9 +349,46 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 
 type changedDatabaseAttempt struct{ *worker.TaskReads }
 
-func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, wire.WorkerStatus, bool) {
-	id, attempt, status, ok := q.TaskReads.DatabaseAssignment(ctx, project, parent, child)
-	return id, attempt + 1, status, ok
+func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, wire.WorkerStatus, error) {
+	id, attempt, status, err := q.TaskReads.DatabaseAssignment(ctx, project, parent, child)
+	return id, attempt + 1, status, err
+}
+
+type unreadDatabaseAttempt struct{ err error }
+
+func (q unreadDatabaseAttempt) DatabaseAssignment(context.Context, string, string, string) (string, int64, wire.WorkerStatus, error) {
+	return "", 0, "", q.err
+}
+
+// A worker whose assignment was not read still has its investigation. Every
+// reader must report the failure instead of answering that there is none.
+func TestUnreadDatabaseAssignmentIsNotAnAbsentDatabase(t *testing.T) {
+	e, root, _, id := activeInvestigation(t)
+	ctx := workercontext.WithJob(t.Context(), id)
+	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
+	sess, err := e.store.Sessions.Get(ctx, e.childID)
+	testutil.FailErr(t, "child", err)
+	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
+	testutil.FailErr(t, "worker profile", err)
+	unread := unreadDatabaseAttempt{errors.New("worker store busy")}
+	host.Workspace.BindDatabaseWorkers(unread)
+
+	tc, err := host.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
+	testutil.FailErr(t, "unread databases blocked the other tools", err)
+	if tc.Host.Databases != nil || !errors.Is(tc.Host.DatabasesUnread, unread.err) {
+		t.Fatalf("tool context frame=%v err=%v", tc.Host.Databases, tc.Host.DatabasesUnread)
+	}
+	paths, err := projectpaths.NewProgramPaths(ctx, sandbox.NewBoundary(sandbox.Config{}, nil), tc, "")
+	testutil.FailErr(t, "program paths", err)
+	if _, _, err := projectpaths.DatabaseOperand(paths, "$db/root.db"); !errors.Is(err, unread.err) {
+		t.Fatalf("operand of unread databases: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	e.srv.ServeHTTP(w, newAuthedRequest(http.MethodGet, "/v1/sessions/"+e.sessionID+"/investigations?"+url.Values{"root_id": {root}}.Encode(), nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("unread investigations listed: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {

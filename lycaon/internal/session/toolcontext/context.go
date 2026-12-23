@@ -123,9 +123,7 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		// Unread databases refuse database work and leave the other tools usable.
-		if frame, err := m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID()); err == nil {
-			tctx.Host.Databases = frame
-		}
+		tctx.Host.Databases, tctx.Host.DatabasesUnread = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)
