@@ -154,7 +154,10 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 				entry.PreviewKnown = true
 				entry.Order = snap.PromoteOrder
 				entry.After = appendMissing(entry.After, carriers(snap.PromoteAfter, named.Handle), named.Handle)
-				entry.Before = carriers(snap.BlockedBy, named.Handle)
+				// A result never lands before what it builds on, whatever a preview of one round found.
+				entry.Before = slices.DeleteFunc(carriers(snap.BlockedBy, named.Handle), func(id string) bool {
+					return slices.Contains(bases[named.Handle], id)
+				})
 				entry.ConflictPaths = slices.Clone(snap.ConflictPaths)
 				entry.CleanPaths = slices.Clone(snap.CleanPaths)
 			}

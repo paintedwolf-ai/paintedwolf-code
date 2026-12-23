@@ -96,7 +96,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	return verdict
 }
 
-func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader, branchPresent, branchAvailable bool) promotePathVerdict {
+func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline baseText, branchPresent, branchAvailable bool) promotePathVerdict {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
 	if rel == "" {
 		return promotePathVerdict{}

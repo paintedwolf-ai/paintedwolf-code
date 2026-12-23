@@ -283,6 +283,28 @@ func TestAPreviewOrdersWithoutBlocking(t *testing.T) {
 	}
 }
 
+// A result that rewrites what it was built on still lands after it, and never
+// competes with its worker's own earlier round.
+func TestAPreviewNeverPutsAResultBeforeWhatItCarries(t *testing.T) {
+	h := newHost(t)
+	base, child := h.hire(t, "base"), h.hire(t, "child")
+	edit := func(w, on *hired, text string) {
+		t.Helper()
+		h.start(t, w, on)
+		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+text+"\n")
+		h.finish(t, w)
+	}
+	edit(base, nil, "base")
+	edit(child, base, "child")
+	edit(child, nil, "child again")
+	out, err := h.merge.PreviewForSession(t.Context(), coordinator, child.task.ID, "", nil)
+	testutil.FailErr(t, "preview", err)
+	row := h.order(t)[h.handle(t, child)]
+	if len(out.BlockedBy)+len(out.PromoteAfter) != 0 || text(row.Before) != "[]" || text(row.After) != `["`+h.handle(t, base)+`"]` || row.Position == nil || *row.Position != 2 {
+		t.Fatalf("the child reads %+v from a preview with blocked_by %v and promote_after %v", row, out.BlockedBy, out.PromoteAfter)
+	}
+}
+
 // A result the host cannot read is never one that changed nothing, and is read
 // again once it can be.
 func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
