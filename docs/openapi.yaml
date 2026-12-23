@@ -9567,6 +9567,33 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/workers/{id}/stop:
+    post:
+      tags:
+        - workers
+      operationId: stopWorker
+      x-person-action: record
+      summary: Stop a worker
+      description: Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn.
+      parameters:
+        - $ref: '#/components/parameters/WorkerId'
+      responses:
+        '202':
+          description: Worker stopped
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerStopResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/projects/{id}/board:
     get:
       tags:
@@ -29635,6 +29662,11 @@ components:
           $ref: '#/components/schemas/WorkerState'
         reason:
           $ref: '#/components/schemas/WorkerStateReason'
+        results_ahead:
+          x-go-pointer: true
+          type: integer
+          minimum: 0
+          description: How many results may wait for the coordinator while the worker still starts its next round by itself.
         rounds:
           type: array
           items:
@@ -35525,6 +35557,7 @@ components:
       properties:
         changed_paths:
           type: array
+          description: On a settled round's result, the files changed since the worker's previous result.
           items:
             type: string
         changed:
@@ -43958,6 +43991,28 @@ components:
       description: Why a message could not be shown whole to its recipient.
       enum:
         - screened
+    WorkerStopResponse:
+      x-go-generate: true
+      type: object
+      required:
+        - worker_id
+        - worker_name
+      additionalProperties: false
+      properties:
+        worker_id:
+          type: string
+          format: uuid
+          description: Durable worker record identity.
+        worker_name:
+          type: string
+          description: Canonical worker name on the session roster.
+        job_id:
+          type: string
+          format: uuid
+          description: Job of the round that was stopped. Absent when no round was open.
+        withdrawn:
+          type: boolean
+          description: True when a planned or waiting worker was withdrawn and closed.
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.

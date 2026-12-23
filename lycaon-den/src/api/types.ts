@@ -3476,6 +3476,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workers/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a worker
+         * @description Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn.
+         */
+        post: operations["stopWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{id}/board": {
         parameters: {
             query?: never;
@@ -11427,6 +11447,8 @@ export interface components {
             child_session_id?: string;
             state: components["schemas"]["WorkerState"];
             reason?: components["schemas"]["WorkerStateReason"];
+            /** @description How many results may wait for the coordinator while the worker still starts its next round by itself. */
+            results_ahead?: number;
             rounds: components["schemas"]["WorkerHistoryRound"][];
             messages: components["schemas"]["WorkerHistoryMessage"][];
             before?: number;
@@ -13775,6 +13797,7 @@ export interface components {
             deletions: number;
         };
         WorkerChangeReport: {
+            /** @description On a settled round's result, the files changed since the worker's previous result. */
             changed_paths?: string[];
             changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
@@ -17588,6 +17611,22 @@ export interface components {
          * @enum {string}
          */
         WorkerMessageBlockReason: "screened";
+        WorkerStopResponse: {
+            /**
+             * Format: uuid
+             * @description Durable worker record identity.
+             */
+            worker_id: string;
+            /** @description Canonical worker name on the session roster. */
+            worker_name: string;
+            /**
+             * Format: uuid
+             * @description Job of the round that was stopped. Absent when no round was open.
+             */
+            job_id?: string;
+            /** @description True when a planned or waiting worker was withdrawn and closed. */
+            withdrawn?: boolean;
+        };
         /**
          * @description Derived workspace state for this worker.
          * @enum {string}
@@ -29062,6 +29101,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    stopWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["WorkerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Worker stopped */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerStopResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     getBoard: {
         parameters: {
             query: {
@@ -36032,6 +36098,7 @@ export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"]
 export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
 export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
 export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];
+export type WorkerStopResponse = components["schemas"]["WorkerStopResponse"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
