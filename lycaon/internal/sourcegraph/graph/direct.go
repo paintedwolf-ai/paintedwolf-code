@@ -164,7 +164,7 @@ func (u *unit) directLeaf(i int) bool {
 		return n.Kind == "local"
 	case "clojure", "commonlisp", "scheme":
 		return has("list list_lit vec_lit", n.Kind) && has("() []", u.raw(i)) ||
-			has("symbol sym_name sym_lit", n.Kind) && has("labels letrec defn lambda", u.raw(i)) || n.Kind == "num_lit"
+			has("symbol sym_name sym_lit", n.Kind) && has("labels letrec defn lambda define", u.raw(i)) || n.Kind == "num_lit"
 	case "ocaml":
 		return n.Kind == "unit" && u.raw(i) == "()"
 	case "elixir":

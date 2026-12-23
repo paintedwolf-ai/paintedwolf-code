@@ -71,8 +71,18 @@ func (u *unit) declarationName(i int) int {
 			return u.field(u.first[i], "pattern")
 		}
 
-	case "commonlisp", "scheme":
+	case "commonlisp":
 		return u.first[i]
+	case "scheme":
+		head := u.first[i]
+		if head > 0 && u.raw(head) == "define" && u.next[head] > 0 {
+			name := u.next[head]
+			for name > 0 && u.nodes[name].Kind == "list" && u.first[name] > 0 {
+				name = u.first[name]
+			}
+			return name
+		}
+		return head
 	case "clojure":
 		return u.word(u.next[u.first[i]])
 	case "julia":
