@@ -98,6 +98,10 @@ func (s *stubMergeStore) SetMergeStatuses(context.Context, []worker.MergeStatusU
 func (s *stubMergeStore) LaterRounds(context.Context, string) ([]string, bool, error) {
 	return nil, false, nil
 }
+func (s *stubMergeStore) UnlandedJobsAt(context.Context, string, []string) ([]string, error) {
+	return nil, nil
+}
+
 func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker.PromotionCommit) error {
 	s.commits++
 	return nil
