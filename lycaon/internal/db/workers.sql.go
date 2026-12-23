@@ -748,7 +748,6 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 	return i, err
 }
 
-
 const getWorkerJobNames = `-- name: GetWorkerJobNames :one
 SELECT w.name,
        CAST(CASE WHEN r.settled_at IS NOT NULL THEN COALESCE(res.id, '') ELSE '' END AS TEXT) AS result_id,
