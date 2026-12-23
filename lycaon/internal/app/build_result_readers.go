@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -57,7 +58,7 @@ func resultReaderBinder(database readTxDB, src resultrelations.Sources) (func(co
 	}
 	return func(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
 		if readers != nil {
-			resultrelations.Bind(readers, src, tctx.RecordTopology())
+			resultrelations.Bind(readers, src, recordaccess.Topology(tctx))
 		}
 	}, nil
 }

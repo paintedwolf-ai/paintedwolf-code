@@ -122,12 +122,8 @@ type ToolInvocationOut struct {
 	CommandDeliveryReject *toolrejection.ToolReject
 	// SourceDeliveries lists the source deliveries confirmed during the call.
 	SourceDeliveries []SourceDeliveryTag
-	// UncreditedRecordReads lists evidence relations read without earning credit
-	// during the call, with the typed reason why.
-	UncreditedRecordReads []UncreditedRecordRead
-	// EmittedRecordPins lists record:<relation>/<identity> pins emitted by sqlite3
-	// before downstream pipeline stages, screening, or redirection.
-	EmittedRecordPins []EmittedRecordPin
+	// RecordDeliveries is what the call's record reads earned as evidence.
+	RecordDeliveries RecordDeliveries
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
@@ -219,6 +215,15 @@ type InvocationIdentity struct {
 // SourceDeliveryTag is a delivery's handle and the coverage its tag states.
 type SourceDeliveryTag struct {
 	Handle, Coverage string
+}
+
+// RecordDeliveries is what a call's record reads earned as evidence.
+type RecordDeliveries struct {
+	// Uncredited lists evidence relations read without earning credit.
+	Uncredited []UncreditedRecordRead
+	// Emitted lists the record pins sqlite3 emitted, before later pipeline
+	// stages, screening or redirection.
+	Emitted []EmittedRecordPin
 }
 
 // UncreditedRecordRead records an evidence relation read that did not earn
@@ -579,7 +584,7 @@ type InvocationEffects struct {
 	// DatabaseLimits collects files that this program's completed database
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
-	DatabaseLimits *DatabaseLimits
+	DatabaseLimits *workspace.StatementLimits
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter

@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
@@ -211,7 +212,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 }
 
 // TestBoundCommandReaderWorkerMissingIDAndMultiRoot proves through the bound
-// command SQL reader (serveBuilder -> bindCoordinationReaders -> boundary.RecordsReach -> shell.OpenReader):
+// command SQL reader (serveBuilder -> recordReaders -> boundary.RecordsReach -> shell.OpenReader):
 //   - a worker with an unresolved worker ID sees zero own-only rows across
 //     workers, worker_rounds, worker_reports, and worker_paths, while retaining
 //     intentional shared grants (shared_findings);
@@ -353,8 +354,8 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 	openBoundReader := func(tctx tools.ToolContext) *shell.Reader {
 		t.Helper()
 		readers := &recordrelations.Readers{}
-		b.bindCoordinationReaders(ctx, tctx, readers)
-		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, tctx.RecordTopology())
+		b.recordReaders().bindCoordination(ctx, tctx, readers)
+		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, recordaccess.Topology(tctx))
 		if !ok {
 			t.Fatalf("RecordsReach returned ok=false for %s", tctx.Identity.SessionID)
 		}
@@ -451,7 +452,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			t.Fatalf("append message %d: %v", i, err)
 		}
 	}
-	_, history, err := b.newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(ctx, w1.WorkerID)
+	_, history, err := b.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(ctx, w1.WorkerID)
 	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one for w1" {
 		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)
 	}

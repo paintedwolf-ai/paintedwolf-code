@@ -57,6 +57,8 @@ func DeriveChangeClass(op api.SourceChangeOp, entryKind, explicit string) string
 		return ChangeClassDelete
 	case api.SourceChangeOpRename:
 		return ChangeClassRename
+	case api.SourceChangeOpWrite:
+		return ChangeClassEdit
 	default:
 		return ChangeClassEdit
 	}

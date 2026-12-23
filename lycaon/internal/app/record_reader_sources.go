@@ -21,23 +21,23 @@ type appWorkerRosterSource struct {
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
-	reservations func(sessionID string) []api.BoardReservationEntry
+	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
-func (b *serveBuilder) newWorkerRosterSource(projectID, rootSession string) coordinationrecords.WorkerRosterSource {
+func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coordinationrecords.WorkerRosterSource {
 	var named func(context.Context, string) ([]api.BoardWorker, error)
-	if b.boards != nil && b.boards.Snapshot != nil {
-		named = b.boards.Snapshot.NamedWorkers
+	if r.boards != nil && r.boards.Snapshot != nil {
+		named = r.boards.Snapshot.NamedWorkers
 	}
 	var tasks *worker.TaskReads
 	var records *workerrecords.Store
-	if b.workerRuntime != nil {
-		tasks = b.workerRuntime.Tasks
-		records = b.workerRuntime.Records
+	if r.workers != nil {
+		tasks = r.workers.Tasks
+		records = r.workers.Records
 	}
-	var reservations func(string) []api.BoardReservationEntry
-	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Workers != nil && b.sessions.Manager.Workers.Workspaces != nil {
-		reservations = b.sessions.Manager.Workers.Workspaces.ReservationEntries
+	var reservations func(context.Context, string) ([]api.BoardReservationEntry, error)
+	if r.sessions != nil && r.sessions.Manager != nil && r.sessions.Manager.Workers != nil && r.sessions.Manager.Workers.Workspaces != nil {
+		reservations = r.sessions.Manager.Workers.Workspaces.Reservations
 	}
 	if named == nil && tasks == nil && records == nil && reservations == nil {
 		return nil
@@ -100,11 +100,11 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	}
 }
 
-func (s appWorkerRosterSource) Reservations(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
+func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	if s.reservations == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	return s.reservations(sessionID), nil
+	return s.reservations(ctx, sessionID)
 }
 
 type appReviewSource struct {

@@ -27,6 +27,12 @@ x-paintedwolf-scenarios:
       database_visible: ['"$db/app.db"']
     expect_contains:
       - '"$db/app.db"'
+  - id: capped
+    vars:
+      tool: command
+      database_visible: ['"$db/app.db"']
+      database_visible_more: 4
+      database_namespace: '"$db"'
   - id: none
     vars:
       tool: command

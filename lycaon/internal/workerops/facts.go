@@ -202,7 +202,9 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			break
 		}
 	}
-	f.SessionUnusable = !f.Closed && sessionGone(w, summary)
+	if !f.Closed && w.ChildSessionID == "" && summary.HasSettledRound {
+		f.SessionUnusable = true
+	}
 	if summary.LatestRound != nil {
 		f.Latest, err = r.round(ctx, w, *summary.LatestRound)
 		if err != nil {
@@ -217,16 +219,6 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	snap.Facts = f
 	snap.View = workerstate.Derive(f)
 	return snap, nil
-}
-
-// Ended reports a worker that takes no more work: closed, or left without the
-// session its rounds ran in.
-func Ended(w workerrecords.Worker, summary workerrecords.StateSummary) bool {
-	return w.ClosedAt != "" || sessionGone(w, summary)
-}
-
-func sessionGone(w workerrecords.Worker, summary workerrecords.StateSummary) bool {
-	return w.ChildSessionID == "" && summary.HasSettledRound
 }
 
 // LatestResultJob names the job of the named worker's latest result. ok is
