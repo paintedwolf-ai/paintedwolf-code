@@ -34,9 +34,13 @@ func reviewFixture(t *testing.T) (*registry, string, *workspace.Directory, *work
 	}
 	return r, dir, d, f, key
 }
+func enqueue(ctx context.Context, reviews *workspace.Reviews, in relation.Intent) error {
+	return reviews.Enqueue(ctx, []relation.Intent{in})[in.PlanID]
+}
+
 func submitIntent(t *testing.T, ctx context.Context, reviews *workspace.Reviews, in relation.Intent) workspace.Review {
 	t.Helper()
-	if err := reviews.Enqueue(ctx, in); err != nil {
+	if err := enqueue(ctx, reviews, in); err != nil {
 		testutil.FailErr(t, "enqueue", err)
 	}
 	list, err := reviews.List(ctx)
@@ -75,11 +79,11 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	} {
 		changed := first.Intent
 		change(&changed.Origin)
-		if err := reviews.Enqueue(ctx, changed); err == nil || calls != 1 {
+		if err := enqueue(ctx, reviews, changed); err == nil || calls != 1 {
 			t.Fatal("accepted reattribution", changed.Origin, err)
 		}
 	}
-	if err := reviews.Enqueue(ctx, first.Intent); err != nil || calls != 1 {
+	if err := enqueue(ctx, reviews, first.Intent); err != nil || calls != 1 {
 		t.Fatal("replayed intent", err, calls)
 	}
 	second := submit("Z")

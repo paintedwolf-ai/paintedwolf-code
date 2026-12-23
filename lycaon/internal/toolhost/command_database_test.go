@@ -418,7 +418,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		shell.Unsupported: "database_invalid", shell.AttachRefused: "database_attach", shell.UnknownName: "", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
 		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
 		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
-		shell.Unreadable: "database_unreadable", shell.Busy: "database_busy",
+		shell.Unreadable: "database_unreadable", shell.Busy: "database_busy", shell.ReviewsFull: "database_reviews_full",
 	}
 	classifications := map[string]bool{}
 	for _, flag := range flags {

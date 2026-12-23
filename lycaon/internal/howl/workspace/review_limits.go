@@ -1,15 +1,20 @@
 package workspace
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/howl/shell"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// Aggregate limits include all retired recipients. Each request reserves its
-// payload and journal references before it can become an actionable proposal.
+// Limits of one database's proposals. A proposal nobody decided yet is kept for
+// the person who decides it and counts until then. A settled one is history. It
+// is kept while there is room and never counts against a request.
+//
+// Nothing else reads a settled proposal: undo and file history follow the
+// source journal, which a proposal only points to, and a retried operation is
+// recognized by its receipt in the database.
 const (
 	maxReviews       = 128
 	maxReviewBytes   = 2 << 20
@@ -17,15 +22,58 @@ const (
 	maxProposalBytes = 768 << 10
 )
 
-func reviewUsage(ctx context.Context, tx *sql.Tx, exclude string) (count, size, hunks int, err error) {
-	err = tx.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(length(payload)),0),coalesce(sum(hunks),0) FROM reviews WHERE plan<>?", exclude).Scan(&count, &size, &hunks)
+const undecidedStates = "state IN ('pending','ready','applying')"
+
+type reviewUse struct{ rows, bytes, hunks int }
+
+func (u reviewUse) fits() bool {
+	return u.rows <= maxReviews && u.bytes <= maxReviewBytes && u.hunks <= maxReviewRows
+}
+
+const countUse = "SELECT count(*),coalesce(sum(length(payload)),0),coalesce(sum(hunks),0) FROM reviews WHERE owner=?"
+
+func (u *reviewUse) scan(row *sql.Row) error { return row.Scan(&u.rows, &u.bytes, &u.hunks) }
+
+func planList(items []relation.Intent) (string, error) {
+	ids := make([]string, len(items))
+	for i, in := range items {
+		ids[i] = in.PlanID
+	}
+	b, err := json.Marshal(ids)
+	return string(b), err
+}
+
+func (r *Reviews) undecided(ctx context.Context, tx *sql.Tx, except []relation.Intent) (use reviewUse, err error) {
+	ids, err := planList(except)
 	if err != nil {
-		return 0, 0, 0, cmp.Or(ctx.Err(), Unreadable(err))
+		return use, err
 	}
-	if count < 0 || size < 0 || hunks < 0 || count > maxReviews || size > maxReviewBytes || hunks > maxReviewRows {
-		err = shell.ErrQuota
+	err = use.scan(tx.QueryRowContext(ctx, countUse+" AND authority=? AND "+undecidedStates+" AND plan NOT IN (SELECT value FROM json_each(?))", r.entry.Key, r.entry.root.Authority, ids))
+	return use, err
+}
+
+// giveWay removes what the new requests need the room of: settled proposals,
+// oldest first, partly applied ones after the others. Last come undecided ones
+// of another permission, which nobody can see or decide now. A request still in
+// the database's outbox stays, because its proposal is how it is recognized.
+func (r *Reviews) giveWay(ctx context.Context, tx *sql.Tx, waiting []relation.Intent) error {
+	ids, err := planList(waiting)
+	if err != nil {
+		return err
 	}
-	return
+	for {
+		var use reviewUse
+		if err := use.scan(tx.QueryRowContext(ctx, countUse, r.entry.Key)); err != nil || use.fits() {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, "DELETE FROM reviews WHERE rowid=(SELECT rowid FROM reviews WHERE owner=? AND (authority<>? OR NOT "+undecidedStates+") AND plan NOT IN (SELECT value FROM json_each(?)) ORDER BY "+undecidedStates+",state='partial',rowid LIMIT 1)", r.entry.Key, r.entry.root.Authority, ids)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+	}
 }
 
 func (r *Reviews) reserve(ctx context.Context, n int) error {

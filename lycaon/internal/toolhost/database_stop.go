@@ -60,6 +60,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		code = policycode.CommandDatabaseStateUnverified
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
+	case shell.ReviewsFull:
+		data["database_reviews_full"] = true
 	case shell.ReviewDenied:
 		data["database_denied"] = true
 	case shell.Admission:
