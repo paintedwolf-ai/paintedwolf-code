@@ -298,10 +298,11 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Epoch:     repochange.CurrentEpoch(rootPath).Value,
 					Lane:      rootPath,
 					Priority:  backgroundwork.PriorityProactive,
-					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata, backgroundwork.ResourceCPU},
 				})
 			},
-			StampOf: fileStampOf,
+			YieldBackground: yieldMetadata,
+			StampOf:         fileStampOf,
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
 					return false

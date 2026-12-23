@@ -124,7 +124,7 @@ type f19DeclHarness struct {
 	origMod         time.Time
 	rootID          string
 	pinnedChanged   *atomic.Int64
-	clock           *atomic.Int64
+	floor           *atomic.Int64 // zero: the platform cannot promise one
 	onStamp         *atomic.Pointer[context.CancelFunc]
 	maxFileBytes    int64
 	ext             *stubDeclExtractor
@@ -133,10 +133,13 @@ type f19DeclHarness struct {
 	catalogMetaOnly bool
 }
 
-func newF19DeclManager(storeDir string, pinnedChanged, clock *atomic.Int64, onStamp *atomic.Pointer[context.CancelFunc]) *declindex.Manager {
+func newF19DeclManager(storeDir string, pinnedChanged, floor *atomic.Int64, onStamp *atomic.Pointer[context.CancelFunc]) *declindex.Manager {
 	return declindex.NewManager(declindex.Host{
 		DirPath: func() (string, error) { return storeDir, nil },
-		Now:     func() time.Time { return time.Unix(0, clock.Load()) },
+		ChangeFloor: func(*os.File) (int64, bool) {
+			at := floor.Load()
+			return at, at != 0
+		},
 		StampOf: func(info os.FileInfo) declindex.FileStamp {
 			if hook := onStamp.Load(); hook != nil {
 				(*hook)()
@@ -175,9 +178,9 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 	testutil.FailErr(t, "age target mtime", os.Chtimes(target, origMod, origMod))
 	testutil.FailErr(t, "age hidden mtime", os.Chtimes(hidden, origMod, origMod))
 
-	pinnedChanged, clock := &atomic.Int64{}, &atomic.Int64{}
+	pinnedChanged, floor := &atomic.Int64{}, &atomic.Int64{}
 	onStamp := &atomic.Pointer[context.CancelFunc]{}
-	clock.Store(time.Now().UnixNano())
+	floor.Store(time.Now().UnixNano())
 	catIdx := &staticCatalogMetaIndex{
 		instance: 1,
 		rootDir:  rootDir,
@@ -192,10 +195,10 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 		origMod:         origMod,
 		rootID:          t.Name(),
 		pinnedChanged:   pinnedChanged,
-		clock:           clock,
+		floor:           floor,
 		onStamp:         onStamp,
 		ext:             &stubDeclExtractor{version: "f19-v1"},
-		mgr:             newF19DeclManager(storeDir, pinnedChanged, clock, onStamp),
+		mgr:             newF19DeclManager(storeDir, pinnedChanged, floor, onStamp),
 		catIdx:          catIdx,
 		catalogMetaOnly: catalogMetaOnly,
 	}
@@ -210,7 +213,7 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 func (h *f19DeclHarness) reopenManager(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "drain old manager", h.mgr.Drain(t.Context()))
-	h.mgr = newF19DeclManager(h.storeDir, h.pinnedChanged, h.clock, h.onStamp)
+	h.mgr = newF19DeclManager(h.storeDir, h.pinnedChanged, h.floor, h.onStamp)
 }
 
 func (h *f19DeclHarness) query(t *testing.T, drafts map[string]string) declindex.DeclarationResult {
@@ -286,8 +289,8 @@ func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 	h := newF19DeclHarness(t, catalogMetaOnly)
 	agedTick := time.Now().Add(-time.Hour).UnixNano()
 	h.pinnedChanged.Store(agedTick)
-	// Every read happens inside the settle margin, so rows stay provisional.
-	h.clock.Store(agedTick + int64(10*time.Second))
+	// Another program could change the file unseen, so rows stay provisional.
+	h.floor.Store(0)
 
 	// 1. Initial read matches independent oracle without tree walks under catalog-only discovery.
 	r1 := h.query(t, nil)
@@ -305,12 +308,12 @@ func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 	}
 	h.assertMatchesOracle(t, "unchanged", rUnchanged, nil)
 
-	// 3. In-place overwrite inside the margin with identical size, mtime, ctime, mode, dev and ino: the digest catches it.
+	// 3. In-place overwrite by such a program with identical size, mtime, ctime, mode, dev and ino: the digest catches it.
 	h.overwritePreservedMtime(t, "DECL function BBBB\n")
 	r2 := h.query(t, nil)
-	h.assertMatchesOracle(t, "after in-place overwrite inside the margin", r2, nil)
+	h.assertMatchesOracle(t, "after unseen in-place overwrite", r2, nil)
 	if r2.FilesScanned < 1 {
-		t.Fatalf("expected rescan after overwrite inside the margin, got FilesScanned=%d", r2.FilesScanned)
+		t.Fatalf("expected rescan after unseen overwrite, got FilesScanned=%d", r2.FilesScanned)
 	}
 
 	// 4. Manager reopen after identical-stamp in-place replacement (persisted content witness survives reopen).
@@ -502,8 +505,7 @@ func checkF19IsolationDraftsAndRevocation(t *testing.T, h *f19DeclHarness) {
 // identical-metadata in-place overwrites, manager reopens, absent content
 // witnesses, same-tick atomic rename replacements, competing publications,
 // excluded-file mutations, draft overlays, and permission revocations. It also
-// proves which files a lookup opens. A row older than the settle margin is not
-// read again: ordinary writes cannot change bytes under the same key by then.
+// proves which files a lookup opens.
 func TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T) {
 	t.Run("cold_walk", func(t *testing.T) {
 		checkF19DeclarationMode(t, false)
@@ -514,9 +516,6 @@ func TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T)
 	for _, metaOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("settling/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
 			checkF19Settling(t, metaOnly)
-		})
-		t.Run(fmt.Sprintf("future_ctime/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
-			checkF19FutureChangeTime(t, metaOnly)
 		})
 	}
 	t.Run("cancellation", checkF19CancellationBetweenFiles)
@@ -534,9 +533,8 @@ func (h *f19DeclHarness) addFiles(t *testing.T, count int, body string) {
 func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	h := newF19DeclHarness(t, catalogMetaOnly)
 	h.addFiles(t, 2, "DECL function Extra\n")
-	changed := time.Now().Add(-time.Hour)
-	at := func(age time.Duration) { h.clock.Store(changed.Add(age).UnixNano()) }
-	h.pinnedChanged.Store(changed.UnixNano())
+	changed := time.Unix(1_700_000_000, 123_456_789).UnixNano()
+	h.pinnedChanged.Store(changed)
 	const files = 3
 	opens := func(label string, want int64) {
 		t.Helper()
@@ -546,12 +544,22 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 		}
 	}
 
-	at(time.Second)
+	h.floor.Store(changed)
 	h.query(t, nil)
-	at(time.Minute - time.Nanosecond)
-	opens("inside the margin", files)
-	opens("still inside the margin", files)
-	at(time.Minute)
+	opens("changed in the clock tick of the read", files)
+	h.floor.Store(changed - int64(time.Hour))
+	opens("ctime in the future of the read", files)
+	h.floor.Store(0)
+	opens("no change floor", files)
+	whole := int64(1_700_000_000 * time.Second)
+	h.floor.Store(changed + 1)
+	h.pinnedChanged.Store(whole)
+	h.query(t, nil)
+	opens("ctime rounded to a second", files)
+	h.pinnedChanged.Store(changed)
+	h.floor.Store(changed)
+	h.query(t, nil)
+	h.floor.Store(changed + 1)
 	opens("settling", files)
 	opens("settled", 0)
 	h.reopenManager(t)
@@ -596,26 +604,11 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	h.assertMatchesOracle(t, "after the limit rose", h.query(t, nil), nil)
 }
 
-// A ctime later than the read, from a skewed or corrected clock, says nothing
-// about which bytes were read.
-func checkF19FutureChangeTime(t *testing.T, catalogMetaOnly bool) {
-	h := newF19DeclHarness(t, catalogMetaOnly)
-	h.pinnedChanged.Store(h.clock.Load() + int64(time.Hour))
-	h.query(t, nil)
-	for range 2 {
-		if got := h.opensDuring(t); got != 1 {
-			t.Fatalf("future ctime opened %d files, want 1", got)
-		}
-	}
-	h.overwritePreservedMtime(t, "DECL function BBBB\n")
-	h.assertMatchesOracle(t, "after overwrite under a future ctime", h.query(t, nil), nil)
-}
-
 func checkF19CancellationBetweenFiles(t *testing.T) {
 	h := newF19DeclHarness(t, true)
 	const extra = 200
 	h.addFiles(t, extra, "DECL function Extra\n")
-	h.pinnedChanged.Store(h.clock.Load())
+	h.floor.Store(0)
 	h.query(t, nil)
 
 	ctx, cancel := context.WithCancel(t.Context())

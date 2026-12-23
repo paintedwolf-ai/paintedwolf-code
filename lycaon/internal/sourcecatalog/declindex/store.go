@@ -71,11 +71,18 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	return defaultFileStamp(info)
 }
 
-func (m *Manager) now() time.Time {
-	if m != nil && m.host.Now != nil {
-		return m.host.Now()
+func (m *Manager) changeFloor(file *os.File) (int64, bool) {
+	if m != nil && m.host.ChangeFloor != nil {
+		return m.host.ChangeFloor(file)
 	}
-	return time.Now()
+	return defaultChangeFloor(file)
+}
+
+func (m *Manager) yieldBackground(ctx context.Context) error {
+	if m.host.YieldBackground != nil {
+		return m.host.YieldBackground(ctx)
+	}
+	return ctx.Err()
 }
 
 func (m *Manager) pathAllowed(rel string, scope Scope) bool {

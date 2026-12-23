@@ -10,25 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
-
-// settleMargin is how much older than a read a file's ctime must be before an
-// unchanged revision key alone proves unchanged bytes. Until then the stored row
-// is provisional and its digest is compared again.
-//
-// A clock step would cover ordinary writes that share a coarse ctime. A program
-// writing through a memory map moves ctime only on its first store to a page,
-// and again only after Linux writes that page back, 30 seconds later by default.
-// macOS moves ctime when the program flushes its mapped writes, however long that
-// takes, so rows there can be old until it does.
-const settleMargin = 60 * time.Second
-
-// settledAt reports whether bytes read at readAt can be trusted by revision key
-// alone. A missing ctime, or one in the future of the read, never settles.
-func settledAt(stamp FileStamp, readAt time.Time) bool {
-	return stamp.Changed != 0 && stamp.Changed <= readAt.Add(-settleMargin).UnixNano()
-}
 
 func contentSHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -49,12 +31,12 @@ type persistedRows struct {
 	osRoot   *os.Root
 	opener   *rootFileOpener
 	stampOf  func(os.FileInfo) FileStamp
-	now      func() time.Time
+	floorOf  func(*os.File) (int64, bool)
 	maxBytes int64
 }
 
 // verdict is the outcome of checking one stored row. settles marks a
-// provisional row whose digest matched after its margin had passed.
+// provisional row whose digest matched when later changes must show in its key.
 type verdict struct {
 	reuse   bool
 	settles bool
@@ -99,12 +81,12 @@ func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
 }
 
 func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fileRecord) verdict {
-	readAt := p.now()
 	file, err := openRegularInRoot(p.osRoot, p.opener, fsPath)
 	if err != nil {
 		return verdict{}
 	}
 	defer func() { _ = file.Close() }()
+	floor, known := p.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil || !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return verdict{}
@@ -117,7 +99,7 @@ func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fil
 	if err != nil || contentSHA256Hex(data) != rec.contentSHA256 {
 		return verdict{}
 	}
-	return verdict{reuse: true, settles: settledAt(stamp, readAt)}
+	return verdict{reuse: true, settles: settledBy(stamp, floor, known)}
 }
 
 // checkAll checks files[i] against recs[i] with bounded concurrency, stopping

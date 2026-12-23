@@ -160,8 +160,13 @@ type Host struct {
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int
-	// Now supplies the read time compared with a file's ctime; nil uses the system clock.
-	Now func() time.Time
+	// YieldBackground gives up the scan's admission and waits to be admitted
+	// again, so that more urgent work goes first.
+	YieldBackground func(ctx context.Context) error
+	// ChangeFloor returns a time that ctime must reach on any later change to
+	// the open file, or false when the platform cannot promise one. Nil uses
+	// the platform's own answer.
+	ChangeFloor func(*os.File) (int64, bool)
 }
 
 // Query selects declarations from a root's declaration inventory.
@@ -204,6 +209,9 @@ type fileRecord struct {
 	path          string
 	revisionKey   string
 	contentSHA256 string
+	// settled means the bytes were read while any later change had to move
+	// ctime, so a matching revisionKey is enough. On macOS that excludes changes
+	// another program holds unflushed in a memory map.
 	settled       bool
 	parserVersion string
 	state         DeclarationState
@@ -223,8 +231,6 @@ type fileUpdate struct {
 	verifiedSeq   uint64
 	writeGen      uint64
 	rows          []DeclarationRow
-	// stamp belongs to the bytes contentSHA256 covers.
-	stamp FileStamp
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64

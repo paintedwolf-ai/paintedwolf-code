@@ -57,7 +57,7 @@ func scanBatches(
 	if ce, ok := extractor.(ConcurrentDeclarationExtractor); ok && ce.ConcurrentSafe() {
 		scanWorkers = recheckWorkers
 	}
-	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, now: m.now, maxBytes: maxBytes}
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, floorOf: m.changeFloor, maxBytes: maxBytes}
 
 	publishChunk := func(updates []fileUpdate) error {
 		if len(updates) == 0 {
@@ -180,23 +180,12 @@ func scanBatches(
 			return finishPipeline(cancelErr)
 		}
 		if backgroundWarm && end < len(stale) {
-			if err := waitBackgroundYield(ctx); err != nil {
+			if err := m.yieldBackground(ctx); err != nil {
 				return scanned, lastRev, pubErrors, pubReasons, err
 			}
 		}
 	}
 	return finishPipeline(nil)
-}
-
-func waitBackgroundYield(ctx context.Context) error {
-	timer := time.NewTimer(2 * time.Millisecond)
-	select {
-	case <-ctx.Done():
-		timer.Stop()
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
 
 func scanChunk(
@@ -218,10 +207,7 @@ func scanChunk(
 			stored.check(f, rec).reuse
 	}
 	scan := func(f DiscoveredFile) fileUpdate {
-		readAt := stored.now()
-		u := scanOneFile(ctx, stored.osRoot, stored.opener, f, extractor, stored.stampOf, verifiedSeq, scanGen, stored.maxBytes)
-		u.settled = u.contentSHA256 != "" && settledAt(u.stamp, readAt)
-		return u
+		return scanOneFile(ctx, stored, f, extractor, verifiedSeq, scanGen)
 	}
 	if workers <= 1 || len(chunk) <= 1 {
 		updates := make([]fileUpdate, 0, len(chunk))
@@ -449,15 +435,13 @@ func validateRecheckedMetadata(
 // files as empty/complete.
 func scanOneFile(
 	ctx context.Context,
-	osRoot *os.Root,
-	opener *rootFileOpener,
+	stored persistedRows,
 	f DiscoveredFile,
 	extractor DeclarationExtractor,
-	stampOf func(os.FileInfo) FileStamp,
 	verifiedSeq uint64,
 	writeGen uint64,
-	maxBytes int64,
 ) fileUpdate {
+	osRoot, opener, stampOf, maxBytes := stored.osRoot, stored.opener, stored.stampOf, stored.maxBytes
 	fsPath := filepath.FromSlash(f.Path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
@@ -493,6 +477,8 @@ func scanOneFile(
 	}
 	defer func() { _ = file.Close() }()
 
+	// Taken before the stamp and the read, so it bounds every change after them.
+	floor, known := stored.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil {
 		return fileUpdate{
@@ -505,6 +491,7 @@ func scanOneFile(
 		}
 	}
 	openedStamp := stampOf(openedInfo)
+	settled := settledBy(openedStamp, floor, known)
 	revKey := FormatRevisionKey(openedInfo, openedStamp)
 	if !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return fileUpdate{
@@ -540,7 +527,7 @@ func scanOneFile(
 			writeGen:    writeGen,
 			// Covers the bytes read, so an unchanged oversized file can settle.
 			contentSHA256: contentSHA256Hex(data),
-			stamp:         openedStamp,
+			settled:       settled,
 		}
 	}
 
@@ -565,7 +552,7 @@ func scanOneFile(
 		}
 		// Without a digest the row is never reused, so the file is tried again.
 		if ext.SyntaxError {
-			u.contentSHA256, u.stamp = contentDigest, openedStamp
+			u.contentSHA256, u.settled = contentDigest, settled
 		}
 		return u
 	}
@@ -578,7 +565,7 @@ func scanOneFile(
 			verifiedSeq:   verifiedSeq,
 			writeGen:      writeGen,
 			openedInfo:    openedInfo,
-			stamp:         openedStamp,
+			settled:       settled,
 			readBytes:     int64(len(data)),
 		}
 	}
@@ -592,7 +579,7 @@ func scanOneFile(
 			verifiedSeq:   verifiedSeq,
 			writeGen:      writeGen,
 			openedInfo:    openedInfo,
-			stamp:         openedStamp,
+			settled:       settled,
 			readBytes:     int64(len(data)),
 		}
 	}
@@ -605,7 +592,7 @@ func scanOneFile(
 		writeGen:      writeGen,
 		rows:          rows,
 		openedInfo:    openedInfo,
-		stamp:         openedStamp,
+		settled:       settled,
 		readBytes:     int64(len(data)),
 	}
 }

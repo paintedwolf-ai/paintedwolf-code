@@ -206,6 +206,14 @@ func (w *metadataWork) next(ctx context.Context) error {
 	return nil
 }
 
+// yieldMetadata ends the current batch early, so the broker decides who goes next.
+func yieldMetadata(ctx context.Context) error {
+	if w, ok := ctx.Value(metadataWorkKey{}).(*metadataWork); ok {
+		w.remaining = 0
+	}
+	return nextMetadataEntry(ctx)
+}
+
 func nextMetadataEntry(ctx context.Context) error {
 	if w, ok := ctx.Value(metadataWorkKey{}).(*metadataWork); ok {
 		return w.next(ctx)
