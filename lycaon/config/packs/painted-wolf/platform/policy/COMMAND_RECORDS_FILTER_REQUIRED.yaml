@@ -27,7 +27,7 @@ x-paintedwolf-scenarios:
       database_relation: observation_lines
       records_required: handle_id
       records_example: "SELECT r.* FROM (SELECT handle_id AS v0 FROM observations WHERE handle_id IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS s0 CROSS JOIN observation_lines AS r WHERE r.handle_id = s0.v0 LIMIT 20"
-      database_discovery: '@db/records.db'
+      database_discovery: '"$db/records.db"'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
