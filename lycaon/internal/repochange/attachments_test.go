@@ -7,11 +7,18 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func newWatcherRegistry() *watcherRegistry {
 	return newWatcherRegistryWithAttachments(&attachmentRegistry{})
+}
+
+func newLimitedWatcherRegistry(maxDirs, budget int) *watcherRegistry {
+	r := newWatcherRegistry()
+	r.maxDirs, r.budget = maxDirs, descriptors.NewWatchRegistrations(budget)
+	return r
 }
 
 func (r *watcherRegistry) SetAttachments(attached Attachments) func() {
