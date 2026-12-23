@@ -50,9 +50,10 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 	}
 	budget, err := databaseBudget()
 	testutil.FailErr(t, "budget", err)
+	open := func() (*workspace.Frame, error) { return d.Capture(ctx, reg, reg.inv.Scope) }
 	capture := func() *workspace.Frame {
 		t.Helper()
-		f, err := d.Capture(ctx, reg, reg.inv.Scope)
+		f, err := open()
 		testutil.FailErr(t, "capture", err)
 		return f
 	}
@@ -71,7 +72,7 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 
 	check := func(f *workspace.Frame, entries []string, gaps map[string]wire.DatabaseGap) {
 		t.Helper()
-		out, err := listDatabases(ctx, f, budget)
+		out, err := listDatabases(ctx, f, open, budget)
 		testutil.FailErr(t, "list", err)
 		if len(out.Entries) != len(entries) || len(out.Coverage.Gaps) != len(gaps) {
 			t.Fatalf("list = %+v, want entries %v gaps %v", out, entries, gaps)
@@ -109,15 +110,16 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{
 		"healthy": {Scope: wire.DatabaseGapScopePlans, Reason: wire.DatabaseGapUnavailable},
 		"damaged": database(wire.DatabaseGapRecovery),
+		"moving":  database(wire.DatabaseGapChanged),
 	})
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if out, err := listDatabases(canceled, f, budget); !errors.Is(err, context.Canceled) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
+	if out, err := listDatabases(canceled, f, open, budget); !errors.Is(err, context.Canceled) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
 		t.Fatalf("canceled list = %+v, %v", out, err)
 	}
 	reg.err = errors.New("registry store failed")
-	if out, err := listDatabases(ctx, f, budget); !errors.Is(err, reg.err) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
+	if out, err := listDatabases(ctx, f, open, budget); !errors.Is(err, reg.err) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
 		t.Fatalf("list without a registry = %+v, %v", out, err)
 	}
 }

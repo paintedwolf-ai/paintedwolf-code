@@ -112,7 +112,10 @@ func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 		testutil.FailErr(t, "guard", err)
 	}
 	r.Roots[0].Visible = false
-	for _, keys := range [][]string{{first, peer}, {first, "unknown"}, nil} {
+	if err := f.Guard(t.Context(), []string{first, peer}, publish); !errors.Is(err, workspace.ErrStale) {
+		t.Fatalf("withdrawn permission=%v", err)
+	}
+	for _, keys := range [][]string{{first, "unknown"}, nil} {
 		if err := f.Guard(t.Context(), keys, publish); !errors.Is(err, workspace.ErrUnavailable) {
 			t.Fatalf("denial=%v", err)
 		}
@@ -229,7 +232,7 @@ func TestLegacyNamespaceAndWorkerIsolation(t *testing.T) {
 	}
 	r.Generation++
 	r.Roots = append(r.Roots, root("z", "Db_3"))
-	if err := next.Guard(t.Context(), []string{next.Entries()[0].Key}, func() error { t.Fatal("colliding namespace"); return nil }); !errors.Is(err, workspace.ErrUnavailable) {
+	if err := next.Guard(t.Context(), []string{next.Entries()[0].Key}, func() error { t.Fatal("colliding namespace"); return nil }); !errors.Is(err, workspace.ErrStale) {
 		t.Fatalf("unexpected area result: %v", err)
 	}
 }
@@ -297,7 +300,7 @@ func TestDirectoryReservationSurvivesRestartAndRejectsRetiredAndReplacedBindings
 	if err := os.Mkdir(dir, 0700); err != nil {
 		testutil.FailErr(t, "mkdir", err)
 	}
-	if err := f.Guard(ctx, []string{key}, func() error { t.Fatal("accepted replacement"); return nil }); !errors.Is(err, workspace.ErrUnavailable) {
+	if err := f.Guard(ctx, []string{key}, func() error { t.Fatal("accepted replacement"); return nil }); !errors.Is(err, workspace.ErrUnreadable) {
 		t.Fatalf("unexpected area result: %v", err)
 	}
 }
