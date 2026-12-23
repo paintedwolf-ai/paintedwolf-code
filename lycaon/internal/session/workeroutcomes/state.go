@@ -465,7 +465,7 @@ func (m *State) ShouldNudge(
 	completingJobID = strings.TrimSpace(completingJobID)
 	if completingJobID != "" && m.workers != nil {
 		if task, ok := m.workers.Get(completingJobID); ok && task != nil {
-			return TaskResultWakesCoordinator(task)
+			return TaskResultStanding(task).StartsCoordinatorTurn()
 		}
 		return true
 	}

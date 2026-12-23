@@ -748,22 +748,6 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 	return i, err
 }
 
-const getWorkerJobBinding = `-- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
-FROM worker_jobs WHERE id = ?
-`
-
-type GetWorkerJobBindingRow struct {
-	ParentSessionID string `json:"parent_session_id"`
-	ChildSessionID  string `json:"child_session_id"`
-}
-
-func (q *Queries) GetWorkerJobBinding(ctx context.Context, id string) (GetWorkerJobBindingRow, error) {
-	row := q.db.QueryRowContext(ctx, getWorkerJobBinding, id)
-	var i GetWorkerJobBindingRow
-	err := row.Scan(&i.ParentSessionID, &i.ChildSessionID)
-	return i, err
-}
 
 const getWorkerJobNames = `-- name: GetWorkerJobNames :one
 SELECT w.name,

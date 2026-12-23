@@ -497,3 +497,26 @@ func TestSessionOutcomeBridgeSettlesWatchesOfEveryEndedJob(t *testing.T) {
 		})
 	}
 }
+
+// A leg is finished only by a result that finished its assignment, not by one the host ended.
+func TestLegNoticeReportsOnlyAFinishedAssignment(t *testing.T) {
+	for _, tc := range []struct {
+		provenance api.WorkerResultProvenance
+		finished   bool
+	}{
+		{api.WorkerResultProvenanceCompleteLeg, true},
+		{api.WorkerResultProvenanceSpendLimit, false},
+		{api.WorkerResultProvenanceReportMissing, false},
+	} {
+		mock := &partWakeBridgeMock{shouldNudge: true, tasks: map[string]workeroutcomes.SummaryInput{
+			"job": {ParentSessionID: "parent-1", JobID: "job", LegID: "leg-1", Round: 1, ResultHandle: "result"},
+		}}
+		bridge := &SessionOutcomeBridge{Workers: mock, Loop: mock, Results: mock, State: mock, Closure: mock}
+		testutil.FailErr(t, "deliver", bridge.OnWorkerComplete(t.Context(), "job", api.WorkerResult{
+			Status: string(api.WorkerSummaryStatusComplete), Provenance: tc.provenance,
+		}))
+		if len(mock.legWakes) != 1 || mock.legWakes[0].legFinished != tc.finished {
+			t.Fatalf("%s: leg notices = %+v, want one with finished=%v", tc.provenance, mock.legWakes, tc.finished)
+		}
+	}
+}

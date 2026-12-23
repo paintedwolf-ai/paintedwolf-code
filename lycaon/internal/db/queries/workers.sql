@@ -306,10 +306,6 @@ SELECT project_id, COALESCE(parent_session_id, '') AS parent_session_id FROM ses
 -- name: GetWorkflowRunSessionID :one
 SELECT session_id FROM workflow_runs WHERE id = ?;
 
--- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
-FROM worker_jobs WHERE id = ?;
-
 -- name: GetLandedChangeJobID :one
 SELECT worker_job_id FROM landed_changes WHERE id = ?;
 

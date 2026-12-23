@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -232,6 +233,51 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		f.assertStopRecordedAt(t, 0)
 		f.assertOutstanding(t, after)
 	})
+}
+
+// A stop that lands after a job is queued and before its round is admitted
+// leaves no open round behind, however far the stop got, and the worker takes
+// its next round.
+func TestStopBetweenQueueingAndAdmissionBeginsNoRound(t *testing.T) {
+	for name, stop := range map[string]func(*settlementFixture) error{
+		"requested": func(f *settlementFixture) error {
+			_, err := f.q.RequestCancellation(t.Context(), "job-1")
+			return err
+		},
+		"settled": func(f *settlementFixture) error { return f.q.Cancel(t.Context(), "job-1", nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			enqueue := func(jobID string) {
+				_, err := f.q.Enqueue(t.Context(), api.WorkerTask{
+					ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: f.coord.SessionID, ChildSessionID: f.child.SessionID,
+					AgentType: "repo-researcher", Prompt: "work", Brief: "Inspect parser", Status: api.WorkerStatusHeld,
+					ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+				})
+				testutil.FailErr(t, "enqueue "+jobID, err)
+			}
+			admit := func(jobID string) error {
+				_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, f.worker.WorkerID, workerrecords.RoundSpec{
+					JobID: jobID, Instruction: "carry on", ExecutionTarget: "local",
+				})
+				return err
+			}
+			enqueue("job-1")
+			testutil.FailErr(t, "stop", stop(f))
+			if err := admit("job-1"); !errors.Is(err, workerrecords.ErrJobEnded) {
+				t.Fatalf("admit a stopped job = %v, want %v", err, workerrecords.ErrJobEnded)
+			}
+			f.assertOutstanding(t)
+
+			enqueue("job-2")
+			testutil.FailErr(t, "admit the next round", admit("job-2"))
+			rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
+			testutil.FailErr(t, "rounds", err)
+			if len(rounds) != 1 || rounds[0].JobID != "job-2" {
+				t.Fatalf("rounds = %+v, want one on job-2", rounds)
+			}
+		})
+	}
 }
 
 // The coordinator's own stop accounts for the result it ends. A stop by anyone

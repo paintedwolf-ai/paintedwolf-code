@@ -68,7 +68,7 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 		return true, facts, nil
 	}
 	if m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil && !TaskResultWakesCoordinator(task) {
+		if task, ok := m.tasks.Get(jobID); ok && task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
 			return false, facts, nil
 		}
 	}
@@ -160,7 +160,7 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 	var attempt int
 	var decision api.WorkerDecisionRequest
 	if m.tasks != nil {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil && !TaskResultWakesCoordinator(task) {
+		if task, ok := m.tasks.Get(jobID); ok && task != nil && !TaskResultStanding(task).StartsCoordinatorTurn() {
 			return CompletionObservation{Owed: false, Facts: facts}, nil
 		}
 	}

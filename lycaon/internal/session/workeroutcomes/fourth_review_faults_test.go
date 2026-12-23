@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -161,9 +160,6 @@ func TestFourthReview_NeedFromRecordsClearedByInstructCloseOrDeal(t *testing.T) 
 
 // Fourth-review fault 4b: Canceled worker does not need the coordinator.
 func TestFourthReview_CanceledWorkerDoesNotNeedCoordinator(t *testing.T) {
-	if workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusCanceled, "", 0, "") {
-		t.Fatal("canceled worker must not need coordinator")
-	}
 	rounds := []workeroutcomes.WorkerRoundFact{{
 		WorkerRecordID: "w-cancel",
 		JobID:          "job-cancel",
@@ -177,41 +173,6 @@ func TestFourthReview_CanceledWorkerDoesNotNeedCoordinator(t *testing.T) {
 	}
 	if !workeroutcomes.WorkerRoundStoppedWithWorkLeft(rounds[0]) {
 		t.Fatal("canceled worker with no next round is stopped with work left (P32)")
-	}
-}
-
-// D57 (Fourth-review fault 5): complete with next_round is not assignment complete.
-func TestFourthReview_CompleteWithNextRoundIsNotAssignmentComplete(t *testing.T) {
-	task := &api.WorkerTask{
-		ID:             "job-1",
-		WorkerRecordID: "w-1",
-		Round:          1,
-		Status:         api.WorkerStatusComplete,
-		Result: &api.WorkerResult{
-			Status:           string(api.WorkerSummaryStatusComplete),
-			NextRound:        2,
-			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-		},
-	}
-	in := workeroutcomes.SummaryInput{
-		JobID:          "job-1",
-		WorkerRecordID: "w-1",
-		Round:          1,
-		NextRound:      2,
-		Status:         string(api.WorkerSummaryStatusComplete),
-		Report:         workercompletion.WorkerCompletionReport{LegStatus: "complete"},
-	}
-	if workeroutcomes.AssignmentComplete(api.WorkerStatusComplete, api.WorkerSummaryStatusComplete, "complete", false, 2, "") {
-		t.Fatal("AssignmentComplete must be false when next_round > 0")
-	}
-	if workeroutcomes.TaskResultWakesCoordinator(task) {
-		t.Fatal("complete with next_round must not wake coordinator (TaskResultWakesCoordinator)")
-	}
-	if workeroutcomes.SummaryInputWakesCoordinator(in, string(api.WorkerSummaryStatusComplete)) {
-		t.Fatal("complete with next_round must not wake coordinator (SummaryInputWakesCoordinator)")
-	}
-	if workeroutcomes.SummaryInputAssignmentComplete(in, string(api.WorkerSummaryStatusComplete)) {
-		t.Fatal("complete with next_round must not report assignment complete")
 	}
 }
 

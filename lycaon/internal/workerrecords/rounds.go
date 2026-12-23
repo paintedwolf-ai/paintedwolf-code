@@ -167,20 +167,25 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
 	}
-	job, err := q.GetWorkerJobBinding(ctx, spec.JobID)
+	job, err := q.GetWorkerJob(ctx, spec.JobID)
 	if db.IsNoRows(err) {
 		return RoundReceipt{}, ErrJobBinding
 	}
 	if err != nil {
 		return RoundReceipt{}, err
 	}
-	if job.ParentSessionID != w.SessionID || (job.ChildSessionID != "" && w.ChildSessionID.Valid && job.ChildSessionID != w.ChildSessionID.String) {
+	child := db.StringFromNull(job.ChildSessionID)
+	if db.StringFromNull(job.ParentSessionID) != w.SessionID || (child != "" && w.ChildSessionID.Valid && child != w.ChildSessionID.String) {
 		return RoundReceipt{}, ErrJobBinding
 	}
 	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
 		return RoundReceipt{}, ErrJobBinding
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
+	}
+	// Nothing settles a round admitted after its job ended.
+	if jobEnded(job) {
+		return RoundReceipt{}, ErrJobEnded
 	}
 	if spec.Instruction == "" && spec.InstructionLastSeq >= w.NextMessageSeq {
 		return RoundReceipt{}, ErrInvalidRound
@@ -247,6 +252,15 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}
 	}
 	return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}, nil
+}
+
+func jobEnded(job db.WorkerJobs) bool {
+	switch api.WorkerStatus(job.Status) {
+	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
+		return true
+	case api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting:
+	}
+	return job.CancelRequestedAt.Valid
 }
 
 func admissionWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
