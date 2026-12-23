@@ -90,7 +90,7 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 		return InventoryPreview{}, err
 	}
 	if !inventory.Settled {
-		return InventoryPreview{}, &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictScansPendingCode}
+		return InventoryPreview{}, &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending}
 	}
 	scoped, err := scopeInventory(inventory, scope)
 	if err != nil {

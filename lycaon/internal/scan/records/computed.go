@@ -46,9 +46,14 @@ func severityCounts(s api.CodeScan) []severityCount {
 	return out
 }
 
-// visibleScan reads one scan as the reader sees it. The stored counts of a scan
-// whose findings are gone can no longer be filtered; its coverage is unknown,
-// so no answer about it claims to be whole.
+// countsUnchecked reports that a scan's findings are no longer stored, so its
+// counts cannot be narrowed to a reader or to open findings.
+func countsUnchecked(s api.CodeScan) bool {
+	return s.DetailPrunedAt != "" && s.FindingsCount > 0
+}
+
+// visibleScan reads one scan as the reader sees it. Counts that cannot be
+// checked leave its coverage unknown, so no answer about it claims to be whole.
 func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.InventoryScope, scanID string) (*api.CodeScan, bool, error) {
 	rec, err := p.Coordinator.Get(ctx, scanID)
 	if err != nil || rec == nil {
@@ -58,7 +63,9 @@ func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.Invento
 		if rec, err = p.Coordinator.Summary(ctx, scanID); err != nil || rec == nil {
 			return nil, false, err
 		}
-		rec.CoverageStatus = ""
+		if countsUnchecked(*rec) {
+			rec.CoverageStatus = ""
+		}
 		return rec, false, nil
 	}
 	scoped, withheld := visible.Scan(*rec)
@@ -150,7 +157,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if err != nil {
 		return nil, err
 	}
-	answer := answerScope{complete: covered.Complete && !withheld, withheld: withheld}
+	answer := answerScope{complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, countsUnchecked), withheld: withheld}
 	digest := scope.proofDigest(answer, Proof{
 		Operation:         "scan_totals_for_pass",
 		ResultDigest:      covered.ResultDigest,
