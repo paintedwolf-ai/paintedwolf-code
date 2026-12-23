@@ -2,6 +2,8 @@ package toolhost
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -12,9 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // buildPythonRoots constructs HostRootConfigs and host-spelled RootSpecs from
@@ -33,6 +37,10 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		if entry.Kind == projectpaths.PythonMountProject {
 			cfg = bindPythonRootPolicy(ctx, boundary, tc, cfg)
 		}
+		var materialize func(context.Context, string) error
+		if entry.Kind == projectpaths.PythonMountOutput {
+			materialize = versionFileMaterializer(boundary, tc)
+		}
 		roots = append(roots, cfg)
 		specs = append(specs, pythondocuments.RootSpec{
 			ID:          entry.RootID,
@@ -43,9 +51,27 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 			Folding:     layeredfs.ProbeNameFolding(dir),
 			Default:     entry.Active,
 			ReadOnly:    entry.ReadOnly,
+			Materialize: materialize,
 		})
 	}
 	return roots, specs
+}
+
+// versionFileMaterializer writes a retained version file under the output
+// folder when a guest first reads it.
+func versionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) func(context.Context, string) error {
+	return func(ctx context.Context, rel string) error {
+		if !strings.HasPrefix(rel, "versions/") {
+			return nil
+		}
+		auth := sourcerelations.ResolveVersionAuthority(ctx, boundary, tc)
+		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, auth, tc.Host.SessionOutputDir, rel)
+		var refused *toolrejection.ToolReject
+		if errors.As(err, &refused) {
+			return fmt.Errorf("%w: %w", fs.ErrPermission, err)
+		}
+		return err
+	}
 }
 
 // pythonUsableFolderVars returns the invocation's usable document variables

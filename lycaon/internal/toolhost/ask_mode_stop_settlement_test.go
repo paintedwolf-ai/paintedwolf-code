@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -18,9 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
-
-const operandInvalidCode = "COMMAND_OPERAND_INVALID"
 
 // toolRecordingGate collects the operations a program dispatched.
 type toolRecordingGate struct {
@@ -50,8 +50,8 @@ func (g *toolRecordingGate) take() []string {
 // Every approval, denial, host refusal and early consumer exit in Ask mode
 // ends in one program outcome, never an error from the call, and leaves no
 // child execution unsettled. A stop inside a stream still stops the program; a
-// consumer closing a stream early does not. The host refusal is the protected
-// session database operand, which the host refuses before any approval.
+// consumer closing a stream early does not. The host refusal is a raw read of
+// a session database, which the host refuses before any approval.
 func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 	const repeats = 3
 	f := newComposedProgramFixture(t)
@@ -131,8 +131,8 @@ func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 					source := shape(producer, reader+` "$db/root.db"`)
 					out := run(source)
 					stopped(source, out)
-					if out.StopCode != operandInvalidCode || out.Refusal == nil || out.Refusal.Code != operandInvalidCode {
-						t.Errorf("%s: want the host refusal %s, got %+v", source, operandInvalidCode, out)
+					if out.StopCode != policycode.CommandDatabaseOperandProtected.String() || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseOperandProtected.String() || out.Refusal.Details[string(projectpaths.DatabaseRawRead)] != true {
+						t.Errorf("%s: want the raw read refusal %s, got %+v", source, policycode.CommandDatabaseOperandProtected, out)
 					}
 					counts["host"]++
 				}

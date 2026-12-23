@@ -119,7 +119,8 @@ type SessionOwners interface {
 
 // programRun is one invocation's frozen frame, surface and ledger bindings.
 type programRun struct {
-	tool string
+	tool     string
+	boundary *sandbox.Boundary
 	// sessions reads the owning session, for Ask refusals that name its mode.
 	sessions SessionOwners
 	// windows holds source windows its operations returned, until output delivery.
@@ -221,7 +222,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run := &programRun{tool: tool, boundary: r.Boundary, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -437,7 +438,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
 		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
 	}
-	if scratchOnly {
+	if scratchOnly || (len(tc.Source.Roots) == 0 && tc.Host.Databases != nil && tc.Source.WorkerBranchRoot == "") {
 		root.Scope.RootID, root.Scope.BranchID = "", ""
 		root.Scope.Directory = paths.Cwd().Abs
 	}

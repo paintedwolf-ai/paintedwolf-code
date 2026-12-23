@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -375,7 +376,10 @@ func publishTurnReaderScalars(
 		offered, offeredSet, effectiveSchemas, command.externalExec,
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
-	orientTools := orderedEnabledTools([]string{"pack_board", "list_dir"}, offeredSet)
+	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
+	if offeredSet["command"] && readerRecordKinds(profile, host)[recordrelations.CoordinationKind] {
+		orientTools = append(orientTools, "command")
+	}
 
 	if err := firstErr(
 		PublishReaderScalar(buildPub, ReaderFactToolProfile, turn.ProfileID),
