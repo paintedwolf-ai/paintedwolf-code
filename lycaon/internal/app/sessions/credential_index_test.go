@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -269,7 +270,9 @@ func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 		t.Fatal("unadmitted project reported current")
 	}
 
-	// After Await, every admitted root is current.
+	// After Await, every admitted root is current. A file read in the clock tick
+	// of its last change never is, so let that tick pass.
+	repochangetest.Settle(t, root)
 	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
 	current, err = files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "check after admission", err)
@@ -289,6 +292,7 @@ func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 		t.Fatal("project with blocked refresh reported current")
 	}
 
+	repochangetest.Settle(t, root)
 	release()
 	testutil.FailErr(t, "settle refresh", awaitCredentials(t.Context(), files))
 	current, err = files.Current(t.Context(), "proj-1")
