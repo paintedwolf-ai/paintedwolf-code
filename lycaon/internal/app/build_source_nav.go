@@ -248,12 +248,12 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 }
 func reachManifest(ctx context.Context, projectID string, targetRoot projectroot.RootRef, rules settings.ReadPathRules, snap sourcecatalog.Snapshot) navcapture.CaptureManifest {
 	enumerated := snap.State == sourcecatalog.StateReady && !snap.RootBoundary && !snap.Moving
-	incompleteReason := ""
+	var incompleteReason navcapture.PartialReason
 	if !enumerated {
 		if snap.State == sourcecatalog.StateWarming {
-			incompleteReason = "indexing"
+			incompleteReason = navcapture.ReasonIndexing
 		} else {
-			incompleteReason = "manifest_incomplete"
+			incompleteReason = navcapture.ReasonManifestIncomplete
 		}
 	}
 
@@ -261,7 +261,7 @@ func reachManifest(ctx context.Context, projectID string, targetRoot projectroot
 	for _, entry := range snap.Entries {
 		if ctx.Err() != nil {
 			enumerated = false
-			incompleteReason = "canceled"
+			incompleteReason = navcapture.ReasonCanceled
 			break
 		}
 		if entry.RootID != targetRoot.ID {
@@ -270,7 +270,7 @@ func reachManifest(ctx context.Context, projectID string, targetRoot projectroot
 		if entry.Boundary {
 			enumerated = false
 			if incompleteReason == "" {
-				incompleteReason = "boundary_truncated"
+				incompleteReason = navcapture.ReasonBoundaryTruncated
 			}
 			continue
 		}

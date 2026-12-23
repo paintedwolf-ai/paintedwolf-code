@@ -28,18 +28,12 @@ type ReachListInput struct {
 func FormatReachList(in ReachListInput) string {
 	var b strings.Builder
 	cov := in.Result.Coverage
-	state := cov.State
-	if state == "" {
-		if cov.Complete {
-			state = "complete"
-		} else {
-			state = "partial"
-		}
+	state := "partial"
+	if cov.Complete {
+		state = "complete"
 	}
-	fmt.Fprintf(&b, "state: %s\n", sanitizeDisplay(state))
-	if cov.LanguageFamily != "" {
-		fmt.Fprintf(&b, "family: %s role: %s\n", sanitizeDisplay(cov.LanguageFamily), sanitizeDisplay(string(cov.Role)))
-	}
+	fmt.Fprintf(&b, "state: %s\n", state)
+	fmt.Fprintf(&b, "family: %s\n", sanitizeDisplay(cov.LanguageFamily))
 	if cov.ManifestEnumerated {
 		fmt.Fprintf(&b, "files: analyzed=%d eligible=%d pending=%d skipped=%d\n",
 			cov.AnalyzedFiles, cov.EligibleFiles, cov.PendingFiles, cov.SkippedFiles)
@@ -48,11 +42,9 @@ func FormatReachList(in ReachListInput) string {
 	}
 	fmt.Fprintf(&b, "matches: files=%d sites=%d\n", in.Result.DistinctFiles, in.Result.DistinctSites)
 	if cov.PartialReason != "" {
-		fmt.Fprintf(&b, "gap: %s\n", sanitizeDisplay(cov.PartialReason))
+		fmt.Fprintf(&b, "gap: %s\n", cov.PartialReason)
 	}
-	if in.Result.Ambiguity.MatchCriterion != "" {
-		fmt.Fprintf(&b, "criterion: %s\n", sanitizeDisplay(in.Result.Ambiguity.MatchCriterion))
-	}
+	fmt.Fprintf(&b, "criterion: %s\n", in.Result.Ambiguity.MatchCriterion)
 	if in.AreaDir != "" {
 		formatAreaHeader(&b, in)
 	}

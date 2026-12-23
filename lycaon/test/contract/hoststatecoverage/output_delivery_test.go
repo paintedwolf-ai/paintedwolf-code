@@ -83,8 +83,13 @@ func outputDecision(state string) *oar.Decision {
 		result.Rows = append(result.Rows, navcapture.ReachRow{Path: items[i], Name: "Resolve", Line: 12})
 	}
 	detail := sourcenav.FormatReachList(sourcenav.ReachListInput{Result: result})
-	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles,
-		Data: map[string]any{"grep_stopped_inputs": items, "grep_stopped_count": len(items), "grep_stopped_inputs_complete": cov.Complete},
+	total := guidance.UnknownListTotal
+	if cov.Complete {
+		total = len(items)
+	}
+	data := map[string]any{}
+	guidance.StateList(data, "grep_stopped_inputs", items, total)
+	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles, ReadsList: true, Data: data,
 		Copy: map[string]string{"message": "Search stopped", "what": detail, "cause": "Search budget reached."}}
 }
 

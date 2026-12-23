@@ -14,7 +14,6 @@ type rowDedupKey struct {
 // reachSelection holds the rows and declarations one query has taken from the
 // files read so far. Files enter whole: match reads one, accept takes it.
 type reachSelection struct {
-	role         ReachRole
 	normTargets  map[string]string
 	seenRows     map[rowDedupKey]struct{}
 	seenFiles    map[string]struct{}
@@ -22,9 +21,8 @@ type reachSelection struct {
 	rows         []ReachRow
 }
 
-func newReachSelection(role ReachRole, normTargets map[string]string) reachSelection {
+func newReachSelection(normTargets map[string]string) reachSelection {
 	return reachSelection{
-		role:         role,
 		normTargets:  normTargets,
 		seenRows:     make(map[rowDedupKey]struct{}),
 		seenFiles:    make(map[string]struct{}),
@@ -72,23 +70,12 @@ func (s *reachSelection) match(rootID, rel, contentID, lang string, captured Fil
 	}
 	for _, def := range captured.Definitions {
 		norm := filekind.NormalizeIdentifier(lang, def.Name)
-		if _, wanted := s.normTargets[norm]; !wanted {
-			continue
+		if _, wanted := s.normTargets[norm]; wanted {
+			found.decls = append(found.decls, norm)
 		}
-		found.decls = append(found.decls, norm)
-		if s.role != ReachRoleDefinition {
-			continue
-		}
-		line := def.NameLine
-		if line <= 0 {
-			line = def.FirstLine
-		}
-		add(def.Name, line, def.StartByte, def.EndByte)
 	}
-	if s.role == ReachRoleCall {
-		for _, call := range captured.Calls {
-			add(call.Name, call.Line, call.StartByte, call.EndByte)
-		}
+	for _, call := range captured.Calls {
+		add(call.Name, call.Line, call.StartByte, call.EndByte)
 	}
 	return found
 }
@@ -102,8 +89,4 @@ func (s *reachSelection) accept(found fileMatches) {
 		s.seenFiles[key.rootID+"\x00"+key.path] = struct{}{}
 		s.rows = append(s.rows, found.rows[i])
 	}
-}
-
-func (s *reachSelection) fold(rootID, rel, contentID, lang string, captured FileCapture) {
-	s.accept(s.match(rootID, rel, contentID, lang, captured))
 }

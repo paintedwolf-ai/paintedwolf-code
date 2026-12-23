@@ -2,33 +2,23 @@ package navcapture
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 )
 
-type snapshotFileOutcome struct {
-	file      PinnedFile
-	rel       string
-	lang      string
+// completedBuildFile is what a build keeps of a file it settled, so late
+// subscribers can replay it from the bounded cache without holding captures
+// outside the byte budget. skip is empty for a file that was analyzed.
+type completedBuildFile struct {
+	eligibleFile
 	contentID string
-	capture   FileCapture
-	skipped   bool
-	skipWhy   string
+	skip      PartialReason
 }
 
-// completedBuildFile retains only lightweight per-file metadata (no FileCapture
-// slices) so late subscribers can replay from the bounded LRU cache without
-// holding full captures outside the byte budget.
-type completedBuildFile struct {
-	file      PinnedFile
-	rel       string
-	lang      string
-	contentID string
-	skipped   bool
-	skipWhy   string
+type snapshotFileOutcome struct {
+	completedBuildFile
+	capture FileCapture
 }
 
 // snapshotBuild owns one shared incremental capture pass per
@@ -39,8 +29,6 @@ type snapshotBuild struct {
 	mu           sync.Mutex
 	key          string
 	scopeID      string
-	viewID       string
-	revision     uint64
 	family       string
 	manifest     CaptureManifest
 	index        *CaptureIndex
@@ -50,10 +38,8 @@ type snapshotBuild struct {
 	generation   uint64
 	completed    []completedBuildFile
 	retained     *retention
-	excludedFam  int
-	eligibleTot  int
 	finished     bool
-	partialWhy   string
+	partialWhy   PartialReason
 	changed      chan struct{}
 	done         chan struct{}
 	cancel       context.CancelFunc
@@ -66,27 +52,25 @@ func (b *snapshotBuild) notifyLocked() {
 	b.changed = make(chan struct{})
 }
 
-// ReachPreparation is one incremental selection view (target names, role,
+// ReachPreparation is one incremental selection view (target names and
 // exclusions) attached to a shared snapshotBuild.
 type ReachPreparation struct {
 	reachSelection
-	eligible          func() int
-	mu                sync.Mutex
-	build             *snapshotBuild
-	req               ReachRequest
-	excludePath       string
-	excludeSubtree    string
-	rowsDirty         bool
-	analyzedFiles     int
-	skippedFiles      int
-	processedEligible int
-	skipReason        string
-	quotaExceeded     bool
-	retained          *retention
-	catchingUp        bool
-	catchupCancel     context.CancelFunc
-	done              chan struct{}
-	unsubscribed      bool
+	eligible      func() int
+	mu            sync.Mutex
+	build         *snapshotBuild
+	req           ReachRequest
+	exclude       reachExclusion
+	rowsDirty     bool
+	analyzedFiles int
+	skippedFiles  int
+	skipReason    PartialReason
+	quotaExceeded bool
+	retained      *retention
+	catchingUp    bool
+	catchupCancel context.CancelFunc
+	done          chan struct{}
+	unsubscribed  bool
 }
 
 // StartPreparation attaches an incremental selection view to one shared bounded
@@ -94,31 +78,19 @@ type ReachPreparation struct {
 // Late subscribers catch up asynchronously under bounded background admission
 // without delaying the subscribing foreground call.
 func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest) *ReachPreparation {
-	role := req.Role
-	if role == "" {
-		role = ReachRoleCall
-	}
-	req.Role = role
 	family := filekind.LanguageFamily(req.Language)
 	key := snapshotBuildKey(req.Manifest, family)
-	maxFileBytes := req.MaxFileBytes
-	if maxFileBytes <= 0 {
-		maxFileBytes = defaultCaptureMaxFileBytes
-	}
 
 	sub := &ReachPreparation{
-		reachSelection: newReachSelection(role, normalizeTargetNames(req.Language, req.TargetNames)),
+		reachSelection: newReachSelection(normalizeTargetNames(req.Language, req.TargetNames)),
 		req:            req,
-		excludePath:    filepath.ToSlash(strings.TrimSpace(req.ExcludePath)),
-		excludeSubtree: strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(req.ExcludeSubtree)), "/"),
+		exclude:        req.exclusion(),
 		retained:       idx.newRetention(),
 		done:           make(chan struct{}),
 	}
 
-	// The count outlives the subscribing call.
-	countCtx := context.WithoutCancel(ctx)
 	sub.eligible = sync.OnceValue(func() int {
-		return countRemainingEligible(countCtx, sub.build.manifest.Files, family, req.ExcludeRootID, sub.excludePath, sub.excludeSubtree)
+		return len(sub.build.manifest.eligibleFiles(family, sub.exclude))
 	})
 	req.addExcludedDeclarations(sub.visibleDecls, sub.normTargets)
 	sub.req.ExcludedDeclarations = nil
@@ -155,14 +127,12 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	build = &snapshotBuild{
 		key:          key,
 		scopeID:      manifestCopy.ScopeID,
-		viewID:       manifestCopy.ViewID,
-		revision:     manifestCopy.Revision,
 		family:       family,
 		manifest:     manifestCopy,
 		index:        idx,
 		retained:     idx.newRetention(),
 		analyzer:     req.Analyzer,
-		maxFileBytes: maxFileBytes,
+		maxFileBytes: req.maxFileBytes(),
 		subscribers:  map[*ReachPreparation]struct{}{sub: {}},
 		changed:      make(chan struct{}),
 		done:         make(chan struct{}),
@@ -173,7 +143,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	// returns the whole amount.
 	if !build.retained.growLocked(manifestBytes) {
 		idx.mu.Unlock()
-		build.partialWhy = "quota_cap"
+		build.partialWhy = ReasonQuotaCap
 		build.finished = true
 		close(build.done)
 		close(sub.done)
@@ -230,15 +200,14 @@ func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuil
 		if ctx.Err() != nil {
 			return nil, true
 		}
-		outcome := snapshotFileOutcome{file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID, skipped: cf.skipped, skipWhy: cf.skipWhy}
+		outcome := snapshotFileOutcome{completedBuildFile: cf}
 		if allowIO {
-			outcome, canceled = idx.analyzeSnapshotItem(ctx, permit, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
+			outcome, canceled = idx.analyzeSnapshotItem(ctx, permit, build, cf.eligibleFile)
 			if canceled {
 				return nil, true
 			}
-		} else if !cf.skipped {
-			key := captureCacheKey{scopeID: build.scopeID, rootPath: cleanAbs(cf.file.RootPath), relPath: cf.rel, contentID: cf.contentID}
-			cached, hit := idx.lookupCached(key)
+		} else if cf.skip == "" {
+			cached, hit := idx.lookupCached(captureKey(build.scopeID, cf.eligibleFile, cf.contentID))
 			if !hit {
 				missing = append(missing, cf)
 				continue
@@ -256,8 +225,8 @@ func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuil
 func (p *ReachPreparation) finishCatchup(canceled bool) {
 	p.mu.Lock()
 	p.catchingUp = false
-	if canceled && p.skipReason == "" {
-		p.skipReason = "canceled"
+	if canceled {
+		p.skipReason = p.skipReason.or(ReasonCanceled)
 	}
 	p.mu.Unlock()
 	p.build.mu.Lock()
@@ -285,58 +254,22 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	}
 	defer permit.drop()
 
-	type workItem struct {
-		file PinnedFile
-		rel  string
-		lang string
-	}
-	var items []workItem
-	excludedFam := 0
-	for _, file := range build.manifest.Files {
-		rel := filepath.ToSlash(strings.TrimSpace(file.Path))
-		if rel == "" {
-			continue
-		}
-		lang, eligible := classifyReachFile(ctx, file, rel, build.family)
-		if !eligible {
-			excludedFam++
-			continue
-		}
-		items = append(items, workItem{file: file, rel: rel, lang: lang})
-	}
-
-	build.mu.Lock()
-	build.excludedFam = excludedFam
-	build.eligibleTot = len(items)
-	if !build.manifest.Enumerated && build.partialWhy == "" {
-		build.partialWhy = firstNonEmpty(build.manifest.IncompleteReason, "manifest_incomplete")
-	}
-	build.mu.Unlock()
-
-	for _, item := range items {
+	for _, item := range build.manifest.eligibleFiles(build.family, reachExclusion{}) {
 		if ctx.Err() != nil {
 			finishBuildCanceled(build)
 			return
 		}
-		outcome, canceled := idx.analyzeSnapshotItem(ctx, permit, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
+		outcome, canceled := idx.analyzeSnapshotItem(ctx, permit, build, item)
 		if canceled {
 			finishBuildCanceled(build)
 			return
 		}
-
-		meta := completedBuildFile{
-			file:      outcome.file,
-			rel:       outcome.rel,
-			lang:      outcome.lang,
-			contentID: outcome.contentID,
-			skipped:   outcome.skipped,
-			skipWhy:   outcome.skipWhy,
-		}
-		metaBytes := int64(96 + len(meta.rel) + len(meta.lang) + len(meta.contentID) + len(meta.skipWhy))
+		meta := outcome.completedBuildFile
+		metaBytes := int64(96 + len(meta.rel) + len(meta.lang) + len(meta.contentID) + len(meta.skip))
 		if !build.retained.grow(metaBytes) {
 			build.mu.Lock()
 			if !build.closed {
-				build.partialWhy = "quota_cap"
+				build.partialWhy = ReasonQuotaCap
 			}
 			build.finished = true
 			build.notifyLocked()
@@ -375,80 +308,29 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 
 func finishBuildCanceled(build *snapshotBuild) {
 	build.mu.Lock()
-	if build.partialWhy == "" {
-		build.partialWhy = "canceled"
-	}
+	build.partialWhy = build.partialWhy.or(ReasonCanceled)
 	build.finished = true
 	build.notifyLocked()
 	build.mu.Unlock()
 }
 
-func (idx *CaptureIndex) analyzeSnapshotItem(
-	ctx context.Context,
-	permit *preparationPermit,
-	build *snapshotBuild,
-	file PinnedFile,
-	rel, lang string,
-	maxFileBytes int64,
-	analyzer CaptureAnalyzer,
-) (outcome snapshotFileOutcome, canceled bool) {
-	outcome = snapshotFileOutcome{
-		file: file,
-		rel:  rel,
-		lang: lang,
-	}
-	if file.Withheld {
-		outcome.skipped = true
-		outcome.skipWhy = reasonPathRule
+func (idx *CaptureIndex) analyzeSnapshotItem(ctx context.Context, permit *preparationPermit, build *snapshotBuild, item eligibleFile) (outcome snapshotFileOutcome, canceled bool) {
+	outcome.eligibleFile = item
+	outcome.contentID, outcome.skip = item.file.pinnedIdentity(build.maxFileBytes)
+	if outcome.skip != "" {
 		return outcome, false
 	}
-	size := file.Size
-	if file.OverlayBytes != nil {
-		size = int64(len(file.OverlayBytes))
+	captured, err := idx.lookupOrParse(ctx, permit, captureKey(build.scopeID, item, outcome.contentID),
+		verifiedPinnedReader(item.file, item.rel, build.maxFileBytes), build.analyzer)
+	switch {
+	case err != nil && (ctx.Err() != nil || permit.release == nil):
+		return outcome, true
+	case err != nil:
+		outcome.skip = captureErrorReason(err)
+	case captured.ParseFailed:
+		outcome.skip = ReasonParseFailure
+	default:
+		outcome.capture = captured
 	}
-	if size > maxFileBytes {
-		outcome.skipped = true
-		outcome.skipWhy = "size_cap"
-		return outcome, false
-	}
-	contentID, pinErr := pinnedContentIdentity(file)
-	if pinErr != "" {
-		outcome.skipped = true
-		outcome.skipWhy = pinErr
-		return outcome, false
-	}
-	outcome.contentID = contentID
-	if analyzer == nil {
-		outcome.skipped = true
-		outcome.skipWhy = "analyzer_unavailable"
-		return outcome, false
-	}
-	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
-	if !ok {
-		outcome.skipped = true
-		outcome.skipWhy = "missing_pin"
-		return outcome, false
-	}
-	key := captureCacheKey{
-		scopeID:   build.scopeID,
-		rootPath:  cleanAbs(file.RootPath),
-		relPath:   rel,
-		contentID: outcome.contentID,
-	}
-	captured, parseErr := idx.lookupOrParse(ctx, permit, key, reader, analyzer)
-	if parseErr != nil {
-		if ctx.Err() != nil || permit.release == nil {
-			return outcome, true
-		}
-		outcome.skipped = true
-		outcome.skipWhy = classifyCaptureError(parseErr)
-		return outcome, false
-	}
-	if captured.ParseIncomplete || captured.ParseFailed {
-		outcome.skipped = true
-		outcome.skipWhy = "parse_failure"
-		return outcome, false
-	}
-	outcome.capture = captured
 	return outcome, false
 }

@@ -233,13 +233,10 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{
-					Policy:        PolicyReadContext,
-					Variant:       cand.variant,
-					Summary:       cand.summary,
-					Path:          cand.path,
-					DedupKey:      fmt.Sprintf("%s|%s|%s|%s|%d-%d", cand.rootID, cand.viewID, cand.path, cand.revision, cand.unit.FirstLine, cand.unit.LastLine),
-					UnitFirstLine: cand.unit.FirstLine,
-					UnitLastLine:  cand.unit.LastLine,
+					Policy:  PolicyReadContext,
+					Variant: cand.variant,
+					Summary: cand.summary,
+					Path:    cand.path,
 				}
 				pending.readUnit = &unitCopy
 				pending.readToken = tok
@@ -508,7 +505,7 @@ func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, boo
 	active := s.sessionGen[p.sessionID] == p.sessionGen
 	turnLive := p.turnID == "" || s.turnGen[p.sessionID] == p.turnGen
 	s.mu.Unlock()
-	if active && turnLive && ctx.Err() == nil && (p.reach == nil || (p.reach.current(s.captures) && strings.Contains(p.Note.Summary, p.reach.view.Path))) {
+	if active && turnLive && ctx.Err() == nil && (p.reach == nil || strings.Contains(p.Note.Summary, p.reach.view.Path)) {
 		return p, true
 	}
 	s.Settle(p, false, false)

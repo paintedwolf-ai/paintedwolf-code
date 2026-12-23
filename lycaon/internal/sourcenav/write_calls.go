@@ -270,7 +270,6 @@ func buildWriteCallsNote(
 		Manifest:             manifest,
 		Language:             cand.lang,
 		TargetNames:          cand.changedNames,
-		Role:                 navcapture.ReachRoleCall,
 		ExcludeRootID:        cand.rootID,
 		ExcludePath:          cand.path,
 		ExcludedDeclarations: cand.remainingDeclarations,
@@ -313,7 +312,6 @@ func buildWriteCallsNote(
 		Summary:          summary,
 		Pointer:          view.Path,
 		Path:             cand.path,
-		DedupKey:         fmt.Sprintf("%s|%s|%s|%s", cand.rootID, cand.viewID, cand.path, strings.Join(cand.changedNames, ",")),
 		DistinctFiles:    res.DistinctFiles,
 		DistinctSites:    res.DistinctSites,
 		CoverageComplete: res.Coverage.Complete,
@@ -365,12 +363,7 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	}
 	if failure != nil {
 		//nolint:nilerr // The capture records the parse failure.
-		return navcapture.FileCapture{
-			Language:        out.Language,
-			ParseFailed:     true,
-			ParseIncomplete: failure.Incomplete(),
-			FailureReason:   failure.Reason,
-		}, nil
+		return navcapture.FileCapture{Language: out.Language, ParseFailed: true}, nil
 	}
 	fc := navcapture.FileCapture{
 		Language:    out.Language,

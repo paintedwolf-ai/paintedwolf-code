@@ -39,9 +39,6 @@ type Note struct {
 	Summary          string
 	Pointer          string
 	Path             string
-	DedupKey         string
-	UnitFirstLine    int
-	UnitLastLine     int
 	DistinctFiles    int
 	DistinctSites    int
 	CoverageComplete bool
@@ -95,14 +92,10 @@ type EvaluateInput struct {
 	// EnabledPolicies, when non-nil, is the authoritative allowlist of enabled
 	// source-navigation policy IDs from the session's effective rule set. Any
 	// policy absent from EnabledPolicies fails closed.
-	EnabledPolicies  map[string]bool
-	DisabledPolicies map[string]bool
+	EnabledPolicies map[string]bool
 }
 
 func (in EvaluateInput) policyEnabled(id string) bool {
-	if in.DisabledPolicies[id] {
-		return false
-	}
 	if in.EnabledPolicies != nil {
 		return in.EnabledPolicies[id]
 	}

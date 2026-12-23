@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -352,18 +351,16 @@ func buildAdvisoryDetailDocument(decision *oar.Decision, fullRender string, meta
 	b.WriteString("\n")
 	b.WriteString(strings.TrimSpace(fullRender))
 
-	list, complete := extractAdvisoryList(decision.Code, decision.Data)
-	if len(list.items) > 0 {
+	list, complete := statedList(decision)
+	if len(list.Items) > 0 {
 		b.WriteString("\n\nItems:\n")
-		for _, item := range list.items {
+		for _, item := range list.Items {
 			b.WriteString("- ")
 			b.WriteString(guidance.SanitizeInlineDisplayToken(item))
 			b.WriteByte('\n')
 		}
 		if !complete {
 			b.WriteString("(incomplete coverage: producer hit collection bound)\n")
-		} else if list.total > len(list.items) {
-			fmt.Fprintf(&b, "(%d total items; %d retained)\n", list.total, len(list.items))
 		}
 	}
 	return strings.TrimRight(b.String(), "\n"), complete
@@ -387,51 +384,11 @@ func attachAdvisoryRetentionDetails(details map[string]any, ret advisoryRetentio
 	return out
 }
 
-type advisoryListInfo struct {
-	items []string
-	total int
-}
-
-// extractAdvisoryList decodes producer-specific list items, totals, and
-// completeness flags from Decision.Data. It cannot be derived from the OAR
-// policy catalog because each producer uses a distinct fact shape (string
-// slices, semicolon-delimited strings, or place maps with separate total and
-// omitted keys) that requires_facts does not describe.
-func extractAdvisoryList(code policycode.Code, data map[string]any) (advisoryListInfo, bool) {
-	if data == nil {
-		return advisoryListInfo{}, true
-	}
-	switch code {
-	case policycode.GrepStoppedFiles:
-		items := stringSliceFromAny(data["grep_stopped_inputs"])
-		total := intFromAny(data["grep_stopped_count"], len(items))
-		complete := boolFromAny(data["grep_stopped_inputs_complete"]) && len(items) >= total
-		return advisoryListInfo{items: items, total: total}, complete
-	case policycode.OptionalProtectedReadWithheld:
-		items := stringSliceFromAny(data["paths"])
-		complete := boolFromAny(data["optional_read_paths_complete"])
-		return advisoryListInfo{items: items, total: len(items)}, complete
-	case policycode.SyntaxCheckOverridden:
-		items := stringSliceFromAny(data["paths"])
-		total := intFromAny(data["paths_total"], len(items))
-		complete := boolFromAny(data["paths_complete"]) && len(items) >= total
-		return advisoryListInfo{items: items, total: total}, complete
-	case policycode.EditorconfigMismatch:
-		if _, hasStructured := data["editorconfig_entries"]; hasStructured {
-			items := stringSliceFromAny(data["editorconfig_entries"])
-			total := intFromAny(data["editorconfig_entries_total"], len(items))
-			complete := boolFromAny(data["editorconfig_entries_complete"]) && len(items) >= total
-			return advisoryListInfo{items: items, total: total}, complete
-		}
-		// Legacy display-only editorconfig_lines carries joined prose without
-		// item boundaries; treat it as opaque rather than splitting on "; ".
-		if raw, _ := data["editorconfig_lines"].(string); raw != "" {
-			return advisoryListInfo{}, false
-		}
-		return advisoryListInfo{}, true
-	default:
-		return advisoryListInfo{}, true
-	}
+// statedList returns the list a warning names and whether the text built from
+// it is known to be all of it. A warning that reads no list is its own text.
+func statedList(decision *oar.Decision) (guidance.StatedItems, bool) {
+	list := guidance.StatedList(decision.Data)
+	return list, list.Complete || !decision.ReadsList
 }
 
 func renderBoundedAdvisory(
@@ -494,7 +451,7 @@ func renderBoundedAdvisory(
 		{"instead", "why", "fix"},
 		{"instead", "why", "fix", "cause"},
 	}
-	list, complete := extractAdvisoryList(decision.Code, decision.Data)
+	list, complete := statedList(decision)
 	shortWhat := conciseSummaryWhat(decision)
 
 	tryWithPointer := func(ptr string) (string, bool) {
@@ -512,9 +469,9 @@ func renderBoundedAdvisory(
 			}
 		}
 		// Stage 2: Bounded producer list shrink (whole sanitized names only).
-		if len(list.items) > 0 {
+		if len(list.Items) > 0 {
 			for _, k := range []int{8, 4, 2, 1, 0} {
-				if k > len(list.items) {
+				if k > len(list.Items) {
 					continue
 				}
 				candidate := map[string]string{"what": boundedListSummaryWhat(decision, list, complete, k)}
@@ -587,8 +544,8 @@ func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult)
 	return longPtr, shortPtr
 }
 
-func boundedListSummaryWhat(decision *oar.Decision, list advisoryListInfo, complete bool, maxShown int) string {
-	formatted := guidance.FormatBoundedList(list.items, list.total, complete, maxShown)
+func boundedListSummaryWhat(decision *oar.Decision, list guidance.StatedItems, complete bool, maxShown int) string {
+	formatted := guidance.FormatBoundedList(list.Items, list.Total, complete, maxShown)
 	msg := conciseSummaryWhat(decision)
 	return fmt.Sprintf("%s: %s.", strings.TrimRight(msg, ". "), formatted)
 }
@@ -608,41 +565,4 @@ func uniqueNonEmpty(values ...string) []string {
 		}
 	}
 	return out
-}
-
-func stringSliceFromAny(raw any) []string {
-	switch v := raw.(type) {
-	case []string:
-		return append([]string(nil), v...)
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func intFromAny(raw any, fallback int) int {
-	switch v := raw.(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	default:
-		return fallback
-	}
-}
-
-func boolFromAny(raw any) bool {
-	if v, ok := raw.(bool); ok {
-		return v
-	}
-	return true
 }

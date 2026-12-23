@@ -3,8 +3,6 @@ package navcapture
 import (
 	"container/list"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -60,12 +58,11 @@ type CaptureCall struct {
 // FileCapture is the bounded per-file-revision capture payload cached for
 // snapshot-bound navigation queries.
 type FileCapture struct {
-	Language        string
-	Definitions     []CaptureDefinition
-	Calls           []CaptureCall
-	ParseIncomplete bool
-	ParseFailed     bool
-	FailureReason   string
+	Language    string
+	Definitions []CaptureDefinition
+	Calls       []CaptureCall
+	// ParseFailed marks a file whose calls are not all known.
+	ParseFailed bool
 }
 
 // CaptureAnalyzer parses one pinned file revision into its FileCapture.
@@ -324,7 +321,7 @@ func (idx *CaptureIndex) runFlight(ctx context.Context, flight *captureFlight, k
 
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if err == nil && !retained.ParseIncomplete && !retained.ParseFailed && weight <= idx.maxBytes/4 {
+	if err == nil && !retained.ParseFailed && weight <= idx.maxBytes/4 {
 		idx.storeLocked(key, retained, weight)
 	}
 	return retained, err
@@ -343,58 +340,31 @@ func (idx *CaptureIndex) readAndParse(ctx context.Context, key captureCacheKey, 
 	return captured, err
 }
 
-func pinnedContentIdentity(f PinnedFile) (string, string) {
-	if f.OverlayBytes != nil {
-		sum := sha256.Sum256(f.OverlayBytes)
-		hexSum := hex.EncodeToString(sum[:])
-		if d := normalizeDigest(f.ContentDigest); d != "" && d != hexSum {
-			return "", "stale_pin"
-		}
-		return "overlay:" + hexSum, ""
+// pinnedIdentity names the revision a file is pinned to, or why it is skipped.
+func (f *PinnedFile) pinnedIdentity(maxFileBytes int64) (string, PartialReason) {
+	switch v := f.Version; {
+	case f.Withheld:
+		return "", ReasonPathRule
+	case f.Size > maxFileBytes:
+		return "", ReasonSizeCap
+	case !v.Known || v.Links == 0:
+		return "", ReasonMissingPin
+	default:
+		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", v.Size, v.Changed, v.Links, v.Identity.Device, v.Identity.Inode), ""
 	}
-	if d := normalizeDigest(f.ContentDigest); d != "" {
-		return "digest:" + d, ""
-	}
-	if f.Version.Known && f.Version.Links > 0 {
-		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", f.Version.Size, f.Version.Changed, f.Version.Links, f.Version.Identity.Device, f.Version.Identity.Inode), ""
-	}
-	return "", "missing_pin"
-}
-
-func normalizeDigest(raw string) string {
-	d := strings.ToLower(strings.TrimSpace(raw))
-	d = strings.TrimPrefix(d, "sha256:")
-	return d
 }
 
 // pinnedReader reads one pinned file under the permit of the work that calls it.
 type pinnedReader func(context.Context, *preparationPermit) ([]byte, error)
 
-// verifiedPinnedReader wraps a PinnedFile's reader to verify actual bytes
-// against the authoritative pin (ContentDigest or FileObservation) and
-// maxFileBytes BEFORE parsing or caching.
-func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (pinnedReader, bool) {
-	if file.OverlayBytes != nil {
-		if int64(len(file.OverlayBytes)) > maxFileBytes {
-			return func(context.Context, *preparationPermit) ([]byte, error) { return nil, ErrSizeCapExceeded }, true
-		}
-		if want := normalizeDigest(file.ContentDigest); want != "" {
-			sum := sha256.Sum256(file.OverlayBytes)
-			if hex.EncodeToString(sum[:]) != want {
-				return func(context.Context, *preparationPermit) ([]byte, error) { return nil, ErrStalePin }, true
-			}
-		}
-		pinned := append([]byte(nil), file.OverlayBytes...)
-		return func(context.Context, *preparationPermit) ([]byte, error) { return pinned, nil }, true
-	}
-	if file.ReadBytes == nil {
-		return nil, false
-	}
-	wantDigest := normalizeDigest(file.ContentDigest)
+// verifiedPinnedReader wraps a PinnedFile's reader to verify the bytes against
+// the pinned observation and maxFileBytes before they are parsed or cached.
+func verifiedPinnedReader(file *PinnedFile, rel string, maxFileBytes int64) pinnedReader {
 	obs := file.Version
-	rootPath := cleanAbs(file.RootPath)
+	path := filepath.Join(cleanAbs(file.RootPath), filepath.FromSlash(rel))
+	read := file.ReadBytes
 	return func(ctx context.Context, permit *preparationPermit) ([]byte, error) {
-		src, release, err := permit.read(ctx, file.ReadBytes, maxFileBytes)
+		src, release, err := permit.read(ctx, read, maxFileBytes)
 		defer release()
 		if err != nil {
 			return nil, err
@@ -402,34 +372,22 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (pinn
 		if int64(len(src)) > maxFileBytes {
 			return nil, ErrSizeCapExceeded
 		}
-		if wantDigest != "" {
-			sum := sha256.Sum256(src)
-			if hex.EncodeToString(sum[:]) != wantDigest {
-				return nil, ErrStalePin
-			}
-			return src, nil
+		if int64(len(src)) != obs.Size {
+			return nil, ErrStalePin
 		}
-		if obs.Known {
-			if int64(len(src)) != obs.Size {
-				return nil, ErrStalePin
-			}
-			if rootPath != "" && rel != "" {
-				info, statErr := permit.stat(ctx, filepath.Join(rootPath, filepath.FromSlash(rel)))
-				if permit != nil && permit.release == nil {
-					return nil, statErr
-				}
-				if statErr != nil || fspath.ObserveFile(info) != obs {
-					return nil, ErrStalePin
-				}
-			}
-			return src, nil
+		info, statErr := permit.stat(ctx, path)
+		if permit != nil && permit.release == nil {
+			return nil, statErr
 		}
-		return nil, ErrStalePin
-	}, true
+		if statErr != nil || fspath.ObserveFile(info) != obs {
+			return nil, ErrStalePin
+		}
+		return src, nil
+	}
 }
 
 func fileCaptureBytes(key captureCacheKey, c FileCapture) int64 {
-	size := int64(128 + len(key.scopeID) + len(key.rootPath) + len(key.relPath) + len(key.contentID) + len(c.Language) + len(c.FailureReason))
+	size := int64(128 + len(key.scopeID) + len(key.rootPath) + len(key.relPath) + len(key.contentID) + len(c.Language))
 	for _, d := range c.Definitions {
 		size += int64(64 + len(d.Kind) + len(d.Name))
 	}
@@ -456,10 +414,6 @@ func isNonParseCaptureError(err error) bool {
 		errors.Is(err, ErrStalePin) ||
 		errors.Is(err, ErrSizeCapExceeded) ||
 		errors.Is(err, errReadQuota)
-}
-
-func hasObservation(obs fspath.FileObservation) bool {
-	return obs.Known && obs.Size > 0 && obs.Links > 0
 }
 
 func cleanAbs(p string) string {

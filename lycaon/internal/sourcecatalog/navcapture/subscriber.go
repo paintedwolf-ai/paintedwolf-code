@@ -2,6 +2,7 @@ package navcapture
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,39 +18,26 @@ func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 	if p.unsubscribed {
 		return
 	}
-	if isReachFileExcluded(o.file.RootID, o.rel, p.req.ExcludeRootID, p.excludePath, p.excludeSubtree) {
+	if p.exclude.covers(o.file.RootID, o.rel) {
 		return
 	}
-	p.processedEligible++
-	if o.skipped {
+	if o.skip != "" || p.quotaExceeded {
 		p.skippedFiles++
-		if p.skipReason == "" {
-			p.skipReason = o.skipWhy
-		}
+		p.skipReason = p.skipReason.or(o.skip)
 		return
 	}
-	if p.quotaExceeded {
-		p.skippedFiles++
-		return
-	}
-
-	effectiveLang := o.capture.Language
-	if effectiveLang == "" {
-		effectiveLang = o.lang
-	}
-	if o.lang == "" && o.capture.Language != "" && p.build != nil && !filekind.LanguageMatchesFamily(o.capture.Language, p.build.family) {
+	lang, ok := o.capture.languageIn(o.lang, p.build.family)
+	if !ok {
 		p.analyzedFiles++
 		return
 	}
 	// A file is counted with all of its rows or, when they do not fit, with
 	// none of them.
-	found := p.match(o.file.RootID, o.rel, o.contentID, effectiveLang, o.capture)
+	found := p.match(o.file.RootID, o.rel, o.contentID, lang, o.capture)
 	if !p.retained.grow(found.bytes()) {
 		p.quotaExceeded = true
 		p.skippedFiles++
-		if p.skipReason == "" {
-			p.skipReason = "quota_cap"
-		}
+		p.skipReason = p.skipReason.or(ReasonQuotaCap)
 		return
 	}
 	p.accept(found)
@@ -62,97 +50,37 @@ func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 // partial until its own asynchronous catch-up finishes.
 func (p *ReachPreparation) Snapshot() ReachResult {
 	b := p.build
+	res := newReachResult(b.manifest, b.family)
 	b.mu.Lock()
-	gen := b.generation
+	res.Generation = b.generation
 	finished := b.finished
-	excludedFam := b.excludedFam
-	partialWhy := b.partialWhy
-	enumerated := b.manifest.Enumerated
+	reason := b.manifest.incompleteReason().or(b.partialWhy)
 	b.mu.Unlock()
+	if !filekind.IsCallableLanguage(p.req.Language) {
+		res.Finished = finished
+		res.Coverage.NonCallableGrammar = true
+		res.Coverage.settle(0, true, reason)
+		return res
+	}
+	eligible := 0
+	if b.manifest.Enumerated {
+		eligible = p.eligible()
+	}
 
 	p.mu.Lock()
-	catchingUp := p.catchingUp
+	defer p.mu.Unlock()
 	if p.rowsDirty {
 		sortReachRows(p.rows)
 		p.rowsDirty = false
 	}
-	var rowsCopy []ReachRow
-	if len(p.rows) > 0 {
-		rowsCopy = append([]ReachRow(nil), p.rows...)
-	}
-	distinctFiles := len(p.seenFiles)
-	distinctSites := len(p.rows)
-	analyzedFiles := p.analyzedFiles
-	skippedFiles := p.skippedFiles
-	processedEligible := p.processedEligible
-	skipReason := partialWhy
-	if skipReason == "" {
-		skipReason = p.skipReason
-	}
-	visibleCopy := make(map[string]int, len(p.visibleDecls))
-	for k, v := range p.visibleDecls {
-		visibleCopy[k] = v
-	}
-	p.mu.Unlock()
-
-	res := ReachResult{
-		Generation: gen,
-		Finished:   finished && !catchingUp,
-		ScopeID:    b.scopeID,
-		ViewID:     b.viewID,
-		Revision:   b.revision,
-		Coverage: ReachCoverage{
-			State:               "partial",
-			ManifestEnumerated:  enumerated,
-			ExcludedFamilyFiles: excludedFam,
-			LanguageFamily:      b.family,
-			Role:                p.req.Role,
-		},
-		Ambiguity: ReachAmbiguity{
-			VisibleDeclarations: make(map[string]int),
-			MatchCriterion:      "same_name_call_sites",
-		},
-	}
-
-	if p.req.Role == ReachRoleCall && !filekind.IsCallableLanguage(p.req.Language) {
-		res.Coverage.NonCallableGrammar = true
-		res.Coverage.Complete = enumerated
-		if res.Coverage.Complete {
-			res.Coverage.State = "complete"
-		} else {
-			res.Coverage.PartialReason = firstNonEmpty(partialWhy, "manifest_incomplete")
-		}
-		return res
-	}
-
-	res.Rows = rowsCopy
-	res.DistinctFiles = distinctFiles
-	res.DistinctSites = distinctSites
-	res.Coverage.AnalyzedFiles = analyzedFiles
-	res.Coverage.SkippedFiles = skippedFiles
-	res.Ambiguity = computeAmbiguity(p.req.Role, visibleCopy, p.normTargets)
-
-	if enumerated {
-		totalForSub := p.eligible()
-		remaining := totalForSub - processedEligible
-		if remaining < 0 {
-			remaining = 0
-		}
-		res.Coverage.EligibleFiles = totalForSub
-		res.Coverage.PendingFiles = remaining
-	} else {
-		res.Coverage.EligibleFiles = processedEligible
-	}
-
-	complete := finished && !catchingUp && enumerated && res.Coverage.PendingFiles == 0 && res.Coverage.SkippedFiles == 0 && skipReason == ""
-	res.Coverage.Complete = complete
-	if complete {
-		res.Coverage.State = "complete"
-		res.Coverage.PartialReason = ""
-	} else {
-		res.Coverage.State = "partial"
-		res.Coverage.PartialReason = firstNonEmpty(skipReason, "indexing")
-	}
+	res.Finished = finished && !p.catchingUp
+	res.Rows = append([]ReachRow(nil), p.rows...)
+	res.DistinctFiles = len(p.seenFiles)
+	res.DistinctSites = len(p.rows)
+	res.Coverage.AnalyzedFiles = p.analyzedFiles
+	res.Coverage.SkippedFiles = p.skippedFiles
+	res.Coverage.settle(eligible, res.Finished, reason.or(p.skipReason))
+	res.Ambiguity = computeAmbiguity(maps.Clone(p.visibleDecls), p.normTargets)
 	return res
 }
 
@@ -225,7 +153,7 @@ func (p *ReachPreparation) Unsubscribe() {
 func manifestRetainedBytes(m CaptureManifest) int64 {
 	size := int64(128 + len(m.ScopeID) + len(m.ViewID) + len(m.IncompleteReason))
 	for _, f := range m.Files {
-		size += int64(96 + len(f.RootID) + len(f.RootPath) + len(f.Path) + len(f.Language) + len(f.ContentDigest) + len(f.OverlayBytes))
+		size += int64(96 + len(f.RootID) + len(f.RootPath) + len(f.Path))
 	}
 	return size
 }
@@ -264,17 +192,13 @@ func sortReachRows(rows []ReachRow) {
 	})
 }
 
-func computeAmbiguity(role ReachRole, visibleDecls map[string]int, normTargets map[string]string) ReachAmbiguity {
-	criterion := "same_name_call_sites"
-	ambiguousCriterion := "same_name_call_sites_across_possible_declarations"
-	if role == ReachRoleDefinition {
-		criterion = "same_name_definitions"
-		ambiguousCriterion = "same_name_definitions_across_possible_declarations"
-	}
-	amb := ReachAmbiguity{
-		VisibleDeclarations: visibleDecls,
-		MatchCriterion:      criterion,
-	}
+const (
+	criterionSameName       = "same_name_call_sites"
+	criterionSeveralTargets = "same_name_call_sites_across_possible_declarations"
+)
+
+func computeAmbiguity(visibleDecls map[string]int, normTargets map[string]string) ReachAmbiguity {
+	amb := ReachAmbiguity{VisibleDeclarations: visibleDecls, MatchCriterion: criterionSameName}
 	for normName, count := range visibleDecls {
 		if count > 1 {
 			amb.AmbiguousNames = append(amb.AmbiguousNames, normTargets[normName])
@@ -283,7 +207,7 @@ func computeAmbiguity(role ReachRole, visibleDecls map[string]int, normTargets m
 	sort.Strings(amb.AmbiguousNames)
 	if len(amb.AmbiguousNames) > 0 {
 		amb.Ambiguous = true
-		amb.MatchCriterion = ambiguousCriterion
+		amb.MatchCriterion = criterionSeveralTargets
 	}
 	return amb
 }

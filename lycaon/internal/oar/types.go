@@ -113,9 +113,12 @@ type Rule struct {
 	// RequiresFacts are the facts and functions the rule reads beyond the core
 	// tier ([OAR-DOC-22]).
 	RequiresFacts []string
-	Severity      string
-	Title         string
-	Kind          Kind
+	// ReadsList reports that the rule reads a list, so its data must state how
+	// much of that list it holds.
+	ReadsList bool
+	Severity  string
+	Title     string
+	Kind      Kind
 	// Anchor is the host-resolved lifecycle moment.
 	Anchor      string
 	Selector    Selector
@@ -157,6 +160,8 @@ type Decision struct {
 	Category string
 	// Emit records x-paintedwolf-emit from the rule document (e.g., guard:source_nav).
 	Emit string
+	// ReadsList records that the rule reads a list of strings.
+	ReadsList bool
 	// Rule is the qualified identifier ([OAR-DOC-22]): namespace/id, or the
 	// bare id when the document has no namespace.
 	Rule   string

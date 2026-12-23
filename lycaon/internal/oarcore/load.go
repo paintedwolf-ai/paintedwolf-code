@@ -87,7 +87,9 @@ type Rule struct {
 	Stream         string
 	Severity       string
 	RequiresFacts  []string
-	Copy           map[string]string
+	// ReadsList reports that the rule requires a fact holding a list of strings.
+	ReadsList bool
+	Copy      map[string]string
 	// Refs is every fact and function name the condition and copy reference.
 	Refs map[string]bool
 	// CounterReads are the rule ids passed to fire_count_of and
@@ -508,6 +510,7 @@ func loadRequiresFacts(obj map[string]any, rule *Rule, env *Environment) error {
 			return loadErr("[OAR-DOC-22] rule %s requires %s, which this host does not provide", rule.Qualified, name)
 		}
 		listed[name] = true
+		rule.ReadsList = rule.ReadsList || env.Facts[name].Type == TypeListString
 	}
 	refs := make([]string, 0, len(rule.Refs))
 	for name := range rule.Refs {
