@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,6 +20,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// newTestCatalogWithWatch returns a catalog and a start function for its watch.
+// Only the test's own notifications reach the catalog, so no late delivery of a
+// fixture write can invalidate a read the test expects to complete.
 func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func()) {
 	t.Helper()
 	rootPath := t.TempDir()
@@ -34,28 +36,14 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			}
 		})
 		t.Cleanup(unbind)
+		repochangetest.ControlStream(t, rootPath)
 		repochangetest.Watch(t, rootPath)
 		testutil.WaitFor(t, "watcher coverage complete", func() bool {
 			cov := repochange.Coverage(rootPath)
 			return cov.Watching && cov.Complete && !cov.Faulted
 		})
-		settleWatchedChanges(t, rootPath)
 	}
 	return c, Root{ID: rootID, Path: rootPath}, startWatch
-}
-
-// settleWatchedChanges waits until the watcher has delivered every change made
-// under rootPath so far. A later delivery would correctly invalidate a read the
-// test expects to complete. The harness deadline bounds the wait.
-func settleWatchedChanges(t *testing.T, rootPath string) {
-	t.Helper()
-	wait := time.Duration(math.MaxInt64)
-	if deadline, ok := t.Deadline(); ok {
-		wait = time.Until(deadline)
-	}
-	if status := repochange.SettleRootStatus(t.Context(), rootPath, wait); status != repochange.SettleQuiet {
-		t.Fatalf("settle watcher delivery for %s: %v", rootPath, status)
-	}
 }
 
 func collectAllCandidates(t *testing.T, ctx context.Context, it *PathCandidateIterator) []PathCandidate {
@@ -1001,6 +989,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	root.ID = "cand-telemetry-root"
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	repochangetest.ControlStream(t, root.Path)
 	repochangetest.Watch(t, root.Path)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root.Path)
