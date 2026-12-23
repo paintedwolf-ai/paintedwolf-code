@@ -60,6 +60,7 @@ type session struct {
 	unregister      func()
 	inStep          bool
 	pendingRollback bool
+	rollbackFailure error
 	deadlineAfter   sqlconn.After
 	release         func()
 }

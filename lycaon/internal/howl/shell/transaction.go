@@ -92,6 +92,8 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
+// rollbackUncommitted discards the open transaction. When SQLite cannot end it,
+// the session takes no further statement and holds the writer until it closes.
 func (s *session) rollbackUncommitted(ctx context.Context) {
 	if s == nil {
 		return
@@ -105,11 +107,22 @@ func (s *session) rollbackUncommitted(ctx context.Context) {
 		s.store.tx.requests = nil
 		return
 	}
+	s.store.tx = transaction{}
 	if s.store.c != nil && !s.store.autocommit() {
-		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		if _, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil && !s.store.autocommit() {
+			s.rollbackFailure = err
+			return
+		}
 	}
 	s.store.releaseWriter()
-	s.store.tx = transaction{}
+}
+
+// usable refuses work on a connection whose transaction could not be ended.
+func (s *session) usable() error {
+	if s.rollbackFailure == nil {
+		return nil
+	}
+	return classify(Uncertain, s.rollbackFailure)
 }
 
 func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {

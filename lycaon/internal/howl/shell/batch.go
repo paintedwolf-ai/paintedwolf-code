@@ -73,6 +73,9 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					return err
 				}
 			}
+			if err := s.usable(); err != nil {
+				return err
+			}
 			if err := s.dot(ctx, strings.TrimRight(b.text.String(), "\r\n")); err != nil {
 				return err
 			}
@@ -134,6 +137,9 @@ func (b *batch) run(ctx context.Context, s *session) error {
 	return nil
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
+	if err := s.usable(); err != nil {
+		return err
+	}
 	text := b.text.String()
 	b.lexed += len(text)
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
