@@ -2,8 +2,6 @@ package workspace
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -451,7 +449,7 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if headRef == "" {
 			headRef = state.HeadOID
 		}
-		snapshot.HeadRef, snapshot.Refs, snapshot.IndexDigest, snapshot.RetainedObjects = headRef, state.Refs, sha256HexOrEmpty(state.Artifact.IndexBytes), state.Artifact.ReachableOIDs
+		snapshot.HeadRef, snapshot.Refs, snapshot.IndexDigest, snapshot.RetainedObjects = headRef, state.Refs, state.IndexDigest, state.Artifact.ReachableOIDs
 	}
 	for _, secondary := range mgr.SecondaryViews(viewID) {
 		if metrics, initialized := mgr.RepoMetrics(secondary, "."); !initialized || metrics.State != privategit.StateReady {
@@ -472,18 +470,10 @@ func privateGitSnapshot(ctx context.Context, mgr *privategit.Manager, viewID, ch
 		if secHead == "" {
 			secHead = state.HeadOID
 		}
-		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: secHead, Refs: state.Refs, IndexDigest: sha256HexOrEmpty(state.Artifact.IndexBytes)}
+		snapshot.Roots[rootID] = checkpoint.RootGitRefs{HeadRef: secHead, Refs: state.Refs, IndexDigest: state.IndexDigest}
 		snapshot.RetainedObjects = append(snapshot.RetainedObjects, state.Artifact.ReachableOIDs...)
 	}
 	return snapshot, nil
-}
-
-func sha256HexOrEmpty(data []byte) string {
-	if len(data) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
 }
 
 func inspectPrivateGitState(ctx context.Context, mgr *privategit.Manager, viewID string) (*checkpoint.GitChangeState, error) {

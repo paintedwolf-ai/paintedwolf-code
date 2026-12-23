@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -251,7 +252,8 @@ func (p *Publisher) readLiveManifestEntry(qp layeredfs.QualifiedPath, prev Manif
 	}
 	attr, err := p.cfg.Core.Lstat(qp)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		// A parent directory replaced by a file leaves nothing at the path.
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return ManifestEntry{}, false, nil
 		}
 		return ManifestEntry{}, false, err

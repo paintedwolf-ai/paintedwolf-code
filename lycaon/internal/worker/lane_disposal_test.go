@@ -244,6 +244,22 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("directory and file trade places", func(t *testing.T) {
+		initial := map[string][]byte{"f0.txt": []byte("a0\n")}
+		asDir := []i9Op{{kind: i9OpDelete, file: "swap"}, {kind: i9OpMkdirFile, file: "swap/nested.txt", body: "nested\n"}}
+		asFile := []i9Op{{kind: i9OpDelete, file: "swap"}, {kind: i9OpWrite, file: "swap", body: "plain\n"}}
+		rounds := [][]i9Op{asDir, asFile, asDir}
+		for i, action := range []i9BetweenAction{i9BetweenNormal, i9BetweenNoOpRound, i9BetweenEvictRebuild, i9BetweenRestart, i9BetweenLandAfterNextSeals} {
+			t.Run(fmt.Sprintf("between-%d", action), func(t *testing.T) {
+				between := []i9BetweenAction{action, action}
+				seed := uint64(100 + i) //nolint:gosec // A small loop index.
+				seq := executeI9Sequence(t, seed, initial, rounds, between, true)
+				finalOnly := executeI9Sequence(t, seed, initial, rounds, between, false)
+				assertTreeByteIdentical(t, "sequential vs final-only", finalOnly, seq)
+			})
+		}
+	})
 }
 
 type i9OpKind int
@@ -444,6 +460,8 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 		case i9BetweenNormal:
 		case i9BetweenNoOpRound:
 			noopTask := f.startRound(t, nextJobID("gen-noop"), false)
+			// Rewriting the index without staging anything is not a change.
+			gittest.Run(t, noopTask.WorkspaceRoot, "update-index", "--index-version", "4")
 			noopDone := f.completeRound(t, noopTask)
 			if noopDone.MergeStatus != api.WorkerMergeStatusAborted {
 				t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
