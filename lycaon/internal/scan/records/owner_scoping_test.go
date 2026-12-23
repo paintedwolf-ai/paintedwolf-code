@@ -162,6 +162,7 @@ func TestOwnerScopingDeterministicPassSelectionOrder(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-order", RootID: "root-order", RootIncarnation: "inc-1", CanonicalPath: "/repo/order",
 	}, "sess-order")
 
@@ -204,6 +205,7 @@ func TestStatementScopeIsolationOnReusedContext(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-ctx", RootID: "root-ctx", RootIncarnation: "inc-1", CanonicalPath: "/repo/ctx",
 	}, "sess-ctx")
 
@@ -317,6 +319,7 @@ func TestOwnerBoundedWorkWithUnrelatedHistory(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-auth", RootID: "root-auth", RootIncarnation: "inc-1", CanonicalPath: "/repo/shared",
 	}, "sess-auth")
 
@@ -369,6 +372,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 	}
 	readersTrunc := &recordrelations.Readers{}
 	provTrunc.BindRoot(readersTrunc, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 
@@ -390,6 +394,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 	}
 	readersFull := &recordrelations.Readers{}
 	provFull.BindRoot(readersFull, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 

@@ -516,7 +516,7 @@ CREATE TABLE review_subjects(assignment_id TEXT NOT NULL PRIMARY KEY, purpose TE
 ## records.scan_status
 
 ```sql
-CREATE TABLE scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER NOT NULL, PRIMARY KEY(pass_id,severity));
+CREATE TABLE scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER, PRIMARY KEY(pass_id,severity));
 ```
 
 ## records.host_resources

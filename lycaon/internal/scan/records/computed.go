@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -12,9 +13,72 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// answerScope is what every computed answer says about how much it covers.
+type answerScope struct {
+	complete, withheld bool
+}
+
+func (a answerScope) flags() (scopeComplete, withheld, isSubtotal int64) {
+	return boolInt64(a.complete), boolInt64(a.withheld), boolInt64(!a.complete)
+}
+
+type severityCount struct {
+	severity *string
+	count    int64
+}
+
+// severityCounts splits a scan's findings by severity, or gives one total
+// without a severity when the scan has no split.
+func severityCounts(s api.CodeScan) []severityCount {
+	if len(s.FindingsByLevel) == 0 {
+		return []severityCount{{count: int64(s.FindingsCount)}}
+	}
+	counts := map[string]int64{}
+	for lvl, n := range s.FindingsByLevel {
+		counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
+	}
+	var out []severityCount
+	for _, sev := range closedSeverities {
+		if n, ok := counts[sev]; ok {
+			out = append(out, severityCount{severity: stringPtr(sev), count: n})
+		}
+	}
+	return out
+}
+
+// countsUnchecked reports that a scan's findings are no longer stored, so its
+// counts cannot be narrowed to a reader or to open findings.
+func countsUnchecked(s api.CodeScan) bool {
+	return s.DetailPrunedAt != "" && s.FindingsCount > 0
+}
+
+// visibleScan reads one scan as the reader sees it. Counts that cannot be
+// checked leave its coverage unknown, so no answer about it claims to be whole.
+func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.InventoryScope, scanID string) (*api.CodeScan, bool, error) {
+	rec, err := p.Coordinator.Get(ctx, scanID)
+	if err != nil || rec == nil {
+		return nil, false, err
+	}
+	if rec.DetailPrunedAt != "" {
+		if rec, err = p.Coordinator.Summary(ctx, scanID); err != nil || rec == nil {
+			return nil, false, err
+		}
+		if countsUnchecked(*rec) {
+			rec.CoverageStatus = ""
+		}
+		return rec, false, nil
+	}
+	scoped, withheld := visible.Scan(*rec)
+	return &scoped, withheld, nil
+}
+
 func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
 	if p.Coordinator == nil {
 		return nil, fmt.Errorf("scan coordinator not configured")
+	}
+	visible, err := scope.inventory(ctx)
+	if err != nil {
+		return nil, err
 	}
 	scanID := reqString(req, "scan_id")
 	passID, allowed, err := p.matchAuthorizedPassForScan(ctx, scope, cache, scanID)
@@ -24,214 +88,150 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 	if !allowed {
 		return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
 	}
-	rec, err := p.Coordinator.Summary(ctx, scanID)
+	rec, withheld, err := p.visibleScan(ctx, visible, scanID)
 	if err != nil {
 		return nil, err
 	}
 	if rec == nil || rec.CanonicalPath != scope.CanonicalPath {
 		return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": scanID}}
 	}
-	rec.AssessmentID = passID
-	scopeComplete := rec.Status == api.CodeScanStatusComplete && rec.CoverageStatus == api.ScanCoverageComplete && !scope.Partial && !scope.Withheld
-	isSubtotal := scope.Withheld || scope.Partial || !scopeComplete
-	scanner := stringPtr(rec.ScannerID)
-	state := stringPtr(string(rec.Status))
-
+	answer := answerScope{withheld: withheld,
+		complete: rec.Status == api.CodeScanStatusComplete && rec.CoverageStatus == api.ScanCoverageComplete && !withheld}
+	scopeComplete, withheldFlag, isSubtotal := answer.flags()
 	var rows []recordrelations.ScanTotalsRow
 	var canonical []string
-	if len(rec.FindingsByLevel) == 0 {
-		canonical = append(canonical, fmt.Sprintf("%s|%s|%d", rec.ScannerID, rec.Status, rec.FindingsCount))
+	for _, c := range severityCounts(*rec) {
+		canonical = append(canonical, fmt.Sprintf("%s|%s|%s|%d", rec.ScannerID, rec.Status, textOrEmpty(c.severity), c.count))
 		rows = append(rows, recordrelations.ScanTotalsRow{
 			RootId:        scope.RootID,
-			State:         state,
-			FindingCount:  int64(rec.FindingsCount),
-			Scanner:       scanner,
-			ScopeComplete: boolInt64(scopeComplete),
-			Withheld:      boolInt64(scope.Withheld),
-			IsSubtotal:    boolInt64(isSubtotal),
+			Severity:      c.severity,
+			State:         stringPtr(string(rec.Status)),
+			FindingCount:  c.count,
+			Scanner:       stringPtr(rec.ScannerID),
+			ScopeComplete: scopeComplete,
+			Withheld:      withheldFlag,
+			IsSubtotal:    isSubtotal,
 		})
-	} else {
-		counts := map[string]int64{}
-		for lvl, n := range rec.FindingsByLevel {
-			counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
-		}
-		for _, sev := range closedSeverities {
-			n, ok := counts[sev]
-			if !ok {
-				continue
-			}
-			canonical = append(canonical, fmt.Sprintf("%s|%s|%s|%d", rec.ScannerID, rec.Status, sev, n))
-			rows = append(rows, recordrelations.ScanTotalsRow{
-				RootId:        scope.RootID,
-				Severity:      stringPtr(sev),
-				State:         state,
-				FindingCount:  n,
-				Scanner:       scanner,
-				ScopeComplete: boolInt64(scopeComplete),
-				Withheld:      boolInt64(scope.Withheld),
-				IsSubtotal:    boolInt64(isSubtotal),
-			})
-		}
 	}
-	proof := Proof{
-		Operation:       "scan_totals",
-		ResultDigest:    ComputeResultDigest("scan_totals", canonical...),
-		Audience:        scope.Audience,
-		PassID:          rec.AssessmentID,
-		RootID:          scope.RootID,
-		RootIncarnation: scope.RootIncarnation,
-		ScopeComplete:   scopeComplete,
-		Withheld:        scope.Withheld,
-		IsSubtotal:      isSubtotal,
-	}
-	digest := ComputeProofDigest(proof)
+	digest := scope.proofDigest(answer, Proof{
+		Operation:    "scan_totals",
+		ResultDigest: ComputeResultDigest("scan_totals", canonical...),
+		PassID:       passID,
+	})
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
 	return rows, nil
 }
 
-func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
-	passID := reqString(req, "pass_id")
-	_, allowed, err := p.statementPasses(ctx, scope, cache)
-	if err != nil {
-		return nil, err
-	}
-	if !allowed[passID] {
-		return nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
-	}
-	fullPass, err := p.Passes.FullPass(ctx, passID)
-	if err != nil {
-		return nil, err
-	}
-	allPassScans, err := p.Passes.PassScans(ctx, passID)
-	if err != nil {
-		return nil, err
-	}
-	var passScans []api.CodeScan
-	for _, s := range allPassScans {
-		if scope.CanonicalPath == "" || s.CanonicalPath == scope.CanonicalPath {
-			passScans = append(passScans, s)
-		}
-	}
-	if fullPass == nil && len(passScans) == 0 {
-		return nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
-	}
-	allComplete := len(passScans) > 0
-	for _, s := range passScans {
-		if s.Status != api.CodeScanStatusComplete || s.CoverageStatus != api.ScanCoverageComplete {
-			allComplete = false
-			break
-		}
-	}
-	if fullPass != nil {
-		for _, m := range fullPass.Members {
-			if m.Phase != api.FullPassMemberStarted {
-				allComplete = false
-				break
-			}
-		}
-	}
-	scopeComplete := allComplete && !scope.Partial && !scope.Withheld
-	isSubtotal := scope.Withheld || scope.Partial || !scopeComplete
+func (s RootScope) proofDigest(answer answerScope, proof Proof) string {
+	proof.Audience = s.Audience
+	proof.RootID = s.RootID
+	proof.RootIncarnation = s.RootIncarnation
+	proof.ScopeComplete = answer.complete
+	proof.Withheld = answer.withheld
+	proof.IsSubtotal = !answer.complete
+	return ComputeProofDigest(proof)
+}
 
-	var rows []recordrelations.ScanTotalsForPassRow
-	var canonical []string
-	for _, s := range passScans {
-		scanner := stringPtr(s.ScannerID)
-		state := stringPtr(string(s.Status))
-		if len(s.FindingsByLevel) == 0 {
-			canonical = append(canonical, fmt.Sprintf("%s|%s|%s|%d", s.ID, s.ScannerID, s.Status, s.FindingsCount))
-			rows = append(rows, recordrelations.ScanTotalsForPassRow{
-				RootId:        scope.RootID,
-				ScanId:        s.ID,
-				State:         state,
-				FindingCount:  int64(s.FindingsCount),
-				Scanner:       scanner,
-				ScopeComplete: boolInt64(scopeComplete),
-				Withheld:      boolInt64(scope.Withheld),
-				IsSubtotal:    boolInt64(isSubtotal),
-			})
-			continue
-		}
-		counts := map[string]int64{}
-		for lvl, n := range s.FindingsByLevel {
-			counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
-		}
-		for _, sev := range closedSeverities {
-			n, ok := counts[sev]
-			if !ok {
-				continue
-			}
-			canonical = append(canonical, fmt.Sprintf("%s|%s|%s|%s|%d", s.ID, s.ScannerID, s.Status, sev, n))
-			rows = append(rows, recordrelations.ScanTotalsForPassRow{
-				RootId:        scope.RootID,
-				ScanId:        s.ID,
-				Severity:      stringPtr(sev),
-				State:         state,
-				FindingCount:  n,
-				Scanner:       scanner,
-				ScopeComplete: boolInt64(scopeComplete),
-				Withheld:      boolInt64(scope.Withheld),
-				IsSubtotal:    boolInt64(isSubtotal),
-			})
-		}
-	}
-	hasUnstarted := false
-	if fullPass != nil {
-		for _, m := range fullPass.Members {
-			if m.Phase == api.FullPassMemberStarted {
-				continue
-			}
-			hasUnstarted = true
-			state := string(api.CodeScanStatusPending)
-			if m.Phase == api.FullPassMemberNotStarted {
-				state = string(api.CodeScanStatusCanceled)
-			}
-			canonical = append(canonical, fmt.Sprintf("|%s|%s|%s|0", m.ScannerID, state, m.Phase))
-			rows = append(rows, recordrelations.ScanTotalsForPassRow{
-				RootId:        scope.RootID,
-				ScanId:        "",
-				State:         stringPtr(state),
-				FindingCount:  0,
-				Scanner:       stringPtr(m.ScannerID),
-				PassPhase:     stringPtr(string(m.Phase)),
-				ScopeComplete: boolInt64(scopeComplete),
-				Withheld:      boolInt64(scope.Withheld),
-				IsSubtotal:    boolInt64(isSubtotal),
-			})
-		}
-	}
-	invRev, err := scanfindings.InventoryRevision(passScans)
+func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
+	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resultDigest := scanbase.ComputePassRootResultDigest(passID, passScans)
-	if hasUnstarted {
-		resultDigest = ComputeResultDigest("scan_totals_for_pass", canonical...)
+	passID := reqString(req, "pass_id")
+	passes, _, err := p.statementPasses(ctx, scope, cache)
+	if err != nil {
+		return nil, err
 	}
-	proof := Proof{
+	i := slices.IndexFunc(passes, func(pass PassRecord) bool { return pass.PassID == passID })
+	if i < 0 {
+		return nil, &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
+	}
+	allScans, err := p.Passes.PassScans(ctx, passID)
+	if err != nil {
+		return nil, err
+	}
+	scans, withheld := visible.Scans(allScans)
+	covered, err := scanbase.AnswerPassRoot(passID, passes[i].WantedScanners(scope.RootID), scans)
+	if err != nil {
+		return nil, err
+	}
+	answer := answerScope{complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, countsUnchecked), withheld: withheld}
+	digest := scope.proofDigest(answer, Proof{
 		Operation:         "scan_totals_for_pass",
-		ResultDigest:      resultDigest,
-		Audience:          scope.Audience,
+		ResultDigest:      covered.ResultDigest,
 		PassID:            passID,
-		RootID:            scope.RootID,
-		RootIncarnation:   scope.RootIncarnation,
-		InventoryRevision: invRev,
-		ScopeComplete:     scopeComplete,
-		Withheld:          scope.Withheld,
-		IsSubtotal:        isSubtotal,
+		InventoryRevision: covered.InventoryRevision,
+	})
+	scopeComplete, withheldFlag, isSubtotal := answer.flags()
+	row := func(scanID, scanner, state string, c severityCount) recordrelations.ScanTotalsForPassRow {
+		return recordrelations.ScanTotalsForPassRow{
+			RootId: scope.RootID, ScanId: scanID, Severity: c.severity, State: stringPtr(state),
+			FindingCount: c.count, Scanner: stringPtr(scanner),
+			ScopeComplete: scopeComplete, Withheld: withheldFlag, IsSubtotal: isSubtotal, ProofDigest: digest,
+		}
 	}
-	digest := ComputeProofDigest(proof)
-	for i := range rows {
-		rows[i].ProofDigest = digest
+	var rows []recordrelations.ScanTotalsForPassRow
+	started := map[string]bool{}
+	for _, s := range scans {
+		started[s.ScannerID] = true
+		for _, c := range severityCounts(s) {
+			rows = append(rows, row(s.ID, s.ScannerID, string(s.Status), c))
+		}
+	}
+	unstarted := slices.DeleteFunc(slices.Clone(covered.Missing), func(scanner string) bool { return started[scanner] })
+	if len(unstarted) == 0 {
+		return rows, nil
+	}
+	phases, err := p.unstartedPhases(ctx, scope, passes[i])
+	if err != nil {
+		return nil, err
+	}
+	for _, scanner := range unstarted {
+		phase := phases(scanner)
+		state := api.CodeScanStatusPending
+		if phase == api.FullPassMemberNotStarted {
+			state = api.CodeScanStatusCanceled
+		}
+		r := row("", scanner, string(state), severityCount{})
+		r.PassPhase = stringPtr(string(phase))
+		rows = append(rows, r)
 	}
 	return rows, nil
+}
+
+// unstartedPhases reports where a scanner without a scan of this root stands.
+// Only the pass's own root records what each scanner waits for; on another
+// root a scanner waits until the pass ends without it.
+func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass PassRecord) (func(scanner string) api.FullPassMemberPhase, error) {
+	fullPass, err := p.Passes.FullPass(ctx, pass.PassID)
+	if err != nil {
+		return nil, err
+	}
+	fallback := api.FullPassMemberWaitingForPass
+	if pass.State != "running" {
+		fallback = api.FullPassMemberNotStarted
+	}
+	return func(scanner string) api.FullPassMemberPhase {
+		if fullPass != nil && fullPass.CanonicalPath == scope.CanonicalPath {
+			for _, m := range fullPass.Members {
+				if m.ScannerID == scanner && m.Phase != api.FullPassMemberStarted {
+					return m.Phase
+				}
+			}
+		}
+		return fallback
+	}, nil
 }
 
 func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cache *statementScopeCache, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, error) {
 	if p.Coordinator == nil {
 		return nil, fmt.Errorf("scan coordinator not configured")
+	}
+	visible, err := scope.inventory(ctx)
+	if err != nil {
+		return nil, err
 	}
 	newScanID := reqString(req, "new_scan_id")
 	oldScanID := reqString(req, "old_scan_id")
@@ -250,7 +250,6 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	if !newAllowed || newRec.CanonicalPath != scope.CanonicalPath {
 		return nil, &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch, Data: map[string]any{"new_scan_id": newScanID}}
 	}
-	newRec.AssessmentID = newPassID
 	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, p.Coordinator, oldScanID, newScanID)
 	if err != nil {
 		return nil, err
@@ -273,13 +272,17 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	if err != nil {
 		return nil, err
 	}
-	scopeComplete := newRec.CoverageStatus == api.ScanCoverageComplete && oldRec.CoverageStatus == api.ScanCoverageComplete && !scope.Partial && !scope.Withheld
-	isSubtotal := scope.Withheld || scope.Partial || !scopeComplete
+	_, newWithheld := visible.Scan(*newRec)
+	_, oldWithheld := visible.Scan(*oldRec)
+	answer := answerScope{withheld: newWithheld || oldWithheld}
+	answer.complete = newRec.CoverageStatus == api.ScanCoverageComplete && oldRec.CoverageStatus == api.ScanCoverageComplete &&
+		!answer.withheld && !cmpResult.Truncated
+	scopeComplete, withheld, isSubtotal := answer.flags()
 
 	var rows []recordrelations.ScanComparisonRow
 	var canonical []string
 	appendBucket := func(changeKind string, findings []api.SecurityFinding) {
-		for _, f := range findings {
+		for _, f := range visible.Findings(findings) {
 			var path string
 			var line int
 			if len(f.Locations) > 0 {
@@ -297,9 +300,9 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 				Path:           stringPtr(path),
 				Line:           int64Ptr(line),
 				BaselineScanId: resolvedOld,
-				ScopeComplete:  boolInt64(scopeComplete),
-				Withheld:       boolInt64(scope.Withheld),
-				IsSubtotal:     boolInt64(isSubtotal),
+				ScopeComplete:  scopeComplete,
+				Withheld:       withheld,
+				IsSubtotal:     isSubtotal,
 			})
 		}
 	}
@@ -307,19 +310,12 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, cach
 	appendBucket("resolved", cmpResult.ResolvedFindings)
 	appendBucket("persisted", cmpResult.PersistedFindings)
 
-	proof := Proof{
-		Operation:       "scan_comparison",
-		ResultDigest:    ComputeResultDigest("scan_comparison", canonical...),
-		Audience:        scope.Audience,
-		PassID:          newRec.AssessmentID,
-		RootID:          scope.RootID,
-		RootIncarnation: scope.RootIncarnation,
-		BaselineScanID:  resolvedOld,
-		ScopeComplete:   scopeComplete,
-		Withheld:        scope.Withheld,
-		IsSubtotal:      isSubtotal,
-	}
-	digest := ComputeProofDigest(proof)
+	digest := scope.proofDigest(answer, Proof{
+		Operation:      "scan_comparison",
+		ResultDigest:   ComputeResultDigest("scan_comparison", canonical...),
+		PassID:         newPassID,
+		BaselineScanID: resolvedOld,
+	})
 	for i := range rows {
 		rows[i].ProofDigest = digest
 	}
@@ -337,13 +333,14 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 	if err != nil {
 		return nil, err
 	}
-	expectedRevision := reqString(req, "inventory_revision")
-	preview, err := p.Accounting.PreviewAccounting(ctx, sessionID, scope.CanonicalPath, selector, expectedRevision)
+	visible, err := scope.inventory(ctx)
 	if err != nil {
 		return nil, err
 	}
-	scopeComplete := preview.ScopeComplete && !scope.Partial && !scope.Withheld
-	isSubtotal := preview.IsSubtotal || scope.Withheld || scope.Partial || !scopeComplete
+	preview, err := p.Accounting.PreviewAccounting(ctx, sessionID, visible, selector, reqString(req, "inventory_revision"))
+	if err != nil {
+		return nil, err
+	}
 	canonical := make([]string, 0, len(preview.Rows))
 	rows := make([]recordrelations.ScanAccountingRow, 0, len(preview.Rows))
 	for _, r := range preview.Rows {
@@ -357,9 +354,9 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 			Locationless:     boolInt64(r.Locationless),
 			MixedLocations:   boolInt64(r.MixedLocations),
 			WorkflowRevision: stringPtr(preview.WorkflowRevision),
-			ScopeComplete:    boolInt64(scopeComplete),
-			Withheld:         boolInt64(scope.Withheld),
-			IsSubtotal:       boolInt64(isSubtotal),
+			ScopeComplete:    boolInt64(preview.ScopeComplete),
+			Withheld:         boolInt64(preview.Withheld),
+			IsSubtotal:       boolInt64(preview.IsSubtotal),
 		})
 	}
 	proof := Proof{
@@ -370,9 +367,9 @@ func (p *Provider) readScanAccounting(ctx context.Context, scope RootScope, sess
 		RootID:            scope.RootID,
 		RootIncarnation:   scope.RootIncarnation,
 		InventoryRevision: preview.InventoryRevision,
-		ScopeComplete:     scopeComplete,
-		Withheld:          scope.Withheld,
-		IsSubtotal:        isSubtotal,
+		ScopeComplete:     preview.ScopeComplete,
+		Withheld:          preview.Withheld,
+		IsSubtotal:        preview.IsSubtotal,
 	}
 	digest := ComputeProofDigest(proof)
 	for i := range rows {
