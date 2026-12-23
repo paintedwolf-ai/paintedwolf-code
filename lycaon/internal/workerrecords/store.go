@@ -104,6 +104,9 @@ var (
 
 // Store reads and writes worker records.
 type Store struct {
+	// Messages holds each side's delivery state and the stored history.
+	Messages *Messages
+
 	handle     db.Handle
 	q          *db.Queries
 	now        func() time.Time
@@ -112,10 +115,13 @@ type Store struct {
 
 // New returns a store over handle.
 func New(handle db.Handle) *Store {
+	q := db.New(handle)
+	now := func() time.Time { return time.Now().UTC() }
 	return &Store{
+		Messages:   &Messages{handle: handle, q: q, now: now},
 		handle:     handle,
-		q:          db.New(handle),
-		now:        func() time.Time { return time.Now().UTC() },
+		q:          q,
+		now:        now,
 		frameCache: newRoundFrameCache(MaxCachedRoundFrames),
 	}
 }

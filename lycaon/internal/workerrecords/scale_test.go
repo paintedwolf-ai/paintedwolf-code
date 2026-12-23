@@ -96,12 +96,12 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 
 	// HistoryBounded enforces byte limits and never records reads.
 	readsBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = ?`, w.WorkerID)
-	hist1, next1, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxMessageBodyBytes)
+	hist1, next1, err := f.store.Messages.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxMessageBodyBytes)
 	testutil.FailErr(t, "history bounded 1", err)
 	if len(hist1) != 1 || next1 == 0 || len(hist1[0].Body) != len(bigBody) {
 		t.Fatalf("history page 1: len=%d next=%d bodyLen=%d want=%d", len(hist1), next1, len(hist1[0].Body), len(bigBody))
 	}
-	hist2, next2, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, next1, 50, workerrecords.MaxHistoryPageBytes)
+	hist2, next2, err := f.store.Messages.HistoryBounded(t.Context(), f.coord, w.WorkerID, next1, 50, workerrecords.MaxHistoryPageBytes)
 	testutil.FailErr(t, "history bounded 2", err)
 	if len(hist2) == 0 || len(hist2) >= 50 || next2 == 0 {
 		t.Fatalf("byte-capped history page 2: len=%d next=%d", len(hist2), next2)
@@ -178,7 +178,7 @@ func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settl
 				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
 			})
 			testutil.FailErr(t, "start round", err)
-			_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%03d", i))
+			_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%03d", i))
 			testutil.FailErr(t, "read round opening", err)
 		}
 		f.insertResult(t, resID, jobID)
@@ -224,65 +224,65 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	_, err = f.store.AppendMessage(t.Context(), childA, op("a-1"), wA.WorkerID, workerrecords.MessageSpec{Body: "from alpha"})
 	testutil.FailErr(t, "a-1", err)
 
-	pending, err := f.store.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
+	pending, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
 	testutil.FailErr(t, "pending workers", err)
 	if len(pending) != 2 || pending[0].ID != wB.WorkerID || pending[1].ID != wA.WorkerID {
 		t.Fatalf("pending order = %+v, want [%s %s]", pending, wB.WorkerID, wA.WorkerID)
 	}
 
-	page1, err := f.store.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
+	page1, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
 	testutil.FailErr(t, "list bounded page 1", err)
 	if len(page1.Messages) != 1 || !page1.More {
 		t.Fatalf("page1 len=%d more=%v", len(page1.Messages), page1.More)
 	}
-	_, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
 	testutil.FailErr(t, "record page 1", err)
 
-	page2, err := f.store.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
+	page2, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
 	testutil.FailErr(t, "list bounded page 2", err)
 	if len(page2.Messages) != 1 || page2.More {
 		t.Fatalf("page2 len=%d more=%v", len(page2.Messages), page2.More)
 	}
-	_, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-2")
+	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-2")
 	testutil.FailErr(t, "record page 2", err)
 
-	pendingAfter, err := f.store.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
+	pendingAfter, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
 	testutil.FailErr(t, "pending after beta drained", err)
 	if len(pendingAfter) != 1 || pendingAfter[0].ID != wA.WorkerID {
 		t.Fatalf("pending after = %+v, want [%s]", pendingAfter, wA.WorkerID)
 	}
 
-	unreadA, err := f.store.UnreadCoordinatorCount(t.Context(), f.coord, wA.WorkerID)
+	unreadA, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, wA.WorkerID)
 	testutil.FailErr(t, "unread alpha", err)
 	if unreadA != 1 {
 		t.Fatalf("unread alpha = %d, want 1", unreadA)
 	}
-	unreadB, err := f.store.UnreadCoordinatorCount(t.Context(), f.coord, wB.WorkerID)
+	unreadB, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, wB.WorkerID)
 	testutil.FailErr(t, "unread beta", err)
 	if unreadB != 0 {
 		t.Fatalf("unread beta = %d, want 0", unreadB)
 	}
-	if _, err := f.store.UnreadCoordinatorCount(t.Context(), workerrecords.Actor{}, wA.WorkerID); err == nil {
+	if _, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), workerrecords.Actor{}, wA.WorkerID); err == nil {
 		t.Fatal("expected actor check error on UnreadCoordinatorCount")
 	}
-	if _, err := f.store.UnreadCoordinatorCount(t.Context(), f.coord, "wkr-missing"); err == nil {
+	if _, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, "wkr-missing"); err == nil {
 		t.Fatal("expected unknown worker error on UnreadCoordinatorCount")
 	}
 
-	readsB, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, f.coord.SessionID)
+	readsB, err := f.store.Messages.Reads(t.Context(), f.coord, wB.WorkerID, f.coord.SessionID)
 	testutil.FailErr(t, "reads beta", err)
 	if len(readsB) != 2 {
 		t.Fatalf("reads beta = %d, want 2", len(readsB))
 	}
-	emptyReader, err := f.store.MessageReads(t.Context(), f.coord, wB.WorkerID, " ")
+	emptyReader, err := f.store.Messages.Reads(t.Context(), f.coord, wB.WorkerID, " ")
 	testutil.FailErr(t, "reads empty reader", err)
 	if len(emptyReader) != 0 {
 		t.Fatalf("reads empty reader = %d, want 0", len(emptyReader))
 	}
-	if _, err := f.store.MessageReads(t.Context(), workerrecords.Actor{}, wB.WorkerID, f.coord.SessionID); err == nil {
+	if _, err := f.store.Messages.Reads(t.Context(), workerrecords.Actor{}, wB.WorkerID, f.coord.SessionID); err == nil {
 		t.Fatal("expected actor check error on MessageReads")
 	}
-	if _, err := f.store.MessageReads(t.Context(), f.coord, "wkr-missing", f.coord.SessionID); err == nil {
+	if _, err := f.store.Messages.Reads(t.Context(), f.coord, "wkr-missing", f.coord.SessionID); err == nil {
 		t.Fatal("expected unknown worker error on MessageReads")
 	}
 }

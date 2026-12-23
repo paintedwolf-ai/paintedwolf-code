@@ -80,7 +80,7 @@ func TestRoundFrameMatchesExactRoundOpeningsAcrossRestartAndAllStartedBy(t *test
 	assertExactOpening(restarted, 2, []int64{c1.Seq, c2.Seq})
 
 	// No reads recorded by admission.
-	reads, err := restarted.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+	reads, err := restarted.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "reads after admission", err)
 	if len(reads) != 0 {
 		t.Fatalf("admission recorded reads: %+v", reads)
@@ -160,7 +160,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	}
 	blk, err := f.store.AppendMessage(t.Context(), f.coord, nextOp("blk"), w.WorkerID, workerrecords.MessageSpec{Body: "screened body"})
 	testutil.FailErr(t, "append blocked", err)
-	testutil.FailErr(t, "record block", f.store.RecordBlock(t.Context(), child, w.WorkerID, blk.Seq, workerrecords.BlockReasonScreened))
+	testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), child, w.WorkerID, blk.Seq, workerrecords.BlockReasonScreened))
 	allSent = append(allSent, blk.Seq)
 	blockedSeqs[blk.Seq] = true
 
@@ -202,16 +202,16 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 				}
 				refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 			}
-			_, err := f.store.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%d", step))
+			_, err := f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%d", step))
 			testutil.FailErr(t, "record opening reads", err)
 			f.settle(t, currentJob, "")
 			roundActive = false
 		}
 
 		// Verify I6 after every round: every non-blocked instruction is read or outstanding.
-		reads, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+		reads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 		testutil.FailErr(t, "reads", err)
-		out, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+		out, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
 			Limit: workerrecords.MaxPageMessages, MaxBytes: 1 << 20,
 		})
 		testutil.FailErr(t, "outstanding", err)
@@ -234,7 +234,7 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 	}
 
 	// Drain any remaining backlog; must finish in <= N rounds (I15).
-	rem, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+	rem, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
 		Limit: workerrecords.MaxPageMessages, MaxBytes: 1 << 20,
 	})
 	testutil.FailErr(t, "initial remaining", err)
@@ -257,12 +257,12 @@ func TestGeneratedInstructionOpeningAndBacklogDrainInvariants(t *testing.T) {
 			}
 			refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.store.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("drain-%d", rounds))
+		_, err = f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, fmt.Sprintf("drain-%d", rounds))
 		testutil.FailErr(t, "drain reads", err)
 		f.settle(t, currentJob, "")
 		roundActive = false
 
-		rem, err = f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+		rem, err = f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
 			Limit: workerrecords.MaxPageMessages, MaxBytes: 1 << 20,
 		})
 		testutil.FailErr(t, "remaining after drain round", err)
