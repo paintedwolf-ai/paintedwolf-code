@@ -54,6 +54,21 @@ func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, pro
 	return false
 }
 
+// ReviewsFileChange reports whether a prepared change needs review. Every
+// content change is a write, whatever tool or program made it; a rule naming
+// the tool itself applies too.
+func (s *ContentApplyService) ReviewsFileChange(ctx context.Context, tool string, change tools.FileChange, tctx tools.ToolContext) bool {
+	path := change.Preview.Path
+	for _, root := range tctx.Source.Roots {
+		if root.ID == change.Preview.RootID {
+			path = projectpaths.QualifyAbs(tctx, root, change.Path)
+		}
+	}
+	project := tctx.ActiveRootPath()
+	return s.RequiresReview(ctx, tctx.Identity.SessionID, project, toolcontract.ToolWrite, path) ||
+		tool != toolcontract.ToolWrite && s.RequiresReview(ctx, tctx.Identity.SessionID, project, tool, path)
+}
+
 func stringOrEmpty(s *string) string {
 	if s == nil {
 		return ""
