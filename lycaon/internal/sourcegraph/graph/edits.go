@@ -172,7 +172,7 @@ func exportsDefinition(d *document, i int, target binding) bool {
 		}
 		head, _ := lispDesignator(d.unit, d.unit.first[opt])
 		def := d.unit.nodes[opt].Parent
-		return head == "export" && def > 0 && d.unit.first[def] != 0 && strings.ToLower(d.unit.raw(d.unit.first[def])) == "defpackage" && strings.EqualFold(d.unit.name(i), target.name)
+		return head == "export" && def > 0 && d.unit.formHead(def) == "defpackage" && strings.EqualFold(d.unit.name(i), target.name)
 	}
 	return false
 }

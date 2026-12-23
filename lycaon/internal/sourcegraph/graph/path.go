@@ -10,11 +10,22 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// PathInventory pins an exact path within the same invocation. A later
+// PathInventory pins exact paths within the same invocation. A later
 // expansion cannot replace an earlier input or resurrect negative evidence.
 type PathInventory interface {
 	View
-	FilesAt(ctx context.Context, path string) ([]File, error)
+	FilesAt(ctx context.Context, paths ...string) ([]File, error)
+}
+
+// SelectFiles returns the listed files at the given paths.
+func SelectFiles(files []File, paths []string) []File {
+	var out []File
+	for _, f := range files {
+		if slices.Contains(paths, f.Path) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // PrefixInventory pins every file matching an ASCII case-insensitive path
@@ -81,8 +92,13 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 			files = s.inventory[i : i+1]
 		}
 	}
-	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
+	outer, known, err := s.outerLayout(ctx, files)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial || !known}, s.parser, s.transient)
 	subset.MaxFiles = s.MaxFiles
+	subset.outer = outer
 	s.releases = append(s.releases, func() { _ = subset.Close() })
 	result, err := subset.Load(ctx, tables)
 	if err != nil {
@@ -183,8 +199,13 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 			return relation.Snapshot{}, ErrRevoked
 		}
 	}
-	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
+	outer, known, err := s.outerLayout(ctx, files)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial || !known}, s.parser, s.transient)
 	subset.MaxFiles = s.MaxFiles
+	subset.outer = outer
 	subset.prefixBind = &prefixBinding{prefix: prefix, index: ext}
 	s.releases = append(s.releases, func() { _ = subset.Close() })
 	result, err := subset.Load(ctx, tables)
@@ -200,4 +221,38 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 	}
 	s.paths[key] = subset
 	return result, nil
+}
+
+// outerLayout finds the layout markers outside files that decide how they are
+// named, so a scoped analysis gives them the names a whole-inventory one does.
+// It reports false when some of those markers could not be looked up.
+func (s *Source) outerLayout(ctx context.Context, files []File) (sourceLayout, bool, error) {
+	if s.loaded && !s.partial {
+		return layoutOf(s.inventory), true, nil
+	}
+	view, ok := s.view.(PathInventory)
+	if !ok {
+		return layoutOf(s.inventory), !s.partial, nil
+	}
+	listed := make(map[string]bool, len(files))
+	for _, f := range files {
+		listed[f.Path] = true
+	}
+	var above []string
+	for _, f := range files {
+		for _, marker := range markersAbove(f) {
+			if !listed[marker] {
+				listed[marker] = true
+				above = append(above, marker)
+			}
+		}
+	}
+	if len(above) == 0 {
+		return nil, true, nil
+	}
+	found, err := view.FilesAt(ctx, above...)
+	if err != nil && !errors.Is(err, ErrInventoryPartial) {
+		return nil, false, err
+	}
+	return layoutOf(found), err == nil, nil
 }

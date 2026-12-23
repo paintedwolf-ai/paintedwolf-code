@@ -3,13 +3,12 @@ package survey
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -19,14 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
-// platformWatchBarrierOrdered reports whether SettleRootStatus proves FIFO
-// delivery of prior local filesystem mutations on this platform. Only Linux
-// inotify provides an ordered sentinel barrier; Darwin FSEvents can deliver
-// sentinel events ahead of earlier creates, unlinks, or renames.
-func platformWatchBarrierOrdered() bool {
-	return runtime.GOOS == "linux"
-}
-
 func (v *DatabaseView) settleCatalog(ctx context.Context) bool {
 	v.settled = true
 	if !repochange.Coverage(v.Root.Path).Complete {
@@ -34,7 +25,7 @@ func (v *DatabaseView) settleCatalog(ctx context.Context) bool {
 	}
 	settle := v.settleWatch
 	if settle == nil {
-		if !platformWatchBarrierOrdered() {
+		if !repochange.SettleProvesOrder() {
 			return false
 		}
 		settle = repochange.SettleRootStatus
@@ -154,8 +145,8 @@ func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// verifyContinuation proves that every prior positive disk pin and negative
-// path lookup on this view still matches the live filesystem when watch
+// verifyContinuation proves that every prior disk pin, absent path and
+// complete prefix listing on this view still matches the live filesystem when watch
 // delivery is unproven or degraded, preventing silent cross-generation mixing.
 func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
@@ -178,10 +169,57 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 			return graph.ErrRevoked
 		}
 	}
-	rootFD := -1
+	if err := v.verifyAbsentPaths(); err != nil {
+		return err
+	}
+	if err := v.verifyListings(ctx); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// verifyListings proves that no file has joined a prefix that was listed
+// completely. Files that left or changed are caught by their own pins.
+func (v *DatabaseView) verifyListings(ctx context.Context) error {
+	var complete []scanSelection
+	for prefix, listing := range v.prefixes {
+		if listing.err == nil {
+			complete = append(complete, scanSelection{prefix: prefix})
+		}
+	}
+	if len(complete) == 0 {
+		return nil
+	}
+	joined := false
+	err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+		listed := false
+		for _, sel := range complete {
+			listed = listed || sel.acceptsEntry(e)
+		}
+		if !listed {
+			return sourcecatalog.WalkSkip
+		}
+		source, step := v.admitEntry(e)
+		if _, pinned := v.files[e.Path]; source && !pinned {
+			joined = true
+			return sourcecatalog.WalkStop
+		}
+		return step
+	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || joined {
+		return graph.ErrRevoked
+	}
+	return nil
+}
+
+func (v *DatabaseView) verifyAbsentPaths() error {
+	var root *os.Root
 	defer func() {
-		if rootFD >= 0 {
-			_ = unix.Close(rootFD)
+		if root != nil {
+			_ = root.Close()
 		}
 	}()
 	for name, narrowErr := range v.narrow {
@@ -191,143 +229,109 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 		if _, pinned := v.files[name]; pinned || !v.acceptsSource(name) {
 			continue
 		}
-		if rootFD < 0 {
-			fd, err := v.openVerifiedRoot()
+		if root == nil {
+			opened, err := v.openVerifiedRoot()
 			if err != nil {
 				return err
 			}
-			rootFD = fd
+			root = opened
 		}
-		if err := v.verifyNegativePath(rootFD, name); err != nil {
+		if err := v.verifyAbsent(root, name); err != nil {
 			return err
 		}
 	}
-	return ctx.Err()
+	return nil
 }
 
-// verifyNegativePath walks a prior negative path relative to the held root
-// directory descriptor using O_NOFOLLOW at every intermediate directory and
-// AT_SYMLINK_NOFOLLOW at the leaf. Holding each opened directory descriptor
-// prevents ancestor replacement from escaping the root or probing outside
-// symlink targets while preserving revocation on genuine visible creation.
-func (v *DatabaseView) verifyNegativePath(rootFD int, name string) error {
+// verifyAbsent proves that name still leads to no regular file. It holds each
+// directory open while it looks at the next component, so replacing an
+// ancestor cannot redirect the check, and it never follows a symbolic link.
+func (v *DatabaseView) verifyAbsent(root *os.Root, name string) error {
 	parts := strings.Split(name, "/")
-	dirFD := rootFD
+	dir := root
 	defer func() {
-		if dirFD != rootFD {
-			_ = unix.Close(dirFD)
+		if dir != root {
+			_ = dir.Close()
 		}
 	}()
 	for i, part := range parts {
 		if v.beforeNegativeStep != nil {
 			v.beforeNegativeStep(i, part)
 		}
-		if i < len(parts)-1 {
-			nextFD, err := openatNoFollowDir(dirFD, part)
-			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
-				return nil
-			}
-			if err != nil {
-				return graph.ErrRevoked
-			}
-			if dirFD != rootFD {
-				_ = unix.Close(dirFD)
-			}
-			dirFD = nextFD
-			continue
-		}
-		st, err := fstatatNoFollow(dirFD, part)
-		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
+		info, err := dir.Lstat(part)
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
 			return graph.ErrRevoked
 		}
-		if st.Mode&unix.S_IFMT == unix.S_IFREG {
+		if i == len(parts)-1 {
+			if info.Mode().IsRegular() {
+				return graph.ErrRevoked
+			}
+			return nil
+		}
+		if !info.IsDir() {
+			return nil
+		}
+		next, err := openSameDirectory(dir.OpenRoot, part, info)
+		if err != nil {
 			return graph.ErrRevoked
 		}
+		if dir != root {
+			_ = dir.Close()
+		}
+		dir = next
 	}
 	return nil
 }
 
-// pinRootIdentity captures the authorized root directory's (dev, ino) identity
-// at admission without retaining an idle descriptor across statements.
+// pinRootIdentity records which directory was admitted as the root without
+// holding it open between statements.
 func (v *DatabaseView) pinRootIdentity() error {
-	fd, err := openConfinedRoot(v.Root.Path)
+	root, err := os.OpenRoot(v.Root.Path)
 	if err != nil {
 		return graph.ErrRevoked
 	}
-	st, statErr := fstatFD(fd)
-	_ = unix.Close(fd)
-	if statErr != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(".")
+	if err != nil {
 		return graph.ErrRevoked
 	}
-	v.rootDev = uint64(st.Dev)
-	v.rootIno = uint64(st.Ino)
-	v.rootPinned = true
+	v.rootIdentity = info
 	return nil
 }
 
-// openVerifiedRoot opens v.Root.Path and proves its directory object matches
-// the (dev, ino) identity pinned at admission, failing closed before any child
-// lookup if the root was replaced or cannot be verified.
-func (v *DatabaseView) openVerifiedRoot() (int, error) {
+// openVerifiedRoot opens the root only while its path still names the
+// directory that was admitted.
+func (v *DatabaseView) openVerifiedRoot() (*os.Root, error) {
 	if v.beforeRootAcquire != nil {
 		v.beforeRootAcquire()
 	}
-	if !v.rootPinned {
-		return -1, graph.ErrRevoked
+	if v.rootIdentity == nil {
+		return nil, graph.ErrRevoked
 	}
-	fd, err := openConfinedRoot(v.Root.Path)
+	root, err := openSameDirectory(os.OpenRoot, v.Root.Path, v.rootIdentity)
 	if err != nil {
-		return -1, graph.ErrRevoked
+		return nil, graph.ErrRevoked
 	}
-	st, statErr := fstatFD(fd)
-	if statErr != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || uint64(st.Dev) != v.rootDev || uint64(st.Ino) != v.rootIno {
-		_ = unix.Close(fd)
-		return -1, graph.ErrRevoked
-	}
-	return fd, nil
+	return root, nil
 }
 
-func openConfinedRoot(rootPath string) (int, error) {
-	for {
-		fd, err := unix.Open(rootPath, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		return fd, err
-	}
-}
+var errDirectoryReplaced = errors.New("directory was replaced")
 
-func fstatFD(fd int) (unix.Stat_t, error) {
-	var st unix.Stat_t
-	for {
-		err := unix.Fstat(fd, &st)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		return st, err
+func openSameDirectory(open func(string) (*os.Root, error), name string, want fs.FileInfo) (*os.Root, error) {
+	dir, err := open(name)
+	if err != nil {
+		return nil, err
 	}
-}
-
-func openatNoFollowDir(dirFD int, part string) (int, error) {
-	for {
-		fd, err := unix.Openat(dirFD, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		return fd, err
+	got, err := dir.Stat(".")
+	if err == nil && !os.SameFile(got, want) {
+		err = errDirectoryReplaced
 	}
-}
-
-func fstatatNoFollow(dirFD int, part string) (unix.Stat_t, error) {
-	var st unix.Stat_t
-	for {
-		err := unix.Fstatat(dirFD, part, &st, unix.AT_SYMLINK_NOFOLLOW)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		return st, err
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
 	}
+	return dir, nil
 }

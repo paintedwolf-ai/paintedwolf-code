@@ -19,7 +19,7 @@ func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte, inven
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	m, err := summarize(ctx, u, packagesOf(inventory))
+	m, err := summarize(ctx, u, layoutOf(inventory))
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
@@ -62,6 +62,7 @@ func measuredSummaryBytes(m *fileSummary) int64 {
 	for _, r := range m.exports.reexports {
 		n += int64(len(r.alias) + len(r.module) + len(r.name))
 	}
+	n += int64(cap(m.sites.unresolved)) * int64(unsafe.Sizeof(unresolvedSites{}))
 	n += int64(cap(m.sites.calls)) * int64(unsafe.Sizeof(invocation{}))
 	for _, c := range m.sites.calls {
 		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg))
@@ -79,7 +80,7 @@ func measuredSummaryBytes(m *fileSummary) int64 {
 
 // SummaryContextForTest returns the cache-key context string for f under inventory.
 func SummaryContextForTest(f File, inventory []File) string {
-	return summaryContext(f, packagesOf(inventory))
+	return summaryContext(f, layoutOf(inventory))
 }
 
 // SummaryCallRow captures a call row emitted from fileSummary binding,
@@ -120,7 +121,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	}
 	sorted := slices.Clone(files)
 	slices.SortFunc(sorted, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
-	pk := packagesOf(sorted)
+	layout := layoutOf(sorted)
 	id := view.Identity()
 	s := NewSourceWithBudget(cache, view, p, nil)
 	defer func() { _ = s.Close() }()
@@ -132,14 +133,14 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 		modules:    map[namespace][]*exportFile{},
 		pkgEntries: map[namespace][]pkgDeclEntry{},
 		goFuncs:    map[goFunction][]pkgDeclEntry{},
-		packages:   pk,
+		layout:     layout,
 	}
 	v.leftOut.init(false, nil)
 	var releases []func()
 	defer rollbackSlice(&releases, 0)
 	for _, f := range sorted {
 		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: f}
-		e, err := s.readSummaryPass(ctx, k, pk, false)
+		e, err := s.readSummaryPass(ctx, k, layout, false)
 		if err != nil {
 			return SummaryBindOut{}, err
 		}
@@ -153,7 +154,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	note := func(string, string) {}
 	for _, ef := range v.files {
 		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: ef.file}
-		e, err := s.readSummaryPass(ctx, k, pk, true)
+		e, err := s.readSummaryPass(ctx, k, layout, true)
 		if err != nil {
 			return SummaryBindOut{}, err
 		}
@@ -175,7 +176,10 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 			cache.unpin(e)
 			continue
 		}
-		unres := m.sites.unresolved
+		unres := 0
+		for _, left := range m.sites.unresolved {
+			unres += left.count
+		}
 		for _, site := range m.sites.calls {
 			var target decl
 			var resolved bool

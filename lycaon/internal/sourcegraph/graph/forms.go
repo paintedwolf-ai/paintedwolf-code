@@ -58,7 +58,7 @@ func (u *unit) recursiveBinding(i int) bool {
 	if form <= 0 || u.first[form] == 0 || u.next[u.first[form]] != n.Parent {
 		return false
 	}
-	return has("labels letrec", u.raw(u.first[form])) && u.first[i] != 0 && has("sym_lit symbol", u.nodes[u.first[i]].Kind)
+	return has("labels letrec", u.formHead(form)) && u.first[i] != 0 && has("sym_lit symbol", u.nodes[u.first[i]].Kind)
 }
 
 // computedHead reports a list whose head is a list the language evaluates
@@ -79,19 +79,63 @@ func (u *unit) computedHead(i int) bool {
 	return true
 }
 
-type schemeOperandSpan struct {
+// formHead is the operator a list form names, spelled as the language
+// compares it.
+func (u *unit) formHead(list int) string {
+	if u.first[list] == 0 {
+		return ""
+	}
+	head := u.raw(u.first[list])
+	if u.file.Lang == "commonlisp" {
+		return strings.ToLower(head)
+	}
+	return head
+}
+
+type operandSpan struct {
 	first, last     int
 	elements        bool
 	headSyntax      bool
 	entryHeadSyntax bool
+	entryFormals    bool
 	allDescendant   bool
 }
 
-// schemeOperands gives, for each R7RS form whose bindings, formals or
+// syntaxOperands gives, for each standard form whose bindings, formals or
 // clauses are lists but not calls, the operand ranges holding them and how
 // deeply nested binding lists stay syntax while initializers and updates
 // remain executable. A last operand of 0 extends to every later operand.
-var schemeOperands = map[string][]schemeOperandSpan{
+var syntaxOperands = map[string]map[string][]operandSpan{
+	"scheme":     schemeOperands,
+	"commonlisp": commonLispOperands,
+}
+
+var commonLispOperands = map[string][]operandSpan{
+	"let":                 {{first: 1, last: 1, elements: true}},
+	"let*":                {{first: 1, last: 1, elements: true}},
+	"symbol-macrolet":     {{first: 1, last: 1, elements: true}},
+	"flet":                {{first: 1, last: 1, elements: true, entryFormals: true}},
+	"labels":              {{first: 1, last: 1, elements: true, entryFormals: true}},
+	"macrolet":            {{first: 1, last: 1, elements: true, entryFormals: true}},
+	"do":                  {{first: 1, last: 1, elements: true}, {first: 2, last: 2}},
+	"do*":                 {{first: 1, last: 1, elements: true}, {first: 2, last: 2}},
+	"dolist":              {{first: 1, last: 1}},
+	"dotimes":             {{first: 1, last: 1}},
+	"multiple-value-bind": {{first: 1, last: 1}},
+	"destructuring-bind":  {{first: 1, last: 1, allDescendant: true}},
+	"eval-when":           {{first: 1, last: 1}},
+	"cond":                {{first: 1, last: 0}},
+	"case":                {{first: 2, last: 0, headSyntax: true}},
+	"ccase":               {{first: 2, last: 0, headSyntax: true}},
+	"ecase":               {{first: 2, last: 0, headSyntax: true}},
+	"typecase":            {{first: 2, last: 0, headSyntax: true}},
+	"ctypecase":           {{first: 2, last: 0, headSyntax: true}},
+	"etypecase":           {{first: 2, last: 0, headSyntax: true}},
+	"declare":             {{first: 1, last: 0, allDescendant: true}},
+	"defpackage":          {{first: 1, last: 0, allDescendant: true}},
+}
+
+var schemeOperands = map[string][]operandSpan{
 	"define":             {{first: 1, last: 1, allDescendant: true}},
 	"define-values":      {{first: 1, last: 1, allDescendant: true}},
 	"define-record-type": {{first: 2, last: 2}, {first: 4, last: 0}},
@@ -117,25 +161,30 @@ var schemeOperands = map[string][]schemeOperandSpan{
 	"cond-expand":        {{first: 1, last: 0, headSyntax: true}},
 }
 
-// schemeSyntax reports a list that an enclosing standard form reads as
+// formSyntax reports a list that an enclosing standard form reads as
 // syntax rather than evaluating.
-func (u *unit) schemeSyntax(i int) bool {
-	if _, ok := u.schemeOperand(i); ok {
+func (u *unit) formSyntax(i int) bool {
+	if _, ok := u.syntaxOperand(i); ok {
 		return true
 	}
 	if p := u.nodes[i].Parent; p > 0 {
-		if span, ok := u.schemeOperand(p); ok && span.elements {
+		if span, ok := u.syntaxOperand(p); ok && span.elements {
+			return true
+		}
+		// A lambda list and its optional or keyword parameters are syntax.
+		// Their default values are evaluated.
+		if u.lambdaList(i) || u.lambdaList(p) {
 			return true
 		}
 	}
 	for cur, a := i, u.nodes[i].Parent; a > 0; cur, a = a, u.nodes[a].Parent {
-		if span, ok := u.schemeOperand(a); ok {
+		if span, ok := u.syntaxOperand(a); ok {
 			if span.allDescendant || span.headSyntax && u.first[a] == cur {
 				return true
 			}
 		}
 		if gp := u.nodes[a].Parent; gp > 0 {
-			if span, ok := u.schemeOperand(gp); ok && span.entryHeadSyntax && u.first[a] == cur {
+			if span, ok := u.syntaxOperand(gp); ok && span.entryHeadSyntax && u.first[a] == cur {
 				return true
 			}
 		}
@@ -143,18 +192,18 @@ func (u *unit) schemeSyntax(i int) bool {
 	return false
 }
 
-// schemeOperand reports whether i is an operand its enclosing standard form
+// syntaxOperand reports whether i is an operand its enclosing standard form
 // reads as syntax, along with that operand's nesting rule. A named let's
 // bindings follow its name.
-func (u *unit) schemeOperand(i int) (schemeOperandSpan, bool) {
+func (u *unit) syntaxOperand(i int) (operandSpan, bool) {
 	p := u.nodes[i].Parent
 	if p <= 0 || u.first[p] == 0 || u.first[p] == i {
-		return schemeOperandSpan{}, false
+		return operandSpan{}, false
 	}
 	head := u.first[p]
-	spans, ok := schemeOperands[u.raw(head)]
+	spans, ok := syntaxOperands[u.file.Lang][u.formHead(p)]
 	if !ok {
-		return schemeOperandSpan{}, false
+		return operandSpan{}, false
 	}
 	k := 0
 	for c := u.next[head]; c != 0; c = u.next[c] {
@@ -163,7 +212,7 @@ func (u *unit) schemeOperand(i int) (schemeOperandSpan, bool) {
 			break
 		}
 	}
-	if operand := u.next[head]; u.raw(head) == "let" && u.nodes[operand].Kind == "symbol" {
+	if operand := u.next[head]; u.file.Lang == "scheme" && u.raw(head) == "let" && u.nodes[operand].Kind == "symbol" {
 		k--
 	}
 	for _, span := range spans {
@@ -171,7 +220,45 @@ func (u *unit) schemeOperand(i int) (schemeOperandSpan, bool) {
 			return span, true
 		}
 	}
-	return schemeOperandSpan{}, false
+	return operandSpan{}, false
+}
+
+// lambdaList reports the parameter list of a Common Lisp definition or of a
+// local function binding.
+func (u *unit) lambdaList(i int) bool {
+	p := u.nodes[i].Parent
+	if u.file.Lang != "commonlisp" || p <= 0 {
+		return false
+	}
+	if u.nodes[p].Kind == "defun_header" {
+		return true
+	}
+	if u.first[p] == 0 || u.next[u.first[p]] != i {
+		return false
+	}
+	span, ok := u.syntaxOperand(u.nodes[p].Parent)
+	return ok && span.entryFormals
+}
+
+// lispLocalFunction reports a site inside the scope of a local function or
+// macro binding that hides every outer function of that name. A flet or
+// macrolet binding is not visible to the bindings beside it.
+func (u *unit) lispLocalFunction(site int, name string) bool {
+	for cur, p := site, u.nodes[site].Parent; p > 0; cur, p = p, u.nodes[p].Parent {
+		if u.nodes[p].Kind != "list_lit" || u.first[p] == 0 || !has("flet macrolet", u.formHead(p)) {
+			continue
+		}
+		bindings := u.next[u.first[p]]
+		if bindings == 0 || cur == bindings {
+			continue
+		}
+		for c := u.first[bindings]; c != 0; c = u.next[c] {
+			if u.first[c] != 0 && strings.EqualFold(u.raw(u.first[c]), name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (u *unit) formSite(i int) bool {
@@ -196,19 +283,13 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	case "clojure", "commonlisp", "scheme":
-		if first == 0 || u.quoted(i) || u.recursiveBinding(i) || u.file.Lang == "scheme" && u.schemeSyntax(i) {
+		if first == 0 || u.quoted(i) || u.recursiveBinding(i) || u.formSyntax(i) {
 			return false
 		}
 		if !has("symbol sym_lit", u.nodes[first].Kind) {
 			return u.computedHead(i)
 		}
-		if specialForm(u.file.Lang, u.raw(first)) {
-			return false
-		}
-		if p := n.Parent; p > 0 && u.file.Lang == "commonlisp" && u.first[p] != 0 && strings.ToLower(u.raw(u.first[p])) == "defpackage" {
-			return false
-		}
-		if p := n.Parent; p > 0 && u.recursiveBinding(p) && u.next[u.first[p]] == i && u.file.Lang == "commonlisp" {
+		if specialForm(u.file.Lang, u.formHead(i)) {
 			return false
 		}
 	case "r":
@@ -428,7 +509,7 @@ func (d *document) formImport(i int) {
 			}
 		}
 	case "commonlisp":
-		if n.Kind != "list_lit" || d.unit.quoted(i) || d.unit.first[i] == 0 || strings.ToLower(d.unit.raw(d.unit.first[i])) != "defpackage" {
+		if n.Kind != "list_lit" || d.unit.quoted(i) || d.unit.first[i] == 0 || d.unit.formHead(i) != "defpackage" {
 			return
 		}
 		pkgName := d.unit.next[d.unit.first[i]]

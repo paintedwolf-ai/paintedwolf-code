@@ -123,37 +123,10 @@ func (u *unit) paramShape(i int, kind string) paramShape {
 }
 
 func (d *document) narrow(options []decl, args []int) []decl {
-	if len(options) == 0 || len(options) > MaxCandidates {
+	if len(options) == 0 {
 		return options
 	}
-	switch d.unit.file.Lang {
-	case "cpp":
-		if len(options) > 1 {
-			return d.literalOverload(options, args)
-		}
-	case "ql", "swift":
-		var found []decl
-		for _, dec := range options {
-			if len(args) != dec.params.count {
-				continue
-			}
-			ok := true
-			if d.unit.file.Lang == "swift" {
-				for pos, name := range dec.params.labels {
-					actual := d.unit.name(d.unit.field(args[pos], "name"))
-					if actual != name {
-						ok = false
-						break
-					}
-				}
-			}
-			if ok {
-				found = append(found, dec)
-			}
-		}
-		return found
-	}
-	return options
+	return narrowDecls(d.unit.file.Lang, options, d.unit.argShape(args))
 }
 
 // A Dart invocation is a suffix in a sequence of assignable selectors.

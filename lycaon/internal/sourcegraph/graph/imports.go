@@ -169,7 +169,7 @@ func (d *document) bind(i int, module, name, alias string) {
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	matched, cert, leftOutSet := d.importOrigins(module)
-	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
+	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
 	}
@@ -213,10 +213,6 @@ func (d *document) mask(i int, name string) {
 // Follow only explicit one-to-one value reexports. Never choose an origin
 // through a cycle, an unresolved module, an omitted file that could define
 // the same module, or a competing local declaration.
-func (a *analysis) webOrigin(lang string, imp imported, name string) ([]decl, string) {
-	return resolveWebOrigin(a.origins, a.noteLeftOut, lang, imp.origins, imp.certainty, imp.leftOutSet, name)
-}
-
 func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, string) {
 	for range MaxCandidates {
 		if cert == uncertainLeftOut {
@@ -279,7 +275,7 @@ func bindRustCairoUse(d *document, i int) {
 		return
 	}
 	full := strings.Join(segs, ".")
-	if len(d.importOrigins(full)) > 0 {
+	if matched, _, _ := d.importOrigins(full); len(matched) > 0 {
 		if alias == "" {
 			alias = segs[len(segs)-1]
 		}
@@ -298,38 +294,6 @@ func bindRustCairoUse(d *document, i int) {
 		alias = segs[0]
 	}
 	d.bind(i, full, "", alias)
-}
-
-func rustCrateRoot(d *document) []string {
-	lang := d.unit.file.Lang
-	roots := []string{"lib"}
-	if lang == "rust" {
-		roots = []string{"lib", "main"}
-	}
-	dir := path.Dir(d.unit.file.Path)
-	for cur := dir; ; cur = path.Dir(cur) {
-		prefix := ""
-		if cur != "." {
-			prefix = strings.ReplaceAll(cur, "/", ".") + "."
-		}
-		for _, entry := range roots {
-			if len(d.analysis.modules[moduleKey(lang, prefix+entry)]) > 0 {
-				if cur == "." {
-					return nil
-				}
-				return strings.Split(cur, "/")
-			}
-		}
-		if cur == "." {
-			break
-		}
-	}
-	for cur := dir; cur != "."; cur = path.Dir(cur) {
-		if path.Base(cur) == "src" {
-			return strings.Split(cur, "/")
-		}
-	}
-	return nil
 }
 
 func lastNamedLeaf(u *unit, root int, want string) int {
@@ -361,7 +325,7 @@ func rustModulePath(d *document, i int, raw string) []string {
 	if len(segs) == 0 {
 		return nil
 	}
-	root := rustCrateRoot(d)
+	root := d.analysis.layout.crateRoot(d.unit.file)
 	if segs[0] == "crate" {
 		return append(slices.Clone(root), segs[1:]...)
 	}

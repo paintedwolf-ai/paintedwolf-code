@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -74,47 +73,6 @@ func (u *unit) cppLiteralParams(i int) ([]string, bool) {
 		types[pos] = strings.Clone(u.raw(kind))
 	}
 	return types, true
-}
-
-// Accept only exact, unqualified scalar signature matches. Deduced, default,
-// converted, template and variadic forms cannot prove a unique overload.
-func (d *document) literalOverload(options []decl, args []int) []decl {
-	if len(args) == 0 {
-		return options
-	}
-	var types []string
-	for _, i := range args {
-		if d.unit.nodes[i].Kind != "number_literal" {
-			return options
-		}
-		literal := d.unit.raw(i)
-		if _, err := strconv.ParseInt(literal, 10, 32); err == nil {
-			types = append(types, "int")
-			continue
-		}
-		if _, err := strconv.ParseFloat(literal, 64); err == nil && strings.Contains(literal, ".") {
-			types = append(types, "double")
-			continue
-		}
-		return options
-	}
-	var found []decl
-	for _, dec := range options {
-		if !dec.params.exact || len(dec.params.literal) != len(args) {
-			return options
-		}
-		exact := true
-		for pos, want := range dec.params.literal {
-			exact = exact && types[pos] == want
-		}
-		if exact {
-			found = append(found, dec)
-		}
-	}
-	if len(found) == 0 {
-		return options
-	}
-	return found
 }
 
 func (d *document) component(i int, b binding) {

@@ -189,3 +189,7 @@ func (w *fseventsPlatformWatcher) releaseSentinels(tokens []string, all bool) {
 		}
 	}
 }
+
+// FSEvents can deliver the settle marker ahead of an earlier create, unlink or
+// rename.
+const settleMarkerOrdered = false

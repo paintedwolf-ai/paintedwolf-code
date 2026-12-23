@@ -1046,11 +1046,10 @@ func TestPythonDocumentVsSummaryParity(t *testing.T) {
 	}
 }
 
-// Parameter-shape narrowing (QL, Swift, C++): cross-file import binding is not
-// implemented for these three languages in graph today; verify that same-file
-// overload narrowing selects the exact matching declaration identity regardless
-// of declaration order, rejects competing same-shape declarations, and
-// explicitly evidence that cross-file imports do not bind.
+// Parameter-shape narrowing (QL, Swift, C++) selects the exact matching
+// declaration regardless of declaration order and rejects competing same-shape
+// declarations. C++ narrows overloads imported from another file the same way;
+// QL and Swift bind no cross-file import.
 func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
 	defLineFor := func(t *testing.T, snap relation.Snapshot, id string) int64 {
 		t.Helper()
@@ -1071,6 +1070,7 @@ func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
 		secondLine  int64
 		ambiguous   workspace
 		crossFile   workspace
+		crossLine   int64 // 0 when the import binds nothing
 	}{
 		{
 			lang:        "ql",
@@ -1097,7 +1097,8 @@ func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
 			secondOrder: workspace{"a.cpp": "namespace A {\nint f(double x) { return 0; }\nint f(int x) { return x; }\n}\nint g() { return A::f(1); }\n"},
 			secondLine:  3,
 			ambiguous:   workspace{"a.cpp": "namespace A {\nint f(int x) { return x; }\nint f(int y) { return y; }\n}\nint g() { return A::f(1); }\n"},
-			crossFile:   workspace{"b.cpp": "namespace B { int f(int x) { return x; } }\n", "m.cpp": "using B::f;\nint g() { return f(1); }\n"},
+			crossFile:   workspace{"b.cpp": "namespace B {\nint f(double x) { return 0; }\nint f(int x) { return x; }\n}\n", "m.cpp": "using B::f;\nint g() { return f(1); }\n"},
+			crossLine:   3,
 		},
 	}
 	for _, tc := range cases {
@@ -1125,10 +1126,15 @@ func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
 			if len(amb) != 0 {
 				t.Fatalf("%s competing same-shape overloads must not resolve, got %v", tc.lang, amb)
 			}
-			// Explicitly evidence that cross-file import binding is unsupported for this language today.
-			cf := crossFileCalls(t, loadCallsSnapshot(t, tc.crossFile, nil))
-			if len(cf) != 0 {
-				t.Fatalf("%s unexpectedly bound cross-file import (%v); update route table to include it", tc.lang, cf)
+			for _, files := range []workspace{tc.crossFile, padWorkspaceTo(tc.crossFile, 40)} {
+				snap := loadCallsSnapshot(t, files, nil)
+				var lines []int64
+				for _, r := range crossFileCalls(t, snap) {
+					lines = append(lines, defLineFor(t, snap, r.calleeID))
+				}
+				if want := []int64{tc.crossLine}; tc.crossLine == 0 && len(lines) != 0 || tc.crossLine != 0 && !slices.Equal(lines, want) {
+					t.Fatalf("%s cross-file callee lines over %d files = %v, want %v", tc.lang, len(files), lines, want)
+				}
 			}
 		})
 	}

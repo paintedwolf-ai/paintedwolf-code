@@ -153,7 +153,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				return sourcecatalog.WalkContinue
 			})
 			testutil.FailErr(t, "inventory origin", err)
-			wantIndexed := state == "indexed" && platformWatchBarrierOrdered()
+			wantIndexed := state == "indexed" && repochange.SettleProvesOrder()
 			if !found || indexed != wantIndexed {
 				t.Fatalf("expected %s, found=%v indexed=%v wantIndexed=%v catalogProven=%v", state, found, indexed, wantIndexed, v.catalogProven)
 			}
@@ -632,6 +632,88 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 			t.Fatalf("Files() after prior negative appeared = %v, want ErrRevoked", err)
 		}
 	})
+}
+
+// A prefix that was listed completely stays complete for the whole view: a
+// file that joins it revokes the view, and one the view cannot list does not.
+func TestDatabaseInventoryPrefixListingStaysComplete(t *testing.T) {
+	const src = "package p\n"
+	for _, tc := range []struct {
+		joins   string
+		content string
+		revokes bool
+	}{
+		{"in/new.go", src, true},
+		{"IN2/new.go", src, true}, // prefixes ignore ASCII case
+		{"in/deep/er/new.go", src, true},
+		{"out/new.go", src, false},
+		{"in/notes.bin", "x", false},
+		{"in/.hidden.go", src, false},
+		{"in/skipped/new.go", src, false}, // ignored by the repository
+	} {
+		t.Run(tc.joins, func(t *testing.T) {
+			root := t.TempDir()
+			write := func(rel, text string) {
+				full := filepath.Join(root, filepath.FromSlash(rel))
+				testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
+				testutil.FailErr(t, "write "+rel, os.WriteFile(full, []byte(text), 0o600))
+			}
+			write("in/a.go", src)
+			write("other.go", src)
+			write(".gitignore", "skipped/\n")
+			toolCtx := testfixture.Context(root)
+			toolCtx.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, toolCtx)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
+				return repochange.SettleUnproven
+			}
+			listed, err := v.FilesUnder(t.Context(), "in")
+			testutil.FailErr(t, "list prefix", err)
+			if len(listed) != 1 {
+				t.Fatalf("listed %+v, want in/a.go", listed)
+			}
+			write(tc.joins, tc.content)
+			if _, err := v.FilesAt(t.Context(), "other.go"); errors.Is(err, graph.ErrRevoked) != tc.revokes {
+				t.Fatalf("next statement after %s joined: %v, want revoked %v", tc.joins, err, tc.revokes)
+			}
+		})
+	}
+}
+
+// A listing cut short by the file limit says nothing about the paths it did
+// not reach: each path lookup proves its own presence or absence.
+func TestDatabaseInventoryPathLookupAfterPartialListing(t *testing.T) {
+	root := t.TempDir()
+	names := []string{"a.go", "b.go", "c.go", "d.go"}
+	for _, name := range names {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(root, name), []byte("package p\n"), 0o600))
+	}
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, _, _ := scopedSource(t, root, tc)
+	defer v.Close()
+	v.Catalog = sourcecatalog.New()
+	v.MaxFiles = len(names) - 1
+	all, err := v.Files(t.Context())
+	if !errors.Is(err, graph.ErrInventoryPartial) || len(all) != v.MaxFiles {
+		t.Fatalf("listed %d files: %v, want a partial listing of %d", len(all), err, v.MaxFiles)
+	}
+	for _, name := range names {
+		got, err := v.FilesAt(t.Context(), name)
+		if len(got) == 1 && err == nil {
+			continue
+		}
+		if len(got) != 0 || !errors.Is(err, graph.ErrInventoryPartial) {
+			t.Errorf("present %s: %+v, %v", name, got, err)
+		}
+	}
+	got, err := v.FilesAt(t.Context(), "absent.go")
+	testutil.FailErr(t, "look up an absent path", err)
+	if len(got) != 0 {
+		t.Errorf("absent path listed %+v", got)
+	}
 }
 
 func TestDatabaseInventoryNegativeContinuationConfined(t *testing.T) {

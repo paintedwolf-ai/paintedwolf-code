@@ -179,32 +179,18 @@ func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certain
 // confinement across a '.' boundary. Python is never confined because an unread
 // file outside prefix can mutate any imported module or define a package root.
 func moduleConfinedToPrefix(lang, module, prefix string) bool {
-	if lang == "python" || module == "" || prefix == "" {
+	identity := moduleIdentityOf(lang)
+	if identity == pythonLayout || module == "" || prefix == "" {
 		return false
 	}
 	if len(prefix) > len(module) {
-		if lang == "go" && len(prefix) == len(module)+1 && prefix[len(module)] == '/' {
+		if identity == goDirectory && len(prefix) == len(module)+1 && prefix[len(module)] == '/' {
 			prefix = prefix[:len(module)]
 		} else {
 			return false
 		}
 	}
-	for i := range len(prefix) {
-		if module[i] == '.' {
-			return false
-		}
-		a, b := module[i], prefix[i]
-		if 'A' <= a && a <= 'Z' {
-			a += 'a' - 'A'
-		}
-		if 'A' <= b && b <= 'Z' {
-			b += 'a' - 'A'
-		}
-		if a != b {
-			return false
-		}
-	}
-	return true
+	return !strings.Contains(module[:len(prefix)], ".") && relation.MatchesPrefix(module, prefix)
 }
 
 func goDirConfinedToPrefix(dir, prefix string) bool {

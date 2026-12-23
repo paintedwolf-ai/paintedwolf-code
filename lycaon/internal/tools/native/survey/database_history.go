@@ -129,12 +129,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 }
 
 // Path lookup must use the historical inventory, including for new files.
-func (b *historyView) FilesAt(ctx context.Context, path string) ([]graph.File, error) {
+func (b *historyView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
 	files, err := b.Files(ctx)
-	for _, f := range files {
-		if f.Path == path {
-			return []graph.File{f}, err
-		}
-	}
-	return nil, err
+	return graph.SelectFiles(files, paths), err
 }

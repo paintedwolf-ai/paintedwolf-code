@@ -17,24 +17,24 @@ type tally struct {
 
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix         string
-	extIndex       *summaryView
-	navigation     *callIndex
-	writes         pythonMutations
-	requirements   GoRequirements
-	origins        origins
-	leftOut        leftOutIndex
-	goFunctions    map[goFunction][]decl
-	incomplete     bool
-	packages       map[namespace][]decl
-	omissions      []omission
-	request        demand
-	rows           rows
-	counts         map[scope]tally
-	docs           []*document
-	docByPath      map[string]*document
-	modules        map[namespace][]*document
-	pythonPackages pythonPackages
+	prefix       string
+	extIndex     *summaryView
+	navigation   *callIndex
+	writes       pythonMutations
+	requirements GoRequirements
+	origins      origins
+	leftOut      leftOutIndex
+	goFunctions  map[goFunction][]decl
+	incomplete   bool
+	packages     map[namespace][]decl
+	omissions    []omission
+	request      demand
+	rows         rows
+	counts       map[scope]tally
+	docs         []*document
+	docByPath    map[string]*document
+	modules      map[namespace][]*document
+	layout       sourceLayout
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -50,7 +50,7 @@ func (a *analysis) files(files []File, partial bool) {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.pythonPackages = packagesOf(files)
+	a.layout = layoutOf(files)
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)

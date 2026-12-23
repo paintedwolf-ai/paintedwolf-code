@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -45,9 +46,7 @@ type DatabaseView struct {
 	catalogProven      bool
 	settled            bool
 	settleWatch        func(context.Context, string, time.Duration) repochange.SettleStatus
-	rootDev            uint64
-	rootIno            uint64
-	rootPinned         bool
+	rootIdentity       fs.FileInfo
 	beforeRootAcquire  func()
 	beforeNegativeStep func(step int, part string)
 	onScanAttempt      func(attempt int, phase string)
@@ -63,15 +62,30 @@ type prefixListing struct {
 }
 
 type scanSelection struct {
-	exact  string
+	exact  map[string]bool // true for a selected path, false for a directory above one
 	prefix string
 }
 
-func (s scanSelection) full() bool { return s.exact == "" && s.prefix == "" }
+func selectPaths(names []string) scanSelection {
+	exact := make(map[string]bool, len(names))
+	for _, name := range names {
+		exact[name] = true
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if _, seen := exact[dir]; seen {
+				break
+			}
+			exact[dir] = false
+		}
+	}
+	return scanSelection{exact: exact}
+}
+
+func (s scanSelection) full() bool { return len(s.exact) == 0 && s.prefix == "" }
 
 func (s scanSelection) acceptsEntry(e sourcecatalog.Entry) bool {
-	if s.exact != "" {
-		return e.Path == s.exact || (e.IsDir && strings.HasPrefix(s.exact, e.Path+"/"))
+	if len(s.exact) != 0 {
+		named, onPath := s.exact[e.Path]
+		return onPath && (named || e.IsDir)
 	}
 	if s.prefix != "" {
 		if e.IsDir {
@@ -87,9 +101,11 @@ func (s scanSelection) drafts(all map[string]tools.EditorDocumentState) map[stri
 		return maps.Clone(all)
 	}
 	out := map[string]tools.EditorDocumentState{}
-	if s.exact != "" {
-		if state, ok := all[s.exact]; ok {
-			out[s.exact] = state
+	if len(s.exact) != 0 {
+		for name, selected := range s.exact {
+			if state, ok := all[name]; ok && selected {
+				out[name] = state
+			}
 		}
 		return out
 	}
@@ -170,28 +186,39 @@ func (v *DatabaseView) Files(ctx context.Context) ([]graph.File, error) {
 	return v.scan(ctx, scanSelection{})
 }
 
-// FilesAt receives a planner-proven equality, never a glob. Prune siblings
-// before capture and retain the same draft revisions for later statements.
-func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, error) {
+// FilesAt receives planner-proven paths, never a glob. Prune siblings before
+// capture and retain the same draft revisions for later statements.
+func (v *DatabaseView) FilesAt(ctx context.Context, names ...string) ([]graph.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if name == "" || name == "." || !fs.ValidPath(name) {
-		return nil, graph.ErrRevoked
-	}
-	if err, seen := v.narrow[name]; seen {
-		if item, ok := v.files[name]; ok {
-			return []graph.File{item.file}, err
+	var unseen []string
+	for _, name := range names {
+		if name == "." || !fs.ValidPath(name) {
+			return nil, graph.ErrRevoked
 		}
-		return nil, err
+		_, looked := v.narrow[name]
+		_, pinned := v.files[name]
+		if !looked && !pinned && (!v.loaded || v.indexErr != nil) {
+			unseen = append(unseen, name)
+		}
 	}
-	if item, ok := v.files[name]; ok {
-		return []graph.File{item.file}, nil
+	if len(unseen) != 0 {
+		if _, err := v.scan(ctx, selectPaths(unseen)); err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
+			return nil, err
+		}
 	}
-	if v.loaded && v.indexErr == nil {
-		return nil, nil
+	var files []graph.File
+	var partial error
+	for _, name := range names {
+		if item, ok := v.files[name]; ok {
+			files = append(files, item.file)
+		}
+		if err := v.narrow[name]; err != nil {
+			partial = err
+		}
 	}
-	return v.scan(ctx, scanSelection{exact: name})
+	return files, partial
 }
 
 // FilesUnder lists admitted files matching an ASCII case-insensitive path
@@ -249,9 +276,7 @@ func (v *DatabaseView) resetScan() {
 	v.loaded = false
 	v.catalogProven = false
 	v.settled = false
-	v.rootPinned = false
-	v.rootDev = 0
-	v.rootIno = 0
+	v.rootIdentity = nil
 	v.narrow = nil
 	v.prefixes = nil
 	v.draftsAtPin = nil
@@ -334,19 +359,19 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 }
 
 func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files []graph.File, partial bool) ([]graph.File, error) {
-	if sel.exact != "" {
-		if partial {
-			v.narrow[sel.exact] = graph.ErrInventoryPartial
-		} else {
-			v.narrow[sel.exact] = nil
+	var listErr error
+	if partial {
+		listErr = graph.ErrInventoryPartial
+	}
+	if len(sel.exact) != 0 {
+		for name, selected := range sel.exact {
+			if selected {
+				v.narrow[name] = listErr
+			}
 		}
-		return files, v.narrow[sel.exact]
+		return files, listErr
 	}
 	if sel.prefix != "" {
-		var listErr error
-		if partial {
-			listErr = graph.ErrInventoryPartial
-		}
 		v.prefixes[asciiLower(sel.prefix)] = prefixListing{files: files, err: listErr}
 		return slices.Clone(files), listErr
 	}
@@ -369,6 +394,26 @@ func (c *scanCollection) closeAdded() {
 	}
 }
 
+// admitEntry decides whether a walked entry is a source file this view can
+// list, and otherwise how the walk continues. The walk visits parents before
+// children and prunes the whole subtree on WalkSkip, so each component is
+// checked once. Drafts bypass the walk and check their full chain.
+func (v *DatabaseView) admitEntry(e sourcecatalog.Entry) (bool, sourcecatalog.WalkStep) {
+	if e.IsSymlink || !fs.ValidPath(e.Path) || strings.Contains(e.Path, "\\") || strings.HasPrefix(e.Name, ".") || v.Scope.Filter != nil && !v.Scope.Filter(e.Path, e.IsDir) {
+		return false, sourcecatalog.WalkSkip
+	}
+	if e.IsDir {
+		if _, prune := v.ignored.PruneDir(e.Path, ""); prune {
+			return false, sourcecatalog.WalkSkip
+		}
+		return false, sourcecatalog.WalkContinue
+	}
+	if !v.ignored.AdmitFile(e.Path, "") || !fs.FileMode(e.Mode).IsRegular() {
+		return false, sourcecatalog.WalkSkip
+	}
+	return databaseLanguage(e.Path), sourcecatalog.WalkContinue
+}
+
 func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState, moduleDraft tools.EditorDocumentState) scanCollection {
 	res := scanCollection{
 		added:         map[string]databaseCapture{},
@@ -386,27 +431,13 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 		if e.Path == "go.mod" && moduleDraft.Absent {
 			res.moduleBlocked = true
 		}
-		// The catalog walk visits parents before children and prunes the
-		// whole subtree on WalkSkip. Check each component once. Drafts,
-		// which can bypass that traversal, still check their full chain.
-		if e.IsSymlink || !fs.ValidPath(e.Path) || strings.Contains(e.Path, "\\") || strings.HasPrefix(e.Name, ".") || v.Scope.Filter != nil && !v.Scope.Filter(e.Path, e.IsDir) {
-			return sourcecatalog.WalkSkip
-		}
-		if e.IsDir {
-			if _, prune := v.ignored.PruneDir(e.Path, ""); prune {
-				return sourcecatalog.WalkSkip
-			}
-			return sourcecatalog.WalkContinue
-		}
-		if !v.ignored.AdmitFile(e.Path, "") || !fs.FileMode(e.Mode).IsRegular() {
-			return sourcecatalog.WalkSkip
-		}
-		if sel.full() && e.Path == "go.mod" {
+		source, step := v.admitEntry(e)
+		if step == sourcecatalog.WalkContinue && !e.IsDir && sel.full() && e.Path == "go.mod" {
 			res.pinModule = e.Size <= moduleLimit
-			return sourcecatalog.WalkContinue
+			return step
 		}
-		if !databaseLanguage(e.Path) {
-			return sourcecatalog.WalkContinue
+		if !source {
+			return step
 		}
 		if len(res.files) >= capFiles {
 			res.partial = true
@@ -414,7 +445,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 		}
 		draft := drafts[e.Path]
 		delete(drafts, e.Path)
-		source, isNew, err := v.pin(ctx, e.Path, draft)
+		item, isNew, err := v.pin(ctx, e.Path, draft)
 		if err != nil {
 			if errors.Is(err, graph.ErrRevoked) {
 				res.revoked = true
@@ -424,9 +455,9 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 			return sourcecatalog.WalkContinue
 		}
 		if isNew {
-			res.added[e.Path] = source
+			res.added[e.Path] = item
 		}
-		res.files = append(res.files, source.file)
+		res.files = append(res.files, item.file)
 		return sourcecatalog.WalkContinue
 	})
 	if res.revoked {

@@ -34,18 +34,13 @@ func (l *cappedPathLease) Files(ctx context.Context) ([]File, error) {
 	return all, err
 }
 
-func (l *cappedPathLease) FilesAt(ctx context.Context, path string) ([]File, error) {
-	l.atCalls = append(l.atCalls, path)
+func (l *cappedPathLease) FilesAt(ctx context.Context, paths ...string) ([]File, error) {
+	l.atCalls = append(l.atCalls, paths...)
 	all, err := l.lease.Files(ctx)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return nil, err
 	}
-	for _, f := range all {
-		if f.Path == path {
-			return []File{f}, nil
-		}
-	}
-	return nil, nil
+	return SelectFiles(all, paths), nil
 }
 
 // TestLoadPathUsesFilesAtEvenAfterFullListing verifies that Source.LoadPath

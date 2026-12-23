@@ -74,7 +74,24 @@ type fileSites struct {
 	nodes      int
 	sites      int
 	calls      []invocation
-	unresolved int
+	unresolved []unresolvedSites
+}
+
+// unresolvedSites counts the sites this file alone shows to be unresolvable,
+// by the reason full analysis gives each.
+type unresolvedSites struct {
+	reason string
+	count  int
+}
+
+func (s *fileSites) leave(reason string) {
+	for i := range s.unresolved {
+		if s.unresolved[i].reason == reason {
+			s.unresolved[i].count++
+			return
+		}
+	}
+	s.unresolved = append(s.unresolved, unresolvedSites{reason, 1})
 }
 
 // fileSummary is the cached language-neutral summary of one file, split into
@@ -87,7 +104,7 @@ type fileSummary struct {
 
 func (m *fileSummary) bytes() int64 {
 	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288)
+	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288 + cap(m.sites.unresolved)*24)
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
 	}
@@ -124,25 +141,25 @@ func (m *fileSummary) bytes() int64 {
 	return n
 }
 
-func summaryContext(f File, pk pythonPackages) string {
-	names := pk.moduleNames(f)
-	parts := make([]string, 0, len(names)+3)
-	parts = append(parts, "summary-ctx/v1", f.Lang, pk.importRoot(f))
+func summaryContext(f File, layout sourceLayout) string {
+	names := layout.moduleNames(f)
+	parts := make([]string, 0, len(names)+4)
+	parts = append(parts, "summary-ctx/v1", f.Lang, layout.pythonRoot(f), strings.Join(layout.crateRoot(f), "/"))
 	parts = append(parts, names...)
 	return fingerprint(parts...)
 }
 
 // Reuse ordinary declaration lowering, masks, import handling and lexical
 // lookup. Only the cross-file step waits for the complete inventory.
-func summarize(ctx context.Context, u *unit, pk pythonPackages) (*fileSummary, error) {
+func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary, error) {
 	a := newAnalysis(rows{}, demand{})
 	a.origins = a
-	a.pythonPackages = pk
+	a.layout = layout
 	if err := a.index(ctx, "", u); err != nil {
 		return nil, err
 	}
 	d := a.docs[0]
-	names := pk.moduleNames(d.unit.file)
+	names := layout.moduleNames(d.unit.file)
 	clonedNames := make([]string, len(names))
 	for i, name := range names {
 		clonedNames[i] = strings.Clone(name)
@@ -154,7 +171,7 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*fileSummary, e
 		rootNode.Field = strings.Clone(rootNode.Field)
 	}
 	m := &fileSummary{
-		context: summaryContext(d.unit.file, pk),
+		context: summaryContext(d.unit.file, layout),
 		exports: fileExports{
 			file:        d.unit.file,
 			module:      strings.Clone(d.module),
@@ -239,11 +256,11 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*fileSummary, e
 			target = d.unit.name(recv) + "." + d.unit.name(member)
 		}
 		if recv >= 0 && d.dynamicReceiver(i, recv) {
-			m.sites.unresolved++
+			m.sites.leave("dynamic_receiver")
 			continue
 		}
 		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1}
-		options, _ := d.lookup(i, target, &site.deferred)
+		options, basis := d.lookup(i, target, &site.deferred)
 		if site.deferred.kind != deferNone {
 			site.deferred.lang = strings.Clone(site.deferred.lang)
 			site.deferred.module = strings.Clone(site.deferred.module)
@@ -256,7 +273,7 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*fileSummary, e
 			if len(options) == 1 && options[0].kind == "function" && options[0].file == d.unit.file.Path {
 				site.target = slots[options[0].index]
 			} else {
-				m.sites.unresolved++
+				m.sites.leave(classifyUnresolved(len(options), basis))
 				continue
 			}
 		}
@@ -273,12 +290,12 @@ func (c *Cache) dropModule(el *list.Element) {
 	e.drop()
 }
 
-func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (*entry, bool, error) {
+func (s *Source) readSummaryHit(ctx context.Context, k key, layout sourceLayout) (*entry, bool, error) {
 	if err := validateFile(ctx, s.view, k.file); err != nil {
 		return nil, false, err
 	}
 	c := s.cache
-	sk := summaryKey{k, summaryContext(k.file, pk)}
+	sk := summaryKey{k, summaryContext(k.file, layout)}
 	c.mu.Lock()
 	if c.retired[k.root] || c.closed {
 		c.mu.Unlock()
@@ -311,12 +328,12 @@ func (s *Source) readSummaryHit(ctx context.Context, k key, pk pythonPackages) (
 	return e, true, nil
 }
 
-func (s *Source) readSummaryPass(ctx context.Context, k key, pk pythonPackages, pass2 bool) (*entry, error) {
-	if e, ok, err := s.readSummaryHit(ctx, k, pk); ok || err != nil {
+func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout, pass2 bool) (*entry, error) {
+	if e, ok, err := s.readSummaryHit(ctx, k, layout); ok || err != nil {
 		return e, err
 	}
 	c := s.cache
-	sk := summaryKey{k, summaryContext(k.file, pk)}
+	sk := summaryKey{k, summaryContext(k.file, layout)}
 	body, err := c.get(ctx, k, s.parser, s.view, s.transient)
 	if err != nil {
 		return nil, err
@@ -326,7 +343,7 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, pk pythonPackages, 
 		c.unpin(body)
 		return nil, err
 	}
-	m, err := summarize(ctx, body.data, pk)
+	m, err := summarize(ctx, body.data, layout)
 	free()
 	c.unpin(body)
 	if err != nil {

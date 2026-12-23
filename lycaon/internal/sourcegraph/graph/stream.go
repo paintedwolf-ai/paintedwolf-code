@@ -18,7 +18,7 @@ type pendingSummary struct {
 
 func (v *summaryView) recordOmission(ctx context.Context, s *Source, o omission) error {
 	v.omissions = append(v.omissions, o)
-	return v.leftOut.add(ctx, s, v.packages, o)
+	return v.leftOut.add(ctx, s, v.layout, o)
 }
 
 type pass1Stream struct {
@@ -30,25 +30,21 @@ type pass1Stream struct {
 	workers int
 }
 
-func (p *pass1Stream) drainPending() ([]File, []acquired) {
+// releasePending waits for the reads already started and gives up their
+// results, so files read from here on meet the budget they would have met one
+// at a time. A later file that finished first cannot exclude an earlier one.
+func (p *pass1Stream) releasePending() []File {
 	rest := p.pending
 	p.pending = nil
 	p.scratch = 0
 	files := make([]File, len(rest))
-	buffered := make([]acquired, len(rest))
 	for i, job := range rest {
 		files[i] = job.file
-		buffered[i] = <-job.result
-	}
-	return files, buffered
-}
-
-func (p *pass1Stream) unpinRest(items []acquired) {
-	for _, item := range items {
-		if item.e != nil {
-			p.s.cache.unpin(item.e)
+		if got := <-job.result; got.e != nil {
+			p.s.cache.unpin(got.e)
 		}
 	}
+	return files
 }
 
 func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
@@ -80,12 +76,18 @@ func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
 	return nil
 }
 
-func (p *pass1Stream) retrySequential(ctx context.Context, f File, got acquired) error {
-	if errors.Is(got.err, ErrLimit) {
-		e, err := p.s.readSummaryPass(ctx, key{p.s.id.RootID, p.s.id.Visibility, p.s.version, f}, p.v.packages, false)
-		got = acquired{e, err}
+func (p *pass1Stream) readSequential(ctx context.Context, f File) error {
+	e, err := p.s.readSummaryPass(ctx, key{p.s.id.RootID, p.s.id.Visibility, p.s.version, f}, p.v.layout, false)
+	return p.consume(ctx, f, acquired{e, err})
+}
+
+func (p *pass1Stream) readAllSequential(ctx context.Context, files []File) error {
+	for _, f := range files {
+		if err := p.readSequential(ctx, f); err != nil {
+			return err
+		}
 	}
-	return p.consume(ctx, f, got)
+	return nil
 }
 
 func (p *pass1Stream) receive(ctx context.Context) error {
@@ -95,18 +97,11 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 	r := <-job.result
 	if errors.Is(r.err, ErrLimit) && p.workers > 1 {
 		p.workers = 1
-		files, buffered := p.drainPending()
-		if err := p.retrySequential(ctx, job.file, r); err != nil {
-			p.unpinRest(buffered)
+		files := p.releasePending()
+		if err := p.readSequential(ctx, job.file); err != nil {
 			return err
 		}
-		for i, f := range files {
-			if err := p.retrySequential(ctx, f, buffered[i]); err != nil {
-				p.unpinRest(buffered[i+1:])
-				return err
-			}
-		}
-		return nil
+		return p.readAllSequential(ctx, files)
 	}
 	if r.err == nil && p.workers > 1 && len(p.pending) > 0 {
 		e := r.e
@@ -116,10 +111,10 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 		}
 		err := p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
 		if errors.Is(err, ErrLimit) {
-			// Concurrent parses may have crowded a tight budget. Drain them,
+			// Concurrent parses may have crowded a tight budget. Release them,
 			// switch to sequential mode, and retry copying this file's exports.
 			p.workers = 1
-			files, buffered := p.drainPending()
+			files := p.releasePending()
 			err = p.v.copyFileExports(ctx, p.s, e.module, &p.v.releases, p.defs)
 			p.s.cache.unpin(e)
 			if err != nil {
@@ -127,17 +122,10 @@ func (p *pass1Stream) receive(ctx context.Context) error {
 					err = p.v.recordOmission(ctx, p.s, omission{job.file, "resource_limit"})
 				}
 				if err != nil {
-					p.unpinRest(buffered)
 					return err
 				}
 			}
-			for i, f := range files {
-				if err := p.retrySequential(ctx, f, buffered[i]); err != nil {
-					p.unpinRest(buffered[i+1:])
-					return err
-				}
-			}
-			return nil
+			return p.readAllSequential(ctx, files)
 		}
 		p.s.cache.unpin(e)
 		if err != nil {
@@ -190,14 +178,13 @@ func (s *Source) streamPass1(ctx context.Context, v *summaryView, defs *pass1Def
 			}
 		}
 		if p.workers == 1 {
-			e, err := s.readSummaryPass(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages, false)
-			if err := p.consume(ctx, f, acquired{e, err}); err != nil {
+			if err := p.readSequential(ctx, f); err != nil {
 				return err
 			}
 			continue
 		}
 		if len(p.pending) == 0 {
-			if e, ok, err := s.readSummaryHit(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages); ok || err != nil {
+			if e, ok, err := s.readSummaryHit(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.layout); ok || err != nil {
 				if err := p.consume(ctx, f, acquired{e, err}); err != nil {
 					return err
 				}
@@ -208,7 +195,7 @@ func (s *Source) streamPass1(ctx context.Context, v *summaryView, defs *pass1Def
 		job := pendingSummary{f, cost, make(chan acquired, 1)}
 		p.pending = append(p.pending, job)
 		go func() {
-			e, err := s.readSummaryPass(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages, false)
+			e, err := s.readSummaryPass(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.layout, false)
 			job.result <- acquired{e, err}
 		}()
 	}

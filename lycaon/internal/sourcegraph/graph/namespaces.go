@@ -50,7 +50,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 		case "list_lit":
 			if d.unit.file.Lang == "clojure" && d.unit.raw(d.unit.first[i]) == "ns" {
 				pkg = d.unit.name(d.unit.next[d.unit.first[i]])
-			} else if d.unit.file.Lang == "commonlisp" && d.unit.first[i] > 0 && has("defpackage in-package", strings.ToLower(d.unit.raw(d.unit.first[i]))) {
+			} else if d.unit.file.Lang == "commonlisp" && d.unit.first[i] > 0 && has("defpackage in-package", d.unit.formHead(i)) {
 				pkg, _ = lispDesignator(d.unit, d.unit.next[d.unit.first[i]])
 			}
 		case "namespace_definition":
@@ -136,15 +136,25 @@ func (d *document) importOrigins(module string) ([]decl, certainty, string) {
 	if module == "" {
 		return nil, certain, ""
 	}
-	if has("java groovy c_sharp kotlin scala php hack elixir clojure cpp swift julia perl scheme commonlisp move", d.unit.file.Lang) {
+	if d.provider.module.declared() {
 		return d.analysis.origins.packageOrigins(d.unit.file.Lang, module)
 	}
-	if d.unit.file.Lang == "rust" {
-		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" && d.unit.field(mods[0].index, "body") > 0 {
-			return []decl{d.decls[mods[0].index]}, certain, ""
-		}
+	if local := d.localModule(module); local != nil {
+		return local, certain, ""
 	}
 	return d.analysis.origins.moduleOrigins(d.unit.file.Lang, module)
+}
+
+// localModule is the Rust module of that name written inline in this file.
+func (d *document) localModule(module string) []decl {
+	if d.unit.file.Lang != "rust" {
+		return nil
+	}
+	mods := d.symbols[symbol{0, module}]
+	if len(mods) != 1 || d.unit.nodes[mods[0].index].Kind != "mod_item" || d.unit.field(mods[0].index, "body") <= 0 {
+		return nil
+	}
+	return []decl{d.decls[mods[0].index]}
 }
 
 func loadLanguageImport(d *document, i int) bool {

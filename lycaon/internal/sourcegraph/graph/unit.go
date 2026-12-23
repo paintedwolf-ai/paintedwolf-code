@@ -7,14 +7,14 @@ import (
 // unit retains the syntax necessary for lowering. It never points at a
 // parser arena or a mutable editor buffer. Sibling chains end in zero.
 type unit struct {
-	generated       bool
-	comments        []CommentSpan
-	file            File
-	text            string
-	nodes           []Node
-	first, next     []int
-	decls           []Declaration
-	malformed       bool
+	generated   bool
+	comments    []CommentSpan
+	file        File
+	text        string
+	nodes       []Node
+	first, next []int
+	decls       []Declaration
+	malformed   bool
 	// scratch is the parse reservation that admitted this unit.
 	scratch int64
 }

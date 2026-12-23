@@ -24,6 +24,7 @@ type Source struct {
 	inventoryDigest, baseDigest string
 	compact                     *summaryView
 	prefixBind                  *prefixBinding
+	outer                       sourceLayout
 	paths                       map[string]*Source
 	mu                          sync.Mutex
 	cache                       *Cache

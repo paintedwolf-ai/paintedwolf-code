@@ -86,7 +86,7 @@ func TestFileSummaryMeasuredBytesAcrossAllGrammars(t *testing.T) {
 // A16 cache-key context check: two contexts with identical file bytes AND the
 // same first module name ("pkg.mod") must produce distinct summaryContext keys
 // because all module names and the import root are part of the payload.
-// Control: keying by pk.moduleNames(f)[0] only fails this test.
+// Control: keying by layout.moduleNames(f)[0] only fails this test.
 func TestSummaryContextKeyDistinguishesSameFirstModuleName(t *testing.T) {
 	body := []byte("def target():\n    return 1\n")
 	digest := fmt.Sprintf("%x", sha256.Sum256(body))

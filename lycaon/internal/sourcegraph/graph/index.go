@@ -73,69 +73,13 @@ func dotted(f File, p string) string {
 	return strings.ReplaceAll(name, "/", ".")
 }
 
-// pythonPackages holds the inventory directories that contain __init__.py.
-type pythonPackages map[string]bool
-
-func packagesOf(files []File) pythonPackages {
-	pk := pythonPackages{}
-	for _, f := range files {
-		if f.Lang == "python" && path.Base(f.Path) == "__init__.py" {
-			pk[path.Dir(f.Path)] = true
-		}
-	}
-	return pk
-}
-
-// moduleNames lists the names a file is importable under, the name it is
-// imported under first. A Python module beneath a regular package is named
-// from the parent of its highest enclosing package, its import root;
-// directories without __init__.py below that package are namespace
-// portions. The path from the attached root stays importable.
-func (pk pythonPackages) moduleNames(f File) []string {
-	whole := moduleName(f)
-	if f.Lang != "python" {
-		return []string{whole}
-	}
-	top := ""
-	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
-		if pk[dir] {
-			top = dir
-		}
-	}
-	root := path.Dir(top)
-	if top == "" || root == "." {
-		return []string{whole}
-	}
-	return []string{dotted(f, strings.TrimPrefix(f.Path, root+"/")), whole}
-}
-
-func (pk pythonPackages) importRoot(f File) string {
-	if f.Lang != "python" {
-		return ""
-	}
-	top := ""
-	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
-		if pk[dir] {
-			top = dir
-		}
-	}
-	if top == "" {
-		return ""
-	}
-	root := path.Dir(top)
-	if root == "." {
-		return ""
-	}
-	return root
-}
-
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
-	names := a.pythonPackages.moduleNames(u.file)
+	names := a.layout.moduleNames(u.file)
 	d.module = names[0]
 	for _, name := range names {
 		key := moduleKey(u.file.Lang, name)

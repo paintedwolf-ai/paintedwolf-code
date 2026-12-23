@@ -54,17 +54,12 @@ func (v prefixView) Files(ctx context.Context) ([]graph.File, error) {
 	return all, nil
 }
 
-func (v prefixView) FilesAt(ctx context.Context, p string) ([]graph.File, error) {
+func (v prefixView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
 	all, err := v.workspace.Files(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range all {
-		if f.Path == p {
-			return []graph.File{f}, nil
-		}
-	}
-	return nil, nil
+	return graph.SelectFiles(all, paths), nil
 }
 
 func (v prefixView) FilesUnder(ctx context.Context, prefix string) ([]graph.File, error) {

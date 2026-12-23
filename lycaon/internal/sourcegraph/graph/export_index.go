@@ -312,7 +312,7 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 	}
 
 	if m.exports.recovered {
-		undo, err := v.leftOut.addTracked(ctx, s, v.packages, omission{f, "parse_recovery"})
+		undo, err := v.leftOut.addTracked(ctx, s, v.layout, omission{f, "parse_recovery"})
 		if err != nil {
 			tx.rollback()
 			return err

@@ -144,22 +144,25 @@ func (l *leftOutIndex) rollback(u leftOutUndo) {
 	}
 }
 
-func (l *leftOutIndex) add(ctx context.Context, s *Source, pk pythonPackages, o omission) error {
-	_, err := l.addTracked(ctx, s, pk, o)
+func (l *leftOutIndex) add(ctx context.Context, s *Source, layout sourceLayout, o omission) error {
+	_, err := l.addTracked(ctx, s, layout, o)
 	return err
 }
 
-func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, pk pythonPackages, o omission) (leftOutUndo, error) {
+func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, layout sourceLayout, o omission) (leftOutUndo, error) {
 	var undo leftOutUndo
 	f := o.file
-	if f.Path == "" || o.reason == "visibility_recovery" || o.reason == "missing_grammar" {
+	if f.Path == "" || o.reason == "missing_grammar" {
 		return undo, nil
 	}
-	switch f.Lang {
-	case "python", "c_sharp", "scala", "php", "elixir", "clojure":
+	wholeLanguage := func() {
 		l.byLang[f.Lang] = append(l.byLang[f.Lang], o)
 		undo.langs = append(undo.langs, f.Lang)
-	case "java", "kotlin":
+	}
+	switch moduleIdentityOf(f.Lang) {
+	case pythonLayout, declaredPackage:
+		wholeLanguage()
+	case headerPackage:
 		var pkg string
 		var known bool
 		if s != nil {
@@ -169,25 +172,20 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, pk pythonPacka
 				return undo, err
 			}
 		}
-		if known {
-			k := namespace{f.Lang, pkg}
-			l.byPackage[k] = append(l.byPackage[k], o)
-			undo.packages = append(undo.packages, k)
-		} else {
-			l.byLang[f.Lang] = append(l.byLang[f.Lang], o)
-			undo.langs = append(undo.langs, f.Lang)
+		if !known {
+			wholeLanguage()
+			break
 		}
-	case "go":
-		dir := path.Dir(f.Path)
-		l.byGoDir[dir] = append(l.byGoDir[dir], o)
-		undo.goDirs = append(undo.goDirs, dir)
-		for _, name := range pk.moduleNames(f) {
-			k := moduleKey("go", name)
-			l.byModule[k] = append(l.byModule[k], o)
-			undo.modules = append(undo.modules, k)
+		k := namespace{f.Lang, pkg}
+		l.byPackage[k] = append(l.byPackage[k], o)
+		undo.packages = append(undo.packages, k)
+	case goDirectory, pathModule:
+		if moduleIdentityOf(f.Lang) == goDirectory {
+			dir := path.Dir(f.Path)
+			l.byGoDir[dir] = append(l.byGoDir[dir], o)
+			undo.goDirs = append(undo.goDirs, dir)
 		}
-	default:
-		for _, name := range pk.moduleNames(f) {
+		for _, name := range layout.moduleNames(f) {
 			k := moduleKey(f.Lang, name)
 			l.byModule[k] = append(l.byModule[k], o)
 			undo.modules = append(undo.modules, k)
@@ -197,7 +195,7 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, pk pythonPacka
 }
 
 func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, bool) {
-	if lang == "python" {
+	if moduleIdentityOf(lang) == pythonLayout {
 		return l.pythonLeftOut()
 	}
 	k := moduleKey(lang, module)
@@ -215,7 +213,7 @@ func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, bool) {
 }
 
 func (l *leftOutIndex) packageLeftOut(lang, pkg string) (string, bool) {
-	if lang == "java" || lang == "kotlin" {
+	if moduleIdentityOf(lang) == headerPackage {
 		if om := l.byLang[lang]; len(om) > 0 || l.partial {
 			return "*", true
 		}
@@ -262,12 +260,12 @@ func (l *leftOutIndex) omissionsFor(lang, set string) []omission {
 	if set == "*" {
 		return l.byLang[lang]
 	}
-	if lang == "go" {
+	if moduleIdentityOf(lang) == goDirectory {
 		if om := l.byGoDir[set]; len(om) > 0 {
 			return om
 		}
 	}
-	if lang == "java" || lang == "kotlin" {
+	if moduleIdentityOf(lang) == headerPackage {
 		if om := l.byPackage[namespace{lang, set}]; len(om) > 0 {
 			return om
 		}
@@ -368,7 +366,7 @@ func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
 	}
 	a.leftOut.init(a.incomplete, visible)
 	for _, o := range a.omissions {
-		if err := a.leftOut.add(ctx, s, a.pythonPackages, o); err != nil {
+		if err := a.leftOut.add(ctx, s, a.layout, o); err != nil {
 			return err
 		}
 	}

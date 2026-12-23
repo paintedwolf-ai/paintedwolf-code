@@ -54,7 +54,7 @@ type summaryView struct {
 	goFuncs      map[goFunction][]pkgDeclEntry
 	omissions    []omission
 	visited      int
-	packages     pythonPackages
+	layout       sourceLayout
 	leftOut      leftOutIndex
 	releases     []func()
 }
@@ -114,7 +114,7 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 		modules:     map[namespace][]*exportFile{},
 		pkgEntries:  map[namespace][]pkgDeclEntry{},
 		goFuncs:     map[goFunction][]pkgDeclEntry{},
-		packages:    packagesOf(s.inventory),
+		layout:      layoutOf(s.inventory),
 	}
 	defer func() {
 		if s.compact == nil {
@@ -303,7 +303,7 @@ func (v *summaryView) collectDefinitionsPass(ctx context.Context, s *Source, def
 			return err
 		}
 		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
-		e, err := s.readSummaryPass(ctx, k, v.packages, false)
+		e, err := s.readSummaryPass(ctx, k, v.layout, false)
 		if err != nil {
 			switch {
 			case errors.Is(err, errSourceChanged):
@@ -416,7 +416,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 			return nil, err
 		}
 		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
-		e, err := s.readSummaryPass(ctx, k, v.packages, true)
+		e, err := s.readSummaryPass(ctx, k, v.layout, true)
 		if err != nil {
 			if errors.Is(err, errSourceChanged) {
 				a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
@@ -478,15 +478,18 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 		a.recordScopeFor(m.exports.file, "calls", m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
 	}
 	var unresolvedByReason map[string]int
-	if m.sites.unresolved > 0 {
-		if err := v.charge(ctx, chargeDst, int64(256*m.sites.unresolved)); err != nil {
+	for _, left := range m.sites.unresolved {
+		if err := v.charge(ctx, chargeDst, int64(256*left.count)); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
 			}
 			return err
 		}
-		unresolvedByReason = map[string]int{"unbounded_dispatch": m.sites.unresolved}
+		if unresolvedByReason == nil {
+			unresolvedByReason = map[string]int{}
+		}
+		unresolvedByReason[left.reason] += left.count
 	}
 	var leftOutSets []namespace
 	noteLeftOut := func(lang, set string) {

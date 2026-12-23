@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -12,6 +13,7 @@ const (
 	deferImport
 	deferGoPackage
 	deferPythonChild
+	deferModulePath
 )
 
 // argShape captures the call-site argument facts needed to narrow candidates
@@ -109,6 +111,8 @@ func narrowDecls(lang string, options []decl, args argShape) []decl {
 	return options
 }
 
+// Accept only exact, unqualified scalar signature matches. Deduced, default,
+// converted, template and variadic forms cannot prove a unique overload.
 func narrowCPPLiteral(options []decl, args argShape) []decl {
 	if !args.exact || len(args.literal) == 0 {
 		return options
@@ -149,6 +153,9 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		}
 		if cert != certain {
 			return nil, "incomplete_package"
+		}
+		if len(fns) == 0 {
+			return nil, "unresolved_target"
 		}
 		return fns, "lexical_binding"
 
@@ -194,46 +201,60 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		}
 		return opts, "import_binding"
 
+	case deferModulePath:
+		matched, cert, set := o.moduleOrigins(ref.lang, ref.module)
+		return importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
+
 	case deferImport:
-		var matched []decl
-		var cert certainty
-		var set string
-		if has("java c_sharp kotlin scala php elixir clojure", ref.lang) {
-			matched, cert, set = o.packageOrigins(ref.lang, ref.module)
-		} else {
-			matched, cert, set = o.moduleOrigins(ref.lang, ref.module)
+		lookup := o.moduleOrigins
+		if moduleIdentityOf(ref.lang).declared() {
+			lookup = o.packageOrigins
 		}
-		if cert == uncertainLeftOut {
-			noteLeftOut(ref.lang, set)
-			return nil, "origin_left_out"
-		}
-		if cert == uncertainOutsideScope {
-			return nil, "outside_scope"
-		}
-		if cert == uncertainAmbiguous {
-			if has("javascript typescript", ref.lang) {
-				return nil, "ambiguous_module"
-			}
-			return nil, "ambiguous_import"
-		}
-		if has("javascript typescript", ref.lang) {
-			return resolveWebOrigin(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
-		}
-		var found []decl
-		for _, origin := range matched {
-			for _, dec := range o.originDecls(origin, ref.name) {
-				if !dec.exported || origin.index != 0 && !dec.static {
-					continue
-				}
-				found = append(found, dec)
-				if len(found) > MaxCandidates {
-					return found, "candidate_overflow"
-				}
-			}
-		}
-		return narrowDecls(ref.lang, found, ref.args), "import_binding"
+		matched, cert, set := lookup(ref.lang, ref.module)
+		found, basis := importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
+		return narrowDecls(ref.lang, found, ref.args), basis
 	}
 	return nil, "unresolved_target"
+}
+
+// importedMember selects the exported declarations an import's origins give
+// name. Full analysis and file summaries both decide through it.
+func importedMember(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, string) {
+	if has("javascript typescript", lang) {
+		return resolveWebOrigin(o, noteLeftOut, lang, matched, cert, leftOutSet, name)
+	}
+	switch cert {
+	case uncertainLeftOut:
+		noteLeftOut(lang, leftOutSet)
+		return nil, "origin_left_out"
+	case uncertainOutsideScope:
+		return nil, "outside_scope"
+	case uncertainAmbiguous:
+		return nil, "ambiguous_import"
+	default:
+	}
+	// A package spread over more files than can be compared proves nothing.
+	if len(matched) > MaxCandidates {
+		return nil, "import_binding"
+	}
+	var found []decl
+	for _, origin := range matched {
+		for _, dec := range o.originDecls(origin, name) {
+			if !dec.exported || origin.index != 0 && !dec.static {
+				continue
+			}
+			found = append(found, dec)
+			if len(found) > MaxCandidates {
+				return found, "candidate_overflow"
+			}
+		}
+	}
+	// Rust keeps modules and functions of one name apart, and only the
+	// function can be called.
+	if fn := slices.IndexFunc(found, func(dec decl) bool { return dec.kind == "function" }); lang == "rust" && fn >= 0 {
+		found = slices.DeleteFunc(found, func(dec decl) bool { return dec.kind != "function" })
+	}
+	return found, "import_binding"
 }
 
 var _ origins = (*summaryView)(nil)

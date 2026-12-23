@@ -51,6 +51,10 @@ func assertDocAndSummaryParity(t *testing.T, label string, base workspace) {
 	if docDefs, sumDefs := nonPadDefinitionMultiset(t, docSnap), nonPadDefinitionMultiset(t, sumSnap); !maps.Equal(docDefs, sumDefs) {
 		t.Fatalf("%s definitions mismatch\ndoc: %v\nsum: %v", label, docDefs, sumDefs)
 	}
+	docReasons, sumReasons := resolutionReasonsByPath(t, docSnap), resolutionReasonsByPath(t, sumSnap)
+	if !maps.EqualFunc(docReasons, sumReasons, maps.Equal) {
+		t.Fatalf("%s reasons mismatch\ndoc: %v\nsum: %v", label, docReasons, sumReasons)
+	}
 	docUnres, docOther := nonPadResolutionGaps(t, docSnap)
 	sumUnres, sumOther := nonPadResolutionGaps(t, sumSnap)
 	if !maps.Equal(docUnres, sumUnres) {

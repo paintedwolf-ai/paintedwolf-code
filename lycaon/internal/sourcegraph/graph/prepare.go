@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -46,7 +47,9 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	a.extIndex = ext
 	a.files(s.inventory, s.partial)
 	if ext != nil {
-		a.pythonPackages = ext.packages
+		a.layout = ext.layout
+	} else {
+		maps.Copy(a.layout, s.outer)
 	}
 	for rel := range missing {
 		a.rows[rel] = nil
@@ -183,7 +186,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		var summary *declarationSummary
 		cost := a.request.estimate(u)
 		if len(a.request) == 1 && a.request["definitions"] {
-			summary = reader.declarations(e, f, a.pythonPackages.moduleNames(f)[0])
+			summary = reader.declarations(e, f, a.layout.moduleNames(f)[0])
 			if summary != nil {
 				cost = 4096 + int64(len(summary.items))*512
 			}

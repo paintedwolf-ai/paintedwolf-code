@@ -117,6 +117,9 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 	if !valid {
 		return nil, "dynamic_receiver"
 	}
+	if d.unit.file.Lang == "commonlisp" && d.unit.lispLocalFunction(i, target) {
+		return nil, "shadowed_binding"
+	}
 	head, suffix, qualified := strings.Cut(target, ".")
 	if d.unit.file.Lang == "move" && qualified {
 		module, method, ok := strings.Cut(suffix, ".")
@@ -215,54 +218,54 @@ func declsFor(d *document, list []binding) []decl {
 }
 
 func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, string) {
+	if imp.invalid {
+		return importedMember(a.origins, a.noteLeftOut, d.unit.file.Lang, nil, certain, "", imp.name)
+	}
 	name := imp.name
 	if qualified {
-		if name != "" {
+		if name != "" && !d.usesModulePaths() {
 			return d.lookupChild(imp, i, suffix, deferred)
 		}
 		name = suffix
 	}
-	if deferred != nil && !imp.invalid {
-		// A Rust local `mod` item stays a local resolution.
-		if d.unit.file.Lang != "rust" || len(imp.origins) != 1 || imp.origins[0].file != d.unit.file.Path || imp.origins[0].index == 0 {
-			*deferred = deferredRef{
-				kind:   deferImport,
-				lang:   d.unit.file.Lang,
-				module: imp.module,
-				name:   name,
-			}
+	if d.usesModulePaths() {
+		return a.lookupPath(d, imp, name, qualified, deferred)
+	}
+	if deferred != nil {
+		*deferred = deferredRef{kind: deferImport, lang: d.unit.file.Lang, module: imp.module, name: name}
+		return nil, "import_binding"
+	}
+	return importedMember(a.origins, a.noteLeftOut, d.unit.file.Lang, imp.origins, imp.certainty, imp.leftOutSet, name)
+}
+
+// usesModulePaths reports a language whose import names one path that can be
+// a module, a member of its parent module, or both.
+func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file.Lang) }
+
+// lookupPath takes the meaning of an imported path from its use: alias::name
+// needs the path to be a module, and alias() needs it to be a member.
+func (a *analysis) lookupPath(d *document, imp imported, name string, qualified bool, deferred *deferredRef) ([]decl, string) {
+	full := imp.module
+	if imp.name != "" {
+		full += "." + imp.name
+	}
+	ref := deferredRef{kind: deferModulePath, lang: d.unit.file.Lang, module: full, name: name}
+	if !qualified {
+		cut := strings.LastIndexByte(full, '.')
+		if cut < 0 {
 			return nil, "import_binding"
 		}
+		ref.kind, ref.module, ref.name = deferImport, full[:cut], full[cut+1:]
 	}
-	if imp.certainty == uncertainLeftOut {
-		a.noteLeftOut(d.unit.file.Lang, imp.leftOutSet)
-		return nil, "origin_left_out"
+	matched := d.localModule(ref.module)
+	if matched == nil && deferred != nil {
+		*deferred = ref
+		return nil, "import_binding"
 	}
-	if imp.certainty == uncertainOutsideScope {
-		return nil, "outside_scope"
+	if matched == nil {
+		return bindDeferred(a.origins, a.noteLeftOut, d.module, ref)
 	}
-	if imp.certainty == uncertainAmbiguous {
-		if has("javascript typescript", d.unit.file.Lang) {
-			return nil, "ambiguous_module"
-		}
-		return nil, "ambiguous_import"
-	}
-	if has("javascript typescript", d.unit.file.Lang) {
-		return a.webOrigin(d.unit.file.Lang, imp, name)
-	}
-	var found []decl
-	for _, origin := range imp.origins {
-		for _, dec := range a.origins.originDecls(origin, name) {
-			if !dec.exported || origin.index != 0 && !dec.static {
-				continue
-			}
-			found = append(found, dec)
-			if len(found) > MaxCandidates {
-				return found, "candidate_overflow"
-			}
-		}
-	}
-	return found, "import_binding"
+	return importedMember(a.origins, a.noteLeftOut, ref.lang, matched, certain, "", ref.name)
 }
 
 func (d *document) invoke(i int) {
