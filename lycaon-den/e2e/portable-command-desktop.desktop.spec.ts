@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Locator, type Page, type Response } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page, type Response } from "@playwright/test";
 import type { CommandProgramReceiptPage, CommandReceiptDocumentPage, Message } from "../src/api/types.ts";
 import {
   activateProject,
@@ -6,6 +6,7 @@ import {
   apiJson,
   apiPostPrompt,
   bootstrapChatSession,
+  projectE2e as test,
   expectShellReady,
   liveChatStage,
   openSessionRow,
