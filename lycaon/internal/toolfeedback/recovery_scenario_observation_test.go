@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -17,7 +18,7 @@ func rejectScenarioObservation(
 	ctx context.Context,
 	tool string,
 	vars map[string]any,
-	code string,
+	code policycode.Code,
 	data map[string]any,
 ) error {
 	t.Helper()

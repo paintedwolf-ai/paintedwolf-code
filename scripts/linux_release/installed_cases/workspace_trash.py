@@ -14,8 +14,9 @@ import urllib.parse
 
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from ..campaign.runtime import PROCESS_STREAMS
 from .process import run
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, node_observation, retain
 from .x11.ownership import (
     activate_x11_window_with_reason,
     active_x11_window,
@@ -443,7 +444,7 @@ def _click_visible_node(
     action = node.queryAction()
     if action.nActions <= 0 or action.doAction(0) is not True:
         raise CaseFailed(f"installed app control {exact_name!r} refused AT-SPI doAction(0)")
-    return {"pid": identity.get("pid"), "role": role, "name": exact_name}
+    return node_observation(identity.get("pid"), role, exact_name)
 
 
 def _right_click_node(
@@ -568,11 +569,7 @@ def _trigger_move_to_trash_via_gui(
         int(ui.api.ROLE_TABLE_CELL),
     }
     identity, file_node = _find_visible_node(ui, exact_name=target_name, roles=file_roles, timeout=10.0)
-    obs["file_node"] = {
-        "pid": identity.get("pid"),
-        "role": int(file_node.getRole()),
-        "name": target_name,
-    }
+    obs["file_node"] = node_observation(identity.get("pid"), int(file_node.getRole()), target_name)
     obs["context_click"] = _right_click_node(env, xdotool_bin, ui, file_node, identity=identity)
     menu_roles = {int(ui.api.ROLE_MENU_ITEM), int(ui.api.ROLE_PUSH_BUTTON)}
     try:
@@ -654,9 +651,9 @@ def execute_same_and_cross_volume_trash(binding: dict, root: Path) -> dict:
 
                 opened = run(binding, "pw", ["open", str(canary.parent)], timeout=30)
                 observations["project_open"] = {
-                    key: value for key, value in opened.items() if key not in {"stdout", "stderr"}
+                    key: value for key, value in opened.items() if key not in PROCESS_STREAMS
                 }
-                streams = {"project-open-" + name: opened[name][: 512 << 10] for name in ("stdout", "stderr")}
+                streams = {"project-open-" + name: opened[name][: 512 << 10] for name in PROCESS_STREAMS}
                 if opened["exit_code"] or opened["timed_out"] or opened["output_limit"]:
                     raise CaseFailed("installed CLI refused the owned trash fixture project")
 

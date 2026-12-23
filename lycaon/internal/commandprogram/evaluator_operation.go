@@ -97,33 +97,14 @@ func (o *evaluatorOperation) execute(ctx context.Context, f *frame) (signal, err
 		}
 		f = &g
 	}
-	if controlBuiltins[name] {
+	if controlBuiltin(name) {
 		return f.controlBuiltin(s, name, fields)
 	}
 	if decl, ok := f.state.functions[name]; ok {
 		return signal{}, f.call(ctx, s, decl, fields, assigns)
 	}
-	switch name {
-	case "eval":
-		return f.eval(ctx, s, fields)
-	case "source":
-		return signal{}, f.source(ctx, s, fields)
-	case "true", "false", ":":
-		return signal{}, f.inProcess(ctx, s, name, func(context.Context, toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
-			return BooleanBuiltin(ctx, name, fields.Values()[1:])
-		})
-	case "test", "[":
-		return signal{}, f.inProcess(ctx, s, name, func(ctx context.Context, inv toolcontract.OperationInvocation) (toolcontract.ProducerResult, error) {
-			return f.predicates().TestBuiltin(ctx, inv, name, fields.Values()[1:])
-		})
-	case "unset":
-		return signal{}, f.unset(s, fields)
-	case "set":
-		return signal{}, f.setOptions(s, fields)
-	case "read":
-		return signal{}, f.readBuiltin(ctx, s, fields)
-	case "ulimit":
-		return signal{}, runUlimit(ctx, f, s, fields)
+	if builtin := evaluatorBuiltins[name]; builtin.run != nil && !evaluatorSyntax[name] {
+		return builtin.run(ctx, f, s, name, fields)
 	}
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
 }
@@ -134,28 +115,8 @@ func (o *evaluatorOperation) localState() bool {
 	if len(o.fields) == 0 {
 		return true
 	}
-	name := o.fields[0].Value
-	if controlBuiltins[name] {
-		return true
-	}
-	switch name {
-	case ":":
-		return !(len(o.fields) == 2 && o.fields[1].Value == "--help")
-	case "true", "false":
-		return len(o.fields) == 1
-	case "set", "unset", "export", "trap", "((":
-		return true
-	case "test", "[":
-		for _, f := range o.fields[1:] {
-			if predicateFileUnary(f.Value) {
-				return false
-			}
-		}
-		return true
-	case "[[":
-		if c, ok := o.statement.Command.(commandsurface.TestExpression); ok {
-			return !testNodeUsesFiles(c.Expression)
-		}
+	if builtin, ok := evaluatorBuiltins[o.fields[0].Value]; ok && builtin.local != nil {
+		return builtin.local(o)
 	}
 	return false
 }

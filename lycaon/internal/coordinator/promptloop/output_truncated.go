@@ -262,7 +262,7 @@ func buildOutputTruncatedRecoveryMessage(truncated *failure.ProviderOutputTrunca
 				Origin:    api.MessageOriginHost,
 				Authority: api.ContentAuthorityNone,
 				TrustTier: api.ContentTrustTierTrusted,
-				Source:    "output_truncated",
+				Source:    api.ContentSourceOutputTruncated,
 			},
 		},
 	}

@@ -57,7 +57,7 @@ func randomInt(t *testing.T, max int64) int64 {
 }
 
 func TestHostCursorsZeroOutboundSecretMatches(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 
 	const tokensPerKind = 200

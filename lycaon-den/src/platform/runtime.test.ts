@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultEol } from "../components/source/editor/eol.ts";
+import { TAURI_PLATFORMS, modPressed, shortcutPlatform } from "../shortcuts/platform.ts";
 import {
   isTauriRuntime,
   tauriDragRegionProps,
@@ -14,10 +16,30 @@ describe("tauri platform chrome", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps desktop identity separate from the shortcut layout on an unknown client", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("navigator", { userAgent: "", platform: "" });
+    for (const platform of TAURI_PLATFORMS) {
+      vi.stubEnv("TAURI_ENV_PLATFORM", platform);
+      expect(tauriPlatform()).toBe(platform);
+      expect(shortcutPlatform()).toBe(platform);
+      expect(tauriDragRegionProps()).toEqual({});
+    }
+    for (const unsupported of ["", "other", ...TAURI_PLATFORMS.map((name) => name + " ")]) {
+      vi.stubEnv("TAURI_ENV_PLATFORM", unsupported);
+      expect(tauriPlatform()).toBeNull();
+      expect(usesCustomWindowChrome()).toBe(false);
+      expect(defaultEol()).toBe("lf");
+      expect(modPressed({ metaKey: true, ctrlKey: false })).toBe(true);
+      expect(modPressed({ metaKey: false, ctrlKey: true })).toBe(false);
+    }
+  });
+
   it("uses custom chrome drag regions on macOS and Linux", () => {
-    for (const platform of ["macos", "linux"] as const) {
+    for (const platform of ["macos", "darwin", "linux"] as const) {
       vi.stubEnv("TAURI_ENV_PLATFORM", platform);
       vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+      expect(tauriPlatform()).toBe(platform === "linux" ? "linux" : "macos");
       expect(usesCustomWindowChrome()).toBe(true);
       expect(tauriDragRegionProps()).toEqual({ "data-tauri-drag-region": "" });
       expect(tauriDragRegionProps({ deep: true })).toEqual({
@@ -26,14 +48,34 @@ describe("tauri platform chrome", () => {
     }
   });
 
-  it("falls back to navigator when build-time platform is missing in Tauri", () => {
+  it("returns explicit unknown instead of guessing from navigator when platform is undeclared", () => {
+    vi.stubEnv("TAURI_ENV_PLATFORM", "");
     vi.stubGlobal("window", { __TAURI__: {} });
+    for (const nav of [
+      { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel" },
+      { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" },
+      { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32" },
+    ]) {
+      vi.stubGlobal("navigator", nav);
+      expect(tauriPlatform()).toBeNull();
+      expect(usesCustomWindowChrome()).toBe(false);
+      expect(tauriDragRegionProps()).toEqual({});
+      expect(defaultEol()).toBe("lf");
+    }
+  });
+
+  it("selects editor EOL from the declared platform", () => {
     vi.stubGlobal("navigator", {
       userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)",
       platform: "MacIntel",
     });
-    expect(tauriPlatform()).toBe("macos");
-    expect(usesCustomWindowChrome()).toBe(true);
+    vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+    expect(tauriPlatform()).toBe("windows");
+    expect(defaultEol()).toBe("crlf");
+
+    vi.stubEnv("TAURI_ENV_PLATFORM", "linux");
+    expect(tauriPlatform()).toBe("linux");
+    expect(defaultEol()).toBe("lf");
   });
 
   it("does not treat the build target alone as the desktop runtime", () => {

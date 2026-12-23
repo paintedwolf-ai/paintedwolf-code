@@ -1,5 +1,6 @@
 tags: [filesystem]
 description: "Change approval bits on paths relative to the session folder, `$name/path` for any attached folder, `$scratch/path` for session scratch, or absolute."
+path_arguments: [paths]
 schema:
   type: object
   properties:

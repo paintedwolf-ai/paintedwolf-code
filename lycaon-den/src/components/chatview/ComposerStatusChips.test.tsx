@@ -516,4 +516,32 @@ describe("ComposerStatusChips project trust state", () => {
     expect(screen.queryByTestId("status-chip-posture")).toBeNull();
   });
 
+  it("shows Approvals: off with the saved posture label when never_ask is enabled", async () => {
+    connection.client = readyClient({
+      getApprovalsSettings: vi.fn(async () => ({ ...approvalsDoc("balanced"), never_ask: true })),
+    });
+    const { preparation } = mountChips();
+    await waitFor(() => expect(preparation.ready()).toBe(true));
+    const chip = screen.getByTestId("status-chip-posture");
+    expect(chip.textContent).toContain("Off");
+    fireEvent.click(chip);
+    flush();
+    const popover = screen.getByTestId("status-popover-posture");
+    expect(popover.textContent).toContain("Approvals: off");
+    expect(popover.textContent).toContain("Balanced");
+  });
+
+  it("reports unavailable posture when an approvals refresh fails", async () => {
+    const getApprovalsSettings = vi.fn()
+      .mockResolvedValueOnce(approvalsDoc("balanced"))
+      .mockRejectedValueOnce(new Error("approvals offline"));
+    connection.client = readyClient({ getApprovalsSettings });
+    const { appStore, preparation } = mountChips();
+    await waitFor(() => expect(preparation.ready()).toBe(true));
+    const chip = screen.getByTestId("status-chip-posture");
+    expect(chip.textContent).toContain("Balanced");
+    appStore.actions.bumpApprovalsRevision();
+    await waitFor(() => expect(chip.textContent).toContain("Unavailable"));
+  });
+
 });

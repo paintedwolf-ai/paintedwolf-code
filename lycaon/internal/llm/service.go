@@ -7,11 +7,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,13 +31,33 @@ type Service struct {
 	Mock                   modelcall.LLMClient
 	// Utility shares slot health, single-flight, and service budgets.
 	Utility *UtilityPlane
+	// CacheRefresh coordinates bounded proactive prompt-cache refresh during eligible host waits.
+	CacheRefresh          *cacherefresh.Manager
+	cacheRefreshMu        sync.Mutex
+	cacheRefreshSlots     *spareSlotTracker
+	cacheRefreshDone      <-chan struct{}
+	cacheRefreshRates     func(providerID, model string) cacherefresh.RateSpec
+	cacheRefreshScope     func(sessionID, agentID string) cacherefresh.ScopeFingerprint
+	cacheRefreshStanding  map[string]standingSplitRecord
+	cacheRefreshRoutes    map[string]foregroundRouteRecord
+	cacheRefreshPolicyRev atomic.Uint64
 	// Capacity is the coordinator/worker overload plane.
 	Capacity *CapacityGate
 	// Refusals records pairs a host declined to serve.
 	Refusals *providerretry.ModelRefusalGate
 	// Lifecycle publishes occupied utility calls onto the session llm topic.
-	Lifecycle   CallLifecycle
-	Preparation ConversationPreparation
+	Lifecycle          CallLifecycle
+	Preparation        ConversationPreparation
+	utilityCallsPolicy UtilityCallsPolicy
+}
+
+// UtilityCallsEnabled reports whether background utility calls may dispatch to
+// configured providers on this host.
+func (s *Service) UtilityCallsEnabled() bool {
+	if s == nil {
+		return UtilityCallsDefault.Enabled()
+	}
+	return s.utilityCallsPolicy.Enabled()
 }
 
 type PolicyValidationError struct{ Err error }
@@ -64,6 +87,10 @@ func (s *Service) ApplyModelPolicy(ctx context.Context, scope SettingsScope, pro
 	}
 	previous := overlay
 	overlay = applyPolicyPatch(overlay, patch)
+	// Clearing project workers restores the entire device pool, including selection.
+	if scope == SettingsScopeProject && patch.AgentPool != nil && len(patch.AgentPool.Models) == 0 {
+		overlay.AgentPool = AgentPool{}
+	}
 	if err := validatePolicyShape(overlay); err != nil {
 		return &PolicyValidationError{Err: err}
 	}
@@ -100,12 +127,21 @@ func (s *Service) ResetPlanes() {
 		s.Utility.Reset()
 	}
 	s.Refusals.Reset()
+	s.cacheRefreshPolicyRev.Add(1)
+	if s.CacheRefresh != nil {
+		s.CacheRefresh.InvalidateAll("service_planes_reset")
+		s.cacheRefreshMu.Lock()
+		clear(s.cacheRefreshStanding)
+		clear(s.cacheRefreshRoutes)
+		s.cacheRefreshMu.Unlock()
+	}
 	if s.Capacity != nil {
 		if s.Catalog != nil {
 			s.Capacity.SetPolicy(s.Catalog.CapacityPolicy())
 		}
 		s.Capacity.Reset()
 	}
+	providerwire.ClearCommittedHistoryBoundaries()
 }
 
 // PutProvider replaces one provider atomically.
@@ -388,65 +424,6 @@ func ModelPolicyPatchFromDTO(d api.ModelPolicyPatch) ModelPolicyPatch {
 		}
 	}
 	return patch
-}
-
-// ValidateModelRef verifies one role assignment.
-func (s *Service) ValidateModelRef(ctx context.Context, ref ModelRef, role string) error {
-	ref.ProviderID = strings.TrimSpace(ref.ProviderID)
-	ref.Model = strings.TrimSpace(ref.Model)
-	if ref.ProviderID == "" {
-		if ref.Model != "" {
-			return fmt.Errorf("model %q has no provider", ref.Model)
-		}
-		return nil
-	}
-	if ref.Model == "" {
-		return fmt.Errorf("provider %q has no model", ref.ProviderID)
-	}
-	if s == nil || s.Catalog == nil || s.Registry == nil {
-		return fmt.Errorf("AI provider settings are not configured")
-	}
-	provider, ok := s.Catalog.Get(ref.ProviderID)
-	if !ok {
-		return fmt.Errorf("unknown provider %q", ref.ProviderID)
-	}
-	resolved := s.Registry.resolveSelectedModel(ctx, ref.ProviderID, ref.Model)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	found := false
-	for _, model := range resolved.Models {
-		if !modelinfo.EquivalentID(provider.Kind, model.ID, ref.Model) {
-			continue
-		}
-		found = true
-		eligibility := ModelRoleEligibility(provider.Kind, model, role, s.Registry.RoleExclusions())
-		if !eligibility.Selectable {
-			return fmt.Errorf("model %q for provider %q cannot serve %s: %s", ref.Model, ref.ProviderID, role, eligibility.Reason)
-		}
-		break
-	}
-	if !found {
-		return s.unassignableModelError(provider.Kind, ref, resolved)
-	}
-	return nil
-}
-
-// unassignableModelError reports host-declined assignments precisely.
-func (s *Service) unassignableModelError(kind string, ref ModelRef, resolved mergeResult) error {
-	for _, refused := range resolved.Refused {
-		if !modelinfo.EquivalentID(kind, refused.ID, ref.Model) {
-			continue
-		}
-		return fmt.Errorf("provider %q lists model %q but does not serve it", ref.ProviderID, ref.Model)
-	}
-	if refusal, ok := s.Refusals.Refused(ref.ProviderID, ref.Model); ok {
-		return fmt.Errorf("provider %q refused model %q (%s)", ref.ProviderID, ref.Model, refusal.Code)
-	}
-	if resolved.DiscoveryError != nil {
-		return &ModelCatalogUnavailableError{ProviderID: ref.ProviderID, Model: ref.Model, Cause: resolved.DiscoveryError}
-	}
-	return fmt.Errorf("unknown model %q for provider %q", ref.Model, ref.ProviderID)
 }
 
 // ValidatePolicyModels verifies every policy assignment.

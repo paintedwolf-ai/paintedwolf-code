@@ -24,8 +24,9 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpevidence"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -304,7 +305,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	}
 	cookies := saveCookieJar(ctx, deps, jarReq, jar)
 	if cookies != nil && !cookies.Persisted {
-		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: CookieJarFailedCode, Data: cookies.facts()})
+		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestCookieJarFailed, Data: cookies.facts()})
 	}
 	if opts.DecodeManagedBody != nil && len(resp.Body) > 0 {
 		resp.Body, err = opts.DecodeManagedBody(resp.Headers, resp.Body, opts.MaxBodyBytes)
@@ -321,7 +322,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 		opts.Output.protect(tokenJar.Values()...)
 	}
 	if tokens != nil && !tokens.Persisted {
-		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: TokenJarFailedCode, Data: tokens.facts()})
+		return exchanged{}, afterResponse(resp, &toolrejection.ToolReject{Code: policycode.HttpRequestTokenJarFailed, Data: tokens.facts()})
 	}
 	var cookieRef, tokenRef string
 	if cookies != nil {
@@ -339,7 +340,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 func sendFailure(ctx context.Context, err error, resp outboundhttp.Response, cookieReceipt *cookieReceipt, output *JarOutput) error {
 	var exErr *outboundhttp.ExchangeError
 	if reject := toolrejection.AsToolReject(err); reject != nil && (!errors.As(err, &exErr) || (exErr.RequestsStarted == 0 && exErr.ResponsesReceived == 0)) &&
-		(reject.Code == toolrejection.OutboundSecretDeniedCode || reject.Code == toolrejection.OutboundSecretScreenFailedCode || toolrejection.IsSecretCapabilityCode(reject.Code)) {
+		(reject.Code == policycode.OutboundSecretDenied || reject.Code == policycode.OutboundSecretScreenFailed || toolrejection.IsSecretCapabilityCode(reject.Code.String())) {
 		return reject
 	}
 	rejection := sendReject(ctx, err)
@@ -593,11 +594,11 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 		return reject
 	}
 	if host, denied := egressgate.Denied(ctx); denied {
-		return attach(&toolrejection.ToolReject{Code: "HTTP_REQUEST_HOST_DENIED", Data: map[string]any{"host": host}})
+		return attach(&toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"host": host}})
 	}
 	var denied *egress.DestinationDeniedError
 	if errors.As(err, &denied) {
-		return attach(&toolrejection.ToolReject{Code: "HTTP_REQUEST_HOST_DENIED", Data: map[string]any{"reason": denied.Error()}})
+		return attach(&toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"reason": denied.Error()}})
 	}
 	var reject *toolrejection.ToolReject
 	if errors.As(err, &reject) {
@@ -623,7 +624,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 		data["deadline"] = "timeout_ms"
 	}
 	return attach(&toolrejection.ToolReject{
-		Code: "HTTP_REQUEST_FAILED", FailureClass: api.FailureClassOwnerError,
+		Code: policycode.HttpRequestFailed, FailureClass: api.FailureClassOwnerError,
 		Retryable: retryable, Data: data, ProtectedRedirect: protected,
 	})
 }
@@ -730,7 +731,7 @@ func loopbackPolicy(request *capabilityrequest.CapabilityRequest, tctx tools.Too
 	}
 	if tctx.Local.SocksProxyEnv && (tctx.Direct.DirectIPRequested || (request != nil && request.DirectIP != nil)) {
 		return nil, &toolrejection.ToolReject{
-			Code: isolation.CodeSocksProxyInvalid,
+			Code: policycode.SandboxSocksProxyInvalid,
 			Data: map[string]any{"reason": "socks_proxy is incompatible with capability_request.direct_ip"},
 		}
 	}
@@ -841,7 +842,7 @@ func classifySendFailure(err error, rejection *toolrejection.ToolReject, resp ou
 	var routeRefused *egressgate.HostDeniedError
 	var destinationRefused *egress.DestinationDeniedError
 	var dnsFailure *net.DNSError
-	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code)) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
+	if (errors.As(err, &redirect) && redirect.ProtectedLocation) || (toolrejection.AsToolReject(err) != nil && hopRefusalCode(rejection.Code.String())) || errors.As(err, &routeRefused) || (errors.As(err, &destinationRefused) && !errors.As(err, &dnsFailure)) {
 		return &HopRefusal{Reject: rejection, Cause: err}
 	}
 	var admission *hopAdmissionFailure
@@ -853,7 +854,7 @@ func classifySendFailure(err error, rejection *toolrejection.ToolReject, resp ou
 
 func hopRefusalCode(code string) bool {
 	switch code {
-	case "HTTP_REQUEST_HOST_DENIED", isolation.CodeTryLoopbackConnect, CookieJarFailedCode, TokenJarFailedCode, CookieNotHeldCode, toolrejection.OutboundSecretDeniedCode, toolrejection.OutboundSecretScreenFailedCode:
+	case policycode.HttpRequestHostDenied.String(), policycode.SandboxTryLoopbackConnect.String(), policycode.HttpRequestCookieJarFailed.String(), policycode.HttpRequestTokenJarFailed.String(), policycode.HttpRequestCookieNotHeld.String(), policycode.OutboundSecretDenied.String(), policycode.OutboundSecretScreenFailed.String():
 		return true
 	default:
 		return toolrejection.IsSecretCapabilityCode(code)
@@ -869,5 +870,5 @@ func invalid(err error) *toolrejection.ToolReject {
 	if errors.As(err, &request) && request.ControlledHeader != "" {
 		return toolrejection.RefuseControlledHeader(request.ControlledHeader)
 	}
-	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"reason": err.Error(), "tool": "http_request"}}
+	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"reason": err.Error(), "tool": "http_request"}}
 }

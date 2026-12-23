@@ -44,6 +44,9 @@ const LoaderTool = "request_tools"
 // ProgramTool runs native programs.
 const ProgramTool = "command"
 
+// ReadTool reads a file the host can reach.
+const ReadTool = "read"
+
 // Status classifies how a tool can enter the reader's next call.
 type Status uint8
 

@@ -2,7 +2,7 @@ package native
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"log/slog"
 	"slices"
 	"strconv"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/editorconfig"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -70,7 +71,7 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 	if tctx.Effects.Out == nil || len(m.violations) == 0 {
 		return
 	}
-	code := toolrejection.EditorConfigMismatchCode
+	code := policycode.EditorconfigMismatch
 	previous := tctx.Effects.Out.Facts.FeedbackFor(code)
 	paths, _ := previous.Details["path"].(string)
 	rules, _ := previous.Details["editorconfig_rules"].([]string)
@@ -122,14 +123,14 @@ func editorConfigLines(m editorConfigMismatch) string {
 }
 
 // replaceFeedback keeps raise order and every other code's observation.
-func replaceFeedback(facts guidance.ToolResultFacts, code string, details map[string]any, subject *api.FeedbackSubject) guidance.ToolResultFacts {
+func replaceFeedback(facts guidance.ToolResultFacts, code policycode.Code, details map[string]any, subject *api.FeedbackSubject) guidance.ToolResultFacts {
 	if !facts.HasCode(code) {
 		return facts.WithFeedback(code, details, subject)
 	}
 	next := guidance.ToolResultFacts{Outcome: facts.Outcome, Confine: facts.Confine}
 	for _, existing := range facts.Codes {
 		feedback := facts.FeedbackFor(existing)
-		if existing == code {
+		if existing.String() == code.String() {
 			next = next.WithFeedback(code, details, subject)
 			continue
 		}

@@ -91,6 +91,38 @@ func AllMessageKindValues() []MessageKind {
 	return append([]MessageKind(nil), allMessageKindValues...)
 }
 
+// IsLiveHostSignal reports whether the value is in the live_host_signal group:
+// The transient host signal projects one-turn instruction authority into the
+// decision tail and demotes to attributed history.
+func (v MessageKind) IsLiveHostSignal() bool {
+	switch v {
+	case MessageKindHostKick, MessageKindHostLoopWake:
+		return true
+	}
+	return false
+}
+
+// MessageKindLiveHostSignalValues returns the live_host_signal group in vocab order.
+func MessageKindLiveHostSignalValues() []MessageKind {
+	return []MessageKind{MessageKindHostKick, MessageKindHostLoopWake}
+}
+
+// IsStructuredHostRemedy reports whether the value is in the
+// structured_host_remedy group: The host message carries structured policy or
+// grounding remedy guidance directing the next decision.
+func (v MessageKind) IsStructuredHostRemedy() bool {
+	switch v {
+	case MessageKindHostKick, MessageKindCoordinatorGuidance, MessageKindHostNudge, MessageKindCloseoutBlocked:
+		return true
+	}
+	return false
+}
+
+// MessageKindStructuredHostRemedyValues returns the structured_host_remedy group in vocab order.
+func MessageKindStructuredHostRemedyValues() []MessageKind {
+	return []MessageKind{MessageKindHostKick, MessageKindCoordinatorGuidance, MessageKindHostNudge, MessageKindCloseoutBlocked}
+}
+
 // messageKindExcludedFromModelHistory holds each kind's declared model_history.
 var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindWorkflowBoundary:          true,
@@ -153,4 +185,20 @@ var messageKindHiddenFromPerson = map[MessageKind]bool{
 // draws nothing for them and exports omit them. A row without a kind is shown.
 func (k MessageKind) HiddenFromPerson() bool {
 	return messageKindHiddenFromPerson[k]
+}
+
+// messageKindHostTurnOrigin holds the declared host_turn_origin of each kind
+// that opens host turns.
+var messageKindHostTurnOrigin = map[MessageKind]string{
+	MessageKindHostKick:            "grounding_retry",
+	MessageKindHostNudge:           "grounding_retry",
+	MessageKindStandingWatchPrompt: "loop_wake",
+	MessageKindHostLoopWake:        "loop_wake",
+}
+
+// HostTurnOrigin returns the TurnOrigin of a host turn opened with kind k,
+// and false for a kind the host opens no turn with.
+func (k MessageKind) HostTurnOrigin() (string, bool) {
+	origin, ok := messageKindHostTurnOrigin[k]
+	return origin, ok
 }

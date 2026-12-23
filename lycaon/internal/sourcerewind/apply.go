@@ -21,7 +21,7 @@ func (s *Service) Apply(ctx context.Context, p *project.Project, o *Operation, s
 	if err := o.ValidateWorkspace(p); err != nil {
 		return err
 	}
-	fresh := o.Phase == "prepared"
+	fresh := o.Phase == PhasePrepared
 	run := func() (err error) {
 		defer func() {
 			if value := recover(); value != nil {
@@ -43,7 +43,7 @@ func (s *Service) Apply(ctx context.Context, p *project.Project, o *Operation, s
 }
 
 func (s *Service) RollbackProject(ctx context.Context, p *project.Project, o *Operation, save func() error) error {
-	if o.Phase == "prepared" && o.Applied == 0 && !o.Pending {
+	if o.Phase == PhasePrepared && o.Applied == 0 && !o.Pending {
 		return s.Rollback(ctx, o, save)
 	}
 	if err := o.ValidateWorkspace(p); err != nil {
@@ -57,10 +57,10 @@ func (s *Service) RollbackProject(ctx context.Context, p *project.Project, o *Op
 }
 
 func (s *Service) apply(ctx context.Context, o *Operation, save func() error) error {
-	if o.Phase == "files_applied" {
+	if o.Phase == PhaseFilesApplied {
 		return nil
 	}
-	if o.Phase == "prepared" {
+	if o.Phase == PhasePrepared {
 		// Validate the whole plan once more before the first mutation.
 		for _, f := range o.Files {
 			if err := matchState(f.RootPath, f.Expected); err != nil {
@@ -68,7 +68,7 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 			}
 		}
 	}
-	o.Phase = "applying"
+	o.Phase = PhaseApplying
 	if err := save(); err != nil {
 		return err
 	}
@@ -87,7 +87,7 @@ func (s *Service) apply(ctx context.Context, o *Operation, save func() error) er
 			return err
 		}
 	}
-	o.Phase = "files_applied"
+	o.Phase = PhaseFilesApplied
 	return save()
 }
 
@@ -117,7 +117,7 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 			return err
 		}
 	}
-	o.Phase = "rolling_back"
+	o.Phase = PhaseRollingBack
 	if err := save(); err != nil {
 		return err
 	}
@@ -130,30 +130,30 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 			return err
 		}
 	}
-	o.Phase = "rolled_back"
+	o.Phase = PhaseRolledBack
 	return save()
 }
 
 func (s *Service) applyFile(ctx context.Context, o *Operation, index int, reverse bool) error {
 	f := o.Files[index]
 	before, after := f.Expected, f.Target
-	cause := "session_rewind"
+	cause := sourceledger.CauseSessionRewind
 	if reverse {
 		before, after = after, before
-		cause = "session_rewind_rollback"
+		cause = sourceledger.CauseSessionRewindRollback
 	}
 	op := api.SourceChangeOpWrite
-	if before.State == "absent" {
+	if before.State == api.SourceVersionStateAbsent {
 		op = api.SourceChangeOpCreate
 	}
-	if after.State == "absent" {
+	if after.State == api.SourceVersionStateAbsent {
 		op = api.SourceChangeOpDelete
 	}
 	if before.Path != after.Path {
 		op = api.SourceChangeOpRename
 	}
 	entryKind := sourceledger.EntryKindFile
-	if before.State == "link" || after.State == "link" {
+	if before.State == api.SourceVersionStateLink || after.State == api.SourceVersionStateLink {
 		entryKind = sourceledger.EntryKindLink
 	}
 	operationID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("%s/%s/%d", o.AttemptID, cause, index))).String()
@@ -194,7 +194,7 @@ func (o *Operation) Verify() error {
 		}
 		if f.Expected.Path != f.Target.Path {
 			absent := f.Expected
-			absent.State = "absent"
+			absent.State = api.SourceVersionStateAbsent
 			absent.Content = nil
 			absent.SHA256 = ""
 			if err := matchState(f.RootPath, absent); err != nil {

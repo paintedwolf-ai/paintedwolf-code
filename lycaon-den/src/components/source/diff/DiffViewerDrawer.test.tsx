@@ -134,9 +134,11 @@ describe("DiffViewerDrawer", () => {
     flush();
     fireEvent.click(await screen.findByTestId("open-in-file-manager"));
     flush();
-    expect(revealInFileManager).toHaveBeenCalledWith("/repo/src/app.ts", [
-      "/repo",
-    ]);
+    expect(revealInFileManager).toHaveBeenCalledWith(
+      "/repo/src/app.ts",
+      ["/repo"],
+      { projectId: "p1" },
+    );
 
     fireEvent.click(screen.getByTestId("diff-viewer-more"));
     flush();

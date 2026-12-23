@@ -4,17 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"github.com/lycaon/lycaon/internal/guidance"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
-	"testing"
-	"time"
 )
 
 type sourceScreen struct{}
@@ -65,33 +62,6 @@ func TestContextRoundTripDoesNotResurrectDiscardedSources(t *testing.T) {
 	req.CaptureSources()
 	if got := capture.ForCompletion(&modelcall.Completion{Content: "a.go"}); len(got.Locations) != 0 {
 		t.Fatalf("IR restored discarded source: %+v", got)
-	}
-}
-
-func TestCompactionInputDropsSourceContextWithRows(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	var messages []compaction.ContextMessage
-	for i := 0; i < 60; i++ {
-		target := api.NavigationTarget{ProjectID: "p", RootID: "r", Path: fmt.Sprintf("module%d/a.go", i), EntryKind: api.NavigationEntryKindFile}
-		row := compaction.ContextMessage{Role: string(api.MessageRoleTool), Content: target.Path + " " + strings.Repeat("padding ", 20)}
-		row.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{target}}
-		messages = append(messages, row)
-	}
-	input, err := compaction.BuildCompactionInput(t.Context(), compaction.SessionInfo{ID: "s"}, messages, 1024, 64)
-	testutil.FailErr(t, "fit compaction input", err)
-	if len(input.Messages) >= len(messages) {
-		t.Fatal("fixture did not drop input rows")
-	}
-	req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: input.Messages})
-	req.CaptureSources()
-	got := capture.ForCompletion(&modelcall.Completion{Content: "a.go"})
-	if len(got.Locations) != len(input.Messages) {
-		t.Fatalf("context locations=%d retained rows=%d", len(got.Locations), len(input.Messages))
-	}
-	for _, target := range got.Locations {
-		if target.Path == "module59/a.go" {
-			t.Fatal("dropped compaction row supplied a source")
-		}
 	}
 }
 

@@ -8,6 +8,8 @@ import {
 } from "./worker-branch-model.ts";
 import { taskJobIdFromToolMessage } from "../task/task-result-model.ts";
 import { findSessionWorker, matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
+import { isWorkerStatusExecuting } from "../../api/vocab-groups.generated.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 /** One worker's resident child session: a live tail plus older pages, rows materialized in Ord order. */
 export type WorkerTranscript = {
@@ -182,7 +184,7 @@ function workersReferencedInParentMessages(
     if (summaryJob) jobIds.add(summaryJob);
     const recordId = msg.worker_summary?.worker_record_id?.trim();
     if (recordId) recordIds.add(recordId);
-    if (msg.role === "tool") {
+    if (msg.role === MESSAGE_ROLE.TOOL) {
       const jobId = taskJobIdFromToolMessage(msg);
       if (jobId) jobIds.add(jobId);
       const childId = msg.tool_result?.dispatch?.child_session_id?.trim();
@@ -197,10 +199,7 @@ export function inflightWorkerPrefetchTargets(
   workers: readonly WorkerTask[],
 ): WorkerTask[] {
   return workers.filter(
-    (worker) =>
-      worker.status === "running" ||
-      worker.status === "pending" ||
-      workerOverlayOpen(worker),
+    (worker) => isWorkerStatusExecuting(worker.status) || workerOverlayOpen(worker),
   );
 }
 

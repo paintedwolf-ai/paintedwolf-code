@@ -1,5 +1,6 @@
 import type { CostSummary } from "../../api/types.ts";
 import { estimateView, formatUSD, joinReasons, priced } from "../../cost/cost-format.ts";
+import { COST_ESTIMATE_COVERAGE } from "../../api/vocab.generated.ts";
 
 export type SpendCeilingReadout =
   | { kind: "off" }
@@ -46,7 +47,7 @@ export function spendCeilingReadout(input: {
   return {
     kind: "priced",
     label:
-      view.coverage === "lower_bound"
+      view.coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND
         ? `spent ${view.phrase} of ${formatUSD(ceiling)} (${joinReasons(view.reasons)}; actual charges may exceed this limit)`
         : `spent ${view.phrase} of ${formatUSD(ceiling)}`,
     ratio,

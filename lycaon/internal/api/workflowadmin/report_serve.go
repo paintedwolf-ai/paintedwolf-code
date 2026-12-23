@@ -31,11 +31,11 @@ func isRenderableCompletionReport(msg wire.Message) bool {
 	if msg.Role != wire.MessageRoleAssistant || msg.Kind != wire.MessageKindCompletionReport {
 		return false
 	}
-	vis := msg.Visibility
-	if vis == "" {
-		vis = wire.MessageVisibilityTranscript
-	}
-	if vis != wire.MessageVisibilityTranscript {
+	switch msg.Visibility {
+	case wire.MessageVisibilityTranscript, "":
+	case wire.MessageVisibilityInternal:
+		return false
+	default:
 		return false
 	}
 	if msg.Grounding == nil {

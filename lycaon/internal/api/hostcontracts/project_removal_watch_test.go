@@ -62,6 +62,7 @@ func TestProjectRemovalStopsWatchBeforeDeletionAndRestartsOnFailure(t *testing.T
 				Core:    hostapi.CoreDependencies{Database: database, Store: sessionstore.NewSQL(database), Projects: wrapped},
 				Storage: hostapi.StorageDependencies{DataDir: t.TempDir()},
 			}), nil, hostapi.TestAPIToken)
+			contractfixture.StopBackgroundOnCleanup(t, server)
 			sourcefeed.EnsureProjectWatch(t.Context(), nil, p.ID, "", []sourcefeed.RootSpec{{ID: p.Roots[0].ID, WorkspaceID: p.WorkspaceID(), Path: root}}, nil)
 			t.Cleanup(func() { sourcefeed.StopProjectWatch(context.Background(), p.ID) })
 			if !repochange.Coverage(root).Watching {

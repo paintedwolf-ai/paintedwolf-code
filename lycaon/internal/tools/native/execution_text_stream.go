@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -48,7 +49,7 @@ func (r textStreamReader) Read(p []byte) (int, error) {
 	n, err := r.reader.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) && r.ctx.Err() == nil {
 		if errors.Is(err, textfile.ErrBinary) || errors.Is(err, textfile.ErrUnsupported) {
-			err = &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{"path": r.path, "reason": fmt.Sprint(err)}}
+			err = &toolrejection.ToolReject{Code: policycode.ReadBinaryDenied, Data: map[string]any{"path": r.path, "reason": fmt.Sprint(err)}}
 		}
 	}
 	return n, err

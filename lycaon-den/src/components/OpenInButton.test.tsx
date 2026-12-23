@@ -21,7 +21,7 @@ describe("open destinations interaction", () => {
   });
   it("enters and leaves the shared submenu with arrow keys", async () => {
     render(() => <ContextMenu anchor={{ x: 20, y: 20 }} onDismiss={vi.fn()}
-      items={openInMenuItems({ absolutePath: "/repo/index.html", projectRoots: ["/repo"], entryKind: "file" })} />);
+      items={openInMenuItems({ projectId: "attached", absolutePath: "/repo/index.html", projectRoots: ["/repo"], entryKind: "file" })} />);
     const parent = screen.getByTestId("open-in-menu");
     fireEvent.keyDown(parent, { key: "ArrowRight" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("open-in-file-manager")));

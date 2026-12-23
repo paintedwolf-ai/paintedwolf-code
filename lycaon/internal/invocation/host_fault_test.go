@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -35,10 +36,10 @@ func TestSQLRecorderSettlesRefusedOutcomeAsHostFault(t *testing.T) {
 		_, err = recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 			Status: api.InvocationStatusError, Invoked: invoked, EvidenceKind: "error",
 			Isolation: &api.InvocationIsolation{
-				Code: isolation.CodeControlPlaneDenied, Disposition: string(isolation.DispositionControlPlane),
+				Code: policycode.SandboxControlPlaneDenied.String(), Disposition: string(isolation.DispositionControlPlane),
 			},
 			Failure: &api.InvocationFailure{
-				Code: isolation.CodeControlPlaneDenied, Class: api.FailureClassIsolationRejection,
+				Code: policycode.SandboxControlPlaneDenied.String(), Class: api.FailureClassIsolationRejection,
 			},
 		})
 		var refused *invocation.SettlementRefusedError
@@ -49,7 +50,7 @@ func TestSQLRecorderSettlesRefusedOutcomeAsHostFault(t *testing.T) {
 		fault := refused.Receipt
 		if fault == nil || fault.Status != api.InvocationStatusError || fault.Invoked != invoked ||
 			fault.Evidence.Kind != invocation.EvidenceKindHostFault || fault.Isolation != nil ||
-			fault.Failure == nil || fault.Failure.Code != invocation.SettlementRefusedCode ||
+			fault.Failure == nil || fault.Failure.Code != policycode.InvocationSettlementRefused.String() ||
 			fault.Failure.Class != api.FailureClassHostFault || fault.Failure.Retryable {
 			t.Fatalf("host-fault receipt (invoked=%v) = %+v", invoked, fault)
 		}

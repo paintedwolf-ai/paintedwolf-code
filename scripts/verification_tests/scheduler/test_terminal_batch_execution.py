@@ -8,14 +8,13 @@ import sys
 import unittest
 from unittest.mock import patch
 
-if os.name != "nt":
-    import fcntl
-
 import verification_batch as batch
 import verification_cancel as cancel
 import verification_lifecycle.custody as custody
 from verification_lifecycle.completion import Publisher, Witness, recovered_outcome, sealed_receipt
 from verification_tests import support
+if os.name != "nt":
+    from verification_tests.scheduler.high_fd import dup_high_fd
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture
 
 
@@ -93,8 +92,8 @@ class CaptureBoundaryTests(TerminalFixture):
 
     def test_inherited_custody_keeps_only_named_descriptors_the_process_holds(self):
         held = self.capability("lease")
-        # A number above every descriptor this process opens, so nothing reuses it once closed.
-        closed = fcntl.fcntl(held.file.fileno(), fcntl.F_DUPFD, 400)
+        # A high descriptor below RLIMIT_NOFILE, above normal open descriptors so nothing reuses it once closed.
+        closed = dup_high_fd(held.file.fileno(), preferred=400)
         os.close(closed)
         environment = {"PW_TEST_EXECUTION_FD": str(held.file.fileno()), "PW_TEST_RESOURCE_FD": str(closed),
                        "PW_SOURCE_SNAPSHOT_COMMIT": "c" * 40}

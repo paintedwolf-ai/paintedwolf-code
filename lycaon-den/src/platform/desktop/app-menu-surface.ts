@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import type { TauriPlatform } from "../runtime.ts";
 import { shortcutPlatform } from "../../shortcuts/platform.ts";
 
@@ -8,5 +9,5 @@ export type AppMenuSurface = "native" | "in-window";
 export function appMenuSurface(
   platform: TauriPlatform = shortcutPlatform(),
 ): AppMenuSurface {
-  return platform === "linux" ? "in-window" : "native";
+  return platform === TAURI_PLATFORM.LINUX ? "in-window" : "native";
 }

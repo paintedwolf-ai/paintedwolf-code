@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 var (
@@ -68,7 +69,7 @@ func sanitizeSVGAsset(body []byte) *browserengine.RejectError {
 		pattern = svgForbiddenExtra.String()
 	}
 	if pattern != "" {
-		return &browserengine.RejectError{Code: "RENDER_ASSET_DENIED", Data: map[string]any{
+		return &browserengine.RejectError{Code: policycode.RenderAssetDenied, Data: map[string]any{
 			"reason":  "svg_active_content",
 			"pattern": pattern,
 		}}
@@ -81,7 +82,7 @@ func sanitizeCSSAsset(body []byte) *browserengine.RejectError {
 	masked := maskHermeticAssetRefs(strings.ToLower(string(body)))
 	for _, re := range cssForbiddenPatterns {
 		if re.MatchString(masked) {
-			return &browserengine.RejectError{Code: "RENDER_ASSET_DENIED", Data: map[string]any{
+			return &browserengine.RejectError{Code: policycode.RenderAssetDenied, Data: map[string]any{
 				"reason":  "css_external_ref",
 				"pattern": re.String(),
 			}}
@@ -94,21 +95,21 @@ func sanitizeCSSAsset(body []byte) *browserengine.RejectError {
 func ValidateMarkup(markup, mime string) error {
 	markup = strings.TrimSpace(markup)
 	if markup == "" {
-		return browserengine.Reject("RENDER_MARKUP_INVALID", map[string]any{"reason": "empty_markup"})
+		return browserengine.Reject(policycode.RenderMarkupInvalid, map[string]any{"reason": "empty_markup"})
 	}
 	switch strings.ToLower(strings.TrimSpace(mime)) {
 	case "svg", "html":
 	default:
-		return browserengine.Reject("RENDER_MARKUP_INVALID", map[string]any{"reason": "unsupported_mime", "mime": mime})
+		return browserengine.Reject(policycode.RenderMarkupInvalid, map[string]any{"reason": "unsupported_mime", "mime": mime})
 	}
 	if len(markup) > MaxMarkupBytes {
-		return browserengine.Reject("RENDER_MARKUP_OVERSIZED", map[string]any{
+		return browserengine.Reject(policycode.RenderMarkupOversized, map[string]any{
 			"bytes":     len(markup),
 			"max_bytes": MaxMarkupBytes,
 		})
 	}
 	if pattern := scanForbiddenMarkup(strings.ToLower(markup)); pattern != "" {
-		return browserengine.Reject("RENDER_MARKUP_FORBIDDEN", map[string]any{
+		return browserengine.Reject(policycode.RenderMarkupForbidden, map[string]any{
 			"pattern": pattern,
 		})
 	}

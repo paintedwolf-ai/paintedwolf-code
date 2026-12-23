@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
 )
@@ -103,11 +104,6 @@ func (d *Discovery) recordSeen(scope string, hits []WebHit) {
 // memoryWireProviderID labels hits served from the persistent web index.
 const memoryWireProviderID = "memory"
 
-// sourceIndexMemory tags a candidate that came from the persistent index.
-// Verification holds these to a higher relevance bar than live-crawl
-// candidates (see relevanceFloor).
-const sourceIndexMemory = "index_memory"
-
 // fetchDescriptionLen bounds the text excerpt ingested for a fetched page.
 const fetchDescriptionLen = 300
 
@@ -117,12 +113,12 @@ const fetchDescriptionLen = 300
 func (d *Discovery) searchIndexMemory(ctx context.Context, index *webindex.Store, rerank decide.Reranker, query string, period Period, maxResults int) providerOutcome {
 	outcome := providerOutcome{providerID: memoryWireProviderID}
 	if index == nil {
-		outcome.reason = "not_configured"
+		outcome.reason = ReasonNotConfigured
 		return outcome
 	}
 	docs, err := index.Search(ctx, query, maxResults*2+verifyOverfetch)
 	if err != nil || len(docs) == 0 {
-		outcome.reason = "no_results"
+		outcome.reason = ReasonNoResults
 		return outcome
 	}
 	candidates := make([]indexCandidate, 0, len(docs))
@@ -144,12 +140,12 @@ func (d *Discovery) searchIndexMemory(ctx context.Context, index *webindex.Store
 	scorer.weighTerms(candidates)
 	ranked := probeWorthy(rankCandidates(candidates, scorer), scorer)
 	if len(ranked) == 0 {
-		outcome.reason = "no_results"
+		outcome.reason = ReasonNoResults
 		return outcome
 	}
 	release, err := d.acquire(ctx)
 	if err != nil {
-		outcome.reason = "timeout"
+		outcome.reason = ReasonTimeout
 		return outcome
 	}
 	defer release()
@@ -158,14 +154,14 @@ func (d *Discovery) searchIndexMemory(ctx context.Context, index *webindex.Store
 		index.QueueDelete(ctx, url)
 	}
 	if len(hits) == 0 {
-		outcome.reason = "no_results"
+		outcome.reason = ReasonNoResults
 		return outcome
 	}
 	for i := range hits {
 		hits[i].Provider = memoryWireProviderID
 	}
 	outcome.ok = true
-	outcome.reason = "ok"
+	outcome.reason = ReasonOK
 	outcome.hits = hits
 	return outcome
 }
@@ -178,7 +174,7 @@ func ingestProviderHits(ctx context.Context, index *webindex.Store, outcomes []p
 		return
 	}
 	for _, o := range outcomes {
-		if !o.ok || o.providerID == directWireProviderID || o.providerID == memoryWireProviderID {
+		if !o.ok || o.providerID == string(api.WebSearchProviderDirect) || o.providerID == memoryWireProviderID {
 			continue
 		}
 		if _, ok := soft[o.providerID]; ok {

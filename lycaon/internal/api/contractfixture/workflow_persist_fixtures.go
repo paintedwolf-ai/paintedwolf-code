@@ -62,5 +62,6 @@ func NewPersistTestServer(t *testing.T) (*api.Server, wire.Session, workflowdraf
 			ProjectTierApplies: func(context.Context, string) bool { return true },
 		},
 		WorkflowComposer: composer, WorkflowPersister: persister}}), nil, api.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
 	return srv, *sess, sessionStore
 }

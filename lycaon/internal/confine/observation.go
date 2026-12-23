@@ -12,6 +12,9 @@ const (
 	DenialSubjectPackageHost             = "remote_package_destination"
 )
 
+// TerminationExited is the termination reason of a command that exited on its own.
+const TerminationExited = "exited"
+
 // Observation holds boundary facts from one invocation.
 type Observation struct {
 	Applied       bool
@@ -78,7 +81,7 @@ func (o Observation) Merge(other Observation) Observation {
 	}
 	merged.Running = o.Running || other.Running
 	merged.SettledProcesses = o.SettledProcesses + other.SettledProcesses
-	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != "exited") {
+	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {
 		merged.TerminationReason = other.TerminationReason
 	}
 	oSucceededOnly := len(o.SucceededStages) > 0 && len(o.FailedStages) == 0 && !o.Running
@@ -148,6 +151,14 @@ const (
 	GitTransportCauseUnknown        GitTransportCause = "unknown"
 )
 
+var gitTransportCauses = []GitTransportCause{
+	GitTransportCauseEstablished, GitTransportCauseSetupFailed, GitTransportCauseLeaseEnded,
+	GitTransportCauseEndpointDenied, GitTransportCauseDialFailed, GitTransportCauseInvalidRequest, GitTransportCauseUnknown,
+}
+
+// GitTransportCauses lists every recorded transport cause.
+func GitTransportCauses() []GitTransportCause { return slices.Clone(gitTransportCauses) }
+
 // GitTransportAttempt records one verified SSH connect attempt mediated by the host.
 type GitTransportAttempt struct {
 	Ordinal          int               `json:"ordinal"`
@@ -187,6 +198,17 @@ func (o GitTransportObservation) Clone() GitTransportObservation {
 		out.Attempts[i].PresentedHostKey = slices.Clone(out.Attempts[i].PresentedHostKey)
 	}
 	return out
+}
+
+// OutsideSandbox reports whether host transport mediation, not the sandbox
+// boundary, ended the transport, so no sandbox capability changes the outcome.
+func (c GitTransportCause) OutsideSandbox() bool {
+	switch c {
+	case GitTransportCauseSetupFailed, GitTransportCauseLeaseEnded, GitTransportCauseEndpointDenied, GitTransportCauseInvalidRequest:
+		return true
+	default:
+		return false
+	}
 }
 
 // PreAuthFailure reports whether host mediation failed before an upstream SSH stream opened.
@@ -260,6 +282,17 @@ const (
 	SSHFailureAgentUnavailable    SSHFailureCause = "agent_unavailable"
 	SSHFailurePublicKeyRejected   SSHFailureCause = "publickey_rejected"
 )
+
+// OutsideSandbox reports whether the cause is an SSH trust or authentication
+// failure that no sandbox capability changes.
+func (c SSHFailureCause) OutsideSandbox() bool {
+	switch c {
+	case SSHFailureHostKeyChanged, SSHFailureHostKeyUnverified, SSHFailureAgentUnavailable, SSHFailurePublicKeyRejected:
+		return true
+	default:
+		return false
+	}
+}
 
 // SSHRecoveryObservation records evidenced SSH trust and signing facts for one stage.
 type SSHRecoveryObservation struct {

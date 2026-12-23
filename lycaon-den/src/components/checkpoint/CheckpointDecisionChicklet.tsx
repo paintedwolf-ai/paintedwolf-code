@@ -23,6 +23,7 @@ import {
 } from "../../settings/security/approval-grants-cache.ts";
 import { DecisionRow, decisionRowLabel, type DecisionTone } from "../transcript/DecisionRow.tsx";
 import { ApprovalContentLink } from "./ApprovalContentLink.tsx";
+import { CHECKPOINT_STATUS } from "../../api/vocab.generated.ts";
 
 type Props = {
   meta: CheckpointDecisionMeta;
@@ -69,9 +70,9 @@ function decisionAriaLabel(meta: CheckpointDecisionMeta): string {
 }
 
 function decisionTone(status: CheckpointStatus): DecisionTone {
-  if (status === "approved") return "approved";
-  if (status === "rejected") return "rejected";
-  if (status === "pending") return "pending";
+  if (status === CHECKPOINT_STATUS.APPROVED) return "approved";
+  if (status === CHECKPOINT_STATUS.REJECTED) return "rejected";
+  if (status === CHECKPOINT_STATUS.PENDING) return "pending";
   return "neutral";
 }
 
@@ -144,7 +145,7 @@ export function CheckpointDecisionChicklet(props: Props) {
   const chrome = () => props.chrome ?? "card";
   const embedded = () => chrome() !== "card";
   // A pending row inside a group shares its line with the review button.
-  const restingRequestOnly = () => embedded() && props.meta.status === "pending";
+  const restingRequestOnly = () => embedded() && props.meta.status === CHECKPOINT_STATUS.PENDING;
   const entryOpts = () =>
     props.entryKey
       ? { sessionId: props.sessionId ?? undefined, entryKey: props.entryKey, skipFade: embedded() }
@@ -200,13 +201,13 @@ export function CheckpointDecisionChicklet(props: Props) {
     return { grantIds: ids, client };
   });
   const expandable = () =>
-    status() === "pending" ||
+    status() === CHECKPOINT_STATUS.PENDING ||
     Boolean(subject() || location() || causing() || guidance() || grant() || (toolCallId() && props.onShowActivity));
   const statusClass = () => ({
-    "den-checkpoint-decision-chicklet--approved": status() === "approved",
-    "den-checkpoint-decision-chicklet--rejected": status() === "rejected",
-    "den-checkpoint-decision-chicklet--expired": status() === "expired",
-    "den-checkpoint-decision-chicklet--pending": status() === "pending",
+    "den-checkpoint-decision-chicklet--approved": status() === CHECKPOINT_STATUS.APPROVED,
+    "den-checkpoint-decision-chicklet--rejected": status() === CHECKPOINT_STATUS.REJECTED,
+    "den-checkpoint-decision-chicklet--expired": status() === CHECKPOINT_STATUS.EXPIRED,
+    "den-checkpoint-decision-chicklet--pending": status() === CHECKPOINT_STATUS.PENDING,
     "den-checkpoint-decision-chicklet--section": chrome() === "section",
     "den-checkpoint-decision-chicklet--row": chrome() === "row",
   });
@@ -237,7 +238,7 @@ export function CheckpointDecisionChicklet(props: Props) {
           aria-label={decisionAriaLabel(props.meta)}
         >
           <DecisionChrome meta={props.meta} tool={tool()} />
-          <Show when={status() === "pending"}>
+          <Show when={status() === CHECKPOINT_STATUS.PENDING}>
             <span data-testid="checkpoint-open-marker" data-checkpoint-id={props.meta.checkpoint_id} class="sr-only" />
           </Show>
         </div>
@@ -262,7 +263,7 @@ export function CheckpointDecisionChicklet(props: Props) {
         data-checkpoint-id={props.meta.checkpoint_id}
         data-approval-tool-call-id={toolCallId()}
       >
-        <Show when={status() === "pending"}>
+        <Show when={status() === CHECKPOINT_STATUS.PENDING}>
           <span data-testid="checkpoint-open-marker" data-checkpoint-id={props.meta.checkpoint_id} class="sr-only" />
         </Show>
         <TranscriptDisclosureSummary
@@ -284,7 +285,7 @@ export function CheckpointDecisionChicklet(props: Props) {
               truncateSubject
             />
           </TranscriptDisclosureToggle>
-          <Show when={embedded() && status() === "pending" && props.sessionId}>
+          <Show when={embedded() && status() === CHECKPOINT_STATUS.PENDING && props.sessionId}>
             <button
               type="button"
               class="den-checkpoint-decision-chicklet__review-btn"
@@ -311,7 +312,7 @@ export function CheckpointDecisionChicklet(props: Props) {
           <div class="den-tool-part-card-section">
             <dl class="den-tool-part-card-facts">
               <div>
-                <dt>{status() === "pending" ? "Status" : "Decision"}</dt>
+                <dt>{status() === CHECKPOINT_STATUS.PENDING ? "Status" : "Decision"}</dt>
                 <dd data-testid="checkpoint-decision-body-status">{checkpointDecisionLabel(props.meta)}</dd>
               </div>
               <Show when={tool()}>
@@ -365,7 +366,7 @@ export function CheckpointDecisionChicklet(props: Props) {
             </dl>
           </div>
           <div class="den-checkpoint-decision-chicklet__actions">
-            <Show when={status() === "pending" && props.sessionId}>
+            <Show when={status() === CHECKPOINT_STATUS.PENDING && props.sessionId}>
               <button
                 type="button"
                 class="den-checkpoint-decision-chicklet__review-btn"

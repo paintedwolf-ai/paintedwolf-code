@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -43,7 +44,7 @@ func TestProgramPathsBindCallCwd(t *testing.T) {
 	} {
 		_, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, c.cwd)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != c.code {
+		if !errors.As(err, &reject) || reject.Code.String() != c.code {
 			t.Fatalf("cwd %q error = %v, want %s", c.cwd, err, c.code)
 		}
 	}
@@ -73,7 +74,7 @@ func TestProgramPathsBindCallCwdUnderWorkerBranch(t *testing.T) {
 	}
 	_, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "../../outside")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CWD_OUT_OF_SCOPE" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CwdOutOfScope {
 		t.Fatalf("worker cwd escape error = %v", err)
 	}
 }

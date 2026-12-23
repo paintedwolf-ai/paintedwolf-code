@@ -21,7 +21,7 @@ type jsonEdit struct {
 	trailing bool
 }
 
-func parseJSONEdit(text string) (*jsonEdit, error) {
+func parseJSONEdit(text string) (editDocument, error) {
 	source := strings.TrimSpace(text)
 	dec := json.NewDecoder(strings.NewReader(source))
 	dec.UseNumber()

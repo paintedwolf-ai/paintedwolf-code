@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -113,7 +114,7 @@ func TestRedirectChainRefusesAnEchoAndKeepsValueFreeHopFacts(t *testing.T) {
 	// Before redirect review, this request reached the second path and the hop
 	// facts contained the resolved query value on both URLs.
 	reject := toolrejection.AsToolReject(err)
-	if landed || reject == nil || reject.Code != "HTTP_REQUEST_FAILED" {
+	if landed || reject == nil || reject.Code != policycode.HttpRequestFailed {
 		t.Fatal("redirect carrying a resolved value was not refused")
 	}
 	hops, ok := reject.Data["redirects"].([]any)

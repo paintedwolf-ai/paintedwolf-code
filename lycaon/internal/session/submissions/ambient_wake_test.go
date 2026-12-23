@@ -2,6 +2,8 @@ package submissions
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -127,10 +129,10 @@ func TestAmbientWatchWakeAdmitsAndRunsWhenEligible(t *testing.T) {
 		func(context.Context, string) bool { return blocked },
 	)
 
-	res, err := svc.AmbientWatchWake(t.Context(), sess.ID, uuid.NewString(), "watch fired", func() error {
+	res, err := svc.AmbientWatchWake(t.Context(), sess.ID, uuid.NewString(), "watch fired", &store.SubmissionAdmission{AfterCommit: func() error {
 		admitted++
 		return nil
-	})
+	}})
 	testutil.FailErr(t, "ineligible ambient wake", err)
 	if res != nil || admitted != 0 || executed != 0 {
 		t.Fatalf("ineligible wake ran: res=%v admitted=%d executed=%d", res, admitted, executed)
@@ -138,11 +140,29 @@ func TestAmbientWatchWakeAdmitsAndRunsWhenEligible(t *testing.T) {
 
 	blocked = false
 	subID := uuid.NewString()
-	res, err = svc.AmbientWatchWake(t.Context(), sess.ID, subID, "watch fired", func() error {
-		admitted++
-		return nil
-	})
+	injected := errors.New("withdrawn")
+	admission := &store.SubmissionAdmission{
+		BeforeCommit: func(ctx context.Context, tx *sql.Tx) error {
+			var id string
+			if err := tx.QueryRowContext(ctx, "SELECT id FROM prompt_submissions WHERE id=?", subID).Scan(&id); err != nil {
+				return err
+			}
+			return injected
+		},
+		AfterCommit: func() error { admitted++; return nil },
+	}
+	if _, err := svc.AmbientWatchWake(t.Context(), sess.ID, subID, "watch fired", admission); !errors.Is(err, injected) {
+		t.Fatalf("admission failure: %v", err)
+	}
+	if _, err := st.Submissions.GetPromptSubmission(t.Context(), subID); !errors.Is(err, store.ErrPromptSubmissionNotFound) || admitted != 0 || executed != 0 {
+		t.Fatalf("withdrawn wake persisted: err=%v callbacks=%d executions=%d", err, admitted, executed)
+	}
+	admission.BeforeCommit = func(context.Context, *sql.Tx) error { return nil }
+	res, err = svc.AmbientWatchWake(t.Context(), sess.ID, subID, "watch fired", admission)
 	testutil.FailErr(t, "eligible ambient wake", err)
+	if replay, err := svc.AmbientWatchWake(t.Context(), sess.ID, subID, "watch fired", admission); replay != nil || err != nil {
+		t.Fatalf("replay=%v err=%v", replay, err)
+	}
 	if res == nil || admitted != 1 || executed != 1 {
 		t.Fatalf("eligible wake = (res=%v, admitted=%d, executed=%d), want (non-nil, 1, 1)", res, admitted, executed)
 	}

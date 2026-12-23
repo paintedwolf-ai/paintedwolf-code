@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestNormalizeSecretAskRejectsUnusableLifecycleMetadataBeforePrompting(t *testing.T) {
@@ -18,11 +20,11 @@ func TestNormalizeSecretAskRejectsUnusableLifecycleMetadataBeforePrompting(t *te
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := normalizeAskUserRequest(UserInputRequest{
-				Prompt: "Provide it", ResponseType: workflowdef.FeedbackResponseSecret, Secret: secret,
+				Prompt: "Provide it", ResponseType: api.FeedbackResponseSecret, Secret: secret,
 			})
 			reject := &AskUserReject{}
 			if !errors.As(err, &reject) ||
-				(reject.Code != "ASK_USER_SECRET_METADATA_REQUIRED" && reject.Code != "ASK_USER_SECRET_METADATA_INVALID") {
+				(reject.Code != policycode.AskUserSecretMetadataRequired && reject.Code != policycode.AskUserSecretMetadataInvalid) {
 				t.Fatalf("error = %v", err)
 			}
 			if len(reject.Data) != 1 || reject.Data["field"] == "" {
@@ -38,12 +40,12 @@ func TestNormalizeSecretAskRejectsUnusableLifecycleMetadataBeforePrompting(t *te
 }
 func TestAskInputNeverDowngradesProtectedChannel(t *testing.T) {
 	for _, refs := range [][]string{nil, {"one"}, {"one", "two"}} {
-		for _, responseType := range []workflowdef.FeedbackResponseType{workflowdef.FeedbackResponseSecret, workflowdef.FeedbackResponseText, "invalid"} {
+		for _, responseType := range []api.FeedbackResponseType{api.FeedbackResponseSecret, api.FeedbackResponseText, "invalid"} {
 			req := UserInputRequest{Prompt: "Provide input", ResponseType: responseType, Artifacts: refs, Secret: &workflowdef.SecretInputSpec{Name: "Key"}}
 			norm, err := normalizeAskUserRequest(req)
-			if responseType == workflowdef.FeedbackResponseSecret && len(refs) == 0 {
+			if responseType == api.FeedbackResponseSecret && len(refs) == 0 {
 				testutil.FailErr(t, "normalize protected request", err)
-				if norm.rt != workflowdef.FeedbackResponseSecret || norm.secret == nil || norm.purpose != "secret" {
+				if norm.rt != api.FeedbackResponseSecret || norm.secret == nil || norm.purpose != "secret" {
 					t.Fatalf("protected request downgraded: %+v", norm)
 				}
 				continue
@@ -53,13 +55,13 @@ func TestAskInputNeverDowngradesProtectedChannel(t *testing.T) {
 				t.Fatalf("incompatible request created a card: %+v", norm)
 			}
 			want := "ASK_USER_SECRET_METADATA_FORBIDDEN"
-			if responseType == workflowdef.FeedbackResponseSecret {
+			if responseType == api.FeedbackResponseSecret {
 				want = "ASK_USER_SECRET_ARTIFACTS_FORBIDDEN"
 			}
 			if responseType == "invalid" {
 				want = "ASK_USER_RESPONSE_TYPE_INVALID"
 			}
-			if string(reject.Code) != want {
+			if reject.Code.String() != want {
 				t.Fatalf("type=%s artifacts=%d code=%s want=%s", responseType, len(refs), reject.Code, want)
 			}
 		}

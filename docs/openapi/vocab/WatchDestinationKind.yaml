@@ -1,0 +1,17 @@
+# WatchDestinationKind: where a watch delivery lands. Stored in
+# watch_deliveries.destination_kind. The watch constants and the SQL lists are
+# generated from this file.
+name: WatchDestinationKind
+go_package: lycaon/internal/watch
+go_type: DestinationKind
+go_const_prefix: Destination
+description: Where a watch delivery lands.
+groups:
+  conversation: The delivery enters a chat's conversation, so diagnostics trace it to the turn it woke.
+values:
+  - id: request
+    groups: [conversation]
+  - id: lease
+  - id: final_receipt
+  - id: ambient_wake
+    groups: [conversation]

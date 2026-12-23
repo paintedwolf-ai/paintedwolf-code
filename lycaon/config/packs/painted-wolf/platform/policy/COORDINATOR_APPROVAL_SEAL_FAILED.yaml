@@ -1,6 +1,8 @@
 spec_version: "1.0"
 id: COORDINATOR_APPROVAL_SEAL_FAILED
 kind: hint
+x-paintedwolf-category: control-plane
+x-paintedwolf-families: [host_block]
 message: |-
   [host:coordinator-authz-seal-failed]
 

@@ -8,12 +8,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Base cap used before the model window is known.
-const baseWorkerSummaryMaxChars = 16384
-
 // Shared bundled compaction limits.
 var (
-	DefaultWorkerSummaryMaxChars    int
 	DefaultCitationGroundingRetries int
 	DefaultGroundingRejectsPerTurn  int
 	DefaultGroundingRejectsPerCycle int
@@ -24,7 +20,6 @@ var (
 )
 
 type bundledCompactionLimitsYAML struct {
-	MaxWorkerSummaryChars       int `yaml:"max_worker_summary_chars"`
 	MaxCitationGroundingRetries int `yaml:"max_citation_grounding_retries"`
 	MaxGroundingRejectsPerTurn  int `yaml:"max_grounding_rejects_per_turn"`
 	MaxGroundingRejectsPerCycle int `yaml:"max_grounding_rejects_per_cycle"`
@@ -47,9 +42,6 @@ func parseCompactionLimits(data []byte) (bundledCompactionLimitsYAML, error) {
 		doc.MaxWaitVisibilityRepairs <= 0 {
 		return doc, fmt.Errorf("bundled compaction.yaml missing required limit fields")
 	}
-	if doc.MaxWorkerSummaryChars <= 0 {
-		doc.MaxWorkerSummaryChars = baseWorkerSummaryMaxChars
-	}
 	return doc, nil
 }
 
@@ -65,7 +57,6 @@ func ensureBundledCompactionLimits() {
 			bundledCompactionLimitsErr = err
 			return
 		}
-		DefaultWorkerSummaryMaxChars = doc.MaxWorkerSummaryChars
 		DefaultCitationGroundingRetries = doc.MaxCitationGroundingRetries
 		DefaultGroundingRejectsPerTurn = doc.MaxGroundingRejectsPerTurn
 		DefaultGroundingRejectsPerCycle = doc.MaxGroundingRejectsPerCycle

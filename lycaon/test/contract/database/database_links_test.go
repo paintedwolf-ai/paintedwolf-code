@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -225,7 +226,7 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 					var out command.ProgramOutcome
 					if err != nil {
 						reject := toolrejection.AsToolReject(err)
-						if reject == nil || (reject.Code != "SURVEY_PATH_ESCAPE" && reject.Code != "COMMAND_OPERAND_INVALID") {
+						if reject == nil || (reject.Code != policycode.SurveyPathEscape && reject.Code != policycode.CommandOperandInvalid) {
 							t.Fatalf("%s unrelated refusal %T %v", probe.name, err, err)
 						}
 					} else {

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/commandconformance"
 	"github.com/lycaon/lycaon/test/referenceuserland"
 )
@@ -40,8 +41,8 @@ func generatedMismatch(obs runtimeObservation, refs map[referenceuserland.ID]com
 			return cmp.Or(cmp.Compare(a.Command, b.Command), cmp.Compare(a.Code, b.Code), cmp.Compare(a.Form, b.Form))
 		})
 		return generatedDefect{Kind: "native_gap", Gaps: slices.Compact(gaps)}
-	case obs.Outcome.State != "completed":
-		return generatedDefect{Kind: "program_state", Code: obs.Outcome.State}
+	case obs.Outcome.State != api.CommandProgramStateCompleted:
+		return generatedDefect{Kind: "program_state", Code: string(obs.Outcome.State)}
 	}
 	matched, diffs := commandconformance.Match(obs.streams(), refs)
 	if matched != "" {

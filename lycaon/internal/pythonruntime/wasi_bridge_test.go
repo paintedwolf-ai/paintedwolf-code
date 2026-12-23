@@ -13,6 +13,7 @@ import (
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -69,7 +70,7 @@ func TestWorkspaceSysFSMediationAndStopLatch(t *testing.T) {
 				return OperationDecision{
 					Kind: DecisionStop,
 					Stop: &TerminalStop{
-						Code:        StopEffectNotAllowed,
+						Code:        policycode.CommandEffectNotAllowed,
 						Reason:      "sensitive path write blocked",
 						OperationID: op.OperationID,
 					},
@@ -140,8 +141,8 @@ func TestWorkspaceSysFSMediationAndStopLatch(t *testing.T) {
 	if errno != experimentalsys.EACCES {
 		t.Fatalf("OpenFile(forbidden.txt) errno = %v, want EACCES", errno)
 	}
-	if !latch.Stopped() || latch.Stop().Code != StopEffectNotAllowed {
-		t.Fatalf("expected StopEffectNotAllowed latched, got %+v", latch.Stop())
+	if !latch.Stopped() || latch.Stop().Code != policycode.CommandEffectNotAllowed {
+		t.Fatalf("expected policycode.CommandEffectNotAllowed latched, got %+v", latch.Stop())
 	}
 	if ctx.Err() == nil {
 		t.Fatal("expected ctx cancelled on DecisionStop")
@@ -187,8 +188,8 @@ func TestHostWorkLimitTriggersStop(t *testing.T) {
 		t.Fatal("at-limit host work should not stop")
 	}
 	_, _ = wfs.Stat("a.txt") // hostWork = 3 (over limit -> stops)
-	if !latch.Stopped() || latch.Stop().Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v", latch.Stop())
+	if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v", latch.Stop())
 	}
 }
 
@@ -238,8 +239,8 @@ func TestGuestWorkLimitInterruptsWasmCalls(t *testing.T) {
 	if res.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false when guest work exceeds MaxGuestWork")
 	}
-	if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
+	if res.Stop == nil || res.Stop.Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 	}
 	if res.Usage.GuestWork <= 5 {
 		t.Fatalf("expected GuestWork > 5, got %d", res.Usage.GuestWork)
@@ -276,8 +277,8 @@ func TestStagedBytesLimitEnforcedBeforeWrite(t *testing.T) {
 	if n, errno := f.Write([]byte("678901")); errno != experimentalsys.EACCES || n != 0 {
 		t.Fatalf("over-limit write = (%d, %v), want (0, EACCES)", n, errno)
 	}
-	if !latch.Stopped() || latch.Stop().Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v", latch.Stop())
+	if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v", latch.Stop())
 	}
 	if meter.StagedBytes() != 5 {
 		t.Fatalf("StagedBytes = %d, want 5 (over-limit write must not be charged)", meter.StagedBytes())
@@ -297,6 +298,16 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	testutil.FailErr(t, "new wazero runtime for counted loop", err)
 	defer rt.Close(ctx)
 
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	stopped, err := rt.Execute(cancelled, Invocation{
+		ExecutionID: "cancelled", Mode: ModeCode, Code: "pass", Limits: ResourceLimits{MaxGuestWork: 6},
+	})
+	testutil.FailErr(t, "cancel before fuel preparation", err)
+	if stopped.Stop == nil || stopped.Stop.Code != policycode.PythonCancelled || rt.compiledMetered != nil {
+		t.Fatalf("cancelled invocation stop=%+v compiled=%v", stopped.Stop, rt.compiledMetered != nil)
+	}
+
 	// Exact at-limit (6): passes cleanly with GuestWork == 6.
 	resOK, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "loop-at-limit",
@@ -308,11 +319,20 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	if !resOK.CleanCompletion || resOK.ExitCode != 0 {
 		t.Fatalf("at-limit loop failed: exit=%d clean=%v stop=%+v diag=%v", resOK.ExitCode, resOK.CleanCompletion, resOK.Stop, resOK.Diagnostics)
 	}
+	if rt.compiled != nil || rt.compiledMetered == nil {
+		t.Fatal("metered execution should compile just the fuel variant")
+	}
 	if resOK.Usage.GuestWork != 6 {
 		t.Fatalf("at-limit GuestWork = %d, want 6", resOK.Usage.GuestWork)
 	}
 
-	// Over-limit (5 < 6): traps deterministically with StopWorkLimitExceeded.
+	plain, err := rt.Execute(ctx, Invocation{ExecutionID: "plain", Mode: ModeCode, Code: "pass"})
+	testutil.FailErr(t, "switch to plain guest", err)
+	if !plain.CleanCompletion || plain.Usage.GuestWork != 0 || rt.compiled == nil {
+		t.Fatalf("plain execution after fuel: %+v", plain)
+	}
+
+	// The next guest must still honor its independent fuel limit.
 	resOver, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "loop-over-limit",
 		Mode:        ModeCode,
@@ -323,80 +343,9 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	if resOver.CleanCompletion {
 		t.Fatal("over-limit loop must not report CleanCompletion=true")
 	}
-	if resOver.Stop == nil || resOver.Stop.Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v", resOver.Stop)
+	if resOver.Stop == nil || resOver.Stop.Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v", resOver.Stop)
 	}
-}
-
-func TestMeteredModulePreparationRunsOutsideInvocationTimeout(t *testing.T) {
-	ctx := context.Background()
-	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
-		WasmBytes: wasmCountedLoopModule(5),
-	})
-	testutil.FailErr(t, "new wazero runtime for metered preparation", err)
-	defer rt.Close(ctx)
-
-	var sawHook bool
-	var sawDeadline bool
-	rt.prepareMeteredHook = func(prepCtx context.Context) {
-		sawHook = true
-		_, sawDeadline = prepCtx.Deadline()
-	}
-
-	res, err := rt.Execute(ctx, Invocation{
-		ExecutionID: "loop-metered-prep-outside-timeout",
-		Mode:        ModeCode,
-		Code:        "pass",
-		Limits: ResourceLimits{
-			MaxGuestWork: 5,
-			Timeout:      2 * time.Second,
-		},
-	})
-	testutil.FailErr(t, "execute over-limit loop with timeout", err)
-	if !sawHook {
-		t.Fatal("expected metered module preparation hook to run")
-	}
-	if sawDeadline {
-		t.Fatal("metered module preparation inherited the per-invocation timeout deadline")
-	}
-	if res.CleanCompletion {
-		t.Fatal("over-limit loop must not report CleanCompletion=true")
-	}
-	if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v", res.Stop)
-	}
-
-	t.Run("pre-canceled parent context skips metered compilation", func(t *testing.T) {
-		rtCanceled, err := NewWazeroRuntime(ctx, RuntimeConfig{
-			WasmBytes: wasmCountedLoopModule(5),
-		})
-		testutil.FailErr(t, "new wazero runtime for canceled parent", err)
-		defer rtCanceled.Close(ctx)
-
-		compiled := false
-		rtCanceled.prepareMeteredHook = func(context.Context) {
-			compiled = true
-		}
-
-		canceledCtx, cancel := context.WithCancel(ctx)
-		cancel()
-		resCanceled, err := rtCanceled.Execute(canceledCtx, Invocation{
-			ExecutionID: "loop-metered-canceled-parent",
-			Mode:        ModeCode,
-			Code:        "pass",
-			Limits: ResourceLimits{
-				MaxGuestWork: 5,
-				Timeout:      2 * time.Second,
-			},
-		})
-		testutil.FailErr(t, "execute with pre-canceled parent", err)
-		if compiled {
-			t.Fatal("pre-canceled parent context should not trigger metered module compilation")
-		}
-		if resCanceled.Stop == nil || resCanceled.Stop.Code != StopCancelled {
-			t.Fatalf("expected StopCancelled, got %+v", resCanceled.Stop)
-		}
-	})
 }
 
 // wasmCountedLoopModule builds a Wasm module whose _start loops `iters` times

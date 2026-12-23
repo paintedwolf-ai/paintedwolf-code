@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -40,24 +42,33 @@ type SessionInfo struct {
 	ID                string
 	PriorContinuation *messageview.Continuation
 	// AgentType and ParentSessionID attribute worker summaries to their chat.
-	AgentType            string
-	ParentSessionID      string
-	ProjectID            string
-	ProjectDir           string
-	SettingsRoots        []string
-	HostDataDir          string
-	MaxToolSpillBytes    int
-	Posture              api.SessionPosture
-	CompactionGeneration int
-	WorkingSetStartOrd   int64 // first ordinal excluded from summary pages
-	Model                string
-	ProviderID           string
-	LatestUserRequestID  string
-	CurrentRequest       *api.Message
-	Attempts             messageview.CompactionAttemptStore
+	AgentType              string
+	ParentSessionID        string
+	ProjectID              string
+	ProjectDir             string
+	SettingsRoots          []string
+	HostDataDir            string
+	MaxToolSpillBytes      int
+	Posture                api.SessionPosture
+	CompactionGeneration   int
+	WorkingSetStartOrd     int64 // first ordinal excluded from summary pages
+	Model                  string
+	ProviderID             string
+	ModelIDNamespace       providerkind.ModelIDNamespace
+	ProviderNamespaceKnown bool
+	LatestUserRequestID    string
+	CurrentRequest         *api.Message
+	Attempts               messageview.CompactionAttemptStore
 	// RecallAvailable permits recall instructions in the continuation record.
 	RecallAvailable  bool
 	ChunkProjections messageview.ChunkProjectionStore
+	// ReadSource loads a canonical row so synthesis can re-offer the prior
+	// record's referenced sources; false means the row no longer exists.
+	ReadSource func(ctx context.Context, messageID string) (api.Message, bool, error) `json:"-"`
+	// ReadSourcesAfter returns canonical rows and the first unread ordinal, or zero.
+	ReadSourcesAfter func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) `json:"-"`
+	SessionAreas     projectroot.SessionAreas
+	AreasForSession  func(sessionID string) projectroot.SessionAreas `json:"-"`
 }
 
 // SimpleCompactor implements tiered chunk-first then session summarization compaction.
@@ -75,6 +86,9 @@ func NewSimpleCompactor(cfg CompactionConfig, summary Summarizer) *SimpleCompact
 	}
 	if cfg.MinSavingsPct <= 0 {
 		cfg.MinSavingsPct = 10
+	}
+	if cfg.MaxContinuationSources <= 0 {
+		cfg.MaxContinuationSources = DefaultCompactionConfig().MaxContinuationSources
 	}
 	return &SimpleCompactor{
 		cfg:     cfg,
@@ -139,7 +153,7 @@ func (c *SimpleCompactor) Compact(ctx context.Context, info SessionInfo, message
 	return
 }
 
-func compactionReplacement(out, tail []ContextMessage, structured compactionSummary, summary string) []ContextMessage {
+func compactionReplacement(out, tail []ContextMessage, structured compactionSummary, summary string, areas projectroot.SessionAreas) []ContextMessage {
 	checkpoint := ContextMessage{
 		ID:           uuid.NewString(),
 		Role:         string(api.MessageRoleUser),
@@ -162,7 +176,7 @@ func compactionReplacement(out, tail []ContextMessage, structured compactionSumm
 		Role:    string(api.MessageRoleAssistant),
 		Content: summary,
 		ContextMessageProvenance: ContextMessageProvenance{
-			SourceContext: sourceref.Mentioned(structured.SourceContext, summary),
+			SourceContext: sourceref.MentionedWithAreas(structured.SourceContext, summary, areas),
 			Origin:        api.MessageOriginModel,
 			Authority:     api.ContentAuthorityNone,
 			TrustTier:     summaryTier,
@@ -172,7 +186,7 @@ func compactionReplacement(out, tail []ContextMessage, structured compactionSumm
 			Origin:    api.MessageOriginModel,
 			Authority: api.ContentAuthorityNone,
 			TrustTier: summaryTier,
-			Source:    messageview.CompactionSummarySource,
+			Source:    api.ContentSourceCompactionSummary,
 		}},
 	}
 
@@ -215,7 +229,7 @@ func compactionCheckpointContent() string {
 
 func compactionCheckpointParts() []api.MessageContentPart {
 	return []api.MessageContentPart{{Content: compactionCheckpointContent(), Origin: api.MessageOriginHost,
-		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "compaction"}}
+		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceCompaction}}
 }
 
 func withCompactionSession(ctx context.Context, info SessionInfo) context.Context {

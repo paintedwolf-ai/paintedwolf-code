@@ -33,8 +33,7 @@ func CanonicalRecipients(in []Recipient) ([]Recipient, error) {
 			strings.TrimSpace(recipient.Label) == "" || len(recipient.Label) > 1024 {
 			return nil, fmt.Errorf("secret recipient requires a canonical identity and label")
 		}
-		fact, ok := surfaceFacts[recipient.Surface]
-		if !ok || fact.destination != recipient.Kind {
+		if !recipient.Surface.AcceptsDestination(recipient.Kind) {
 			return nil, fmt.Errorf("secret recipient surface and kind disagree")
 		}
 		key := string(recipient.Surface) + "\x00" + recipient.ID
@@ -106,16 +105,20 @@ func isDestinationLoopbackLiteral(raw string) bool {
 // RecipientCovered reports whether recipients include the destination; any
 // local recipient covers every local destination.
 func RecipientCovered(recipients []Recipient, destinationID, surface string) bool {
+	if ScreenSurface(surface).DestinationKind() == "" {
+		return false
+	}
 	isLocalDest := IsLocalDestination(destinationID, surface)
+	covered := false
 	for _, recipient := range recipients {
-		if recipient.ID == destinationID && string(recipient.Surface) == surface {
-			return true
+		if !recipient.Surface.AcceptsDestination(recipient.Kind) {
+			return false
 		}
-		if isLocalDest && recipient.IsLocal() {
-			return true
+		if (recipient.ID == destinationID && string(recipient.Surface) == surface) || (isLocalDest && recipient.IsLocal()) {
+			covered = true
 		}
 	}
-	return false
+	return covered
 }
 
 // RecipientDigest binds identity to the complete set, independent of display copy.

@@ -145,18 +145,18 @@ describe("ProjectFilesView stage chrome", () => {
     ).toBe(true));
   });
 
-  it("uses the chat-resolved checkout path for Files root metadata", async () => {
+  it("routes navigation to each resolved checkout and omits the chat on shared trees", async () => {
     resetProjectFilesForTests();
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
-    appStore.actions.setCurrentSession({
-      mode: "agent" as const,
+    const selectChat = (id: string) => appStore.actions.setCurrentSession({
+      mode: "agent",
       started: true,
-      root_session_id: "session-worktree",
-      id: "session-worktree",
+      root_session_id: id,
+      id,
       owner_person_id: "00000000-0000-4000-8000-000000000002",
       project_id: PROJECT,
-      workspace_path: "/repo",
+      workspace_path: ROOTS[0]!.path,
       title: "Checkout",
       posture: "build",
       status: "idle",
@@ -164,28 +164,25 @@ describe("ProjectFilesView stage chrome", () => {
       activity_at: "t",
       updated_at: "t",
     });
-    const resolvedRoots = ROOTS.map((root) => ({
-      ...root,
-      path: "/checkouts/session-worktree",
-    }));
-    const base = getLycaonClient()!;
     const client = stubFilesClient({
-      ...base,
-      getSourceWorkspace: vi.fn(async () =>
-        sourceWorkspace("workspace-worktree", resolvedRoots),
-      ),
-      // Listings answer for the workspace the lookup named.
-      browseProjectSource: vi.fn(
-        async (_projectId: string, input: { rootId: string; dir: string }) => ({
-          workspace_id: "workspace-worktree",
-          root_id: input.rootId,
-          dir: input.dir,
-          watch_complete: true,
-          entries: [],
-        }),
-      ),
+      ...getLycaonClient()!,
+      getSourceWorkspace: async (_project: string, session?: string) => {
+        if (!session || session === "shared") return sourceWorkspace("project", ROOTS);
+        const roots = ROOTS.map(root => ({ ...root, path: root.path + "/" + session }));
+        return sourceWorkspace(session + "-checkout", roots, true);
+      },
+      browseProjectSource: async (_project: string, input: { rootId: string; dir: string }, session?: string) => ({
+        workspace_id: session ? session + "-checkout" : "project",
+        root_id: input.rootId,
+        dir: input.dir,
+        watch_complete: true,
+        entries: [],
+      }),
     });
+    const open = vi.fn(client.createSourceView);
+    client.createSourceView = open;
 
+    selectChat("first");
     render(() => (
       <ProjectFilesView
         projectId={PROJECT}
@@ -195,11 +192,21 @@ describe("ProjectFilesView stage chrome", () => {
       />
     ));
 
-    await waitFor(() => {
-      expect(screen.getByTestId("files-root-summary-path").textContent).toBe(
-        "/checkouts/session-worktree",
-      );
-    });
+    for (const address of ["first", "second", undefined]) {
+      if (address !== "first") selectChat(address ?? "shared");
+      const workspace = address ? address + "-checkout" : "project";
+      const path = address ? ROOTS[0]!.path + "/" + address : ROOTS[0]!.path;
+      await waitFor(() => {
+        expect(screen.getByTestId("files-root-summary-path").textContent).toBe(path);
+        const trees = open.mock.calls.flatMap(([project, request]) =>
+          request.kind === "tree" && request.workspace_id === workspace
+            ? [{ project, session: request.session_id }]
+            : [],
+        );
+        expect(trees.length).toBeGreaterThan(0);
+        for (const tree of trees) expect(tree).toEqual({ project: PROJECT, session: address });
+      });
+    }
   });
 
   it("shows the selected root's summary when another root is clicked", async () => {

@@ -13,10 +13,10 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 
+from . import support_matrix
+
 CATALOG = Path(__file__).resolve().parents[2] / "packaging/linux/protected-launch.json"
 PAYLOAD_NAME = "protected-launch.json"
-FAMILIES = {"deb", "rpm", "pacman"}
-ARCHITECTURES = {"amd64", "arm64"}
 MULTIARCH = re.compile(r"[a-z0-9_]+-linux-gnu\Z")
 
 
@@ -25,13 +25,13 @@ def load(path=CATALOG):
     if not isinstance(catalog, dict) or set(catalog) != {"format_version", "architectures", "families"} or catalog["format_version"] != 1:
         raise ValueError("unsupported protected launch catalog")
     architectures = catalog["architectures"]
-    if not isinstance(architectures, dict) or set(architectures) != ARCHITECTURES:
+    if not isinstance(architectures, dict) or architectures.keys() != support_matrix.architectures().keys():
         raise ValueError("protected launch catalog must name every shipped architecture")
     for arch, row in architectures.items():
         if not isinstance(row, dict) or set(row) != {"multiarch"} or not isinstance(row["multiarch"], str) or not MULTIARCH.fullmatch(row["multiarch"]):
             raise ValueError(f"protected launch catalog has an invalid {arch} multiarch tuple")
     families = catalog["families"]
-    if not isinstance(families, dict) or set(families) != FAMILIES:
+    if not isinstance(families, dict) or families.keys() != support_matrix.package_families().keys():
         raise ValueError("protected launch catalog must name every package family")
     for family, row in families.items():
         if not isinstance(row, dict) or set(row) != {"system_executables", "library_roots"}:

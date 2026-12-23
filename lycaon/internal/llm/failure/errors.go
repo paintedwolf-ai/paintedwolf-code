@@ -521,8 +521,8 @@ func AsProviderUnreachable(err error) (*ProviderUnreachableError, bool) {
 	return nil, false
 }
 
-// ErrProviderSilent marks delivered requests with no response headers.
-var ErrProviderSilent = errors.New("provider accepted the request and did not answer")
+// ErrProviderSilent marks written requests with no response headers.
+var ErrProviderSilent = errors.New("request was sent and no response headers were received")
 
 // ProviderSilentError identifies delivered work with no response headers.
 type ProviderSilentError struct {
@@ -532,11 +532,21 @@ type ProviderSilentError struct {
 	Attempts int
 	// Writes counts observed complete request writes across transport opens.
 	Writes int
+	// UncertainDelivery is true when a written request expired without response
+	// headers, so remote execution and billing status cannot be ruled out.
+	UncertainDelivery bool
 	// Elapsed includes backoff across all opens of this request.
 	Elapsed time.Duration
 	// Silence is the last attempt’s unanswered duration.
 	Silence time.Duration
 	Cause   error
+}
+
+// Uncertain reports whether the request was written on the wire without a
+// definitive response, terminating automatic replay and preventing zero-cost
+// assumptions.
+func (e *ProviderSilentError) Uncertain() bool {
+	return e != nil && (e.UncertainDelivery || e.Writes > 0)
 }
 
 func (e *ProviderSilentError) Error() string {

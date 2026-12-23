@@ -40,8 +40,7 @@ components:
         scope_mode:
           type: string
         workspace_state:
-          type: string
-          description: Derived workspace state for this worker (shared, retained, preparing, refreshed, reset, recovering).
+          $ref: ./worker-roster-workspace-state.generated.yaml#/components/schemas/WorkerRosterWorkspaceState
         state:
           $ref: worker.yaml#/components/schemas/WorkerState
         reason:

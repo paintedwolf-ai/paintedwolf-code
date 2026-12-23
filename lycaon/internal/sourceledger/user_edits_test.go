@@ -29,7 +29,7 @@ func TestCompareScopeUnmarksUserEdits(t *testing.T) {
 
 	marked, err := store.Comparisons.CompareScope(ctx, "p1", sourcebranch.Trunk, Baseline{}, fileID, ScopeComparisonOptions{})
 	testutil.FailErr(t, "compare with user edits marked", err)
-	if marked.UserEditsUnmarked || marked.Before.State != "absent" {
+	if marked.UserEditsUnmarked || marked.Before.State != api.SourceVersionStateAbsent {
 		t.Fatalf("marked comparison = %+v, want the absent pre-image", marked.Before)
 	}
 

@@ -4,7 +4,7 @@ A workflow is a validated manifest that turns an open-ended session into explici
 
 **See also:** [Session](session.md) · [Coordination](coordination.md) · [Grounding](grounding.md) · [Extend](extend.md) · [Agent prompt template](agent-prompt-template.md)
 
-**Machine truth:** shipped manifests under `lycaon/config/packs/painted-wolf/*/workflows/<id>/workflow.yaml` · manifest shape and load-time validation in `lycaon/internal/workflow/definition/manifest_yaml_types.go` · the gate and `complete_when` vocabulary in `schemas/workflow_vocabulary.json`, exported from the declarations in `lycaon/internal/vocabulary/` · overlay checks in `lycaon/internal/workflowvalidate/` · report layout in the goldens under `lycaon/internal/report/testdata/`. Authoring formats and examples are on the website SDK page for workflows.
+**Machine truth:** shipped manifests under `lycaon/config/packs/painted-wolf/*/workflows/<id>/workflow.yaml` · manifest shape and load-time validation in `lycaon/internal/workflow/definition/manifest_yaml_types.go` · plan progress milestones in `lycaon/config/packs/painted-wolf/plan/host/plan-milestones.yaml` · the gate and `complete_when` vocabulary in `schemas/workflow_vocabulary.json`, exported from the declarations in `lycaon/internal/vocabulary/` · overlay checks in `lycaon/internal/workflowvalidate/` · report layout in the goldens under `lycaon/internal/report/testdata/`. Authoring formats and examples are on the website SDK page for workflows.
 
 ---
 
@@ -14,7 +14,7 @@ Planning, implementation, review, and human approval all need the same capabilit
 
 ## Manifest model
 
-A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list.
+A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list. Host behaviour follows these declarations, never a phase's id: an optional `role:` (`draft` or `build`) drives the Blueprint card (`unknown` when omitted), and approval readiness follows `human_approval:`.
 
 A choice prompt may declare `reject_options` among its `options`. Whether an answer declines the phase is decided only by that declaration ([`feedback_options.go`](../lycaon/internal/workflow/definition/feedback_options.go)), never by the answer's words; a declined phase does not advance, and `controls.on_decision_reject` pauses or cancels the run when declared.
 
@@ -53,6 +53,10 @@ A project workflow lives at `.paintedwolf/workflows/<id>/workflow.yaml`, and the
 ## Blueprints
 
 A Blueprint is a governing Markdown file under `.paintedwolf/blueprints/`: project content, inspectable, editable, and commit-worthy, addressed by the stable UUID in its frontmatter rather than by path. A run may bind one Blueprint. Approval binds the reviewed bytes, not the path: editing approved content supersedes the approval and deleting it revokes the grant. A Blueprint-consuming workflow must declare a phase that writes it, so a person never approves an untouched scaffold; the document stays a draft until host-set lifecycle state says otherwise, never because the model claims it.
+
+A workflow may set `blueprint_label` in its manifest. The project blueprint list shows this label when the blueprint has one compatible workflow and that workflow declares a label. All other blueprints use “Blueprint”.
+
+Plan progress, the ordered checklist that spec posture guidance reports while a plan is drafted, is declared per workflow id in the plan pack's host file [`plan/host/plan-milestones.yaml`](../lycaon/config/packs/painted-wolf/plan/host/plan-milestones.yaml), not in the manifest, so sealed versions of a workflow report the same checklist as current ones. Each milestone has an `id` that the host completes from the plan text and dispatch counts, a `label`, and `next` copy. `skipped_by` names the phase whose skip marker checks the milestone off, and `skipped_next` replaces `next` while it is skipped. Copy may render host values such as `{{ required_stub_labels }}`. Load refuses a declaration whose ids differ from the host's completion predicates in either direction, copy that names an unknown host value, and a `skipped_by` that is not a phase of every shipped version of the workflow, bundled or sealed. A project or session overlay that lacks a declared `skipped_by` phase still loads; the declaration does not apply to it, and it reports no plan progress, like a workflow id without a declaration.
 
 ## Invoked workflows
 

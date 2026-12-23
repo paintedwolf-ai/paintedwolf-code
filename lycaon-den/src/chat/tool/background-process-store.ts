@@ -4,6 +4,7 @@ import type {
   BackgroundProcessEvent,
   BackgroundProcessOutput,
   BackgroundProcessTerminationReason,
+  JobLiveness,
 } from "../../api/types.ts";
 import { ByteCache } from "../../utils/byte-cache.ts";
 
@@ -11,6 +12,7 @@ export type BackgroundProcessSnapshot = {
   processId: string;
   sessionId: string;
   running: boolean;
+  liveness?: JobLiveness;
   exitCode?: number;
   activity?: BackgroundProcessActivity;
   terminationReason?: BackgroundProcessTerminationReason;
@@ -71,8 +73,9 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
   const refresh = refreshTokens.get(sessionId); if (refresh) refresh.changed = true;
   const id = key(sessionId, processId); const prev = snapshots.get(id);
   const before = textCache.get(id) ?? "";
-  const text = ev.stream === "exit" ? before : ev.reset ? ev.text ?? "" : before + (ev.text ?? "");
+  const text = ev.stream === "exit" || ev.stream === "status" ? before : ev.reset ? ev.text ?? "" : before + (ev.text ?? "");
   rememberText(id, text);
+  const liveness = ev.running ? (ev.liveness ?? prev?.liveness) : undefined;
   const terminationReason = ev.running ? undefined : (ev.termination_reason ?? prev?.terminationReason);
   const activity = ev.running ? undefined : (ev.activity ?? prev?.activity);
   if (ev.running) recordedAppQuitReasons.delete(id);
@@ -81,6 +84,7 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
     processId,
     sessionId,
     running: ev.running,
+    ...(liveness ? { liveness } : {}),
     exitCode: ev.exit_code ?? prev?.exitCode,
     ...(activity ? { activity } : {}),
     ...(terminationReason ? { terminationReason } : {}),
@@ -92,6 +96,7 @@ export function applyBackgroundProcessEvent(ev: BackgroundProcessEvent): void {
     processId,
     !prev ||
       prev.running !== ev.running ||
+      prev.liveness !== liveness ||
       (ev.exit_code !== undefined && prev.exitCode !== ev.exit_code) ||
       prev.terminationReason !== terminationReason ||
       prev.activity?.state !== activity?.state || prev.activity?.outcome !== activity?.outcome,
@@ -115,11 +120,12 @@ export async function refreshBackgroundProcessSnapshots(client: BackgroundProces
           const base = process.output ?? {
             process_id: process.process_id,
             running: process.running,
+            liveness: process.liveness,
             exit_code: process.exit_code,
             chunks: [],
           };
           const reason = base.termination_reason ?? process.termination_reason;
-          return { ...base, termination_reason: reason, activity: base.activity ?? process.activity };
+          return { ...base, liveness: base.liveness ?? process.liveness, termination_reason: reason, activity: base.activity ?? process.activity };
         }),
       );
       return;
@@ -133,6 +139,7 @@ function applyOutput(sessionId: string, output: BackgroundProcessOutput): void {
   const id = key(sessionId, processId);
   const chunks = output.chunks ?? [];
   const text = chunks.map(chunk => chunk.text ?? "").join("");
+  const liveness = output.running ? output.liveness : undefined;
   const terminationReason = output.running ? undefined : output.termination_reason;
   if (output.running) recordedAppQuitReasons.delete(id);
   else if (terminationReason === "app_quit") recordedAppQuitReasons.set(id, terminationReason);
@@ -140,6 +147,7 @@ function applyOutput(sessionId: string, output: BackgroundProcessOutput): void {
     processId,
     sessionId,
     running: output.running,
+    ...(liveness ? { liveness } : {}),
     exitCode: output.exit_code,
     ...(!output.running && output.activity ? { activity: output.activity } : {}),
     ...(terminationReason ? { terminationReason } : {}),

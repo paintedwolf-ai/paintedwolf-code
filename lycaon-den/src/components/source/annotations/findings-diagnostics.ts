@@ -15,6 +15,7 @@ import {
   findingLocationsIn,
   type FindingLocationHit,
 } from "./knowing-gutter-model.ts";
+import { FINDING_LEVEL } from "../../../api/vocab.generated.ts";
 
 export type FindingDiagnosticHandlers = {
   /** Open the finding in the scans surface. */
@@ -26,15 +27,15 @@ export type FindingDiagnosticHandlers = {
 /** Unscored findings use the lowest diagnostic severity. */
 function diagnosticSeverity(level: FindingLevel): Diagnostic["severity"] {
   switch (level) {
-    case "critical":
-    case "high":
+    case FINDING_LEVEL.CRITICAL:
+    case FINDING_LEVEL.HIGH:
       return "error";
-    case "medium":
+    case FINDING_LEVEL.MEDIUM:
       return "warning";
-    case "low":
+    case FINDING_LEVEL.LOW:
       return "info";
-    case "info":
-    case "unknown":
+    case FINDING_LEVEL.INFO:
+    case FINDING_LEVEL.UNKNOWN:
       return "hint";
   }
 }

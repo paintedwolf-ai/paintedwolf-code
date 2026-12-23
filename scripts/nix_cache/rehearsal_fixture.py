@@ -9,8 +9,9 @@ import tempfile
 import urllib.parse
 import uuid
 
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 
+from . import records
 from .adapter import construct, nix
 
 
@@ -33,7 +34,7 @@ def local_store(root: Path) -> str:
 @contextmanager
 def cache_fixture():
     nonce = uuid.uuid4().hex
-    system = SYSTEMS.get(platform.machine())
+    system = nix_systems().get(platform.machine())
     if system is None or platform.system() != "Linux":
         raise ValueError("Nix cache rehearsal requires a supported native Linux architecture")
     with tempfile.TemporaryDirectory(prefix="paintedwolf-nix-cache-rehearsal-") as directory:
@@ -56,10 +57,10 @@ def cache_fixture():
         built = json.loads(nix("build", "--store", source, "--option", "build-users-group", "", "--no-link", "--json",
                                "--expr", expression, "--option", "max-jobs", "1", "--option", "cores", "1"))
         output = built[0]["outputs"]["out"]
-        request = {"schema_version": 1, "mode": "rehearsal", "version": "0.0.0-rehearsal", "application_commit": "0" * 40,
-                   "flake_lock_sha256": "0" * 64, "system": system, "outputs": [output],
-                   "cache_prefix": f"release-system-tests/{nonce}/nix-cache"}
-        policy = {"schema_version": 1, "mode": "rehearsal", "public_keys": [keys[0]]}
+        request = records.CacheRequest(schema_version=1, mode="rehearsal", version="0.0.0-rehearsal", application_commit="0" * 40,
+                   flake_lock_sha256="0" * 64, system=system, outputs=[output],
+                   cache_prefix=f"release-system-tests/{nonce}/nix-cache")
+        policy = records.CacheTrust(schema_version=1, mode="rehearsal", public_keys=[keys[0]])
         cache = work / "cache"
         report = construct(request, policy, files[0], cache, source_store=source)
         yield CacheFixture(work, system, source, output, keys, files, cache, report)

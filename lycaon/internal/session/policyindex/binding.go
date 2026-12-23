@@ -10,6 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -18,10 +20,12 @@ import (
 )
 
 // PrepareBinding freezes candidate authentication and workspace identity before fitting.
-func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, messages []api.Message) (tools.AgentPolicyBinding, error) {
+func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, messages []api.Message) (binding tools.AgentPolicyBinding, retErr error) {
 	if m == nil || m.roots == nil || sess == nil {
 		return nil, nil
 	}
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhasePolicyBindingPrepare, observability.PhaseOwner{}, nil)
+	defer func() { span.End(retErr) }()
 	records := m.policyRecords(messages)
 	roots, err := m.sessionRoots(ctx, sess)
 	if err != nil {
@@ -85,11 +89,11 @@ func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, message
 			}
 			var limit *scopeLimitError
 			if errors.As(err, &limit) && len(mutations) > 0 {
-				return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_CHANGED", Data: map[string]any{"reason": "scope_limit", "scope_count": limit.Count, "scope_limit": limit.Limit, "path": mutations[0].Path}}
+				return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged, Data: map[string]any{"reason": "scope_limit", "scope_count": limit.Count, "scope_limit": limit.Limit, "path": mutations[0].Path}}
 			}
 			for _, scope := range mutations {
 				if status != StatusDisabled && !policyScopeMatches(delivered, current, scope) {
-					return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_CHANGED", Data: map[string]any{"root_id": scope.RootID, "path": scope.Path}}
+					return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged, Data: map[string]any{"root_id": scope.RootID, "path": scope.Path}}
 				}
 			}
 			return ctx.Err()
@@ -101,7 +105,7 @@ func policyUnavailable(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_UNAVAILABLE", Data: map[string]any{"path": path}}
+	return &toolrejection.ToolReject{Code: policycode.PolicyContextUnavailable, Data: map[string]any{"path": path}}
 }
 
 // Policy removal changes the guidance just as a source edit does.

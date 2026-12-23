@@ -3,6 +3,7 @@ package mutation
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -24,7 +25,7 @@ func TestTouchCoordinatorWriteScopeRefusal(t *testing.T) {
 			h.tc.Identity.Agent = profile
 			h.tc.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
 			words := []string{"touch"}
-			certainty := toolcontract.NoEffect
+			certainty := toolcontract.EffectNone
 			hadEffect := name == "previous operand committed"
 			if hadEffect {
 				words = append(words, "./allowed.txt")
@@ -32,13 +33,13 @@ func TestTouchCoordinatorWriteScopeRefusal(t *testing.T) {
 			}
 			got := h.run("", append(words, "./denied.txt", "./later.txt")...)
 			reject := toolrejection.AsToolReject(got.err)
-			if reject == nil || reject.Code != "WRITE_SCOPE_DENIED" ||
+			if reject == nil || reject.Code != policycode.WriteScopeDenied ||
 				reject.Data["path"] != "denied.txt" || reject.Data["profile"] != profile ||
 				reject.Data["patterns_list"] != "- `allowed.txt`\n- `later.txt`" {
 				t.Fatalf("denial = %+v, error = %v", reject, got.err)
 			}
 			if got.result.Status != 2 || got.result.Terminal != toolcontract.ProducerRefused ||
-				got.result.StopCode != reject.Code || got.result.EffectCertainty != certainty ||
+				got.result.StopCode.String() != reject.Code.String() || got.result.EffectCertainty != certainty ||
 				got.result.Complete || got.result.PublicationEligible {
 				t.Fatalf("producer = %+v, want typed refusal with effect certainty %s", got.result, certainty)
 			}
@@ -68,7 +69,7 @@ func TestRecursiveCopyScopePreflightsDescendants(t *testing.T) {
 				if r.err != nil || r.result.Status != 0 || h.read("copy/a") != "a" || h.read("copy/b") != "b" {
 					t.Fatalf("admitted copy %v %v", r.result, r.err)
 				}
-			} else if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "WRITE_SCOPE_DENIED" || r.result.EffectCertainty != toolcontract.NoEffect || !h.absent("copy") {
+			} else if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.WriteScopeDenied || r.result.EffectCertainty != toolcontract.EffectNone || !h.absent("copy") {
 				t.Fatalf("copy escaped scope %v %v", r.result, r.err)
 			}
 		})

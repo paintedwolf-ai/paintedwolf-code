@@ -18,7 +18,7 @@ import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts
 import { required } from "../../test/at.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
-import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { ensureProject, projectFilesState, setFilesStore } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { chatLocationsEpoch } from "../source/chat-locations.ts";
 import { recordOutsideRoot } from "../source/outside-namespace.ts";
@@ -116,6 +116,26 @@ it("opens approvals and refreshes the tree only after the host hides a location"
   expect(updateSourceChatLocation).toHaveBeenCalledTimes(2);
 });
 
+it("scopes external folder and file targets only to the displayed checkout", () => {
+  const project = "external-checkout";
+  ensureProject(project);
+  const { openInTarget } = actionsFor(project, () => null);
+  const root = filesRoots()[0]!;
+  for (const path of [root.path, root.path + "-other"]) {
+    setFilesStore(project, (state) => {
+      state.rootCheckouts[root.id] = { path, worktreeId: "linked", branchId: "worktree:linked" };
+    });
+    for (const isDir of [true, false]) {
+      const target = openInTarget?.({
+        surface: "tree-row", rootId: root.id, path: "item", name: "item", isDir, isRoot: false,
+      });
+      expect(target?.absolutePath).toBe(root.path + "/item");
+      expect(target?.entryKind).toBe(isDir ? "folder" : "file");
+      expect(target?.worktreeId).toBe(path === root.path ? "linked" : undefined);
+    }
+  }
+});
+
 it("preserves an outside file's host address and unavailable state when opening it externally", () => {
   const project = "external-file-project";
   recordOutsideRoot(project, location.root_id);
@@ -124,7 +144,7 @@ it("preserves an outside file's host address and unavailable state when opening 
     surface: "tree-row", rootId: location.root_id, path: location.anchor + "/notes.txt", name: "notes.txt",
     isDir: false, isRoot: false, outsideLocation: location.id, deleted: true,
   })).toEqual({
-    absolutePath: location.path + "/notes.txt", projectRoots: ["/home/me/project"], entryKind: "file",
+    absolutePath: location.path + "/notes.txt", projectId: project, projectRoots: ["/home/me/project"], entryKind: "file",
     unavailable: "This file is not present on disk.",
   });
 });

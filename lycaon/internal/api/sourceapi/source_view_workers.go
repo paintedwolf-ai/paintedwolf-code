@@ -386,6 +386,8 @@ func isRoundFinishedStatus(status wire.WorkerStatus) bool {
 	switch status {
 	case wire.WorkerStatusComplete, wire.WorkerStatusFailed, wire.WorkerStatusCanceled, wire.WorkerStatusHeld:
 		return true
+	case wire.WorkerStatusPending, wire.WorkerStatusRunning, wire.WorkerStatusWaiting:
+		return false
 	default:
 		return false
 	}

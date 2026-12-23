@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,6 +43,7 @@ type HostBlocked func(context.Context, string) bool
 
 // Service owns receipt admission, ordered dispatch, and atomic draft settlement.
 type Service struct {
+	WatchStore      *watch.Store
 	sessionStore    Sessions
 	submissionStore Submissions
 	people          People

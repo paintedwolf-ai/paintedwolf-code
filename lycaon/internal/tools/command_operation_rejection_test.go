@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -21,7 +22,7 @@ func TestCommandOperationDiscoveryRejectsBeforeResolution(t *testing.T) {
 	}}}
 	_, err := request.run(t.Context(), map[string]any{"need": "edit"}, ToolContext{})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_COMMAND_OPERATION" || reject.Data["need"] != "edit" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolCommandOperation || reject.Data["need"] != "edit" {
 		t.Fatalf("operation rejection = %v", err)
 	}
 	for _, need := range []string{"edit a file", "command", "mcp_edit"} {
