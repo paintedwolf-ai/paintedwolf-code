@@ -219,11 +219,6 @@ int SharedDecl(int n) {
 
 func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 	ext := DefaultDeclarationExtractor()
-	ce, ok := ext.(declindex.ConcurrentDeclarationExtractor)
-	if !ok || !ce.ConcurrentSafe() {
-		t.Fatalf("DefaultDeclarationExtractor must opt into ConcurrentDeclarationExtractor")
-	}
-
 	samples := []struct {
 		path string
 		body string

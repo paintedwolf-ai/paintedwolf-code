@@ -38,26 +38,29 @@ type DeclarationExtraction struct {
 	// Partial indicates a parse error occurred even if partial declarations
 	// were produced; partial parses must NOT certify completeness.
 	Partial bool
-	Err     error
-	// Settled reports that Err follows from the content alone, so the same
-	// bytes under the same ParserVersion need no second attempt.
-	Settled bool
+	// SyntaxError reports that the bytes themselves do not parse, so unchanged
+	// bytes fail again. Other failures, such as a parse timeout, are retried.
+	SyntaxError bool
+	Err         error
+}
+
+// failure says why the extraction has no usable declarations, if it does not.
+func (e DeclarationExtraction) failure() string {
+	switch {
+	case e.Err != nil:
+		return e.Err.Error()
+	case e.Partial:
+		return "partial or failed parse"
+	}
+	return ""
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.
 // Implementations must exclude synthetic headings and never include source text.
+// ExtractDeclarations is called from several goroutines at once.
 type DeclarationExtractor interface {
 	ParserVersion() string
 	ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction
-}
-
-// ConcurrentDeclarationExtractor is an optional interface implemented by
-// DeclarationExtractor implementations that are safe for concurrent
-// ExtractDeclarations calls across goroutines. Extractors that do not
-// implement it (or return false) are invoked sequentially.
-type ConcurrentDeclarationExtractor interface {
-	DeclarationExtractor
-	ConcurrentSafe() bool
 }
 
 // DeclarationDraftOverlay maps root-relative slash paths to live unsaved
@@ -126,9 +129,10 @@ type FileStamp struct {
 	Inode    uint64
 }
 
-// BoundaryFunc identifies a lazy indexing boundary for a root-relative path.
-// Returning an empty string means the path is not bounded out.
-type BoundaryFunc func(rel string, isDir bool) string
+// BoundaryFunc names the lazy indexing boundary that holds a root-relative
+// directory, or returns an empty string when none does. A file is bounded by
+// the directories above it.
+type BoundaryFunc func(dir string) string
 
 // WatchProof is a process-local freshness token for a root whose filesystem
 // watcher has complete, non-faulted coverage. Keep both generations:
@@ -160,6 +164,13 @@ type Host struct {
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int
+	// YieldBackground gives up the scan's admission and waits to be admitted
+	// again, so that more urgent work goes first.
+	YieldBackground func(ctx context.Context) error
+	// ChangeFloor returns a time that ctime must reach on any later change to
+	// the open file, or false when the platform cannot promise one. Nil uses
+	// the platform's own answer.
+	ChangeFloor func(*os.File) (int64, bool)
 }
 
 // Query selects declarations from a root's declaration inventory.
@@ -193,7 +204,6 @@ type Query struct {
 type metaRecord struct {
 	parserVersion string
 	revision      uint64
-	updatedAt     int64
 	totalFiles    int
 }
 
@@ -202,10 +212,13 @@ type fileRecord struct {
 	path          string
 	revisionKey   string
 	contentSHA256 string
+	// settled means the bytes were read while any later change had to move
+	// ctime, so a matching revisionKey is enough. On macOS that excludes changes
+	// another program holds unflushed in a memory map.
+	settled       bool
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
-	verifiedSeq   uint64
 	writeGen      uint64
 }
 
@@ -214,10 +227,9 @@ type fileUpdate struct {
 	path          string
 	revisionKey   string
 	contentSHA256 string
+	settled       bool
 	state         DeclarationState
 	errorMsg      string
-	verifiedSeq   uint64
-	verifiedBy    string
 	writeGen      uint64
 	rows          []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.

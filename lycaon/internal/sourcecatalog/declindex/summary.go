@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"strings"
 	"sync"
 )
 
@@ -99,10 +98,7 @@ func (m *Manager) QueryWarmWithSummary(
 	if extractor == nil {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
-	parserVersion := strings.TrimSpace(extractor.ParserVersion())
-	if parserVersion == "" {
-		parserVersion = "v1"
-	}
+	parserVersion := extractor.ParserVersion()
 	store, err := m.StoreFor(key, req.ProjectID, req.RootID, req.RootPath)
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
@@ -141,8 +137,11 @@ func (m *Manager) QueryWarmWithSummary(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	meta, ok, err := readDeclMetaTx(ctx, tx, parserVersion)
-	if err != nil || !ok {
+	meta, err := readMeta(ctx, tx)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && meta.parserVersion != parserVersion {
+		return WarmDeclarationPrefixResult{}, false, nil
+	}
+	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
 	proof := currentProof(ctx, req, cleanIdx)
@@ -156,7 +155,7 @@ func (m *Manager) QueryWarmWithSummary(
 		scopeMask:      req.Scope.Mask(),
 		admitsCacheKey: req.AdmitsCacheKey,
 	}
-	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, req, m.pathAllowed)
+	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, m.admission(req))
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
@@ -165,7 +164,8 @@ func (m *Manager) QueryWarmWithSummary(
 	}
 	logicalBytes, maxRecordBytes := summary.metricsFor(extFields, lineNumber)
 
-	rows, err := queryDeclPrefixTx(ctx, tx, req)
+	// The summary has shown that the caller may see every file.
+	rows, _, _, err := queryPersisted(ctx, tx, req, func(string) bool { return true })
 	if err != nil {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
@@ -268,15 +268,14 @@ func loadOrComputeWarmSummaryTx(
 	tx *sql.Tx,
 	store *Store,
 	cacheKey declWarmSummaryKey,
-	req Query,
-	pathAllowed func(string, Scope) bool,
+	admit admission,
 ) (declWarmSummaryCache, error) {
-	if req.AdmitsCacheKey != "" {
+	if cacheKey.admitsCacheKey != "" {
 		if cached, hit := store.lookupWarmSummary(cacheKey); hit {
 			return cached, nil
 		}
 	}
-	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, req.Scope, req.Boundary, req.Admits, req.AdmitsDir, pathAllowed)
+	admittedOK, err := verifyDeclFilesAdmittedTx(ctx, tx, admit)
 	if err != nil {
 		return declWarmSummaryCache{}, err
 	}
@@ -298,36 +297,13 @@ func loadOrComputeWarmSummaryTx(
 		summary.maxExt = agg.maxExt
 		summary.maxExtLine = agg.maxExtLine
 	}
-	if req.AdmitsCacheKey != "" {
+	if cacheKey.admitsCacheKey != "" {
 		store.storeWarmSummary(summary)
 	}
 	return summary, nil
 }
 
-func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (metaRecord, bool, error) {
-	var meta metaRecord
-	err := tx.QueryRowContext(ctx, "SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1").Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return metaRecord{}, false, nil
-		}
-		return metaRecord{}, false, err
-	}
-
-	if meta.parserVersion != parserVersion {
-		return metaRecord{}, false, nil
-	}
-	return meta, true, nil
-}
-
-func verifyDeclFilesAdmittedTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	scope Scope,
-	boundary BoundaryFunc,
-	admits, admitsDir func(string) bool,
-	pathAllowed func(string, Scope) bool,
-) (bool, error) {
+func verifyDeclFilesAdmittedTx(ctx context.Context, tx *sql.Tx, admit admission) (bool, error) {
 	var issueCount int64
 	if err := tx.QueryRowContext(ctx, countFileIssuesSQL).Scan(&issueCount); err != nil {
 		return false, err
@@ -345,7 +321,7 @@ func verifyDeclFilesAdmittedTx(
 		if err := rows.Scan(&p); err != nil {
 			return false, err
 		}
-		if !callerAdmitsFile(p, scope, boundary, admits, admitsDir, pathAllowed) {
+		if !admit.file(p) {
 			return false, nil
 		}
 	}
@@ -399,55 +375,4 @@ FROM (
 	}
 	agg.asciiSafe = specialCount == 0
 	return agg, nil
-}
-
-func queryDeclPrefixTx(ctx context.Context, tx *sql.Tx, req Query) ([]DeclarationRow, error) {
-	var (
-		query string
-		args  []any
-	)
-	if !req.FoldCase {
-		upper, hasUpper := prefixUpperBound(req.Prefix)
-		if hasUpper {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name WHERE name>=? AND name<? ORDER BY name, path, line, kind, ordinal"
-			args = []any{req.Prefix, upper}
-		} else {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name WHERE name>=? ORDER BY name, path, line, kind, ordinal"
-			args = []any{req.Prefix}
-		}
-	} else {
-		folded := strings.ToLower(req.Prefix)
-		upper, hasUpper := prefixUpperBound(folded)
-		if hasUpper {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key>=? AND fold_key<? ORDER BY name, path, line, kind, ordinal"
-			args = []any{folded, upper}
-		} else {
-			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key>=? ORDER BY name, path, line, kind, ordinal"
-			args = []any{folded}
-		}
-	}
-
-	sqlRows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = sqlRows.Close() }()
-
-	var out []DeclarationRow
-	for sqlRows.Next() {
-		var r DeclarationRow
-		if err := sqlRows.Scan(&r.Name, &r.FoldKey, &r.Kind, &r.Path, &r.Line, &r.Ordinal, &r.RevisionKey); err != nil {
-			return nil, err
-		}
-		if req.RowBudget != nil {
-			if err := req.RowBudget(int64(len(r.Name)+len(r.Path)+len(r.Kind)) + 64); err != nil {
-				return nil, err
-			}
-		}
-		out = append(out, r)
-	}
-	if err := sqlRows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }

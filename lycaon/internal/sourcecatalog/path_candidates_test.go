@@ -15,11 +15,15 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// newTestCatalogWithWatch returns a catalog and a start function for its watch.
+// Only the test's own notifications reach the catalog, so no late delivery of a
+// fixture write can invalidate a read the test expects to complete.
 func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func()) {
 	t.Helper()
 	rootPath := t.TempDir()
@@ -33,6 +37,7 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			}
 		})
 		t.Cleanup(unbind)
+		repochangetest.ControlStream(t, rootPath, repochange.SettleQuiet)
 		repochangetest.Watch(t, rootPath)
 		testutil.WaitFor(t, "watcher coverage complete", func() bool {
 			cov := repochange.Coverage(rootPath)
@@ -249,8 +254,8 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "basename exact", err)
 	got := candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close exact", it.Close())
-	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/Alpha.go"}) {
-		t.Fatalf("basename exact: proven=%v got=%v", it.Proof().ProvenExclusion, got)
+	if !slices.Equal(got, []string{"docs/Älpha.SQL", "src/Alpha.go"}) {
+		t.Fatalf("basename exact: got=%v", got)
 	}
 
 	// Basename prefix + subtree + kind filter (all entries under src/ are ASCII).
@@ -277,8 +282,8 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "subsequence", err)
 	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close subsequence", it.Close())
-	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/nested/beta.txt"}) {
-		t.Fatalf("subsequence: proven=%v got=%v", it.Proof().ProvenExclusion, got)
+	if !slices.Equal(got, []string{"docs/Älpha.SQL", "src/nested/beta.txt"}) {
+		t.Fatalf("subsequence: got=%v", got)
 	}
 
 	// Non-ASCII case-insensitive query cannot prove exclusion -> broadens scan, keeps Älpha.SQL.
@@ -290,9 +295,6 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	testutil.FailErr(t, "non-ascii case-insensitive", err)
 	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close non-ascii", it.Close())
-	if it.Proof().ProvenExclusion {
-		t.Fatal("expected ProvenExclusion=false for non-ASCII case-insensitive basename")
-	}
 	if !slices.Contains(got, "docs/Älpha.SQL") {
 		t.Fatalf("broadened scan dropped non-ASCII file: %v", got)
 	}
@@ -328,9 +330,6 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	})
 	testutil.FailErr(t, "unrepresentable", err)
 	defer func() { _ = it.Close() }()
-	if it.Proof().ProvenExclusion {
-		t.Fatal("expected ProvenExclusion=false for unrepresentable query")
-	}
 	if cands := collectAllCandidates(t, t.Context(), it); len(cands) != 0 {
 		t.Fatalf("frontier-covered unrepresentable query emitted %d indexed candidates; want 0", len(cands))
 	}
@@ -566,13 +565,26 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		writeIndexFile(t, root.Path, "p2/sub/target.go", "package p2\n")
 		startWatch()
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
-			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
-			RequiredLiterals:      []string{"target.go"},
-			LiteralsCaseSensitive: true,
-			PageSize:              1,
+		// The watcher may still deliver the setup writes, and the fixture
+		// invalidates what they name. An invalidated parent is a live frontier
+		// that the iterator leaves to the ordinary walk, so wait for a pinned
+		// generation that indexes both parents.
+		var it *PathCandidateIterator
+		testutil.WaitFor(t, "a pinned generation indexes both nested parents", func() bool {
+			opened, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+				Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+				RequiredLiterals:      []string{"target.go"},
+				LiteralsCaseSensitive: true,
+				PageSize:              1,
+			})
+			testutil.FailErr(t, "open selective nested", err)
+			if len(opened.Frontier()) > 0 {
+				_ = opened.Close()
+				return false
+			}
+			it = opened
+			return true
 		})
-		testutil.FailErr(t, "open selective nested", err)
 		t.Cleanup(func() { _ = it.Close() })
 		page1, err := it.NextPage(t.Context())
 		testutil.FailErr(t, "selective page 1", err)
@@ -980,11 +992,56 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 	testutil.FailErr(t, "close warm it", itWarm.Close())
 }
 
+// A tree with more folders than the watch may register leaves the root watched
+// and the rest unseen, so nothing under it may be answered from the index.
+func TestPathCandidatesStopAtAnIncompleteWatch(t *testing.T) {
+	c, root, startWatch := newTestCatalogWithWatch(t, "watch-limit-root")
+	writeIndexFile(t, root.Path, "a.go", "package a\n")
+	startWatch()
+	if repochange.Coverage(root.Path).Recursive {
+		t.Skip("one stream covers the whole tree, so no folder limit applies")
+	}
+	reader := waitIndex(t, c, root)
+	defer func() { testutil.FailErr(t, "close reader", reader.Close()) }()
+	query := PathCandidateQuery{Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}}
+	open, err := reader.OpenPathCandidates(t.Context(), query)
+	testutil.FailErr(t, "open under a complete watch", err)
+	defer func() { testutil.FailErr(t, "close iterator", open.Close()) }()
+	if !open.Proof().Clean() {
+		t.Fatalf("proof under a complete watch = %+v, want clean", open.Proof())
+	}
+
+	folders := make([]repochange.WatchDirectory, descriptors.MaxWatchDirectories+1)
+	for i := range folders {
+		folders[i].Path = filepath.Join(root.Path, fmt.Sprintf("folder-%d", i))
+	}
+	repochange.SeedExistingWatch(t.Context(), root.Path, folders)
+	if !repochange.DirWatched(root.Path, ".") || repochange.Coverage(root.Path).Complete {
+		t.Fatalf("coverage = %+v, want a watched root with incomplete coverage", repochange.Coverage(root.Path))
+	}
+
+	page, err := open.NextPage(t.Context())
+	if !errors.Is(err, ErrCoverageInvalidated) || len(page) != 0 {
+		t.Fatalf("page after the watch fell short = %v, %v; want ErrCoverageInvalidated", page, err)
+	}
+	late, err := reader.OpenPathCandidates(t.Context(), query)
+	testutil.FailErr(t, "open under an incomplete watch", err)
+	defer func() { testutil.FailErr(t, "close late iterator", late.Close()) }()
+	for name, it := range map[string]*PathCandidateIterator{"open": open, "late": late} {
+		frontier := it.Frontier()
+		if it.Proof().Clean() || len(frontier) != 1 || frontier[0].Reason != FrontierWatcherGap {
+			t.Fatalf("%s iterator: proof=%+v frontier=%+v, want one watcher gap", name, it.Proof(), frontier)
+		}
+	}
+}
+
 func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	c, root := indexFixture(t)
-	root.ID = "cand-telemetry-root"
+	// Walk counters are process-wide; an ID per fixture keeps repeated runs separate.
+	root.ID = "cand-telemetry-" + filepath.Base(filepath.Dir(root.Path))
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
 	repochangetest.Watch(t, root.Path)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root.Path)
@@ -1048,7 +1105,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	// Ordinary named invalidation on a root without unattributed epoch drift:
 	// zero new full passes (started=2, full=1, completed=2).
 	cNamed, namedRoot := indexFixture(t)
-	namedRoot.ID = "cand-named-inv-root"
+	namedRoot.ID = "cand-named-inv-" + filepath.Base(filepath.Dir(namedRoot.Path))
 	writeIndexFile(t, namedRoot.Path, "src/a.go", "package src\n")
 	waitIndex(t, cNamed, namedRoot)
 	namedWalks := func() (started, full, completed int64) {

@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -15,15 +17,20 @@ import (
 // recordingExtractor reports every file whose bytes it was asked to read. Its
 // outcome is written in the file, so a test can tell the expected work and
 // facts from the tree alone.
-type recordingExtractor struct{ read []string }
+type recordingExtractor struct {
+	mu   sync.Mutex
+	read []string
+}
 
 func (*recordingExtractor) ParserVersion() string { return "v" }
 
 func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, content []byte) DeclarationExtraction {
+	e.mu.Lock()
 	e.read = append(e.read, rel)
+	e.mu.Unlock()
 	switch text := string(content); {
 	case strings.HasPrefix(text, "broken"):
-		return DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("broken"), Settled: true}
+		return DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("broken"), SyntaxError: true}
 	case strings.HasPrefix(text, "retry"):
 		return DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("out of time")}
 	default:
@@ -41,19 +48,16 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 	for _, step := range []struct {
 		name    string
 		write   map[string]string // replaces content
-		touched []string          // reported by the watcher without a change
 		reads   []string
 		changed bool
 	}{
-		{"nothing", nil, nil, []string{"retry.go"}, false},
-		{"reported but unchanged", nil, []string{"ok.go", "broken.go", "big.go"}, []string{"broken.go", "ok.go", "retry.go"}, false},
-		{"whole root reported", nil, []string{"."}, []string{"broken.go", "ok.go", "retry.go"}, false},
-		{"error rewritten with the same bytes", map[string]string{"broken.go": "broken one"}, nil, []string{"broken.go", "retry.go"}, false},
-		{"declarations gain a new file revision", map[string]string{"ok.go": "Alpha"}, nil, []string{"ok.go", "retry.go"}, true},
-		{"error fixed", map[string]string{"broken.go": "Beta"}, nil, []string{"broken.go", "retry.go"}, true},
-		{"oversized shrinks", map[string]string{"big.go": "Gamma"}, nil, []string{"big.go", "retry.go"}, true},
-		{"declarations break", map[string]string{"ok.go": "broken now"}, nil, []string{"ok.go", "retry.go"}, true},
-		{"grows too large", map[string]string{"ok.go": big + "y"}, nil, []string{"retry.go"}, true},
+		{"nothing", nil, []string{"retry.go"}, false},
+		{"error rewritten with the same bytes", map[string]string{"broken.go": "broken one"}, []string{"broken.go", "retry.go"}, false},
+		{"declarations gain a new file revision", map[string]string{"ok.go": "Alpha"}, []string{"ok.go", "retry.go"}, true},
+		{"error fixed", map[string]string{"broken.go": "Beta"}, []string{"broken.go", "retry.go"}, true},
+		{"oversized shrinks", map[string]string{"big.go": "Gamma"}, []string{"big.go", "retry.go"}, true},
+		{"declarations break", map[string]string{"ok.go": "broken now"}, []string{"ok.go", "retry.go"}, true},
+		{"grows too large", map[string]string{"ok.go": big + "y"}, []string{"retry.go"}, true},
 	} {
 		// A second manager over the same database is a restarted process.
 		for _, restart := range []bool{false, true} {
@@ -63,12 +67,14 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				root, dir := t.TempDir(), t.TempDir()
-				write := func(files map[string]string) {
+				write := func(files map[string]string, modified time.Time) {
 					for rel, text := range files {
-						testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(root, rel), []byte(text), 0o600))
+						file := filepath.Join(root, rel)
+						testutil.FailErr(t, "write "+rel, os.WriteFile(file, []byte(text), 0o600))
+						testutil.FailErr(t, "date "+rel, os.Chtimes(file, modified, modified))
 					}
 				}
-				write(contents)
+				write(contents, time.Unix(1, 0))
 				host := Host{DirPath: func() (string, error) { return dir, nil }}
 				mgr, ext := NewManager(host), &recordingExtractor{}
 				enumerate := func() DeclarationResult {
@@ -78,13 +84,13 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 					slices.Sort(ext.read)
 					return res
 				}
-				invalidate := func(paths ...string) {
-					mgr.Invalidate(func(string) ([]string, bool) { return paths, true })
+				invalidate := func() {
+					mgr.Invalidate(func(string) bool { return true })
 				}
 				first := enumerate()
-				// Leave sequences behind that are higher than a new store's own.
+				// A reported change that changed nothing advances nothing.
 				for range 3 {
-					invalidate(".")
+					invalidate()
 					enumerate()
 				}
 				if restart {
@@ -93,13 +99,8 @@ func TestReconcileWorkAndRevisionFollowRealChange(t *testing.T) {
 					_, err := mgr.StoreFor("k", "p", "r", root)
 					testutil.FailErr(t, "reopen store", err)
 				}
-				write(step.write)
-				for rel := range step.write {
-					invalidate(rel)
-				}
-				if step.touched != nil {
-					invalidate(step.touched...)
-				}
+				write(step.write, time.Unix(2, 0))
+				invalidate()
 				got := enumerate()
 				if !slices.Equal(ext.read, step.reads) {
 					t.Errorf("read %v, want %v", ext.read, step.reads)

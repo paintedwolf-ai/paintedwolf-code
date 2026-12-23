@@ -37,12 +37,6 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 	return e.version
 }
 
-// ConcurrentSafe reports that fileOutlineDeclarationExtractor holds no mutable
-// state and is safe for concurrent ExtractDeclarations calls across goroutines.
-func (e fileOutlineDeclarationExtractor) ConcurrentSafe() bool {
-	return true
-}
-
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
@@ -75,20 +69,20 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			}
 		}
 		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       fmt.Errorf("parse error in %s: %s", relPath, msg),
-			Settled:   true,
+			Supported:   true,
+			Partial:     true,
+			SyntaxError: true,
+			Err:         fmt.Errorf("parse error in %s: %s", relPath, msg),
 		}
 	}
 	// A script outside the outline can declare what this file seems to lack.
 	for _, gap := range analysis.EmbeddedGaps {
 		if gap.Element == repomap.EmbedScript {
 			return declindex.DeclarationExtraction{
-				Supported: true,
-				Partial:   true,
-				Err:       fmt.Errorf("script not read in %s line %d: %s", relPath, gap.FirstLine, gap.Reason),
-				Settled:   true,
+				Supported:   true,
+				Partial:     true,
+				SyntaxError: true,
+				Err:         fmt.Errorf("script not read in %s line %d: %s", relPath, gap.FirstLine, gap.Reason),
 			}
 		}
 	}
@@ -98,7 +92,6 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Supported: true,
 			Partial:   true,
 			Err:       err,
-			Settled:   true,
 		}
 	}
 	decls := make([]declindex.ExtractedDeclaration, 0, len(symbols))
