@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -28,6 +30,8 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 		textStep("The project rule blocked the write."),
 	)
 	recording := llmtest.NewRecordingClient(mock)
+	// Nobody is asked, so the project rule alone decides.
+	configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "never_ask: true\nrules: []\n"})
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
 	srv := h.Server
 	projectDir := t.TempDir()
@@ -39,8 +43,6 @@ rules:
     code: PROJECT_DENY_WRITE
     message: blocked
 `), 0o644))
-	// Without the rule both calls need no person, so the rule alone decides here.
-	testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(projectDir, settingsoverlay.DirName(), "approvals.yaml"), []byte("rules:\n  - category: tool\n    pattern: edit\n    effect: allow\n  - category: tool\n    pattern: capture_page\n    effect: allow\n"), 0o600))
 
 	openBody := `{"roots":[{"path":"` + projectDir + `"}]}`
 	req := AuthedRequest(t, http.MethodPost, "/v1/projects", strings.NewReader(openBody))
