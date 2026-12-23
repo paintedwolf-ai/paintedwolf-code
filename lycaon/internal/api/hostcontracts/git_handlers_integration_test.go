@@ -20,10 +20,12 @@ import (
 	"github.com/lycaon/lycaon/internal/api/gitadmin"
 	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -232,6 +234,44 @@ func TestGitDiscardClearsTree(t *testing.T) {
 	view := contractfixture.GitStatusViaAPI(t, srv, projectID, repoID)
 	if view.Dirty {
 		t.Fatalf("expected clean tree after discard, got %#v", view.Files)
+	}
+}
+
+// A person's discard is theirs in history, which keeps the text no commit held.
+func TestGitDiscardKeepsUncommittedText(t *testing.T) {
+	srv, projectID := contractfixture.NewGitTestServer(t)
+	repoID := contractfixture.ActiveRepoID(t, srv, projectID)
+	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), projectID)
+	testutil.FailErr(t, "get project", err)
+	root, ledger := p.Roots[0], srv.Sources.Workspace.SourceLedger
+	head, err := git.ReadHeadSHA(root.Path)
+	testutil.FailErr(t, "read head", err)
+	ledger.Git.SetGitReader(contractfixture.NewScriptedGitStateReader(t, root.Path, gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: head, HeadRef: "main"}))
+	discarded := map[string]string{}
+	for _, name := range []string{"README.md", "new.txt"} {
+		text, err := os.ReadFile(filepath.Join(root.Path, name))
+		testutil.FailErr(t, "read uncommitted text", err)
+		discarded[name] = string(text)
+	}
+	w := contractfixture.PostGitJSON(t, srv, contractfixture.GitRepoURL(projectID, repoID, "discard"), `{}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("git discard = %d body = %s", w.Code, w.Body.String())
+	}
+	effects, err := ledger.History.EffectsBetweenOnBranch(t.Context(), projectID, map[string]sourcebranch.ID{root.ID: sourcebranch.Trunk}, 0, 0, 10)
+	testutil.FailErr(t, "read history", err)
+	for _, effect := range effects {
+		if effect.BeforeVersionID == "" {
+			continue
+		}
+		before, err := ledger.History.ReadRestorableVersion(t.Context(), projectID, effect.BeforeVersionID)
+		testutil.FailErr(t, "read the text before the discard", err)
+		if effect.Origin != wire.SourceChangeOriginUser || string(before.Content) != discarded[effect.Path] {
+			t.Errorf("%s: %s discarded %q, want the person and %q", effect.Path, effect.Origin, before.Content, discarded[effect.Path])
+		}
+		delete(discarded, effect.Path)
+	}
+	if len(discarded) != 0 {
+		t.Errorf("history does not hold %v", discarded)
 	}
 }
 
