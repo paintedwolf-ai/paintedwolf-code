@@ -110,6 +110,10 @@ func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, bo
 	return s.inner.Readiness(ctx, root)
 }
 
+func (s *mutableLaneState) Origin(ctx context.Context, root string) (workspace.BranchOrigin, error) {
+	return s.inner.Origin(ctx, root)
+}
+
 type raceQualificationEnv struct {
 	sqlDB      *db.Store
 	primary    string

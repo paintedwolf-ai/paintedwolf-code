@@ -13982,6 +13982,8 @@ export interface components {
             changed_paths?: string[];
             changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
+            /** @description A stopped worker changed files that no checkpoint could hold, so they are in the recovery folder and not in its result. */
+            changes_in_recovery_folder?: boolean;
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;

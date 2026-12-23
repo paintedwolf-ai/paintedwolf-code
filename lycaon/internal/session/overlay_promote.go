@@ -355,6 +355,11 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	} else if hasCheckpoint {
 		return CheckpointManifestChangedEntries(manifest, roots), nil
 	}
+	return LiveOverlayChangedEntries(ctx, task, roots)
+}
+
+// LiveOverlayChangedEntries returns the changes a worker's workspace holds now, published or not.
+func LiveOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
 	if task.WorkspaceRoot == "" {
 		return nil, errors.New("worker checkpoint unavailable")
 	}
