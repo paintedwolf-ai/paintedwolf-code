@@ -133,7 +133,7 @@ type Subscription struct {
 	ConsecutiveSQLFailures int
 	Contended              bool
 	ContentionRetryIdx     int
-	RetryAfterStep         int64
+	RetryAt                time.Time
 
 	// Pending evaluation & causal ancestry (SD21 §12).
 	Registering              bool // serializes initial reconciling eval against StepScheduler
@@ -172,6 +172,7 @@ type Engine struct {
 	routeResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
 	liveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
 	onDelivery        func(DeliveryEnvelope) error
+	onScheduled       func()
 
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
@@ -180,7 +181,6 @@ type Engine struct {
 	orderAgent   []string
 	rrHost       int
 	rrAgent      int
-	stepCount    int64
 	evalSeq      int64
 
 	// Per-project pin accounting and delivery parking queue (SD21 §13).
@@ -205,7 +205,10 @@ type Config struct {
 	RouteResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
 	LiveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
 	OnDelivery        func(DeliveryEnvelope) error
-	PinQuota          int // defaults to PerProjectPinQuota (50,000)
+	// OnScheduled is called when work or a deadline was added outside a step. It
+	// must not block or call the engine.
+	OnScheduled func()
+	PinQuota    int // defaults to PerProjectPinQuota (50,000)
 }
 
 // NewEngine creates a query subscription engine.
@@ -245,6 +248,7 @@ func NewEngine(cfg Config) *Engine {
 		routeResolver:     cfg.RouteResolver,
 		liveRouteResolver: cfg.LiveRouteResolver,
 		onDelivery:        cfg.OnDelivery,
+		onScheduled:       cfg.OnScheduled,
 		subsByID:          map[string]*Subscription{},
 		subsByHandle:      map[string]*Subscription{},
 		byInvocation:      map[string]string{},
@@ -599,6 +603,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		e.deadlines.Upsert(watch.KindSubscriptionDue, sub.WatchID, *sub.DueAt)
 	}
 	e.mu.Unlock()
+	e.scheduled()
 
 	if fire != nil {
 		if err := e.emitOrPark(ctx, sub, *fire); err != nil {
@@ -667,6 +672,7 @@ func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 // SignalAdvance notifies matching live subscriptions of a data, visibility, or
 // catalog advance. Pending evaluations coalesce to at most one per subscription.
 func (e *Engine) SignalAdvance(ev AdvanceEvent) {
+	defer e.scheduled()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -750,6 +756,7 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 				e.mu.Unlock()
 				if e.store != nil {
 					if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired); err != nil {
+						e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, now.Add(retryDelays[len(retryDelays)-1]))
 						continue
 					}
 				}
@@ -779,6 +786,9 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 				triggered++
 			}
 			e.mu.Unlock()
+		case watch.KindSubscriptionDelivery:
+			e.drainParkedDeliveries(ctx, entry.Key.ID)
+			triggered++
 		}
 	}
 	return triggered
@@ -789,25 +799,24 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 // at most MaxConcurrentAgentPer per project).
 func (e *Engine) StepScheduler(ctx context.Context) int {
 	e.mu.Lock()
-	e.stepCount++
-	curStep := e.stepCount
-	hostID := e.pickNextPendingLocked(&e.orderHost, &e.rrHost, curStep)
-	agentIDs := e.pickPendingAgentsLocked(curStep)
+	now := e.clock.Now()
+	hostID := e.pickNextPendingLocked(&e.orderHost, &e.rrHost, now)
+	agentIDs := e.pickPendingAgentsLocked(now)
 	e.mu.Unlock()
 
 	ran := 0
 	if hostID != "" {
-		e.evaluateByID(ctx, hostID, curStep)
+		e.evaluateByID(ctx, hostID)
 		ran++
 	}
 	for _, id := range agentIDs {
-		e.evaluateByID(ctx, id, curStep)
+		e.evaluateByID(ctx, id)
 		ran++
 	}
 	return ran
 }
 
-func (e *Engine) pickNextPendingLocked(order *[]string, rr *int, curStep int64) string {
+func (e *Engine) pickNextPendingLocked(order *[]string, rr *int, now time.Time) string {
 	n := len(*order)
 	if n == 0 {
 		return ""
@@ -816,13 +825,7 @@ func (e *Engine) pickNextPendingLocked(order *[]string, rr *int, curStep int64) 
 		idx := (*rr + i) % n
 		id := (*order)[idx]
 		sub := e.subsByID[id]
-		if sub == nil || sub.Registering || sub.State == StateTerminal || sub.State == StatePaused {
-			continue
-		}
-		if !sub.PendingEval {
-			continue
-		}
-		if sub.RetryAfterStep > curStep {
+		if sub == nil || !sub.runnable() || sub.RetryAt.After(now) {
 			continue
 		}
 		*rr = (idx + 1) % n
@@ -831,7 +834,7 @@ func (e *Engine) pickNextPendingLocked(order *[]string, rr *int, curStep int64) 
 	return ""
 }
 
-func (e *Engine) pickPendingAgentsLocked(curStep int64) []string {
+func (e *Engine) pickPendingAgentsLocked(now time.Time) []string {
 	n := len(e.orderAgent)
 	if n == 0 {
 		return nil
@@ -842,10 +845,7 @@ func (e *Engine) pickPendingAgentsLocked(curStep int64) []string {
 		idx := (e.rrAgent + i) % n
 		id := e.orderAgent[idx]
 		sub := e.subsByID[id]
-		if sub == nil || sub.Registering || sub.State == StateTerminal || sub.State == StatePaused || !sub.PendingEval {
-			continue
-		}
-		if sub.RetryAfterStep > curStep {
+		if sub == nil || !sub.runnable() || sub.RetryAt.After(now) {
 			continue
 		}
 		if perProject[sub.Route.ProjectID] >= MaxConcurrentAgentPer {
@@ -856,6 +856,40 @@ func (e *Engine) pickPendingAgentsLocked(curStep int64) []string {
 		e.rrAgent = (idx + 1) % n
 	}
 	return picked
+}
+
+// runnable reports work that waits only for its turn or its retry time.
+func (s *Subscription) runnable() bool {
+	return s.PendingEval && !s.Registering && s.State != StateTerminal && s.State != StatePaused
+}
+
+// NextStep returns when the engine next has work, or false when only an advance
+// or a registration can bring it any.
+func (e *Engine) NextStep() (time.Time, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var next time.Time
+	found := false
+	consider := func(at time.Time) {
+		if !found || at.Before(next) {
+			next, found = at, true
+		}
+	}
+	if entry, ok := e.deadlines.Peek(); ok {
+		consider(entry.DueAt)
+	}
+	for _, sub := range e.subsByID {
+		if sub.runnable() {
+			consider(sub.RetryAt)
+		}
+	}
+	return next, found
+}
+
+func (e *Engine) scheduled() {
+	if e.onScheduled != nil {
+		e.onScheduled()
+	}
 }
 
 // cloneForCandidate returns an isolated deep copy of sub's committed state so
@@ -913,7 +947,7 @@ func (s *Subscription) applyCandidateCommit(cand *Subscription) {
 	s.ConsecutiveSQLFailures = cand.ConsecutiveSQLFailures
 	s.Contended = cand.Contended
 	s.ContentionRetryIdx = cand.ContentionRetryIdx
-	s.RetryAfterStep = cand.RetryAfterStep
+	s.RetryAt = cand.RetryAt
 	s.Counts = cand.Counts
 	s.PresentationReservedID = cand.PresentationReservedID
 	if cand.PendingEval && s.State != StateTerminal {
@@ -1055,6 +1089,7 @@ func (e *Engine) ResumeForRoute(ctx context.Context, caller RouteContext, handle
 	sub.PendingEval = true
 	sub.HasExternalAdvance = true
 	e.mu.Unlock()
+	e.scheduled()
 	return nil
 }
 

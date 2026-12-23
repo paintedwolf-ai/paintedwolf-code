@@ -504,6 +504,7 @@ func TestNarrowedVisibilityAndDurableCancelGuardWithRestart(t *testing.T) {
 
 	// Clear fault: retry MUST still carry VisRootDetached + routeV2 (NOT old v1)!
 	fStore.failCommitEval = nil
+	clk.Advance(retryDelays[0])
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 || deliveries[0].Reason != DeliveryBasisChanged || deliveries[0].VisibilityReason != VisRootDetached {
 		t.Fatalf("retry lost narrowed visibility facts: %+v", deliveries)
@@ -586,6 +587,7 @@ func TestFailedKeyAccessPreservesBaselineAndPositionUntilRecovery(t *testing.T) 
 	keys.mu.Lock()
 	keys.err = nil
 	keys.mu.Unlock()
+	clk.Advance(retryDelays[0])
 	eng.StepScheduler(t.Context())
 	if len(deliveries) != 1 || deliveries[0].Change == nil || deliveries[0].Change.Added != 1 {
 		t.Fatalf("expected added=1 after key provider recovery, got %+v", deliveries)

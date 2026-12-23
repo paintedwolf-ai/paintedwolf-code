@@ -194,19 +194,16 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		return restoredCount, pErr
 	}
 	for _, rec := range pendingDeliveries {
-		owner := rec.Subscription
-		if existing, ok := e.Subscription(owner.WatchID); ok {
-			owner = existing
+		e.mu.Lock()
+		owner := e.subsByID[rec.Subscription.WatchID]
+		if owner == nil {
+			owner = rec.Subscription
+			e.subsByID[owner.WatchID] = owner
 		}
-		if err := e.emitOrPark(ctx, owner, rec.Envelope); err != nil {
-			// Leave pending delivery in watch_query_pending_deliveries for retry.
-			e.mu.Lock()
-			if owner.State != StateTerminal {
-				owner.PendingEval = true
-			}
-			e.mu.Unlock()
-		}
+		e.mu.Unlock()
+		e.deliverOrRetry(ctx, owner, rec.Envelope)
 	}
+	e.scheduled()
 	return restoredCount, nil
 }
 

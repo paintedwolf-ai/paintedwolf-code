@@ -106,7 +106,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 	return nil, nil, nil, nil
 }
 
-func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64) {
+func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	e.mu.Lock()
 	sub, ok := e.subsByID[watchID]
 	if !ok || sub.Registering || sub.State == StateTerminal || sub.State == StatePaused {
@@ -142,6 +142,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			e.mu.Lock()
 			if sub.State != StateTerminal {
 				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+				if now := e.clock.Now(); !sub.RetryAt.After(now) {
+					sub.RetryAt = now.Add(retryDelays[0])
+				}
 			}
 			e.mu.Unlock()
 		}
@@ -183,11 +186,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 		readmitReq.ReAdmission = true
 		auth, err := e.evaluator.Authorize(ctx, cand.Route, readmitReq)
 		if isAuthorityFailure(err) {
-			committed = e.handleAuthorityFailure(ctx, sub, err, curStep)
+			committed = e.handleAuthorityFailure(ctx, sub, err)
 			return
 		}
 		if err != nil {
-			if e.handleSQLError(ctx, sub, curStep) {
+			if e.handleSQLError(ctx, sub) {
 				committed = true
 			}
 			return
@@ -213,7 +216,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	e.mu.Unlock()
 
 	if isAuthorityFailure(err) {
-		committed = e.handleAuthorityFailure(ctx, sub, err, curStep)
+		committed = e.handleAuthorityFailure(ctx, sub, err)
 		return
 	}
 	if err != nil {
@@ -224,7 +227,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 			}
 			return
 		}
-		if e.handleSQLError(ctx, sub, curStep) {
+		if e.handleSQLError(ctx, sub) {
 			committed = true
 		}
 		return
@@ -240,11 +243,11 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	// Validate basis before committing.
 	valid, vErr := e.evaluator.ValidateBasis(ctx, cand.Route, snap)
 	if isAuthorityFailure(vErr) {
-		committed = e.handleAuthorityFailure(ctx, sub, vErr, curStep)
+		committed = e.handleAuthorityFailure(ctx, sub, vErr)
 		return
 	}
 	if vErr != nil || !valid {
-		if e.handleContention(ctx, sub, curStep) {
+		if e.handleContention(ctx, sub) {
 			committed = true
 		}
 		return
@@ -274,6 +277,10 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 
 	if !somethingChanged {
 		committed = true
+		sub.ConsecutiveSQLFailures = 0
+		sub.Contended = false
+		sub.ContentionRetryIdx = 0
+		sub.RetryAt = time.Time{}
 		e.mu.Unlock()
 		return
 	}
@@ -281,7 +288,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	cand.ConsecutiveSQLFailures = 0
 	cand.Contended = false
 	cand.ContentionRetryIdx = 0
-	cand.RetryAfterStep = 0
+	cand.RetryAt = time.Time{}
 	cand.LastBootID = e.bootID
 	e.evalSeq++
 	cand.LastEvalID = e.evalSeq
@@ -437,14 +444,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string, curStep int64
 	e.mu.Unlock()
 
 	for _, env := range envelopes {
-		if err := e.emitOrPark(ctx, sub, env); err != nil {
-			// Retain pending work on delivery/presentation-commit failure.
-			e.mu.Lock()
-			if sub.State != StateTerminal {
-				sub.PendingEval = true
-			}
-			e.mu.Unlock()
-		}
+		e.deliverOrRetry(ctx, sub, env)
 	}
 }
 
@@ -632,8 +632,8 @@ func (e *Engine) isCoalesceNewest(sub *Subscription) bool {
 // terminateWithNotice durably persists terminal state together with the owed
 // terminal notice BEFORE mutating live sub, then attempts immediate delivery.
 // If store persistence fails it returns false so the caller's defer retains
-// uncommitted pending facts; if delivery fails the notice stays durably queued
-// in watch_query_pending_deliveries for retry on restart.
+// uncommitted pending facts; a notice that is not delivered is tried again, also
+// after a restart.
 func (e *Engine) terminateWithNotice(ctx context.Context, sub *Subscription, reason TerminalReason) bool {
 	e.mu.Lock()
 	if sub.State == StateTerminal {
@@ -662,7 +662,7 @@ func (e *Engine) terminateWithNotice(ctx context.Context, sub *Subscription, rea
 	if released > 0 {
 		e.drainParkedDeliveries(ctx, projectID)
 	}
-	_ = e.emitOrPark(ctx, sub, notice)
+	e.deliverOrRetry(ctx, sub, notice)
 	return true
 }
 
@@ -673,31 +673,31 @@ func isAuthorityFailure(err error) bool {
 // handleAuthorityFailure ends a watch whose authority is gone and keeps one
 // that only lost its sources for now. An outage counts neither as contention
 // nor as an SQL failure, so it never ends a valid watch.
-func (e *Engine) handleAuthorityFailure(ctx context.Context, sub *Subscription, err error, curStep int64) bool {
+func (e *Engine) handleAuthorityFailure(ctx context.Context, sub *Subscription, err error) bool {
 	if errors.Is(err, ErrAuthorityRevoked) {
 		return e.terminateWithNotice(ctx, sub, TerminalAuthorityLost)
 	}
 	e.mu.Lock()
-	sub.RetryAfterStep = curStep + int64(retryScheduleSteps[len(retryScheduleSteps)-1])
+	sub.RetryAt = e.clock.Now().Add(retryDelays[len(retryDelays)-1])
 	e.mu.Unlock()
 	return false
 }
 
-func (e *Engine) handleContention(ctx context.Context, sub *Subscription, curStep int64) bool {
+func (e *Engine) handleContention(ctx context.Context, sub *Subscription) bool {
 	e.mu.Lock()
 	sub.Contended = true
-	if sub.ContentionRetryIdx >= len(retryScheduleSteps) {
+	if sub.ContentionRetryIdx >= len(retryDelays) {
 		e.mu.Unlock()
 		return e.terminateWithNotice(ctx, sub, TerminalUnsettledInputs)
 	}
-	delay := retryScheduleSteps[sub.ContentionRetryIdx]
+	delay := retryDelays[sub.ContentionRetryIdx]
 	sub.ContentionRetryIdx++
-	sub.RetryAfterStep = curStep + int64(delay)
+	sub.RetryAt = e.clock.Now().Add(delay)
 	e.mu.Unlock()
 	return false
 }
 
-func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription, curStep int64) bool {
+func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription) bool {
 	e.mu.Lock()
 	sub.ConsecutiveSQLFailures++
 	if sub.ConsecutiveSQLFailures >= MaxConsecutiveSQLFail {
@@ -705,10 +705,10 @@ func (e *Engine) handleSQLError(ctx context.Context, sub *Subscription, curStep 
 		return e.terminateWithNotice(ctx, sub, TerminalSQLError)
 	}
 	idx := sub.ConsecutiveSQLFailures - 1
-	if idx >= len(retryScheduleSteps) {
-		idx = len(retryScheduleSteps) - 1
+	if idx >= len(retryDelays) {
+		idx = len(retryDelays) - 1
 	}
-	sub.RetryAfterStep = curStep + int64(retryScheduleSteps[idx])
+	sub.RetryAt = e.clock.Now().Add(retryDelays[idx])
 	e.mu.Unlock()
 	return false
 }

@@ -67,6 +67,7 @@ func TestAuthorityOutageKeepsAWatchAndRevocationEndsIt(t *testing.T) {
 				revision++
 				eng.SignalHostAdvance(db.WakeWorkRow{Store: "main", Table: "scan_findings", AdvanceKind: string(AdvanceData), Revision: revision})
 				for range steps {
+					clk.Advance(retryDelays[len(retryDelays)-1])
 					eng.StepScheduler(t.Context())
 				}
 			}

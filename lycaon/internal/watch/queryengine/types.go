@@ -21,8 +21,9 @@ const (
 	DefaultHandleLifetime = 7 * 24 * time.Hour
 )
 
-// retryScheduleSteps is the contention retry backoff in scheduler steps (1+2+4+8=15).
-var retryScheduleSteps = [...]int{1, 2, 4, 8}
+// retryDelays is the backoff of an evaluation that did not commit. A read that
+// is still contended after the last one ends the watch.
+var retryDelays = [...]time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second}
 
 // StoreKey uniquely identifies one entry in a subscription's position vector.
 type StoreKey struct {

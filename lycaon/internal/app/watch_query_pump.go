@@ -8,19 +8,20 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
-	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
-	watchQueryStepInterval = 250 * time.Millisecond
-	watchQueryWakeBatch    = 512
+	watchQueryWakeBatch = 512
+	// A timer stands still while the machine sleeps, so a long wait for a
+	// deadline is measured again this often.
+	watchQueryLongestWait = time.Minute
 )
 
 var errWatchEventsClosed = errors.New("watch event subscription closed")
 
 // watchQueryPump carries committed revisions and observed events to the query
-// engine and steps its deadlines.
+// engine and steps it when a deadline or a retry is due.
 type watchQueryPump struct {
 	engine    *queryengine.Engine
 	store     *queryengine.SQLStore
@@ -52,14 +53,17 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 		observed = ch
 		p.observe(observedStores())
 	}
-	ticker := time.NewTicker(watchQueryStepInterval)
-	defer ticker.Stop()
-	tick := workcount.StartPeriodic("app.watchQueryPump", watchQueryStepInterval)
-	defer tick.Stop()
 	if err := p.drainAndStep(ctx); err != nil {
 		return err
 	}
+	timer := time.NewTimer(watchQueryLongestWait)
+	defer timer.Stop()
 	for {
+		var due <-chan time.Time
+		if at, ok := p.engine.NextStep(); ok {
+			timer.Reset(min(time.Until(at), watchQueryLongestWait))
+			due = timer.C
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -72,8 +76,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 			if err := p.drainAndStep(ctx); err != nil {
 				return err
 			}
-		case <-ticker.C:
-			tick.Wake()
+		case <-due:
 			p.step(ctx)
 		}
 	}
@@ -86,7 +89,6 @@ func (p *watchQueryPump) observe(stores []string) {
 	}
 }
 
-// step runs only for a wake or a tick, since retry delays count steps.
 func (p *watchQueryPump) step(ctx context.Context) {
 	p.engine.StepDueDeadlines(ctx)
 	p.engine.StepScheduler(ctx)

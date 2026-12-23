@@ -606,6 +606,7 @@ func TestDefaultRetainPendingFactsAndDurableOwedTerminalNotice(t *testing.T) {
 	// MUST persist durably, and fresh engine on boot-2 MUST deliver the owed notice!
 	fs.failCancel = nil
 	arb.failNext = errors.New("delivery transport down for terminal notice")
+	clk.Advance(retryDelays[0])
 	eng1.StepScheduler(ctx)
 	if sub.State != StateTerminal || sub.Terminal != TerminalAuthorityLost {
 		t.Fatalf("expected terminal(authority_lost) after store healed, got %s(%s)", sub.State, sub.Terminal)

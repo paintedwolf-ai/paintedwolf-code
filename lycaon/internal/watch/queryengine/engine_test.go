@@ -338,10 +338,7 @@ func TestContentionBackoffEndsUnsettledInputsInSilence(t *testing.T) {
 	eval.validateOK = false
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}, Revision: 2})
 
-	// Run 1 + 2 + 4 + 8 + 1 = 16 scheduler steps with zero additional advances.
-	for i := 0; i < 20; i++ {
-		eng.StepScheduler(t.Context())
-	}
+	runUntilIdle(t, eng, clk)
 	sub, _ := eng.Subscription("w-cont")
 	if sub.State != StateTerminal || sub.Terminal != TerminalUnsettledInputs {
 		t.Fatalf("got state=%q terminal=%q, want terminal/unsettled_inputs", sub.State, sub.Terminal)

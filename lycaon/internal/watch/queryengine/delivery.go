@@ -349,6 +349,7 @@ func (e *Engine) authorizeAndPrepareDelivery(ctx context.Context, sub *Subscript
 					sub.PendingVisReason = VisReadGrantChanged
 					sub.PendingNewRoute = &rCopy
 					e.mu.Unlock()
+					e.scheduled()
 					return env, false, nil
 				}
 				// Completed one-shot narrowed before presentation: suppress stale rows
@@ -401,11 +402,7 @@ func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env Delivery
 		if entry, ok := e.retrievals[env.RetrievalHandle]; ok && entry.PinnedCount > 0 {
 			proj := sub.Route.ProjectID
 			if e.projectPins[proj]+entry.PinnedCount > e.pinQuota {
-				sub.DeliveryParked = true
-				sub.ParkedEnvelopes = append(sub.ParkedEnvelopes, env)
-				if !slices.Contains(e.parkedQueue[proj], sub.WatchID) {
-					e.parkedQueue[proj] = append(e.parkedQueue[proj], sub.WatchID)
-				}
+				e.parkLocked(sub, env)
 				e.mu.Unlock()
 				return nil
 			}
@@ -415,40 +412,67 @@ func (e *Engine) emitOrPark(ctx context.Context, sub *Subscription, env Delivery
 	}
 	e.mu.Unlock()
 
-	if err := e.deliverEnvelope(ctx, env); err != nil {
-		// Delivery was NOT confirmed; roll back tentative pin reservation and leave
-		// presentation_committed_id unset so restart recovery retries once under
-		// the same PresentationID.
+	if err := e.confirmDelivery(ctx, sub, env); err != nil {
+		// Not confirmed: the pins go back, and the next attempt keeps the same
+		// presentation ID.
 		if env.RetrievalHandle != "" {
 			e.mu.Lock()
 			if entry, ok := e.retrievals[env.RetrievalHandle]; ok && entry.PinnedCount > 0 {
-				e.projectPins[sub.Route.ProjectID] -= entry.PinnedCount
-				if e.projectPins[sub.Route.ProjectID] < 0 {
-					e.projectPins[sub.Route.ProjectID] = 0
-				}
-				sub.PinnedCount -= entry.PinnedCount
-				if sub.PinnedCount < 0 {
-					sub.PinnedCount = 0
-				}
+				e.projectPins[sub.Route.ProjectID] = max(0, e.projectPins[sub.Route.ProjectID]-entry.PinnedCount)
+				sub.PinnedCount = max(0, sub.PinnedCount-entry.PinnedCount)
 			}
 			e.mu.Unlock()
 		}
 		return err
 	}
-	if env.PresentationID != "" {
-		if e.store != nil {
-			if err := e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID); err != nil {
-				return err
-			}
-		}
-		if env.RetainedBodyHandle != "" && e.retained != nil {
-			_ = e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
-		}
-		e.mu.Lock()
-		sub.PresentationCommittedID = env.PresentationID
-		e.mu.Unlock()
-	}
 	return nil
+}
+
+func (e *Engine) confirmDelivery(ctx context.Context, sub *Subscription, env DeliveryEnvelope) error {
+	if err := e.deliverEnvelope(ctx, env); err != nil {
+		return err
+	}
+	if env.PresentationID == "" {
+		return nil
+	}
+	if e.store != nil {
+		if err := e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID); err != nil {
+			return err
+		}
+	}
+	if env.RetainedBodyHandle != "" && e.retained != nil {
+		_ = e.retained.DeleteRetainedRows(ctx, env.RetainedBodyHandle)
+	}
+	e.mu.Lock()
+	sub.PresentationCommittedID = env.PresentationID
+	e.mu.Unlock()
+	return nil
+}
+
+// deliverOrRetry keeps a delivery that failed and arranges the next attempt
+// under the same presentation ID.
+func (e *Engine) deliverOrRetry(ctx context.Context, sub *Subscription, env DeliveryEnvelope) {
+	if err := e.emitOrPark(ctx, sub, env); err == nil {
+		return
+	}
+	e.mu.Lock()
+	e.parkLocked(sub, env)
+	e.retryDeliveriesLocked(sub.Route.ProjectID)
+	e.mu.Unlock()
+	e.scheduled()
+}
+
+func (e *Engine) parkLocked(sub *Subscription, env DeliveryEnvelope) {
+	project := sub.Route.ProjectID
+	sub.DeliveryParked = true
+	sub.ParkedEnvelopes = append(sub.ParkedEnvelopes, env)
+	if !slices.Contains(e.parkedQueue[project], sub.WatchID) {
+		e.parkedQueue[project] = append(e.parkedQueue[project], sub.WatchID)
+	}
+}
+
+func (e *Engine) retryDeliveriesLocked(projectID string) {
+	e.deadlines.Upsert(watch.KindSubscriptionDelivery, projectID, e.clock.Now().Add(retryDelays[len(retryDelays)-1]))
 }
 
 func (e *Engine) deliverEnvelope(ctx context.Context, env DeliveryEnvelope) error {
@@ -468,10 +492,12 @@ func (e *Engine) deliverEnvelope(ctx context.Context, env DeliveryEnvelope) erro
 // explicitly retires terminal work.
 func (e *Engine) drainParkedDeliveries(ctx context.Context, projectID string) {
 	e.mu.Lock()
-	queue := slices.Clone(e.parkedQueue[projectID])
+	queue := e.parkedQueue[projectID]
+	delete(e.parkedQueue, projectID)
 	e.mu.Unlock()
 
 	var remainingQueue []string
+	failed := false
 	for _, watchID := range queue {
 		e.mu.Lock()
 		sub := e.subsByID[watchID]
@@ -479,8 +505,10 @@ func (e *Engine) drainParkedDeliveries(ctx context.Context, projectID string) {
 			e.mu.Unlock()
 			continue
 		}
-		// Snapshot parked envelopes WITHOUT discarding them yet.
-		envelopes := slices.Clone(sub.ParkedEnvelopes)
+		// Another delivery may park while this one runs, so take these out and
+		// put back in front what still waits.
+		envelopes := sub.ParkedEnvelopes
+		sub.ParkedEnvelopes = nil
 		subState := sub.State
 		subTerminal := sub.Terminal
 		e.mu.Unlock()
@@ -522,11 +550,8 @@ func (e *Engine) drainParkedDeliveries(ctx context.Context, projectID string) {
 					_ = e.store.CommitPresentation(ctx, sub.WatchID, env.PresentationID)
 				}
 			}
-			e.mu.Lock()
-			sub.ParkedEnvelopes = keepForRetry
-			sub.DeliveryParked = len(keepForRetry) > 0
-			e.mu.Unlock()
-			if len(keepForRetry) > 0 {
+			failed = failed || len(keepForRetry) > 0
+			if e.repark(sub, keepForRetry) {
 				remainingQueue = append(remainingQueue, watchID)
 			}
 			continue
@@ -554,6 +579,7 @@ func (e *Engine) drainParkedDeliveries(ctx context.Context, projectID string) {
 			if authErr != nil {
 				if errors.Is(authErr, ErrAuthorityOutage) {
 					// Transient outage: retain pending ownership without disclosing or retiring.
+					failed = true
 					stillParked = append(stillParked, env)
 					continue
 				}
@@ -621,40 +647,42 @@ func (e *Engine) drainParkedDeliveries(ctx context.Context, projectID string) {
 				}
 			}
 
-			if err := e.deliverEnvelope(ctx, prepEnv); err != nil {
+			if err := e.confirmDelivery(ctx, sub, prepEnv); err != nil {
 				rollbackPins()
+				failed = true
 				stillParked = append(stillParked, env)
-				continue
-			}
-			if prepEnv.PresentationID != "" {
-				if e.store != nil {
-					if err := e.store.CommitPresentation(ctx, sub.WatchID, prepEnv.PresentationID); err != nil {
-						rollbackPins()
-						stillParked = append(stillParked, env)
-						continue
-					}
-				}
-				if prepEnv.RetainedBodyHandle != "" && e.retained != nil {
-					_ = e.retained.DeleteRetainedRows(ctx, prepEnv.RetainedBodyHandle)
-				}
-				e.mu.Lock()
-				sub.PresentationCommittedID = prepEnv.PresentationID
-				e.mu.Unlock()
 			}
 		}
 
-		e.mu.Lock()
-		sub.ParkedEnvelopes = stillParked
-		sub.DeliveryParked = len(stillParked) > 0
-		e.mu.Unlock()
-		if len(stillParked) > 0 {
+		if e.repark(sub, stillParked) {
 			remainingQueue = append(remainingQueue, watchID)
 		}
 	}
 
 	e.mu.Lock()
+	for _, watchID := range e.parkedQueue[projectID] {
+		if !slices.Contains(remainingQueue, watchID) {
+			remainingQueue = append(remainingQueue, watchID)
+		}
+	}
 	e.parkedQueue[projectID] = remainingQueue
+	if failed {
+		e.retryDeliveriesLocked(projectID)
+	}
 	e.mu.Unlock()
+	if failed {
+		e.scheduled()
+	}
+}
+
+// repark puts deliveries back in front of any parked since and reports whether
+// some wait.
+func (e *Engine) repark(sub *Subscription, envelopes []DeliveryEnvelope) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sub.ParkedEnvelopes = append(envelopes, sub.ParkedEnvelopes...)
+	sub.DeliveryParked = len(sub.ParkedEnvelopes) > 0
+	return sub.DeliveryParked
 }
 
 func (e *Engine) expireRetrievalLocked(entry *RetrievalEntry) {

@@ -48,6 +48,9 @@ const (
 	KindProducerReplay
 	KindWaitDeadline
 	KindSubscriptionDue
+	// KindSubscriptionDelivery retries deliveries the host did not take; its ID
+	// is the project.
+	KindSubscriptionDelivery
 )
 
 // DeadlineKey identifies one deadline: what it fires, and for which subject.

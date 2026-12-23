@@ -57,7 +57,9 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	})
 	keyProvider := newAppWatchKeyProvider(b.identity.Token)
 
+	pump := &watchQueryPump{store: store, evaluator: evaluator, wake: make(chan struct{}, 1)}
 	engine := queryengine.NewEngine(queryengine.Config{
+		OnScheduled:       pump.signal,
 		Clock:             watch.RealClock{},
 		Catalog:           catalog,
 		Evaluator:         evaluator,
@@ -91,14 +93,13 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		})
 	}
 
-	pump := &watchQueryPump{engine: engine, store: store, evaluator: evaluator, wake: make(chan struct{}, 1)}
+	pump.engine = engine
 	if b.events != nil {
 		pump.hub = b.events.Hub
 	}
 	b.storage.SetWatchWakeHintHandler(func([]db.WakeHintEntry) { pump.signal() })
 	evaluator.SetObservedWakeHandler(func(storeKey queryengine.StoreKey, rev int64) {
 		engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceData, Store: storeKey, Revision: rev})
-		pump.signal()
 	})
 	b.watchQueries = pump
 
