@@ -1,14 +1,11 @@
 package scratchexport
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -34,52 +31,22 @@ func buildReceipt(intent PublicationIntent, version FileVersion) Receipt {
 	}
 }
 
-func writeIntent(hostMetaRoot, intentRel string, intent PublicationIntent) error {
-	data, err := json.Marshal(intent)
-	if err != nil {
-		return fmt.Errorf("marshal publication intent: %w", err)
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: hostMetaRoot, Rel: filepath.FromSlash(intentRel)},
-		Source:   bytes.NewReader(data),
-		Mode:     0o600,
-		DirMode:  0o700,
-	})
-	return err
-}
-
-func verifyStagedRegularFile(scratchRoot, stagedRel string, expectedBytes int64) (string, *scratch.StatFingerprint, error) {
+// verifyStagedRegularFile returns the identity of the file that was staged.
+func verifyStagedRegularFile(scratchRoot, stagedRel string, expectedBytes int64) (string, error) {
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	defer func() { _ = root.Close() }()
 
 	st, err := root.Stat(stagedRel, false, nil)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if !st.Mode.IsRegular() || (st.POSIX && st.Links != 1) || st.Size != expectedBytes {
-		return "", nil, fmt.Errorf("%w: staged file verification failed", ErrProvenanceMismatch)
+		return "", fmt.Errorf("%w: staged file verification failed", ErrProvenanceMismatch)
 	}
-	f, err := root.Open(stagedRel)
-	if err != nil {
-		return "", nil, err
-	}
-	info, statErr := f.Stat()
-	_ = f.Close()
-	if statErr != nil {
-		return "", nil, statErr
-	}
-	id, err := fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
-	if err != nil {
-		return "", nil, err
-	}
-	var fpPtr *scratch.StatFingerprint
-	if fp, ok := scratch.StatFingerprintFromInfo(info); ok {
-		fpPtr = &fp
-	}
-	return id, fpPtr, nil
+	return fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
 }
 
 func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64, expectedIdentity, expectedSHA string) (FileVersion, error) {
@@ -90,6 +57,9 @@ func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64
 	defer func() { _ = root.Close() }()
 
 	st, err := root.Stat(destRel, false, nil)
+	if errors.Is(err, fs.ErrNotExist) {
+		return FileVersion{}, fmt.Errorf("%w: published file is gone", ErrProvenanceMismatch)
+	}
 	if err != nil {
 		return FileVersion{}, err
 	}
@@ -117,7 +87,10 @@ func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64
 	}
 	if expectedSHA != "" {
 		digest, err := hashReader(f)
-		if err != nil || digest != expectedSHA {
+		if err != nil {
+			return FileVersion{}, err
+		}
+		if digest != expectedSHA {
 			return FileVersion{}, fmt.Errorf("%w: published digest differs from staged file", ErrProvenanceMismatch)
 		}
 	}
@@ -162,88 +135,50 @@ func mapPublishError(scratchRoot string, dest scratch.Destination, err error) er
 	return err
 }
 
-// removeStagedFile deletes ONLY the exact validated private staging path whose
-// held descriptor identity (via fspath.FileIdentity), stat fingerprint, and
-// SHA-256 all match the recorded staged file. It fails closed whenever
-// expectedIdentity or expectedStat is absent, so a file is never deleted merely
-// because its contents match (including same-byte different-inode replacements
-// before or after identity binding).
-func removeStagedFile(scratchRoot, stagedRel, expectedIdentity, expectedSHA string, expectedStat *scratch.StatFingerprint) error {
-	if expectedIdentity == "" || expectedStat == nil {
-		// If staging failed before any temp entry was created, nothing exists to clean up.
-		if _, err := os.Lstat(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel))); errors.Is(err, fs.ErrNotExist) {
-			return fs.ErrNotExist
-		}
-		return fmt.Errorf("%w: missing bound staged identity or stat fingerprint", ErrProvenanceMismatch)
+// removeStagedFile deletes the staged file of intent, and nothing else that may
+// be at its path: the bytes must be the export's, and so must the file itself
+// once its identity is known. A path with nothing there is already clean.
+func removeStagedFile(scratchRoot string, intent PublicationIntent) error {
+	rel := filepath.FromSlash(intent.stagedRel())
+	if _, err := os.Lstat(filepath.Join(scratchRoot, rel)); errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return fseffect.Remove(fseffect.RemoveRequest{
-		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(stagedRel)},
+	err := fseffect.Remove(fseffect.RemoveRequest{
+		Location: fseffect.Location{Root: scratchRoot, Rel: rel},
 		BeforeCommit: func(target fseffect.Target) error {
 			info, err := target.Lstat()
-			if err != nil || !info.Mode().IsRegular() {
-				return ErrProvenanceMismatch
+			if err != nil {
+				return err
 			}
-			liveFP, ok := scratch.StatFingerprintFromInfo(info)
-			if !ok ||
-				liveFP.Dev != expectedStat.Dev ||
-				liveFP.Ino != expectedStat.Ino ||
-				liveFP.Size != expectedStat.Size ||
-				liveFP.Mode != expectedStat.Mode ||
-				liveFP.MtimeSec != expectedStat.MtimeSec ||
-				liveFP.MtimeNsec != expectedStat.MtimeNsec {
+			if !info.Mode().IsRegular() || info.Size() != intent.Bytes {
 				return ErrProvenanceMismatch
 			}
 			f, err := target.Open()
 			if err != nil {
-				return ErrProvenanceMismatch
+				return err
 			}
 			defer func() { _ = f.Close() }()
-			actualID, idErr := fspath.FileIdentity(f)
-			if idErr != nil || !fspath.SameEntryAcrossRestart(expectedIdentity, actualID) {
-				return ErrProvenanceMismatch
-			}
-			if expectedSHA != "" {
-				digest, hashErr := hashReader(f)
-				if hashErr != nil || digest != expectedSHA {
+			if intent.StagedIdentity != "" {
+				actual, err := fspath.FileIdentity(f)
+				if err != nil {
+					return err
+				}
+				if !fspath.SameEntryAcrossRestart(intent.StagedIdentity, actual) {
 					return ErrProvenanceMismatch
 				}
 			}
+			digest, err := hashReader(f)
+			if err != nil {
+				return err
+			}
+			if digest != intent.SHA256 {
+				return ErrProvenanceMismatch
+			}
 			return nil
 		},
-	})
-}
-
-func removeFile(root, rel string) error {
-	err := fseffect.Remove(fseffect.RemoveRequest{
-		Location: fseffect.Location{Root: root, Rel: filepath.FromSlash(rel)},
 	})
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err
-}
-
-func findIntentForOccurrence(hostMetaRoot, sessionID, invocationID string) (string, PublicationIntent, bool, error) {
-	intentsDirAbs := filepath.Join(hostMetaRoot, intentsSubdir)
-	entries, err := os.ReadDir(intentsDirAbs)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", PublicationIntent{}, false, nil
-	}
-	if err != nil {
-		return "", PublicationIntent{}, false, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		rel := intentsSubdir + "/" + entry.Name()
-		intent, loadErr := loadIntent(hostMetaRoot, rel)
-		if loadErr != nil {
-			continue
-		}
-		if intent.SessionID == sessionID && intent.InvocationID == invocationID {
-			return rel, intent, true, nil
-		}
-	}
-	return "", PublicationIntent{}, false, nil
 }

@@ -1,6 +1,10 @@
-// Package scratchexport implements rooted, descriptor-safe, atomic no-clobber
-// staging, boundary framing, quota enforcement, origin/custody binding, and
-// intent-based crash recovery for saving tool results to session scratch.
+// Package scratchexport saves tool results as new files in session scratch.
+//
+// One export at a time holds a scratch folder. Its commit point is the rename
+// that makes the file visible: until then a stop or an error leaves no file and
+// is recorded as a failure; from then on the export has happened and the rest
+// runs to its end. An intent on disk carries an interrupted export across a
+// restart.
 package scratchexport
 
 import (
@@ -43,8 +47,14 @@ var (
 	ErrOutcomePersistence = errors.New("scratch export outcome persistence failed")
 	// ErrRecordedExportFailed marks a replay of an occurrence whose prior export failed.
 	ErrRecordedExportFailed = errors.New("recorded scratch export failed")
-	// ErrCleanupFailed marks a guarded staged temp cleanup failure where recovery evidence is preserved.
+	// ErrCleanupFailed marks a staged file that could not be removed after its export failed.
 	ErrCleanupFailed = errors.New("scratch export staged temp cleanup failed")
+	// ErrWriteNotAuthorized marks a save_as request the session may not write to scratch.
+	ErrWriteNotAuthorized = errors.New("scratch export write is not authorized under current posture")
+	// ErrScratchUnavailable marks a save_as request in a call without a session scratch folder.
+	ErrScratchUnavailable = errors.New("session scratch is unavailable for export")
+	// ErrInterrupted marks an export the host stopped before its file was ready.
+	ErrInterrupted = errors.New("scratch export was interrupted before its file was ready")
 )
 
 // ErrorCode maps a scratch export error to its policy code.

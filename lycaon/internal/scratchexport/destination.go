@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
-	"unicode"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -94,24 +93,4 @@ func classifyExistingTarget(relPath string, st fseffect.EntryStat) error {
 	default:
 		return fmt.Errorf("%w: %s", ErrDestinationExists, relPath)
 	}
-}
-
-// expectedStagedRel returns the exact validated private staging path for intentID.
-func expectedStagedRel(intentID string) (string, error) {
-	if !validSingleToken(intentID) {
-		return "", fmt.Errorf("%w: invalid intent id %q", ErrProvenanceMismatch, intentID)
-	}
-	return stageSubdir + "/" + intentID + ".tmp", nil
-}
-
-func validSingleToken(s string) bool {
-	if s == "" || s == "." || s == ".." {
-		return false
-	}
-	for _, r := range s {
-		if r == '/' || r == '\\' || r == 0 || unicode.IsControl(r) || unicode.IsSpace(r) {
-			return false
-		}
-	}
-	return true
 }

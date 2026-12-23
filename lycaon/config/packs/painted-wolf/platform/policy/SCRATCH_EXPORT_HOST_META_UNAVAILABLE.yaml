@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_HOST_META_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: Host scratch export metadata storage is unavailable.
-what: The host could not access durable metadata storage for scratch export custody.
-cause: The session's host-owned export metadata directory is unavailable or unwritable.
-why: Scratch export requires host-owned metadata to enforce custody, quota, and replay invariants.
-fix: Use any preserved inline operation result without re-running a consuming or side-effecting operation. Omit save_as on pre-execution rejections or independently justified new calls.
-instead: Use the preserved inline result or omit save_as before execution
+message: 'Results cannot be saved to @scratch in this session right now.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Call the tool without `save_as`.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

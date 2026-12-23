@@ -1,25 +1,16 @@
 package scratchexport
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"path/filepath"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
-const (
-	outcomeSubdir        = "outcomes"
-	maxOutcomeRecordSize = 4 << 20
-)
+const outcomeSubdir = "outcomes"
 
 // MetaRootResolver returns the host-private export metadata root of a session.
 type MetaRootResolver func(ctx context.Context, sessionID string) (string, error)
@@ -65,20 +56,7 @@ func (s FileOutcomes) RecordExportOutcome(ctx context.Context, sessionID, invoca
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(outcomeFile{SessionID: sessionID, InvocationID: invocationID, Outcome: outcome})
-	if err != nil {
-		return err
-	}
-	if len(raw) > maxOutcomeRecordSize {
-		return fmt.Errorf("%w: export outcome exceeds %d bytes", ErrOutcomePersistence, maxOutcomeRecordSize)
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location:  fseffect.Location{Root: root, Rel: filepath.FromSlash(outcomeRel(sessionID, invocationID))},
-		Source:    bytes.NewReader(raw),
-		Mode:      0o600,
-		DirMode:   0o700,
-		NoReplace: true,
-	})
+	err = writeRecord(root, outcomeRel(sessionID, invocationID), outcomeFile{SessionID: sessionID, InvocationID: invocationID, Outcome: outcome}, true)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
@@ -98,29 +76,13 @@ func (s FileOutcomes) LookupExportOutcome(ctx context.Context, sessionID, invoca
 	if err != nil {
 		return ExportOutcome{}, false, err
 	}
-	root, err := fseffect.OpenReadRoot(rootPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return ExportOutcome{}, false, nil
-	}
-	if err != nil {
-		return ExportOutcome{}, false, err
-	}
-	defer func() { _ = root.Close() }()
-	f, err := root.Open(filepath.FromSlash(outcomeRel(sessionID, invocationID)))
-	if errors.Is(err, fs.ErrNotExist) {
-		return ExportOutcome{}, false, nil
-	}
-	if err != nil {
-		return ExportOutcome{}, false, err
-	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, maxOutcomeRecordSize+1))
-	if err != nil {
-		return ExportOutcome{}, false, err
-	}
 	var rec outcomeFile
-	if len(raw) > maxOutcomeRecordSize || json.Unmarshal(raw, &rec) != nil || rec.SessionID != sessionID || rec.InvocationID != invocationID {
-		return ExportOutcome{}, false, fmt.Errorf("%w: recorded export outcome is unreadable", ErrOutcomePersistence)
+	found, err := readRecord(rootPath, outcomeRel(sessionID, invocationID), &rec)
+	if err != nil {
+		return ExportOutcome{}, false, fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
 	}
-	return rec.Outcome, true, nil
+	if found && (rec.SessionID != sessionID || rec.InvocationID != invocationID) {
+		return ExportOutcome{}, false, fmt.Errorf("%w: %w", ErrOutcomePersistence, errRecordUnreadable)
+	}
+	return rec.Outcome, found, nil
 }

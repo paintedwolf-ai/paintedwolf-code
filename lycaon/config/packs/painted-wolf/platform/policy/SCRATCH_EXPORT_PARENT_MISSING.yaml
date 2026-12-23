@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_PARENT_MISSING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: The parent directory for the scratch export destination does not exist.
-what: A required parent directory inside @scratch is missing.
-cause: The requested nested relative destination points under a directory that does not exist.
-why: Scratch export verifies parent directory ownership and rejects missing intermediate paths when disallowed.
-fix: If rejected before execution, use a top-level filename in @scratch or an existing @scratch directory. If the operation already completed, use the preserved inline result without re-running it.
-instead: Use the preserved result if already run, or target an existing @scratch directory
+message: 'The folder in that path does not exist in @scratch.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Create the folder first, or choose a path in a folder that exists.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

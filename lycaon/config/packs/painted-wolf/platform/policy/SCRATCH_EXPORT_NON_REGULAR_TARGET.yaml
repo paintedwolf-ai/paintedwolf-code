@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_NON_REGULAR_TARGET"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: Scratch export refused a non-regular filesystem target.
-what: The requested @scratch destination is a directory or special file rather than a regular file.
-cause: A directory, FIFO, socket, or other non-regular entry exists at the destination path.
-why: save_as only publishes regular files to prevent unexpected side effects on special filesystem nodes.
-fix: If rejected before execution, choose a new regular filename inside @scratch. If the operation already completed, use the preserved inline result without re-running it.
-instead: Use the preserved result if already run, or pick a regular @scratch filename
+message: 'That path in @scratch is a folder or a special file.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Choose a path for a new file.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

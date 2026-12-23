@@ -151,14 +151,8 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			SessionID:  tctx.Identity.SessionID,
 		})
 		result.Rerank = rerankLedger.Receipt()
-		if host, denied := egressgate.Denied(ctx); denied {
-			return "", hostDeniedReject(host)
-		}
-		if fault, ok := SecretScreenFaulted(ctx); ok {
-			return "", secretScreenFaultReject(fault)
-		}
-		if denied, ok := SecretScreenDenied(ctx); ok {
-			return "", secretScreenRejectFromErr(denied)
+		if err := refusedRequest(ctx); err != nil {
+			return "", err
 		}
 		if !result.OK && len(result.ProvidersSkipped) > 0 {
 			statuses := make([]string, 0, len(result.ProvidersSkipped))

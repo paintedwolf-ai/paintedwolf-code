@@ -2,7 +2,6 @@ package webresearch
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/scratchexport"
@@ -41,6 +40,10 @@ func exportFetchURLResult(
 	cached bool,
 	fallbackInline string,
 ) (string, error) {
+	// A refused fetch leaves nothing behind, so the refusal comes first.
+	if err := refusedRequest(ctx); err != nil {
+		return "", err
+	}
 	selected := selectFetchExportText(res.Text, offset, limit)
 	origTotal := int64(len(selected))
 	totalLines := 0
@@ -78,13 +81,8 @@ func exportFetchURLResult(
 	if strings.TrimSpace(res.Title) != "" {
 		meta["title"] = res.Title
 	}
-	var formatted string
 	formatFn := func(receipt scratchexport.Receipt) (string, error) {
-		out, err := scratchexport.FormatSavedEnvelope(receipt, meta)
-		if err == nil {
-			formatted = out
-		}
-		return out, err
+		return scratchexport.FormatSavedEnvelope(receipt, meta)
 	}
 	fallbackFn := func(exportErr error) string {
 		return scratchexport.AttachExportFailure(fallbackInline, rawDest, exportErr)
@@ -97,16 +95,7 @@ func exportFetchURLResult(
 		return framed, fErr
 	}, formatFn, fallbackFn)
 	if err != nil {
-		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
-			if formatted != "" {
-				return formatted, nil
-			}
-			return scratchexport.FormatSavedEnvelope(receipt, meta)
-		}
 		return fallbackFn(err), nil
 	}
-	if formatted != "" {
-		return formatted, nil
-	}
-	return scratchexport.FormatSavedEnvelope(receipt, meta)
+	return formatFn(receipt)
 }

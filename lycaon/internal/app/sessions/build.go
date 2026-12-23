@@ -184,19 +184,8 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 // newScratchExport saves tool results into the session work areas folders
 // locates, within one session's quota.
 func newScratchExport(folders *scratch.Folders) *scratchexport.Service {
-	scratchQuota := scratchexport.NewSessionQuota(256 << 20)
-	scratchQuota.SetDiskUsageFunc(func(ctx context.Context, sessionID string) (int64, error) {
-		scratchDir, _, exists, err := folders.ExistingScratchExportDirs(ctx, sessionID)
-		if err != nil {
-			return 0, err
-		}
-		if !exists || scratchDir == "" {
-			return 0, nil
-		}
-		return scratchexport.MeasureScratchDirBytes(ctx, scratchDir)
-	})
 	return scratchexport.NewService(
-		scratchQuota,
+		scratchexport.NewSessionQuota(256<<20),
 		scratchexport.FileOutcomes{MetaRoot: func(ctx context.Context, sessionID string) (string, error) {
 			_, metaRoot, exists, err := folders.ExistingScratchExportDirs(ctx, sessionID)
 			if err != nil || !exists {

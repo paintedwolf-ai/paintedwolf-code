@@ -25,13 +25,7 @@ func SaveAsArg(args map[string]any) (string, bool, error) {
 	}
 	s, ok := raw.(string)
 	if !ok || strings.TrimSpace(s) == "" {
-		return "", true, &toolrejection.ToolReject{
-			Code: policycode.ToolArgsInvalid,
-			Data: map[string]any{
-				"field":  scratchexport.SaveAsArgName,
-				"reason": "save_as must be a non-empty relative path inside @scratch",
-			},
-		}
+		return "", true, MapSaveAsReject(s, fmt.Errorf("%w: save_as is not a non-empty string", scratchexport.ErrInvalidDestination))
 	}
 	return s, true, nil
 }
@@ -199,6 +193,28 @@ func PublishSaveAsWithResponse(
 	})
 }
 
+// RefuseSaveAs settles save_as for a completed operation whose result cannot be
+// written as a file, and returns the reply that says so.
+func RefuseSaveAs(ctx context.Context, tc ToolContext, rawDest, result string, cause error) string {
+	reply := scratchexport.AttachExportFailure(result, rawDest, cause)
+	invID, err := TrustedSaveAsInvocationID(tc)
+	if tc.Host.ScratchExport == nil || err != nil {
+		return reply
+	}
+	outcome, err := tc.Host.ScratchExport.Refuse(ctx, scratchexport.ServiceRequest{
+		SessionID:        tc.Identity.SessionID,
+		InvocationID:     invID,
+		ScratchRoot:      tc.Host.SessionScratchDir,
+		HostMetaRoot:     tc.Host.SessionScratchExportMetaDir,
+		Destination:      rawDest,
+		FallbackResponse: func(error) string { return reply },
+	}, cause)
+	if err != nil || outcome.ResponseBody == "" {
+		return reply
+	}
+	return outcome.ResponseBody
+}
+
 // SingleJSONExportFacts carries authoritative producer framing facts for
 // PublishSingleJSONResponse so saved receipts distinguish producer truncation,
 // totals, row counts, and continuation from exporter clipping, and apply any
@@ -217,8 +233,7 @@ type SingleJSONExportFacts struct {
 // directly to scratch publication before inline shortening. Transformed JSON
 // envelopes are never marked as exact source mappings by default. Both
 // success envelopes and post-consumption export failure fallbacks are
-// persisted atomically in ONE outcome write (zero two-write gap), and a
-// persistence failure never discards the original operation outcome.
+// persisted atomically in ONE outcome write (zero two-write gap).
 func PublishSingleJSONResponse(
 	ctx context.Context,
 	tc ToolContext,
@@ -239,15 +254,12 @@ func PublishSingleJSONResponse(
 		}
 		return s
 	}
-	var formatted string
 	formatFn := func(receipt scratchexport.Receipt) (string, error) {
 		out, err := scratchexport.FormatSavedEnvelope(receipt, metadata)
 		if err != nil {
 			return "", err
 		}
-		out = applyPost(out)
-		formatted = out
-		return out, nil
+		return applyPost(out), nil
 	}
 	fallbackFn := func(exportErr error) string {
 		return applyPost(scratchexport.AttachExportFailure(rawJSON, rawDest, exportErr))
@@ -263,29 +275,9 @@ func PublishSingleJSONResponse(
 		)
 	}, formatFn, fallbackFn)
 	if err != nil {
-		// If publication succeeded on disk and only durable outcome recording
-		// failed (durable intentPublished remains on disk for recovery), still
-		// return the formatted saved envelope without losing the operation!
-		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
-			if formatted != "" {
-				return formatted, nil
-			}
-			out, fErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
-			if fErr != nil {
-				return "", fErr
-			}
-			return applyPost(out), nil
-		}
 		return fallbackFn(err), nil
 	}
-	if formatted != "" {
-		return formatted, nil
-	}
-	out, fErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
-	if fErr != nil {
-		return "", fErr
-	}
-	return applyPost(out), nil
+	return formatFn(receipt)
 }
 
 // MapSaveAsReject translates a scratchexport error into a structured,
@@ -304,8 +296,7 @@ func MapSaveAsReject(rawDest string, err error) error {
 		BeforeEffect: true,
 		Retryable:    errors.Is(err, scratchexport.ErrInvalidDestination) || errors.Is(err, scratchexport.ErrParentMissing) || errors.Is(err, scratchexport.ErrDestinationExists),
 		Data: map[string]any{
-			"path":   scratchexport.SafeScratchDestDisplay(rawDest),
-			"detail": scratchexport.SafeRejectDetail(err),
+			"path": scratchexport.SafeScratchDestDisplay(rawDest),
 		},
 	}
 }

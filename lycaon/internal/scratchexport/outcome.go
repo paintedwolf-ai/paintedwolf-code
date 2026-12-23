@@ -1,6 +1,9 @@
 package scratchexport
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // Receipt describes a completed scratch export publication.
 type Receipt struct {
@@ -34,6 +37,13 @@ type ExportOutcome struct {
 	ErrorDetail  string   `json:"error_detail,omitempty"`
 }
 
+func (o ExportOutcome) receipt() (Receipt, error) {
+	if o.Succeeded && o.Receipt != nil {
+		return *o.Receipt, nil
+	}
+	return Receipt{}, fmt.Errorf("%w: %s (%s)", ErrRecordedExportFailed, o.ErrorCode, o.ErrorDetail)
+}
+
 // OutcomeRecorder persists the final export outcome alongside the originating
 // invocation occurrence. Implementations are supplied by CT06's durable
 // invocation_outcomes store.
@@ -46,15 +56,6 @@ type OutcomeRecorder interface {
 // recreating a missing working copy.
 type OutcomeLookup interface {
 	LookupExportOutcome(ctx context.Context, sessionID, invocationID string) (ExportOutcome, bool, error)
-}
-
-// OperationWithExport pairs a completed operation's original outcome/handle
-// with its export result so publication failure after operation completion
-// never reports the operation itself as failed.
-type OperationWithExport[T any] struct {
-	Operation T
-	Handle    string
-	Export    ExportOutcome
 }
 
 // NewExportFailure constructs a typed ExportOutcome for a failed publication.

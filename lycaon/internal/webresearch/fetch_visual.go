@@ -88,20 +88,11 @@ func handleFetchVisual(ctx context.Context, a fetchURLToolArgs, live fetchRespon
 	raw, _ := literaljson.Marshal(receipt)
 	noteRetrievedFrom(a.Tctx, live.URL)
 	if strings.TrimSpace(a.SaveAs) != "" {
-		unsupportedErr := fmt.Errorf("%w: visual image fetch cannot be exported as text via save_as", scratchexport.ErrInvalidFormat)
-		out := scratchexport.AttachExportFailure(string(raw), a.SaveAs, unsupportedErr)
-		if a.Tctx.Host.ScratchExport != nil {
-			if invID, invErr := tools.TrustedSaveAsInvocationID(a.Tctx); invErr == nil {
-				_ = a.Tctx.Host.ScratchExport.RecordFinalResponse(ctx, a.Tctx.Identity.SessionID, invID, scratchexport.ExportOutcome{
-					Destination:  scratchexport.SafeScratchDestDisplay(a.SaveAs),
-					Succeeded:    false,
-					ResponseBody: out,
-					ErrorCode:    scratchexport.ErrorCode(unsupportedErr).String(),
-					ErrorDetail:  scratchexport.SafeRejectDetail(unsupportedErr),
-				})
-			}
+		if err := refusedRequest(ctx); err != nil {
+			return "", nil, err
 		}
-		return out, nil, nil
+		cause := fmt.Errorf("%w: visual image fetch cannot be exported as text via save_as", scratchexport.ErrInvalidFormat)
+		return tools.RefuseSaveAs(ctx, a.Tctx, a.SaveAs, string(raw), cause), nil, nil
 	}
 	return string(raw), nil, nil
 }

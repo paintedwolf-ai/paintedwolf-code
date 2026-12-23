@@ -60,20 +60,29 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if err != nil {
 			return "", mapFetchToolErr(err)
 		}
-		if host, denied := egressgate.Denied(ctx); denied {
-			return "", hostDeniedReject(host)
-		}
-		if fault, ok := SecretScreenFaulted(ctx); ok {
-			return "", secretScreenFaultReject(fault)
-		}
-		if denied, ok := SecretScreenDenied(ctx); ok {
-			return "", secretScreenRejectFromErr(denied)
+		if err := refusedRequest(ctx); err != nil {
+			return "", err
 		}
 		if deps.FetchWarmHook != nil && fetched != nil {
 			deps.FetchWarmHook(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID, fetched.URL, fetched.Title, projectDirFrom(tctx))
 		}
 		return appendSecretReceipt(ctx, out), nil
 	})
+}
+
+// refusedRequest returns the refusal the outbound gate or secret screening
+// recorded for this call, if any.
+func refusedRequest(ctx context.Context) error {
+	if host, denied := egressgate.Denied(ctx); denied {
+		return hostDeniedReject(host)
+	}
+	if fault, ok := SecretScreenFaulted(ctx); ok {
+		return secretScreenFaultReject(fault)
+	}
+	if denied, ok := SecretScreenDenied(ctx); ok {
+		return secretScreenRejectFromErr(denied)
+	}
+	return nil
 }
 
 // addressOrigin reports how the calling session or its chat came by exactly

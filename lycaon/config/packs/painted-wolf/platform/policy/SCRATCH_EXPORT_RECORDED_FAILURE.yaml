@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_RECORDED_FAILURE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: This invocation occurrence already recorded a terminal scratch export failure.
-what: Replaying the same invocation occurrence returned its previously recorded export failure.
-cause: The occurrence already settled with a terminal export error and cannot be replayed into a write under the same identity.
-why: Write-once occurrence settlement prevents duplicate producer execution or contradictory outcomes on replay.
-fix: Use the preserved operation result from the original outcome. Do not re-run a consuming or side-effecting operation; only start a separate call if a new operation is independently justified.
-instead: Use the preserved operation result without re-running the occurrence
+message: 'This same call ran before, and its result was not saved.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Make a new call only if you still need the result.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

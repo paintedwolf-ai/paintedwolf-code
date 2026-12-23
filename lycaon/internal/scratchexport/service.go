@@ -2,254 +2,141 @@ package scratchexport
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/scratch"
 )
-
-// ErrWriteNotAuthorized marks a save_as request denied by the current scratch-write posture
-// (such as Ask mode, read-only posture, or missing scratch-write authority).
-var ErrWriteNotAuthorized = errors.New("scratch export write is not authorized under current posture")
-
-// ErrScratchUnavailable marks a save_as request in an invocation without an accessible session scratch folder.
-var ErrScratchUnavailable = errors.New("session scratch is unavailable for export")
 
 // WriteAuthorizer rechecks whether the current invocation may create a new
 // regular file at dest inside session scratch under the active posture.
 type WriteAuthorizer func(ctx context.Context, dest scratch.Destination) error
 
-// ServiceRequest describes one tool-level save_as export routed through the
-// authoritative scratch export service.
+// ServiceRequest describes one result to save as a new file.
 type ServiceRequest struct {
-	SessionID              string
-	InvocationID           string
-	ScratchRoot            string
+	SessionID    string
+	InvocationID string
+	ScratchRoot  string
+	// HostMetaRoot holds the export's records, outside the scratch folder.
 	HostMetaRoot           string
 	Destination            string
 	ConfiguredSpillCeiling int64
 	ProducerLimit          int64
 	Origin                 OriginInput
-	AuthorizeWrite         WriteAuthorizer
-	Frame                  func(effectiveCeiling int64) (FramedPayload, error)
-	FormatResponse         func(receipt Receipt) (string, error)
-	FallbackResponse       func(exportErr error) string
+	// AuthorizeWrite is asked before the result is staged and again right
+	// before its file becomes visible.
+	AuthorizeWrite WriteAuthorizer
+	// Frame returns as much of the result as fits in effectiveCeiling bytes. It
+	// runs while the scratch folder is held and must not save another export.
+	Frame func(effectiveCeiling int64) (FramedPayload, error)
+	// FormatResponse renders the reply for a saved result.
+	FormatResponse func(receipt Receipt) (string, error)
+	// FallbackResponse renders the reply for a result that was not saved.
+	FallbackResponse func(exportErr error) string
 }
 
-// Service provides authoritative preflight, write-door authorization,
-// publication, custody inspection, and recovery for session scratch exports.
+// Service is the save_as entry point for tools: preflight, publication, origin
+// inspection, and recovery.
 type Service struct {
 	Publisher *Publisher
 }
 
-// NewService creates a scratch export service backed by quota and optional outcome recorder.
-func NewService(quota Quota, outcomes OutcomeRecorder) *Service {
-	return &Service{
-		Publisher: &Publisher{
-			Quota:    quota,
-			Outcomes: outcomes,
-		},
-	}
+// NewService creates a scratch export service bounded by quota.
+func NewService(quota *SessionQuota, outcomes OutcomeRecorder) *Service {
+	return &Service{Publisher: &Publisher{Quota: quota, Outcomes: outcomes}}
 }
 
-// Preflight validates scratch availability, write-door authorization, and the
-// live rooted destination BEFORE invoking any consuming/effectful producer.
+func (s *Service) available() bool { return s != nil && s.Publisher != nil }
+
+// Preflight checks scratch availability, permission, and the destination
+// before a tool produces anything.
 func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawDest string, authorize WriteAuthorizer) (scratch.Destination, error) {
-	if s == nil || s.Publisher == nil {
+	if !s.available() {
 		return scratch.Destination{}, ErrScratchUnavailable
 	}
-	scratchRoot = strings.TrimSpace(scratchRoot)
-	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
-	if scratchRoot == "" {
-		return scratch.Destination{}, ErrScratchUnavailable
-	}
-	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
-		return scratch.Destination{}, err
-	}
-	dest, err := scratch.NormalizeDestination(rawDest)
+	at, err := newExportFolders(scratchRoot, hostMetaRoot)
 	if err != nil {
 		return scratch.Destination{}, err
 	}
-	// Fail closed when no write authorizer is provided.
-	if authorize == nil {
-		return scratch.Destination{}, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
-	}
-	if err := authorize(ctx, dest); err != nil {
-		if errors.Is(err, ErrWriteNotAuthorized) {
-			return scratch.Destination{}, err
-		}
-		return scratch.Destination{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
-	}
-	return PreflightDestination(scratchRoot, rawDest)
+	return admitDestination(ctx, at.scratch, rawDest, authorize)
 }
 
-// LookupReplay checks whether (sessionID, invocationID) already has a recorded
-// or recoverable export outcome AFTER enforcing scratch availability, meta-root
-// validation, destination normalization, and write authorization. It never
-// runs PreflightDestination or recreates a missing working copy on replay, and
-// preserves the full recorded bounded ExportOutcome (including continuation,
-// metadata, warnings, and post-consumption export failures).
+// LookupReplay returns the recorded outcome of an invocation that already
+// exported, so it is answered without running its tool again.
 func (s *Service) LookupReplay(
 	ctx context.Context,
 	sessionID, invocationID, scratchRoot, hostMetaRoot, rawDest string,
 	authorize WriteAuthorizer,
 ) (scratch.Destination, ExportOutcome, bool, error) {
-	if s == nil || s.Publisher == nil {
+	if !s.available() {
 		return scratch.Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
 	}
-	scratchRoot = strings.TrimSpace(scratchRoot)
-	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
-	if scratchRoot == "" {
-		return scratch.Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
-	}
-	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
-		return scratch.Destination{}, ExportOutcome{}, false, err
-	}
-	dest, err := scratch.NormalizeDestination(rawDest)
+	at, err := newExportFolders(scratchRoot, hostMetaRoot)
 	if err != nil {
 		return scratch.Destination{}, ExportOutcome{}, false, err
 	}
-	if authorize == nil {
-		return scratch.Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
+	dest, err := authorizeDestination(ctx, rawDest, authorize)
+	if err != nil {
+		return scratch.Destination{}, ExportOutcome{}, false, err
 	}
-	if err := authorize(ctx, dest); err != nil {
-		if errors.Is(err, ErrWriteNotAuthorized) {
-			return scratch.Destination{}, ExportOutcome{}, false, err
-		}
-		return scratch.Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	invocationID = strings.TrimSpace(invocationID)
+	sessionID, invocationID = strings.TrimSpace(sessionID), strings.TrimSpace(invocationID)
 	if sessionID == "" || invocationID == "" {
 		return dest, ExportOutcome{}, false, nil
 	}
-	releaseSession := lockSessionShared(hostMetaRoot, sessionID)
-	defer releaseSession()
-	releaseOcc := lockOccurrence(hostMetaRoot, sessionID, invocationID)
-	defer releaseOcc()
-	if lookup, ok := s.Publisher.Outcomes.(OutcomeLookup); ok && lookup != nil {
-		outcome, found, lookupErr := lookup.LookupExportOutcome(ctx, sessionID, invocationID)
-		if lookupErr != nil {
-			return dest, ExportOutcome{}, true, lookupErr
-		}
-		if found {
-			return dest, outcome, true, nil
-		}
+	unlock, err := lockFolder(ctx, at.scratch)
+	if err != nil {
+		return dest, ExportOutcome{}, false, err
 	}
-	intentRel, intent, foundIntent, intentErr := findIntentForOccurrence(hostMetaRoot, sessionID, invocationID)
-	if intentErr != nil {
-		return dest, ExportOutcome{}, true, intentErr
+	defer unlock()
+	outcome, settled, err := s.Publisher.settleRecorded(ctx, at, sessionID, invocationID, authorize)
+	if settled {
+		// What could not be recorded is logged and stays in the intent.
+		return dest, outcome, true, nil
 	}
-	if !foundIntent {
-		return dest, ExportOutcome{}, false, nil
-	}
-	var rep RecoveryReport
-	settled, recErr := s.Publisher.recoverIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, &rep)
-	if recErr != nil {
-		// If persistence failed during recovery but intent already holds a
-		// settled bounded response, return it rather than re-running the producer.
-		if settled != nil && strings.TrimSpace(settled.ResponseBody) != "" {
-			out := ExportOutcome{
-				Destination:  settled.DisplayPath,
-				Succeeded:    settled.State == intentPublished,
-				Receipt:      settled.Receipt,
-				ResponseBody: settled.ResponseBody,
-				ErrorCode:    settled.FailureCode,
-				ErrorDetail:  settled.FailureDetail,
-			}
-			return dest, out, true, nil
-		}
-		return dest, ExportOutcome{}, true, recErr
-	}
-	if settled != nil && settled.Receipt != nil {
-		out := NewExportSuccess(*settled.Receipt)
-		out.ResponseBody = settled.ResponseBody
-		return dest, out, true, nil
-	}
-	if settled != nil && settled.State == intentFailed {
-		out := ExportOutcome{
-			Destination:  settled.DisplayPath,
-			Succeeded:    false,
-			ResponseBody: settled.ResponseBody,
-			ErrorCode:    settled.FailureCode,
-			ErrorDetail:  settled.FailureDetail,
-		}
-		return dest, out, true, nil
-	}
-	return dest, ExportOutcome{}, true, fmt.Errorf("%w: occurrence reconciled without receipt", ErrRecordedExportFailed)
+	return dest, ExportOutcome{}, false, err
 }
 
-// RecordFinalResponse persists the final bounded operation response (saved
-// envelope with continuation/metadata/warnings, or bounded inline fallback with
-// export_error) alongside the occurrence so replay preserves full fidelity.
-func (s *Service) RecordFinalResponse(ctx context.Context, sessionID, invocationID string, outcome ExportOutcome) error {
-	if s == nil || s.Publisher == nil || s.Publisher.Outcomes == nil {
-		return nil
+// Refuse settles an export that a tool cannot make, for cause, and returns the
+// outcome that stands. An export that already happened stays saved.
+func (s *Service) Refuse(ctx context.Context, req ServiceRequest, cause error) (ExportOutcome, error) {
+	if !s.available() {
+		return ExportOutcome{}, ErrScratchUnavailable
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	invocationID = strings.TrimSpace(invocationID)
-	if sessionID == "" || invocationID == "" {
-		return nil
+	at, intent, err := beginExport(req)
+	if err != nil {
+		return ExportOutcome{}, err
 	}
-	return s.Publisher.Outcomes.RecordExportOutcome(ctx, sessionID, invocationID, outcome)
+	unlock, err := lockFolder(ctx, at.scratch)
+	if err != nil {
+		return ExportOutcome{}, err
+	}
+	defer unlock()
+	refuse := func(context.Context, scratch.Destination) error { return cause }
+	outcome, settled, err := s.Publisher.settleRecorded(ctx, at, intent.SessionID, intent.InvocationID, refuse)
+	if settled {
+		return outcome, nil
+	}
+	if err != nil {
+		return ExportOutcome{}, err
+	}
+	body := ""
+	if req.FallbackResponse != nil {
+		body = req.FallbackResponse(cause)
+	}
+	outcome, _ = s.Publisher.settleFailed(ctx, at, intent.failed(cause, body))
+	return outcome, nil
 }
 
-// RecordTerminalDenial delegates to Publisher.RecordTerminalDenial so an
-// authorization denial remains durable even across SQLite persistence faults.
-func (s *Service) RecordTerminalDenial(ctx context.Context, hostMetaRoot, sessionID, invocationID, destRel, responseBody string, cause error) error {
-	if s == nil || s.Publisher == nil {
-		return ErrScratchUnavailable
-	}
-	return s.Publisher.RecordTerminalDenial(ctx, hostMetaRoot, sessionID, invocationID, destRel, responseBody, cause)
-}
-
-// Publish rechecks write-door authorization and publishes the framed payload
-// atomically with no-clobber semantics, custody binding, and quota accounting.
-// Same-occurrence replay is handled inside Publisher.Publish before live
-// destination-exists checks so an already-published occurrence replays cleanly.
+// Publish saves the framed result as a new file, once per invocation.
 func (s *Service) Publish(ctx context.Context, req ServiceRequest) (Receipt, error) {
-	if s == nil || s.Publisher == nil {
+	if !s.available() {
 		return Receipt{}, ErrScratchUnavailable
 	}
-	scratchRoot := strings.TrimSpace(req.ScratchRoot)
-	hostMetaRoot := strings.TrimSpace(req.HostMetaRoot)
-	if scratchRoot == "" {
-		return Receipt{}, ErrScratchUnavailable
-	}
-	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
-		return Receipt{}, err
-	}
-	dest, err := scratch.NormalizeDestination(req.Destination)
-	if err != nil {
-		return Receipt{}, err
-	}
-	if req.AuthorizeWrite == nil {
-		return Receipt{}, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
-	}
-	if err := req.AuthorizeWrite(ctx, dest); err != nil {
-		if errors.Is(err, ErrWriteNotAuthorized) {
-			return Receipt{}, err
-		}
-		return Receipt{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
-	}
-	return s.Publisher.Publish(ctx, PublishRequest{
-		SessionID:              req.SessionID,
-		InvocationID:           req.InvocationID,
-		ScratchRoot:            req.ScratchRoot,
-		HostMetaRoot:           req.HostMetaRoot,
-		Destination:            req.Destination,
-		ConfiguredSpillCeiling: req.ConfiguredSpillCeiling,
-		ProducerLimit:          req.ProducerLimit,
-		Origin:                 req.Origin,
-		Frame:                  req.Frame,
-		FormatResponse:         req.FormatResponse,
-		FallbackResponse:       req.FallbackResponse,
-	})
+	return s.Publisher.Publish(ctx, req)
 }
 
 // Inspect delegates to the host-authoritative provenance store.
 func (s *Service) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, verifyDigest bool) (CustodyAssessment, error) {
-	if s == nil || s.Publisher == nil {
+	if !s.available() {
 		return CustodyAssessment{}, ErrScratchUnavailable
 	}
 	return s.Publisher.Provenance.Inspect(hostMetaRoot, scratchRoot, sessionID, relPath, verifyDigest)
@@ -261,7 +148,7 @@ func (s *Service) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, 
 // digest and byte length; otherwise DeriveFromCopy downgrades to conservative
 // custody while preserving external/mixed classification.
 func (s *Service) RecordDerivedCopy(hostMetaRoot, scratchRoot string, src OriginRecord, destRel string, exactCopy bool) (OriginRecord, error) {
-	if s == nil || s.Publisher == nil {
+	if !s.available() {
 		return OriginRecord{}, ErrScratchUnavailable
 	}
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
@@ -282,20 +169,11 @@ func (s *Service) RecordDerivedCopy(hostMetaRoot, scratchRoot string, src Origin
 	return derived, nil
 }
 
-// Recover delegates to the publisher's serialized intent recovery.
-func (s *Service) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string) (RecoveryReport, error) {
-	if s == nil || s.Publisher == nil {
-		return RecoveryReport{}, ErrScratchUnavailable
+// Recover settles the exports of sessionID that a stop of the host left
+// unfinished.
+func (s *Service) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string, authorize WriteAuthorizer) error {
+	if !s.available() {
+		return ErrScratchUnavailable
 	}
-	return s.Publisher.Recover(ctx, hostMetaRoot, scratchRoot, sessionID)
-}
-
-// ForgetSession releases in-memory quota state for a deleted session.
-func (s *Service) ForgetSession(sessionID string) {
-	if s == nil || s.Publisher == nil || s.Publisher.Quota == nil {
-		return
-	}
-	if forgetter, ok := s.Publisher.Quota.(interface{ ForgetSession(string) }); ok {
-		forgetter.ForgetSession(strings.TrimSpace(sessionID))
-	}
+	return s.Publisher.Recover(ctx, hostMetaRoot, scratchRoot, sessionID, authorize)
 }

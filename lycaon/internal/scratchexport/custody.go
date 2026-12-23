@@ -1,18 +1,14 @@
 package scratchexport
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -218,17 +214,7 @@ func (ProvenanceStore) Record(hostMetaRoot string, rec OriginRecord) error {
 	if strings.TrimSpace(rec.SessionID) == "" || strings.TrimSpace(rec.RelPath) == "" {
 		return fmt.Errorf("%w: session and relative path are required", ErrInvalidDestination)
 	}
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return fmt.Errorf("marshal provenance record: %w", err)
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: hostMetaRoot, Rel: filepath.FromSlash(provenanceRelPath(rec.RelPath))},
-		Source:   bytes.NewReader(data),
-		Mode:     0o600,
-		DirMode:  0o700,
-	})
-	return err
+	return writeRecord(hostMetaRoot, provenanceRelPath(rec.RelPath), rec, false)
 }
 
 // Load reads the committed OriginRecord for relPath from hostMetaRoot and
@@ -241,31 +227,13 @@ func (ProvenanceStore) Load(hostMetaRoot, sessionID, relPath string) (OriginReco
 	if err != nil {
 		return OriginRecord{}, false, err
 	}
-	root, err := fseffect.OpenReadRoot(hostMetaRoot)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return OriginRecord{}, false, nil
-		}
-		return OriginRecord{}, false, err
-	}
-	defer func() { _ = root.Close() }()
-
-	f, err := root.Open(provenanceRelPath(dest.RelPath))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return OriginRecord{}, false, nil
-		}
-		return OriginRecord{}, false, err
-	}
-	defer func() { _ = f.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(f, 4<<20))
-	if err != nil {
-		return OriginRecord{}, false, err
-	}
 	var rec OriginRecord
-	if err := json.Unmarshal(data, &rec); err != nil {
-		return OriginRecord{}, false, fmt.Errorf("%w: corrupt provenance record: %w", ErrProvenanceMismatch, err)
+	found, err := readRecord(hostMetaRoot, provenanceRelPath(dest.RelPath), &rec)
+	if errors.Is(err, errRecordUnreadable) {
+		return OriginRecord{}, false, fmt.Errorf("%w: %w", ErrProvenanceMismatch, err)
+	}
+	if err != nil || !found {
+		return OriginRecord{}, false, err
 	}
 	if rec.SessionID != strings.TrimSpace(sessionID) {
 		return OriginRecord{}, false, ErrSessionMismatch
@@ -273,11 +241,11 @@ func (ProvenanceStore) Load(hostMetaRoot, sessionID, relPath string) (OriginReco
 	return rec, true, nil
 }
 
-// Inspect enforces the host custody boundary at first visibility, checking both
-// committed provenance and active host-owned ready/published intents (so files
-// visible immediately after rename, including after_rename crashes, carry their
-// custody boundary before recovery completes). It verifies regular file mode,
-// single-link status, exact file version, and exact bytes/digest.
+// Inspect reports where the file at relPath came from. Intents are read before
+// the record because an export writes its record before it removes its intent,
+// so a visible file always has at least one of them. An export whose file is
+// there governs it; otherwise a record that still matches does; otherwise every
+// origin the file may have had counts.
 func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, verifyDigest bool) (CustodyAssessment, error) {
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
 		return CustodyAssessment{}, err
@@ -286,21 +254,75 @@ func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath s
 	if err != nil {
 		return CustodyAssessment{}, err
 	}
-
-	rec, found, err := s.Load(hostMetaRoot, sessionID, dest.RelPath)
+	intents, err := intentsForDest(hostMetaRoot, strings.TrimSpace(sessionID), dest.RelPath)
 	if err != nil {
 		return CustodyAssessment{}, err
 	}
-	if found {
-		return inspectCommittedRecord(scratchRoot, dest.RelPath, rec, verifyDigest)
+	rec, recorded, err := s.Load(hostMetaRoot, sessionID, dest.RelPath)
+	if err != nil {
+		return CustodyAssessment{}, err
 	}
+	var possible []OriginRecord
+	for _, intent := range intents {
+		matches, exists := verifyFileMatchesIntent(scratchRoot, dest.RelPath, intent)
+		if !exists {
+			continue
+		}
+		origin := buildOriginRecord(intent, FileVersion{EntryIdentity: intent.StagedIdentity})
+		if matches && intent.State != intentFailed {
+			return assessOrigin(origin, false, true), nil
+		}
+		possible = append(possible, origin)
+	}
+	if recorded {
+		committed, err := inspectCommittedRecord(scratchRoot, dest.RelPath, rec, verifyDigest)
+		if err != nil || !committed.Mutated || len(possible) == 0 {
+			return committed, err
+		}
+		possible = append(possible, rec)
+	}
+	if len(possible) == 0 {
+		return CustodyAssessment{}, nil
+	}
+	return assessOrigin(joinOrigins(possible), true, len(intents) > 0), nil
+}
 
-	// Check active host-owned ready/published intents for first-visibility custody.
-	intent, intentFound, err := findIntentForDest(hostMetaRoot, sessionID, dest.RelPath)
-	if err != nil || !intentFound {
-		return CustodyAssessment{Found: false}, err
+// assessOrigin reports rec as it stands, or conservatively when the file no
+// longer matches it.
+func assessOrigin(rec OriginRecord, mutated, pending bool) CustodyAssessment {
+	custody := rec.Custody
+	if mutated {
+		custody = conservativeMutatedCustody(rec.Custody, rec.ExternalUntrusted)
 	}
-	return inspectPendingIntent(scratchRoot, dest.RelPath, intent)
+	return CustodyAssessment{
+		Found:             true,
+		Mutated:           mutated,
+		PendingIntent:     pending,
+		ExactMappingValid: rec.ExactMappingValid && !mutated,
+		ExternalUntrusted: rec.ExternalUntrusted,
+		Custody:           custody,
+		SourceURLs:        slices.Clone(rec.SourceURLs),
+		Record:            rec,
+	}
+}
+
+// joinOrigins describes a file that may have come from any of the origins: it
+// is external if one of them is, and maps exactly to none.
+func joinOrigins(origins []OriginRecord) OriginRecord {
+	joined := origins[0]
+	joined.SourceURLs = slices.Clone(joined.SourceURLs)
+	joined.Ranges, joined.ExactMappingValid = nil, false
+	joined.Custody = conservativeMutatedCustody(joined.Custody, joined.ExternalUntrusted)
+	for _, other := range origins[1:] {
+		joined.ExternalUntrusted = joined.ExternalUntrusted || other.ExternalUntrusted
+		joined.SourceURLs = append(joined.SourceURLs, other.SourceURLs...)
+		if custody := conservativeMutatedCustody(other.Custody, other.ExternalUntrusted); custody != joined.Custody {
+			joined.Custody = CustodyMixed
+		}
+	}
+	slices.Sort(joined.SourceURLs)
+	joined.SourceURLs = slices.Compact(joined.SourceURLs)
+	return joined
 }
 
 func inspectCommittedRecord(scratchRoot, relPath string, rec OriginRecord, verifyDigest bool) (CustodyAssessment, error) {
@@ -333,59 +355,7 @@ func inspectCommittedRecord(scratchRoot, relPath string, rec OriginRecord, verif
 		}
 	}
 
-	if mutated {
-		return CustodyAssessment{
-			Found:             true,
-			Mutated:           true,
-			ExactMappingValid: false,
-			ExternalUntrusted: rec.ExternalUntrusted,
-			Custody:           conservativeMutatedCustody(rec.Custody, rec.ExternalUntrusted),
-			SourceURLs:        append([]string(nil), rec.SourceURLs...),
-			Record:            rec,
-		}, nil
-	}
-	return CustodyAssessment{
-		Found:             true,
-		Mutated:           false,
-		ExactMappingValid: rec.ExactMappingValid,
-		ExternalUntrusted: rec.ExternalUntrusted,
-		Custody:           rec.Custody,
-		SourceURLs:        append([]string(nil), rec.SourceURLs...),
-		Record:            rec,
-	}, nil
-}
-
-func inspectPendingIntent(scratchRoot, relPath string, intent PublicationIntent) (CustodyAssessment, error) {
-	origin := NormalizeOrigin(intent.Origin)
-	matches, exists := verifyFileMatchesIntent(scratchRoot, relPath, intent.StagedIdentity, intent.Bytes, intent.SHA256)
-	if !exists {
-		return CustodyAssessment{Found: false}, nil
-	}
-	rec := buildOriginRecord(intent, FileVersion{EntryIdentity: intent.StagedIdentity})
-	// A failed post-rename intent or mismatched file carries conservative custody
-	// and never grants exact source mapping.
-	if intent.State == intentFailed || !matches {
-		return CustodyAssessment{
-			Found:             true,
-			Mutated:           true,
-			PendingIntent:     true,
-			ExactMappingValid: false,
-			ExternalUntrusted: origin.ExternalUntrusted,
-			Custody:           conservativeMutatedCustody(origin.Custody, origin.ExternalUntrusted),
-			SourceURLs:        append([]string(nil), origin.SourceURLs...),
-			Record:            rec,
-		}, nil
-	}
-	return CustodyAssessment{
-		Found:             true,
-		Mutated:           false,
-		PendingIntent:     true,
-		ExactMappingValid: origin.ExactMappingValid,
-		ExternalUntrusted: origin.ExternalUntrusted,
-		Custody:           origin.Custody,
-		SourceURLs:        append([]string(nil), origin.SourceURLs...),
-		Record:            rec,
-	}, nil
+	return assessOrigin(rec, mutated, false), nil
 }
 
 func conservativeMutatedCustody(base CustodyClass, external bool) CustodyClass {
@@ -396,54 +366,6 @@ func conservativeMutatedCustody(base CustodyClass, external bool) CustodyClass {
 		return CustodyExternal
 	}
 	return CustodyOpaque
-}
-
-// InvalidateExactMapping marks an existing provenance record as derived/mutated,
-// clearing exact source mappings while preserving conservative external custody.
-func (s ProvenanceStore) InvalidateExactMapping(hostMetaRoot, sessionID, relPath string) error {
-	rec, found, err := s.Load(hostMetaRoot, sessionID, relPath)
-	if err != nil || !found {
-		return err
-	}
-	rec.ExactMappingValid = false
-	if !rec.ExternalUntrusted {
-		rec.Custody = CustodyOpaque
-	}
-	for i := range rec.Ranges {
-		rec.Ranges[i].ExactMapping = false
-	}
-	return s.Record(hostMetaRoot, rec)
-}
-
-func findIntentForDest(hostMetaRoot, sessionID, destRel string) (PublicationIntent, bool, error) {
-	intentsDirAbs := filepath.Join(hostMetaRoot, intentsSubdir)
-	entries, err := os.ReadDir(intentsDirAbs)
-	if errors.Is(err, fs.ErrNotExist) {
-		return PublicationIntent{}, false, nil
-	}
-	if err != nil {
-		return PublicationIntent{}, false, err
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		intent, loadErr := loadIntent(hostMetaRoot, intentsSubdir+"/"+name)
-		if loadErr != nil {
-			continue
-		}
-		if intent.SessionID != strings.TrimSpace(sessionID) || intent.DestRel != destRel {
-			continue
-		}
-		if intent.State == intentReady || intent.State == intentPublished || (intent.State == intentFailed && intent.SHA256 != "") {
-			return intent, true, nil
-		}
-	}
-	return PublicationIntent{}, false, nil
 }
 
 func validateHostMetaRoot(hostMetaRoot, scratchRoot string) error {
