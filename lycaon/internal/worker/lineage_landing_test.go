@@ -326,7 +326,7 @@ func (h *lineageHistory) check(t *testing.T) {
 		if !ok || task.MergeStatus != h.jobs[id].status {
 			h.fail(t, "%s is %q, want %q", id, task.MergeStatus, h.jobs[id].status)
 		}
-		change := workerrecords.ChangeState("")
+		change := ""
 		switch status := h.jobs[id].status; {
 		case status == api.WorkerMergeStatusMerged:
 			change = workerrecords.ChangeLanded
