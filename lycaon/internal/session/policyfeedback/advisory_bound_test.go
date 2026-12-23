@@ -532,16 +532,6 @@ func verifySameSessionGrantLossAndIsolation(
 		t.Fatalf("derived view file should remain intact on disk during authorization check: %v", err)
 	}
 
-	// Same-session eviction + fallback: after evicting the view, VerifyAndRepairView refuses
-	// and a subsequent advisory in the SAME session falls back cleanly to the recall handle.
-	parsedRel, ok := scratch.ParseResultOutputRel(rel)
-	if !ok {
-		t.Fatalf("unexpected sibling view rel path: %q", rel)
-	}
-	testutil.FailErr(t, "evict same-session view on grant loss", restartedViews.EvictView(t.Context(), f.sessionID, parsedRel.HostID, f.outputDir))
-	if err := restartedViews.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, rel); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
-		t.Fatalf("same-session view after grant loss err = %v, want ErrOutputViewNotFound", err)
-	}
 	// Subsequent advisory in the SAME session with lost file grant falls back cleanly to the recall handle.
 	revokedCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"recall"}, false, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID:        f.sessionID,

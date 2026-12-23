@@ -33,9 +33,8 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 		return nil
 	}
 	_, isResult := scratch.ParseResultOutputRel(relPath)
-	_, isReach := scratch.ParseReachOutputRel(relPath)
 	_, isLive := scratch.ParseLiveOutputRel(relPath)
-	if isResult || isReach || isLive {
+	if isResult || isLive {
 		err := m.presentView(ctx, sessionID, outputDir, relPath, true)
 		if isLive && errors.Is(err, ErrOutputViewNotFound) {
 			// The files of a running job get rows when it ends.
@@ -61,9 +60,6 @@ func (m *Manager) presentView(ctx context.Context, sessionID, outputDir, relPath
 	}
 	if !found {
 		return ErrOutputViewNotFound
-	}
-	if err := m.checkReachLocked(ctx, view, outputDir); err != nil {
-		return err
 	}
 	if m.intact(view, outputDir, reread) {
 		if view.Placement == PlacementPresent {
@@ -95,45 +91,22 @@ func (m *Manager) withdrawFileLocked(ctx context.Context, view View, outputDir s
 	return m.setPlacement(ctx, view, PlacementMadeWay)
 }
 
-// EnsureSessionViews withdraws the reach lists the session may no longer read,
+// EnsureSessionViews brings the output of the session's commands up to date
 // before a program can open outputDir. An unchanged file is not hashed again.
 func (m *Manager) EnsureSessionViews(ctx context.Context, sessionID, outputDir string) error {
-	if m == nil || m.database == nil {
-		return nil
-	}
 	sessionID = strings.TrimSpace(sessionID)
 	outputDir = strings.TrimSpace(outputDir)
-	if sessionID == "" || outputDir == "" {
+	repairer := m.commandRepairer()
+	if repairer == nil || sessionID == "" || outputDir == "" {
 		return nil
 	}
-	views, err := m.listViews(ctx, `session_id = ? AND origin = '`+OriginReach+`' AND placement <> 'made_way' ORDER BY host_id`, sessionID)
-	if err != nil {
-		return err
-	}
-	for _, view := range views {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		err := m.presentView(ctx, sessionID, outputDir, view.RelPath, false)
-		if err == nil || errors.Is(err, ErrOutputViewNotFound) {
-			continue
-		}
-		if errors.Is(err, ErrOutputViewUnavailable) && fileAbsent(view, outputDir) {
-			continue
-		}
-		return err
-	}
-	if repairer := m.commandRepairer(); repairer != nil {
-		return repairer.EnsureCommandOutputViews(ctx, sessionID, outputDir)
-	}
-	return nil
+	return repairer.EnsureCommandOutputViews(ctx, sessionID, outputDir)
 }
 
 func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDir string) error {
 	parsedResult, isResult := scratch.ParseResultOutputRel(view.RelPath)
-	parsedReach, isReach := scratch.ParseReachOutputRel(view.RelPath)
 	parsedLive, isLive := scratch.ParseLiveOutputRel(view.RelPath)
-	if !isResult && !isReach && !isLive {
+	if !isResult && !isLive {
 		return fmt.Errorf("%w: invalid view path %q", ErrOutputViewUnavailable, view.RelPath)
 	}
 	hostDataDir := project.HostDataDir(m.dataDir, view.ProjectID)
@@ -155,19 +128,13 @@ func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDi
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 	}
-	switch {
-	case isReach:
-		if err := scratch.PublishReachOutput(outputDir, parsedReach, reader); err != nil {
-			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
-		}
-	case isLive:
-		if err := scratch.PublishLiveOutputFile(outputDir, parsedLive, reader); err != nil {
-			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
-		}
-	default:
-		if err := scratch.PublishResultOutput(outputDir, parsedResult, reader); err != nil {
-			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
-		}
+	if isLive {
+		err = scratch.PublishLiveOutputFile(outputDir, parsedLive, reader)
+	} else {
+		err = scratch.PublishResultOutput(outputDir, parsedResult, reader)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 	}
 	m.verified.Forget(view.SessionID, view.RelPath)
 	return nil
@@ -229,9 +196,6 @@ func (m *Manager) removeTamperedDerived(view View, outputDir string) error {
 }
 
 func (m *Manager) removeDerivedFiles(view View, outputDir string) error {
-	if _, isReach := scratch.ParseReachOutputRel(view.RelPath); isReach {
-		return scratch.RemoveReachOutput(outputDir, view.HostID)
-	}
 	if parsedLive, isLive := scratch.ParseLiveOutputRel(view.RelPath); isLive {
 		return scratch.RemoveLiveOutputFile(outputDir, parsedLive)
 	}

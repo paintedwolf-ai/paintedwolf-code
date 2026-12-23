@@ -93,7 +93,7 @@ func assertDiskFileAbsent(t *testing.T, outputDir, relPath string) {
 	}
 }
 
-func TestThreeFamilyOutputViewsCoexistenceAndIsolation(t *testing.T) {
+func TestResultAndLiveFilesStayApart(t *testing.T) {
 	f := newFixture(t)
 	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 
@@ -116,94 +116,36 @@ func TestThreeFamilyOutputViewsCoexistenceAndIsolation(t *testing.T) {
 	})
 	testutil.FailErr(t, "publish result view", err)
 
-	// 2. Publish a reach view.
-	reachBody := "state: complete\nmatches: files=1 sites=1\npkg/a.go:12 Foo\n"
-	reachBlob, reachSHA := f.putRetainedBlob(t, reachBody)
-	reachView, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
-		SessionID:      f.sessionID,
-		ProjectID:      f.projectID,
-		OccurrenceKey:  "reach:SOURCE_WRITE_CALLS:scope-1:primary:1",
-		ToolName:       "SOURCE_WRITE_CALLS",
-		BlobRelPath:    reachBlob,
-		BlobSHA256:     reachSHA,
-		Representation: "text",
-		Complete:       true,
-		RetainedBytes:  int64(len(reachBody)),
-		OriginalBytes:  int64(len(reachBody)),
-		Origin:         outputviews.OriginReach,
-		OutputDir:      f.outputDir,
-	})
-	testutil.FailErr(t, "publish reach view", err)
+	// 2. Retain live ended sibling views.
+	liveOut, liveNet, liveStatus := retainThreeLiveLeaves(t, mgr, f, "job-two-fam")
+	liveOutRel := "jobs/job-two-fam/output.txt"
+	liveNetRel := "jobs/job-two-fam/network.jsonl"
+	liveStatusRel := "jobs/job-two-fam/status.json"
 
-	// 3. Retain live ended sibling views.
-	liveOut, liveNet, liveStatus := retainThreeLiveLeaves(t, mgr, f, "job-three-fam")
-	liveOutRel := "jobs/job-three-fam/output.txt"
-	liveNetRel := "jobs/job-three-fam/network.jsonl"
-	liveStatusRel := "jobs/job-three-fam/status.json"
-
-	// All three families coexist and verify cleanly.
+	// Both families coexist and verify cleanly.
 	assertDiskFileBytes(t, f.outputDir, resView.RelPath, []byte(resultBody))
-	assertDiskFileBytes(t, f.outputDir, reachView.RelPath, []byte(reachBody))
 	assertDiskFileBytes(t, f.outputDir, liveOutRel, liveOut)
 	assertDiskFileBytes(t, f.outputDir, liveNetRel, liveNet)
 	assertDiskFileBytes(t, f.outputDir, liveStatusRel, liveStatus)
 
-	// Delete one file from each family and confirm that a hold restores all three.
+	// Delete one file from each family and confirm that a hold restores both.
 	testutil.FailErr(t, "remove result file", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(resView.RelPath))))
-	testutil.FailErr(t, "remove reach file", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(reachView.RelPath))))
 	testutil.FailErr(t, "remove live file", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(liveOutRel))))
 	restoreAllFiles(t, mgr, f)
 
 	assertDiskFileBytes(t, f.outputDir, resView.RelPath, []byte(resultBody))
-	assertDiskFileBytes(t, f.outputDir, reachView.RelPath, []byte(reachBody))
 	assertDiskFileBytes(t, f.outputDir, liveOutRel, liveOut)
 
-	// Cross-session isolation across all three families.
+	// Cross-session isolation across both families.
 	otherDir := t.TempDir()
 	if err := mgr.VerifyAndRepairView(t.Context(), "sess-other", otherDir, resView.RelPath); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
 		t.Fatalf("cross-session result view err = %v, want ErrOutputViewNotFound", err)
 	}
-	if err := mgr.VerifyAndRepairView(t.Context(), "sess-other", otherDir, reachView.RelPath); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
-		t.Fatalf("cross-session reach view err = %v, want ErrOutputViewNotFound", err)
-	}
 	testutil.FailErr(t, "cross-session live view returns nil without exposing bytes", mgr.VerifyAndRepairView(t.Context(), "sess-other", otherDir, liveOutRel))
 	assertDiskFileAbsent(t, otherDir, liveOutRel)
-
-	// Evicting reach view removes only reach file; result and live remain intact on disk.
-	testutil.FailErr(t, "evict reach view", mgr.EvictView(t.Context(), f.sessionID, reachView.HostID, f.outputDir))
-	assertDiskFileAbsent(t, f.outputDir, reachView.RelPath)
-	assertDiskFileBytes(t, f.outputDir, resView.RelPath, []byte(resultBody))
-	assertDiskFileBytes(t, f.outputDir, liveOutRel, liveOut)
-	assertDiskFileBytes(t, f.outputDir, liveNetRel, liveNet)
-	assertDiskFileBytes(t, f.outputDir, liveStatusRel, liveStatus)
-
-	// Evicting result view removes only result dir; live leaves remain intact on disk.
-	testutil.FailErr(t, "evict result view", mgr.EvictView(t.Context(), f.sessionID, resView.HostID, f.outputDir))
-	assertDiskFileAbsent(t, f.outputDir, resView.RelPath)
-	assertDiskFileBytes(t, f.outputDir, liveOutRel, liveOut)
-	assertDiskFileBytes(t, f.outputDir, liveNetRel, liveNet)
-	assertDiskFileBytes(t, f.outputDir, liveStatusRel, liveStatus)
 }
 
-func TestLiveSiblingLeafIsolationOnEvictTamperAndFailedPendingRecovery(t *testing.T) {
-	t.Run("evict_single_leaf_preserves_siblings_on_disk", func(t *testing.T) {
-		f := newFixture(t)
-		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
-		_, liveNet, liveStatus := retainThreeLiveLeaves(t, mgr, f, "job-evict-1")
-
-		outRel := "jobs/job-evict-1/output.txt"
-		netRel := "jobs/job-evict-1/network.jsonl"
-		statusRel := "jobs/job-evict-1/status.json"
-		outHostID, _ := lookupViewRow(t, f, outRel)
-
-		testutil.FailErr(t, "evict output.txt only", mgr.EvictView(t.Context(), f.sessionID, outHostID, f.outputDir))
-
-		// Verify directly on disk BEFORE any rematerialization call.
-		assertDiskFileAbsent(t, f.outputDir, outRel)
-		assertDiskFileBytes(t, f.outputDir, netRel, liveNet)
-		assertDiskFileBytes(t, f.outputDir, statusRel, liveStatus)
-	})
-
+func TestLiveSiblingLeafIsolationOnTamperAndFailedPendingRecovery(t *testing.T) {
 	t.Run("tamper_repair_failure_preserves_siblings_on_disk", func(t *testing.T) {
 		f := newFixture(t)
 		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)

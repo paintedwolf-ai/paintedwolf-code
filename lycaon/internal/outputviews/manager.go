@@ -33,8 +33,6 @@ var (
 	ErrOutputViewUnavailable = errors.New("session output view is unavailable")
 	// ErrOccurrenceConflict marks an attempt to rebind an existing occurrence with different content or type.
 	ErrOccurrenceConflict = errors.New("session output occurrence identity conflict")
-
-	errReachWithdrawn = fmt.Errorf("%w: the session may no longer read it", ErrOutputViewUnavailable)
 )
 
 // LostOutputError marks a file that is missing together with its stored copy.
@@ -63,10 +61,6 @@ const (
 	RepresentationJSON Representation = "json"
 	RepresentationText Representation = "text"
 )
-
-// OriginReach marks the lists of files a guidance entry reaches. The session
-// must still be allowed to read them.
-const OriginReach = "reach"
 
 // PublishRequest describes one screened retained result to bind and materialize.
 type PublishRequest struct {
@@ -107,7 +101,6 @@ type View struct {
 
 // Manager commits, materializes, verifies, repairs, and evicts session output views.
 type Manager struct {
-	authorizeReach  func(context.Context, View) (bool, error)
 	database        db.Handle
 	dataDir         string
 	maxSessionBytes int64
@@ -163,7 +156,7 @@ func (m *Manager) commandRepairer() CommandRepairer {
 // publication for the same (session, occurrence) with identical facts is
 // idempotent; changing representation, extension, or digest for an existing
 // occurrence is refused.
-func (m *Manager) Publish(ctx context.Context, req PublishRequest) (published View, publishErr error) {
+func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error) {
 	if m == nil || m.database == nil || m.dataDir == "" {
 		return View{}, fmt.Errorf("%w: manager not configured", ErrOutputViewUnavailable)
 	}
@@ -198,20 +191,8 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (published Vi
 		return View{}, err
 	}
 
-	if view.Origin == OriginReach {
-		if created {
-			defer func() {
-				if publishErr != nil {
-					publishErr = errors.Join(publishErr, m.withdrawReachLocked(context.WithoutCancel(ctx), view, req.OutputDir))
-				}
-			}()
-		}
-		if err := m.checkReachLocked(ctx, view, req.OutputDir); err != nil {
-			return View{}, err
-		}
-	}
 	if err := m.placeLocked(ctx, space, view, req.OutputDir); err != nil {
-		if created && view.Origin != OriginReach {
+		if created {
 			// The binding goes even when the caller has stopped waiting.
 			return View{}, errors.Join(err, m.deleteViewLocked(context.WithoutCancel(ctx), view, req.OutputDir))
 		}
@@ -250,12 +231,7 @@ func (m *Manager) commitBinding(ctx context.Context, req PublishRequest, ext str
 	}
 
 	hostID := uuid.NewString()
-	var relPath string
-	if req.Origin == OriginReach {
-		relPath, err = (scratch.ReachOutput{HostID: hostID}).Path()
-	} else {
-		relPath, err = (scratch.ResultOutput{HostID: hostID, Extension: ext}).Path()
-	}
+	relPath, err := (scratch.ResultOutput{HostID: hostID, Extension: ext}).Path()
 	if err != nil {
 		return View{}, false, err
 	}
@@ -342,12 +318,6 @@ func (m *Manager) recoverPendingView(ctx context.Context, view View, dir string)
 		return m.removeTamperedDerived(view, dir)
 	}
 	view = current
-	if err := m.checkReachLocked(ctx, view, dir); err != nil {
-		if errors.Is(err, ErrOutputViewUnavailable) {
-			return nil
-		}
-		return err
-	}
 	err = m.placeLocked(ctx, space, view, dir)
 	switch {
 	case err == nil, errors.Is(err, ErrOutputViewNotFound):
@@ -358,24 +328,6 @@ func (m *Manager) recoverPendingView(ctx context.Context, view View, dir string)
 	default:
 		return err
 	}
-}
-
-// EvictView removes one view's durable binding and derived file on disk.
-func (m *Manager) EvictView(ctx context.Context, sessionID, hostID, outputDir string) error {
-	if m == nil || m.database == nil {
-		return nil
-	}
-	_, unlock := m.lockSpace(sessionID)
-	defer unlock()
-	views, err := m.listViews(ctx, `session_id = ? AND host_id = ?`, sessionID, hostID)
-	if err != nil || len(views) == 0 {
-		return err
-	}
-	view := views[0]
-	if view.Origin == OriginReach && outputDir != "" {
-		return m.withdrawReachLocked(ctx, view, outputDir)
-	}
-	return m.deleteViewLocked(ctx, view, outputDir)
 }
 
 func (m *Manager) deleteViewLocked(ctx context.Context, view View, outputDir string) error {

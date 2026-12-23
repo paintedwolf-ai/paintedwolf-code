@@ -271,12 +271,6 @@ func TestQuotaFailureMissingBlobCrossSessionAndConcurrentReads(t *testing.T) {
 	if _, statErr := os.Lstat(abs); !os.IsNotExist(statErr) {
 		t.Fatalf("tampered derived file survived missing-blob failure: %v", statErr)
 	}
-
-	// Eviction clears derived files and DB binding.
-	testutil.FailErr(t, "evict view", mgr.EvictView(t.Context(), f.sessionID, view.HostID, f.outputDir))
-	if err := mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, view.RelPath); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
-		t.Fatalf("evicted view expected ErrOutputViewNotFound, got %v", err)
-	}
 }
 
 func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {

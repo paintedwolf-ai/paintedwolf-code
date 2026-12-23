@@ -176,7 +176,7 @@ func (m *Manager) HoldSessionFiles(ctx context.Context, sessionID, outputDir str
 		err := m.presentView(ctx, sessionID, outputDir, view.RelPath, false)
 		var gone *LostOutputError
 		switch {
-		case err == nil, errors.Is(err, ErrOutputViewNotFound), errors.Is(err, errReachWithdrawn):
+		case err == nil, errors.Is(err, ErrOutputViewNotFound):
 		case errors.As(err, &gone) && fileAbsent(view, outputDir):
 			if lost == nil {
 				lost = err
