@@ -136,9 +136,26 @@ func (h *history) blocked(r *made) bool {
 	return false
 }
 
+// checkLandings compares the landings in a result's way with the changes both hold.
+func (h *history) checkLandings(job string) {
+	h.t.Helper()
+	var want []string
+	if h.landing != "" && h.landing != job {
+		for held := range h.results[job].holds {
+			if h.results[h.landing].holds[held] && !h.project[held] {
+				want = []string{h.landing}
+			}
+		}
+	}
+	if got, err := h.lineage().Landings(job); err != nil || !slices.Equal(got, want) {
+		h.t.Fatalf("landings that share changes with %s: %v, %v, want %v", job, got, err, want)
+	}
+}
+
 func (h *history) land(job string, interrupt bool) {
 	h.t.Helper()
 	r := h.results[job]
+	h.checkLandings(job)
 	line, err := h.lineage().Of(job)
 	if err != nil {
 		h.t.Fatal(err)
@@ -271,6 +288,7 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		{JobID: "a", CheckpointID: "cp-a", Status: api.WorkerMergeStatusPending},
 		{JobID: "b", CheckpointID: "cp-b", Status: api.WorkerMergeStatusPending},
 		{JobID: "c", StartsFrom: []string{"cp-a"}},
+		{JobID: "d", CheckpointID: "cp-d", Status: api.WorkerMergeStatusApplying},
 	}, func(id string) (resultlineage.Checkpoint, error) {
 		parents, ok := stored[id]
 		if !ok {
@@ -287,7 +305,10 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 	if line, err := lineage.Of("b"); err == nil {
 		t.Errorf("an unreadable start answered %+v", line)
 	}
-	if carriers, unread := lineage.CarriedBy("a"); len(carriers) != 1 || carriers[0].JobID != "c" || !slices.Equal(unread, []string{"b"}) {
+	if carriers, unread := lineage.CarriedBy("a"); len(carriers) != 1 || carriers[0].JobID != "c" || !slices.Equal(unread, []string{"b", "d"}) {
 		t.Errorf("carried by %v, unread %v", carriers, unread)
+	}
+	if landings, err := lineage.Landings("a"); err != nil || !slices.Equal(landings, []string{"d"}) {
+		t.Errorf("landings in the way: %v, %v", landings, err)
 	}
 }

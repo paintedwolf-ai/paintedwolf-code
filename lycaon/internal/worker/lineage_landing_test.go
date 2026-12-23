@@ -247,8 +247,16 @@ func (h *lineageHistory) interrupt(t *testing.T, id string) {
 	h.merge.Scans = nil
 	var related []string
 	for _, other := range h.pending() {
-		if other != id && (slices.Contains(h.unlanded(other), id) || slices.Contains(h.unlanded(id), other)) {
+		if other == id {
+			continue
+		}
+		shares := slices.ContainsFunc(h.unlanded(other), func(held string) bool { return slices.Contains(h.unlanded(id), held) })
+		if shares {
 			related = append(related, other)
+		}
+		unsettled, err := h.queue.Branches.LandingUnsettled(t.Context(), other)
+		if err != nil || unsettled != shares {
+			h.fail(t, "%s shares changes with the landing of %s = %v, %v, want %v", other, id, unsettled, err, shares)
 		}
 	}
 	h.note("interrupt %s, shared by %v", id, related)
@@ -310,11 +318,9 @@ func (h *lineageHistory) reject(t *testing.T, id string) {
 
 func (h *lineageHistory) shelve(t *testing.T, id string) {
 	h.note("shelve %s", id)
-	round, ok, err := h.records.RoundByJob(t.Context(), id)
-	if err != nil || !ok {
-		h.fail(t, "round of %s: %v", id, err)
-	}
-	_, err = h.records.SetChange(t.Context(), h.coord, workerrecords.Op{ID: "shelve-" + id}, round.ResultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
+	names, _, err := h.records.NamesByJob(t.Context(), id)
+	h.must(t, "names of "+id, err)
+	_, err = h.records.SetChange(t.Context(), h.coord, workerrecords.Op{ID: "shelve-" + id}, names.Handle, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
 	h.must(t, "shelve", err)
 	h.jobs[id].shelved = true
 }
@@ -326,21 +332,21 @@ func (h *lineageHistory) check(t *testing.T) {
 		if !ok || task.MergeStatus != h.jobs[id].status {
 			h.fail(t, "%s is %q, want %q", id, task.MergeStatus, h.jobs[id].status)
 		}
-		change := workerrecords.ChangeState("")
+		change := ""
 		switch status := h.jobs[id].status; {
 		case status == api.WorkerMergeStatusMerged:
 			change = workerrecords.ChangeLanded
 		case status.IsRefused():
 			change = workerrecords.ChangeRejected
 		}
-		round, _, err := h.records.RoundByJob(t.Context(), id)
-		h.must(t, "round of "+id, err)
-		if change == "" || round.SettledAt == "" {
+		names, _, err := h.records.NamesByJob(t.Context(), id)
+		h.must(t, "names of "+id, err)
+		if change == "" || names.Handle == "" {
 			continue
 		}
 		changes, err := h.records.Dispositions(t.Context(), h.coord, h.workers[h.jobs[id].worker])
 		h.must(t, "dispositions", err)
-		if !slices.ContainsFunc(changes, func(d workerrecords.Disposition) bool { return d.ResultID == round.ResultID && d.ChangeState == change }) {
+		if !slices.ContainsFunc(changes, func(d workerrecords.Disposition) bool { return d.ResultID == names.Handle && d.ChangeState == change }) {
 			h.fail(t, "%s is not recorded as %s: %+v", id, change, changes)
 		}
 	}

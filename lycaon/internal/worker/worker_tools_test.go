@@ -536,53 +536,6 @@ func TestWorkerCancelByName(t *testing.T) {
 	wantReject(t, err, "WORKER_CANCEL_NOT_RUNNING")
 }
 
-// Landing a worker's later round lands its earlier rounds' pending changes
-// with it, since the worker's lane carried them forward; an earlier round
-// already rejected stays rejected.
-func TestLandingDisposesEarlierRoundsByAncestry(t *testing.T) {
-	f := newWorkerToolsFixture(t)
-	f.deliverWith(t, "job-1", "checkpoint-1")
-	testutil.FailErr(t, "reject first", f.queue.store.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: "job-1", Status: api.WorkerMergeStatusRejected}}))
-	f.deliverWith(t, "job-2", "checkpoint-2")
-	f.deliverWith(t, "job-3", "checkpoint-3")
-	_, err := f.run(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": "result-job-2", "reason": "later"})
-	testutil.FailErr(t, "shelve second", err)
-	f.deliverWith(t, "job-4", "checkpoint-4")
-
-	root := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
-	bound, err := f.queue.store.SetWorkerWorkspace(t.Context(), "job-4", root, testbaseline.Durable(t, "root", f.db, "job-4", t.TempDir()))
-	if err != nil || !bound {
-		t.Fatalf("bind workspace: bound=%v err=%v", bound, err)
-	}
-	token, ok, err := f.queue.store.BeginMergeApply(t.Context(), "job-4")
-	if err != nil || !ok {
-		t.Fatalf("begin apply: ok=%v err=%v", ok, err)
-	}
-	testutil.FailErr(t, "land", f.queue.store.CommitPromotion(t.Context(), "job-4", token, PromotionCommit{}))
-
-	ds, err := f.records.Dispositions(t.Context(), f.coord, f.workerID)
-	testutil.FailErr(t, "dispositions", err)
-	states := map[string]string{}
-	for _, d := range ds {
-		states[d.ResultID] = d.ChangeState
-	}
-	want := map[string]string{
-		"result-job-1": workerrecords.ChangeRejected, "result-job-2": workerrecords.ChangeLanded,
-		"result-job-3": workerrecords.ChangeLanded, "result-job-4": workerrecords.ChangeLanded,
-	}
-	for id, state := range want {
-		if states[id] != state {
-			t.Fatalf("dispositions = %v, want %v", states, want)
-		}
-	}
-	for _, job := range []string{"job-2", "job-3"} {
-		task, ok := f.queue.reads.Get(job)
-		if !ok || task.MergeStatus != api.WorkerMergeStatusMerged {
-			t.Fatalf("%s merge status = %+v", job, task)
-		}
-	}
-}
-
 // settleRound completes a running job and settles its round, changing nothing.
 func (f *workerToolsFixture) settleRound(t *testing.T, workerID, jobID string) {
 	t.Helper()
