@@ -18,7 +18,7 @@ func TestInstructOversizedBodyRefusedAndStoresNothing(t *testing.T) {
 	testutil.FailErr(t, "admit", err)
 
 	oversized := strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1)
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("over-running"), workerops.Instruction{
+	_, err = f.instruct(t, "over-running", workerops.Instruction{
 		Worker: "surveyor", Instructions: oversized, Goal: "Should not apply",
 	}, f.enqueue("unused"))
 	if !errors.Is(err, workerrecords.ErrMessageTooLarge) {
@@ -37,7 +37,7 @@ func TestInstructOversizedBodyRefusedAndStoresNothing(t *testing.T) {
 
 	// Stopped worker also refuses oversized body in StartRound and stores no round or message.
 	f.settle(t, "job-1", "complete", "")
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("over-stopped"), workerops.Instruction{
+	_, err = f.instruct(t, "over-stopped", workerops.Instruction{
 		Worker: "surveyor", Instructions: oversized, Goal: "Should not start",
 	}, f.enqueue("job-2"))
 	if !errors.Is(err, workerrecords.ErrMessageTooLarge) {
@@ -71,7 +71,7 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 	`)
 	testutil.FailErr(t, "create fault trigger", err)
 
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("instruct-atomic"), workerops.Instruction{
+	_, err = f.instruct(t, "instruct-atomic", workerops.Instruction{
 		Worker: "surveyor", Instructions: "pivot to the decoder", Goal: "Fix the decoder",
 	}, f.enqueue("unused"))
 	if err == nil || !strings.Contains(err.Error(), "injected brief-message fault") {
@@ -94,7 +94,7 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 	_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER fail_instruct_message_insert`)
 	testutil.FailErr(t, "drop fault trigger", err)
 
-	first, err := f.svc.Instruct(t.Context(), f.coord, op("instruct-atomic"), workerops.Instruction{
+	first, err := f.instruct(t, "instruct-atomic", workerops.Instruction{
 		Worker: "surveyor", Instructions: "pivot to the decoder", Goal: "Fix the decoder",
 	}, f.enqueue("unused"))
 	testutil.FailErr(t, "retry instruct", err)
@@ -111,12 +111,12 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 	// Even after round 1 settles and round 2 starts, replaying op("instruct-atomic")
 	// returns the first outcome including round 1 and sequence 1.
 	f.settle(t, "job-1", "complete", "")
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("start-round-2"), workerops.Instruction{
+	_, err = f.instruct(t, "start-round-2", workerops.Instruction{
 		Worker: "surveyor", Instructions: "start round two",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "start round 2", err)
 
-	replay, err := f.svc.Instruct(t.Context(), f.coord, op("instruct-atomic"), workerops.Instruction{
+	replay, err := f.instruct(t, "instruct-atomic", workerops.Instruction{
 		Worker: "surveyor", Instructions: "pivot to the decoder", Goal: "Fix the decoder",
 	}, f.enqueue("unused"))
 	testutil.FailErr(t, "replay after round 2", err)
@@ -130,7 +130,7 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 	})
 	testutil.FailErr(t, "create other worker", err)
 	for _, reusedOp := range []string{"instruct-atomic", "start-round-2"} {
-		_, err = f.svc.Instruct(t.Context(), f.coord, op(reusedOp), workerops.Instruction{
+		_, err = f.instruct(t, reusedOp, workerops.Instruction{
 			Worker: "other", Instructions: "cross-worker reuse",
 		}, f.enqueue("unused"))
 		if !errors.Is(err, workerrecords.ErrOperationConflict) {

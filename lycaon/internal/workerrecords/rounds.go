@@ -74,6 +74,8 @@ type RoundSpec struct {
 	Goal                string                   `json:"goal,omitempty"`
 	AgentType           string                   `json:"agent_type,omitempty"`
 	ScopeMode           string                   `json:"scope_mode,omitempty"`
+	// Observed is the round the sender last saw, as on MessageSpec.
+	Observed *int64 `json:"-"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
@@ -150,6 +152,9 @@ func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID,
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	w, err := admissionWorker(ctx, q, actor, workerID)
 	if err != nil {
+		return RoundReceipt{}, err
+	}
+	if err := checkObservedRound(ctx, q, w.ID, spec.Observed); err != nil {
 		return RoundReceipt{}, err
 	}
 	if spec.Instruction != "" {

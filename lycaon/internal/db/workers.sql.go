@@ -2581,6 +2581,38 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 	return items, nil
 }
 
+const observedWorkerRoundReach = `-- name: ObservedWorkerRoundReach :one
+WITH RECURSIVE chain(ordinal, next_round) AS (
+    SELECT r.ordinal, r.next_round FROM worker_rounds r
+    WHERE r.worker_id = ?1 AND r.ordinal = ?2
+    UNION ALL
+    SELECT r.ordinal, r.next_round FROM chain
+    JOIN worker_rounds r ON r.worker_id = ?1 AND r.ordinal = chain.next_round
+    WHERE r.ordinal > chain.ordinal
+)
+SELECT CAST(COALESCE((SELECT MAX(live.ordinal) FROM worker_rounds live WHERE live.worker_id = ?1), 0) AS INTEGER) AS live,
+       CAST(COALESCE((SELECT MAX(chain.ordinal) FROM chain), 0) AS INTEGER) AS reached
+`
+
+type ObservedWorkerRoundReachParams struct {
+	WorkerID string `json:"worker_id"`
+	Observed int64  `json:"observed"`
+}
+
+type ObservedWorkerRoundReachRow struct {
+	Live    int64 `json:"live"`
+	Reached int64 `json:"reached"`
+}
+
+// The worker's live round, and the last round reached from an observed one by
+// following the rounds each settlement admitted.
+func (q *Queries) ObservedWorkerRoundReach(ctx context.Context, arg ObservedWorkerRoundReachParams) (ObservedWorkerRoundReachRow, error) {
+	row := q.db.QueryRowContext(ctx, observedWorkerRoundReach, arg.WorkerID, arg.Observed)
+	var i ObservedWorkerRoundReachRow
+	err := row.Scan(&i.Live, &i.Reached)
+	return i, err
+}
+
 const producerAssignmentStateForJob = `-- name: ProducerAssignmentStateForJob :one
 SELECT
     CAST(COALESCE(NULLIF(state.latest_job_id, ''), req.job_id) AS TEXT) AS latest_job_id,

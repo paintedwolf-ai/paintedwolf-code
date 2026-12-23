@@ -732,3 +732,17 @@ SELECT CAST(EXISTS (
     JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
     WHERE cur.job_id = ?
 ) AS INTEGER);
+
+-- name: ObservedWorkerRoundReach :one
+-- The worker's live round, and the last round reached from an observed one by
+-- following the rounds each settlement admitted.
+WITH RECURSIVE chain(ordinal, next_round) AS (
+    SELECT r.ordinal, r.next_round FROM worker_rounds r
+    WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal = sqlc.arg(observed)
+    UNION ALL
+    SELECT r.ordinal, r.next_round FROM chain
+    JOIN worker_rounds r ON r.worker_id = sqlc.arg(worker_id) AND r.ordinal = chain.next_round
+    WHERE r.ordinal > chain.ordinal
+)
+SELECT CAST(COALESCE((SELECT MAX(live.ordinal) FROM worker_rounds live WHERE live.worker_id = sqlc.arg(worker_id)), 0) AS INTEGER) AS live,
+       CAST(COALESCE((SELECT MAX(chain.ordinal) FROM chain), 0) AS INTEGER) AS reached;

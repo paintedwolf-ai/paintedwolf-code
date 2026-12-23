@@ -81,7 +81,8 @@ type Instruction struct {
 	// RoundCheck selects how ExpectedRound is validated under the worker lock.
 	RoundCheck RoundCheck
 	// ExpectedRound is the worker's latest round ordinal observed when the turn
-	// was compiled (0 for a roundless worker under RoundCheckExact).
+	// was compiled (0 for a roundless worker under RoundCheckExact). The send
+	// checks it again in its own transaction.
 	ExpectedRound int64
 }
 
@@ -189,7 +190,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if view.State == workerstate.Closed && (in.RoundCheck == RoundCheckExact || in.RoundCheck == RoundCheckAbsent) {
 		return Receipt{}, refusal(snap, workerstate.OpInstruct)
 	}
-	if err := validateObservedRound(snap, in); err != nil {
+	if err := s.validateObservedRound(ctx, snap, in); err != nil {
 		return Receipt{}, err
 	}
 	if in.AskMode {
@@ -220,8 +221,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	}
 	if view.State == workerstate.Working {
 		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{
-			Body: in.Instructions,
-			Goal: in.Goal,
+			Body:     in.Instructions,
+			Goal:     in.Goal,
+			Observed: &in.ExpectedRound,
 		})
 		if err == nil {
 			latest, _ := snap.Latest()
@@ -241,7 +243,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			}, nil
 		}
 		if !errors.Is(err, workerrecords.ErrNoRunningRound) {
-			return Receipt{}, err
+			return Receipt{}, staleRound(w.Name, err)
 		}
 		// Settlement finished and stopped the worker between resolve and
 		// AppendMessage; re-read settled state and start a new round.
@@ -259,10 +261,10 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	}
 	start, err := s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
 		JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-		ReviewSubject: reviewSubject(snap),
+		ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound,
 	})
 	if err != nil {
-		return Receipt{}, err
+		return Receipt{}, staleRound(w.Name, err)
 	}
 	agentType := w.AgentType
 	if in.AgentType != "" {

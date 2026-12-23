@@ -102,6 +102,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					// Send before settlement.
 					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
 						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
+						RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 					}, enqueuer)
 					committed, compErr = q.Complete(t.Context(), claimed, res)
 				case 1:
@@ -109,6 +110,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					committed, compErr = q.Complete(t.Context(), claimed, res)
 					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
 						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
+						RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 					}, enqueuer)
 				default:
 					// Concurrent race between send and settlement.
@@ -120,6 +122,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 						<-start
 						receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
 							Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
+							RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 						}, enqueuer)
 					}()
 					go func() {
@@ -242,10 +245,11 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 
 	receipt, err := svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst-race"}, workerops.Instruction{
 		Worker: "surveyor", Instructions: "check fallback", Goal: "updated brief",
+		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}, enqueuer)
 	testutil.FailErr(t, "complete during resolve", completeErr)
 	testutil.FailErr(t, "instruct after mid-call settle", err)
-	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
+	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
 		t.Fatalf("receipt = %+v, want started round 2 job-2", receipt)
 	}
 	msgs, err := records.History(t.Context(), coord, workerID, 0, 10)

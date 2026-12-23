@@ -32,19 +32,19 @@ func TestPerResultOperationsMatchAdmissionAcrossMixedHistory(t *testing.T) {
 		testutil.FailErr(t, "account round 1", err)
 
 		// Round 2: shelved changes (Shelve also accounts for it).
-		_, err = f.svc.Instruct(t.Context(), f.coord, op("start-2"), workerops.Instruction{Worker: "surveyor", Instructions: "round 2"}, f.enqueue("job-2"))
+		_, err = f.instruct(t, "start-2", workerops.Instruction{Worker: "surveyor", Instructions: "round 2"}, f.enqueue("job-2"))
 		testutil.FailErr(t, "start round 2", err)
 		f.settle(t, "job-2", "complete", "cp-2")
 		_, err = f.svc.Shelve(t.Context(), f.coord, op("shelve-2"), "result-job-2", "hold")
 		testutil.FailErr(t, "shelve round 2", err)
 
 		// Round 3: open changes, unaccounted.
-		_, err = f.svc.Instruct(t.Context(), f.coord, op("start-3"), workerops.Instruction{Worker: "surveyor", Instructions: "round 3"}, f.enqueue("job-3"))
+		_, err = f.instruct(t, "start-3", workerops.Instruction{Worker: "surveyor", Instructions: "round 3"}, f.enqueue("job-3"))
 		testutil.FailErr(t, "start round 3", err)
 		f.settle(t, "job-3", "complete", "cp-3")
 
 		// Round 4: no changes, unaccounted.
-		_, err = f.svc.Instruct(t.Context(), f.coord, op("start-4"), workerops.Instruction{Worker: "surveyor", Instructions: "round 4"}, f.enqueue("job-4"))
+		_, err = f.instruct(t, "start-4", workerops.Instruction{Worker: "surveyor", Instructions: "round 4"}, f.enqueue("job-4"))
 		testutil.FailErr(t, "start round 4", err)
 		f.settle(t, "job-4", "complete", "")
 		return f
@@ -65,7 +65,7 @@ func TestPerResultOperationsMatchAdmissionAcrossMixedHistory(t *testing.T) {
 			name:           "working_later_round",
 			laterUnsettled: true,
 			prepare: func(t *testing.T, f *fixture) {
-				_, err := f.svc.Instruct(t.Context(), f.coord, op("start-5"), workerops.Instruction{Worker: "surveyor", Instructions: "round 5"}, f.enqueue("job-5"))
+				_, err := f.instruct(t, "start-5", workerops.Instruction{Worker: "surveyor", Instructions: "round 5"}, f.enqueue("job-5"))
 				testutil.FailErr(t, "start round 5", err)
 				f.jobs["job-5"].Status = api.WorkerStatusRunning
 			},
@@ -74,7 +74,7 @@ func TestPerResultOperationsMatchAdmissionAcrossMixedHistory(t *testing.T) {
 			name:           "asking_later_round",
 			laterUnsettled: true,
 			prepare: func(t *testing.T, f *fixture) {
-				_, err := f.svc.Instruct(t.Context(), f.coord, op("start-5"), workerops.Instruction{Worker: "surveyor", Instructions: "round 5"}, f.enqueue("job-5"))
+				_, err := f.instruct(t, "start-5", workerops.Instruction{Worker: "surveyor", Instructions: "round 5"}, f.enqueue("job-5"))
 				testutil.FailErr(t, "start round 5", err)
 				f.jobs["job-5"].Status = api.WorkerStatusHeld
 				f.dec["child"] = api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job-5", Question: "Which format?"}

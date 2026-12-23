@@ -84,6 +84,10 @@ type MessageSpec struct {
 	ReplyTo     []int64 `json:"reply_to,omitempty"`
 	NeedsReply  bool    `json:"needs_reply,omitempty"`
 	Goal        string  `json:"goal,omitempty"`
+	// Observed is the round the sender last saw. When set, the send is refused
+	// unless settlement alone led from it to the live round. It is a
+	// precondition, not part of the message's identity.
+	Observed *int64 `json:"-"`
 }
 
 // MessageReceipt names a stored message and the round it was recorded in.
@@ -119,6 +123,9 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}
 		if spec.Goal != "" && sd != sideCoordinator {
 			return MessageReceipt{}, ErrCoordinatorOnly
+		}
+		if err := checkObservedRound(ctx, q, w.ID, spec.Observed); err != nil {
+			return MessageReceipt{}, err
 		}
 		// Every message belongs to the round it was sent during. A coordinator
 		// instructs a running round here; a stopped worker starts one with
