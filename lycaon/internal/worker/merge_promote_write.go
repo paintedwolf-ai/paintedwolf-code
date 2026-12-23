@@ -450,7 +450,7 @@ func (s *MergeService) rejectForParent(ctx context.Context, jobID, parentJobID s
 	if parent := overlayHandles(ctx, s.Names, []string{parentJobID}); len(parent) > 0 {
 		data["base_overlay_id"] = parent[0]
 	}
-	return s.reject(ctx, policycode.OverlayParentRejected, data)
+	return s.reject(ctx, policycode.OverlayPromoteParentRejected, data)
 }
 
 func (s *MergeService) stackedPromotionPlan(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {

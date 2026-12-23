@@ -1049,7 +1049,7 @@ func TestI37CommitOnlyRoundSealsSurvivesEvictionAndLands(t *testing.T) {
 // Invariant I35 (fourth review): a rejection that arrives before a later round
 // seals reaches it via its recorded base even when workspace roots differ, and
 // the stacked landing path refuses any chain containing a rejected ancestor
-// with OVERLAY_PARENT_REJECTED.
+// with OVERLAY_PROMOTE_PARENT_REJECTED.
 func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 	t.Run("rejection reaches unsealed later round on different root via recorded base", func(t *testing.T) {
 		f := newRetainedLaneFixture(t, map[string][]byte{
@@ -1145,7 +1145,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 		}
 	})
 
-	t.Run("stacked landing refuses chain with rejected ancestor using OVERLAY_PARENT_REJECTED", func(t *testing.T) {
+	t.Run("stacked landing refuses chain with rejected ancestor using OVERLAY_PROMOTE_PARENT_REJECTED", func(t *testing.T) {
 		f := newRetainedLaneFixture(t, map[string][]byte{
 			"a.txt": []byte("a0\n"),
 			"b.txt": []byte("b0\n"),
@@ -1163,10 +1163,10 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 		r2Done := f.completeRound(t, r2)
 
 		_, err := f.merge.PreviewForSession(t.Context(), "coord", r2Done.ID, "", nil)
-		wantReject(t, err, "OVERLAY_PARENT_REJECTED")
+		wantReject(t, err, "OVERLAY_PROMOTE_PARENT_REJECTED")
 
 		_, err = f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-		wantReject(t, err, "OVERLAY_PARENT_REJECTED")
+		wantReject(t, err, "OVERLAY_PROMOTE_PARENT_REJECTED")
 
 		assertFileHolds(t, filepath.Join(f.source, "a.txt"), "a0\n")
 		assertFileHolds(t, filepath.Join(f.source, "b.txt"), "b0\n")

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -200,6 +201,12 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 	case workerstate.Planned, workerstate.Waiting, workerstate.Asking, workerstate.Recovering, workerstate.Closed:
 		return false
 	case workerstate.Failed, workerstate.Idle:
+		// The host asks the coordinator to act on this worker, whatever the
+		// current request is about.
+		if latest, ok := snap.Latest(); ok && len(workeroutcomes.WorkersNeedingCoordinator(
+			[]workeroutcomes.WorkerRoundFact{r.roundFact(snap.Worker, snap.Dispositions, latest)})) > 0 {
+			return true
+		}
 		// A terminal plan with zero pending rows settles earlier partials/failures
 		// (resolved directly or descoped) so stale workers do not linger.
 		if scope.HasPlan && !scope.HasPendingPlan {
