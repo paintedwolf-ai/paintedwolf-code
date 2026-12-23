@@ -633,7 +633,9 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 		if slices.Equal(ev.Sources(), []repochange.Source{repochange.SourceWatcher}) && !isRootWatcherResync(ev) {
 			return
 		}
-		cache.InvalidateWithSource(ev.ProjectDir, ev.Sources()...)
+		for _, source := range ev.Sources() {
+			cache.InvalidateWithSource(ev.ProjectDir, source)
+		}
 	}))
 
 	_, err = cache.GetOrLoad(t.Context(), linkDir, false)
