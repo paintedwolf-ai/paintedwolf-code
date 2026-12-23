@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -210,6 +211,7 @@ func verifyPythonStandardLibrary(t *testing.T, f *databaseFixture, run func(map[
 		testutil.FailErr(t, "read Go source", err)
 		t.Logf("%s %s SHA256=%x", runtime.Version(), rel, sha256.Sum256(src))
 		testutil.FailErr(t, "stage OSS fixture", os.WriteFile(filepath.Join(f.Dir, filepath.Base(path)), src, 0600))
+		repochangetest.Touch(t, f.Dir)
 	}
 	stage("internal/abi/compiletype.go")
 	native := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT caller FROM calls WHERE callee='CommonSize' ORDER BY line"`)
@@ -427,6 +429,7 @@ func verifyPythonGrammarMatrix(t *testing.T, ctx context.Context, f *databaseFix
 			}
 			files[path] = src
 		}
+		repochangetest.Touch(t, f.Dir)
 		sql, want := grammar.Containment(t, files, false)
 		raw, err := f.Call(t, ctx, "sqlite3 \"$db/root.db\" \""+sql+"\"")
 		testutil.FailErr(t, "native grammar query", err)
