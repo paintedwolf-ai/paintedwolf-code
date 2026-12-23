@@ -59,7 +59,7 @@ func (proc *Process) seed(history ProgramHistory) {
 // programStages gathers a program job's stage confinement: live leases while
 // their processes run, then each stage's settled reports.
 type programStages struct {
-	live       []StageLease
+	live []StageLease
 	// lineages names every stage's launch, which can outlive the stage.
 	lineages   []string
 	settled    confine.SandboxRefusals

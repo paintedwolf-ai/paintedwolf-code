@@ -123,10 +123,12 @@ type silentMachine struct{ hostos.Host }
 
 var errSilent = errors.New("not reported")
 
-func (silentMachine) System(context.Context) (hostos.System, error)      { return hostos.System{}, errSilent }
-func (silentMachine) Version(context.Context) (string, error)            { return "", errSilent }
-func (silentMachine) Processors(context.Context, bool) (int, error)      { return 0, errSilent }
-func (silentMachine) PhysicalMemory(context.Context) (uint64, error)     { return 0, errSilent }
+func (silentMachine) System(context.Context) (hostos.System, error) {
+	return hostos.System{}, errSilent
+}
+func (silentMachine) Version(context.Context) (string, error)        { return "", errSilent }
+func (silentMachine) Processors(context.Context, bool) (int, error)  { return 0, errSilent }
+func (silentMachine) PhysicalMemory(context.Context) (uint64, error) { return 0, errSilent }
 
 func TestSystemInfoReportsOnlyWhatThePlatformSupplies(t *testing.T) {
 	for _, tc := range []struct {

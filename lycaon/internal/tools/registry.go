@@ -521,12 +521,12 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
-	ProcessReview       ProcessReviewer
-	ProcessControl      bool
-	CredentialStore     bool
-	HostExecution       bool
-	executionPermit     *executionPermit
+	VerificationCheck bool
+	ProcessReview     ProcessReviewer
+	ProcessControl    bool
+	CredentialStore   bool
+	HostExecution     bool
+	executionPermit   *executionPermit
 	// observesHost carries a call's approved process control to its steps as
 	// sight of the host's processes, never as authority to signal.
 	observesHost        bool
