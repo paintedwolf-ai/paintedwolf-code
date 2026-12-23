@@ -23,7 +23,7 @@ func TestComputeRunUIChromeFollowsApprovalPhaseAndBlueprint(t *testing.T) {
 	run.CurrentPhase = "select"
 	testutil.FailErr(t, "Store.Update to select", mgr.Store.State.Update(ctx, run))
 	if err := mgr.Store.State.UpdateVars(ctx, run, "/tmp/p", map[string]any{
-		"human_approval": map[string]any{"active": true, "ready": true, "blueprint_path": run.BlueprintPath},
+		"human_approval": map[string]any{"active": true, "blueprint_path": run.BlueprintPath},
 	}); err != nil {
 		testutil.FailErr(t, "UpdateVars", err)
 	}

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -98,8 +97,8 @@ func (s StubLoopWF) GetScaffoldVars(context.Context, string) (map[string]any, er
 	return map[string]any{}, nil
 }
 
-func (s StubLoopWF) HumanApprovalAwaiting(context.Context, string) (bool, error) {
-	return scaffoldvars.HumanApprovalAwaiting(s.vars), nil
+func (StubLoopWF) HumanApprovalAwaiting(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 func (s StubLoopWF) HostObligationHeld(context.Context, string) (bool, error) {

@@ -53,7 +53,6 @@ func TestRegistryGateEvaluatorGatesList(t *testing.T) {
 	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)
 	evalPass := RegistryGateEvaluator{Registry: regPass}
 	vars := runstate.SetHumanApprovalIssued(nil, true)
-	vars = runstate.SetHumanApprovalReady(vars, true)
 	vars = runstate.SetHostVar(vars, "human_approval.blueprint_path", blueprintPath)
 	vars = runstate.SetHumanApprovalHash(vars, workflowdef.HashBlueprintContent(planBody))
 	vars = runstate.SetGateSatisfied(vars, "delegation_closeout_complete", true)

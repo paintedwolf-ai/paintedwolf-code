@@ -175,7 +175,7 @@ func TestPlanAwaitingApprovalWithoutTasksMarker(t *testing.T) {
 func TestPlanAwaitingApprovalFollowsThePhaseDeclaration(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
-	vars := map[string]any{"human_approval": map[string]any{"active": true, "ready": true, "blueprint_path": "p1"}}
+	vars := map[string]any{"human_approval": map[string]any{"active": true, "blueprint_path": "p1"}}
 	for _, declares := range []bool{true, false} {
 		ok, err := reg.Evaluate("plan_awaiting_approval", conditions.EvalContext{
 			BlueprintPath:              "p1",

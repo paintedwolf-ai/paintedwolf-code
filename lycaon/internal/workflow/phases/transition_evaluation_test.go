@@ -3,10 +3,12 @@ package phases_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,9 +41,17 @@ type leafTruth struct {
 	unmet  map[string]bool
 	failed map[string]error
 	seen   []conditions.EvalContext
+	// before runs ahead of every evaluation when set.
+	before func()
+	mu     *sync.Mutex
 }
 
 func (l *leafTruth) evaluate(ec conditions.EvalContext) (bool, error) {
+	if l.before != nil {
+		l.before()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.seen = append(l.seen, ec)
 	if err := l.failed[ec.ConditionID]; err != nil {
 		return false, err
@@ -120,7 +130,7 @@ func newTransitionHarness(t *testing.T, manifest workflowdef.Manifest) *transiti
 	t.Helper()
 	mgr, sessions, _, dir := testManager(t)
 	h := &transitionHarness{
-		mgr: mgr, sessions: sessions, dir: dir, leaves: &leafTruth{},
+		mgr: mgr, sessions: sessions, dir: dir, leaves: &leafTruth{mu: &sync.Mutex{}},
 		runs: &faultyRuns{RunsRepository: mgr.Store.Runs}, reads: &faultySessions{SessionLookup: sessions.Sessions},
 	}
 	registry := h.leaves.registry(t)
@@ -140,9 +150,10 @@ type transitionRoute struct {
 	manifest workflowdef.Manifest
 	phase    workflowdef.PhaseDef
 	edge     *workflowdef.PhaseTransitionDef
-	target   string
-	auto     bool
-	child    bool
+	// target is the phase the route enters, empty when it completes the run.
+	target string
+	auto   bool
+	child  bool
 }
 
 func (r transitionRoute) name() string {
@@ -157,13 +168,6 @@ func (r transitionRoute) name() string {
 		parts = append(parts, "child")
 	}
 	return strings.Join(parts, "/")
-}
-
-func (r transitionRoute) entered() string {
-	if r.edge == nil && r.target == workflowphases.TransitionTargetComplete {
-		return ""
-	}
-	return r.target
 }
 
 func (r transitionRoute) request() workflowphases.TransitionRequest {
@@ -192,10 +196,7 @@ func routesOf(manifest workflowdef.Manifest) []transitionRoute {
 				}
 				run.ParentRunID = new("parent")
 			}
-			target, ok := manifest.ResolveAdvanceTargetForRun(run, phase.ID)
-			if !ok {
-				target = workflowphases.TransitionTargetComplete
-			}
+			target, _ := manifest.ResolveAdvanceTargetForRun(run, phase.ID)
 			def, _ := manifest.PhaseForRun(run, phase.ID)
 			route := transitionRoute{manifest: manifest, phase: def, target: target, child: child}
 			routes = append(routes, route)
@@ -302,7 +303,7 @@ func faultsOf(t *testing.T, route transitionRoute) []transitionFault {
 	add("manifest read", "manifest", func(c *transitionCase) { c.manifestErr = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
 	add("variables missing", "variables", func(c *transitionCase) { c.varsErr = runstate.ErrScaffoldUnavailable }, workflowphases.ReasonScaffoldUnavailable)
 	add("variables read", "variables", func(c *transitionCase) { c.varsErr = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
-	if entered := route.entered(); entered != "" && route.manifest.PhaseRequiresAgent(entered) {
+	if entered := route.target; entered != "" && route.manifest.PhaseRequiresAgent(entered) {
 		add("ask session", "mode", func(c *transitionCase) { c.mode = api.SessionModeAsk }, workflowphases.ReasonAskPhaseRestricted)
 	}
 	switch {
@@ -320,7 +321,7 @@ func faultsOf(t *testing.T, route transitionRoute) []transitionFault {
 			c.vars[runstate.WorkflowRequestFeedbackID] = map[string]any{"cadence": "each_turn", "status": runstate.RequestStatusPending}
 		}, workflowphases.ReasonPendingInput)
 	}
-	if route.phase.CompleteWhen != "" || route.entered() != "" {
+	if route.phase.CompleteWhen != "" || route.target != "" {
 		add("session read", "leaf", func(c *transitionCase) { c.sessionErr = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
 	}
 	for _, leaf := range gateLeaves(t, route.phase) {
@@ -331,7 +332,7 @@ func faultsOf(t *testing.T, route transitionRoute) []transitionFault {
 		add("gate "+leaf, "leaf", withholdLeaf(leaf), reasons...)
 		add("gate read "+leaf, "leaf", func(c *transitionCase) { c.leaves.failed[leaf] = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
 	}
-	if route.entered() != "" {
+	if route.target != "" {
 		add("entry", "entry", withholdLeaf(entryLeaf), workflowphases.ReasonTargetEntryUnmet)
 		add("entry read", "entry", func(c *transitionCase) { c.leaves.failed[entryLeaf] = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
 	}
@@ -344,7 +345,7 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 	c := transitionCase{
 		status: api.WorkflowRunStatusRunning, mode: api.SessionModeAgent, version: route.manifest.Version,
 		vars:   map[string]any{},
-		leaves: leafTruth{unmet: map[string]bool{}, failed: map[string]error{}},
+		leaves: leafTruth{unmet: map[string]bool{}, failed: map[string]error{}, mu: &sync.Mutex{}},
 	}
 	// A review phase leaves only on its committed gate.
 	for _, gate := range gateLeaves(t, route.phase) {
@@ -412,18 +413,6 @@ func (h *transitionHarness) stored(t *testing.T, runID string) (*api.WorkflowRun
 	return run, vars
 }
 
-// worstReason applies the published precedence to the reasons a case gives.
-func worstReason(reasons []workflowphases.TransitionReason) (workflowphases.CheckState, workflowphases.TransitionReason) {
-	for _, state := range []workflowphases.CheckState{workflowphases.CheckBlocked, workflowphases.CheckUnknown, workflowphases.CheckOpen} {
-		for _, reason := range workflowphases.AllTransitionReasons() {
-			if reason.State() == state && slices.Contains(reasons, reason) {
-				return state, reason
-			}
-		}
-	}
-	return workflowphases.CheckMet, ""
-}
-
 // shippedTransitionManifests returns the shipped catalog and the choice
 // fixture, with a condition on every phase entry and choice.
 func shippedTransitionManifests(t *testing.T) map[string]workflowdef.Manifest {
@@ -445,11 +434,16 @@ func shippedTransitionManifests(t *testing.T) map[string]workflowdef.Manifest {
 	return out
 }
 
+// requireEvaluation requires the checks to give exactly these reasons.
 func requireEvaluation(t *testing.T, got workflowphases.TransitionEvaluation, reasons []workflowphases.TransitionReason) {
 	t.Helper()
-	state, reason := worstReason(reasons)
-	if got.State != state || got.Reason != reason {
-		t.Fatalf("evaluation = %s/%s, want %s/%s; checks %+v", got.State, got.Reason, state, reason, got.Checks)
+	if got.Met() != (len(reasons) == 0) || len(got.Checks) == 0 {
+		t.Fatalf("met = %v, want reasons %v; checks %+v", got.Met(), reasons, got.Checks)
+	}
+	for _, check := range got.Checks {
+		if check.State != workflowphases.CheckMet && !slices.Contains(reasons, check.Reason) {
+			t.Fatalf("%s %s gives %s, want only %v", check.Kind, check.Subject, check.Reason, reasons)
+		}
 	}
 	for _, want := range reasons {
 		if !slices.ContainsFunc(got.Checks, func(check workflowphases.TransitionCheck) bool {
@@ -477,11 +471,14 @@ func TestTransitionsAreTakenOnlyWhenMet(t *testing.T) {
 					}
 				}
 			}
+			for _, phase := range manifest.PhaseDefs {
+				h.requireNoRoute(t, manifest, phase)
+			}
+			seen[workflowphases.ReasonTargetNotFound] = true
 		})
 	}
-	for _, reason := range workflowphases.AllTransitionReasons() {
-		// A named target that does not exist has no route to take.
-		if !seen[reason] && reason != workflowphases.ReasonTargetNotFound {
+	for _, reason := range workflowphases.AllTransitionReasonValues() {
+		if !seen[reason] {
 			t.Errorf("no shipped workflow exercises %s", reason)
 		}
 	}
@@ -537,9 +534,33 @@ func (h *transitionHarness) requireRouteFollowsEvaluation(t *testing.T, route tr
 	})
 }
 
-// When several things stop a transition, its state and reason follow the
-// published precedence whatever order they are found in.
-func TestTransitionReasonFollowsPrecedence(t *testing.T) {
+// requireNoRoute requires a choice the phase does not declare, and any advance
+// from a terminal phase, to be found nowhere and to move nothing.
+func (h *transitionHarness) requireNoRoute(t *testing.T, manifest workflowdef.Manifest, phase workflowdef.PhaseDef) {
+	t.Helper()
+	edges := []string{"undeclared"}
+	if phase.Terminal {
+		edges = append(edges, "")
+	}
+	for _, edge := range edges {
+		run := h.start(t, transitionRoute{manifest: manifest, phase: phase})
+		requireEvaluation(t, h.mgr.Phases.EvaluateTransition(t.Context(), run, workflowphases.TransitionRequest{
+			EdgeID: edge, Actor: workflowdef.TransitionActorHuman,
+		}), []workflowphases.TransitionReason{workflowphases.ReasonTargetNotFound})
+		var err error
+		if edge == "" {
+			_, err = h.mgr.Phases.Advance(t.Context(), run.ID)
+		} else {
+			_, err = h.mgr.Phases.FireTransition(t.Context(), run.ID, edge, workflowdef.TransitionActorHuman)
+		}
+		if after, _ := h.stored(t, run.ID); err == nil || after.CurrentPhase != run.CurrentPhase || after.Status != run.Status {
+			t.Fatalf("%s left on route %q: %+v, %v", phase.ID, edge, after, err)
+		}
+	}
+}
+
+// When several things stop a transition, the evaluation names each of them.
+func TestEvaluationNamesEveryReason(t *testing.T) {
 	for key, manifest := range shippedTransitionManifests(t) {
 		t.Run(key, func(t *testing.T) {
 			h := newTransitionHarness(t, manifest)
@@ -605,7 +626,7 @@ func TestEarlierEvaluationNeverAuthorizesTransition(t *testing.T) {
 			return true
 		},
 		"mode": func(t *testing.T, h *transitionHarness, route transitionRoute, run *api.WorkflowRun) bool {
-			if route.entered() == "" || !route.manifest.PhaseRequiresAgent(route.entered()) {
+			if route.target == "" || !route.manifest.PhaseRequiresAgent(route.target) {
 				return false
 			}
 			_, err := h.sessions.Sessions.SetMode(t.Context(), run.SessionID, api.SessionModeAsk)
@@ -625,15 +646,14 @@ func TestEarlierEvaluationNeverAuthorizesTransition(t *testing.T) {
 					run := h.start(t, route)
 					earlier := h.mgr.Phases.EvaluateTransition(t.Context(), run, route.request())
 					if !earlier.Met() {
-						t.Fatalf("%s is %s/%s before the change", route.name(), earlier.State, earlier.Reason)
+						t.Fatalf("%s is not met before the change: %+v", route.name(), earlier.Checks)
 					}
 					if !change(t, h, route, run) {
 						continue
 					}
 					applied[name] = true
 					now, _ := h.stored(t, run.ID)
-					later := h.mgr.Phases.EvaluateTransition(t.Context(), now, route.request())
-					if later.Met() || reflect.DeepEqual(earlier.Basis, later.Basis) && reflect.DeepEqual(earlier.Checks, later.Checks) {
+					if h.mgr.Phases.EvaluateTransition(t.Context(), now, route.request()).Met() {
 						t.Errorf("%s: evaluation did not follow the %s change", route.name(), name)
 					}
 					if err := h.take(t.Context(), route, run.ID); err == nil {
@@ -650,60 +670,42 @@ func TestEarlierEvaluationNeverAuthorizesTransition(t *testing.T) {
 	}
 }
 
-// Naming a target answers for that target alone, as its best route does, and only a real next step
-// completes the run. An edge is no route for an actor it never admits, except
-// that a person's edge waits for that person.
-func TestTransitionTargets(t *testing.T) {
+// Two callers that take the same route from the same revision move the run once.
+// The first to evaluate waits until both have called.
+func TestOneOfTwoCallersTakesARoute(t *testing.T) {
 	for key, manifest := range shippedTransitionManifests(t) {
 		t.Run(key, func(t *testing.T) {
 			h := newTransitionHarness(t, manifest)
-			for _, phase := range manifest.PhaseDefs {
-				for _, status := range []api.WorkflowRunStatus{api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused} {
-					run := h.start(t, transitionRoute{manifest: manifest, phase: phase},
-						transitionFault{apply: func(c *transitionCase) { c.status = status }})
-					for _, actor := range []string{workflowdef.TransitionActorHuman, workflowdef.TransitionActorCoordinator} {
-						h.requireTargets(t, run, manifest, phase, actor)
+			for _, route := range routesOf(manifest) {
+				if route.auto || route.child {
+					continue
+				}
+				run := h.start(t, route)
+				var called sync.WaitGroup
+				called.Add(2)
+				h.leaves.before = called.Wait
+				errs := make(chan error, 2)
+				for i := range 2 {
+					go func() {
+						ctx := runstate.WithCommandOperation(runstate.WithExpectedRevision(context.WithoutCancel(t.Context()), run.Revision), fmt.Sprint(run.ID, i))
+						called.Done()
+						errs <- h.take(ctx, route, run.ID)
+					}()
+				}
+				var moved int
+				for range 2 {
+					err := <-errs
+					switch {
+					case err == nil, errors.Is(err, runstate.ErrInheritedBlueprintNotApproved):
+						moved++
+					case !errors.Is(err, runstate.ErrRevisionConflict):
+						t.Errorf("%s: the later caller got %v, want a stale revision", route.name(), err)
 					}
+				}
+				if moved != 1 {
+					t.Errorf("%s: %d callers moved the run, want 1", route.name(), moved)
 				}
 			}
 		})
-	}
-}
-
-func (h *transitionHarness) requireTargets(t *testing.T, run *api.WorkflowRun, manifest workflowdef.Manifest, phase workflowdef.PhaseDef, actor string) {
-	t.Helper()
-	reachable, taken := map[string]bool{}, map[string]bool{}
-	for _, route := range routesOf(manifest) {
-		if route.phase.ID != phase.ID || route.child {
-			continue
-		}
-		if route.edge == nil || slices.Contains(route.edge.Actors, actor) || slices.Contains(route.edge.Actors, workflowdef.TransitionActorHuman) {
-			reachable[route.target] = true
-		}
-		request := workflowphases.TransitionRequest{Actor: actor}
-		if route.edge != nil {
-			request.EdgeID = route.edge.ID
-		}
-		taken[route.target] = taken[route.target] || h.mgr.Phases.EvaluateTransition(t.Context(), run, request).Met()
-	}
-	targets := []string{workflowphases.TransitionTargetComplete, "no-such-phase"}
-	for _, other := range manifest.PhaseDefs {
-		targets = append(targets, other.ID)
-	}
-	for _, target := range targets {
-		got := h.mgr.Phases.EvaluateTransition(t.Context(), run, workflowphases.TransitionRequest{Target: target, Actor: actor})
-		if found := got.Reason != workflowphases.ReasonTargetNotFound; found != reachable[target] {
-			t.Errorf("%s: %s -> %s: %s/%s, reachable %v", actor, phase.ID, target, got.State, got.Reason, reachable[target])
-		}
-		if got.Met() != taken[target] {
-			t.Errorf("%s run, %s: %s -> %s: %s/%s, but taking a route there is %v", run.Status, actor, phase.ID, target, got.State, got.Reason, taken[target])
-		}
-		if got.Basis.Target != target {
-			t.Errorf("%s: %s -> %s answered for %q", actor, phase.ID, target, got.Basis.Target)
-		}
-	}
-	next := h.mgr.Phases.EvaluateTransition(t.Context(), run, workflowphases.TransitionRequest{Actor: actor})
-	if missing := next.Reason == workflowphases.ReasonTargetNotFound; missing != phase.Terminal {
-		t.Errorf("%s: default next of %s: %s/%s, terminal %v", actor, phase.ID, next.State, next.Reason, phase.Terminal)
 	}
 }
