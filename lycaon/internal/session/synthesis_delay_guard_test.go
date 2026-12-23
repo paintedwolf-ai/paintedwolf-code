@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -348,6 +349,9 @@ func (s stubWorkflowManifest) TryResolveUserFeedback(context.Context, string, st
 	return nil
 }
 func (s stubWorkflowManifest) StampAndAppendMessages(context.Context, string, ...api.Message) error {
+	return nil
+}
+func (s stubWorkflowManifest) StampAndAppendSettledResult(context.Context, string, []api.Message, func(*sql.Tx) error) error {
 	return nil
 }
 func (s stubWorkflowManifest) StampAndAppendWorkerNotice(_ context.Context, _ string, msg api.Message, _ api.WorkerResultRef) (api.Message, error) {

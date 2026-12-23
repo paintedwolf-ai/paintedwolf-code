@@ -35,7 +35,7 @@ func (g *recordingDoomLoop) RecordAttempt(_ context.Context, _, _, _ string, _ m
 	return nil
 }
 
-func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.InvocationFailure, code policycode.Code) singleToolOutcome {
+func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.InvocationFailure, code policycode.Code) toolCallOutcome {
 	t.Helper()
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Nudges: NudgesDeps{

@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -48,6 +49,10 @@ func (r *refusingRecorder) Settle(_ context.Context, id string, in invocation.Se
 	}
 }
 
+func (r *refusingRecorder) Record(_ context.Context, _ *sql.Tx, receipt api.InvocationReceipt) error {
+	return &invocation.SettlementRefusedError{ReceiptID: receipt.ID, Violation: errors.New("fixture violation")}
+}
+
 func (r *refusingRecorder) ListSession(context.Context, string) ([]api.InvocationReceipt, error) {
 	return nil, nil
 }
@@ -83,6 +88,13 @@ func TestRefusedSettlementEndsTurnAsHostFault(t *testing.T) {
 			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
 				appended = append(appended, msgs...)
 				return nil
+			},
+			AppendSettledResult: func(_ context.Context, _ string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error) {
+				if err := settle(nil); err != nil {
+					return msg, err
+				}
+				appended = append(appended, msg)
+				return msg, nil
 			},
 		},
 	})

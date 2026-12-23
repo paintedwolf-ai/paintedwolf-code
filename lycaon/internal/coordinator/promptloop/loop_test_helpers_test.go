@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"time"
 
@@ -68,6 +69,11 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 		},
 		Projection: ProjectionDeps{
 			AppendMessages: st.Transcript.AppendMessages,
+			AppendSettledResult: func(ctx context.Context, sessionID string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error) {
+				rows := []api.Message{msg}
+				err := st.Transcript.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) { return rows, settle(tx) })
+				return rows[0], err
+			},
 			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
 				_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
 				return err
@@ -139,6 +145,14 @@ func NewPromptLoopForTest(deps PromptLoopDeps) *PromptLoop {
 		// Unit harnesses that assert OAR closeout blocks wire a real EvaluateCloseoutBlock.
 		deps.Closeout.EvaluateCloseoutBlock = func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
 			return nil, nil
+		}
+	}
+	if appendRows := deps.Projection.AppendMessages; deps.Projection.AppendSettledResult == nil && appendRows != nil {
+		deps.Projection.AppendSettledResult = func(ctx context.Context, sessionID string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error) {
+			if err := settle(nil); err != nil {
+				return msg, err
+			}
+			return msg, appendRows(ctx, sessionID, msg)
 		}
 	}
 	return NewPromptLoop(deps)

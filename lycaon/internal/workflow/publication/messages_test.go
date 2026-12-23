@@ -2,6 +2,7 @@ package publication
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -23,6 +24,14 @@ func (s *publicationSessions) Get(context.Context, string) (*api.Session, error)
 }
 func (s *publicationSessions) AppendMessages(_ context.Context, _ string, msgs ...api.Message) error {
 	s.rows = append(s.rows, msgs...)
+	return nil
+}
+func (s *publicationSessions) AppendMessagesWith(_ context.Context, _ string, mutate func(*sql.Tx) ([]api.Message, error)) error {
+	rows, err := mutate(nil)
+	if err != nil {
+		return err
+	}
+	s.rows = append(s.rows, rows...)
 	return nil
 }
 func (s *publicationSessions) AppendWorkerNotice(_ context.Context, id string, msg api.Message, ref api.WorkerResultRef) (api.Message, error) {

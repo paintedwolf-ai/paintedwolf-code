@@ -165,9 +165,13 @@ func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.
 }
 
 // refuseToolRow replaces a result that cannot be shortened with a refusal. The
-// call ran and its evidence stands, so the row keeps its handles.
+// call ran and its evidence stands, so the row keeps its handles. A result that
+// already is a refusal keeps its own code and is cut to it.
 func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *toolRow, reject *toolrejection.ToolReject, maxBytes int, st *promptLoopTurnState) error {
-	if out.toolMsg.ToolResult != nil && out.endTurn == nil {
+	code := reject.Code
+	if result := out.toolMsg.ToolResult; result != nil && len(result.Codes) > 0 && (out.endTurn != nil || result.Outcome == api.ToolResultOutcomeRejected) {
+		code = l.Tools.storedCode(ctx, sessionID, result.Codes[0])
+	} else if result != nil {
 		call := api.ToolCall{ID: out.toolMsg.ToolResult.ToolCallID, Name: out.toolName, Args: out.toolArgs}
 		var toolCtx tools.ToolContext
 		if out.toolCtx != nil {
@@ -188,7 +192,7 @@ func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *a
 	if projectsWithin(row.stored, maxBytes) {
 		return nil
 	}
-	return cutRefusal(row, reject.Code, maxBytes)
+	return cutRefusal(row, code, maxBytes)
 }
 
 // storeToolRow writes the receipt and the row in one transaction. When the

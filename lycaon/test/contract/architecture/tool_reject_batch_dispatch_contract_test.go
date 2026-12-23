@@ -85,7 +85,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		{"write", policycode.CoordinatorOrchestrateWriteDenied.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{Plan: plan, OfferedTools: plan.ImmediateNames()}, surface.SurfaceImplementDispatch, nil},
 		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, "", nil},
 		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, "", nil},
-		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).fitMeasuredToolOutput", promptloop.ContractTurn{}, "", nil},
+		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).admitToolOutput", promptloop.ContractTurn{}, "", nil},
 	} {
 		sess := &api.Session{ID: tc.code, AgentType: orchestration.ProfileCoordinator, Posture: api.SessionPostureBuild}
 		call := api.ToolCall{ID: "call", Name: tc.tool}

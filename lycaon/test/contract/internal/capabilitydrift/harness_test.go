@@ -2,6 +2,7 @@ package capabilitydrift
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"sync"
@@ -104,6 +105,9 @@ func runTurn(t *testing.T, tr turn) turnResult {
 		}},
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages:              func(context.Context, string, ...api.Message) error { return nil },
+			AppendSettledResult: func(_ context.Context, _ string, msg api.Message, settle func(*sql.Tx) error) (api.Message, error) {
+				return msg, settle(nil)
+			},
 			UpdateMessage:               func(context.Context, string, string, api.Message) error { return nil },
 			AppendDraftVersion:          func(context.Context, string, string, string, string) (int, error) { return 1, nil },
 			CountDraftVersions:          func(context.Context, string, string) (int, error) { return 0, nil },
@@ -236,6 +240,11 @@ func (l *receiptLog) Settle(_ context.Context, id string, s invocation.Settlemen
 	r.Status, r.Invoked, r.Failure, r.Isolation, r.SettledAt = s.Status, s.Invoked, s.Failure, s.Isolation, &now
 	clone := *r
 	return &clone, nil
+}
+
+func (l *receiptLog) Record(ctx context.Context, _ *sql.Tx, receipt api.InvocationReceipt) error {
+	_, err := l.Settle(ctx, receipt.ID, invocation.Settlement{Status: receipt.Status, Invoked: receipt.Invoked, Failure: receipt.Failure, Isolation: receipt.Isolation})
+	return err
 }
 
 func (l *receiptLog) ListSession(context.Context, string) ([]api.InvocationReceipt, error) {

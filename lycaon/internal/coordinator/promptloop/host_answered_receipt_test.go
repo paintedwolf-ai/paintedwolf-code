@@ -2,6 +2,7 @@ package promptloop_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
@@ -68,6 +69,14 @@ func (r *recordingRecorder) Settle(_ context.Context, id string, in invocation.S
 	receipt.Evidence = api.InvocationEvidence{Kind: in.EvidenceKind, Ref: in.EvidenceRef, OwnerRef: in.OwnerRef}
 	receipt.SourceVerdict = in.SourceVerdict
 	return receipt, nil
+}
+
+func (r *recordingRecorder) Record(ctx context.Context, _ *sql.Tx, receipt api.InvocationReceipt) error {
+	_, err := r.Settle(ctx, receipt.ID, invocation.Settlement{
+		Status: receipt.Status, Invoked: receipt.Invoked, Failure: receipt.Failure, SourceVerdict: receipt.SourceVerdict,
+		EvidenceKind: receipt.Evidence.Kind, EvidenceRef: receipt.Evidence.Ref, OwnerRef: receipt.Evidence.OwnerRef,
+	})
+	return err
 }
 
 func (r *recordingRecorder) ListSession(context.Context, string) ([]api.InvocationReceipt, error) {

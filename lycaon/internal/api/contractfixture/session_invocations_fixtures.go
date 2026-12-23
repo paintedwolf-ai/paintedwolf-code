@@ -2,6 +2,7 @@ package contractfixture
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -21,6 +22,10 @@ func (r *FixedInvocationRecorder) ListSessionPage(ctx context.Context, sessionID
 
 func (*FixedInvocationRecorder) Settle(context.Context, string, invocation.Settlement) (*wire.InvocationReceipt, error) {
 	return nil, nil
+}
+
+func (*FixedInvocationRecorder) Record(context.Context, *sql.Tx, wire.InvocationReceipt) error {
+	return nil
 }
 
 func (*FixedInvocationRecorder) Begin(context.Context, invocation.Start) (*wire.InvocationReceipt, error) {

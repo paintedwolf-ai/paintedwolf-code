@@ -31,7 +31,7 @@ func (tb08NoopMemory) ReserveProgramState(context.Context, int64) (func(), error
 
 // TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome reproduces H3's retained-identity
 // lookup failure (`internal/invocation/program_start.go:249`: `child program identity: sql: no rows in result set`)
-// through the real `promptloop` tool dispatcher (`executeToolCall` + `settleInvocation`) backed by
+// through the real `promptloop` tool dispatcher (`executeToolCall` + `planSettlement`) backed by
 // the real `invocation.SQLRecorder`, and records the exact typed dispatcher outcome.
 //
 // Owning contract:
@@ -154,8 +154,8 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 	}
 
 	// 3. Settle the invocation receipt and verify persisted ledger state.
-	settled, err := loop.Tools.settleInvocation(ctx, run, api.InvocationStatusError, "error", "", run.failure.OwnerRef)
-	testutil.FailErr(t, "settleInvocation", err)
+	settled, err := loop.Tools.planSettlement(run, api.InvocationStatusError, "error", "", run.failure.OwnerRef)
+	testutil.FailErr(t, "planSettlement", err)
 	if settled.receipt == nil {
 		t.Fatal("settled receipt is nil")
 	}
@@ -167,6 +167,9 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 		settled.receipt.Isolation != nil {
 		t.Fatalf("unexpected settled receipt: %+v", settled.receipt)
 	}
+	testutil.FailErr(t, "record the receipt", db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		return recorder.Record(ctx, tx, *settled.receipt)
+	}))
 
 	listed, err := recorder.ListSession(ctx, sessionID)
 	testutil.FailErr(t, "ListSession", err)
@@ -348,8 +351,8 @@ func TestWEATB08_H3_BoundedWorkVsMissingIdentityDistinctContracts(t *testing.T) 
 				t.Fatalf("failure.Retryable = %v, want %v", run.failure.Retryable, tc.wantRetryable)
 			}
 
-			settled, err := loop.Tools.settleInvocation(ctx, run, tc.wantReceiptStatus, "error", "", run.failure.OwnerRef)
-			testutil.FailErr(t, "settleInvocation", err)
+			settled, err := loop.Tools.planSettlement(run, tc.wantReceiptStatus, "error", "", run.failure.OwnerRef)
+			testutil.FailErr(t, "planSettlement", err)
 			if settled.receipt.Status != tc.wantReceiptStatus {
 				t.Fatalf("receipt.Status = %q, want %q", settled.receipt.Status, tc.wantReceiptStatus)
 			}

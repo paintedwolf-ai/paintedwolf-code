@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,6 +54,13 @@ func (l *argValidationLedger) Settle(_ context.Context, id string, in invocation
 	r.Invoked = in.Invoked
 	r.Failure = in.Failure
 	return r, nil
+}
+
+func (l *argValidationLedger) Record(_ context.Context, _ *sql.Tx, receipt api.InvocationReceipt) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.receipts[receipt.ID] = &receipt
+	return nil
 }
 
 func (l *argValidationLedger) ListSession(context.Context, string) ([]api.InvocationReceipt, error) {
