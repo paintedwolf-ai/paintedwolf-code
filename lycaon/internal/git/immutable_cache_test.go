@@ -36,7 +36,7 @@ func TestImmutableCacheReadEndsWithItsLastCaller(t *testing.T) {
 				cancels := make([]context.CancelFunc, 2)
 				for i := range results {
 					ctx, cancel := context.WithCancel(t.Context())
-					defer cancel()
+					t.Cleanup(cancel)
 					cancels[i], results[i] = cancel, make(chan error, 1)
 					go func() { _, _, err := cache.load(ctx, "key", read); results[i] <- err }()
 					synctest.Wait()
