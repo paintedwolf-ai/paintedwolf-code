@@ -22,7 +22,6 @@ func TestLaunchWriteRulesFollowApprovalRules(t *testing.T) {
 	rules := []settings.ApprovalRule{
 		writeRule(settings.ApprovalCategoryPath, "*.gen.ts", settings.ApprovalEffectDeny),
 		writeRule(settings.ApprovalCategoryPath, "*.sql", settings.ApprovalEffectAsk),
-		writeRule(settings.ApprovalCategoryPath, "*.md", settings.ApprovalEffectAllow),
 		writeRule(settings.ApprovalCategoryTool, "command", settings.ApprovalEffectDeny),
 	}
 	write := settings.ApprovalCategoryTool

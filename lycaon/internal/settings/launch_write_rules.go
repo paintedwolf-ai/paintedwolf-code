@@ -27,7 +27,6 @@ func (g *RuleApprovalGate) LaunchWriteRules(ctx context.Context, projectID, proj
 			continue
 		}
 		switch rule.Effect {
-		case ApprovalEffectAllow:
 		case ApprovalEffectDeny:
 			out.Folders = cmp.Or(out.Folders, "tool: "+ToolClassWrite)
 		case ApprovalEffectAsk:
@@ -49,7 +48,6 @@ func launchFileRules(layers ApprovalRuleLayers) confine.WriteRules {
 			continue
 		}
 		switch rule.Effect {
-		case ApprovalEffectAllow:
 		case ApprovalEffectDeny:
 			out.Refused = append(out.Refused, pattern)
 		case ApprovalEffectAsk:
