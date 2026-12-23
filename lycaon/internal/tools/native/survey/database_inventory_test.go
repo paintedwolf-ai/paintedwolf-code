@@ -309,7 +309,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		tr := attachScanTracker(v, docs, func(attempt int, path string) {
 			if attempt == 0 && filepath.Base(path) == "current.py" {
 				testutil.FailErr(t, "update current.py", os.WriteFile(filepath.Join(root, "pkg", "current.py"), []byte("v2"), 0o600))
-				repochange.Advance(root)
+				repochangetest.Touch(t, root)
 			}
 		})
 		origHook := v.onScanAttempt
@@ -360,7 +360,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		root, v, docs := setup(t)
 		tr := attachScanTracker(v, docs, func(_ int, path string) {
 			if filepath.Base(path) == "current.py" {
-				repochange.Advance(root)
+				repochangetest.Touch(t, root)
 			}
 		})
 		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
