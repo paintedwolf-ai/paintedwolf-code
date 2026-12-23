@@ -621,7 +621,7 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	project := h.ProjectDir(t, "project")
 	// The project's settle capability is the fixture's, not the host's: a
 	// controlled stream proves order on every platform.
-	repochangetest.ControlStream(t, project)
+	repochangetest.ControlStream(t, project, repochange.SettleQuiet)
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
