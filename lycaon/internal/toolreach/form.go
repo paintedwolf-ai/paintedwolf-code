@@ -1,20 +1,28 @@
 package toolreach
 
-import "github.com/lycaon/lycaon/internal/toolcontract"
+import (
+	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
 
-// FormCommand is the program a form tool runs, quoted as the host submits it.
+// FormCommand formats the program a historical tool-and-command-form result
+// ran, quoted as the host submitted it, for historical replay only. Eligibility
+// is owned by toolcontract.HistoricalCommandFormTool.
 func FormCommand(tool string, args map[string]any) (string, bool) {
-	argv, ok := formArgv[tool]
+	if !toolcontract.HistoricalCommandFormTool(tool) {
+		return "", false
+	}
+	argv, ok := historicalFormArgv[tool]
 	if !ok {
 		return "", false
 	}
-	return QuoteProgram(argv(args)), true
+	return hostsyntax.ShellCommand(argv(args)...).String(), true
 }
 
-var formArgv = map[string]func(map[string]any) []string{
-	toolcontract.ToolSummarize:   SummarizeArgv,
-	toolcontract.ToolSurveyRepo:  SurveyRepoArgv,
-	toolcontract.ToolCodeRewrite: CodeRewriteArgv,
+var historicalFormArgv = map[string]func(map[string]any) []string{
+	"summarize":    SummarizeArgv,
+	"survey_repo":  SurveyRepoArgv,
+	"code_rewrite": CodeRewriteArgv,
 }
 
 func stringArg(args map[string]any, key string) string {

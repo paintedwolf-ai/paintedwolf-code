@@ -174,7 +174,7 @@ func containsApprovalRule(rules []ApprovalRule, candidate ApprovalRule) bool {
 func containmentFor(action hitl.ProposedAction) gate.Containment {
 	c := gate.Containment{
 		ProcessControl: action.Execution.Contained.ProcessControl, CredentialStore: action.Execution.Contained.CredentialStore, HostExecution: action.Execution.Contained.HostExecution,
-		SpawnsProcess:     isProcessSpawningTool(action.Invocation.Tool),
+		SpawnsProcess:     spawnsProcess(action.Invocation),
 		FSJailed:          action.Execution.Contained.FSJailed,
 		Egress:            action.Execution.Contained.Egress,
 		DirectIP:          action.Execution.Contained.DirectIP || action.Execution.Contained.Egress == hitl.ContainedEgressDirectIP,

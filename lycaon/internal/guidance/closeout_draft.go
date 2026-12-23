@@ -33,6 +33,8 @@ type DraftOccurrence struct {
 	Owner string
 	// RepairID is the host's name for a citation occurrence during repair.
 	RepairID string
+	// Only a target listed in the current refusal is open to a directive.
+	repairIssued bool
 }
 
 // CloseoutDraft is an assistant response's parsed, typed form. Synthesis keeps

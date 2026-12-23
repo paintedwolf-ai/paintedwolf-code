@@ -355,7 +355,7 @@ what: %s fired
 		val any
 	}{
 		{"native_command", map[string]any{"not": "a string"}},
-		{"parse_paths", []any{"ok.go", 42}},
+		{"grep_stopped_inputs", []any{"ok.go", 42}},
 		{"source_line", 1.5},
 	} {
 		gcMalformed := NewGuardContext()

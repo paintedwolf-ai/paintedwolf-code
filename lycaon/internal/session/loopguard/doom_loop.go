@@ -68,17 +68,6 @@ func doomLoopQuestionKey(tool string, args map[string]any) (string, bool) {
 func doomLoopFingerprintArgs(tool string, args map[string]any) map[string]any {
 	name := strings.ToLower(strings.TrimSpace(tool))
 	switch name {
-	case toolcontract.ToolSummarize:
-		if args == nil {
-			return map[string]any{}
-		}
-		out := make(map[string]any, 4)
-		for _, key := range []string{"path", "paths", "content", "pattern"} {
-			if v, ok := args[key]; ok {
-				out[key] = v
-			}
-		}
-		return out
 	case toolcontract.ToolCapturePage, toolcontract.ToolMeasurePage, toolcontract.ToolPageAct, toolcontract.ToolPageSnapshot:
 		return doomLoopVisualDriveArgs(args)
 	case toolcontract.ToolRenderView:

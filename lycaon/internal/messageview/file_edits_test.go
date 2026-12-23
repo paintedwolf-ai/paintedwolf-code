@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,6 +47,23 @@ func TestTranscriptFileEditsCarryReferencesWithoutMutatingHistory(t *testing.T) 
 	again := TranscriptMessage(view)
 	if len(again.ToolResult.FileEditPreviews) != 2 || again.ToolResult.FileEditPreviews[0].Reference != preview.Reference {
 		t.Fatal("projecting a live replay changed its reference")
+	}
+}
+
+// A session recorded before the edit tools retired still projects their calls
+// without the source text they carried.
+func TestTranscriptOmitsSourceOfRecordedEditCalls(t *testing.T) {
+	const source = "private source line"
+	for tool, args := range map[string]map[string]any{
+		"edit":                 {"path": "a.go", "old_string": source, "new_string": source},
+		toolcontract.ToolWrite: {"path": "a.go", "content": source},
+	} {
+		msg := api.Message{ID: "message", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call", Name: tool, Args: args}}}
+		raw, err := json.Marshal(TranscriptMessage(msg))
+		testutil.FailErr(t, "encode transcript", err)
+		if strings.Contains(string(raw), source) || !strings.Contains(string(raw), "a.go") {
+			t.Errorf("%s call projected as %s", tool, raw)
+		}
 	}
 }
 

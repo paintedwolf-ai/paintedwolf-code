@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/archlint"
+
 	"golang.org/x/tools/go/callgraph/rta"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -53,7 +55,7 @@ func productMains(lc *packages.Config, pkgs []*ssa.Package, patterns []string) (
 	return roots, nil
 }
 
-func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
+func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config, root archlint.Root) productFlow {
 	flow := productFlow{
 		flows: map[string]bool{}, prefixes: map[string]bool{}, fieldWrites: map[string]bool{},
 		observations: map[string]bool{}, providers: map[string]bool{}, keyFields: map[string]map[string]bool{},
@@ -64,7 +66,14 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 		declarations = cfg.Emitters.Plumbing
 	}
 	for _, rel := range declarations {
-		plumbing[filepath.Join(cfg.Dir, filepath.FromSlash(rel))] = true
+		plumbing[filepath.ToSlash(filepath.Clean(rel))] = true
+	}
+	inDeclaration := func(pos token.Pos) bool {
+		if !pos.IsValid() || len(plumbing) == 0 {
+			return false
+		}
+		rel, ok := root.Rel(prog.Fset.Position(pos).Filename)
+		return ok && plumbing[filepath.ToSlash(rel)]
 	}
 	installed := installedBindingArrays(prog, res)
 	keys := make(map[*ssa.Global]string)
@@ -79,14 +88,14 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 				if !pos.IsValid() {
 					pos = fn.Pos()
 				}
-				declaring := pos.IsValid() && plumbing[prog.Fset.Position(pos).Filename]
+				declaring := inDeclaration(pos)
 				if declaring {
 					recordProvider(providers, instr)
 				}
 				switch in := instr.(type) {
 				case *ssa.Store:
 					if fn.Name() == "init" {
-						if key, name := declaredFactKey(in, prog, plumbing); key != nil {
+						if key, name := declaredFactKey(in, inDeclaration); key != nil {
 							keys[key] = name
 						}
 					}
@@ -341,9 +350,9 @@ func stringConst(v ssa.Value) (string, bool) {
 // The string in a generated FactKey initializer is a declaration. Only count
 // a key when its global also reaches a typed producer in the shipped program.
 // SSA visits functions in arbitrary order, so join by global identity last.
-func declaredFactKey(store *ssa.Store, prog *ssa.Program, plumbing map[string]bool) (*ssa.Global, string) {
+func declaredFactKey(store *ssa.Store, inDeclaration func(token.Pos) bool) (*ssa.Global, string) {
 	global, ok := store.Addr.(*ssa.Global)
-	if !ok || global.Object() == nil || !plumbing[prog.Fset.Position(global.Pos()).Filename] {
+	if !ok || global.Object() == nil || !inDeclaration(global.Pos()) {
 		return nil, ""
 	}
 	call, ok := store.Val.(*ssa.Call)
@@ -393,7 +402,7 @@ func publishedFactKey(call *ssa.Call, installed map[ssa.Value]bool) *ssa.Global 
 			if i == 1 && len(args) == 3 {
 				return key
 			}
-		case "RegisterRecoveryProvider":
+		case "RegisterRecoveryProvider", "RegisterRecoveryCall", "RegisterRecoveryCalls":
 			if i == 1 && len(args) == 3 && concreteProvider(args[2]) {
 				return key
 			}

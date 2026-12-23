@@ -421,7 +421,7 @@ func workerRender(text string, wr workerRep) guidanceRender {
 }
 
 func (e *guidanceCaseEnv) zeroAuth() hoststate.TurnAuthority {
-	return zeroToolAuthority(e.cReps[0].auth)
+	return zeroToolAuthority(utilitySessionBaseAuthority(e.cReps))
 }
 
 func (e *guidanceCaseEnv) unscopedRender(text string) guidanceRender {
@@ -455,26 +455,6 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 	{Atom: "can_recall_query", Implies: "can_recall_history", Recipient: unscopedRecipient, Source: srcRecallFields},
 	{Atom: `effect == "warn"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
 	{Atom: `effect == "nudge"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
-}
-
-// guidanceSiteFixed are atoms one guard site holds constant because of
-// where its producer renders it.
-var guidanceSiteFixed = map[string][]independence.Fixed{
-	// Inside the references level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L3:C802:elif": {{
-		Atom: "through_ord", Value: independence.True,
-		Source: "only compaction.continuationDisplayFor renders the references level; its through_ord is the continuation's ThroughOrd, at least every compacted row's ord (session_reduction.go:continuationFor), and session_entries.ord > 0 (internal/db/schema.sql)",
-	}},
-}
-
-// guidanceDerived returns the constraints a guidance site's producer fixes
-// on recipient.
-func guidanceDerived(site interactions.ConditionSite, recipient string) independence.Constraints {
-	var c independence.Constraints
-	if recipient == unscopedRecipient {
-		c.Fixed = append(c.Fixed, guidanceSiteFixed[site.ID]...)
-	}
-	return c
 }
 
 // registerGuidanceExpectedZeroBranches records the guidance arms the host's

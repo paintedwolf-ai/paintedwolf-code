@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
 // Kind is the formal OAR rule tier.
@@ -140,6 +141,8 @@ type Rule struct {
 	// Scenarios are the authored conformance fixtures for this rule.
 	Scenarios []guidance.ScenarioEntry
 
+	// Category records x-paintedwolf-category from the rule document.
+	Category string
 	// Emit is the provenance channel the rendering uses.
 	Emit   string
 	Tier   Tier   // provenance: builtin | project | pack
@@ -150,6 +153,10 @@ type Rule struct {
 type Decision struct {
 	Effect oarcore.Effect
 	Code   policycode.Code
+	// Category records x-paintedwolf-category from the rule document (informational, advisory, recoverable, etc.).
+	Category string
+	// Emit records x-paintedwolf-emit from the rule document (e.g., guard:source_nav).
+	Emit string
 	// Rule is the qualified identifier ([OAR-DOC-22]): namespace/id, or the
 	// bare id when the document has no namespace.
 	Rule   string
@@ -159,6 +166,14 @@ type Decision struct {
 	// carries ([OAR-COPY-7]). Substitution does not change the decision
 	// ([OAR-COPY-6], [OAR-DOC-18]).
 	Copy map[string]string
+	// EmittedCopyValues records sealed hostsyntax.Encoded values and their exact
+	// byte spans [Start, End) interpolated into each Copy field, populated only
+	// while output observation is active.
+	EmittedCopyValues map[string][]pongoplain.EmittedValue
+	// EmittedCopyDynamicSpans records the exact dynamic interpolation spans
+	// [Start, End) within each rendered Copy field so downstream audits
+	// distinguish authored policy YAML text from dynamic substitutions.
+	EmittedCopyDynamicSpans map[string][]pongoplain.ByteSpan
 	// NextStepsErr reports steps left out because their facts could not be assembled.
 	NextStepsErr error
 }

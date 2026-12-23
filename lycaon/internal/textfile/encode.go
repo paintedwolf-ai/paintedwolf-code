@@ -182,7 +182,8 @@ var ErrMixedEOLAlignmentUnresolved = errors.New("mixed-eol interior alignment ex
 
 // SerializePreservingMixedEOL serializes LF-normalized draft text while keeping
 // the exact original per-line terminators ("\r\n" vs "\n") of untouched lines
-// from beforeRawText. Modified or newly inserted lines take fallbackEOL.
+// from beforeRawText. A run of modified lines that replaces as many original
+// lines keeps their terminators in order; other new lines take fallbackEOL.
 // If an interior gap exceeds both bounded alignment caps while surviving
 // original lines remain, it fails closed with ErrMixedEOLAlignmentUnresolved.
 func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (string, bool, error) {
@@ -232,6 +233,7 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 		if err != nil {
 			return "", false, steps, err
 		}
+		pairReplacedLines(midMatch, prefix, beforeEnd)
 	}
 
 	var b strings.Builder
@@ -258,6 +260,34 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 	}
 	serialized := b.String()
 	return serialized, HasMixedEOL(serialized), steps, nil
+}
+
+// pairReplacedLines maps each run of unmatched interior draft lines to the
+// original lines it replaces when both runs have the same length, so a line
+// edited in place keeps its own terminator. matched holds absolute original
+// indices; the interior spans originals [beforeStart, beforeEnd).
+func pairReplacedLines(matched []int, beforeStart, beforeEnd int) {
+	prevBefore := beforeStart - 1
+	for j := 0; j < len(matched); {
+		if matched[j] >= 0 {
+			prevBefore = matched[j]
+			j++
+			continue
+		}
+		run := j
+		for j < len(matched) && matched[j] < 0 {
+			j++
+		}
+		nextBefore := beforeEnd
+		if j < len(matched) {
+			nextBefore = matched[j]
+		}
+		if nextBefore-prevBefore-1 == j-run {
+			for k := run; k < j; k++ {
+				matched[k] = prevBefore + 1 + (k - run)
+			}
+		}
+	}
 }
 
 // alignInteriorBounded maps unchanged interior draft lines to their original

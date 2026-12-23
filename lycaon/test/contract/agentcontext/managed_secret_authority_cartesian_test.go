@@ -3,11 +3,15 @@ package contract
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/releasecontract/releasecontracttest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -325,32 +329,96 @@ func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 	domains, err := hoststate.DefaultSeedDomains()
 	contractcheck.FailErr(t, "seed domains", err)
 
-	// 1. Explicit offered-tool matrix covering every branch of SecretUsageForTurn.
+	// Load the authoritative full retired-tool inventory (unfiltered) and the
+	// independent public tool schema directory so retained internal operations
+	// (present in toolcontract, absent from public schemas) are distinguished
+	// from callable public tools without weakening the retirement inventory.
+	retiredTools := loadRetiredToolNames(t)
+	if len(retiredTools) == 0 {
+		t.Fatal("retirement catalog has no retired tools")
+	}
+	publicSchemas := loadPublicToolSchemas(t)
+	for _, retired := range retiredTools {
+		if publicSchemas[retired] {
+			t.Errorf("retired tool %q unexpectedly has a public schema", retired)
+		}
+	}
+
+	programTools := toolcontract.ClassMembers(toolcontract.ClassProgramExecution)
+	if len(programTools) == 0 {
+		t.Fatal("catalog has no ClassProgramExecution tools")
+	}
+	var internalSecretOps []string
+	for _, name := range toolcontract.ContractNames() {
+		c, ok := toolcontract.Lookup(name)
+		if ok && (c.SecretReferenceSurface.IsFile() || c.SecretReferenceSurface == toolcontract.SecretSurfaceHTTPRequest) && !publicSchemas[name] {
+			internalSecretOps = append(internalSecretOps, name)
+		}
+	}
+	if len(internalSecretOps) == 0 {
+		t.Fatal("expected at least one retained internal secret-surface operation for contrast")
+	}
+	// Pick a retired tool with no toolcontract entry to test retired-input rejection.
+	var retiredUncontracted string
+	for _, retired := range retiredTools {
+		if _, ok := toolcontract.Lookup(retired); !ok {
+			retiredUncontracted = retired
+			break
+		}
+	}
+	if retiredUncontracted == "" {
+		t.Fatal("expected at least one retired tool absent from toolcontract")
+	}
+
+	// 1. Explicit offered-tool matrix covering single, mixed, unavailable,
+	// and retired inputs against structured authority and delivered executable tokens.
 	explicitCases := []struct {
-		name     string
-		offered  []string
-		variable string
+		name             string
+		offered          []string
+		variable         string
+		checkFullRetired bool
 	}{
-		{"verify_only", []string{"verify", "secret_generate"}, "API_TOKEN"},
-		{"command_and_verify", []string{"command", "verify", "secret_generate"}, "API_TOKEN"},
-		{"terminal_open_named", []string{"terminal_open", "secret_generate"}, "API_TOKEN"},
-		{"terminal_open_default_key", []string{"terminal_open", "secret_generate"}, ""},
-		{"terminal_send_only", []string{"terminal_send", "secret_generate"}, "API_TOKEN"},
-		{"terminal_open_and_send", []string{"terminal_open", "terminal_send", "secret_generate"}, "API_TOKEN"},
-		{"python_only", []string{"python", "secret_generate"}, "API_TOKEN"},
-		{"python_command_edit", []string{"python", "command", "edit", "secret_generate"}, "API_TOKEN"},
-		{"http_request_arg_tool", []string{"http_request", "secret_generate"}, "API_TOKEN"},
+		{"verify_only", []string{"verify", "secret_generate"}, "API_TOKEN", true},
+		{"command_and_verify", append(append([]string(nil), programTools...), "secret_generate"), "API_TOKEN", true},
+		{"terminal_open_named", []string{toolcontract.ToolTerminalOpen, "secret_generate"}, "API_TOKEN", true},
+		{"terminal_open_default_key", []string{toolcontract.ToolTerminalOpen, "secret_generate"}, "", true},
+		{"terminal_send_only", []string{toolcontract.ToolTerminalSend, "secret_generate"}, "API_TOKEN", true},
+		{"terminal_open_and_send", []string{toolcontract.ToolTerminalOpen, toolcontract.ToolTerminalSend, "secret_generate"}, "API_TOKEN", true},
+		{"mixed_program_and_terminal", []string{programTools[0], toolcontract.ToolTerminalOpen, "secret_generate"}, "API_TOKEN", true},
+		{"unavailable_python_only", []string{"python", "secret_generate"}, "API_TOKEN", true},
+		{"unavailable_empty_offered", []string{}, "API_TOKEN", true},
+		{"retired_only", []string{retiredUncontracted, "secret_generate"}, "API_TOKEN", true},
+		{"mixed_program_and_retired", []string{"python", programTools[0], retiredUncontracted, "secret_generate"}, "API_TOKEN", true},
+		// Contrast: internal operation declarations have no public schema and are
+		// never offered on real turns; only an explicit synthetic offer activates them.
+		{"internal_op_synthetic_offer", []string{internalSecretOps[0], "secret_generate"}, "API_TOKEN", false},
 	}
 	for _, tc := range explicitCases {
 		var tctx tools.ToolContext
 		tctx.Turn.TurnOfferedToolNames = tc.offered
+		channels := native.SecretChannelsForTurn(tctx)
 		got := native.SecretUsageForTurn(tctx, tc.variable)
-		if err := checkSecretUsageForOffered(tc.name, tc.offered, tc.variable, got); err != nil {
+		if err := checkSecretUsageForOffered(tc.name, tc.offered, tc.variable, channels, got, retiredTools, tc.checkFullRetired); err != nil {
 			t.Error(err)
 		}
 	}
 
+	// Empty ToolContext (TurnOfferedToolNames == nil) freezes to an empty
+	// reachable set (no channels available, proving an internal declaration alone
+	// grants no public channel).
+	var emptyCtx tools.ToolContext
+	if ch := native.SecretChannelsForTurn(emptyCtx); !ch.Known || len(ch.ProgramTools) != 0 || ch.TerminalOpen || ch.TerminalSend || len(ch.ArgumentTools) != 0 {
+		t.Fatalf("empty turn reach channels = %+v, want Known=true with zero channels", ch)
+	}
+	if err := checkSecretUsageForOffered("empty_turn_context", nil, "API_TOKEN", native.SecretChannelsForTurn(emptyCtx), native.SecretUsageForTurn(emptyCtx, "API_TOKEN"), retiredTools, true); err != nil {
+		t.Error(err)
+	}
+
 	// 2. Real production coordinator and worker turns (Agent, Ask, mutating, read-only).
+	// Every real frozen turn must satisfy the FULL unfiltered retired inventory
+	// (proving retained internal operations like write/http_request grant no
+	// public channel on any real turn while real allowed channels still work).
+	sawLivePublicChannel := false
 	coordSeeds := []struct {
 		name    string
 		mode    api.SessionMode
@@ -372,10 +440,19 @@ func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 		contractcheck.FailErr(t, "resolve "+cs.name, err)
 		auth, err := hoststate.FreezeTurnAuthority(ctx, st)
 		contractcheck.FailErr(t, "freeze "+cs.name, err)
+		for _, retired := range retiredTools {
+			if slices.Contains(auth.Offered, retired) {
+				t.Errorf("%s: real frozen turn offered retired tool %q", cs.name, retired)
+			}
+		}
 		var tctx tools.ToolContext
 		tctx.Turn.TurnOfferedToolNames = auth.Offered
+		channels := native.SecretChannelsForTurn(tctx)
+		if len(channels.ProgramTools) > 0 || channels.TerminalOpen || channels.TerminalSend {
+			sawLivePublicChannel = true
+		}
 		got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
-		if err := checkSecretUsageForOffered(cs.name, auth.Offered, "SERVICE_KEY", got); err != nil {
+		if err := checkSecretUsageForOffered(cs.name, auth.Offered, "SERVICE_KEY", channels, got, retiredTools, true); err != nil {
 			t.Error(err)
 		}
 	}
@@ -401,62 +478,168 @@ func TestSecretUsageForTurnOfferedToolMatrix(t *testing.T) {
 		contractcheck.FailErr(t, "resolve "+wsCase.name, err)
 		auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
 		contractcheck.FailErr(t, "freeze "+wsCase.name, err)
+		for _, retired := range retiredTools {
+			if slices.Contains(auth.Offered, retired) {
+				t.Errorf("%s: real frozen turn offered retired tool %q", wsCase.name, retired)
+			}
+		}
 		var tctx tools.ToolContext
 		tctx.Turn.TurnOfferedToolNames = auth.Offered
+		channels := native.SecretChannelsForTurn(tctx)
+		if len(channels.ProgramTools) > 0 || channels.TerminalOpen || channels.TerminalSend {
+			sawLivePublicChannel = true
+		}
 		got := native.SecretUsageForTurn(tctx, "SERVICE_KEY")
-		if err := checkSecretUsageForOffered(wsCase.name, auth.Offered, "SERVICE_KEY", got); err != nil {
+		if err := checkSecretUsageForOffered(wsCase.name, auth.Offered, "SERVICE_KEY", channels, got, retiredTools, true); err != nil {
 			t.Error(err)
 		}
 	}
+	if !sawLivePublicChannel {
+		t.Fatal("expected at least one real frozen turn to expose a live public secret channel")
+	}
 
-	// 3. Negative control: naming an unoffered tool or omitting "$VAR" when command is offered must fail.
-	if err := checkSecretUsageForOffered("neg_unoffered_terminal", []string{"python", "secret_generate"}, "API_TOKEN",
-		"In terminal_open, pass the reference token. The host resolves it only after policy and approval checks."); err == nil {
+	// 3. Negative controls: naming an unoffered tool identifier, omitting the
+	// executable "$VAR" token when a program tool is offered, or leaking a
+	// retired/internal tool into structured channels must fail.
+	negUnofferedCh := native.SecretUsageChannels{Known: true}
+	if err := checkSecretUsageForOffered("neg_unoffered_terminal", []string{"python", "secret_generate"}, "API_TOKEN", negUnofferedCh,
+		toolcontract.ToolTerminalOpen, retiredTools, true); err == nil {
 		t.Fatal("negative control failed: checkSecretUsageForOffered accepted unoffered terminal_open")
 	}
-	if err := checkSecretUsageForOffered("neg_missing_var", []string{"command", "secret_generate"}, "API_TOKEN",
-		"Pass the reference token to a supported tool field. The host resolves it only after policy and approval checks."); err == nil {
+	negCmdCh := native.SecretUsageChannels{Known: true, ProgramTools: []string{programTools[0]}}
+	if err := checkSecretUsageForOffered("neg_missing_var", []string{programTools[0], "secret_generate"}, "API_TOKEN", negCmdCh,
+		programTools[0], retiredTools, true); err == nil {
 		t.Fatal("negative control failed: checkSecretUsageForOffered accepted missing $API_TOKEN when command is offered")
+	}
+	negRetiredLeakCh := native.SecretUsageChannels{Known: true, ProgramTools: []string{programTools[0]}, ArgumentTools: []string{internalSecretOps[0]}}
+	if err := checkSecretUsageForOffered("neg_retired_channel_leak", []string{programTools[0], "secret_generate"}, "API_TOKEN", negRetiredLeakCh,
+		fmt.Sprintf(`%s "$API_TOKEN"`, programTools[0]), retiredTools, true); err == nil {
+		t.Fatal("negative control failed: checkSecretUsageForOffered accepted leaked internal/retired ArgumentTools")
 	}
 }
 
-func checkSecretUsageForOffered(label string, offered []string, variable, got string) error {
-	has := func(name string) bool { return slices.Contains(offered, name) }
-	if !strings.Contains(got, "after policy and approval checks.") {
-		return fmt.Errorf("%s: missing approval/policy footer in %q", label, got)
-	}
-	hasCmd, hasVerify := has("command"), has("verify")
-	hasTermOpen, hasTermSend := has("terminal_open"), has("terminal_send")
-	hasArg := has("edit") || has("write") || has("replace_lines") || has("jq_edit") || has("http_request")
+func loadRetiredToolNames(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), "schemas", "agent-public-retirements.json"))
+	contractcheck.FailErr(t, "read retirement catalog", err)
+	names, err := releasecontracttest.RetiredToolNames(raw)
+	contractcheck.FailErr(t, "decode retirement catalog", err)
+	return names
+}
 
-	if variable != "" && (hasCmd || hasVerify) {
+func loadPublicToolSchemas(t *testing.T) map[string]bool {
+	t.Helper()
+	dir := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "config", "packs", "painted-wolf", "platform", "tools", "schemas")
+	entries, err := os.ReadDir(dir)
+	contractcheck.FailErr(t, "read public tool schemas dir", err)
+	out := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		out[strings.TrimSuffix(entry.Name(), ".yaml")] = true
+	}
+	return out
+}
+
+func hasIdentifierToken(s, ident string) bool {
+	if ident == "" {
+		return false
+	}
+	isIdentChar := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+	}
+	for start := 0; start < len(s); {
+		idx := strings.Index(s[start:], ident)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(ident)
+		leftOK := pos == 0 || !isIdentChar(s[pos-1])
+		rightOK := end == len(s) || !isIdentChar(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+	}
+	return false
+}
+
+func checkSecretUsageForOffered(label string, offered []string, variable string, channels native.SecretUsageChannels, got string, retiredTools []string, checkFullRetired bool) error {
+	has := func(name string) bool { return slices.Contains(offered, name) }
+	if !channels.Known {
+		return fmt.Errorf("%s: expected Known=true channels for explicit offered set %v", label, offered)
+	}
+	if strings.TrimSpace(got) == "" {
+		return fmt.Errorf("%s: empty delivered secret usage", label)
+	}
+
+	// 1. Verify structured channel authority against toolcontract surface classes.
+	var wantProgram []string
+	for _, name := range toolcontract.ClassMembers(toolcontract.ClassProgramExecution) {
+		if has(name) {
+			wantProgram = append(wantProgram, name)
+		}
+	}
+	wantTermOpen := has(toolcontract.ToolTerminalOpen)
+	wantTermSend := has(toolcontract.ToolTerminalSend)
+	var wantArgTools []string
+	for _, name := range toolcontract.ContractNames() {
+		c, ok := toolcontract.Lookup(name)
+		if ok && (c.SecretReferenceSurface.IsFile() || c.SecretReferenceSurface == toolcontract.SecretSurfaceHTTPRequest) && has(name) {
+			wantArgTools = append(wantArgTools, name)
+		}
+	}
+	if !slices.Equal(channels.ProgramTools, wantProgram) {
+		return fmt.Errorf("%s: structured ProgramTools=%v, want %v", label, channels.ProgramTools, wantProgram)
+	}
+	if channels.TerminalOpen != wantTermOpen || channels.TerminalSend != wantTermSend {
+		return fmt.Errorf("%s: structured terminal=(open:%t,send:%t), want (open:%t,send:%t)", label, channels.TerminalOpen, channels.TerminalSend, wantTermOpen, wantTermSend)
+	}
+	if !slices.Equal(channels.ArgumentTools, wantArgTools) {
+		return fmt.Errorf("%s: structured ArgumentTools=%v, want %v", label, channels.ArgumentTools, wantArgTools)
+	}
+	if checkFullRetired {
+		for _, retired := range retiredTools {
+			if slices.Contains(channels.ProgramTools, retired) || slices.Contains(channels.ArgumentTools, retired) {
+				return fmt.Errorf("%s: retired tool %q leaked into structured secret channels %+v", label, retired, channels)
+			}
+		}
+	}
+
+	// 2. Verify delivered executable values and tool identifiers (no English phrasing).
+	for _, name := range toolcontract.ClassMembers(toolcontract.ClassProgramExecution) {
+		offeredTool := has(name)
+		if variable != "" && offeredTool && !hasIdentifierToken(got, name) {
+			return fmt.Errorf("%s: missing offered program tool identifier %q in %q", label, name, got)
+		}
+		if !offeredTool && !wantTermOpen && hasIdentifierToken(got, name) {
+			return fmt.Errorf("%s: unoffered program tool identifier %q appeared in %q", label, name, got)
+		}
+	}
+	if variable != "" && len(wantProgram) > 0 {
 		if !strings.Contains(got, fmt.Sprintf(`"$%s"`, variable)) {
-			return fmt.Errorf("%s: expected \"$%s\" when command/verify offered, got %q", label, variable, got)
+			return fmt.Errorf("%s: missing executable token \"$%s\" for program tools %v in %q", label, variable, wantProgram, got)
 		}
-		if hasCmd && !strings.Contains(got, "command") {
-			return fmt.Errorf("%s: expected command mention, got %q", label, got)
+	} else if !wantTermOpen && variable != "" && strings.Contains(got, `"$`+variable+`"`) {
+		return fmt.Errorf("%s: unexpected executable token \"$%s\" with no program tool in %q", label, variable, got)
+	}
+	if wantTermOpen {
+		envKey := variable
+		if envKey == "" {
+			envKey = "ADMIN_PASSWORD"
 		}
-		if hasVerify && !strings.Contains(got, "verify") {
-			return fmt.Errorf("%s: expected verify mention, got %q", label, got)
+		if !strings.Contains(got, fmt.Sprintf(`%q`, envKey)) {
+			return fmt.Errorf("%s: missing terminal_open env key %q in %q", label, envKey, got)
 		}
-	} else if !hasTermOpen && strings.Contains(got, `"$`+variable+`"`) && variable != "" {
-		return fmt.Errorf("%s: unexpected \"$%s\" when neither command nor verify offered: %q", label, variable, got)
 	}
-	if !hasCmd && strings.Contains(got, "In command") {
-		return fmt.Errorf("%s: named unoffered command: %q", label, got)
+	if wantTermOpen != hasIdentifierToken(got, toolcontract.ToolTerminalOpen) {
+		return fmt.Errorf("%s: %s identifier=%t, want %t in %q", label, toolcontract.ToolTerminalOpen, hasIdentifierToken(got, toolcontract.ToolTerminalOpen), wantTermOpen, got)
 	}
-	if !hasVerify && strings.Contains(got, "verify") {
-		return fmt.Errorf("%s: named unoffered verify: %q", label, got)
-	}
-	if hasTermOpen != strings.Contains(got, "terminal_open") {
-		return fmt.Errorf("%s: terminal_open mention=%t, want %t in %q", label, strings.Contains(got, "terminal_open"), hasTermOpen, got)
-	}
-	wantTermSend := !hasTermOpen && hasTermSend
-	if wantTermSend != strings.Contains(got, "terminal_send") {
-		return fmt.Errorf("%s: terminal_send mention=%t, want %t in %q", label, strings.Contains(got, "terminal_send"), wantTermSend, got)
-	}
-	if hasArg != strings.Contains(got, "argument tools") {
-		return fmt.Errorf("%s: argument tools mention=%t, want %t in %q", label, strings.Contains(got, "argument tools"), hasArg, got)
+	wantTermSendIdent := !wantTermOpen && wantTermSend
+	if wantTermSendIdent != hasIdentifierToken(got, toolcontract.ToolTerminalSend) {
+		return fmt.Errorf("%s: %s identifier=%t, want %t in %q", label, toolcontract.ToolTerminalSend, hasIdentifierToken(got, toolcontract.ToolTerminalSend), wantTermSendIdent, got)
 	}
 	return nil
 }

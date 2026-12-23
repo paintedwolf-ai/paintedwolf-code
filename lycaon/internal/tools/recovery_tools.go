@@ -23,11 +23,31 @@ func ToolOffered(ctx context.Context, name string) bool {
 	return toolreach.FromContext(ctx).Status(name) == toolreach.Callable
 }
 
+// ShellOutputPath returns a quoted session file operand only when the host
+// published the directory and this request can read the file through command.
+func ShellOutputPath(ctx context.Context, tc ToolContext, directory, leaf string) string {
+	if directory == "" {
+		return ""
+	}
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() {
+		reach = TurnReach(tc)
+	}
+	if !reach.CommandReadsFiles() {
+		return ""
+	}
+	return toolreach.QuotePath(directory+leaf, nil).String()
+}
+
 // TurnReach freezes the request a tool context is executing under.
 func TurnReach(tc ToolContext) toolreach.Request {
 	return toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
 		WithProgramTable(tc.Turn.TurnPrograms).
-		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
+		WithSchemas(tc.Turn.TurnOfferedToolSchemas).
+		WithSessionAreas(
+			strings.TrimSpace(tc.Host.SessionOutputDir) != "",
+			strings.TrimSpace(tc.Host.SessionScratchDir) != "",
+		)
 }
 
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.
@@ -37,7 +57,12 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	}
 	request := toolreach.FromContext(ctx)
 	gc.Reach = request
-	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable || request.Status("code_rewrite") == toolreach.Callable) {
+	sessCtx := curationctx.SessionFrom(ctx)
+	askMode := func(target *oar.GuardContext) bool {
+		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
+	}
+	if !gc.Workers.ProfileMutationCapable && !askMode(gc) &&
+		(request.ProgramMode("patch", "mutation") || request.ProgramMode("tee", "each-target") || request.Status("write") == toolreach.Callable) {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	oar.RegisterRecoveryProvider(gc, oar.KeyOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })
@@ -50,10 +75,6 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandExternalReachable, func(*oar.GuardContext) bool {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})
-	sessCtx := curationctx.SessionFrom(ctx)
-	askMode := func(target *oar.GuardContext) bool {
-		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
-	}
 	oar.RegisterRecoveryProvider(gc, oar.KeyAskUserSecretAllowed, func(target *oar.GuardContext) bool {
 		return !askMode(target) && request.AskUserAcceptsSecret()
 	})

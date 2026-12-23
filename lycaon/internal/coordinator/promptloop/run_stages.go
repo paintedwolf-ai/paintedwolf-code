@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -103,6 +104,7 @@ type turnBatchState struct {
 	turnToolPlan           toolsurface.Plan
 	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable
+	roundReadOnly          bool
 	deliveryCoverage       map[string]string
 	midTurnRepairPending   bool
 }
@@ -366,7 +368,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	}
 	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
 	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
-		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
+		checkpoint := toolsPhaseCheckpoint(st.output.id, assistantMsg.ID)
 		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
 			return out, err
 		}
@@ -610,4 +612,14 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		OutputTruncated:      st.output.truncatedOutcome,
 		Eligibility:          st.eligibility,
 	}, nil
+}
+
+// toolsPhaseCheckpoint is the tools-phase checkpoint record naming the model
+// output and the assistant message it produced.
+func toolsPhaseCheckpoint(outputID, assistantMessageID string) string {
+	raw, _ := json.Marshal(struct { //nolint:errchkjson // Two strings always marshal.
+		OutputID           string `json:"model_output_id"`
+		AssistantMessageID string `json:"assistant_message_id"`
+	}{outputID, assistantMessageID})
+	return string(raw)
 }

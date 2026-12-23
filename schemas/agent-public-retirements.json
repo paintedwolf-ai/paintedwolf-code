@@ -1,5 +1,10 @@
 {
   "format_version": 2,
+  "prior_tool_dispositions": {
+    "code_rewrite": "tool-and-command-form",
+    "summarize": "tool-and-command-form",
+    "survey_repo": "tool-and-command-form"
+  },
   "content_contracts": {
     "paintedwolf.markdown_note": {
       "version": 1,
@@ -231,7 +236,7 @@
     },
     "paintedwolf.survey_inventory_warming": {
       "version": 1,
-      "summary": "Discovery with no complete source-catalog generation refused; find, grep, wc and summarize now walk the live tree once the catalog wait ends."
+      "summary": "Discovery with no complete source-catalog generation refused; find, grep and wc now walk the live tree once the catalog wait ends."
     },
     "paintedwolf.workflow_run_context": {
       "version": 1,
@@ -284,6 +289,142 @@
     "paintedwolf.board_empty_skip_to_verify": {
       "version": 1,
       "summary": "A pack_board view reported no entries; the board text always states its current state, so no separate notice is raised."
+    },
+    "paintedwolf.repo_map_empty": {
+      "version": 1,
+      "summary": "A completed map scanned files but extracted no symbols. Replay preserves the original scope, counts and diagnostic as observation evidence."
+    },
+    "paintedwolf.repo_map_no_files": {
+      "version": 1,
+      "summary": "A completed map observed no files or entries in scope. Replay preserves the original scope and empty result with its diagnostic."
+    },
+    "paintedwolf.change_count": {
+      "version": 1,
+      "summary": "Host fact of type string; retired edit-family change count is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.old_string_chars": {
+      "version": 1,
+      "summary": "Host fact of type string; retired edit-family old_string length is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.max_len": {
+      "version": 1,
+      "summary": "Host fact of type string; the pattern length limit of the retired search tools. grep reports its limits through paintedwolf.limit_id, observed and maximum."
+    },
+    "paintedwolf.parse_failure_count": {
+      "version": 1,
+      "summary": "Host fact of type string; the number of files a retired source survey could not analyze. Command results state partial source analysis themselves."
+    },
+    "paintedwolf.parse_paths": {
+      "version": 1,
+      "summary": "Host fact of type list<string>; the files a retired source survey could not analyze. Command results state partial source analysis themselves."
+    },
+    "paintedwolf.source_analysis_unavailable": {
+      "version": 1,
+      "summary": "Part of a retired source survey had no analysis. Replay retains the original code, content and feedback."
+    },
+    "paintedwolf.structural_languages": {
+      "version": 1,
+      "summary": "Host fact of type list<string>; retired code_rewrite structural language list is no longer produced after code_rewrite retirement, as structural edits run through command or python."
+    },
+    "paintedwolf.replacement_matches": {
+      "version": 1,
+      "summary": "Host fact of type int; retired edit-family replacement match count is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.replacement_line": {
+      "version": 1,
+      "summary": "Host fact of type int; retired edit-family replacement line number is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.beyond_eof": {
+      "version": 1,
+      "summary": "Boolean flag indicating that the requested read offset exceeded the end of the file."
+    },
+    "paintedwolf.fetch_url_dest_denied": {
+      "version": 1,
+      "summary": "The fetch destination was denied. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.fetch_url_dest_invalid": {
+      "version": 1,
+      "summary": "The destination was invalid for the chosen fetch mode. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.fetch_url_dest_required": {
+      "version": 1,
+      "summary": "Writing a fetched response required a destination. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.fetch_url_mode_invalid": {
+      "version": 1,
+      "summary": "The requested fetch mode was invalid. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.find_invalid_type": {
+      "version": 1,
+      "summary": "The file search type was unsupported. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.find_path_not_found": {
+      "version": 1,
+      "summary": "The file search root did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.git_restore_bulk_denied": {
+      "version": 1,
+      "summary": "A bulk Git restore was denied. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.grep_path_not_found": {
+      "version": 1,
+      "summary": "The text search path did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.jq_path_not_found": {
+      "version": 1,
+      "summary": "The JSON query input path did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.jq_path_required": {
+      "version": 1,
+      "summary": "The JSON query required an input path. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.list_dir_cursor_stale": {
+      "version": 1,
+      "summary": "The directory view cursor no longer matched the listing. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.list_dir_not_directory": {
+      "version": 1,
+      "summary": "The listing target was not a directory. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.list_dir_path_not_found": {
+      "version": 1,
+      "summary": "The directory path did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.move_cross_root": {
+      "version": 1,
+      "summary": "A move would cross root boundaries. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_reference_stale": {
+      "version": 1,
+      "summary": "The process reference was stale. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_request_invalid": {
+      "version": 1,
+      "summary": "Process selection or signal arguments were invalid. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_unavailable": {
+      "version": 1,
+      "summary": "The operating system could not perform the process operation. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_unsupported": {
+      "version": 1,
+      "summary": "The platform did not support the requested process operation. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.read_args_conflict": {
+      "version": 1,
+      "summary": "The requested read selectors conflicted. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.source_parse_failed": {
+      "version": 1,
+      "summary": "The parser failed to produce a syntax verdict. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.source_parse_incomplete": {
+      "version": 1,
+      "summary": "The parser returned an incomplete syntax verdict. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.grep_regex_invalid": {
+      "version": 1,
+      "summary": "The original grep refused an invalid regular expression. Replay retains its refusal code, content, feedback and rejected outcome. Command reports invalid syntax on stderr."
     },
     "paintedwolf.batch_ready_ignoring_progress": {
       "version": 1,
@@ -649,6 +790,73 @@
         "content_contract": "paintedwolf.largest_subtree",
         "version": 1
       },
+      "paintedwolf.change_count": {
+        "content_contract": "paintedwolf.change_count",
+        "version": 1
+      },
+      "paintedwolf.old_string_chars": {
+        "content_contract": "paintedwolf.old_string_chars",
+        "version": 1
+      },
+      "paintedwolf.max_len": {
+        "content_contract": "paintedwolf.max_len",
+        "version": 1
+      },
+      "paintedwolf.parse_failure_count": {
+        "content_contract": "paintedwolf.parse_failure_count",
+        "version": 1
+      },
+      "paintedwolf.parse_paths": {
+        "content_contract": "paintedwolf.parse_paths",
+        "version": 1
+      },
+      "paintedwolf.source_analysis_unavailable": {
+        "content_contract": "paintedwolf.source_analysis_unavailable",
+        "version": 1
+      },
+      "paintedwolf.structural_languages": {
+        "content_contract": "paintedwolf.structural_languages",
+        "version": 1
+      },
+      "paintedwolf.replacement_matches": {
+        "content_contract": "paintedwolf.replacement_matches",
+        "version": 1
+      },
+      "paintedwolf.replacement_line": {
+        "content_contract": "paintedwolf.replacement_line",
+        "version": 1
+      },
+      "paintedwolf.receiving_tool_summarize": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_source_limited": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_count": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bundle": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bare_repo_scope": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.grep_nested_repeat": [
+        "paintedwolf.limit_id"
+      ],
+      "paintedwolf.missing_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.sample_identifiers": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.beyond_eof": {
+        "content_contract": "paintedwolf.beyond_eof",
+        "version": 1
+      },
       "paintedwolf.batch_ready_ignoring_progress": {
         "content_contract": "paintedwolf.batch_ready_ignoring_progress",
         "version": 1
@@ -841,7 +1049,17 @@
       "workflow_user_feedback": {
         "content_contract": "paintedwolf.workflow_run_context",
         "version": 1
-      }
+      },
+      "code_rewrite": [
+        "command",
+        "python"
+      ],
+      "summarize": [
+        "command"
+      ],
+      "survey_repo": [
+        "command"
+      ]
     },
     "workflow_terms": {
       "delegation_active": [

@@ -28,20 +28,51 @@ func BindOperation(definition OperationDefinition, invocation OperationInvocatio
 				if err != nil {
 					return BoundOperation{}, err
 				}
-				if child != nil {
-					if *child == 0 || *child & ^CommandEffects(15) != 0 {
-						return BoundOperation{}, fmt.Errorf("valid composed effect set required")
-					}
-					effects |= *child
-					if effects & ^commandEffectBit(CommandReadOnly) != 0 {
-						effects &^= commandEffectBit(CommandReadOnly)
-					}
+				effects, err = composeChildEffects(effects, child)
+				if err != nil {
+					return BoundOperation{}, err
 				}
 				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects}, nil
 			}
 		}
 	}
 	return BoundOperation{}, fmt.Errorf("native binding requires exact declared command and effect mode")
+}
+
+// HelpEffectMode is the effect mode the host records for a command's catalog
+// help. No command declares it.
+const HelpEffectMode = "help"
+
+// BindHelp binds a request for command's catalog help. Printing help reaches
+// none of the command's declared modes, so it is read-only for every command;
+// child carries the effects of the stage's own redirections.
+func BindHelp(definition OperationDefinition, invocation OperationInvocation, command string, child *CommandEffects) (BoundOperation, error) {
+	bound, err := BindRefusedStage(definition, invocation, command)
+	if err != nil {
+		return BoundOperation{}, err
+	}
+	bound.mode = HelpEffectMode
+	bound.effects, err = composeChildEffects(commandEffectBit(CommandReadOnly), child)
+	if err != nil {
+		return BoundOperation{}, err
+	}
+	return bound, nil
+}
+
+// composeChildEffects adds a child's effects to its stage's own. Read-only
+// holds only while neither has another effect.
+func composeChildEffects(effects CommandEffects, child *CommandEffects) (CommandEffects, error) {
+	if child == nil {
+		return effects, nil
+	}
+	if *child == 0 || *child & ^CommandEffects(15) != 0 {
+		return 0, fmt.Errorf("valid composed effect set required")
+	}
+	effects |= *child
+	if effects & ^commandEffectBit(CommandReadOnly) != 0 {
+		effects &^= commandEffectBit(CommandReadOnly)
+	}
+	return effects, nil
 }
 
 // BindRefusedStage attributes a reached stage the host refused before its
@@ -134,6 +165,16 @@ func BindPublication(definition OperationDefinition, invocation OperationInvocat
 const PublicationEffectMode = "publication"
 
 func (b BoundOperation) Publication() PublicationKind { return b.publication }
+
+// ReachedEffect is a narrow typed project-rule input for a reached host effect
+// (such as a direct or embedded Portable Python workspace write) that preserves
+// the actual initiating tool, target path, and mutation semantics without
+// inventing a second command contract or implying accepted publication.
+type ReachedEffect struct {
+	InitiatingTool string
+	TargetPath     string
+	Effects        CommandEffects
+}
 
 // OutputRedirectOperator reports whether operator publishes to a file. A
 // redirect binding records the operator as its command.

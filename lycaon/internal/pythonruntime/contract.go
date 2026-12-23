@@ -80,6 +80,8 @@ type ResourceLimits struct {
 
 // ResourceUsage records observed resource consumption for an invocation.
 type ResourceUsage struct {
+	// GuestWork is zero, and absent from the encoded form, when the call had no
+	// work limit: its module is then not metered. A metered call uses at least 1.
 	GuestWork       uint64        `json:"guest_work,omitempty"`
 	HostWork        uint64        `json:"host_work,omitempty"`
 	PeakMemoryPages uint32        `json:"peak_memory_pages,omitempty"`
@@ -302,6 +304,19 @@ func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res 
 			}
 			if report.PartialFailure != nil {
 				res.CleanCompletion = false
+				var reject interface {
+					error
+					RejectionCode() string
+				}
+				if errors.As(report.PartialFailure, &reject) {
+					if code, ok := policycode.Resolve(reject.RejectionCode()); ok {
+						latch.Trigger(TerminalStop{
+							Code:   code,
+							Reason: reject.Error(),
+						})
+						res.Stop = latch.Stop()
+					}
+				}
 				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement partial failure: %v", report.PartialFailure))
 			}
 		}

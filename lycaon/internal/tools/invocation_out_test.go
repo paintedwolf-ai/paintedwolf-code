@@ -2,9 +2,12 @@ package tools_test
 
 import (
 	"fmt"
+	"go/types"
 	"reflect"
 	"sync"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -58,6 +61,7 @@ var invocationOutRules = map[string]mergeRule{
 	"SourceRun":             outerEnvelope,
 	"RetrievedFrom":         outerEnvelope,
 	"CardFacts":             outerEnvelope,
+	"SaveAsEffect":          outerEnvelope,
 }
 
 func sourceTarget(path string) api.NavigationTarget {
@@ -69,11 +73,11 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	t.Helper()
 	out := &tools.ToolInvocationOut{}
 	value := reflect.ValueOf(out).Elem()
-	for i := range value.NumField() {
-		field, info := value.Field(i), value.Type().Field(i)
-		if !info.IsExported() {
+	for _, info := range reflect.VisibleFields(value.Type()) {
+		if !info.IsExported() || info.Anonymous {
 			continue
 		}
+		field := value.FieldByIndex(info.Index)
 		switch field.Kind() {
 		case reflect.Pointer:
 			field.Set(reflect.New(field.Type().Elem()))
@@ -95,15 +99,21 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
 	out.Facts.Confine.Applied = true
+	out.Facts.SourceNav.Reads = []guidance.SourceNavReadWindow{{RootID: "r1", ViewID: "primary", Path: "pkg/a.go", FirstLine: 1, LastLine: 2}}
+	out.Facts.SourceNav.AreaReads = []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg"}}
+	out.RecordSourceWrite("inv-filled", guidance.SourceNavCommittedWrite{
+		RootID: "r1", ViewID: "primary", Path: "pkg/a.go",
+		BeforeRevision: "rev1", AfterRevision: "rev2",
+		BeforeBytes: []byte("package pkg\n"), AfterBytes: []byte("package pkg\nfunc A() {}\n"),
+	})
 	return out
 }
 
 func TestToolInvocationOutFieldsEachHaveOneMergeRule(t *testing.T) {
 	outType := reflect.TypeFor[tools.ToolInvocationOut]()
 	exported := map[string]bool{}
-	for i := range outType.NumField() {
-		field := outType.Field(i)
-		if !field.IsExported() {
+	for _, field := range reflect.VisibleFields(outType) {
+		if !field.IsExported() || field.Anonymous {
 			continue
 		}
 		exported[field.Name] = true
@@ -143,9 +153,16 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 				}
 			}
 			facts := parent.Facts
-			wantFeedback := scope != tools.MergeStageFailed
-			if got := len(facts.Feedback) == 1 && facts.Confine.Applied; got != wantFeedback {
-				t.Errorf("feedback and confinement crossed = %v, want %v: %+v", got, wantFeedback, facts)
+			wantStageAdvice := scope != tools.MergeStageFailed
+			if got := len(facts.Feedback) == 1 && facts.Confine.Applied; got != wantStageAdvice {
+				t.Errorf("feedback and confinement crossed = %v, want %v: %+v", got, wantStageAdvice, facts)
+			}
+			wantProgramSourceNav := scope == tools.MergeProgram
+			if got := len(facts.SourceNav.Reads) == 1 && len(facts.SourceNav.AreaReads) == 1; got != wantProgramSourceNav {
+				t.Errorf("non-write source nav crossed = %v at scope %v, want %v", got, scope, wantProgramSourceNav)
+			}
+			if got := len(facts.SourceNav.Writes); got != 1 {
+				t.Errorf("committed source writes crossed = %d at scope %v, want exactly 1", got, scope)
 			}
 			if got := facts.ProviderErrorCode != ""; got != (scope == tools.MergeProgram) {
 				t.Errorf("whole facts crossed = %v at scope %v", got, scope)
@@ -177,7 +194,10 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 	if !reflect.DeepEqual(parent.Facts.PythonUnresolvedPlaces, []guidance.PythonReferencePlaces{place}) {
 		t.Fatal("failed stage lost its published Python place or count")
 	}
-	if len(parent.Facts.Feedback) != 0 || parent.Facts.Confine.Applied || parent.Facts.ProviderErrorCode != "" {
+	if len(parent.Facts.SourceNav.Writes) != 1 {
+		t.Fatalf("failed stage lost its committed source write: got %d", len(parent.Facts.SourceNav.Writes))
+	}
+	if len(parent.Facts.Feedback) != 0 || parent.Facts.Confine.Applied || len(parent.Facts.SourceNav.Reads) != 0 || len(parent.Facts.SourceNav.AreaReads) != 0 || parent.Facts.ProviderErrorCode != "" {
 		t.Fatal("failed stage propagated successful-stage or whole-program facts")
 	}
 }
@@ -351,4 +371,181 @@ func TestNilOutIgnoresMergesTakesAndWrites(t *testing.T) {
 	if taken := out.TakeCommitted(); taken == nil || taken.SourceContext != nil {
 		t.Fatalf("a nil value yielded %+v", taken)
 	}
+}
+
+func TestCommittedStageWriteScopeAndDetachment(t *testing.T) {
+	parent := &tools.ToolInvocationOut{}
+	parent.Facts.SourceNav.InvocationID = "program"
+	child := &tools.ToolInvocationOut{}
+	child.Facts.SourceNav.Reads = []guidance.SourceNavReadWindow{{Path: "private.go"}}
+	child.Facts.SourceNav.AreaReads = []guidance.SourceNavAreaRead{{Dir: "private"}}
+	parent.MergeChild(t.Context(), child, tools.MergeStageFailed)
+	if !parent.Facts.SourceNav.Empty() {
+		t.Fatal("a rejected stage exported private observations")
+	}
+	data := []byte("after")
+	child.RecordSourceWrite("stage", guidance.SourceNavCommittedWrite{Path: "landed.go", BeforeBytes: []byte{}, AfterBytes: data})
+	data[0] = 'x'
+	parent.MergeChild(t.Context(), child, tools.MergeStageFailed)
+	nav := parent.Facts.SourceNav
+	if nav.InvocationID != "program" || len(nav.Writes) != 1 || nav.Writes[0].BeforeBytes == nil || string(nav.Writes[0].AfterBytes) != "after" || len(nav.Reads)+len(nav.AreaReads) != 0 {
+		t.Fatalf("stage failure lost a landed write or leaked a private observation: %+v", nav)
+	}
+	parent.RecordFileEdit(api.FileEditSnapshot{Path: "landed.go", After: "after"})
+	taken := parent.TakeCommitted()
+	if len(taken.FileEdits) != 1 || !taken.Facts.SourceNav.Empty() || !parent.Facts.SourceNav.Empty() {
+		t.Fatal("partial program exposed intermediate advice or dropped a durable edit")
+	}
+	parent.MergeChild(t.Context(), child, tools.MergeStageOK)
+	if !parent.Facts.SourceNav.Empty() || !parent.TakeCommitted().Facts.SourceNav.Empty() {
+		t.Fatal("continued program revived incomplete advice")
+	}
+}
+
+func TestSourceWriteBoundsDiscardTheWholeChain(t *testing.T) {
+	for _, size := range []int{1, 128 << 10} {
+		for _, scope := range []tools.MergeScope{-1, tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
+			out := &tools.ToolInvocationOut{}
+			capacity := min(api.MaxFileEdits, api.MaxFileEditBytes/size)
+			for i := 0; i < capacity+2; i++ {
+				target := out
+				if scope >= 0 {
+					target = &tools.ToolInvocationOut{}
+				}
+				target.RecordSourceWrite("id", guidance.SourceNavCommittedWrite{Path: "x", AfterBytes: make([]byte, size)})
+				if scope >= 0 {
+					out.MergeChild(t.Context(), target, scope)
+				}
+				want := i + 1
+				if want > capacity {
+					want = 0
+				}
+				if got := len(out.Facts.SourceNav.Writes); got != want {
+					t.Fatalf("size %d scope %v step %d: retained %d want %d", size, scope, i, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestMergeScopeEnumClosureAndWriteChainInvariants(t *testing.T) {
+	// Enum closure: every MergeScope constant declared in the tools package must be
+	// explicitly covered so a future merge seam cannot bypass write ownership rules.
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedTypes}, ".")
+	if err != nil {
+		t.Fatalf("load tools types: %v", err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Errors) > 0 {
+		t.Fatalf("load tools package: count=%d errs=%v", len(pkgs), pkgs[0].Errors)
+	}
+	scope := pkgs[0].Types.Scope()
+	named, ok := scope.Lookup("MergeScope").(*types.TypeName)
+	if !ok {
+		t.Fatal("MergeScope type not found in tools package scope")
+	}
+	declared := map[string]bool{}
+	for _, name := range scope.Names() {
+		if c, ok := scope.Lookup(name).(*types.Const); ok && types.Identical(c.Type(), named.Type()) {
+			declared[name] = true
+		}
+	}
+	covered := map[string]tools.MergeScope{
+		"MergeStageOK":     tools.MergeStageOK,
+		"MergeStageFailed": tools.MergeStageFailed,
+		"MergeProgram":     tools.MergeProgram,
+	}
+	for name := range declared {
+		if _, ok := covered[name]; !ok {
+			t.Fatalf("MergeScope constant %s is not covered by write-ownership invariants", name)
+		}
+	}
+	if len(declared) != len(covered) {
+		t.Fatalf("MergeScope enum count = %d, covered = %d", len(declared), len(covered))
+	}
+
+	// Order, multiplicity, and repeated transitions (A->B->A->B) across all scopes
+	// with same InvocationID and concurrent non-write observations.
+	for name, scope := range covered {
+		t.Run(name+"/order_and_multiplicity", func(t *testing.T) {
+			parent := &tools.ToolInvocationOut{}
+			transitions := []struct{ before, after string }{
+				{"A", "B"},
+				{"B", "A"},
+				{"A", "B"},
+			}
+			for i, tr := range transitions {
+				child := &tools.ToolInvocationOut{}
+				child.Facts.SourceNav.InvocationID = "inv-same"
+				child.Facts.SourceNav.Reads = []guidance.SourceNavReadWindow{{Path: fmt.Sprintf("r%d.go", i), FirstLine: 1, LastLine: 1}}
+				child.RecordSourceWrite("inv-same", guidance.SourceNavCommittedWrite{
+					RootID: "r1", ViewID: "primary", Path: "pkg/a.go",
+					BeforeRevision: tr.before, AfterRevision: tr.after,
+					BeforeBytes: []byte(tr.before), AfterBytes: []byte(tr.after),
+				})
+				parent.MergeChild(t.Context(), child, scope)
+			}
+			got := parent.Facts.SourceNav.Writes
+			if len(got) != len(transitions) {
+				t.Fatalf("scope %s: got %d writes, want %d (no double-append or dedup loss)", name, len(got), len(transitions))
+			}
+			for i, tr := range transitions {
+				if string(got[i].BeforeBytes) != tr.before || string(got[i].AfterBytes) != tr.after {
+					t.Fatalf("scope %s step %d: got %s->%s, want %s->%s", name, i, got[i].BeforeBytes, got[i].AfterBytes, tr.before, tr.after)
+				}
+			}
+			wantReads := 0
+			if scope == tools.MergeProgram {
+				wantReads = len(transitions)
+			}
+			if len(parent.Facts.SourceNav.Reads) != wantReads {
+				t.Fatalf("scope %s: got %d reads, want %d", name, len(parent.Facts.SourceNav.Reads), wantReads)
+			}
+		})
+
+		t.Run(name+"/incomplete_chain_suppression", func(t *testing.T) {
+			parent := &tools.ToolInvocationOut{}
+			parent.RecordSourceWrite("inv-p", guidance.SourceNavCommittedWrite{
+				RootID: "r1", ViewID: "primary", Path: "pkg/a.go",
+				BeforeBytes: []byte("a"), AfterBytes: []byte("b"),
+			})
+			rejected := &tools.ToolInvocationOut{}
+			rejected.DiscardSourceWrites()
+			parent.MergeChild(t.Context(), rejected, scope)
+			if len(parent.Facts.SourceNav.Writes) != 0 {
+				t.Fatalf("scope %s: incomplete child failed to discard parent writes", name)
+			}
+			later := &tools.ToolInvocationOut{}
+			later.RecordSourceWrite("inv-later", guidance.SourceNavCommittedWrite{
+				RootID: "r1", ViewID: "primary", Path: "pkg/a.go",
+				BeforeBytes: []byte("b"), AfterBytes: []byte("c"),
+			})
+			parent.MergeChild(t.Context(), later, scope)
+			if len(parent.Facts.SourceNav.Writes) != 0 {
+				t.Fatalf("scope %s: later write revived an incomplete chain", name)
+			}
+		})
+	}
+
+	// Stage 1 succeeds with committed write, stage 2 fails after committing its own write,
+	// stage 3 fails before committing (rejected/unpublished): stages 1 and 2 survive, stage 3 adds nothing.
+	t.Run("later_failed_stage_committed_vs_unpublished", func(t *testing.T) {
+		program := &tools.ToolInvocationOut{}
+		s1 := &tools.ToolInvocationOut{}
+		s1.RecordSourceWrite("s1", guidance.SourceNavCommittedWrite{Path: "a.go", BeforeBytes: []byte("0"), AfterBytes: []byte("1")})
+		program.MergeChild(t.Context(), s1, tools.MergeStageOK)
+
+		s2 := &tools.ToolInvocationOut{}
+		s2.RecordSourceWrite("s2", guidance.SourceNavCommittedWrite{Path: "a.go", BeforeBytes: []byte("1"), AfterBytes: []byte("2")})
+		program.MergeChild(t.Context(), s2, tools.MergeStageFailed)
+
+		s3Rejected := &tools.ToolInvocationOut{}
+		program.MergeChild(t.Context(), s3Rejected, tools.MergeStageFailed)
+
+		if len(program.Facts.SourceNav.Writes) != 2 {
+			t.Fatalf("got %d committed writes, want 2: %+v", len(program.Facts.SourceNav.Writes), program.Facts.SourceNav.Writes)
+		}
+		if string(program.Facts.SourceNav.Writes[0].AfterBytes) != "1" || string(program.Facts.SourceNav.Writes[1].AfterBytes) != "2" {
+			t.Fatalf("unexpected committed write sequence: %+v", program.Facts.SourceNav.Writes)
+		}
+	})
 }

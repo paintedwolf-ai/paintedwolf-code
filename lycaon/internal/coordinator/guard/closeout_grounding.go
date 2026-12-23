@@ -120,7 +120,14 @@ func FormatCloseoutGroundingReject(
 	var reject string
 	var err error
 	if decision.Copy != nil {
-		reject, err = guidance.RenderPolicyCopy(ctx, decision.Code.String(), string(oarcore.EffectBlock), decision.Copy, decision.Data)
+		renderCtx := ctx
+		if len(decision.EmittedCopyValues) > 0 {
+			renderCtx = guidance.WithEmittedCopyFields(renderCtx, decision.EmittedCopyValues)
+		}
+		if len(decision.EmittedCopyDynamicSpans) > 0 {
+			renderCtx = guidance.WithEmittedCopyDynamicSpans(renderCtx, decision.EmittedCopyDynamicSpans)
+		}
+		reject, err = guidance.RenderPolicyCopy(renderCtx, decision.Code.String(), string(oarcore.EffectBlock), decision.Copy, decision.Data)
 	} else {
 		if rejectFmt == nil {
 			return "", fmt.Errorf("reject formatter required")

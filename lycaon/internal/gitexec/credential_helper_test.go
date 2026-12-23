@@ -14,8 +14,8 @@ import (
 func TestCredentialHelperResolutionPerPlatform(t *testing.T) {
 	e := productionExecution()
 	e.executablePath = func() (string, error) { return "/opt/painted-wolf-code/pw", nil }
-	vault := "!'/opt/painted-wolf-code/pw' git-credential-vault"
-	keychain := "!'/opt/painted-wolf-code/pw' git-credential-osxkeychain"
+	vault := "!/opt/painted-wolf-code/pw git-credential-vault"
+	keychain := "!/opt/painted-wolf-code/pw git-credential-osxkeychain"
 	for _, vaultServes := range []bool{true, false} {
 		for _, tc := range []struct {
 			helper       string
@@ -57,7 +57,7 @@ func TestNetworkInvocationServesTheVaultHelperOnLinux(t *testing.T) {
 	e.executablePath = func() (string, error) { return "/opt/painted-wolf-code/pw", nil }
 	argv, network, err := e.buildArgv(t.Context(), t.TempDir(), Opts{Profile: ProfileNetwork, RemoteURL: "https://example.com/r.git"}, []string{"fetch"})
 	testutil.FailErr(t, "buildArgv", err)
-	wantVault := strings.Contains(strings.Join(argv, "\x00"), "credential.helper=!'/opt/painted-wolf-code/pw' git-credential-vault")
+	wantVault := strings.Contains(strings.Join(argv, "\x00"), "credential.helper=!/opt/painted-wolf-code/pw git-credential-vault")
 	if (network.helper == hostHelperVault) != wantVault || network.remote != "https://example.com/r.git" {
 		t.Fatalf("network facts %+v with argv %q", network, argv)
 	}

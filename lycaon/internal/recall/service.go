@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/search"
 )
 
@@ -50,7 +51,7 @@ func NewService(database db.Handle, dataDir string) *Service {
 
 // Request is one recall call.
 type Request struct {
-	History *HistoryRequest
+	History *recallargs.HistoryRequest
 	Query   string
 	Widen   Widen
 	Limit   int

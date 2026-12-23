@@ -76,8 +76,6 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 	}{
 		{KeyCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandOperationReachable, false) }},
 		{KeyCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandExternalReachable, false) }},
-		{KeyAdmittedProcessCapabilityFields.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAdmittedProcessCapabilityFields, []string{}) }},
-		{KeyCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandLoadableWithoutSchema, false) }},
 		{KeyAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAdmittedCommandForms, []string{}) }},
 		{KeyAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAskUserSecretAllowed, false) }},
 		{KeyAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAskUserLoadableWithoutSchema, false) }},

@@ -17,7 +17,8 @@ var cleanPublicationRecoveryTree = map[string]string{
 import "context"
 
 type ProgramRuntime struct {
-	Evaluate func(context.Context) error
+	Evaluate       func(context.Context) error
+	outputRecovery commandOutputRecovery
 }
 
 func (r *ProgramRuntime) Run(ctx context.Context) error { return nil }
@@ -28,15 +29,21 @@ func (r *ProgramRuntime) publishRetained(ctx context.Context) error { return nil
 
 import "context"
 
+type commandOutputRecovery struct{}
+
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context) error {
-	return r.recoverProgramPublication(ctx)
+	return r.outputRecovery.recoverAll(ctx, r)
 }
 
-func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context) error {
-	return r.materializeProgramOutputs(ctx)
+func (c *commandOutputRecovery) recoverAll(ctx context.Context, r *ProgramRuntime) error {
+	return c.recoverOne(ctx, r)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
+func (c *commandOutputRecovery) recoverOne(ctx context.Context, r *ProgramRuntime) error {
+	return c.materialize(ctx, r)
+}
+
+func (c *commandOutputRecovery) materialize(ctx context.Context, r *ProgramRuntime) error {
 	return r.publishRetained(ctx)
 }
 `,
@@ -64,18 +71,24 @@ func TestPublicationRecoveryASTInvariant(t *testing.T) {
 
 import "context"
 
+type commandOutputRecovery struct{}
+
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context) error {
-	return r.recoverProgramPublication(ctx)
+	return r.outputRecovery.recoverAll(ctx, r)
 }
 
-func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context) error {
+func (c *commandOutputRecovery) recoverAll(ctx context.Context, r *ProgramRuntime) error {
+	return c.recoverOne(ctx, r)
+}
+
+func (c *commandOutputRecovery) recoverOne(ctx context.Context, r *ProgramRuntime) error {
 	if err := r.Run(ctx); err != nil {
 		return err
 	}
-	return r.materializeProgramOutputs(ctx)
+	return c.materialize(ctx, r)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
+func (c *commandOutputRecovery) materialize(ctx context.Context, r *ProgramRuntime) error {
 	return r.publishRetained(ctx)
 }
 `,
@@ -90,18 +103,24 @@ func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
 
 import "context"
 
+type commandOutputRecovery struct{}
+
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context) error {
-	return r.recoverProgramPublication(ctx)
+	return r.outputRecovery.recoverAll(ctx, r)
 }
 
-func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context) error {
+func (c *commandOutputRecovery) recoverAll(ctx context.Context, r *ProgramRuntime) error {
+	return c.recoverOne(ctx, r)
+}
+
+func (c *commandOutputRecovery) recoverOne(ctx context.Context, r *ProgramRuntime) error {
 	if err := r.Evaluate(ctx); err != nil {
 		return err
 	}
-	return r.materializeProgramOutputs(ctx)
+	return c.materialize(ctx, r)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
+func (c *commandOutputRecovery) materialize(ctx context.Context, r *ProgramRuntime) error {
 	return r.publishRetained(ctx)
 }
 `,
@@ -119,15 +138,21 @@ import (
 	"os/exec"
 )
 
+type commandOutputRecovery struct{}
+
 func (r *ProgramRuntime) RecoverProgramPublications(ctx context.Context) error {
-	return r.recoverProgramPublication(ctx)
+	return r.outputRecovery.recoverAll(ctx, r)
 }
 
-func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context) error {
-	return r.materializeProgramOutputs(ctx)
+func (c *commandOutputRecovery) recoverAll(ctx context.Context, r *ProgramRuntime) error {
+	return c.recoverOne(ctx, r)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
+func (c *commandOutputRecovery) recoverOne(ctx context.Context, r *ProgramRuntime) error {
+	return c.materialize(ctx, r)
+}
+
+func (c *commandOutputRecovery) materialize(ctx context.Context, r *ProgramRuntime) error {
 	_ = exec.Command("true")
 	return r.publishRetained(ctx)
 }
@@ -144,7 +169,8 @@ func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
 import "context"
 
 type ProgramRuntime struct {
-	Evaluate func(context.Context) error
+	Evaluate       func(context.Context) error
+	outputRecovery commandOutputRecovery
 }
 
 func (r *ProgramRuntime) Run(ctx context.Context) error { return nil }
@@ -154,7 +180,7 @@ func (r *ProgramRuntime) publishRetained(ctx context.Context) error { return r.R
 			}),
 			want:           invariantstest.Violates,
 			wantViolations: 1,
-			wantSubstring:  "ProgramRuntime.materializeProgramOutputs reaches command execution entrypoint ProgramRuntime.Run via ProgramRuntime.publishRetained",
+			wantSubstring:  "commandOutputRecovery.materialize reaches command execution entrypoint ProgramRuntime.Run via ProgramRuntime.publishRetained",
 		},
 		"seeded transitive process launch through helper": {
 			files: invariantstest.With(cleanPublicationRecoveryTree, map[string]string{
@@ -166,7 +192,8 @@ import (
 )
 
 type ProgramRuntime struct {
-	Evaluate func(context.Context) error
+	Evaluate       func(context.Context) error
+	outputRecovery commandOutputRecovery
 }
 
 func (r *ProgramRuntime) Run(ctx context.Context) error { return nil }
@@ -179,7 +206,7 @@ func (r *ProgramRuntime) publishRetained(ctx context.Context) error {
 			}),
 			want:           invariantstest.Violates,
 			wantViolations: 1,
-			wantSubstring:  "ProgramRuntime.materializeProgramOutputs reaches os/exec process launch Command via ProgramRuntime.publishRetained",
+			wantSubstring:  "commandOutputRecovery.materialize reaches os/exec process launch Command via ProgramRuntime.publishRetained",
 		},
 		"renamed anchor fails closed": {
 			files: invariantstest.With(cleanPublicationRecoveryTree, map[string]string{
@@ -187,15 +214,21 @@ func (r *ProgramRuntime) publishRetained(ctx context.Context) error {
 
 import "context"
 
+type commandOutputRecovery struct{}
+
 func (r *ProgramRuntime) RecoverPublicationsRenamed(ctx context.Context) error {
-	return r.recoverProgramPublication(ctx)
+	return r.outputRecovery.recoverAll(ctx, r)
 }
 
-func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context) error {
-	return r.materializeProgramOutputs(ctx)
+func (c *commandOutputRecovery) recoverAll(ctx context.Context, r *ProgramRuntime) error {
+	return c.recoverOne(ctx, r)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context) error {
+func (c *commandOutputRecovery) recoverOne(ctx context.Context, r *ProgramRuntime) error {
+	return c.materialize(ctx, r)
+}
+
+func (c *commandOutputRecovery) materialize(ctx context.Context, r *ProgramRuntime) error {
 	return r.publishRetained(ctx)
 }
 `,

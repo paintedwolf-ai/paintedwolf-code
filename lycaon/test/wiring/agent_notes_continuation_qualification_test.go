@@ -26,6 +26,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/briefingstore"
+	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -34,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -394,26 +396,10 @@ func parseSummaryPageEntries(t *testing.T, pageIdx int, input string) []qualSumm
 	return entries
 }
 
-var (
-	qualRecallQueryRE   = regexp.MustCompile("`recall\\(query=\"([^\"]+)\"\\)`")
-	qualRecallHistoryRE = regexp.MustCompile("`recall\\(history=(\\{[^`]+\\})\\)`")
-)
-
 func parseAllQualRecallCalls(t *testing.T, text string) []map[string]any {
 	t.Helper()
-	var calls []map[string]any
-	for _, m := range qualRecallQueryRE.FindAllStringSubmatch(text, -1) {
-		if len(m) == 2 {
-			calls = append(calls, map[string]any{"query": m[1]})
-		}
-	}
-	for _, m := range qualRecallHistoryRE.FindAllStringSubmatch(text, -1) {
-		if len(m) == 2 {
-			var hist map[string]any
-			testutil.FailErr(t, "unmarshal recall history call", json.Unmarshal([]byte(m[1]), &hist))
-			calls = append(calls, map[string]any{"history": hist})
-		}
-	}
+	calls, err := hostsyntaxtest.CallsTo(text, recall.ToolName)
+	testutil.FailErr(t, "parse rendered recall calls", err)
 	if len(calls) == 0 {
 		t.Fatalf("no executable recall call in: %s", text)
 	}
@@ -1039,7 +1025,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// messages and structured system blocks via structural recall history bounds or
 	// supplied newest fact, with no pack-prose assertions).
 	newestFact := factTexts[len(factTexts)-1]
-	historyCall := fmt.Sprintf(`recall(history={"after_ord":0,"through_ord":%d})`, viewAccepted.Continuation.ThroughOrd)
+	historyCall := recallargs.HistoryIndexCall(viewAccepted.Continuation.ThroughOrd).String()
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
 	isContinuationBlock := func(text string) bool {
@@ -1319,7 +1305,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		if idx := strings.IndexByte(rawEnvelope, '{'); idx > 0 {
 			rawEnvelope = rawEnvelope[idx:]
 		}
-		testutil.FailErr(t, "unmarshal canonical command envelope "+msg.ID, json.Unmarshal([]byte(rawEnvelope), &env))
+		// Policy notes may follow the command envelope.
+		testutil.FailErr(t, "unmarshal canonical command envelope "+msg.ID, json.NewDecoder(strings.NewReader(rawEnvelope)).Decode(&env))
 		exp := canonicalHandleExpectation{
 			Command: cmdByHostCallID[msg.ToolResult.ToolCallID],
 			Stdout:  strings.TrimRight(env.Stdout, "\n"),
@@ -1358,9 +1345,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			calls = append(calls, map[string]any{"query": "handle:" + handle})
 		}
 		if len(src.Handles) == 0 {
-			calls = append(calls, map[string]any{"history": map[string]any{
-				"through_ord": float64(reopenedView.Continuation.ThroughOrd), "message_id": src.MessageID, "format": "record",
-			}})
+			calls = append(calls, parseAllQualRecallCalls(t, recallargs.HistoryCall(recallargs.HistoryRequest{
+				ThroughOrd: reopenedView.Continuation.ThroughOrd, MessageID: src.MessageID, Format: "record",
+			}).String())...)
 		}
 		for _, callArgs := range calls {
 			address, err := json.Marshal(callArgs)

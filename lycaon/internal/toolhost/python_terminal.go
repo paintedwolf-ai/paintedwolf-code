@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -60,6 +61,11 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 			data["expected_revision"] = conflict.ExpectedRevision
 			data["observed_revision"] = conflict.ActualRevision
 			data["revision_change_observed"] = true
+		} else if reject := toolrejection.AsToolReject(settlement.PartialFailure); reject != nil && reject.Code == stop.Code {
+			data["stopped_operation"] = "workspace publication"
+			for k, v := range reject.Data {
+				data[k] = v
+			}
 		}
 	}
 	data["prior_completed_effects"] = completedEffects
@@ -75,6 +81,22 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		data["direct_work_returns"] = tc.Turn.DirectWorkReturns
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data}
+}
+
+func mergePythonRuleRejection(base, ruleReject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if ruleReject == nil {
+		return base
+	}
+	merged := *ruleReject
+	data := map[string]any{}
+	if base != nil {
+		maps.Copy(data, base.Data)
+	}
+	maps.Copy(data, ruleReject.Data)
+	data["python_guest"] = true
+	data["stopped_operation"] = "workspace publication"
+	merged.Data = data
+	return &merged
 }
 
 func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {

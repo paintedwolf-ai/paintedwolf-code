@@ -461,8 +461,8 @@ func appendResolvedWake(t *testing.T, h fittedSessionHarness) {
 
 func assertProgressLive(t *testing.T, h fittedSessionHarness, req modelcall.CompletionRequest, m fittedMetrics, wantPending int) {
 	t.Helper()
-	if !slices.Contains(m.toolNames, "update_progress") || !slices.Contains(m.toolNames, "summarize") {
-		t.Fatalf("expected update_progress and summarize in offered tools, got %v", m.toolNames)
+	if !slices.Contains(m.toolNames, "update_progress") || !slices.Contains(m.toolNames, "command") {
+		t.Fatalf("expected update_progress and command in offered tools, got %v", m.toolNames)
 	}
 	sawProgressReceipt := false
 	for _, msg := range req.Messages {
@@ -542,12 +542,12 @@ func runFittedProgressBranches(t *testing.T, defLimits settings.SessionLimits) m
 
 	run("plain_acknowledgement", []modelcall.StreamChunk{
 		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2")}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "summarize", Args: map[string]any{"text": "ack 1"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c3", Name: "summarize", Args: map[string]any{"text": "ack 2"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c4", Name: "summarize", Args: map[string]any{"text": "ack 3"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c5", Name: "summarize", Args: map[string]any{"text": "ack 4"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c6", Name: "summarize", Args: map[string]any{"text": "ack 5"}}}},
-		{ToolCalls: []wire.ToolCall{{ID: "c7", Name: "summarize", Args: map[string]any{"text": "ack 6"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "command", Args: map[string]any{"command": "echo ack 1"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c3", Name: "command", Args: map[string]any{"command": "echo ack 2"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c4", Name: "command", Args: map[string]any{"command": "echo ack 3"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c5", Name: "command", Args: map[string]any{"command": "echo ack 4"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c6", Name: "command", Args: map[string]any{"command": "echo ack 5"}}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c7", Name: "command", Args: map[string]any{"command": "echo ack 6"}}}},
 		{Content: "Acknowledged."},
 	}, "Acknowledge without closing p1.", 2, 7)
 	return out
@@ -869,7 +869,7 @@ func runFittedLifecycleBranches(t *testing.T, defLimits settings.SessionLimits) 
 	// Tool+text note.
 	{
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
-			{Content: "Progress note beside tool call.", ToolCalls: []wire.ToolCall{{ID: "c1", Name: "summarize", Args: map[string]any{"text": "note"}}}},
+			{Content: "Progress note beside tool call.", ToolCalls: []wire.ToolCall{{ID: "c1", Name: "command", Args: map[string]any{"command": "echo note"}}}},
 			{Content: "Done."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run tool with status note.")

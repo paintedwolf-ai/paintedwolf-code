@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -125,6 +126,7 @@ type toolCallOutcome struct {
 	outputBanner       string
 	taskCommitted      bool
 	handleEligible     bool
+	spill              *spillHintBinding
 	deliveries         []tools.SourceDeliveryTag
 	taskMessageID      string
 	committed          bool
@@ -135,6 +137,12 @@ type toolCallOutcome struct {
 	// endTurn is a host fault that ends the turn once toolMsg is durable.
 	endTurn           error
 	planItemCompleted bool
+}
+
+// batchGroupableCalls reports whether two adjacent calls may run together under
+// their contracts and their scratch destinations.
+func batchGroupableCalls(aName string, aArgs map[string]any, a toolcontract.Contract, bName string, bArgs map[string]any, b toolcontract.Contract) bool {
+	return toolcontract.BatchGroupableCalls(aName, aArgs, a, bName, bArgs, b) && !scratch.SaveAsConflict(aName, aArgs, bName, bArgs)
 }
 
 func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]api.ToolCall {
@@ -148,7 +156,7 @@ func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]ap
 		if i+1 < len(calls) {
 			left, leftOK := registryContract(reg, calls[i].Name)
 			right, rightOK := registryContract(reg, calls[i+1].Name)
-			groupable = leftOK && rightOK && toolcontract.BatchGroupableCalls(
+			groupable = leftOK && rightOK && batchGroupableCalls(
 				calls[i].Name, calls[i].Args, left, calls[i+1].Name, calls[i+1].Args, right,
 			)
 		}
@@ -157,7 +165,7 @@ func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]ap
 			for j < len(calls) {
 				previous, previousOK := registryContract(reg, calls[j-1].Name)
 				current, currentOK := registryContract(reg, calls[j].Name)
-				if !previousOK || !currentOK || !toolcontract.BatchGroupableCalls(
+				if !previousOK || !currentOK || !batchGroupableCalls(
 					calls[j-1].Name, calls[j-1].Args, previous, calls[j].Name, calls[j].Args, current,
 				) {
 					break
@@ -386,6 +394,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 					toolMsg:        out.toolMsg,
 					outputBanner:   out.outputBanner,
 					handleEligible: out.handleEligible,
+					spill:          out.spill,
 					deliveries:     out.deliveries,
 				}, &lastToolTS, st,
 			)
@@ -530,6 +539,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				outputBanner:      out.outputBanner,
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
+				spill:             out.spill,
 				deliveries:        out.deliveries,
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
@@ -612,6 +622,7 @@ type singleToolOutcome struct {
 	completion     *api.ToolCompletion
 	taskCommitted  bool
 	handleEligible bool
+	spill          *spillHintBinding
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries    []tools.SourceDeliveryTag
 	breakToolLoop bool
@@ -656,7 +667,7 @@ func (l *toolBatch) executeOneToolCall(
 	}
 	// Policy and transcript use the same result provenance.
 	toolOrigin := api.MessageOriginTool
-	if ingestion.IsRetrievalTool(tc.Name) {
+	if ingestion.IsRetrievalTool(tc.Name) || strings.TrimSpace(run.captures.retrievedFrom) != "" {
 		toolOrigin = api.MessageOriginRetrieval
 	}
 	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, &run); ok {
@@ -698,6 +709,7 @@ func (l *toolBatch) executeOneToolCall(
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
+		spill:             run.spill,
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
 	}

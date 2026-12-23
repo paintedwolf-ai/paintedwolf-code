@@ -13,4 +13,4 @@ hosts: [coordinator, worker]
 {% if runner_capability_request_tools %}
 {% include "partials/capability-request-grammar.md" %}
 
-Exercise existing entry points from docs or source; substitutes such as mocked input prove only themselves.{% endif %}{% if can_command_verify %} Use `command(verification: true)` for checks; do not repeat a passing check on unchanged source.{% endif %}{% endif %}
+Exercise existing entry points from docs or source; substitutes such as mocked input prove only themselves.{% endif %}{% if can_command_verify %} Use `command(verification=true, …)` for checks; do not repeat a passing check on unchanged source.{% endif %}{% endif %}

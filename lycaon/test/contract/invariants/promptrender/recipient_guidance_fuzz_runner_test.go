@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/packboard"
@@ -33,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -976,7 +978,7 @@ func runOARTwoTurnFuzzCheck(
 			"overlay_id": "ov-1", "workflow_work_id": "work-1", "state": "working", "phase": "work",
 			"url": "https://example.com", "query": "main", "symbol": "Run", "reason": "fixture",
 			"rejection_reason": "reset", "format": "toml", "kind": "comment", "line": "3",
-			"missing_paths": []string{"m.go"}, "old_string_chars": int64(10), "total_lines": int64(50),
+			"old_string_chars": int64(10), "total_lines": int64(50),
 			"change_count": int64(1), "replacement_matches": int64(0), "replacement_line": int64(0),
 			"http_method": "GET", "http_requests_started": int64(1), "http_responses_received": int64(1),
 			"http_last_status": int64(503), "retryable": true, "code": code,
@@ -1085,11 +1087,11 @@ func runOARTwoTurnFuzzCheck(
 			}
 		}
 		if len(obs.NextCalls) > 0 && auth.Reach.Status(obs.NextCalls[0].Tool) != toolreach.Callable {
-			return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s first delivered next_call %q is not callable on %s", obs.PolicyRule, obs.NextCalls[0].Text(), turnID)
+			return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s first delivered next_call %q is not callable on %s", obs.PolicyRule, obs.NextCalls[0].Text().String(), turnID)
 		}
 		for _, c := range obs.NextCalls {
-			if !strings.Contains(obs.Body, c.Text()) {
-				return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s next_call %q absent from delivered body on %s", obs.PolicyRule, c.Text(), turnID)
+			if !strings.Contains(obs.Body, c.Text().String()) {
+				return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s next_call %q absent from delivered body on %s", obs.PolicyRule, c.Text().String(), turnID)
 			}
 		}
 		if viols := promptrender.EvaluateDeliveredRefusalForTest(bundle.stock, "fuzz/oar/"+obs.PolicyRule+" ("+turnID+")", obs, auth, mode, post, resolveNamed); len(viols) > 0 {
@@ -1574,8 +1576,9 @@ func runCompactionTwoTurnFuzzCheck(
 			occ: map[string]any{
 				"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 6, "through_ord": 10,
 				"compacted_sources": []map[string]any{
-					{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"},
+					compaction.CompactedSource{Tool: "command", Handles: []string{"read#1"}, MessageID: "m-1"}.TemplateVars(10),
 				},
+				"history_index_call": recallargs.HistoryIndexCall(10),
 			},
 		},
 		{
@@ -1587,8 +1590,9 @@ func runCompactionTwoTurnFuzzCheck(
 				"completed": []string{"read package"},
 				"reacquire": []string{"main.go (read#1)"},
 				"compacted_sources": []map[string]any{
-					{"tool": "command", "message_id": "m-2"},
+					compaction.CompactedSource{Tool: "command", MessageID: "m-2"}.TemplateVars(10),
 				},
+				"history_index_call": recallargs.HistoryIndexCall(10),
 			},
 		},
 		{
@@ -1612,8 +1616,9 @@ func runCompactionTwoTurnFuzzCheck(
 			occ = map[string]any{
 				"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 6, "through_ord": 10,
 				"compacted_sources": []map[string]any{
-					{"message_id": "m-1"},
+					compaction.CompactedSource{MessageID: "m-1"}.TemplateVars(10),
 				},
+				"history_index_call": recallargs.HistoryIndexCall(10),
 			}
 		}
 		key := hoststate.RenderCacheKey("fuzz-compact:"+tc.name+":"+turnID, bundle.overlay.Catalog.Revision, nil, map[string]any{

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -48,6 +49,20 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		saveAs, hasSaveAs, err := tools.SaveAsArg(args)
+		if err != nil {
+			return "", err
+		}
+		if hasSaveAs {
+			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, ReadToolName, saveAs)
+			if preErr != nil {
+				return "", preErr
+			}
+			if replayed != nil {
+				return tools.FormatReplayedSaveAs(replayed)
+			}
+			saveAs = effect.RelPath
+		}
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
@@ -59,8 +74,53 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		stateProcess(tctx.Effects.Out, payload.Running)
 		out, _ := literaljson.Marshal(payload)
+		if hasSaveAs {
+			origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: ReadToolName}
+			meta := terminalReadSaveAsMetadata(in.ID, payload)
+			facts := tools.SingleJSONExportFacts{
+				ProducerTruncated: payload.Truncated || payload.EvictedBytes > 0,
+			}
+			if avail := payload.AvailableThroughCursor - payload.StartCursor; avail >= 0 {
+				facts.OriginalTotal = &avail
+			}
+			if payload.Running || payload.PageContinuation {
+				facts.Continuation = map[string]any{
+					"next_cursor":              payload.NextCursor,
+					"available_through_cursor": payload.AvailableThroughCursor,
+					"running":                  payload.Running,
+				}
+			}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), origin, meta, facts)
+		}
 		return string(out), nil
 	}
+}
+
+func terminalReadSaveAsMetadata(id string, payload TerminalReadResult) map[string]any {
+	meta := map[string]any{
+		"id":                       id,
+		"running":                  payload.Running,
+		"bytes_returned":           payload.BytesReturned,
+		"truncated":                payload.Truncated,
+		"page_continuation":        payload.PageContinuation,
+		"evicted_bytes":            payload.EvictedBytes,
+		"start_cursor":             payload.StartCursor,
+		"next_cursor":              payload.NextCursor,
+		"available_through_cursor": payload.AvailableThroughCursor,
+	}
+	if payload.ExitCode != nil {
+		meta["exit_code"] = *payload.ExitCode
+	}
+	if payload.TruncationBanner != "" {
+		meta["truncation_banner"] = payload.TruncationBanner
+	}
+	if payload.BoundaryRefusal != "" {
+		meta["boundary_refusal"] = payload.BoundaryRefusal
+	}
+	if len(payload.SandboxRefusals) > 0 {
+		meta["sandbox_refusals"] = payload.SandboxRefusals
+	}
+	return meta
 }
 
 func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolContext, tool, id string, idleMS, timeoutMS, maxBytes int, waitForOutput bool) (TerminalReadResult, error) {

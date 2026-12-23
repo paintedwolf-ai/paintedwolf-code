@@ -68,6 +68,28 @@ func repairValue(repair citationmd.Repair) string {
 	return repair.URL
 }
 
+// WithRepairTargets binds this refusal's repair choices to the exact retained
+// occurrences, without mutating the parsed draft. Keep the ordinal IDs intact
+// for revalidation after another observation changes the failure set.
+func (d CloseoutDraft) WithRepairTargets(hints map[string]any) CloseoutDraft {
+	targets, _ := hints["repair_targets"].([]map[string]any)
+	issued := make(map[string]string, len(targets))
+	for _, target := range targets {
+		id, _ := target["id"].(string)
+		token, _ := target["token"].(string)
+		if id != "" && token != "" {
+			issued[id] = token
+		}
+	}
+	d.Occurrences = slices.Clone(d.Occurrences)
+	for i := range d.Occurrences {
+		o := &d.Occurrences[i]
+		token, ok := issued[o.RepairID]
+		o.repairIssued = ok && token == o.Token
+	}
+	return d
+}
+
 // applyRetainedRepair decides what one retry changes in the retained draft. A
 // refused retry leaves the retained draft exactly as it was.
 func applyRetainedRepair(next CloseoutDraft, document *WorkflowRunReportDocument, retained RetainedCloseout, opts citationmd.Options) CloseoutRead {
@@ -145,7 +167,7 @@ func withRepairedWhere(retained, next *WorkflowRunReportDocument) *WorkflowRunRe
 func applyCitationRepairs(base CloseoutDraft, repairs []citationmd.Repair, retained RetainedCloseout, opts citationmd.Options) (CloseoutDraft, []RepairDefect) {
 	byID := make(map[string]DraftOccurrence, len(base.Occurrences))
 	for _, occurrence := range base.Occurrences {
-		if occurrence.RepairID != "" {
+		if occurrence.repairIssued {
 			byID[occurrence.RepairID] = occurrence
 		}
 	}

@@ -271,3 +271,41 @@ func TestToolFeedbackKeepsRefusalFactsWithoutLedgerDetails(t *testing.T) {
 		t.Fatalf("model = %+v, stored = %+v", payload.Feedback, details)
 	}
 }
+
+func TestToolFeedbackProjectsOnlyOrdinaryOccurrenceOnReplay(t *testing.T) {
+	msg := feedbackMessage()
+	ordinary := msg.ToolResult.Feedback[0]
+	ordinary.Details["advisory_inline_only"] = true
+	ordinary.Details["advisory_output_path"] = "ordinary-path"
+	msg.ToolResult.Invocation = &api.InvocationReceipt{ID: "receipt", Tool: msg.ToolResult.Tool, ToolCallID: msg.ToolResult.ToolCallID, Status: api.InvocationStatusRejected, Failure: &api.InvocationFailure{Code: ordinary.Code}}
+	msg.ToolResult.Feedback = []api.ToolFeedback{
+		{Code: ordinary.Code, AdvisoryInlineOnly: true, Details: map[string]any{"detail": "withheld-detail"}, Subject: &api.FeedbackSubject{Kind: "file", ID: "withheld-subject"}},
+		ordinary,
+	}
+	stored, err := json.Marshal(msg.ToolResult)
+	testutil.FailErr(t, "persist mixed occurrences", err)
+	var replay api.ToolResult
+	testutil.FailErr(t, "load mixed occurrences", json.Unmarshal(stored, &replay))
+	msg.ToolResult = &replay
+	parts := toolFeedbackParts(msg)
+	if len(parts) != 1 {
+		t.Fatalf("got %d feedback parts", len(parts))
+	}
+	var payload struct {
+		Feedback   []api.ToolFeedback        `json:"tool_feedback"`
+		Invocation struct{ ID, Code string } `json:"invocation"`
+	}
+	testutil.FailErr(t, "decode projected feedback", json.Unmarshal([]byte(parts[0].Content), &payload))
+	if payload.Invocation.ID != "receipt" || payload.Invocation.Code != ordinary.Code || len(payload.Feedback) != 1 || payload.Feedback[0].Details["advisory_output_path"] != "ordinary-path" || strings.Contains(parts[0].Content, "withheld-") {
+		t.Fatal("projection lost rejection data or restored a host-only warning")
+	}
+	if len(replay.Feedback) != 2 || replay.Feedback[0].Subject.ID != "withheld-subject" || replay.Feedback[0].Details["detail"] != "withheld-detail" {
+		t.Fatal("projection mutated retained facts")
+	}
+	var following api.ToolResult
+	testutil.FailErr(t, "load prior result format", json.Unmarshal([]byte(`{"tool":"command","tool_call_id":"next","feedback":[{"code":"USE_NATIVE_TOOL","details":{"action":"retry"}}]}`), &following))
+	msg.ToolResult = &following
+	if next := toolFeedbackParts(msg); len(next) != 1 || !strings.Contains(next[0].Content, "retry") {
+		t.Fatal("omitted subsequent unmarked diagnostic")
+	}
+}

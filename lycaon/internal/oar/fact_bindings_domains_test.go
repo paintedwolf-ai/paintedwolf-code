@@ -325,10 +325,9 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 					act["paintedwolf.progress_open_items"],
 					act["paintedwolf.active_worker_count"], act["paintedwolf.settled_processes"])
 			}
-			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) ||
-				act["paintedwolf.receiving_tool_summarize"] != (tc.tool == "summarize") {
-				t.Fatalf("derived bool fields mismatched: one_open=%v summarize=%v",
-					act["paintedwolf.progress_has_one_open_item"], act["paintedwolf.receiving_tool_summarize"])
+			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) {
+				t.Fatalf("derived bool field mismatched: one_open=%v",
+					act["paintedwolf.progress_has_one_open_item"])
 			}
 
 			res, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gc)
@@ -396,7 +395,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 		"profile":               "diag_spoofed_profile",
 		"batch_phase":           "diag_spoofed_phase",
 		"socket_url_references": "diag_spoofed_socket",
-		"bare_repo_scope":       true,
+		"opaque_overflow":       true,
 		"undeclared_extra_key":  "opaque_detail",
 	}
 
@@ -415,8 +414,8 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	if act["fire_count"] != int64(5) {
 		t.Fatalf("fire_count = %v, want 5", act["fire_count"])
 	}
-	if act["paintedwolf.bare_repo_scope"] != true {
-		t.Fatalf("legitimate diagnostic flag bare_repo_scope = %v, want true", act["paintedwolf.bare_repo_scope"])
+	if act["paintedwolf.opaque_overflow"] != true {
+		t.Fatalf("legitimate diagnostic flag opaque_overflow = %v, want true", act["paintedwolf.opaque_overflow"])
 	}
 	if _, exists := act["paintedwolf.undeclared_extra_key"]; exists {
 		t.Fatal("undeclared diagnostic key must not be published as an OAR fact")
@@ -474,7 +473,7 @@ what: "task callable"
 	// Verify wrong source symbol on lazy observation is rejected.
 	gcBad := NewGuardContext()
 	gcBad.Anchor = AnchorToolPreInvoke
-	gcBad.publishLazyObservation(SessionSourceSymbol, "paintedwolf.task_callable", true)
+	gcBad.publishLazyObservation("paintedwolf.task_callable", lazyObservation{sourceSymbol: SessionSourceSymbol, value: true})
 	if _, err := activationWithDeclaration(gcBad, InstalledEngineDeclaration()); err == nil {
 		t.Fatal("wrong source symbol for lazy observation must be rejected")
 	}
@@ -773,11 +772,11 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcPresentWithFixture := NewGuardContext()
 	gcPresentWithFixture.Anchor = AnchorToolPreInvoke
 	gcPresentWithFixture.FromScenario = true
-	gcPresentWithFixture.Invocation.NativeOperation = "survey_repo"
+	gcPresentWithFixture.Invocation.NativeOperation = "find"
 	gcPresentWithFixture.fixtureInputs = map[string]any{
 		"paintedwolf.command_form": "spoofed_form",
 	}
-	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "repo-map"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
+	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "find"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
 	if resPresent.Decision == nil || resPresent.Decision.Rule != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)

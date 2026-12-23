@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -54,6 +55,8 @@ type ContextDeps struct {
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
 	RefreshRoundMachine   func(context.Context, *api.Session, string) inject.Machine
 	Policy                toolpolicy.Engine
+	// ProgramReach freezes which native programs and modes a model turn admits.
+	ProgramReach          func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	// OrchestrateCounts resolves lightweight worker/result counts without enumerating overlay paths.
@@ -129,6 +132,8 @@ type ToolsDeps struct {
 	BeforeToolRun               func(ctx context.Context, sess *api.Session, history []api.Message, tool string, args map[string]any) (output string, skipRun bool, err error)
 	AfterToolRun                func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, succeeded bool, out *tools.ToolInvocationOut) string
 	EnrichToolOutput            func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, raised guidance.ToolResultFacts, completion *api.ToolCompletion, doomCompletionCountAfter int) (string, guidance.ToolResultFacts)
+	BeginTurn                   func(sessionID, turnID string)
+	EndTurn                     func(sessionID, turnID string)
 	DataDir                     string
 	ReloadHistory               func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error)
 	CompactOversizedToolResults func(ctx context.Context, sessionID string, sess *api.Session) error
@@ -137,10 +142,18 @@ type ToolsDeps struct {
 	HeldCallBudget              time.Duration
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
+	ResolveEvidenceHandleFull   func(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
+	OutputViews                 OutputViewPublisher
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.
 	PolicyCode func(ctx context.Context, sessionID, id string) (policycode.Code, bool)
+}
+
+// OutputViewPublisher commits and materializes shortened tool-result views
+// under a session's @output/results/<host-id>/body.{txt,json} namespace.
+type OutputViewPublisher interface {
+	Publish(ctx context.Context, req outputviews.PublishRequest) (outputviews.View, error)
 }
 
 type CloseoutDeps struct {

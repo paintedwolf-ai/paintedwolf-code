@@ -15,7 +15,7 @@ func TestEnricherPreservesGuardResultsAndRendersRaisedBannersOnce(t *testing.T) 
 	hints, err := LoadHintConfigStock()
 	testutil.FailErr(t, "load stock guidance for guard and banner delivery", err)
 	hints = hints.Clone()
-	banner := policycode.RepoMapEmpty
+	banner := policycode.OverlayPromoteSpill
 	entry := hints.HintCodes[banner.String()]
 	entry.What = "{{ paintedwolf.job_id }}"
 	hints.HintCodes[banner.String()] = entry

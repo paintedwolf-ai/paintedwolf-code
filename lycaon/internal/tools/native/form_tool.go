@@ -3,8 +3,8 @@ package native
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -32,5 +32,5 @@ func (t *FormTool) Run(ctx context.Context, args map[string]any, tc tools.ToolCo
 	if name == "" {
 		name = tc.Invocation.ToolName
 	}
-	return t.Programs.Run(ctx, name, map[string]any{"command": toolreach.QuoteProgram(argv)}, tc)
+	return t.Programs.Run(ctx, name, map[string]any{"command": hostsyntax.ShellCommand(argv...)}, tc)
 }

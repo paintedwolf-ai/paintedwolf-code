@@ -6,6 +6,7 @@ import type { NavigationEntryKind } from "../../api/types.ts";
 
 export const WAIT_CONDITION_LABELS = {
   process_done: "Waiting for a command to finish",
+  output_idle: "Waiting for command output to settle",
   watch_match: "Waiting for a watch",
   http_ready: "Waiting for a service",
   port_ready: "Waiting for a port",
@@ -16,6 +17,7 @@ export const WAIT_CONDITION_LABELS = {
 } as const;
 export const WAIT_CONDITION_PRIORITY = [
   "process_done",
+  "output_idle",
   "watch_match",
   "http_ready",
   "port_ready",
@@ -26,6 +28,7 @@ export const WAIT_CONDITION_PRIORITY = [
 ] as const;
 export const WAIT_CHICKLET_PRIORITY = [
   "process_done",
+  "output_idle",
   "http_ready",
   "port_ready",
   "overlay_promote_pending",
@@ -377,14 +380,12 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   ask_user: "Asking you…",
   capture_page: "Capturing page…",
   chmod: "Changing permissions…",
-  code_rewrite: "Rewriting code…",
   command: "Running command…",
   command_output: "Reading output…",
   command_stop: "Stopping process…",
   complete_leg: "Reporting round outcome…",
   delete: "Deleting files…",
   diff: "Comparing files…",
-  edit: "Editing…",
   fanout_plan: "Splitting up the work…",
   fetch_url: "Fetching URL…",
   find: "Finding files…",
@@ -408,7 +409,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   http_request: "Sending HTTP request…",
   instruct_worker: "Instructing a worker…",
   jq: "Querying JSON…",
-  jq_edit: "Updating document…",
   list_dir: "Listing files…",
   measure_page: "Measuring page…",
   page_act: "Driving page…",
@@ -424,7 +424,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   recall: "Recalling…",
   reject_overlay: "Dropping worker changes…",
   render_view: "Rendering view…",
-  replace_lines: "Editing lines…",
   restore_version: "Restoring file…",
   scan_compare: "Comparing scans…",
   scan_list: "Listing scans…",
@@ -439,8 +438,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   source_history: "Loading file history…",
   stat: "Checking files…",
   submit_verdict: "Recording the verdict…",
-  summarize: "Summarizing…",
-  survey_repo: "Surveying…",
   task: "Spawning worker…",
   terminal_close: "Closing terminal…",
   terminal_open: "Opening terminal…",
@@ -478,8 +475,6 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
   "instruct_worker",
   "python",
-  "summarize",
-  "survey_repo",
   "task",
   "verify",
   "wait",
@@ -563,7 +558,7 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   wait: "wait",
 };
 
-/** Retired tools absent from the live catalog, mapped to their first successor. */
+/** Retired tools their first successor presents, mapped to it. */
 export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   decline_worker_budget: "worker_cancel",
   delegate_decompose: "plan_from_blueprint",

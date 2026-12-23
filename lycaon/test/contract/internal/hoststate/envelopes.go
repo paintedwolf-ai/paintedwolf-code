@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"gopkg.in/yaml.v3"
 )
 
@@ -324,12 +325,13 @@ func sampleObjectForVar(name string, index int) map[string]any {
 	case "worker_result":
 		pair := workerResultDispositionStates[index%len(workerResultDispositionStates)]
 		obj := map[string]any{
-			"id":            "worker_result-" + suffix,
-			"worker":        "impl-" + suffix,
-			"leg_status":    "complete",
-			"result_handle": "res-" + suffix,
-			"disposition":   pair.disposition,
-			"acknowledged":  pair.acknowledged,
+			"id":               "worker_result-" + suffix,
+			"worker":           "impl-" + suffix,
+			"leg_status":       "complete",
+			"result_handle":    "res-" + suffix,
+			"acknowledge_call": workerroster.AcknowledgeCall("res-" + suffix),
+			"disposition":      pair.disposition,
+			"acknowledged":     pair.acknowledged,
 		}
 		// Today's coordinator-worker-task-finished template reads worker_result.changed
 		// as a path list; BR01 replaces it with the bounded changed summary object.

@@ -43,6 +43,7 @@ type Tools struct {
 	Visual        visual.Store
 	Workers       workeroutcomes.CycleLedger
 	Workspace     *sessionscope.Service
+	OutputViews   promptloop.OutputViewPublisher
 }
 
 func (m *Tools) Build() promptloop.ToolsDeps {
@@ -51,6 +52,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		Invocations:   m.Invocations,
 		VisualStore:   m.Visual,
 		AgentPresence: m.Presence,
+		OutputViews:   m.OutputViews,
 		DesignateProjectCover: func(ctx context.Context, projectID, rootSessionID, artifactID string) error {
 			if m.Visual == nil || m.Projects == nil {
 				return nil
@@ -80,9 +82,24 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		BeforeToolRun:    m.Guards.BeforeTool,
 		AfterToolRun:     m.Results.AfterTool,
 		EnrichToolOutput: m.Results.EnrichTool,
+		BeginTurn: func(sessionID, turnID string) {
+			if m.Results != nil && m.Results.Policy != nil {
+				m.Results.Policy.BeginSourceNavTurn(sessionID, turnID)
+			}
+		},
+		EndTurn: func(sessionID, turnID string) {
+			if m.Results != nil && m.Results.Policy != nil {
+				m.Results.Policy.EndSourceNavTurn(sessionID, turnID)
+			}
+		},
 	}
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
+	}
+	if resolver, ok := m.EvidenceStore.(interface {
+		ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool
+	}); ok {
+		deps.ResolveEvidenceHandleFull = resolver.ResolveEvidenceHandleFull
 	}
 	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
 		if m == nil || sess == nil {

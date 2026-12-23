@@ -4,12 +4,9 @@ operations:
   filesystem:
     - read
     - write
-    - edit
-    - replace_lines
     - grep
     - find
     - jq
-    - jq_edit
     - stat
     - wc
     - list_dir
@@ -44,16 +41,11 @@ operations:
 
 grant_target_scope:
   write: path
-  edit: path
-  replace_lines: path
-  jq_edit: path
 
 multi_root:
   path:
     - read
     - write
-    - edit
-    - replace_lines
     - stat
     - wc
     - delete
@@ -65,7 +57,6 @@ multi_root:
     - extract_archive
     - diff
     - jq
-    - jq_edit
     - git_status
     - git_diff
     - git_log
@@ -91,9 +82,6 @@ multi_root:
 
 requires_worker_branch:
   - write
-  - edit
-  - replace_lines
-  - jq_edit
   - delete
   - mkdir
   - copy
@@ -109,15 +97,9 @@ requires_worker_branch:
 
 mutates_content:
   - write
-  - edit
-  - replace_lines
-  - jq_edit
 
 mutates_path:
   - write
-  - edit
-  - replace_lines
-  - jq_edit
   - delete
   - copy
   - move
@@ -138,27 +120,13 @@ socket_arg:
 secret_reference_surface:
   http_request: http_request
   write: file
-  edit: file
-  replace_lines: file
-  jq_edit: file
 
 secret_reference_args:
   write:
     - content
-  edit:
-    - old_string
-    - new_string
-  replace_lines:
-    - new_content
-    - "operations.[].new_content"
-  jq_edit:
-    - vars
 
 execution_capabilities:
   write: [file_change]
-  edit: [file_change]
-  replace_lines: [file_change]
-  jq_edit: [file_change]
   copy: [file_change]
   move: [file_change]
   delete: [file_change]
@@ -193,17 +161,13 @@ grant_identity_neutral_args:
 
 chunkable_payload:
   - write
-  - replace_lines
 
 bounded_in_process:
   - read
   - write
-  - edit
-  - replace_lines
   - grep
   - find
   - jq
-  - jq_edit
   - stat
   - wc
   - list_dir
@@ -259,7 +223,6 @@ approval_reversibility:
   copy: recoverable
   delete: recoverable
   diff: reversible
-  edit: reversible
   extract_archive: recoverable
   http_request: recoverable
   find: reversible
@@ -279,12 +242,10 @@ approval_reversibility:
   git_status: reversible
   grep: reversible
   jq: reversible
-  jq_edit: reversible
   list_dir: reversible
   mkdir: recoverable
   move: recoverable
   read: reversible
-  replace_lines: reversible
   stat: reversible
   wc: reversible
   write: reversible
@@ -297,7 +258,6 @@ owner:
   copy: filesystem
   delete: filesystem
   diff: filesystem
-  edit: filesystem
   extract_archive: filesystem
   http_request: outbound_http
   find: filesystem
@@ -317,12 +277,10 @@ owner:
   git_status: git
   grep: filesystem
   jq: filesystem
-  jq_edit: filesystem
   list_dir: filesystem
   mkdir: filesystem
   move: filesystem
   read: filesystem
-  replace_lines: filesystem
   stat: filesystem
   wc: filesystem
   write: filesystem
@@ -335,7 +293,6 @@ batch_policy:
   copy: serial
   delete: serial
   diff: shared
-  edit: serial
   extract_archive: serial
   http_request: serial
   find: shared
@@ -355,12 +312,10 @@ batch_policy:
   git_status: shared
   grep: shared
   jq: shared
-  jq_edit: serial
   list_dir: shared
   mkdir: serial
   move: serial
   read: shared
-  replace_lines: serial
   stat: shared
   wc: shared
   write: serial
@@ -373,7 +328,6 @@ lifecycle:
   copy: effect_attempt
   delete: effect_attempt
   diff: read_only
-  edit: effect_attempt
   extract_archive: effect_attempt
   http_request: effect_attempt
   find: read_only
@@ -393,12 +347,10 @@ lifecycle:
   git_status: read_only
   grep: read_only
   jq: read_only
-  jq_edit: effect_attempt
   list_dir: read_only
   mkdir: effect_attempt
   move: effect_attempt
   read: read_only
-  replace_lines: effect_attempt
   stat: read_only
   wc: read_only
   write: effect_attempt
@@ -412,8 +364,6 @@ command_activity:
   operations:
     command:
       - {when: always, group: "Running programs", headline_tier: 1, label: "Run process", phase: execute, process: true}
-    survey_repo:
-      - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
     git_commit:
       - {when: always, group: "Recording Git changes", headline_tier: 1, label: "Create commit", phase: mutate}
     git_status:
@@ -455,12 +405,6 @@ command_activity:
     git_stash_list:
       - {when: not_read_only, group: "Recording Git changes", headline_tier: 1, label: "Change Git state", phase: mutate}
       - {when: always, group: "Inspecting Git", headline_tier: 1, label: "List Git refs", phase: inspect}
-    code_rewrite:
-      - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
-    jq_edit:
-      - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}
-    replace_lines:
-      - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
     write:
       - {when: mutation, group: "Editing files", headline_tier: 1, label: "Write file", phase: mutate}
     extract_archive:
@@ -479,6 +423,39 @@ command_activity:
       - {when: otherwise, group: "Searching codebase", headline_tier: 1, label: "Find files", phase: inspect}
     process_list:
       - {when: otherwise, group: "Inspecting processes", label: "Check processes", phase: inspect}
+
+  # Stored executions of forms nothing can run any more keep the row they had.
+  retired:
+    operations:
+      survey_repo:
+        entries:
+          - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
+      code_rewrite:
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
+      jq_edit:
+        owner: filesystem
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}
+      replace_lines:
+        owner: filesystem
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
+    commands:
+      repo-map: &repo_map
+        - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
+      survey-repo: *repo_map
+      outline:
+        - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Outline symbols", phase: inspect}
+      summarize:
+        - {when: always, group: "Summarizing source", headline_tier: 2, label: "Summarize source", phase: inspect, subject: focus}
+      edit: &edit_file
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
+      replace-lines: *edit_file
+      code-rewrite:
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
+      jq-edit:
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}
 
   # Presentations for executions no entry presents, keyed by the typed fact
   # selecting each: a background launch, an evaluator construct, a mutation, a

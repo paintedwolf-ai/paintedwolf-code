@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -175,7 +176,7 @@ func TestContinuationSourcesUnifiedLineAndUniqueHandles(t *testing.T) {
 			t.Fatalf("cmd-2 line missing %q: %s", want, cmd2Line)
 		}
 	}
-	for _, want := range []string{`"Alpha passed and beta failed."`, `recall(history={"through_ord":20,"message_id":"report-5","format":"record"})`} {
+	for _, want := range []string{`"Alpha passed and beta failed."`, recallargs.HistoryCall(recallargs.HistoryRequest{ThroughOrd: 20, MessageID: "report-5", Format: "record"}).String()} {
 		if !strings.Contains(reportLine, want) {
 			t.Fatalf("report line missing %q: %s", want, reportLine)
 		}

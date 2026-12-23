@@ -56,6 +56,11 @@ type ReplaceRequest struct {
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.
 	DirMode os.FileMode
+	// RequireExistingParent refuses to create missing parent directories.
+	RequireExistingParent bool
+	// NoReplace commits with an atomic no-replace rename, refusing to clobber
+	// any existing destination entry.
+	NoReplace bool
 	// ReviewStaged may await user input without holding the destination lock.
 	ReviewStaged func(Target, Result) error
 	// BeforeCommit revalidates the destination under the lock.

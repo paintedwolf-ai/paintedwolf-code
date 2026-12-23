@@ -46,13 +46,10 @@ var declaredReaderFactScalarNames = []string{
 	"profile_command_external_exec",
 	"profile_command_mutation",
 	"profile_command_network_egress",
-	"profile_has_code_rewrite",
 	"profile_has_managed_secrets",
 	"profile_has_page_controls",
 	"profile_has_retrieval",
 	"profile_has_scan_drilldown",
-	"profile_has_summarize",
-	"profile_has_survey_repo",
 	"profile_has_terminal_capture",
 	"profile_has_write_tools",
 	"profile_mutation_capable",
@@ -145,13 +142,10 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
 	"profile_command_network_egress":     {Name: "profile_command_network_egress", Type: "bool", States: "The executor admits command programs that make outbound network requests."},
-	"profile_has_code_rewrite":           {Name: "profile_has_code_rewrite", Type: "bool", States: "Structural code rewrite is offered directly or through command."},
 	"profile_has_managed_secrets":        {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
 	"profile_has_page_controls":          {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
 	"profile_has_retrieval":              {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
 	"profile_has_scan_drilldown":         {Name: "profile_has_scan_drilldown", Type: "bool", States: "At least one scan drill-down tool is offered on this turn."},
-	"profile_has_summarize":              {Name: "profile_has_summarize", Type: "bool", States: "Summarize is offered directly or through command."},
-	"profile_has_survey_repo":            {Name: "profile_has_survey_repo", Type: "bool", States: "Repository survey is offered directly or through command."},
 	"profile_has_terminal_capture":       {Name: "profile_has_terminal_capture", Type: "bool", States: "Command admits external execution for one-shot terminal capture."},
 	"profile_has_write_tools":            {Name: "profile_has_write_tools", Type: "bool", States: "At least one workspace-mutating tool or mutating command is offered."},
 	"profile_mutation_capable":           {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
@@ -273,13 +267,10 @@ var (
 	ReaderFactProfileCommandExternalExec     = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
 	ReaderFactProfileCommandMutation         = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}
 	ReaderFactProfileCommandNetworkEgress    = ReaderScalarKey[bool]{Name: "profile_command_network_egress", Type: "bool"}
-	ReaderFactProfileHasCodeRewrite          = ReaderScalarKey[bool]{Name: "profile_has_code_rewrite", Type: "bool"}
 	ReaderFactProfileHasManagedSecrets       = ReaderScalarKey[bool]{Name: "profile_has_managed_secrets", Type: "bool"}
 	ReaderFactProfileHasPageControls         = ReaderScalarKey[bool]{Name: "profile_has_page_controls", Type: "bool"}
 	ReaderFactProfileHasRetrieval            = ReaderScalarKey[bool]{Name: "profile_has_retrieval", Type: "bool"}
 	ReaderFactProfileHasScanDrilldown        = ReaderScalarKey[bool]{Name: "profile_has_scan_drilldown", Type: "bool"}
-	ReaderFactProfileHasSummarize            = ReaderScalarKey[bool]{Name: "profile_has_summarize", Type: "bool"}
-	ReaderFactProfileHasSurveyRepo           = ReaderScalarKey[bool]{Name: "profile_has_survey_repo", Type: "bool"}
 	ReaderFactProfileHasTerminalCapture      = ReaderScalarKey[bool]{Name: "profile_has_terminal_capture", Type: "bool"}
 	ReaderFactProfileHasWriteTools           = ReaderScalarKey[bool]{Name: "profile_has_write_tools", Type: "bool"}
 	ReaderFactProfileMutationCapable         = ReaderScalarKey[bool]{Name: "profile_mutation_capable", Type: "bool"}

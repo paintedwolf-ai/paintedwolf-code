@@ -23,7 +23,7 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: edit
+      tool: command
       workers_in_flight: 1
       results_pending: 1
       direct_work_returns: true
@@ -32,7 +32,7 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: edit
+      tool: command
       workers_in_flight: 2
       results_pending: 0
       direct_work_returns: false

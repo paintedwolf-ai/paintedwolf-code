@@ -22,15 +22,14 @@ x-paintedwolf-scenarios:
       parse_error: 'line 55: raise ValueError'
       path: ntp_check.py
       profile: implement
-      tool: replace_lines
+      tool: write
     expect_contains:
       - 'supply `syntax_override_reason`'
   - id: command-leg
     vars:
-      admitted_mutation_forms: [edit --path FILE --old-string OLD --new-string NEW, replace-lines --path FILE --start 1 --end 1 --content NEW]
+      admitted_mutation_forms: [[patch, -p1, -i, PATCH], [sed, -i, s/OLD/NEW/, FILE], [tee, FILE]]
       can_command: true
       command_tee_reachable: true
-      native_operation: replace_lines
       parse_error: 'line 55: raise ValueError'
       path: ntp_check.py
       profile: implement
@@ -39,7 +38,7 @@ x-paintedwolf-scenarios:
       - 'tee --syntax-override-reason'
   - id: command-redirect
     vars:
-      admitted_mutation_forms: [edit --path FILE --old-string OLD --new-string NEW, replace-lines --path FILE --start 1 --end 1 --content NEW]
+      admitted_mutation_forms: [[patch, -p1, -i, PATCH], [sed, -i, s/OLD/NEW/, FILE], [tee, FILE]]
       can_command: true
       command_tee_reachable: true
       parse_error: 'missing newline'

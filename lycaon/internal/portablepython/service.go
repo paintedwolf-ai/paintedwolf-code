@@ -126,8 +126,18 @@ func hasImageManifest(dir string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// PreparedRuntime is a runtime the caller already holds, with the image it runs.
+type PreparedRuntime struct {
+	Runtime pythonruntime.Runtime
+	Image   *pythonruntime.ImageManifest
+	// Catalog describes the distributions under ServiceConfig.ImageDir.
+	Catalog pythoncatalog.ImageManifest
+}
+
 // ServiceConfig configures a reusable Portable Python Service.
 type ServiceConfig struct {
+	// Prepared supplies the runtime instead of an image and engine on disk.
+	Prepared *PreparedRuntime
 	// ImageDir overrides DiscoverImageDir when non-empty.
 	ImageDir string
 	// Backend explicitly selects the execution backend (wazero-compiler,
@@ -201,31 +211,35 @@ type Service struct {
 	activePreviews  map[string]*pythonadmission.PreviewListener
 }
 
-// NewService discovers, loads, and verifies the Portable Python image, compiles
-// python.wasm once with EnforceImportAudit=true and UseTrustedBootstrap=true,
-// and returns a reusable Service.
-func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
+type loadedRuntime struct {
+	PreparedRuntime
+	imageDir     string
+	ownedScratch string
+}
+
+// loadRuntime verifies the image on disk and compiles its interpreter.
+func loadRuntime(ctx context.Context, cfg ServiceConfig, clk pythonruntime.Clock) (loadedRuntime, error) {
 	imageDir := strings.TrimSpace(cfg.ImageDir)
 	if imageDir == "" {
 		var err error
 		imageDir, err = DiscoverImageDir()
 		if err != nil {
-			return nil, err
+			return loadedRuntime{}, err
 		}
 	}
 	absImageDir, err := filepath.Abs(imageDir)
 	if err != nil {
-		return nil, fmt.Errorf("resolve image dir: %w", err)
+		return loadedRuntime{}, fmt.Errorf("resolve image dir: %w", err)
 	}
 
 	manifestPath := filepath.Join(absImageDir, "image-manifest.json")
 	rtManifest, err := pythonruntime.LoadImageManifest(manifestPath)
 	if err != nil {
-		return nil, fmt.Errorf("load runtime image manifest: %w", err)
+		return loadedRuntime{}, fmt.Errorf("load runtime image manifest: %w", err)
 	}
 	catManifest, err := pythoncatalog.LoadImageManifest(manifestPath)
 	if err != nil {
-		return nil, fmt.Errorf("load catalog image manifest: %w", err)
+		return loadedRuntime{}, fmt.Errorf("load catalog image manifest: %w", err)
 	}
 
 	scratchRoot := strings.TrimSpace(cfg.ScratchRoot)
@@ -233,16 +247,12 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 	if scratchRoot == "" {
 		dir, err := os.MkdirTemp("", "pw-portable-python-scratch-*")
 		if err != nil {
-			return nil, fmt.Errorf("create scratch dir: %w", err)
+			return loadedRuntime{}, fmt.Errorf("create scratch dir: %w", err)
 		}
 		scratchRoot = dir
 		ownedScratch = dir
 	}
 
-	clk := cfg.Clock
-	if clk == nil {
-		clk = pythonruntime.NewSystemClock()
-	}
 	ent := cfg.Entropy
 	if ent == nil {
 		ent = pythonruntime.CryptoEntropy{}
@@ -284,7 +294,29 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		if ownedScratch != "" {
 			_ = os.RemoveAll(ownedScratch)
 		}
-		return nil, fmt.Errorf("initialize portable python runtime: %w", err)
+		return loadedRuntime{}, fmt.Errorf("initialize portable python runtime: %w", err)
+	}
+	return loadedRuntime{
+		PreparedRuntime: PreparedRuntime{Runtime: rt, Image: rtManifest, Catalog: catManifest},
+		imageDir:        absImageDir, ownedScratch: ownedScratch,
+	}, nil
+}
+
+// NewService discovers, loads, and verifies the Portable Python image, compiles
+// python.wasm once with EnforceImportAudit=true and UseTrustedBootstrap=true,
+// and returns a reusable Service.
+func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
+	clk := cfg.Clock
+	if clk == nil {
+		clk = pythonruntime.NewSystemClock()
+	}
+	prepared, imageDir, ownedScratch := cfg.Prepared, cfg.ImageDir, ""
+	if prepared == nil {
+		loaded, err := loadRuntime(ctx, cfg, clk)
+		if err != nil {
+			return nil, err
+		}
+		prepared, imageDir, ownedScratch = &loaded.PreparedRuntime, loaded.imageDir, loaded.ownedScratch
 	}
 
 	jobReg := cfg.JobRegistry
@@ -308,11 +340,11 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 	}
 
 	svc := &Service{
-		imageDir:        absImageDir,
+		imageDir:        imageDir,
 		ownedScratch:    ownedScratch,
-		runtime:         rt,
-		runtimeManifest: rtManifest,
-		catalogManifest: catManifest,
+		runtime:         prepared.Runtime,
+		runtimeManifest: prepared.Image,
+		catalogManifest: prepared.Catalog,
 		clock:           clk,
 		jobRegistry:     jobReg,
 		screener:        screener,

@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -39,16 +38,12 @@ func TestBB10I11AdmissionSurvivesRouting(t *testing.T) {
 		return owners, nil
 	}
 
-	docs := newStubEditorDocs()
 	var launches atomic.Int64
-	var rootID string
 	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		if configure != nil {
 			configure(tc)
 		}
-		rootID = tc.Source.ActiveRootID
-		tc.Source.EditorDocuments = docs
 		tc.Source.RecordViewProcess = func(int) error {
 			launches.Add(1)
 			return nil
@@ -137,45 +132,6 @@ func TestBB10I11AdmissionSurvivesRouting(t *testing.T) {
 			if !strings.Contains(outcome.Stdout, "objects") || gapRows() != beforeGaps+1 {
 				t.Fatalf("%q: stdout=%q gaps=%d (before %d)", source, outcome.Stdout, gapRows(), beforeGaps)
 			}
-		}
-	})
-
-	t.Run("structured_and_native_routes_require_a_whole_document_read", func(t *testing.T) {
-		const initial = "package main\n\nfunc f() string { return wrap(\"x\") }\n"
-		for _, route := range []struct {
-			name string
-			run  func(*testing.T, string) command.ProgramOutcome
-		}{
-			{"structured", func(t *testing.T, path string) command.ProgramOutcome {
-				return runFormTool(t, f, "code_rewrite", toolreach.CodeRewriteArgv, map[string]any{
-					"path": path, "pattern": "wrap($A)", "rewrite": "unwrap($A)",
-				})
-			}},
-			{"native", func(t *testing.T, path string) command.ProgramOutcome {
-				return callComposedProgram(t, f, `code-rewrite --path `+path+` --pattern 'wrap($A)' --rewrite 'unwrap($A)'`)
-			}},
-		} {
-			t.Run(route.name, func(t *testing.T) {
-				rel := "i11_" + route.name + ".go"
-				path := filepath.Join(f.Dir, rel)
-				testutil.FailErr(t, "seed "+rel, os.WriteFile(path, []byte(initial), 0o644))
-				docs.addOpen(rootID, rel, path, "doc-i11-"+route.name, initial)
-
-				beforeApplies := docs.applyCalls
-				refused := route.run(t, rel)
-				if refused.Refusal == nil || refused.Refusal.Code != "EDITOR_DOCUMENT_READ_REQUIRED" || refused.CompletedEffects != 0 || docs.applyCalls != beforeApplies {
-					t.Fatalf("unread rewrite: outcome=%+v refusal=%+v apply=%d", refused, refused.Refusal, docs.applyCalls-beforeApplies)
-				}
-				read := callComposedProgram(t, f, "cat "+rel)
-				if read.Status != 0 || read.Stdout != initial {
-					t.Fatalf("whole read: %+v", read)
-				}
-				out := route.run(t, rel)
-				rev := docs.docByPath(rootID, rel).Revision
-				if out.Refusal != nil || out.State != "completed" || out.CompletedEffects != 1 || rev != 2 {
-					t.Fatalf("rewrite after read: outcome=%+v refusal=%+v rev=%d", out, out.Refusal, rev)
-				}
-			})
 		}
 	})
 }

@@ -79,7 +79,8 @@
       "internal/oar/env.go"
     ],
     "derived": [
-      "paintedwolf.can_"
+      "paintedwolf.can_",
+      "paintedwolf.confinement_remedy_"
     ]
   }
 }

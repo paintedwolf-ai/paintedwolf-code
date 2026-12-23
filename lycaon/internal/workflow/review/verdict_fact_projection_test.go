@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -46,7 +47,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 	scenarios := []struct {
 		name             string
 		reason           string
-		expectedCall     string
+		expectedCall     hostsyntax.CallShape
 		terminalValue    string
 		attempt          int
 		iterationCap     int
@@ -58,7 +59,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 		{
 			name:             "scenario_alpha",
 			reason:           "alpha-reason-unique",
-			expectedCall:     "submit_verdict(alpha-call)",
+			expectedCall:     describeVerdictCall("{verdict: ALPHA}"),
 			terminalValue:    "ALPHA_TERMINAL",
 			attempt:          2,
 			iterationCap:     5,
@@ -70,7 +71,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 		{
 			name:             "scenario_beta",
 			reason:           "beta-reason-distinct",
-			expectedCall:     "submit_verdict(beta-call)",
+			expectedCall:     describeVerdictCall("{verdict: BETA}"),
 			terminalValue:    "BETA_TERMINAL",
 			attempt:          7,
 			iterationCap:     9,
@@ -113,7 +114,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 			if vals["paintedwolf.review_reason"] != sc.reason {
 				t.Fatalf("paintedwolf.review_reason = %v, want %q", vals["paintedwolf.review_reason"], sc.reason)
 			}
-			if vals["paintedwolf.review_expected_call"] != sc.expectedCall {
+			if vals["paintedwolf.review_expected_call"] != sc.expectedCall.String() {
 				t.Fatalf("paintedwolf.review_expected_call = %v, want %q", vals["paintedwolf.review_expected_call"], sc.expectedCall)
 			}
 			if vals["paintedwolf.review_terminal_value"] != sc.terminalValue {

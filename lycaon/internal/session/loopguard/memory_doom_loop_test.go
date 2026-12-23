@@ -60,32 +60,6 @@ func TestMemoryDoomLoopGuardDifferentArgsAllowed(t *testing.T) {
 	}
 }
 
-func TestMemoryDoomLoopGuardSummarizeIgnoresTaskParaphrase(t *testing.T) {
-	ctx := context.Background()
-	g := NewMemoryDoomLoopGuard()
-	const sid = "sess-sum"
-	pathArgs := map[string]any{"path": "lycaon/AGENTS.md", "task": "Summarize the contents of this policy file"}
-	for i := 0; i < DoomLoopMaxAttempts; i++ {
-		if err := g.RecordAttempt(ctx, sid, uuid.NewString(), "summarize", pathArgs, nil, false); err != nil {
-			testutil.FailErr(t, "RecordAttempt", err)
-		}
-	}
-	// Same path, rephrased task: shares the fingerprint and hard-blocks.
-	paraphrase := map[string]any{"path": "lycaon/AGENTS.md", "task": "Summarize this file in a few anchors"}
-	allowed, count, _, err := g.Check(ctx, sid, uuid.NewString(), "summarize", paraphrase, false, nil)
-	testutil.FailErr(t, "Check paraphrase", err)
-	if allowed {
-		t.Fatalf("summarize task paraphrase should share doom key, count=%d", count)
-	}
-	// Different path stays allowed.
-	other := map[string]any{"path": "lycaon/go.mod", "task": "Summarize the contents of this policy file"}
-	allowed, _, _, err = g.Check(ctx, sid, uuid.NewString(), "summarize", other, false, nil)
-	testutil.FailErr(t, "Check other path", err)
-	if !allowed {
-		t.Fatal("different summarize path must not share doom key")
-	}
-}
-
 func TestMemoryDoomLoopGuardCapturePageIgnoresCaptionAndWaitPadding(t *testing.T) {
 	ctx := context.Background()
 	g := NewMemoryDoomLoopGuard()

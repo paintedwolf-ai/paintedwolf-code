@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -54,15 +53,6 @@ func TestNoFolderCoordinatorToolsSubsetOfAllowlist(t *testing.T) {
 }
 
 // Visibility and denial share the no-folder catalog.
-func noFolderToolArgs(tool string) map[string]any {
-	allowed, _ := toolcontract.RootlessCallArgs(tool)
-	args := make(map[string]any, len(allowed))
-	for _, arg := range allowed {
-		args[arg] = "value"
-	}
-	return args
-}
-
 func TestNoFolderDenyGateAndSurfaceAgree(t *testing.T) {
 	t.Parallel()
 	allow, err := toolscope.NoFolderAllowlist()
@@ -70,26 +60,30 @@ func TestNoFolderDenyGateAndSurfaceAgree(t *testing.T) {
 
 	reg := conditions.NewRegistry()
 	contractcheck.FailErr(t, "RegisterProjectToolConditions", conditions.RegisterProjectToolConditions(reg))
-	requiresRoots := func(tool string) bool {
+	requiresRoots := func(tool string, args map[string]any) bool {
 		got, evalErr := reg.Evaluate("tool_requires_project_roots",
-			conditions.EvalContext{ToolName: tool, ToolArgs: noFolderToolArgs(tool), ProjectRootCount: 0})
+			conditions.EvalContext{ToolName: tool, ToolArgs: args, ProjectRootCount: 0})
 		contractcheck.FailErr(t, "evaluate tool_requires_project_roots", evalErr)
 		return got
 	}
 
 	for _, name := range allow {
-		if requiresRoots(name) {
-			t.Errorf("%q is on no_folder_allowlist but the deny rule refuses it at 0 roots", name)
+		for _, args := range []map[string]any{nil, {"query": "value"}, {"path": "file.go"}} {
+			if requiresRoots(name, args) {
+				t.Errorf("%q with args=%v is on no_folder_allowlist but the deny rule refuses it at 0 roots", name, args)
+			}
 		}
 	}
-	// Host-effect tools require a project root.
-	for _, name := range []string{"command", "verify", "terminal_open", "read", "write", "grep", "git_status"} {
-		if !requiresRoots(name) {
-			t.Errorf("%q reaches a project at 0 roots — the deny rule must refuse it", name)
+	// Host-effect and retired tools require a project root regardless of arguments.
+	for _, name := range []string{"command", "verify", "terminal_open", "read", "write", "grep", "git_status", "summarize"} {
+		for _, args := range []map[string]any{nil, {"content": "inline", "task": "summarize"}} {
+			if !requiresRoots(name, args) {
+				t.Errorf("%q with args=%v reaches a project or is retired at 0 roots — the deny rule must refuse it", name, args)
+			}
 		}
 	}
 	// Unknown tools require a project root.
-	if !requiresRoots("tool_that_does_not_exist_yet") {
+	if !requiresRoots("tool_that_does_not_exist_yet", nil) {
 		t.Error("an unlisted tool must require a folder")
 	}
 }

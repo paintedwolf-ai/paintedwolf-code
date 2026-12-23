@@ -111,7 +111,7 @@ func IsProjectFileTool(name string) bool {
 		return false
 	}
 	switch contract.Owner {
-	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger, toolcontract.OwnerSurvey:
+	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger:
 		return true
 	default:
 		return false
@@ -170,17 +170,6 @@ func (r *factToolRecorder) bool(factKey string, value bool, contributors ...stri
 func (r *factToolRecorder) tools(factKey string, list []string) []string {
 	r.record(factKey, list...)
 	return list
-}
-
-func toolOrCommandProgramContributors(offeredSet, reachHeld map[string]bool, toolName, programName string) []string {
-	var contributors []string
-	if offeredSet[toolName] {
-		contributors = append(contributors, toolName)
-	}
-	if toolcontract.CommandLanguageReachable(programName, reachHeld) {
-		contributors = append(contributors, "command")
-	}
-	return contributors
 }
 
 func deriveSpawnFactFlags(
@@ -440,15 +429,6 @@ func publishProfileAndRunnerScalars(
 	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
 	retrievalTools := offeredRetrievalTools(offeredSet)
 	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
-	surveyRepoContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "survey_repo", "repo-map")
-	summarizeContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "summarize", "summarize")
-	var codeRewriteContributors []string
-	if command.mutation {
-		codeRewriteContributors = toolOrCommandProgramContributors(offeredSet, reachHeld, "code_rewrite", "code-rewrite")
-		if len(codeRewriteContributors) > 0 {
-			codeRewriteContributors = append(codeRewriteContributors, "command")
-		}
-	}
 	surveyTools := orderedEnabledTools(surveyToolDisplayOrder, offeredSet)
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
 	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
@@ -461,14 +441,11 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandMutation, deps.bool("profile_command_mutation", command.mutation, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandExternalExec, deps.bool("profile_command_external_exec", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandNetworkEgress, deps.bool("profile_command_network_egress", command.networkEgress, "command")),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasCodeRewrite, deps.bool("profile_has_code_rewrite", len(codeRewriteContributors) > 0, codeRewriteContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactPythonResolvesSecrets, deps.bool("python_resolves_secrets", host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets, "python")),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasManagedSecrets, deps.bool("profile_has_managed_secrets", len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet), nativeSecretTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasPageControls, deps.bool("profile_has_page_controls", len(pageControlTools) > 0, pageControlTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasRetrieval, deps.bool("profile_has_retrieval", len(retrievalTools) > 0, retrievalTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasScanDrilldown, deps.bool("profile_has_scan_drilldown", len(scanDrilldownTools) > 0, scanDrilldownTools...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasSummarize, deps.bool("profile_has_summarize", len(summarizeContributors) > 0, summarizeContributors...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasSurveyRepo, deps.bool("profile_has_survey_repo", len(surveyRepoContributors) > 0, surveyRepoContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasTerminalCapture, deps.bool("profile_has_terminal_capture", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileProducesVisual, producesVisual),
 		PublishReaderScalar(buildPub, ReaderFactProgramLocalListen, anyToolInClass(localListenTools, toolcontract.ClassProgramExecution)),

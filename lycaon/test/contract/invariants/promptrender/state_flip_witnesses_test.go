@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab"
@@ -128,7 +130,8 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 		occ := map[string]any{
 			"level": "references", "omitted_through_ord": 8, "through_ord": 10,
-			"compacted_sources": []map[string]any{{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}},
+			"compacted_sources":  []map[string]any{compaction.CompactedSource{Tool: "command", Handles: []string{"read#1"}, MessageID: "m-1"}.TemplateVars(10)},
+			"history_index_call": recallargs.HistoryIndexCall(10),
 		}
 		for _, tc := range []struct {
 			reach toolreach.Request
@@ -204,7 +207,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), false},
 			{dispatchFloor, false},
 		} {
-			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "edit"))
+			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "mkdir"))
 			command := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "command" })
 			load := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "request_tools" })
 			if command != tc.command || (tc.command && load) {

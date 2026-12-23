@@ -1,13 +1,11 @@
 # Reranking with the decision engine: data, training, evaluation
 
-Several seams rank candidates against a task: the files and definitions a
-`summarize` pack admits, the symbols on a repository map page, Den's project
-search hits, the pages web research verifies. Each keeps its own lexical order
-and, when its site is enabled in `decisions.yaml`, blends the engine's
-relevance into its lexical top K (`lycaon/internal/decide`, `Reranker`). This
-directory answers one question per site: does the engine beat the lexical
-order, by how much, and at what latency. Everything here is a bespoke
-experiment outside the verification queue; serving needs no Python.
+Den's project search and web research rank candidates against a task.
+Each starts with its own lexical order. Sites enabled in `decisions.yaml`
+blend the engine's scores into the top K results through
+`lycaon/internal/decide.Reranker`. The offline evaluator measures project
+search quality and latency. Web research uses live pages.
+These experiments run separately from verification. Serving needs no Python.
 
 ## Engine
 
@@ -48,28 +46,29 @@ produce: search hits, neighbours, imports, next actions and web pages.
 Held-out repositories never contribute training rows, and only model-written
 requests measure candidates that carry their own comment.
 
-## Evaluate a site
+## Evaluate project search
 
-`eval` drives the site through its real entry point with the engine attached
-and reports the target's rank under the lexical order and under the blend:
+`eval` runs each pair’s `query` through project search. The first hit in the
+target file determines its lexical and blended ranks. Pairs without a query
+are skipped.
 
 ```bash
-$B eval --site summarize_definitions --repo <repo> --name <name> \
+$B eval --site project_search --repo <repo> --name <name> \
    --units $D/units-<name>.jsonl --pairs $D/pairs/model-<name>.jsonl --k 16 --chunk 16 --deadline 8s \
-   --json .task/decide/eval/definitions-<name>.json --dump $D/dump-definitions-<name>.jsonl
+   --json .task/decide/eval/search-<name>.json --dump $D/dump-search-<name>.jsonl
 ```
 
 The report gives MRR, nDCG@10, hit@k, moved pairs, abstentions and latency
 for both orders. `--no-engine` runs
 the lexical order only and still writes the dump, which is how training rows
 are made without engine time. `--weight`, `--k`, `--chunk` and `--deadline`
-override the catalog for a sweep; measure with a generous deadline and one
-engine per GPU. `web_pages` has no offline corpus and is measured live.
+override the catalog for a sweep. Measure with a generous deadline and one
+engine per GPU.
 
 ## Train
 
 ```bash
-scripts/bialy/rerank/train_rerank.py --dump $D/dump-definitions-lycaon.jsonl --dump $D/rows-sites-lycaon.jsonl \
+scripts/bialy/rerank/train_rerank.py --dump $D/dump-search-lycaon.jsonl --dump $D/rows-sites-lycaon.jsonl \
    --model convaiinnovations/laya-multilingual --out .task/decide/heads/code-rank.safetensors
 scripts/bialy/headfile.py show .task/decide/heads/code-rank.safetensors
 ```

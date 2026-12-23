@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
 // RejectCodeView holds rendering metadata; Instead supplies branch_instruction.
@@ -125,6 +126,11 @@ func hintConfigFromEntries(entries []hintregistry.Entry) (*HintConfig, error) {
 		if err := config.DecodeYAML(ent.Body, &row); err != nil {
 			return nil, fmt.Errorf("%s: %w", ent.Path, err)
 		}
+		for _, sc := range row.Scenarios {
+			if err := oarcopy.CheckScenarioVars(sc.Vars); err != nil {
+				return nil, fmt.Errorf("%s: scenario %q: %w", ent.Path, sc.ID, err)
+			}
+		}
 		row.UIVisibility = ent.Properties.UIVisibility
 		merged.HintCodes[ent.Code] = row
 	}
@@ -175,6 +181,9 @@ func scenarioRows(entry HintEntry) []ScenarioEntry {
 func ScenarioVars(entry HintEntry, sc ScenarioEntry) map[string]any {
 	out := map[string]any{}
 	for k, v := range sc.Vars {
+		if value, ok := oarcopy.ExecutableFixture(k, v); ok {
+			v = value
+		}
 		out[k] = v
 	}
 	if _, ok := out["tool"]; !ok {
@@ -203,6 +212,25 @@ func scenarioTool(entry HintEntry, sc ScenarioEntry) string {
 // RenderUnifiedRejectBlock renders the single reject template for a code.
 func RenderUnifiedRejectBlock(ctx context.Context, code string, entry HintEntry, data map[string]any) (string, error) {
 	view := NormalizeRejectCodeView(code, entry)
+	var what, cause, why, fix, instead any
+	if pongoplain.ObservingOutput(ctx) {
+		facts := oarcopy.FactsFromData(data)
+		renderTracked := func(tmpl string) any {
+			trimmed, lead, bindings := renderFieldTemplateWithBindings(tmpl, facts)
+			return composedAuthoredField(trimmed, lead, resolveEmittedDataValues(bindings, data), bindingDynamicSpans(bindings))
+		}
+		what = renderTracked(view.What)
+		cause = renderTracked(view.Cause)
+		why = renderTracked(view.Why)
+		fix = renderTracked(view.Fix)
+		instead = renderTracked(view.Instead)
+	} else {
+		what = renderFieldTemplate(view.What, data)
+		cause = renderFieldTemplate(view.Cause, data)
+		why = renderFieldTemplate(view.Why, data)
+		fix = renderFieldTemplate(view.Fix, data)
+		instead = renderFieldTemplate(view.Instead, data)
+	}
 	payload := map[string]any{
 		"execution": commandRecoveryView(data),
 		"code":      view.ID,
@@ -210,11 +238,11 @@ func RenderUnifiedRejectBlock(ctx context.Context, code string, entry HintEntry,
 		"effect":    view.Effect,
 		"anchor":    view.Anchor,
 		"category":  view.Category,
-		"what":      renderFieldTemplate(view.What, data),
-		"cause":     renderFieldTemplate(view.Cause, data),
-		"why":       renderFieldTemplate(view.Why, data),
-		"fix":       renderFieldTemplate(view.Fix, data),
-		"instead":   renderFieldTemplate(view.Instead, data),
+		"what":      what,
+		"cause":     cause,
+		"why":       why,
+		"fix":       fix,
+		"instead":   instead,
 	}
 	return RenderGuidance(ctx, "reject/_reject", payload)
 }
@@ -235,4 +263,14 @@ func ReviewIdentityFields(code string) []string {
 		return nil
 	}
 	return cfg.HintCodes[strings.TrimSpace(code)].ReviewIdentity
+}
+
+func renderFieldTemplateWithBindings(tmpl string, facts map[string]any) (string, int, []oarcore.EmittedBinding) {
+	tmpl = strings.TrimSpace(tmpl)
+	if tmpl == "" {
+		return tmpl, 0, nil
+	}
+	rendered, bindings := oarcore.RenderCopyWithBindings(tmpl, facts)
+	trimmed, lead := trimSpaceOffset(rendered)
+	return trimmed, lead, bindings
 }

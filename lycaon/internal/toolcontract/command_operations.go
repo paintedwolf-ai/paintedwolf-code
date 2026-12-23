@@ -2,6 +2,7 @@ package toolcontract
 
 import (
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -69,6 +70,42 @@ var commandFormTools = sync.OnceValues(func() (map[string]bool, error) {
 // ProgramResultTool reports whether a tool's result is a command program outcome.
 func ProgramResultTool(name string) bool {
 	return IsClass(name, ClassProgramExecution) || CommandFormTool(name)
+}
+
+// HistoricalCommandFormTool reports whether name is a retired tool whose
+// authoritative retirement record in schemas/agent-public-retirements.json
+// preserves a prior tool-and-command-form disposition (distinct from shipped
+// v1.0.2 releases, and distinct from routine RetiredToCommand tools that never
+// ran as command-form programs).
+func HistoricalCommandFormTool(name string) bool {
+	r, ok := Retired(name)
+	return ok && r.PriorDisposition == DispositionToolAndCommandForm &&
+		RetiredToCommand(name) && !CommandFormTool(name) && !IsCommandOperation(name)
+}
+
+// HistoricalPartialFileChange reports whether a recorded write came from a
+// retired tool that changed part of a file, so its receipt never stands for the
+// whole file.
+func HistoricalPartialFileChange(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "edit", "replace_lines", "jq_edit", "code_rewrite":
+		return true
+	default:
+		return false
+	}
+}
+
+// RecordedFileChange reports whether a recorded call changed project files. It
+// covers the live tools and the retired tools that edited part of a file, so a
+// stored session reads the same after those tools leave the catalog.
+func RecordedFileChange(name string) bool {
+	return ChangesFiles(name) || HistoricalPartialFileChange(name)
+}
+
+// ProgramResultProvenanceTool reports whether persisted or live tool results
+// for name may carry bound CommandProgram provenance.
+func ProgramResultProvenanceTool(name string) bool {
+	return ProgramResultTool(name) || HistoricalCommandFormTool(name)
 }
 
 // RetiredCommandForms returns the native forms that replaced a retired tool, and

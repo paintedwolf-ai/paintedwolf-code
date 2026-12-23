@@ -22,6 +22,7 @@ const (
 	WaitTriggerOverlayPromote WaitTrigger = "overlay_promote_pending"
 	WaitTriggerScanDone       WaitTrigger = "scan_done"
 	WaitTriggerProcessDone    WaitTrigger = "process_done"
+	WaitTriggerOutputIdle     WaitTrigger = "output_idle"
 	WaitTriggerWatchMatch     WaitTrigger = "watch_match"
 	WaitTriggerHTTPReady      WaitTrigger = "http_ready"
 	WaitTriggerPortReady      WaitTrigger = "port_ready"
@@ -75,6 +76,7 @@ var validWaitTriggers = map[WaitTrigger]struct{}{
 	WaitTriggerOverlayPromote: {},
 	WaitTriggerScanDone:       {},
 	WaitTriggerProcessDone:    {},
+	WaitTriggerOutputIdle:     {},
 	WaitTriggerWatchMatch:     {},
 	WaitTriggerHTTPReady:      {},
 	WaitTriggerPortReady:      {},

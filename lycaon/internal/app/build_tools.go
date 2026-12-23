@@ -22,6 +22,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
@@ -423,6 +425,17 @@ func (b *serveBuilder) wireMCP() error {
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
+				PendingVerify: scratchexport.PendingVerifyCoordinator{
+					Service:      b.sessions.Manager.ToolContext.ScratchExport(),
+					OriginLookup: invocation.NewReceiptOriginReader(b.storage.Database),
+					// Both read owners that later wiring steps set.
+					SessionDirs: func(ctx context.Context, sessionID string) (string, string, bool, error) {
+						return b.sessionFiles().scratchExportDirectories(ctx, sessionID)
+					},
+					AuthorizeWrite: func(ctx context.Context, sessionID string, dest scratch.Destination) error {
+						return b.scratchWrites().authorize(ctx, sessionID, dest)
+					},
+				},
 			}); err != nil {
 				return err
 			}

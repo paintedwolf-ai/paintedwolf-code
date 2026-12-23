@@ -74,6 +74,9 @@ type NativePrepared struct {
 	// LaunchesConfined marks a form whose owner starts a confined process; it
 	// is admitted with the call's launch capabilities, as an external launch is.
 	LaunchesConfined bool
+	// ManagedWrite carries a validated deferred managed-secret file write
+	// request compiled by a restricted native sink (sed or yq).
+	ManagedWrite *tools.FileSecretWriteRequest
 }
 
 // ProgramOwners is one program's host owner set. Publication and Input serve
@@ -121,7 +124,7 @@ type ProgramDispatcher struct {
 type dispatchShared struct {
 	mu          sync.Mutex
 	definitions map[string]toolcontract.OperationDefinition
-	rejected    *nativeRejection
+	rejected    []nativeRejection
 	evaluated   map[string]evaluatedChild
 	// stopWritten records that a stopped statement's stderr already carries
 	// its resource refusal line.
@@ -160,16 +163,52 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 	return result, err
 }
 
-// nativeRejection is the first typed owner refusal, kept for program feedback.
+// nativeRejection is a typed owner refusal, kept for program feedback.
 type nativeRejection struct {
 	operation toolcontract.BoundOperation
 	cause     error
 }
 
-func (d *ProgramDispatcher) firstRejection() *nativeRejection {
+// recordRejection keeps typed owner refusals in arrival order.
+func (d *ProgramDispatcher) recordRejection(operation toolcontract.BoundOperation, cause error) {
 	d.shared.mu.Lock()
 	defer d.shared.mu.Unlock()
-	return d.shared.rejected
+	d.shared.rejected = append(d.shared.rejected, nativeRejection{operation: operation, cause: cause})
+}
+
+// programRejection is the recorded refusal of the execution that stopped the
+// program, or of its direct child when a prefix utility ran the refused
+// command. Concurrent children can refuse in any order, so arrival never
+// decides. When the stop has no recorded refusal and the evaluation carries
+// its own, that one is reported instead. Without a stop the first refusal
+// stands, since admission closes behind it.
+func (d *ProgramDispatcher) programRejection(stop *commandprogram.HostStop, evalErr error) *nativeRejection {
+	d.shared.mu.Lock()
+	defer d.shared.mu.Unlock()
+	if len(d.shared.rejected) == 0 {
+		return nil
+	}
+	if stop != nil {
+		for _, rejection := range d.shared.rejected {
+			if identity := rejection.operation.Invocation().Identity; identity.ExecutionID == stop.ExecutionID || identity.ParentExecutionID == stop.ExecutionID {
+				return &rejection
+			}
+		}
+		// A refusal raised while preparing an operation's streams stops the
+		// redirect's own execution; the operation's rejection carries the same
+		// typed refusal the evaluation returned.
+		for _, rejection := range d.shared.rejected {
+			if reject := toolrejection.AsToolReject(rejection.cause); reject != nil && errors.Is(evalErr, reject) {
+				return &rejection
+			}
+		}
+		var refused *commandprogram.EvaluationRefusal
+		if errors.As(evalErr, &refused) || toolrejection.AsToolReject(evalErr) != nil {
+			return nil
+		}
+	}
+	first := d.shared.rejected[0]
+	return &first
 }
 
 // claimStopLine reports whether this caller writes the program's resource
@@ -213,7 +252,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	}
 	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
-			request.OperationID = resolved.Name
+			request.OperationID, request.EffectMode = resolved.Name, toolcontract.HelpEffectMode
 			return d.invokeBuiltin(ctx, resolved, commandprogram.HelpDispatcher(resolved), request, streams)
 		}
 	}
@@ -342,20 +381,12 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if d.run.externalHidden && request.Argv[0].Value == external {
 		writeHostRefusal(streams, external, "", policycode.CommandExternalHidden.String())
 		reject := toolrejection.RejectInvalidArguments(policycode.CommandExternalHidden, map[string]any{"command": external, "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: reject}
-		}
-		d.shared.mu.Unlock()
+		d.recordRejection(bound, reject)
 		result := refusedResult(policycode.CommandExternalHidden)
 		return result, joinSettle(reject, d.settle(ctx, child, result, false, ""))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: reject}
-		}
-		d.shared.mu.Unlock()
+		d.recordRejection(bound, reject)
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
 		return result, joinSettle(reject, d.settle(ctx, child, result, false, ""))
 	}
@@ -383,11 +414,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
 	if toolrejection.AsToolReject(runErr) != nil {
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: runErr}
-		}
-		d.shared.mu.Unlock()
+		d.recordRejection(bound, runErr)
 	}
 	return launched.Producer, joinSettle(runErr, d.settle(ctx, child, launched.Producer, launched.OwnerInvoked || marker.OwnerStartRecorded, launched.HostStopCode))
 }
@@ -408,11 +435,7 @@ func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolco
 	defer child.release()
 	result := refusedResult(policycode.CommandNativeFormUnsupported)
 	settleErr := d.settle(ctx, child, result, false, "")
-	d.shared.mu.Lock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: child.bound, cause: cause}
-	}
-	d.shared.mu.Unlock()
+	d.recordRejection(child.bound, cause)
 	return result, joinSettle(cause, settleErr)
 }
 
@@ -484,7 +507,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
-	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -500,6 +522,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission,
+		ManagedWrite: prepared.ManagedWrite,
 		Stage:        toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values()},
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
@@ -607,11 +630,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		if !tracker.wrote {
 			d.writeStatementRefusal(streams, spec.Name, runErr)
 		}
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: runErr}
-		}
-		d.shared.mu.Unlock()
+		d.recordRejection(bound, runErr)
 	}
 	return native.Producer, joinSettle(runErr, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: native.Producer, OwnerInvoked: native.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: native.HostStopCode, Conflict: revisionConflict(runErr)}))
 }
@@ -637,11 +656,7 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 	}
 	defer child.release()
 	settleErr := d.settle(ctx, child, result, false, "")
-	d.shared.mu.Lock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: child.bound, cause: rejection}
-	}
-	d.shared.mu.Unlock()
+	d.recordRejection(child.bound, rejection)
 	return result, joinSettle(rejection, settleErr)
 }
 

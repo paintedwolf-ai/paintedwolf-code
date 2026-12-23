@@ -119,16 +119,16 @@ func TestResolveNextStepsBindsTheLoaderOnlyWhenTheCallNeedsIt(t *testing.T) {
 	if len(deferred.Calls) != 2 || deferred.Calls[0].Tool != toolreach.LoaderTool || deferred.Calls[1].Tool != "recall" {
 		t.Fatalf("deferred calls = %+v", deferred.Calls)
 	}
-	if want := deferred.Calls[0].Text() + "|" + deferred.Calls[1].Text(); deferred.Text != want {
-		t.Fatalf("deferred bindings = %q, want load=%q call=%q", deferred.Text, deferred.Calls[0].Text(), deferred.Calls[1].Text())
+	if want := deferred.Calls[0].Text().String() + "|" + deferred.Calls[1].Text().String(); deferred.Text != want {
+		t.Fatalf("deferred bindings = %q, want load=%q call=%q", deferred.Text, deferred.Calls[0].Text().String(), deferred.Calls[1].Text().String())
 	}
 
 	offered := ResolveNextSteps(t.Context(), rule, reachContext(toolreach.Offered([]string{"recall"})))
 	if len(offered.Calls) != 1 || offered.Calls[0].Tool != "recall" {
 		t.Fatalf("offered calls = %+v", offered.Calls)
 	}
-	if offered.Text != offered.Calls[0].Text() {
-		t.Fatalf("offered bindings = %q, want only call=%q", offered.Text, offered.Calls[0].Text())
+	if offered.Text != offered.Calls[0].Text().String() {
+		t.Fatalf("offered bindings = %q, want only call=%q", offered.Text, offered.Calls[0].Text().String())
 	}
 }
 

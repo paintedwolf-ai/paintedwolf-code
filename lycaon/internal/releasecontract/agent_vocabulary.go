@@ -127,6 +127,9 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 	if err := checkPolicyReceipts(ctx, release, current, oldCodes, newCodes); err != nil {
 		return err
 	}
+	if err := checkHintProducers(current, newCodes); err != nil {
+		return err
+	}
 	beforePublic, err := publicVocabularies(release)
 	if err != nil {
 		return err

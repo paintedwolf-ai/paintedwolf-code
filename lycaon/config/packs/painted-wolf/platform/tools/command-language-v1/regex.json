@@ -55,10 +55,6 @@
       {
         "pattern": "(?<=a+)b",
         "code": "GREP_REGEX_UNSUPPORTED"
-      },
-      {
-        "pattern": "[",
-        "code": "GREP_REGEX_INVALID"
       }
     ],
     "resource_cases": [

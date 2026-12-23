@@ -31,7 +31,7 @@ x-paintedwolf-scenarios:
       editorconfig_lines: tests/test_image.py:16,28,30 trim_trailing_whitespace; tests/test_image.py:16,28,30 indent_style
   - id: final_newline_edit
     vars:
-      tool: edit
+      tool: command
       path: README.md
       editorconfig_rules: [insert_final_newline]
       editorconfig_lines: README.md:40 insert_final_newline

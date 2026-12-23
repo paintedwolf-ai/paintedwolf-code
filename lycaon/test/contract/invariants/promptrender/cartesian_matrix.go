@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -29,6 +30,8 @@ type CartesianSummary struct {
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
+	HostCallViolations             []string
+	RenderedCallCount              int
 	CoordinatingReadOnlyViolations []string
 	CoordinatorPromptCount         int
 	CoordinatorProcCount           int
@@ -129,6 +132,7 @@ var cartesianInvariants = []invariants.Invariant{
 		},
 		Check: checkCoordinatingReadOnlyInvariant,
 	},
+	hostCallInvariant,
 }
 
 var (
@@ -246,6 +250,12 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	}
 	registerExpectedZeroBranches(tracker)
 	tracker.ObserveConditions(renderRecipient, occurrenceRecipient)
+	units, err := authoredUnits(s.Site)
+	if err != nil {
+		return nil, err
+	}
+	calls := newRenderedCallAudit(units, s.Names.KnownName, stockCallSchemas(s))
+	tracker.ObserveOutputs(calls.observe)
 
 	restore := tracker.Install()
 	defer restore()
@@ -310,6 +320,8 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	sum.CacheMisses = misses
 	sum.Coverage = tracker.Report()
 	sum.Conditions = tracker.Conditions()
+	sum.HostCallViolations = calls.violations()
+	sum.RenderedCallCount = calls.checkedCount()
 	return sum, nil
 }
 
@@ -437,8 +449,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 
 	// Each step.when below is computed from the same toolreach.Request
 	// predicate Sequence verifies, so .reach == false cannot occur.
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[0].reach", hoststate.ExpectedZeroFalse,
-		"step.when size(paintedwolf.admitted_process_capability_fields) > 0 requires request.AcceptsField(\"command\", ...), which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when size(paintedwolf.text_action_command_forms) > 0 requires gc.Reach.Status(\"command\") == Callable, which structurally implies Sequence(command) == true")
 	const loaderReach = "toolreach.Request.Status treats a deferred tool as loadable only when request_tools can accept that tool in need; the production guard and the step use that same request"
@@ -448,8 +458,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	tracker.ExpectZeroRuleBranch("SECRET_VARIABLE_UNSET", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.ask_user_secret_allowed requires ask_user to be callable or loadable, which structurally implies Sequence(ask_user) == true")
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[1].reach", hoststate.ExpectedZeroFalse,
-		"command_loadable_without_schema requires Status(command) == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,
@@ -553,6 +561,11 @@ func projectCacheableValue(v reflect.Value) any {
 			return nil
 		}
 		v = v.Elem()
+	}
+	if v.CanInterface() {
+		if encoded, ok := v.Interface().(hostsyntax.Value); ok {
+			return map[string]any{"__type__": v.Type().String(), "text": encoded.String()}
+		}
 	}
 	switch v.Kind() {
 	case reflect.Bool:

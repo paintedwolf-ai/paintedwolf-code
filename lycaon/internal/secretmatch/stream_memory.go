@@ -86,6 +86,7 @@ type StreamResult struct {
 	InputBytes, OutputBytes int64
 	Redacted                bool
 	ClassificationRevision  string
+	UncertainSuffixBytes    int
 }
 
 type streamNeedle struct {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -94,7 +95,14 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			return ProgramOutcome{}, err
 		}
 	}
-	prov, err := r.programHTTPProvenance(ctx, run, staged.hasVisibleOutput())
+	if extURLs := run.externalOutputURLs(); len(extURLs) > 0 {
+		for _, s := range staged {
+			if op := strings.TrimSpace(s.window.OutputPath); op != "" {
+				run.addCustodyFile(run.normalizeProvenancePath("", op), extURLs)
+			}
+		}
+	}
+	prov, err := run.programHTTPProvenance(ctx, r.Provenance, staged.hasVisibleOutput())
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
@@ -104,7 +112,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
 	}
-	if err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
+	if err := r.outputRecovery.materialize(ctx, r, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
 		return ProgramOutcome{}, err
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, run.tc.Identity.SessionID, programID, receiptNonzeroExecutions)
@@ -327,7 +335,11 @@ func programRunOutputReach(ctx context.Context, run *programRun) toolreach.Reque
 	}
 	return toolreach.Freeze(run.tc.Turn.TurnOfferedToolNames, run.tc.Turn.TurnToolPlan).
 		WithProgramTable(table).
-		WithSchemas(run.tc.Turn.TurnOfferedToolSchemas)
+		WithSchemas(run.tc.Turn.TurnOfferedToolSchemas).
+		WithSessionAreas(
+			strings.TrimSpace(run.tc.Host.SessionOutputDir) != "",
+			strings.TrimSpace(run.tc.Host.SessionScratchDir) != "",
+		)
 }
 
 func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {

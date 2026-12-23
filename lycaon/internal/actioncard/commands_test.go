@@ -356,3 +356,60 @@ func TestForActivityCopiesProcessTargetToRowTarget(t *testing.T) {
 		t.Fatalf("non-process row_target = %q, want empty", readDesc.RowTarget)
 	}
 }
+
+func TestHistoricalFormReplayPreservesQuotingSpansRedactionAndBoundIdentity(t *testing.T) {
+	// Single-activity historical survey_repo preserves quoting through ForActivity.
+	full := "repo-map --path 'my dir'"
+	act1 := api.CommandActivity{
+		ID: "a1", Label: "Map", Subject: "fallback-1", State: "completed",
+		ExecutionIDs: []string{"e1"},
+		Spans:        []api.CommandActivitySpan{{SourceRef: "src", StartByte: 0, EndByte: 8}},
+	}
+	act2 := api.CommandActivity{
+		ID: "a2", Label: "Path", Subject: "fallback-2", State: "completed",
+		ExecutionIDs: []string{"e2"},
+		Spans:        []api.CommandActivitySpan{{SourceRef: "src", StartByte: 9, EndByte: len(full)}},
+	}
+	progSingle := program(time.Now(), nil, act1)
+	progSingle.ID = "prog-1"
+	progSingle.ParentReceiptID = "inv-1"
+
+	boundResult := api.ToolResult{
+		Tool:           "survey_repo",
+		ToolArgs:       map[string]any{"path": "my dir"},
+		Invocation:     &api.InvocationReceipt{ID: "inv-1", Tool: "survey_repo", Invoked: true},
+		CommandProgram: &progSingle,
+	}
+	gotSingle := ForActivity(progSingle, act1, boundResult, nil)
+	if gotSingle.Ran.Text != full {
+		t.Fatalf("single historical form command = %q, want %q", gotSingle.Ran.Text, full)
+	}
+
+	// Multi-activity historical receipt slices by byte spans when unredacted,
+	// and falls back to activity.Subject when commandMarks indicate redaction.
+	progMulti := program(time.Now(), nil, act1, act2)
+	progMulti.ID = "prog-2"
+	progMulti.ParentReceiptID = "inv-1"
+	multiResult := boundResult
+	multiResult.CommandProgram = &progMulti
+	gotSpan := ForActivity(progMulti, act2, multiResult, nil)
+	if gotSpan.Ran.Text != "--path 'my dir'" {
+		t.Fatalf("multi-activity span slice = %q, want %q", gotSpan.Ran.Text, "--path 'my dir'")
+	}
+	gotRedacted := ForActivity(progMulti, act2, multiResult, []api.RedactedSpan{{Field: "tool_calls.0.args.path", Start: 0, Length: 5}})
+	if gotRedacted.Ran.Text != "fallback-2" {
+		t.Fatalf("redacted multi-activity command = %q, want subject fallback %q", gotRedacted.Ran.Text, "fallback-2")
+	}
+
+	// Swapped Invocation.Tool or mismatched ParentReceiptID refuses historical replay.
+	swapped := boundResult
+	swapped.Invocation = &api.InvocationReceipt{ID: "inv-1", Tool: "command", Invoked: true}
+	if got := ForActivity(progSingle, act1, swapped, nil); got.Ran.Text != "fallback-1" {
+		t.Fatalf("swapped tool identity produced %q, want subject fallback", got.Ran.Text)
+	}
+	mismatched := boundResult
+	mismatched.Invocation = &api.InvocationReceipt{ID: "inv-other", Tool: "survey_repo", Invoked: true}
+	if got := ForActivity(progSingle, act1, mismatched, nil); got.Ran.Text != "fallback-1" {
+		t.Fatalf("mismatched parent receipt produced %q, want subject fallback", got.Ran.Text)
+	}
+}

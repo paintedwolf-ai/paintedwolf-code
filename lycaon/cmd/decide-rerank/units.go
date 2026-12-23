@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/repomap"
@@ -182,12 +180,10 @@ func boundRunes(text string, limit int) string {
 	return string(runes[:limit])
 }
 
-// corpus is one repository's harvested units, indexed by file.
+// corpus identifies a checkout with harvested units for the selected repository.
 type corpus struct {
-	name   string
-	root   string
-	byFile map[string][]unit
-	files  []string
+	name string
+	root string
 }
 
 func loadCorpus(unitsPath, name, root string) (*corpus, error) {
@@ -199,51 +195,12 @@ func loadCorpus(unitsPath, name, root string) (*corpus, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &corpus{name: name, root: abs, byFile: map[string][]unit{}}
 	for _, u := range units {
-		if u.Repo != name {
-			continue
-		}
-		if _, seen := c.byFile[u.File]; !seen {
-			c.files = append(c.files, u.File)
-		}
-		c.byFile[u.File] = append(c.byFile[u.File], u)
-	}
-	sort.Strings(c.files)
-	if len(c.files) == 0 {
-		return nil, fmt.Errorf("no units for repository %q in %s", name, unitsPath)
-	}
-	return c, nil
-}
-
-// filesUnder lists the corpus files inside dir in path order, as a gather
-// would, keeping the target inside the limit. Path order matters: a site's
-// stable sort keeps input order on ties, so the target must not be placed
-// where a tie would favour it.
-func (c *corpus) filesUnder(dir, target string, limit int) []string {
-	prefix := strings.TrimSuffix(path.Clean(dir), "/") + "/"
-	if dir == "." || dir == "" {
-		prefix = ""
-	}
-	var out []string
-	for _, f := range c.files {
-		if strings.HasPrefix(f, prefix) {
-			out = append(out, f)
+		if u.Repo == name {
+			return &corpus{name: name, root: abs}, nil
 		}
 	}
-	if limit > 0 && len(out) > limit {
-		kept := out[:limit]
-		if !slices.Contains(kept, target) {
-			kept = append(kept[:limit-1], target)
-			sort.Strings(kept)
-		}
-		out = kept
-	}
-	return out
-}
-
-func (c *corpus) read(rel string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(c.root, filepath.FromSlash(rel)))
+	return nil, fmt.Errorf("no units for repository %q in %s", name, unitsPath)
 }
 
 func writeJSONL[T any](name string, rows []T) (err error) {

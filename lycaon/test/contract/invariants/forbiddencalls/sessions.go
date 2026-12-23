@@ -259,6 +259,8 @@ var matcherNonNeedle = map[string]bool{
 	"ToLower":       true,
 	"ToUpper":       true,
 	"ToValidUTF8":   true, // second argument is the replacement, not a needle
+	"TrimLeftFunc":  true, // trims on a rune predicate; there is no needle
+	"TrimRightFunc": true, // trims on a rune predicate; there is no needle
 	"TrimSpace":     true,
 	"Equal":         true, // bytes.Equal compares byte slices
 	"Compare":       true, // bytes.Compare compares byte slices

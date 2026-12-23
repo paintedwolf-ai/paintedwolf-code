@@ -12,7 +12,7 @@
 | Situation | End turn with |
 |-----------|---------------|
 | Settled request | Final answer |
-| Workers are in flight; no independent dispatch, decision, or integration is ready | **`wait(timeout_ms=120000–300000, conditions=[{kind: next_worker_done}])`** — resume on the next completion |
+| Workers are in flight; no independent dispatch, decision, or integration is ready | **`wait(timeout_ms=<120000–300000>, conditions=[{"kind": "next_worker_done"}])`** — resume on the next completion |
 | Fan-out you will only act on as a set | use `{kind: all_workers_idle}` and raise the timeout (900000–1800000 ms) |
 | Host wake | Act on open work. Resume only an interrupted wait. |
 | Host — dispatch/park | Tool call (`Code: COORDINATOR_HOST_TURN_REQUIRES_WAIT`) |

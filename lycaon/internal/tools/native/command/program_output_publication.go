@@ -63,6 +63,9 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 	}
 	if refusal != nil {
 		defer child.release()
+		if typed := toolrejection.OwnerFault(operation.Facts().Identity, operation.Facts().Contract.Owner, refusal); typed != nil {
+			refusal = typed
+		}
 		d.noteOutputRefusal(bound, refusal)
 		return tools.CommandOutputWrite{}, joinSettle(refusal, d.settle(ctx, child, ownerFailure(refusal), false, ""))
 	}
@@ -74,6 +77,10 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 		if apply == nil {
 			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 			if cause != nil {
+				if typed := toolrejection.OwnerFault(operation.Facts().Identity, operation.Facts().Contract.Owner, cause); typed != nil {
+					cause = typed
+					d.noteOutputRefusal(bound, typed)
+				}
 				result = ownerFailure(cause)
 			} else {
 				result.Evidence = toolcontract.OperationEvidence{Owner: operation.Facts().Contract.Owner, Kind: toolcontract.OutputWithheld}
@@ -127,9 +134,5 @@ func (d *ProgramDispatcher) noteOutputRefusal(bound toolcontract.BoundOperation,
 	if toolrejection.AsToolReject(err) == nil {
 		return
 	}
-	d.shared.mu.Lock()
-	defer d.shared.mu.Unlock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: bound, cause: err}
-	}
+	d.recordRejection(bound, err)
 }

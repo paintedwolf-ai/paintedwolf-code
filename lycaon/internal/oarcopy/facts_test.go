@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
 func TestFactsFromDataPublishesReasonFieldAndPath(t *testing.T) {
@@ -93,30 +93,79 @@ func TestPortableVocabulary(t *testing.T) {
 }
 
 func TestCommandFormOfFollowsCatalog(t *testing.T) {
-	for _, tc := range []struct {
-		operation string
-		want      string
-	}{
-		{"survey_repo", "repo-map"},
-		{"replace_lines", "replace-lines"},
-		{"code_rewrite", "code-rewrite"},
-		{"edit", "edit"},
-		{"write", ""},
-		{"grep", ""},
-		{"extract_archive", ""},
-		{"command", ""},
-		{"absent_tool", ""},
-		{"", ""},
-	} {
-		if got := CommandFormOf(tc.operation); got != tc.want {
-			t.Errorf("CommandFormOf(%q) = %q, want %q", tc.operation, got, tc.want)
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		t.Fatalf("load command language catalog: %v", err)
+	}
+	var singleOps, multiOps int
+	for _, disposition := range catalog.Tools {
+		got := CommandFormOf(disposition.Tool)
+		if len(disposition.CommandForms) == 1 {
+			singleOps++
+			if got != disposition.CommandForms[0] {
+				t.Errorf("single-form CommandFormOf(%q) = %q, want %q", disposition.Tool, got, disposition.CommandForms[0])
+			}
+		} else {
+			multiOps++
+			if got != "" {
+				t.Errorf("multi-form CommandFormOf(%q) = %q, want empty", disposition.Tool, got)
+			}
+		}
+	}
+	if singleOps == 0 || multiOps == 0 {
+		t.Fatalf("catalog must exercise both single-form (%d) and multi-form (%d) operations", singleOps, multiOps)
+	}
+	for _, absent := range []string{"command", "absent_tool", ""} {
+		if got := CommandFormOf(absent); got != "" {
+			t.Errorf("CommandFormOf(%q) = %q, want empty", absent, got)
 		}
 	}
 }
 
+func TestDiagnosticFactsFromDataEnforcesExecutableGrammarBoundary(t *testing.T) {
+	executable := executableFacts
+	if len(executable) == 0 {
+		t.Fatal("no executable facts declared")
+	}
+	encode := func(g hostsyntax.Grammar) any {
+		switch g {
+		case hostsyntax.GrammarShell:
+			return hostsyntax.ShellCommand("ls")
+		case hostsyntax.GrammarPython:
+			return hostsyntax.PythonFolderPath("output", "body.txt")
+		case hostsyntax.GrammarToolCall:
+			return hostsyntax.NewToolCall("recall", nil, false)
+		case hostsyntax.GrammarJSON:
+			v, _ := hostsyntax.NewJSON("ok")
+			return v
+		default:
+			t.Fatalf("unhandled grammar %v", g)
+			return nil
+		}
+	}
+	for bare, grammar := range executable {
+		factName := HostFactNamespace + "." + bare
+		// Plain string must never be promoted to a trusted executable fact.
+		plain := DiagnosticFactsFromData(map[string]any{bare: "untrusted-plain-text"})
+		if got, present := plain[factName]; present {
+			t.Errorf("plain string promoted into executable fact %s: %#v", factName, got)
+		}
+		// Encoder-built value of the matching grammar must project cleanly.
+		trusted := DiagnosticFactsFromData(map[string]any{bare: encode(grammar)})
+		if got, ok := trusted[factName].(string); !ok || got == "" {
+			t.Errorf("encoded %v value failed to project for %s: %#v", grammar, factName, trusted[factName])
+		}
+	}
+	// Encoder-built syntax value must never project under a non-executable key.
+	smuggled := DiagnosticFactsFromData(map[string]any{"path": hostsyntax.ShellCommand("rm -rf /")})
+	if got, present := smuggled["paintedwolf.path"]; present {
+		t.Errorf("encoded syntax smuggled into non-executable fact paintedwolf.path: %#v", got)
+	}
+}
+
 func TestFactsFromDataDerivesCommandForm(t *testing.T) {
-	got := FactsFromData(map[string]any{"native_operation": "survey_repo"})
-	if got["paintedwolf.command_form"] != "repo-map" {
+	got := FactsFromData(map[string]any{"native_operation": "find"})
+	if got["paintedwolf.command_form"] != "find" {
 		t.Fatalf("command leg lost its catalog spelling: %#v", got["paintedwolf.command_form"])
 	}
 	multi := FactsFromData(map[string]any{"native_operation": "write"})
@@ -198,25 +247,6 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 	})
 	if diag["paintedwolf.bare_repo_scope"] == true {
 		t.Fatal("diagnostic text acquired the authority of a scope observation")
-	}
-	for _, tc := range []struct {
-		path string
-		want bool
-	}{
-		{".", true},
-		{"src", false},
-	} {
-		code, data := tooloutput.ClassifyEmitReject("summarize", map[string]any{"path": tc.path}, `{"pack":{"size":100}}`, 1)
-		if code.IsZero() {
-			t.Fatalf("no overflow for path %q", tc.path)
-		}
-		for _, reason := range []string{"", "bare_repo_scope", "unrelated"} {
-			data["reason"] = reason
-			projected := DiagnosticFactsFromData(data)
-			if got := projected["paintedwolf.bare_repo_scope"]; got != tc.want {
-				t.Errorf("path %q with reason %q: bare repo scope = %v, want %v", tc.path, reason, got, tc.want)
-			}
-		}
 	}
 	for _, fact := range []string{
 		"paintedwolf.tool_changes_files",

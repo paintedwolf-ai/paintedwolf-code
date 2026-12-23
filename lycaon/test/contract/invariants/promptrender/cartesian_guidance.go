@@ -10,8 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -30,7 +32,7 @@ func runGuidanceAndUtilityRenders(
 	engine := s.Engine()
 	gr := prompts.NewGuidanceRenderer(engine)
 	ur := prompts.NewUtilityPromptRenderer(engine)
-	zeroAuth := zeroToolAuthority(cReps[0].auth)
+	zeroAuth := zeroToolAuthority(utilitySessionBaseAuthority(cReps))
 
 	// RenderWithReach templates across Coordinator and Worker Reach projections and narrowed recall schema.
 	reachAuths, err := collectDistinctReachAuthorities(s, cReps, wReps)
@@ -49,9 +51,6 @@ func runGuidanceAndUtilityRenders(
 		cr := cReps[idx]
 		for _, ref := range []string{"survey/grep-specifics", "survey/find-specifics", "survey/read-specifics", "survey/jq-specifics"} {
 			if !cr.auth.Reader.Held()["command"] {
-				continue
-			}
-			if ref == "survey/read-specifics" && !cr.auth.Reader.CanReachProgram("summarize") {
 				continue
 			}
 			out, err := gr.RenderWithReader(ctx, cr.auth.Reader, ref, nil)
@@ -209,21 +208,27 @@ func renderReachBoundGuidance(
 		ref  string
 		data map[string]any
 	}{
-		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "after_ord": 1, "through_ord": 4}},
-		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "after_ord": 2, "through_ord": 5}},
+		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "history_call": recallargs.HistoryCall(recallargs.HistoryRequest{AfterOrd: 1, ThroughOrd: 4})}},
+		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "history_call": recallargs.HistoryCall(recallargs.HistoryRequest{AfterOrd: 2, ThroughOrd: 5})}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 10, "through_ord": 12, "summary_through_ord": 8,
+			"history_index_call": recallargs.HistoryIndexCall(12),
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1", "command": `"cat -n a.go"`, "exit_code": "1", "verdict": "pass", "program_state": "exited", "stop_code": "NONE"},
-				{"tool": "", "handles": readHandles3, "message_id": "m-4"},
-				{"tool": "command", "handles": nil, "message_id": "m-2", "conclusion": `"ok"`},
-				{"tool": "", "handles": nil, "message_id": "m-3"},
+				func() map[string]any {
+					ec := 1
+					return compaction.CompactedSource{Tool: "command", Handles: readHandles12, MessageID: "m-1", Command: "cat -n a.go", ExitCode: &ec, Verdict: "pass", ProgramState: "exited", StopCode: "NONE"}.TemplateVars(12)
+				}(),
+				compaction.CompactedSource{Tool: "", Handles: readHandles3, MessageID: "m-4"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "command", Handles: nil, MessageID: "m-2", Conclusion: "ok"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "", Handles: nil, MessageID: "m-3"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "fetch_url", Handles: nil, MessageID: ""}.TemplateVars(12),
 			},
 			"reference_only":  true,
 			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "sources_omitted": 1,
+			"history_index_call": recallargs.HistoryIndexCall(12),
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 0,
@@ -231,17 +236,22 @@ func renderReachBoundGuidance(
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
 			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
-			"reacquire": []string{"Re-read a.go"},
+			"reacquire":          []string{"Re-read a.go"},
+			"history_index_call": recallargs.HistoryIndexCall(12),
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1", "command": `"go test ./..."`, "exit_code": "0", "verdict": "passed", "program_state": "completed", "stop_code": "NONE"},
-				{"tool": "", "handles": readHandles3, "message_id": "m-2"},
-				{"tool": "command", "handles": nil, "message_id": "m-3", "conclusion": `"checks passed"`},
-				{"tool": "", "handles": nil, "message_id": "m-4"},
+				func() map[string]any {
+					ec := 0
+					return compaction.CompactedSource{Tool: "command", Handles: readHandles12, MessageID: "m-1", Command: "go test ./...", ExitCode: &ec, Verdict: "passed", ProgramState: "completed", StopCode: "NONE"}.TemplateVars(12)
+				}(),
+				compaction.CompactedSource{Tool: "", Handles: readHandles3, MessageID: "m-2"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "command", Handles: nil, MessageID: "m-3", Conclusion: "checks passed"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "", Handles: nil, MessageID: "m-4"}.TemplateVars(12),
 			},
 			"sources_omitted": 3,
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
+			"history_index_call": recallargs.HistoryIndexCall(10),
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 0, "summary_through_ord": 0, "reference_only": false,
@@ -408,6 +418,21 @@ func renderStructuralGuidanceVariants(
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B3", "what": "What"}},
 		{"reject/spec-posture-block", map[string]any{"phase_required": true, "phase_name": "implement", "what": "W", "cause": "C", "why": "Y", "fix": "F", "instead": "I", "required": "R", "details": "D"}},
 		{"reject/spec-posture-block", map[string]any{}},
+		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 3, "read_last": 4, "first": 2, "last": 5, "name_line": 2, "missing_name": true, "named": true}},
+		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 2, "read_last": 4, "first": 2, "last": 5, "named": true}},
+		{"source-nav/read", map[string]any{"path": "demo.md", "kind": "section", "read_first": 2, "read_last": 4, "first": 1, "last": 5}},
+		// Indexing and settled counts can both lack a reader. With both
+		// readers, the fallback layouts still retain the primary selector.
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true}, {"small": true}}, "name": "Build", "indexing": true}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true}, {"small": true}}, "name": "Build", "complete": true, "sites": 2, "files": 1}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true, "alternate": "other"}, {"full": true}}, "name": "Build", "indexing": true, "pointer": "selected"}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true}, {"small": true}}, "name": "Build", "indexing": true, "pointer": "selected"}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true, "alternate": "other"}, {"small": true}}, "name": "Build", "more": 2, "path": "demo.go", "ambiguous": true, "files": 2, "sites": 3, "pointer": "selected"}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"example": "use.go"}, {"small": true}}, "name": "Build", "complete": true, "line": 3, "sites": 1, "files": 1, "pointer": "selected"}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "guides": "doc.md", "separator": true}, {"counts": true}}, "dir": "pkg", "files": 1, "dirs": 1}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "separator": true, "alternate": "other"}, {}}, "dir": "pkg", "truncated": true, "files": 2, "dirs": 3, "reach": true, "external": 2, "ambiguous": true, "pointer": "selected"}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{"guides": "doc.md", "separator": true}, {}}, "dir": "pkg", "reach": true, "indexing": true}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{}}, "dir": "pkg", "reach": true, "external": 1, "complete": true}},
 		{"survey/grep-empty-structural", map[string]any{"files_parsed": 0}},
 		{"survey/grep-empty-structural", map[string]any{"files_parsed": 5}},
 		{"survey/grep-empty-text", map[string]any{"files_searched": 0}},
@@ -545,6 +570,18 @@ func runGateFeedbackRenders(
 		}
 	}
 	return nil
+}
+
+// utilitySessionBaseAuthority picks a coordinator rep whose session can mint
+// read# handles so zero-tool utility prompts (compaction, curator) evaluate
+// historical transcript handles against a session that can produce them.
+func utilitySessionBaseAuthority(cReps []coordRep) hoststate.TurnAuthority {
+	for _, cr := range cReps {
+		if cr.auth.Reader.Mints()["read"] {
+			return cr.auth
+		}
+	}
+	return cReps[0].auth
 }
 
 func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {

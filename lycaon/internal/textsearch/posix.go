@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // posixPattern is one BRE or ERE translated to the standard Go grammar
@@ -62,11 +61,11 @@ type posixTranslator struct {
 }
 
 func (t *posixTranslator) invalid(detail string) error {
-	return &PatternError{Code: policycode.GrepRegexInvalid, Pattern: t.src, Offset: t.pos, Detail: detail}
+	return &PatternError{Kind: PatternErrorInvalid, Pattern: t.src, Offset: t.pos, Detail: detail}
 }
 
 func (t *posixTranslator) unsupported(detail string) error {
-	return &PatternError{Code: policycode.GrepRegexUnsupported, Pattern: t.src, Offset: t.pos, Detail: detail}
+	return &PatternError{Kind: PatternErrorUnsupported, Pattern: t.src, Offset: t.pos, Detail: detail}
 }
 
 // expressionStart reports a position where GNU treats * (and ERE + ? {) as

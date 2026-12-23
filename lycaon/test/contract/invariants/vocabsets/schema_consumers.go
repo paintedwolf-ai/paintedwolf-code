@@ -70,7 +70,6 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	link(collectionRole{stockPacks + "platform/host/user-notices/root_busy.yaml", "/context_schema/optional", "sequence"},
 		goTable("session/projectcontrol/root_dependents", "RootDependents.Details", "map"))
 	link(property("operation-schemas/jq", "format"),
-		property("operation-schemas/jq_edit", "format"),
 		goTable("tools/native/jq/decode", "=documentFormats", "map"))
 	link(property("operation-schemas/git_merge", "mode"),
 		goTable("git/operation_plan", "*operationPlan.merge=flags", "map"))

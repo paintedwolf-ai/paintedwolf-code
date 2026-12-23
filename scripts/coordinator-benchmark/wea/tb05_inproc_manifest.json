@@ -3,11 +3,22 @@
   "card": "TB05",
   "title": "Agent edits and the read basis — in-process selector-to-variant manifest",
   "lane": "in-process",
+  "historical_pair": {
+    "owner_head": "bbeb46e72ce3d1cfc052259cadcce29185bb40bd",
+    "owner_tree": "1830e4d60ed640d4ecf386653377498788fa9320",
+    "overlay_path": "lycaon/test/wea/tb05_edits_test.go",
+    "overlay_sha256": "749d7c9013aae5f2386595bf070db3935df35ae5bf8696aba2d7e445dcc4482c",
+    "overlay_head": "3fad6597bff627e6ab30dfbec05ba932e1aaa02f",
+    "overlay_blob": "6e40f5cef94d5a3c751b06f5071aa5f13a8d9297",
+    "note": "Historical provenance only. The original owner lacks lycaon/internal/editordoc/editordoctest. Recover the original overlay and its NewStore helper together at overlay_head. The current lane exercises saved editor bytes and native WriteTool instead of the retired range helper."
+  },
   "pinned_product_owner_source": {
-    "git_head": "bbeb46e72ce3d1cfc052259cadcce29185bb40bd",
-    "git_tree": "1830e4d60ed640d4ecf386653377498788fa9320",
+    "git_head": "8e23fef487f945d59b06e33dbfd6c9d328ecbaa6",
+    "git_tree": "91b340ca428eb5dcdc59511aa1d6b34edbc25aff",
+    "package_go_sha256": "c4574ab985b84e607f209dfa2c7f5a63a401c236a874a4a48dbfbb6d75d9b072",
     "go_owner_packages": [
       "lycaon/internal/editordoc",
+      "lycaon/internal/editordoc/editordoctest",
       "lycaon/internal/sourceledger",
       "lycaon/internal/projectsource",
       "lycaon/internal/textfile",
@@ -20,11 +31,11 @@
   "test_only_overlay_files": [
     {
       "path": "lycaon/test/wea/tb05_edits_test.go",
-      "sha256": "ee31e2a8b4399090e4633d485f6b5d730572b1893a848289eaf24e356ca7ff68",
+      "sha256": "3d6115d8e3ed27a99ca2904d3301547cfe7fca3c48b8249c013a5774ac99ec71",
       "test_only": true
     }
   ],
-  "run_command": "cd lycaon && LYCAON_DOCUMENT_CORE_BINARY=<pw-document-core> go test -v -race -count=1 -run TestWEATB05 ./test/wea/...",
+  "run_command": "python3 scripts/coordinator-benchmark/python_runtime.py scripts/coordinator-benchmark/wea/tb05_edits.py run-inproc",
   "scheduled_slot_counts": {
     "E02": 6,
     "E10": 4,

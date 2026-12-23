@@ -19,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -514,4 +516,49 @@ func withRequestReader(t *testing.T, tctx tools.ToolContext) tools.ToolContext {
 	testutil.FailErr(t, "request reader", err)
 	tctx.Turn.Reader = reader
 	return tctx
+}
+
+// Saved results share the session's own folders: what is already there counts
+// against its quota, and an outcome is found again only by its own session.
+func TestScratchExportUsesTheSessionsOwnFolders(t *testing.T) {
+	ctx := t.Context()
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	folders := scratch.New(t.TempDir())
+	folders.BindNames(store.Sessions)
+	export := newScratchExport(folders)
+	var ids []string
+	for range 2 {
+		sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		ids = append(ids, sess.ID)
+	}
+	quota := export.Publisher.Quota
+	empty, err := quota.Available(ctx, ids[0])
+	testutil.FailErr(t, "quota before folders exist", err)
+	outcome := scratchexport.ExportOutcome{Destination: "saved.txt", Succeeded: true}
+	if err := export.Publisher.Outcomes.RecordExportOutcome(ctx, ids[0], "call-1", outcome); !errors.Is(err, scratchexport.ErrOutcomePersistence) {
+		t.Fatalf("outcome recorded without session folders: %v", err)
+	}
+
+	name, err := folders.SessionName(ctx, ids[0])
+	testutil.FailErr(t, "session folder name", err)
+	dirs, err := folders.Ensure(name)
+	testutil.FailErr(t, "create session folders", err)
+	testutil.FailErr(t, "write existing file", os.WriteFile(filepath.Join(dirs.Scratch, "notes.txt"), make([]byte, 4096), 0o600))
+	used, err := quota.Available(ctx, ids[0])
+	testutil.FailErr(t, "quota with a file", err)
+	if empty-used < 4096 {
+		t.Fatalf("a 4,096-byte file took %d bytes of the quota", empty-used)
+	}
+	testutil.FailErr(t, "record outcome", export.Publisher.Outcomes.RecordExportOutcome(ctx, ids[0], "call-1", outcome))
+	lookup, ok := export.Publisher.Outcomes.(scratchexport.OutcomeLookup)
+	if !ok {
+		t.Fatal("recorded outcomes cannot be read back")
+	}
+	if got, found, err := lookup.LookupExportOutcome(ctx, ids[0], "call-1"); err != nil || !found || got.Destination != outcome.Destination {
+		t.Fatalf("outcome = %+v, found=%t, err=%v", got, found, err)
+	}
+	if _, found, _ := lookup.LookupExportOutcome(ctx, ids[1], "call-1"); found {
+		t.Fatal("another session read the outcome")
+	}
 }

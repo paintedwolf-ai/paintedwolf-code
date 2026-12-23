@@ -4,6 +4,10 @@ import "github.com/lycaon/lycaon/test/contract/invariants"
 
 func independentRoles() []invariants.Exemption {
 	return []invariants.Exemption{
+		{Key: duplicateIdentity([]string{"find", "grep", "list_dir", "read"},
+			participant(platformTools+"native-tools.yaml", "/tool_classes/survey_tool", "sequence"),
+			participant("lycaon/internal/session/store/evidence_commit.go", "=highlightMinters", "map"),
+		), Reason: "Usage analysis counts survey calls. Evidence capture keys a parser to each result format it can read, so classifying another survey tool must not claim a parser for it."},
 		{Key: duplicateIdentity([]string{"additionalProperties", "properties", "type"},
 			participant("lycaon/cmd/codegen-theme-tokens/main.go", "authorSchema", "map"),
 			participant("lycaon/internal/llm/tool_compatibility.go", "compatibilityTool=schema", "map"),
@@ -16,10 +20,6 @@ func independentRoles() []invariants.Exemption {
 			stockPacks+"platform/tools/schemas/measure_page.yaml#/tags",
 			stockPacks+"platform/tools/schemas/page_snapshot.yaml#/tags",
 		), Reason: "Measurement and snapshots can be discovered independently. Tags describe each tool in search without granting eligibility for the other."},
-		{Key: yamlParticipants([]string{"cat FILE", "head FILE", "sed -n 1,10p FILE"},
-			stockPacks+"platform/policy/IMAGE_FORMAT_UNSUPPORTED.yaml#/x-paintedwolf-scenarios/1/vars/admitted_file_read_forms",
-			stockPacks+"platform/policy/LIST_DIR_NOT_DIRECTORY.yaml#/x-paintedwolf-scenarios/1/vars/admitted_file_read_forms",
-		), Reason: "The unsupported image and directory reproducers each supply concrete example reads to the guard. Neither decides which file reads a command admits."},
 		{Key: yamlParticipants([]string{"clojure", "groovy", "java", "kotlin", "scala"},
 			"lycaon/config/runtime/scanners/scan-excludes.yaml#/groups/4/languages",
 			"lycaon/config/runtime/source/directory-priority.yaml#/groups/5/languages",
@@ -28,10 +28,6 @@ func independentRoles() []invariants.Exemption {
 			participant("lycaon/internal/api/contractfixture/reports_fixtures.go", "*ReportTestHarness.SeedVerdict", "map"),
 			participant("lycaon/internal/workflow/review/verdict_evidence.go", "verdictArtifacts/append(citedAny)", "map"),
 		), Reason: "The verdict fixture independently represents a persisted citation consumed by reports. Reusing the live verdict encoder there could hide a wire change."},
-		{Key: duplicateIdentity([]string{"find", "grep", "list_dir", "read", "summarize"},
-			participant("lycaon/config/packs/painted-wolf/platform/tools/native-tools.yaml", "/tool_classes/next_action_target", "sequence"),
-			participant("lycaon/internal/session/store/evidence_commit.go", "=highlightMinters", "map"),
-		), Reason: "Highlight minters parse and patch evidence handles. Permitted next actions in summarize have no requirement to mint a citation."},
 		{Key: yamlParticipants([]string{"hunt_correctness", "hunt_edges", "hunt_races"},
 			stockPacks+"bugbash/workflows/bugbash/workflow.yaml#/phases/0/bind_parallel_group",
 			stockPacks+"platform/workflows/_topologies/bugbash.yaml#/pipeline/stages/3/input_from",

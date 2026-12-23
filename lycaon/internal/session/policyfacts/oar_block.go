@@ -215,9 +215,13 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	ObserveConfine(gc, raised.Confine)
-	if paths := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
+	if paths, complete := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
-		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), map[string]any{"paths": paths})
+		data := map[string]any{"paths": paths}
+		if !complete {
+			data["optional_read_paths_complete"] = false
+		}
+		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), data)
 		defer func() {
 			if !facts.HasCode(policycode.OptionalProtectedReadWithheld) {
 				m.optionalReads.release(sess.ID, paths)
@@ -238,6 +242,11 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
+	if pendingNav, hasNav := m.observeSourceNavigation(ctx, gc, sess, tool, raised); hasNav {
+		defer func() {
+			m.settleSourceNavigation(pendingNav, facts, output, delivered)
+		}()
+	}
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
 	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool, args)
 	if run, pattern := m.fruitlessSearchRun(sess, tool, args); run > 0 {
@@ -246,7 +255,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	if raised.Succeeded() {
 		m.ObserveMintedCredential(ctx, sess, tool, args, output)
 	}
-	delivered, facts = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, output)
+	delivered, facts = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, output, raised)
 	if publication.total == 0 || raised.ContentReplaced || facts.ContentReplaced || !m.Pipeline.AnchorEnforced(oar.AnchorReferencePublication) {
 		return delivered, facts
 	}
@@ -255,7 +264,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	m.FillSessionFacts(ctx, ref, sess, tool, args)
 	ref.SetContentSegments(toolSegments(tool, output))
 	publication.observe(ref)
-	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered)
+	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered, raised)
 	return delivered, facts.Then(contribution)
 }
 
@@ -263,12 +272,19 @@ func toolSegments(tool, output string) []oar.ContentSegment {
 	return []oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: tool}}
 }
 
-func (m *Service) deliverToolPolicy(ctx context.Context, anchor string, gc *oar.GuardContext, output string) (string, guidance.ToolResultFacts) {
+func (m *Service) deliverToolPolicy(ctx context.Context, anchor string, gc *oar.GuardContext, output string, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
 	res, err := m.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
 		return "", guidance.ToolResultFacts{ContentReplaced: true, Outcome: api.ToolResultOutcomeError}
 	}
-	return m.feedback.DeliverPostToolResult(ctx, anchor, output, res)
+	deliverCtx := ctx
+	if res != nil && res.Decision != nil && raised.HasCode(res.Decision.Code) {
+		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+		meta.HasRaisedFeedback = true
+		meta.RaisedSubject = raised.FeedbackFor(res.Decision.Code).Subject
+		deliverCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
+	}
+	return m.feedback.DeliverPostToolResult(deliverCtx, anchor, output, res)
 }
 
 // fruitlessSearchRun reads question-specific counts without recording an attempt.

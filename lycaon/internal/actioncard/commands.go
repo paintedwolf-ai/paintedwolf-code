@@ -12,7 +12,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func isCommandTool(tool string) bool { return toolcontract.ProgramResultTool(tool) }
+// isCommandTool includes the retired tools whose stored results are programs.
+func isCommandTool(tool string) bool { return toolcontract.ProgramResultProvenanceTool(tool) }
 
 func init() {
 	for _, name := range toolcontract.ContractNames() {
@@ -225,20 +226,49 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// submittedCommand is the command a call ran: its command argument, or the
-// program the host writes for a form tool.
+// submittedCommand is the command a call ran: its command argument, or—for
+// bound historical tool-and-command-form results only—the replayed form.
 func submittedCommand(result api.ToolResult) (string, bool) {
+	return submittedProgramCommand(api.CommandProgramReceipt{}, result)
+}
+
+func submittedProgramCommand(program api.CommandProgramReceipt, result api.ToolResult) (string, bool) {
 	if command, ok := result.ToolArgs["command"].(string); ok && strings.TrimSpace(command) != "" {
 		return command, true
 	}
+	if !historicalFormResultBound(program, result) {
+		return "", false
+	}
 	return toolreach.FormCommand(result.Tool, result.ToolArgs)
+}
+
+func historicalFormResultBound(program api.CommandProgramReceipt, result api.ToolResult) bool {
+	if !toolcontract.HistoricalCommandFormTool(result.Tool) {
+		return false
+	}
+	if program.ID == "" && result.CommandProgram == nil {
+		return false
+	}
+	parentID := program.ParentReceiptID
+	if parentID == "" && result.CommandProgram != nil {
+		parentID = result.CommandProgram.ParentReceiptID
+	}
+	if result.Invocation != nil {
+		if result.Invocation.Tool != result.Tool {
+			return false
+		}
+		if parentID != "" && result.Invocation.ID != "" && parentID != result.Invocation.ID {
+			return false
+		}
+	}
+	return true
 }
 
 // activityCommand is the text an activity ran. An activity of a compound
 // command shows only its own statements, cut from the submitted source by
 // the activity's byte spans.
 func activityCommand(program api.CommandProgramReceipt, activity api.CommandActivity, result api.ToolResult, argsRedacted bool) string {
-	full, ok := submittedCommand(result)
+	full, ok := submittedProgramCommand(program, result)
 	if !ok {
 		return activity.Subject
 	}

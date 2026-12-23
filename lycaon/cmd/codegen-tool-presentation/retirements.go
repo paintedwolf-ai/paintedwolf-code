@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // toolRetirement is one tools entry in schemas/agent-public-retirements.json:
@@ -60,16 +62,24 @@ func loadToolRetirements(path string) (map[string]toolRetirement, error) {
 	return doc.Vocabularies.Tools, nil
 }
 
-// RetiredSuccessors maps each retired tool absent from live tools that declares
-// a successor tool to its first successor. Live tools that also appear in the
-// retirement catalog keep their own entries and are excluded.
+// ownsRetiredEntry reports whether a retired tool needs its own entry: it has
+// no successor tool, or its first successor is a form tool, whose entry
+// presents the program rather than what the old call did.
+func (c Config) ownsRetiredEntry(retirement toolRetirement) bool {
+	return len(retirement.Successors) == 0 ||
+		c.Tools[retirement.Successors[0]].ProgramActivity == ProgramActivityForm
+}
+
+// RetiredSuccessors maps each retired tool that its first successor presents
+// to that successor. Live tools that also appear in the retirement catalog keep
+// their own entries and are excluded.
 func (c Config) RetiredSuccessors(retirements map[string]toolRetirement) map[string]string {
 	out := map[string]string{}
 	for name, retirement := range retirements {
 		if _, live := c.Tools[name]; live {
 			continue
 		}
-		if len(retirement.Successors) == 0 {
+		if c.ownsRetiredEntry(retirement) {
 			continue
 		}
 		out[name] = retirement.Successors[0]
@@ -90,15 +100,15 @@ func (c Config) validateRetirements(retirements map[string]toolRetirement) []str
 				problems = append(problems, fmt.Sprintf(
 					"retired tool %q: first successor %q has no tools entry", name, first))
 			}
-			if _, declared := c.RetiredTools[name]; declared {
-				problems = append(problems, fmt.Sprintf(
-					"retired_tools: %q has successor %q and must resolve through retirements, not declare its own entry", name, first))
-			}
-			continue
 		}
-		if _, declared := c.RetiredTools[name]; !declared {
+		_, declared := c.RetiredTools[name]
+		switch owns := c.ownsRetiredEntry(retirement); {
+		case declared && !owns:
 			problems = append(problems, fmt.Sprintf(
-				"retired tool %q has no successor tool and requires a retired_tools entry", name))
+				"retired_tools: %q has successor %q and must resolve through retirements, not declare its own entry", name, retirement.Successors[0]))
+		case owns && !declared:
+			problems = append(problems, fmt.Sprintf(
+				"retired tool %q has no successor that presents it and requires a retired_tools entry", name))
 		}
 	}
 	for _, name := range sortedKeys(c.RetiredTools) {
@@ -112,11 +122,17 @@ func (c Config) validateRetirements(retirements map[string]toolRetirement) []str
 				"retired_tools: %q is not listed in schemas/agent-public-retirements.json", name))
 			continue
 		}
-		if len(retirement.Successors) > 0 {
+		if !c.ownsRetiredEntry(retirement) {
 			continue
 		}
 		entry := c.RetiredTools[name]
 		problems = append(problems, validateBaseEntry("retired_tools "+name, entry)...)
+		if entry.ProgramActivity != "" && !validProgramActivity[entry.ProgramActivity] {
+			problems = append(problems, fmt.Sprintf("retired_tools %s: unknown program_activity %q", name, entry.ProgramActivity))
+		}
+		if entry.PathEntry != "" && !slices.Contains(api.AllNavigationEntryKindValues(), entry.PathEntry) {
+			problems = append(problems, fmt.Sprintf("retired_tools %s: unknown path_entry %q", name, entry.PathEntry))
+		}
 	}
 	return problems
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -191,5 +192,21 @@ func TestPathArgumentOpensInFiles(t *testing.T) {
 	}
 	if d := ForResult(ResultInput{Result: api.ToolResult{Tool: "web_search", ToolArgs: map[string]any{"query": "x"}}}); d.Opener != nil {
 		t.Fatalf("a call naming no path opened one: %+v", d.Opener)
+	}
+}
+
+func TestStoredCallsToRetiredToolsKeepTheirOwnCard(t *testing.T) {
+	for tool, want := range map[string]struct {
+		args map[string]any
+		ran  string
+	}{
+		"edit":          {map[string]any{"path": "a.go", "old_string": "x"}, "a.go"},
+		"replace_lines": {map[string]any{"path": "a.go"}, "a.go"},
+		"jq_edit":       {map[string]any{"path": "a.json"}, "a.json"},
+	} {
+		d := ForResult(ResultInput{Result: api.ToolResult{Tool: tool, ToolArgs: want.args}})
+		if d == nil || d.Label != toolpresentation.Label(tool) || d.Label == toolpresentation.Label("command") || d.Ran.Text != want.ran {
+			t.Errorf("stored %s call = %+v", tool, d)
+		}
 	}
 }

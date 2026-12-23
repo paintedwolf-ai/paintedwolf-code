@@ -18,10 +18,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/repomap"
+	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,6 +48,13 @@ func newPostToolGuidanceManager(t *testing.T) *Host {
 	pipeline.EnableAnchor(oar.AnchorCredentialAssignment)
 	pipeline.EnableAnchor(oar.AnchorReferencePublication)
 	mgr, _ := newTestManager(t)
+	matcher, err := secretmatch.BuildMatcher()
+	testutil.FailErr(t, "build secretmatch matcher", err)
+	mgr.Coordinator.Feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+		ScreenText: func(ctx context.Context, _ string, text string) (string, error) {
+			return matcher.RedactString(ctx, text), nil
+		},
+	})
 	mgr.SetRejectFormatter(rejectFmt)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(rejectFmt, nil))
 	return mgr
@@ -539,4 +550,162 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
 	}
 	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s\nRENDER_COUNT_2:\n%s", zeroOut, oneOut, twoOut)
+}
+
+func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
+	// Warm the Go tree-sitter grammar so steady-state 25 ms foreground budget is exercised.
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-nav-1"}
+	turnCtx := func(turnID, occKey string) context.Context {
+		return guidance.WithAdvisoryDeliveryMeta(context.Background(), guidance.AdvisoryDeliveryMeta{
+			SessionID:     sess.ID,
+			TurnID:        turnID,
+			CallerID:      sess.ID,
+			OccurrenceKey: occKey,
+			Budget:        guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+		})
+	}
+
+	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\t_ = x + y\n}\n"
+	makeRead := func(invID, turnID string, first, last int) guidance.ToolResultFacts {
+		return guidance.ToolResultFacts{
+			SourceNav: guidance.SourceNavObservation{
+				InvocationID: invID,
+				TurnID:       turnID,
+				CallerID:     sess.ID,
+				Reads: []guidance.SourceNavReadWindow{{
+					RootID:      "root-1",
+					ViewID:      "view-1",
+					Path:        "demo.go",
+					Revision:    "rev-1",
+					FirstLine:   first,
+					LastLine:    last,
+					SourceBytes: []byte(goSrc),
+				}},
+			},
+		}
+	}
+
+	// 0. Missing genuine turn ID must suppress the optional navigation note cleanly.
+	noTurnOut, noTurnFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-noturn", "", 4, 6))
+	if noTurnFacts.HasCode(policycode.SourceReadContext) || noTurnOut != "x := 1" {
+		t.Fatalf("missing genuine turn ID must suppress optional note: codes=%v out=%q", noTurnFacts.Codes, noTurnOut)
+	}
+
+	// 1. Disabled SOURCE_READ_CONTEXT must not emit and must not claim dedup state.
+	loopTools := mgr.Coordinator.RuntimeDependencies().LoopDeps().Tools
+	loopTools.BeginTurn(sess.ID, "turn-1")
+	for _, rule := range mgr.ToolPolicy.Pipeline.Rules().All() {
+		if rule.ID == sourcenav.PolicyReadContext {
+			rule.Disabled = true
+		}
+	}
+	disOut, disFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-1", "inv-dis"), sess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-dis", "turn-1", 4, 6))
+	if disFacts.HasCode(policycode.SourceReadContext) || disOut != "x := 1" {
+		t.Fatalf("disabled policy should not emit: codes=%v out=%q", disFacts.Codes, disOut)
+	}
+
+	// Re-enable SOURCE_READ_CONTEXT: next call in the same turn must emit cleanly.
+	for _, rule := range mgr.ToolPolicy.Pipeline.Rules().All() {
+		if rule.ID == sourcenav.PolicyReadContext {
+			rule.Disabled = false
+		}
+	}
+	out, facts := mgr.ToolPolicy.AfterTool(turnCtx("turn-1", "inv-1"), sess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-1", "turn-1", 4, 6))
+	if !facts.HasCode(policycode.SourceReadContext) || !strings.Contains(out, "Outer") {
+		t.Fatalf("expected %s with Outer, got codes=%v out=%q", sourcenav.PolicyReadContext, facts.Codes, out)
+	}
+
+	// 2. Distinct invocation in SAME turn (turn-1) is deduplicated per unit.
+	dupOut, dupFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-1", "inv-2"), sess, "command", map[string]any{"command": "sed -n '3,4p' demo.go"}, "func Outer", 1, makeRead("inv-2", "turn-1", 3, 4))
+	if dupFacts.HasCode(policycode.SourceReadContext) || dupOut != "func Outer" {
+		t.Fatalf("same-turn distinct invocation must deduplicate unit: codes=%v out=%q", dupFacts.Codes, dupOut)
+	}
+
+	// 3. Next turn (turn-2) allows re-emission for the unit (missing_boundary).
+	loopTools.EndTurn(sess.ID, "turn-1")
+	loopTools.BeginTurn(sess.ID, "turn-2")
+	nextOut, nextFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-2", "inv-3"), sess, "command", map[string]any{"command": "sed -n '3,4p' demo.go"}, "func Outer", 1, makeRead("inv-3", "turn-2", 3, 4))
+	if !nextFacts.HasCode(policycode.SourceReadContext) || !strings.Contains(nextOut, "3-7") {
+		t.Fatalf("next turn should emit missing_boundary note, got codes=%v out=%q", nextFacts.Codes, nextOut)
+	}
+
+	// 4. Higher-priority OAR warning (DOOM_LOOP_REPEAT_WARN) suppresses SOURCE_AREA_CONTEXT
+	// without claiming the first-area slot, so the next ordinary call still emits it.
+	areaRaised := guidance.ToolResultFacts{
+		SourceNav: guidance.SourceNavObservation{
+			InvocationID: "inv-area-1",
+			TurnID:       "turn-3",
+			CallerID:     sess.ID,
+			AreaReads: []guidance.SourceNavAreaRead{{
+				RootID:        "root-1",
+				ViewID:        "view-1",
+				Dir:           "internal/demo",
+				ObservedLines: 12,
+				DirectFiles:   4,
+				DirectDirs:    1,
+				NearestGuides: []string{"AGENTS.md"},
+			}},
+		},
+	}
+	warnFloor := doomLoopWarnAfter(t, mgr)
+	loopTools.EndTurn(sess.ID, "turn-2")
+	loopTools.BeginTurn(sess.ID, "turn-3")
+	_, doomFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-3", "inv-area-1"), sess, "command", map[string]any{"command": "cat internal/demo/a.go"}, "ok", warnFloor, areaRaised)
+	if !doomFacts.HasCode(policycode.DoomLoopRepeatWarn) || doomFacts.HasCode(policycode.SourceAreaContext) {
+		t.Fatalf("higher-priority doom warn must supersede area note: codes=%v", doomFacts.Codes)
+	}
+
+	// Next eligible call receives SOURCE_AREA_CONTEXT because the suppressed one released its reservation.
+	areaRaised.SourceNav.InvocationID = "inv-area-2"
+	aOut, aFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-3", "inv-area-2"), sess, "python", map[string]any{"code": "open('internal/demo/a.go').read()"}, "ok", 1, areaRaised)
+	if !aFacts.HasCode(policycode.SourceAreaContext) || !strings.Contains(aOut, "internal/demo") {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT after higher-priority suppression, got codes=%v out=%q", aFacts.Codes, aOut)
+	}
+
+	// 5. ForgetSession cleans up session state; delayed observation without a new
+	//    BeginTurn must NOT resurrect disposed state, while a new BeginTurn allows fresh emission.
+	mgr.ToolPolicy.ForgetSession(sess.ID)
+	areaRaised.SourceNav.InvocationID = "inv-area-disposed"
+	dOut, dFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-3", "inv-area-disposed"), sess, "python", map[string]any{"code": "open('internal/demo/a.go').read()"}, "ok", 1, areaRaised)
+	if dFacts.HasCode(policycode.SourceAreaContext) || dOut != "ok" {
+		t.Fatalf("delayed observation after ForgetSession must not resurrect disposed state: codes=%v out=%q", dFacts.Codes, dOut)
+	}
+	loopTools.BeginTurn(sess.ID, "turn-4")
+	areaRaised.SourceNav.InvocationID = "inv-area-3"
+	areaRaised.SourceNav.TurnID = "turn-4"
+	rOut, rFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-4", "inv-area-3"), sess, "python", map[string]any{"code": "open('internal/demo/a.go').read()"}, "ok", 1, areaRaised)
+	if !rFacts.HasCode(policycode.SourceAreaContext) || !strings.Contains(rOut, "internal/demo") {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT after ForgetSession + BeginTurn, got codes=%v out=%q", rFacts.Codes, rOut)
+	}
+
+	// 6. Delayed first observation for an unseen older turn A arriving AFTER turn B has
+	//    begun and delivered must NOT displace turn B's dedup state, and delayed EndTurn(A)
+	//    must NOT disturb turn B.
+	loopTools.BeginTurn(sess.ID, "turn-opaque-b")
+	b1Out, b1Facts := mgr.ToolPolicy.AfterTool(turnCtx("turn-opaque-b", "inv-b1"), sess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-b1", "turn-opaque-b", 4, 6))
+	if !b1Facts.HasCode(policycode.SourceReadContext) || !strings.Contains(b1Out, "Outer") {
+		t.Fatalf("expected initial read note in turn B: codes=%v out=%q", b1Facts.Codes, b1Out)
+	}
+	// Delayed first observation for turn A (never previously observed) arrives now.
+	aOutLate, aFactsLate := mgr.ToolPolicy.AfterTool(turnCtx("turn-opaque-a-never-seen", "inv-a-late"), sess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-a-late", "turn-opaque-a-never-seen", 4, 6))
+	if aFactsLate.HasCode(policycode.SourceReadContext) || aOutLate != "x := 1" {
+		t.Fatalf("delayed first observation for non-active turn A must be fenced: codes=%v out=%q", aFactsLate.Codes, aOutLate)
+	}
+	// Delayed EndTurn for turn A must not release turn B.
+	loopTools.EndTurn(sess.ID, "turn-opaque-a-never-seen")
+	// Repeat read in turn B must still be deduplicated.
+	b2Out, b2Facts := mgr.ToolPolicy.AfterTool(turnCtx("turn-opaque-b", "inv-b2"), sess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-b2", "turn-opaque-b", 4, 6))
+	if b2Facts.HasCode(policycode.SourceReadContext) || b2Out != "x := 1" {
+		t.Fatalf("turn B dedup state was displaced by delayed turn A observation/end: codes=%v out=%q", b2Facts.Codes, b2Out)
+	}
+	loopTools.EndTurn(sess.ID, "turn-opaque-b")
+
+	// 7. Worker child sessions never receive coordinator source navigation notes.
+	workerSess := &api.Session{ID: "sess-worker-1", ParentSessionID: "sess-nav-1"}
+	wOut, wFacts := mgr.ToolPolicy.AfterTool(turnCtx("turn-1", "inv-w"), workerSess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-w", "turn-1", 4, 6))
+	if wFacts.HasCode(policycode.SourceReadContext) || wOut != "x := 1" {
+		t.Fatalf("worker session must not emit source nav note: codes=%v out=%q", wFacts.Codes, wOut)
+	}
 }

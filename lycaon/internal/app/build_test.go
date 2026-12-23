@@ -45,6 +45,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -1397,6 +1398,17 @@ func assertCoordParkedPersistedAndLedger(
 	}
 }
 
+// offlineModelFeed never publishes. A feed that arrives during a test rebuilds
+// the registry, which replaces its fixture provider and ends its parked cache.
+func offlineModelFeed(t *testing.T) *modelfeed.Feed {
+	t.Helper()
+	feed, err := modelfeed.New(modelfeed.Options{GetBytes: func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("offline")
+	}})
+	testutil.FailErr(t, "model feed", err)
+	return feed
+}
+
 func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	t.Setenv("LYCAON_LLM_MOCK", "")
@@ -1423,7 +1435,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	srv, simState := newCoordinatorParkedSimServer(sim, prof, counter)
 	defer srv.Close()
 
-	svc, err := llm.NewService(t.Context(), nil, nil, nil, llm.UtilityCallsDefault)
+	svc, err := llm.NewService(t.Context(), nil, nil, offlineModelFeed(t), llm.UtilityCallsDefault)
 	testutil.FailErr(t, "new llm service", err)
 	t.Cleanup(func() { closeServiceBounded(t, svc) })
 	testutil.FailErr(t, "put provider entry", svc.PutProvider(t.Context(), llm.ProviderEntry{
@@ -1646,7 +1658,7 @@ func TestAppCacheRefreshChildAttributionProjectReportAndUnknown(t *testing.T) {
 	srv := newChildAttributionSimServer(&failNextRefresh)
 	defer srv.Close()
 
-	svc, err := llm.NewService(t.Context(), nil, nil, nil, llm.UtilityCallsDefault)
+	svc, err := llm.NewService(t.Context(), nil, nil, offlineModelFeed(t), llm.UtilityCallsDefault)
 	testutil.FailErr(t, "new llm service", err)
 	t.Cleanup(func() { closeServiceBounded(t, svc) })
 	testutil.FailErr(t, "put catalog entry", svc.Catalog.Put(llm.ProviderEntry{

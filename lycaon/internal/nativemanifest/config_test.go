@@ -1,6 +1,7 @@
 package nativemanifest_test
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -30,9 +31,19 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	if err := cfg.ValidateToolContracts(); err != nil {
 		t.Fatalf("ValidateToolContracts: %v", err)
 	}
-	if cfg.TurnOrder["summarize"] != nativemanifest.TurnOrderLate ||
-		cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
+	if cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
 		t.Fatalf("turn_order = %+v", cfg.TurnOrder)
+	}
+	for _, retired := range []string{"summarize", "survey_repo"} {
+		if cfg.HasTool(retired) {
+			t.Fatalf("retired tool %q still declared in native manifest", retired)
+		}
+		if got := cfg.TurnOrder[retired]; got != "" {
+			t.Fatalf("retired tool %q turn_order = %q, want absent", retired, got)
+		}
+		if got := cfg.BatchConcurrencyLimit[retired]; got != 0 {
+			t.Fatalf("retired tool %q batch_concurrency_limit = %d, want absent", retired, got)
+		}
 	}
 	for _, tool := range []string{"fetch_url", "web_search"} {
 		if cfg.BatchPolicy[tool] != nativemanifest.BatchSameTool || cfg.BatchOptInArg[tool] != "parallel" || cfg.BatchConcurrencyLimit[tool] != 4 {
@@ -41,9 +52,6 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	}
 	if got := cfg.BatchSerialWhenArg["fetch_url"]; got != "" {
 		t.Fatalf("fetch_url batch_serial_when_arg = %q want no write condition", got)
-	}
-	if cfg.BatchConcurrencyLimit["summarize"] != 4 {
-		t.Fatalf("summarize batch cap = %d want 4", cfg.BatchConcurrencyLimit["summarize"])
 	}
 }
 
@@ -309,6 +317,67 @@ func TestActivityEntryValidatesPresentation(t *testing.T) {
 		entry.HeadlineTier = tier
 		if err := entry.Validate(); err == nil {
 			t.Fatalf("headline_tier %d should be rejected", tier)
+		}
+	}
+}
+
+// Every activity entry is presentable, and a retired form is never one a
+// caller can still run.
+func TestCommandActivityRefusesWhatItCannotPresent(t *testing.T) {
+	bundled, err := nativemanifest.Load()
+	testutil.FailErr(t, "nativemanifest.Load", err)
+	known := func(operation string) bool { return operation == "live_operation" }
+	entry := bundled.CommandActivity.Defaults[nativemanifest.ActivityDefaultRead]
+	good, bad := []nativemanifest.ActivityEntry{entry}, []nativemanifest.ActivityEntry{{Group: "Reading files"}}
+	defaults := func(change func(map[string]nativemanifest.ActivityEntry)) nativemanifest.CommandActivity {
+		out := maps.Clone(bundled.CommandActivity.Defaults)
+		change(out)
+		return nativemanifest.CommandActivity{Defaults: out}
+	}
+	with := func(change func(*nativemanifest.CommandActivity)) nativemanifest.CommandActivity {
+		out := defaults(func(map[string]nativemanifest.ActivityEntry) {})
+		change(&out)
+		return out
+	}
+	retired := func(operation string, entries []nativemanifest.ActivityEntry) nativemanifest.CommandActivity {
+		return with(func(a *nativemanifest.CommandActivity) {
+			a.Retired.Operations = map[string]nativemanifest.RetiredOperationActivity{operation: {Entries: entries}}
+		})
+	}
+	command := func(entries []nativemanifest.ActivityEntry) nativemanifest.CommandActivity {
+		return with(func(a *nativemanifest.CommandActivity) {
+			a.Retired.Commands = map[string][]nativemanifest.ActivityEntry{"old-command": entries}
+		})
+	}
+	operation := func(name string, entries []nativemanifest.ActivityEntry) nativemanifest.CommandActivity {
+		return with(func(a *nativemanifest.CommandActivity) {
+			a.Operations = map[string][]nativemanifest.ActivityEntry{name: entries}
+		})
+	}
+	for name, tc := range map[string]struct {
+		activity nativemanifest.CommandActivity
+		accepted bool
+	}{
+		"live operation":            {operation("live_operation", good), true},
+		"unknown operation":         {operation("missing_operation", good), false},
+		"operation without entries": {operation("live_operation", nil), false},
+		"operation with bad entry":  {operation("live_operation", bad), false},
+		"retired operation":         {retired("old_operation", good), true},
+		"retired but live":          {retired("live_operation", good), false},
+		"retired without entries":   {retired("old_operation", nil), false},
+		"retired command":           {command(good), true},
+		"retired command bad entry": {command(bad), false},
+		"missing default": {defaults(func(m map[string]nativemanifest.ActivityEntry) {
+			delete(m, nativemanifest.ActivityDefaultRun)
+		}), false},
+		"bad default": {defaults(func(m map[string]nativemanifest.ActivityEntry) {
+			m[nativemanifest.ActivityDefaultRun] = bad[0]
+		}), false},
+		"unknown default": {defaults(func(m map[string]nativemanifest.ActivityEntry) { m["other"] = entry }), false},
+	} {
+		err := nativemanifest.Config{CommandActivity: tc.activity}.ValidateCommandActivity(known)
+		if (err == nil) != tc.accepted {
+			t.Errorf("%s: accepted=%t, want %t (%v)", name, err == nil, tc.accepted, err)
 		}
 	}
 }

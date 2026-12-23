@@ -134,15 +134,15 @@ func TestHeldCallSettlesWithTheOutcomeOfItsOwnResult(t *testing.T) {
 	call := heldTestCall(func(context.Context) toolInvocation {
 		<-release
 		return toolInvocation{
-			content: "Rejected: SURVEY_GLOB_INVALID",
-			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid),
+			content: "Rejected: COMMAND_OPERAND_INVALID",
+			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.CommandOperandInvalid),
 		}
 	})
 	result := heldHandoffResult(t, runHeldTestCall(heldTestLoop(held), call))
 	releaseCall()
 
 	final := settledHeldResult(t, held, settled, result.Handle)
-	if final.Outcome != api.ToolResultOutcomeRejected || len(final.Facts.Codes) != 1 || final.Facts.Codes[0] != policycode.SurveyGlobInvalid {
+	if final.Outcome != api.ToolResultOutcomeRejected || len(final.Facts.Codes) != 1 || final.Facts.Codes[0] != policycode.CommandOperandInvalid {
 		t.Fatalf("settled = %+v, want the rejection and its code", final)
 	}
 }

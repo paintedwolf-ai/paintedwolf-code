@@ -12,8 +12,16 @@ type ArgumentPath struct {
 	ThroughItems bool
 }
 
-// DeclaredArgument follows explicit properties and array item segments.
+// SaveAsArgument is the optional argument the host adds to a tool whose entry
+// declares save_as. It is absent from that entry's schema.
+const SaveAsArgument = "save_as"
+
+// DeclaredArgument follows explicit properties and array item segments, and
+// finds the argument the host adds to a save_as producer.
 func (e Entry) DeclaredArgument(path string) (ArgumentPath, bool) {
+	if path == SaveAsArgument && e.SaveAs {
+		return ArgumentPath{}, true
+	}
 	node := e.Schema
 	facts := ArgumentPath{Required: true}
 	for _, segment := range strings.Split(path, ".") {

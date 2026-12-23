@@ -10,10 +10,10 @@ import (
 
 func TestDirectCommandOperationRejectsBeforeArgumentValidation(t *testing.T) {
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register operation", registry.RegisterOperation("edit"))
+	testutil.FailErr(t, "register operation", registry.RegisterOperation("chmod"))
 	executor := NewExecutor(nil, registry, "implement")
-	reject := executor.validateInvocation(t.Context(), "edit", "implement", map[string]any{"unexpected": true}, &tools.ToolContext{})
-	if reject == nil || reject.Code != policycode.ToolCommandOperation || reject.Data["need"] != "edit" {
+	reject := executor.validateInvocation(t.Context(), "chmod", "implement", map[string]any{"unexpected": true}, &tools.ToolContext{})
+	if reject == nil || reject.Code != policycode.ToolCommandOperation || reject.Data["need"] != "chmod" {
 		t.Fatalf("direct operation rejection = %+v", reject)
 	}
 }

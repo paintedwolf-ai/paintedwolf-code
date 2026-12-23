@@ -262,10 +262,6 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 	if gc == nil {
 		return
 	}
-	if raised.HasCode(policycode.SourceAnalysisUnavailable) {
-		gc.Source.SourceAnalysisUnavailable = true
-		gc.PutRejectData(policycode.SourceAnalysisUnavailable.String(), raised.FeedbackFor(policycode.SourceAnalysisUnavailable).Details)
-	}
 	if raised.HasCode(policycode.SyntaxCheckOverridden) {
 		gc.Source.SyntaxCheckOverridden = true
 		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), syntaxOverrideDetails(raised))
@@ -279,10 +275,14 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 	}
 	var paths []string
 	seen := map[string]bool{}
+	total := 0
 	add := func(path string) {
 		if path != "" && !seen[path] {
-			paths = append(paths, path)
 			seen[path] = true
+			total++
+			if len(paths) < guidance.MaxAdvisoryProducerListItems {
+				paths = append(paths, path)
+			}
 		}
 	}
 	for _, item := range raised.Feedback {
@@ -303,6 +303,10 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 		}
 	}
 	details["paths"] = paths
+	if len(paths) < total {
+		details["paths_total"] = total
+		details["paths_complete"] = false
+	}
 	return details
 }
 

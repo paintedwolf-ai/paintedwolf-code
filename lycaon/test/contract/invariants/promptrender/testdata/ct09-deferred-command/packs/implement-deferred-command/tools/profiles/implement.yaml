@@ -12,7 +12,6 @@ tools:
   read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
-  code_rewrite: sticky
   restore_version: sticky
   source_history: sticky
   command: true

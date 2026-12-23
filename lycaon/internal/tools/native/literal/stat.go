@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -83,23 +84,11 @@ func groupName(id uint32) string {
 // quotedName is GNU's %N: the name, shell-quoted when it needs quoting, with
 // a link's target.
 func quotedName(e statEntry) string {
-	name := statQuote(e.name)
+	name := hostsyntax.GNUShellEscape(e.name)
 	if typeLetter(e.st.Mode) == 'l' {
-		name += " -> " + statQuote(e.target)
+		name += " -> " + hostsyntax.GNUShellEscape(e.target)
 	}
 	return name
-}
-
-func shellQuote(s string) string {
-	plain := s != ""
-	for i := 0; i < len(s) && plain; i++ {
-		c := s[i]
-		plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("._/@%+=:,-", c) >= 0
-	}
-	if plain {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // gnuDirectives are GNU stat -c; bsdDirectives are BSD stat -f. The two

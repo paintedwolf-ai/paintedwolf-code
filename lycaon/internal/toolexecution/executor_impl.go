@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -28,6 +29,7 @@ import (
 
 // Invoke runs policy checks then delegates to the tool registry.
 func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[string]any, tc tools.ToolContext) (out string, err error) {
+	ctx = withoutInheritedProgramBindings(ctx)
 	ctx = withAuthorityExecutionWitness(ctx)
 	ctx, socketScope := socketref.WithScope(ctx)
 	defer socketScope.Close()
@@ -159,7 +161,10 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		if tc.Effects.Out != nil && strings.TrimSpace(tc.Effects.Out.OwnerRef) != "" {
 			ownerRef = tc.Effects.Out.OwnerRef
 		}
-		tr := toolrejection.OwnerFailure(qualifiedName, ownerRef, err)
+		tr := toolrejection.OwnerFault(qualifiedName, ownerRef, err)
+		if tr == nil {
+			tr = toolrejection.OwnerFailure(qualifiedName, ownerRef, err)
+		}
 		if e.Rejections.blockPlane != nil {
 			if ferr := e.Rejections.blockPlane.RejectObservation(ctx, qualifiedName, profileID, canonicalArgs, tr); ferr != nil {
 				return out, ferr
@@ -229,6 +234,16 @@ func (e *Executor) validateInvocation(
 	}
 	if reject := capabilityrequest.ValidateCapabilityContract(qualifiedName, tc.Invocation.Contract, args); reject != nil {
 		return reject
+	}
+	if rawSaveAs, hasSaveAs, err := tools.SaveAsArg(args); err != nil {
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			return reject
+		}
+		return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
+	} else if hasSaveAs {
+		if _, err := scratch.BuildDestinationEffect(qualifiedName, rawSaveAs); err != nil {
+			return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
+		}
 	}
 	return tools.ValidateCapabilityPathAuthority(args, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
 }

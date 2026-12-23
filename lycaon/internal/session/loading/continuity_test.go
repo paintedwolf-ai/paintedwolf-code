@@ -34,7 +34,7 @@ func allCoordinatorTestMetas() []tools.ToolMeta {
 		"fetch_url", "instruct_worker", "pack_board", "preview_overlay", "promote_overlay",
 		"python", "read_findings", "read_review", "recall", "reject_overlay",
 		"request_tools", "secret_generate", "shelve_overlay", "skills_read", "source_history",
-		"summarize", "survey_repo", "task", "terminal_open", "update_progress",
+		"task", "terminal_open", "update_progress",
 		"verify", "wait", "watch", "web_search", "worker_cancel", "worker_history",
 	}
 	out := make([]tools.ToolMeta, 0, len(names))

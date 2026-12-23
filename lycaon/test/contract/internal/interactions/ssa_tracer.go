@@ -606,6 +606,8 @@ func classifyPrimitiveCallee(callee *ssa.Function) string {
 	switch {
 	case strings.HasSuffix(pkgPath, "/internal/toolreach"):
 		return "toolreach." + callee.Name()
+	case strings.HasSuffix(pkgPath, "/internal/hostsyntax"):
+		return "hostsyntax." + callee.Name()
 	case strings.HasSuffix(pkgPath, "/internal/toolschema"):
 		return "toolschema." + callee.Name()
 	case strings.HasSuffix(pkgPath, "/internal/toolcontract"):

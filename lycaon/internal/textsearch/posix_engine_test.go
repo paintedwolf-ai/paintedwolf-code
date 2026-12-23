@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -109,10 +108,10 @@ func TestPOSIXEngineRefusesAndMeters(t *testing.T) {
 	engine, err := NewPOSIXEngine()
 	testutil.FailErr(t, "create POSIX regex engine", err)
 	var pattern *PatternError
-	if _, err := engine.Compile(t.Context(), `\(`, false); !errors.As(err, &pattern) || pattern.Code.String() != policycode.GrepRegexInvalid.String() {
+	if _, err := engine.Compile(t.Context(), `\(`, false); !errors.As(err, &pattern) || string(pattern.Kind) != string(PatternErrorInvalid) {
 		t.Fatalf("invalid: %v", err)
 	}
-	if _, err := engine.Compile(t.Context(), `\d`, false); !errors.As(err, &pattern) || pattern.Code.String() != policycode.GrepRegexUnsupported.String() {
+	if _, err := engine.Compile(t.Context(), `\d`, false); !errors.As(err, &pattern) || string(pattern.Kind) != string(PatternErrorUnsupported) {
 		t.Fatalf("unsupported: %v", err)
 	}
 	if _, err := engine.Compile(t.Context(), strings.Repeat("a", int(engine.Limits.PatternBytes)+1), true); budgetResource(t, err) != "regex_pattern_bytes" {
@@ -166,7 +165,7 @@ func TestNamedClassesMatchStandardPOSIXASCII(t *testing.T) {
 		t.Fatalf("POSIXClass(unknown) returned ok=%v, nil=%v; want false, true", ok, member == nil)
 	}
 	var pattern *PatternError
-	if _, err := engine.Compile(t.Context(), "[[:unknown:]]", true); !errors.As(err, &pattern) || pattern.Code != policycode.GrepRegexInvalid {
-		t.Fatalf("compile unknown POSIX class = %v, want %s", err, policycode.GrepRegexInvalid)
+	if _, err := engine.Compile(t.Context(), "[[:unknown:]]", true); !errors.As(err, &pattern) || pattern.Kind != PatternErrorInvalid {
+		t.Fatalf("compile unknown POSIX class = %v, want %s", err, PatternErrorInvalid)
 	}
 }

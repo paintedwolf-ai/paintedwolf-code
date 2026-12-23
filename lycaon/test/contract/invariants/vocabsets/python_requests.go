@@ -27,10 +27,6 @@ func (s pySource) requestDestination(body *gotreesitter.Node, members int) strin
 		if args.NamedChildCount() == 3 && at(0) == "POST" && args.NamedChild(2).StartByte() == body.StartByte() {
 			return at(1)
 		}
-	case "smoke_workers.invoke":
-		if args.NamedChildCount() == 4 && at(2) == "edit" && args.NamedChild(3).StartByte() == body.StartByte() {
-			return "edit"
-		}
 	}
 	return ""
 }
@@ -61,8 +57,6 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 		Components struct{ Schemas map[string]yaml.Node }
 	}
 	r.Must(invariants.OpenAPI(r.Corpus).Decode(&api))
-	var edit struct{ Schema requestObject }
-	r.Must(yaml.Unmarshal(r.Bytes(platformTools+"operation-schemas/edit.yaml"), &edit))
 	const installed = "scripts/linux_release/installed_cases/workflow.py"
 	const portable = "scripts/portable-python-qual/native-qual/qual_runtime.py"
 	clients := []struct{ file, binding, route string }{
@@ -70,22 +64,17 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 		{installed, "ToolTurn/__enter__/=session/accepted()/dictionary", "/v1/sessions"},
 		{portable, "open_build_session/client.req()/dictionary", "/v1/providers"},
 		{portable, "open_build_session/=_, sess/client.req()/dictionary", "/v1/sessions"},
-		{"scripts/coordinator-benchmark/smoke_grading.py", "verify_closeout/smoke_workers.invoke()/dictionary", "edit"},
 	}
 	for _, client := range clients {
 		var schema requestObject
-		if client.route == "edit" {
-			schema = edit.Schema
-		} else {
-			ref := api.Paths[client.route].Post.Body.Content["application/json"].Schema.Ref
-			name, valid := strings.CutPrefix(ref, "#/components/schemas/")
-			node, ok := api.Components.Schemas[name]
-			if !valid || !ok {
-				r.Report("%s: missing request schema %q", client.route, ref)
-				continue
-			}
-			r.Must(node.Decode(&schema))
+		ref := api.Paths[client.route].Post.Body.Content["application/json"].Schema.Ref
+		name, valid := strings.CutPrefix(ref, "#/components/schemas/")
+		node, ok := api.Components.Schemas[name]
+		if !valid || !ok {
+			r.Report("%s: missing request schema %q", client.route, ref)
+			continue
 		}
+		r.Must(node.Decode(&schema))
 		if schema.Type != "object" || schema.Additional == nil || *schema.Additional || len(schema.Required) == 0 {
 			r.Report("%s: expected a closed request schema with required properties", client.route)
 			continue

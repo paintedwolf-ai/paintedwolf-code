@@ -87,18 +87,18 @@ func TestCallResultCarriesTextResultsAndFailureCodes(t *testing.T) {
 		registry := heldcall.New(nil, nil)
 		handle := holdCall(t, registry, func(context.Context) heldcall.Settled {
 			time.Sleep(20 * time.Millisecond)
-			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid)
-			return heldcall.Settled{Content: "Rejected: SURVEY_GLOB_INVALID", Outcome: api.ToolResultOutcomeRejected, Facts: facts}
+			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.CommandOperandInvalid)
+			return heldcall.Settled{Content: "Rejected: COMMAND_OPERAND_INVALID", Outcome: api.ToolResultOutcomeRejected, Facts: facts}
 		})
 		payload, err := run(t, &ResultTool{Registry: registry}, map[string]any{"handle": handle, "wait_ms": 2000})
 		if err != nil {
 			testutil.FailErr(t, "read", err)
 		}
-		if payload["outcome"] != "rejected" || payload["result"] != "Rejected: SURVEY_GLOB_INVALID" {
+		if payload["outcome"] != "rejected" || payload["result"] != "Rejected: COMMAND_OPERAND_INVALID" {
 			t.Fatalf("payload = %v", payload)
 		}
 		codes, _ := payload["codes"].([]any)
-		if len(codes) != 1 || codes[0] != "SURVEY_GLOB_INVALID" {
+		if len(codes) != 1 || codes[0] != "COMMAND_OPERAND_INVALID" {
 			t.Fatalf("codes = %v", payload["codes"])
 		}
 	})

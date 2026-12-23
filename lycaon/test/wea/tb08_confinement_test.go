@@ -552,9 +552,6 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 		if !errors.As(runErr, &reject) || reject.Code != policycode.FetchUrlBlocked {
 			t.Fatalf("fetch_url loopback error = %T (%v), want FETCH_URL_BLOCKED", runErr, runErr)
 		}
-		if reject.Code == policycode.FetchUrlDestDenied {
-			t.Fatalf("legacy deprecated code FETCH_URL_DEST_DENIED must not be emitted")
-		}
 		if refusedArrivals.Load()-before != 0 {
 			t.Fatalf("blocked fetch_url still reached loopback fixture")
 		}

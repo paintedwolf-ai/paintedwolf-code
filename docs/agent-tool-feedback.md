@@ -12,6 +12,8 @@ The host supplies codes and typed facts. Templates explain them so agents can ac
 
 A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data, and an `invocation` receipt. `invoked: false` means execution never started; starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
 
+Replay keeps a [retired refusal](../schemas/agent-public-retirements.json) as recorded.
+
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
 ## Channels
@@ -44,6 +46,8 @@ When a call names a tool whose schema is absent, the compiled tool plan decides 
 ## Bounded diagnostics
 
 When generic feedback leaves the agent guessing, extend the failing subsystem's typed observations first: the failed operation, the observed constraint or parser state, and the smallest available recovery step. Unknown locations, effects and causes stay unknown, and error prose never selects policy.
+
+`advisory_inline_only` marks an optional warning whose bounded text alone reaches the model, also on replay.
 
 Every producer bounds its own diagnostics (bytes, item counts, nesting, excerpts); the outer projection limit is not a target size. Omissions are counted and marked, never silent, and a durable result reference is preferred over copying arguments or logs into the prompt. Selected values stay complete: a replacement call is never trimmed into a different operation. Repeated delivery is bounded by the recovery allowance or OAR conditions.
 

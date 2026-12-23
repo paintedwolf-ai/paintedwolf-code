@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,46 +69,80 @@ func generateSecret(ctx context.Context, service *secretcap.Service, args map[st
 	return string(encoded), err
 }
 
+// SecretUsageChannels is the structured set of secret-bearing channels
+// reachable in a turn, derived strictly from toolcontract surface classes
+// and the turn's callable reach.
+type SecretUsageChannels struct {
+	Known         bool
+	ProgramTools  []string
+	TerminalOpen  bool
+	TerminalSend  bool
+	ArgumentTools []string
+}
+
+func secretChannelsForReach(reach toolreach.Request) SecretUsageChannels {
+	if !reach.Known() {
+		return SecretUsageChannels{}
+	}
+	channels := SecretUsageChannels{Known: true}
+	offered := reach.OfferedNames()
+	slices.Sort(offered)
+	for _, name := range offered {
+		if reach.Status(name) != toolreach.Callable {
+			continue
+		}
+		c, ok := toolcontract.Lookup(name)
+		if !ok {
+			continue
+		}
+		switch c.SecretReferenceSurface {
+		case toolcontract.SecretSurfaceCommand:
+			channels.ProgramTools = append(channels.ProgramTools, name)
+		case toolcontract.SecretSurfaceTerminal:
+			switch name {
+			case toolcontract.ToolTerminalOpen:
+				channels.TerminalOpen = true
+			case toolcontract.ToolTerminalSend:
+				channels.TerminalSend = true
+			}
+		case toolcontract.SecretSurfaceFile, toolcontract.SecretSurfaceHTTPRequest, toolcontract.SecretSurfaceMCP:
+			channels.ArgumentTools = append(channels.ArgumentTools, name)
+		case toolcontract.SecretSurfaceNone:
+		}
+	}
+	return channels
+}
+
+// SecretChannelsForTurn computes the structured secret-bearing channels
+// reachable in tctx's turn reach.
+func SecretChannelsForTurn(tctx tools.ToolContext) SecretUsageChannels {
+	return secretChannelsForReach(tools.TurnReach(tctx))
+}
+
 // SecretUsageForTurn renders the secret usage hint strictly from the tools
 // offered in tctx's turn reach, never naming unoffered tools or surfaces.
 func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
-	reach := tools.TurnReach(tctx)
-	if !reach.Known() {
+	channels := SecretChannelsForTurn(tctx)
+	if !channels.Known {
 		if variable != "" {
 			return fmt.Sprintf("Use \"$%s\" in a supported shell-program secret sink or pass the reference token in a supported tool field; the host resolves it only after policy and approval checks.", variable)
 		}
 		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
 	}
-	var varTools []string
-	for _, name := range toolcontract.ClassMembers(toolcontract.ClassProgramExecution) {
-		if reach.Status(name) == toolreach.Callable {
-			varTools = append(varTools, name)
-		}
-	}
-	hasTerminalOpen := reach.Status(toolcontract.ToolTerminalOpen) == toolreach.Callable
-	hasTerminalSend := reach.Status(toolcontract.ToolTerminalSend) == toolreach.Callable
-	hasArgTool := false
-	for _, name := range toolcontract.ContractNames() {
-		c, ok := toolcontract.Lookup(name)
-		if ok && (c.SecretReferenceSurface.IsFile() || c.SecretReferenceSurface == toolcontract.SecretSurfaceHTTPRequest) && reach.Status(name) == toolreach.Callable {
-			hasArgTool = true
-			break
-		}
-	}
 	var parts []string
-	if variable != "" && len(varTools) > 0 {
-		parts = append(parts, fmt.Sprintf("In %s (no env field), expand \"$%s\" in a supported secret sink.", strings.Join(varTools, " and "), variable))
+	if variable != "" && len(channels.ProgramTools) > 0 {
+		parts = append(parts, fmt.Sprintf("In %s (no env field), expand \"$%s\" in a supported secret sink.", strings.Join(channels.ProgramTools, " and "), variable))
 	}
-	if hasTerminalOpen {
+	if channels.TerminalOpen {
 		envKey := variable
 		if envKey == "" {
 			envKey = "ADMIN_PASSWORD"
 		}
 		parts = append(parts, fmt.Sprintf("In terminal_open, pass the reference token in env (e.g. env: {%q: \"<reference>\"}) with argv command, not \"$%s\".", envKey, envKey))
-	} else if hasTerminalSend {
+	} else if channels.TerminalSend {
 		parts = append(parts, "In terminal_send, pass the reference token.")
 	}
-	if hasArgTool {
+	if len(channels.ArgumentTools) > 0 {
 		parts = append(parts, "In argument tools, pass the reference token.")
 	} else if len(parts) == 0 {
 		parts = append(parts, "Pass the reference token to a supported tool field.")

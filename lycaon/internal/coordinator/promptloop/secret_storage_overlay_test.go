@@ -95,7 +95,7 @@ func TestToolResultSpillUsesStorageProjection(t *testing.T) {
 	})
 
 	projection := loop.Projection.projectToolResultForStorage(context.Background(), rawContent, rawArgs)
-	preview := loop.Tools.truncateToolResultForSession(
+	preview := loop.Tools.truncateToolResultForSessionWithMeta(
 		t.Context(),
 		"read",
 		projection,
@@ -103,6 +103,7 @@ func TestToolResultSpillUsesStorageProjection(t *testing.T) {
 		512,
 		0,
 		&api.Session{ID: "session-1", ProjectID: "project-1"},
+		toolOutputFitMeta{},
 	)
 	// A capped result is cut from the storage projection, so the inline copy the
 	// model and the transcript receive can only carry screened bytes.

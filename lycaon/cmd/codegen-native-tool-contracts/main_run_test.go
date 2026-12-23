@@ -171,13 +171,6 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 			want: "grant_identity_neutral_args",
 		},
 		{
-			name: "rootless call arguments",
-			mutate: func(cfg *nativemanifest.Config) {
-				cfg.Properties.RootlessCallArgs["missing_tool"] = []string{"content"}
-			},
-			want: "rootless_call_args",
-		},
-		{
 			name: "path mutations",
 			mutate: func(cfg *nativemanifest.Config) {
 				cfg.MutatesPath = append(cfg.MutatesPath, "missing_tool")

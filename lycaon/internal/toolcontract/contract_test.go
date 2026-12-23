@@ -1,8 +1,12 @@
 package toolcontract_test
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -47,14 +51,14 @@ func TestOptInBatchRequiresBothCalls(t *testing.T) {
 }
 
 func TestSameToolBatchIsolation(t *testing.T) {
-	summarize := mustContract(t, "summarize")
+	sameOnly := toolcontract.Contract{Owner: "fixture", Batch: toolcontract.BatchSameTool}
 	read := mustContract(t, "read")
 	grep := mustContract(t, "grep")
-	if !toolcontract.BatchGroupableCalls("summarize", nil, summarize, "summarize", nil, summarize) {
-		t.Fatal("summarize should group with summarize")
+	if !toolcontract.BatchGroupableCalls("same_only", nil, sameOnly, "same_only", nil, sameOnly) {
+		t.Fatal("same-tool batch should group with itself")
 	}
-	if toolcontract.BatchGroupableCalls("summarize", nil, summarize, "read", nil, read) {
-		t.Fatal("summarize must not group with read")
+	if toolcontract.BatchGroupableCalls("same_only", nil, sameOnly, "read", nil, read) {
+		t.Fatal("same-tool batch must not group with read")
 	}
 	if !toolcontract.BatchGroupableCalls("read", nil, read, "grep", nil, grep) {
 		t.Fatal("shared reads should group")
@@ -73,8 +77,10 @@ func TestUnknownToolFailsConservative(t *testing.T) {
 }
 
 func TestCompiledOrderAndLifecycle(t *testing.T) {
-	if got := mustContract(t, "summarize").Order; got != toolcontract.TurnOrderLate {
-		t.Fatalf("summarize order = %v", got)
+	for _, retired := range []string{"summarize", "survey_repo"} {
+		if _, ok := toolcontract.Lookup(retired); ok {
+			t.Fatalf("retired tool %q must not have an active compiled contract", retired)
+		}
 	}
 	if got := mustContract(t, "wait").Order; got != toolcontract.TurnOrderTerminal {
 		t.Fatalf("wait order = %v", got)
@@ -94,7 +100,7 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 }
 
 func TestCompiledBoundedInProcess(t *testing.T) {
-	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "edit", "grep"} {
+	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "grep"} {
 		if !mustContract(t, name).BoundedInProcess {
 			t.Fatalf("%q should be bounded in process", name)
 		}
@@ -147,5 +153,46 @@ func TestExternalContractIsHostDeclared(t *testing.T) {
 	}
 	if !contract.MutatesWorld() {
 		t.Fatal("an external call the host cannot bound must count as mutating")
+	}
+}
+
+func TestHistoricalCommandFormToolBoundary(t *testing.T) {
+	// Derive the expected prior command-form set directly from the authoritative
+	// schemas/agent-public-retirements.json catalog (zero repeated lists).
+	repoRoot := filepath.Dir(configlayout.FindModuleRoot())
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "schemas", "agent-public-retirements.json"))
+	if err != nil {
+		t.Fatalf("read retirements schema: %v", err)
+	}
+	var doc struct {
+		PriorToolDispositions map[string]string `json:"prior_tool_dispositions"`
+		Vocabularies          struct {
+			Tools map[string]json.RawMessage `json:"tools"`
+		} `json:"vocabularies"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode retirements schema: %v", err)
+	}
+	if len(doc.PriorToolDispositions) == 0 {
+		t.Fatal("schemas/agent-public-retirements.json declares no prior_tool_dispositions")
+	}
+
+	for name := range doc.Vocabularies.Tools {
+		want := doc.PriorToolDispositions[name] == toolcontract.DispositionToolAndCommandForm
+		if got := toolcontract.HistoricalCommandFormTool(name); got != want {
+			t.Errorf("HistoricalCommandFormTool(%q) = %v, want %v", name, got, want)
+		}
+		if got := toolcontract.ProgramResultProvenanceTool(name); got != want {
+			t.Errorf("ProgramResultProvenanceTool(%q) = %v, want %v", name, got, want)
+		}
+		if want && (toolcontract.CommandFormTool(name) || toolcontract.IsCommandOperation(name)) {
+			t.Errorf("%q: retired prior command-form tool must not be active CommandFormTool or IsCommandOperation", name)
+		}
+	}
+
+	for _, active := range []string{"command", "verify"} {
+		if !toolcontract.ProgramResultTool(active) || !toolcontract.ProgramResultProvenanceTool(active) {
+			t.Fatalf("%q: expected ProgramResultTool and ProgramResultProvenanceTool to be true", active)
+		}
 	}
 }

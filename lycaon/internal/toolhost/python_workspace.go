@@ -2,16 +2,19 @@ package toolhost
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -32,6 +35,49 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		}
 		if entry.Kind == projectpaths.PythonMountProject {
 			cfg = bindPythonRootPolicy(ctx, boundary, tc, cfg)
+		}
+		if entry.Kind == projectpaths.PythonMountScratch {
+			cleanScratch := filepath.Clean(dir)
+			metaDir := strings.TrimSpace(tc.Host.SessionScratchExportMetaDir)
+			sessionID := strings.TrimSpace(tc.Identity.SessionID)
+			scratchExport := tc.Host.ScratchExport
+			out := tc.Effects.Out
+			cfg.AdmitPath = func(readCtx context.Context, rel string, write, directory bool) error {
+				if write || directory || strings.TrimSpace(rel) == "" {
+					return nil
+				}
+				evidence.ReportContentFlow(readCtx, evidence.ContentFlow{
+					Source: filepath.Join(cleanScratch, filepath.FromSlash(rel)),
+				})
+				if scratchExport == nil || metaDir == "" || sessionID == "" {
+					return nil
+				}
+				assessment, err := scratchExport.Inspect(metaDir, cleanScratch, sessionID, rel, true)
+				if err != nil {
+					return err
+				}
+				isExternal := (assessment.Found || assessment.PendingIntent) &&
+					(assessment.ExternalUntrusted ||
+						assessment.Custody == scratchexport.CustodyExternal ||
+						assessment.Custody == scratchexport.CustodyMixed ||
+						assessment.PendingIntent)
+				if isExternal && out != nil && strings.TrimSpace(out.RetrievedFrom) == "" {
+					if len(assessment.SourceURLs) > 0 {
+						out.RetrievedFrom = assessment.SourceURLs[0]
+					} else {
+						sourceTool := strings.TrimSpace(assessment.Record.SourceTool)
+						if sourceTool == "" {
+							sourceTool = "unknown"
+						}
+						custody := string(assessment.Custody)
+						if custody == "" {
+							custody = string(scratchexport.CustodyExternal)
+						}
+						out.RetrievedFrom = fmt.Sprintf("scratch-export:%s:%s", sourceTool, custody)
+					}
+				}
+				return nil
+			}
 		}
 		roots = append(roots, cfg)
 		specs = append(specs, pythondocuments.RootSpec{

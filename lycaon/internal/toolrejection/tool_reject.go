@@ -43,6 +43,14 @@ type ToolReject struct {
 	OwnerRef      string
 }
 
+// RejectionCode returns the structured rejection code when r is non-nil.
+func (r *ToolReject) RejectionCode() string {
+	if r == nil {
+		return ""
+	}
+	return r.Code.String()
+}
+
 // ProtectedRedirect carries the already screened facts for a refused redirect.
 type ProtectedRedirect struct {
 	Hops       httpevidence.RedirectHops
@@ -161,6 +169,13 @@ func (e *ToolReject) PolicyCode() policycode.Code {
 	return e.Code
 }
 
+// CuratedObservation returns the validation token declared for a rejection
+// code, when one is declared instead of the snake_case default.
+func CuratedObservation(code string) (string, bool) {
+	obs, ok := rejectCodeObservation[code]
+	return obs, ok
+}
+
 func (e *ToolReject) ObservationToken() string {
 	if e == nil {
 		return ""
@@ -172,7 +187,7 @@ func (e *ToolReject) ObservationToken() string {
 	if code == "" {
 		return ""
 	}
-	if obs, ok := rejectCodeObservation[code]; ok {
+	if obs, ok := CuratedObservation(code); ok {
 		return obs
 	}
 	// Unknown codes publish as a snake_case observation token.

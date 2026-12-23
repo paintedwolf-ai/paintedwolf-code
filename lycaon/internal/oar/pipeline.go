@@ -107,7 +107,9 @@ func (p *GuardPipeline) SetRuleSetFor(fn RuleSetForFunc) {
 	p.ruleSetFor = fn
 }
 
-func (p *GuardPipeline) effectiveRules(ctx context.Context, sessionID string) *RuleSet {
+// EffectiveRules returns the session-scoped RuleSet when a resolver is
+// installed, falling back to the device RuleSet.
+func (p *GuardPipeline) EffectiveRules(ctx context.Context, sessionID string) *RuleSet {
 	if p == nil {
 		return nil
 	}
@@ -130,7 +132,7 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 	}
 	unlock := p.counters.beginOccurrence(gc.Session.SessionID)
 	defer unlock()
-	rules := p.effectiveRules(ctx, gc.Session.SessionID)
+	rules := p.EffectiveRules(ctx, gc.Session.SessionID)
 	if rules == nil {
 		return res, nil
 	}

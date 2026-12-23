@@ -801,7 +801,7 @@ func (f *changedFilesFixture) retain(t *testing.T) changedFiles {
 	t.Helper()
 	files, err := f.rt.retainChangedFiles(t.Context(), f.run, f.outputs, f.scope)
 	testutil.FailErr(t, "retainChangedFiles", err)
-	testutil.FailErr(t, "materializeProgramOutputs", f.rt.materializeProgramOutputs(t.Context(), f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output))
+	testutil.FailErr(t, "materializeProgramOutputs", f.rt.outputRecovery.materialize(t.Context(), f.rt, f.outputs, f.session, f.run.root.Identity.ProgramID, f.folders.Output))
 	return files
 }
 
@@ -1022,7 +1022,10 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 				facts.unlisted = []string{UnlistedExternalProcessWrites}
 				for n := range 6 {
 					handle := fmt.Sprintf("job-%02d", n)
-					facts.backgroundJobs = append(facts.backgroundJobs, backgroundJob(handle, watchBound(handle)))
+					watch := watchBound(handle)
+					facts.backgroundJobs = append(facts.backgroundJobs, ProgramBackgroundJob{
+						Handle: handle, WatchHandle: watch.WatchHandle, WaitCondition: &watch.WaitCondition, OutputCursor: watch.OutputCursor,
+					})
 				}
 			}
 			stdout := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)

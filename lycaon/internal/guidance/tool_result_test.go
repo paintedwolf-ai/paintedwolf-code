@@ -1,6 +1,8 @@
 package guidance
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
@@ -27,19 +29,78 @@ func TestComposeToolResultCompleted(t *testing.T) {
 	}
 }
 
+// v1.0.2 (b6120abc3035) repomap and survey/directory_map produced these
+// diagnostics. A stored result can carry a host-stamped code independently
+// of the opaque content that survives recovery of an invocation body.
+func TestCompletedMapReplayPreservesEvidence(t *testing.T) {
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load stock policies", err)
+	for id, wire := range map[string]string{
+		"REPO_MAP_EMPTY":    `{"tool":"list_dir","content":"{\"view\":\"tags\",\"source_files\":2,\"tags\":[],\"diagnostics\":{\"hint_code\":\"REPO_MAP_EMPTY\"}}","outcome":"completed","codes":["REPO_MAP_EMPTY"],"ui_visibility":"benign"}`,
+		"REPO_MAP_NO_FILES": `{"tool":"list_dir","content":"{\"view\":\"map\",\"files_scanned\":0,\"source_files\":0,\"diagnostics\":{\"hint_code\":\"REPO_MAP_NO_FILES\"}}","outcome":"completed","codes":["REPO_MAP_NO_FILES"],"ui_visibility":"benign"}`,
+	} {
+		if _, active := hints.HintCodes[id]; active {
+			t.Fatalf("retired diagnostic %s still advertises a live policy", id)
+		}
+		code, ok := policycode.Resolve(id)
+		if !ok {
+			t.Fatalf("stored diagnostic %s no longer resolves", id)
+		}
+		var saved api.ToolResult
+		testutil.FailErr(t, "decode released tool result", json.Unmarshal([]byte(wire), &saved))
+		if saved.Tool != "list_dir" || saved.Content == "" || saved.PrimaryCode() != id || saved.Outcome != api.ToolResultOutcomeCompleted || saved.UiVisibility != api.ToolResultUiVisibilityBenign {
+			t.Fatalf("lost saved observation %s: %+v", id, saved)
+		}
+		tr := ComposeToolResult(saved.Content, ToolResultFacts{Codes: []policycode.Code{code}})
+		if tr == nil || tr.Content != saved.Content || tr.Outcome != saved.Outcome || tr.UiVisibility != saved.UiVisibility || len(tr.Codes) != 1 || tr.PrimaryCode() != id || len(tr.Feedback) != 1 || tr.Feedback[0].Code != id {
+			t.Fatalf("replayed %s as %+v", id, tr)
+		}
+		bodyOnly := ComposeToolResult(saved.Content, ToolResultFacts{Outcome: saved.Outcome})
+		if bodyOnly == nil || bodyOnly.Content != saved.Content || bodyOnly.Outcome != saved.Outcome || bodyOnly.UiVisibility != api.ToolResultUiVisibilityNormal || len(bodyOnly.Codes) != 0 || len(bodyOnly.Feedback) != 0 {
+			t.Fatalf("promoted body diagnostic %s into host feedback: %+v", id, bodyOnly)
+		}
+	}
+}
+
+func TestHistoricalRefusalsRetainRecordedEvidence(t *testing.T) {
+	// Preserve distinct observations for repeated historical refusals in order.
+	// Stable tags supply the full guard inventory in
+	// releasecontract.TestStableTagsPreservePublicHints.
+	for tool, id := range map[string]string{
+		"fetch_url": "FETCH_URL_DEST_DENIED",
+		"grep":      "GREP_REGEX_INVALID",
+		"read":      "SOURCE_PARSE_INCOMPLETE",
+	} {
+		t.Run(tool, func(t *testing.T) {
+			code, ok := policycode.Resolve(id)
+			if !ok {
+				t.Fatalf("stored refusal %s no longer resolves", id)
+			}
+			facts := ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.
+				WithFeedback(code, map[string]any{"operation": tool, "path": "a"}, nil).
+				WithFeedback(code, map[string]any{"operation": tool, "path": "b"}, nil)
+			result := ComposeToolResult("Code: "+id, facts)
+			if result == nil || result.Outcome != facts.Outcome || result.PrimaryCode() != id || len(result.Codes) != 1 || len(result.Feedback) != 2 ||
+				result.Codes[0] != id || !reflect.DeepEqual(result.Feedback, facts.Feedback) {
+				t.Fatalf("replay changed refusal: %+v", result)
+			}
+		})
+	}
+}
+
 // Every raised code reaches the wire in raise order.
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
-		WithCode(policycode.RepoMapEmpty).
+		WithCode(policycode.GrepStoppedFiles).
 		WithCode(policycode.OverlayPromoteSpill)
 	tr := ComposeToolResult("body", facts)
 	if len(tr.Codes) != 2 {
 		t.Fatalf("codes = %v want both raised codes", tr.Codes)
 	}
-	if tr.Codes[0] != policycode.RepoMapEmpty.String() || tr.Codes[1] != policycode.OverlayPromoteSpill.String() {
+	if tr.Codes[0] != policycode.GrepStoppedFiles.String() || tr.Codes[1] != policycode.OverlayPromoteSpill.String() {
 		t.Fatalf("codes = %v want raise order preserved", tr.Codes)
 	}
-	if tr.PrimaryCode() != policycode.RepoMapEmpty.String() {
+	if tr.PrimaryCode() != policycode.GrepStoppedFiles.String() {
 		t.Fatalf("primary = %q want the first raised", tr.PrimaryCode())
 	}
 }

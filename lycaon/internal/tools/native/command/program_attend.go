@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -133,6 +135,9 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		ending.settlement, ending.err = r.finish(e)
 		ending.finishedAt = e.ports.Clock.Now()
 		ending.personWait = e.waits.personWait(ending.finishedAt)
+		if ending.err == nil {
+			handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
+		}
 		close(ending.done)
 	}()
 	for waiting := true; waiting; {
@@ -177,9 +182,6 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
 	stateGrepStops(e)
-	if ending.err == nil {
-		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
-	}
 	return ending.content()
 }
 
@@ -209,6 +211,13 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	run := e.run
 	programID := run.root.Identity.ProgramID
+	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	var pendingPersistErr error
+	if pendingDest != "" {
+		if err := persistPendingVerify(callCtx, r, run); err != nil {
+			pendingPersistErr = err
+		}
+	}
 	reason := run.source
 	var wakeUntil time.Time
 	claim := e.park.claimProgram
@@ -233,6 +242,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		return "", false, false
 	}
 	e.call.detach()
+	if pendingPersistErr != nil {
+		run.tc.Execution.PendingSaveAs = ""
+	}
 	settleCtx := context.WithoutCancel(callCtx)
 	go func() {
 		<-ending.done
@@ -259,7 +271,11 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	if err != nil {
 		return "", false, false
 	}
-	return string(content), true, false
+	out := string(content)
+	if pendingPersistErr != nil {
+		out = scratchexport.AttachPendingExportFailure(out, pendingDest, pendingPersistErr)
+	}
+	return out, true, false
 }
 
 // interruptProgram stops a parked program at its waiting statement and
@@ -375,7 +391,14 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
 	content, err := literaljson.Marshal(outcome)
-	return string(content), err
+	if err != nil {
+		return "", err
+	}
+	result := string(content)
+	if projection.ParentTool == "verify" && projection.Program.State == api.CommandProgramStateCompleted {
+		result = pendingVerifyCoordinator(r).SettleByProgramID(ctx, sessionID, programID, projection.Program.ParentReceiptID, result)
+	}
+	return result, nil
 }
 
 // finish evaluates, settles and projects the program's terminal facts.
@@ -420,7 +443,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		// The interruption canceled the program; its refusal still renders.
 		feedbackCtx = context.WithoutCancel(ctx)
 	}
-	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
+	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evaluated.Stop, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()
 		return programSettlement{}, errors.Join(feedbackErr, settleErr)

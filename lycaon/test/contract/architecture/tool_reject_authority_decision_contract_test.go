@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -92,7 +94,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	}
 	readOp := loadOp("read")
 	writeOp := loadOp("write")
-	rewriteOp := loadOp("code_rewrite")
+	deleteOp := loadOp("delete")
 	inv := toolcontract.OperationInvocation{
 		Kind:          toolcontract.ProgramChildInvocation,
 		Identity:      toolcontract.ExecutionIdentity{ProgramID: "p", NodeID: "n", ExecutionID: "e"},
@@ -106,15 +108,15 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	surface, err := exec.Metadata.FreezeProgramSurface(
 		t.Context(),
 		platform.ToolFilter{ProfileID: "explore_readonly", ProjectRootCount: 1},
-		[]toolcontract.OperationDefinition{readOp, writeOp, rewriteOp},
+		[]toolcontract.OperationDefinition{readOp, writeOp, deleteOp},
 	)
 	contractcheck.FailErr(t, "freeze explore_readonly program surface", err)
 
 	readCmd := readOp.Facts().Commands[0].Name
 	writeCmd := writeOp.Facts().Commands[0].Name
 	writeMode := writeOp.Facts().Commands[0].Effects[0].Mode
-	rewriteCmd := rewriteOp.Facts().Commands[0].Name
-	rewriteMode := rewriteOp.Facts().Commands[0].Effects[0].Mode
+	deleteCmd := deleteOp.Facts().Commands[0].Name
+	deleteMode := deleteOp.Facts().Commands[0].Effects[0].Mode
 
 	recordReject := func(state, wantCode, decision string, err error, sources ...rejectinventory.Source) {
 		t.Helper()
@@ -165,22 +167,31 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		readOnlyImplSurface.ValidateOperation(writeBound),
 		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateOperation", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)
-	// ValidateBound & ValidateOperation: denied operation (code_rewrite on
+	// InvokeNative: a managed write whose separate tool denial cannot be read
+	// is refused before its owner -> COMMAND_OPERATION_NOT_ALLOWED.
+	recordReject(
+		"invoke_native_managed_write_denial",
+		"COMMAND_OPERATION_NOT_ALLOWED",
+		"field github.com/lycaon/lycaon/internal/toolexecution.NativeEffect.ManagedWrite",
+		invokeManagedWriteWithoutPolicy(t, implSurface, inv, writeBound),
+		rejectinventory.Source{Function: executionPackage + ".checkManagedWriteLegacyDenials", Target: rejectCarrier},
+	)
+	// ValidateBound & ValidateOperation: denied operation (delete on
 	// explore_readonly) -> COMMAND_OPERATION_NOT_ALLOWED.
 	recordReject(
 		"validate_bound_operation_denied",
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
-		surface.ValidateBound(rewriteOp, inv, rewriteCmd, rewriteMode, nil),
+		surface.ValidateBound(deleteOp, inv, deleteCmd, deleteMode, nil),
 		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateBound", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).profileReject"},
 	)
-	rewriteBound, err := toolcontract.BindOperation(rewriteOp, inv, rewriteCmd, rewriteMode, nil)
-	contractcheck.FailErr(t, "bind code_rewrite operation", err)
+	deleteBound, err := toolcontract.BindOperation(deleteOp, inv, deleteCmd, deleteMode, nil)
+	contractcheck.FailErr(t, "bind delete operation", err)
 	recordReject(
 		"validate_operation_denied",
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
-		surface.ValidateOperation(rewriteBound),
+		surface.ValidateOperation(deleteBound),
 		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateOperation", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)
 
@@ -213,6 +224,43 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 			Decision: "field github.com/lycaon/lycaon/internal/tools.InvocationEffects.CredentialFiles"})
 	})
 	return out
+}
+
+type unreachedNativeOwner struct{ t *testing.T }
+
+func (o unreachedNativeOwner) BeforeNativeOwner(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
+	o.t.Error("refused managed write reached its owner")
+	return nil
+}
+
+func (o unreachedNativeOwner) BeforeNativeApprovalWait(context.Context, toolcontract.BoundOperation, string) {
+	o.t.Error("refused managed write asked for approval")
+}
+
+// invokeManagedWriteWithoutPolicy admits a managed write through an executor
+// that has no tool policy, so an explicit tool denial cannot be ruled out.
+func invokeManagedWriteWithoutPolicy(t *testing.T, surface toolexecution.ProgramSurface, parent toolcontract.OperationInvocation, bound toolcontract.BoundOperation) error {
+	t.Helper()
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	contractcheck.FailErr(t, "catalog memory limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	contractcheck.FailErr(t, "program memory", err)
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: parent.SessionID, ToolCallID: "managed-write", Agent: "implement"}}
+	frame, err := toolexecution.FreezeProgramFrame(t.Context(), parent, tc, toolexecution.ProgramModelInvocation{
+		ToolName: "command", Arguments: map[string]any{"command": "sed -i s/a/b/ app.env"},
+	}, memory)
+	contractcheck.FailErr(t, "freeze program frame", err)
+	defer frame.Close()
+	_, err = toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement").InvokeNative(
+		t.Context(), frame, surface, memory, nil, unreachedNativeOwner{t}, toolexecution.NativeEffect{
+			Operation:    bound,
+			ManagedWrite: &tools.FileSecretWriteRequest{Command: "sed", LegacyDeniedTools: []string{"edit"}},
+			PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
+				t.Error("refused managed write was prepared")
+				return toolexecution.PreparedNativeEffect{}, nil
+			},
+		}, tc)
+	return err
 }
 
 // Every structured authority refusal (an isolation outcome or a policy or

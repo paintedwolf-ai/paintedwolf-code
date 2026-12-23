@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -204,10 +206,10 @@ func killAndBoot(t *testing.T, points []string, storeTemplate []byte) []crashPoi
 				run.err = fmt.Errorf("copy empty store template: %w", err)
 				return
 			}
-			if run.kill, run.err = runCrashChild("turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
+			if run.kill, run.err = runCrashChild(t.Context(), "turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
 				return
 			}
-			run.boot, run.err = runCrashChild("boot", run.dir, "")
+			run.boot, run.err = runCrashChild(t.Context(), "boot", run.dir, "")
 		})
 	}
 	wg.Wait()
@@ -400,7 +402,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	clean, err := runCrashChild("turn", dir, "")
+	clean, err := runCrashChild(t.Context(), "turn", dir, "")
 	testutil.FailErr(t, "uninterrupted turn", err)
 	if clean.code != finishedExit {
 		t.Fatalf("uninterrupted turn exited %d\n%s", clean.code, clean.output)
@@ -412,7 +414,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	storeTemplate, err := os.ReadFile(filepath.Join(dir, crashStoreTemplate))
 	testutil.FailErr(t, "read reference store template", err)
 	points := readCommitPoints(t, dir)
-	boot, err := runCrashChild("boot", dir, "")
+	boot, err := runCrashChild(t.Context(), "boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
 	reference := readCrashRun(t, dir, boot)
 	notes := crashNotes(t, reference.crashed)
@@ -756,20 +758,74 @@ type crashChild struct {
 	output string
 }
 
+const (
+	// crashChildGuardTimeout turns a hung child into a failure with a goroutine dump.
+	crashChildGuardTimeout = 3 * time.Minute
+	crashChildDumpGrace    = 5 * time.Second
+)
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // runCrashChild runs this binary in mode on dir; it is safe to call from any
 // goroutine.
-func runCrashChild(mode, dir, killAt string) (crashChild, error) {
+func runCrashChild(ctx context.Context, mode, dir, killAt string) (crashChild, error) {
 	child := exec.Command(os.Args[0], "-test.run=^TestTurnSurvivesKillAtEveryCommitPoint$", "-test.count=1", "-test.v")
 	child.Env = append(os.Environ(), crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
-	output, err := child.CombinedOutput()
+	configureCrashChildProcessGroup(child)
+	var output lockedBuffer
+	child.Stdout = &output
+	child.Stderr = &output
+	if err := child.Start(); err != nil {
+		return crashChild{}, fmt.Errorf("start %s child at %q: %w", mode, killAt, err)
+	}
+	pid := child.Process.Pid
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- child.Wait()
+	}()
+	guardCtx, cancel := context.WithTimeout(ctx, crashChildGuardTimeout)
+	defer cancel()
+	var err error
+	select {
+	case err = <-waitDone:
+		killCrashChildProcessGroup(pid)
+	case <-guardCtx.Done():
+		signalCrashChildQuit(pid)
+		dumpTimer := time.NewTimer(crashChildDumpGrace)
+		select {
+		case <-waitDone:
+			dumpTimer.Stop()
+		case <-dumpTimer.C:
+			killCrashChildProcessGroup(pid)
+			_ = child.Process.Kill()
+			<-waitDone
+		}
+		killCrashChildProcessGroup(pid)
+		return crashChild{}, fmt.Errorf("%s child at %q did not exit (%w):\n%s", mode, killAt, guardCtx.Err(), output.String())
+	}
 	var exited *exec.ExitError
 	switch {
 	case err == nil:
-		return crashChild{output: string(output)}, nil
+		return crashChild{output: output.String()}, nil
 	case errors.As(err, &exited):
-		return crashChild{code: exited.ExitCode(), output: string(output)}, nil
+		return crashChild{code: exited.ExitCode(), output: output.String()}, nil
 	}
-	return crashChild{}, fmt.Errorf("%s child at %q: %w\n%s", mode, killAt, err, output)
+	return crashChild{}, fmt.Errorf("%s child at %q: %w\n%s", mode, killAt, err, output.String())
 }
 
 func readCommitPoints(t *testing.T, dir string) []string {

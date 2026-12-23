@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -253,6 +254,9 @@ type ProgramServices struct {
 	Clock commandprogram.Clock
 	// GitStartSSH starts the managed Git SSH service; nil uses gitexec.StartAgentSSH.
 	GitStartSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
+	// PendingVerify saves the result of a verify call that ends parked or in
+	// the background, also after a restart.
+	PendingVerify scratchexport.PendingVerifyCoordinator
 }
 
 func (r *CommandServices) programs() *command.ProgramRuntime {
@@ -283,6 +287,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		r.verifyTool.MatchingChild = receipts.MatchingChild
 	}
 	programs.ExternalHidden = services.ExternalHidden
+	programs.PendingVerify = services.PendingVerify
 	programs.Clock = services.Clock
 	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {
@@ -345,6 +350,22 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 	return nil
 }
 
+// RepairCommandOutputView verifies and repairs one command stream view under @output.
+func (r *CommandServices) RepairCommandOutputView(ctx context.Context, sessionID, outputDir, relPath string) error {
+	if programs := r.programs(); programs != nil {
+		return programs.RepairCommandOutputView(ctx, sessionID, outputDir, relPath)
+	}
+	return nil
+}
+
+// EnsureCommandOutputViews verifies and repairs command stream views for sessionID.
+func (r *CommandServices) EnsureCommandOutputViews(ctx context.Context, sessionID, outputDir string) error {
+	if programs := r.programs(); programs != nil {
+		return programs.EnsureCommandOutputViews(ctx, sessionID, outputDir)
+	}
+	return nil
+}
+
 // setProgramExecutor binds the executor that admits each native child.
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 	if programs := r.programs(); programs != nil {
@@ -367,6 +388,7 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 // admission and draining its registered jobs.
 func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID string) error {
 	if programs := r.programs(); programs != nil {
+		programs.ForgetCommandOutputCache(sessionID)
 		return programs.Supervisor.DisposeSession(ctx, sessionID)
 	}
 	return nil

@@ -29,17 +29,47 @@ const (
 // literals, quoting, and key order survive; changed nodes keep the comments
 // attached to their position.
 type yamlEdit struct {
-	docs     []*yaml.Node
-	values   []any
-	nodeVals map[*yaml.Node]any
-	order    *keyOrder
-	indent   int
-	trailing bool
+	docs          []*yaml.Node
+	values        []any
+	nodeVals      map[*yaml.Node]any
+	order         *keyOrder
+	indent        int
+	trailing      bool
+	leadingMarker uint8 // 0=none, 1=before comments, 2=after leading comments
+}
+
+func detectLeadingYAMLDocMarker(text string) uint8 {
+	seenComment := false
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			seenComment = true
+			continue
+		}
+		if trimmed == "---" || strings.HasPrefix(trimmed, "--- ") || strings.HasPrefix(trimmed, "---\t") {
+			if seenComment {
+				return 2
+			}
+			return 1
+		}
+		return 0
+	}
+	return 0
 }
 
 func parseYAMLEdit(text string) (*yamlEdit, error) {
 	dec := yaml.NewDecoder(strings.NewReader(text))
-	edit := &yamlEdit{nodeVals: map[*yaml.Node]any{}, order: newKeyOrder(), trailing: strings.HasSuffix(text, "\n"), indent: yamlIndent(text)}
+	edit := &yamlEdit{
+		nodeVals:      map[*yaml.Node]any{},
+		order:         newKeyOrder(),
+		trailing:      strings.HasSuffix(text, "\n"),
+		indent:        yamlIndent(text),
+		leadingMarker: detectLeadingYAMLDocMarker(text),
+	}
 	for {
 		var doc yaml.Node
 		if err := dec.Decode(&doc); err != nil {
@@ -85,6 +115,9 @@ func (d *yamlEdit) value(n *yaml.Node, pos string, depth int) (any, error) {
 			}
 			if k.Tag == yamlMerge {
 				return nil, &errLossy{kind: "anchor", line: k.Line}
+			}
+			if _, dup := obj[k.Value]; dup {
+				return nil, &errLossy{kind: "duplicate_key", line: k.Line}
 			}
 			d.order.note(pos, k.Value)
 			cv, err := d.value(n.Content[i+1], childPos(pos, k.Value), depth+1)
@@ -168,16 +201,26 @@ func (d *yamlEdit) encode(results []editValue) (string, error) {
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(d.indent)
 	for _, r := range results {
-		src := d.docs[r.input]
-		var content *yaml.Node
-		if len(src.Content) > 0 {
-			content = src.Content[0]
+		var (
+			src     *yaml.Node
+			content *yaml.Node
+		)
+		if r.input >= 0 && r.input < len(d.docs) {
+			src = d.docs[r.input]
+			if len(src.Content) > 0 {
+				content = src.Content[0]
+			}
 		}
 		merged, err := d.merge(content, r.value, rootPos)
 		if err != nil {
 			return "", err
 		}
-		doc := *src
+		var doc yaml.Node
+		if src != nil {
+			doc = *src
+		} else {
+			doc = yaml.Node{Kind: yaml.DocumentNode}
+		}
 		doc.Content = []*yaml.Node{merged}
 		if err := enc.Encode(&doc); err != nil {
 			return "", &errEncode{detail: err.Error()}
@@ -187,6 +230,22 @@ func (d *yamlEdit) encode(results []editValue) (string, error) {
 		return "", &errEncode{detail: err.Error()}
 	}
 	out := b.String()
+	if d.leadingMarker != 0 && len(results) > 0 && !strings.HasPrefix(out, "---\n") && out != "---" {
+		if d.leadingMarker == 2 && results[0].input >= 0 && results[0].input < len(d.docs) {
+			if hc := d.docs[results[0].input].HeadComment; hc != "" {
+				prefix := hc + "\n"
+				if strings.HasPrefix(out, prefix) {
+					out = prefix + "---\n" + strings.TrimPrefix(out, prefix)
+				} else {
+					out = "---\n" + out
+				}
+			} else {
+				out = "---\n" + out
+			}
+		} else {
+			out = "---\n" + out
+		}
+	}
 	if !d.trailing {
 		out = strings.TrimSuffix(out, "\n")
 	}
@@ -376,12 +435,21 @@ func yamlFloatLiteral(f float64) string {
 	return s
 }
 
-// yamlCustomTag reports an application tag, or a core tag whose type a
-// query value cannot carry.
-func yamlCustomTag(n *yaml.Node) bool {
-	switch n.ShortTag() {
+// IsCustomYAMLTag reports whether tag is an application tag or a non-core YAML
+// tag whose type a query value cannot carry losslessly.
+func IsCustomYAMLTag(tag string) bool {
+	if tag == "" {
+		return false
+	}
+	switch tag {
 	case yamlNull, yamlBool, yamlInt, yamlFloat, yamlStr, yamlTimestamp, yamlMap, yamlSeq:
 		return false
 	}
 	return true
+}
+
+// yamlCustomTag reports an application tag, or a core tag whose type a
+// query value cannot carry.
+func yamlCustomTag(n *yaml.Node) bool {
+	return IsCustomYAMLTag(n.ShortTag())
 }

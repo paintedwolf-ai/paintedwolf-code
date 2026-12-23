@@ -27,6 +27,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -92,12 +94,11 @@ type ToolInvocationOut struct {
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
 	OverlayPromotion *api.OverlayPromotion
-	// FileEdits holds the call's text changes, one per file.
-	FileEdits []api.FileEditSnapshot
-	// FileEditsOmitted counts text changes past the bounds of FileEdits.
-	FileEditsOmitted int
-	omittedFileEdits fileedit.Omitted
-	Visual           *VisualCapture
+	// Log holds the call's text changes.
+	fileedit.Log
+	sourceWritesIncomplete bool
+	sourceWriteBytes       int
+	Visual                 *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.
@@ -129,6 +130,8 @@ type ToolInvocationOut struct {
 	RetrievedFrom string
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+	// SaveAsEffect records the normalized scratch export destination validated before execution.
+	SaveAsEffect *scratch.DestinationEffect
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
@@ -357,9 +360,18 @@ type InvocationHost struct {
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
 	SessionScratchDir string
-	ActionWorkspace   confine.ActionWorkspace `json:"-"`
+	// SessionScratchExportMetaDir holds host-owned save_as intents and provenance
+	// outside agent-writable SessionScratchDir.
+	SessionScratchExportMetaDir string
+	// ScratchExport validates, authorizes, and publishes save_as exports to session scratch.
+	ScratchExport *scratchexport.Service `json:"-"`
+	// AuthorizeScratchWrite rechecks scratch-write authority at execution time.
+	AuthorizeScratchWrite scratchexport.WriteAuthorizer `json:"-"`
+	ActionWorkspace       confine.ActionWorkspace       `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
+	// SessionOutputViews verifies and repairs read-only views under SessionOutputDir.
+	SessionOutputViews SessionOutputViewRepairer `json:"-"`
 	// MaxToolSpillBytes shares the retention bound with recovery reads.
 	MaxToolSpillBytes int
 	// ModelContextWindow is the active model's context window in tokens.
@@ -379,6 +391,9 @@ type InvocationHost struct {
 	RealizationWriteRoots []string
 	// RealizationSockets are AF_UNIX targets from host resources.
 	RealizationSockets []string
+	// SourceNavDisabled is true when every optional SOURCE_* policy is disabled
+	// for the session, allowing producers to skip optional navigation capture work.
+	SourceNavDisabled bool
 	// BoundPython preserves host-bound Python cwd and script targets across the
 	// approval pause so execution revalidates the exact reviewed identity.
 	BoundPython any `json:"-"`
@@ -426,7 +441,12 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
+	VerificationCheck bool
+	// PendingSaveAs carries the preflighted, normalized relative scratch
+	// destination for an in-flight verify program so parked/backgrounded
+	// completion and restart recovery settle write-once against the original
+	// authorized occurrence.
+	PendingSaveAs       string
 	ProcessReview       ProcessReviewer
 	ProcessControl      bool
 	CredentialStore     bool
@@ -463,6 +483,11 @@ type InvocationEffects struct {
 	// CheckMutationProgress admits a reached project file creation or edit.
 	// Command programs install this at their native write boundary.
 	CheckMutationProgress func(context.Context, string, string) error
+	// EvaluateNativeRules evaluates project rules for a reached native effect operation.
+	EvaluateNativeRules func(context.Context, toolcontract.BoundOperation, map[string]any) error
+	// EvaluateEffectRules evaluates project rules for a reached host effect
+	// (such as direct or embedded Portable Python workspace mutation).
+	EvaluateEffectRules func(context.Context, toolcontract.ReachedEffect) error
 	// ReportProgress publishes host-measured work on this invocation's activity.
 	ReportProgress func(api.ToolProgress)
 	// ArgsTruncated marks arguments cut before parsing.
@@ -473,8 +498,9 @@ type InvocationEffects struct {
 	CanonicalArgs map[string]any
 	// RequestedArgs are the arguments as sent, before the host expanded command
 	// globs into CanonicalArgs; nil when nothing expanded.
-	RequestedArgs map[string]any
-	Secrets       *secretcap.Resolution
+	RequestedArgs          map[string]any
+	Secrets                *secretcap.Resolution
+	ResolveFileSecretWrite FileSecretWriteResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -629,21 +655,22 @@ func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolRejec
 
 // Invocation is the immutable action envelope passed to a subsystem owner.
 type Invocation struct {
-	PathArguments   []string
-	NativeReview    *hitl.NativeActionReview
-	NativeInputs    *hitl.NativeActionInputs
-	NativeOperation *toolcontract.BoundOperation
-	NativeStages    []toolcontract.ExecutionStage
-	EntryTool       string // the program entry, such as verify, that reached this child
-	ID              string
-	ProjectID       string
-	SessionID       string
-	MessageID       string
-	ToolCallID      string
-	ToolName        string
-	ArgsDigest      string
-	ContractDigest  string
-	Contract        toolcontract.Contract
+	PathArguments        []string
+	NativeReview         *hitl.NativeActionReview
+	NativeInputs         *hitl.NativeActionInputs
+	NativeOperation      *toolcontract.BoundOperation
+	NativeStages         []toolcontract.ExecutionStage
+	EntryTool            string // the program entry, such as verify, that reached this child
+	ID                   string
+	ProjectID            string
+	SessionID            string
+	MessageID            string
+	ToolCallID           string
+	ToolName             string
+	ArgsDigest           string
+	ContractDigest       string
+	Contract             toolcontract.Contract
+	DeferredManagedWrite *FileSecretWriteRequest
 }
 
 // Definition is one atomically published registry entry.

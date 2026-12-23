@@ -33,7 +33,7 @@ var goExemptions = []invariants.Exemption{
 		Reason: "the OAR conformance grammar defines expected.error as a substring of the load diagnostic",
 	},
 	{
-		Key:    "lycaon/internal/toolsecrets/secret_reference_echo.go:ReferenceEchoesInError",
+		Key:    "lycaon/internal/toolsecrets/secret_reference_echo.go:echoedText",
 		Reason: "checks whether secret-reference redaction changed formatted error text while preserving wrapped error for classification",
 	},
 }

@@ -23,6 +23,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type toolOutputFitMeta struct {
+	toolCallID       string
+	occurrenceKey    string
+	sessionOutputDir string
+}
+
 // toolWireDataHeaderBytes is the exact byte length of the "Data from tool:\n"
 // prefix added by transcript.Project for model-facing MessageRoleTool payloads.
 const toolWireDataHeaderBytes = len("Data from tool:\n")
@@ -44,21 +50,7 @@ func toolWireProjectionBytes(msg api.Message) int {
 // eligible) for a MessageRoleTool payload so the first pass of fitToolOutput
 // reserves close to the final wire budget.
 func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
-	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if src := run.captures.sourceRun; src != nil {
-		rev, digest = src.SourceRevision, src.SourceRootDigest
-	}
-	status := api.InvocationStatusCompleted
-	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
-		status = api.InvocationStatusRejected
-	}
-	content := "x"
-	var handles []string
-	if run.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args)) {
-		const sampleHandle = "command#9999"
-		content = guidance.PrependHandleTag(content, sampleHandle)
-		handles = []string{sampleHandle}
-	}
+	const content = "x"
 	probe := api.Message{
 		ID:              uuid.Nil.String(),
 		Role:            api.MessageRoleTool,
@@ -66,23 +58,54 @@ func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.M
 		Authority:       api.ContentAuthorityNone,
 		TrustTier:       api.ContentTrustTierUntrusted,
 		Content:         content,
-		EvidenceHandles: handles,
+		EvidenceHandles: deliveryHandles(run.captures.sourceDeliveries),
 		ToolResult: &api.ToolResult{
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
 			Content:    content,
-			Invocation: &api.InvocationReceipt{
-				ID:               uuid.Nil.String(),
-				Tool:             tc.Name,
-				ToolCallID:       tc.ID,
-				Status:           status,
-				Invoked:          true,
-				SourceRevision:   rev,
-				SourceRootDigest: digest,
-			},
+			Invocation: receiptForMeasure(tc, run, toolCtx),
 		},
 	}
-	return max(toolWireDataHeaderBytes, toolWireProjectionBytes(probe)-len("x"))
+	tagForMeasure(sess, tc, run, &probe)
+	return max(toolWireDataHeaderBytes, toolWireProjectionBytes(probe)-len(content))
+}
+
+// tagForMeasure writes the evidence tags the commit will write: one for each
+// source the program delivered with what it covered, and one for the handle the
+// commit mints, for which the longest expected handle stands in.
+func tagForMeasure(sess *api.Session, tc api.ToolCall, run toolInvocation, msg *api.Message) {
+	const unminted = "command#9999"
+	if run.captures.commandProgram != nil {
+		msg.EvidenceHandles = append(slices.Clone(msg.EvidenceHandles), unminted)
+		tagProgramRow(msg)
+		stateCoverage(msg, deliveryCoverage(run.captures.sourceDeliveries))
+		return
+	}
+	if sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args) {
+		msg.Content = guidance.PrependHandleTag(msg.Content, unminted)
+		msg.ToolResult.Content = msg.Content
+		msg.EvidenceHandles = append(slices.Clone(msg.EvidenceHandles), unminted)
+		stateCoverage(msg, deliveryCoverage(run.captures.sourceDeliveries))
+	}
+}
+
+// receiptForMeasure holds the facts the settled receipt will show the model, so
+// the fit measures the message that is later stored.
+func receiptForMeasure(tc api.ToolCall, run toolInvocation, toolCtx tools.ToolContext) *api.InvocationReceipt {
+	revision, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
+	if src := run.captures.sourceRun; src != nil {
+		revision, digest = src.SourceRevision, src.SourceRootDigest
+	}
+	status := api.InvocationStatusCompleted
+	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
+		status = api.InvocationStatusRejected
+	}
+	return &api.InvocationReceipt{
+		ID: uuid.Nil.String(), Tool: tc.Name, ToolCallID: tc.ID,
+		Status: status, Invoked: true, Failure: run.failure,
+		SourceRevision: revision, SourceRootDigest: digest,
+		SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
+	}
 }
 
 type toolOutputFraming struct {
@@ -91,6 +114,7 @@ type toolOutputFraming struct {
 	// maxBytesOverride, when > 0, overrides the session MaxToolResultBytes limit
 	// directly during iterative refitting against measured projected wire bytes.
 	maxBytesOverride int
+	meta             toolOutputFitMeta
 }
 
 // fitToolOutput is the one gate every tool result passes on its way to the
@@ -98,6 +122,7 @@ type toolOutputFraming struct {
 // receipt is refused, and every other result is fitted to the session wire,
 // whole, truncated with a receipt, or refused.
 func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool string, args map[string]any, content string, succeeded bool, framing toolOutputFraming) toolResultProjection {
+	meta := framing.meta
 	maxBytes, maxSpillBytes := l.toolResultLimits(ctx, sess)
 	if framing.maxBytesOverride > 0 {
 		maxBytes = framing.maxBytesOverride
@@ -147,7 +172,7 @@ func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool s
 	}
 	// Compact only after stamping evidence handles.
 	storage := l.Projection.projectToolResultForStorage(ctx, content, args)
-	return l.Tools.truncateToolResultForSession(ctx, tool, storage, content, maxBytes, maxSpillBytes, sess)
+	return l.Tools.truncateToolResultForSessionWithMeta(ctx, tool, storage, content, maxBytes, maxSpillBytes, sess, meta)
 }
 
 // Measure the projected message including receipt and evidence framing.
@@ -172,10 +197,11 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	framing := toolOutputFraming{
 		frameSource:     frameSource,
 		wireHeaderBytes: toolWireProjectionOverhead(sess, tc, toolOrigin, *run, toolCtx),
-	}
-	rev, digest := invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if src := run.captures.sourceRun; src != nil {
-		rev, digest = src.SourceRevision, src.SourceRootDigest
+		meta: toolOutputFitMeta{
+			toolCallID:       tc.ID,
+			occurrenceKey:    toolCtx.Invocation.ID,
+			sessionOutputDir: toolCtx.Host.SessionOutputDir,
+		},
 	}
 	probe := *l.Tools
 	probe.Deps.VisualStore = visual.ProjectionStore(probe.Deps.VisualStore)
@@ -183,28 +209,8 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	measureProjected := func(candidate toolInvocation) int {
 		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
 		if probeMsg.ToolResult != nil {
-			status := api.InvocationStatusCompleted
-			if candidate.facts.Resolution() == api.ToolResultOutcomeRejected {
-				status = api.InvocationStatusRejected
-			}
-			probeMsg.ToolResult.Invocation = &api.InvocationReceipt{
-				ID:               uuid.Nil.String(),
-				Tool:             tc.Name,
-				ToolCallID:       tc.ID,
-				Status:           status,
-				Invoked:          true,
-				SourceRevision:   rev,
-				SourceRootDigest: digest,
-			}
-			// Account for the evidence handle tag prepended during commit enrichment
-			// so the initial fit reserves exact handle + projection overhead cleanly.
-			if candidate.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(candidate, tc.Name, tc.Args)) {
-				sampleHandle := "command#9999"
-				tagged := guidance.PrependHandleTag(probeMsg.Content, sampleHandle)
-				probeMsg.Content = tagged
-				probeMsg.ToolResult.Content = tagged
-				probeMsg.EvidenceHandles = append(append([]string(nil), probeMsg.EvidenceHandles...), sampleHandle)
-			}
+			probeMsg.ToolResult.Invocation = receiptForMeasure(tc, candidate, toolCtx)
+			tagForMeasure(sess, tc, candidate, &probeMsg)
 		}
 		return toolWireProjectionBytes(probeMsg)
 	}
@@ -233,7 +239,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		if projected.reject != nil {
 			return projected
 		}
-		run.content, run.outputBanner = projected.content, projected.outputBanner
+		run.content, run.outputBanner, run.spill = projected.content, projected.outputBanner, projected.spill
 		run.facts = rawFacts.Merge(projected.facts)
 		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)
 		if run.facts.Resolution() == api.ToolResultOutcomeRejected || effectiveMaxBytes <= 0 {

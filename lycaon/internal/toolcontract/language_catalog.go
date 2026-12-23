@@ -136,8 +136,9 @@ type OptionForm struct {
 
 // EffectRequirement names a binder-selected mode, never a prose predicate.
 type EffectRequirement struct {
-	Mode     string   `json:"mode"`
-	Requires []string `json:"requires"`
+	Mode                string   `json:"mode"`
+	Requires            []string `json:"requires"`
+	DeliversFileContent bool     `json:"delivers_file_content,omitempty"`
 	// When selects this mode; the one mode without conditions is the default.
 	When        []ModeCondition    `json:"when,omitempty"`
 	Alternative *EffectAlternative `json:"alternative,omitempty"`

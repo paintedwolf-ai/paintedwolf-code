@@ -1,0 +1,168 @@
+package contract
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/authzcontext"
+	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/pkg/api"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+)
+
+// Every rejection code a published build declared and the current registry no
+// longer declares stays readable in stored history. The retirement catalog
+// records it, so its meaning is never reused. A tool receipt carrying it
+// round-trips the store with its recorded visibility, and the transcript
+// projection still describes the row. An
+// authorization ledger row carrying it keeps its hash chain.
+func TestRemovedReleasedRejectionCodesStayReadable(t *testing.T) {
+	root := contractcheck.RepoRoot(t)
+	released := releasedRejectionCodes(t, root)
+	current := registryCodes(t, mustReadFile(t, filepath.Join(root, "schemas", "guidance_registry.json")))
+	var removed []string
+	for code := range released {
+		if _, ok := current[code]; !ok {
+			removed = append(removed, code)
+		}
+	}
+	sort.Strings(removed)
+
+	retired, err := policycode.ParseRetired(mustReadFile(t, filepath.Join(root,
+		"lycaon", "config", "packs", "painted-wolf", "platform", "host", "retired-policy-codes.yaml")))
+	contractcheck.FailErr(t, "decode retired policy codes", err)
+	for _, code := range removed {
+		if _, ok := retired[code]; !ok {
+			t.Errorf("released code %s was removed without a retirement record", code)
+		}
+	}
+
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	st := store.NewSQL(sqlDB)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{
+		Posture: api.SessionPostureBuild, ProjectID: testdbseed.DefaultProjectID,
+	}, testdbseed.DefaultProjectID)
+	contractcheck.FailErr(t, "create session", err)
+
+	want := map[string]api.ToolResultUiVisibility{}
+	calls := make([]api.ToolCall, 0, len(removed))
+	messages := []api.Message{{ID: "released-calls", Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel}}
+	events := authzcontext.NewSQLStore(sqlDB)
+	for i, code := range removed {
+		resolved, ok := policycode.Resolve(code)
+		if !ok {
+			t.Errorf("released code %s no longer resolves", code)
+			continue
+		}
+		visibility := resolved.UIVisibility()
+		want[code] = visibility
+		callID := "released-call-" + strconv.Itoa(i)
+		calls = append(calls, api.ToolCall{ID: callID, Name: "command", Args: map[string]any{"command": "true"}})
+		messages = append(messages, api.Message{
+			ID: "released-result-" + strconv.Itoa(i), Role: api.MessageRoleTool, Origin: api.MessageOriginHost,
+			Content: "Code: " + code,
+			ToolResult: &api.ToolResult{
+				ToolCallID: callID, Tool: "command", Outcome: api.ToolResultOutcomeRejected,
+				Content: "Code: " + code, Codes: []string{code},
+				Feedback: []api.ToolFeedback{{Code: code}}, UiVisibility: visibility,
+			},
+		})
+		contractcheck.FailErr(t, "append authz event "+code, events.AppendEvent(ctx, authzcontext.Event{
+			ID: "released-event-" + strconv.Itoa(i), SessionID: sess.ID,
+			Action: authzcontext.EventActionToolDenied, Outcome: authzcontext.EventOutcomeDenied,
+			ResolvedBy: authzcontext.ResolvedByPolicy, ToolName: "command", RejectCode: code,
+		}))
+	}
+	messages[0].ToolCalls = calls
+	contractcheck.FailErr(t, "append messages", st.Transcript.AppendMessages(ctx, sess.ID, messages...))
+
+	stored, err := st.Transcript.GetMessages(ctx, sess.ID)
+	contractcheck.FailErr(t, "read messages", err)
+	read := map[string]bool{}
+	for _, msg := range messageview.TranscriptMessagesWithContext(stored, nil, nil) {
+		result := msg.ToolResult
+		if result == nil {
+			continue
+		}
+		if len(result.Codes) != 1 {
+			t.Errorf("%s: stored receipt codes = %v", msg.ID, result.Codes)
+			continue
+		}
+		code := result.Codes[0]
+		visibility, ok := want[code]
+		switch {
+		case !ok:
+			t.Errorf("%s: stored receipt carries unexpected code %q", msg.ID, code)
+		case result.UiVisibility != visibility:
+			t.Errorf("%s: visibility = %q, released visibility %q", code, result.UiVisibility, visibility)
+		case result.Outcome != api.ToolResultOutcomeRejected || len(result.Feedback) != 1 || result.Feedback[0].Code != code:
+			t.Errorf("%s: receipt read back as outcome %q feedback %+v", code, result.Outcome, result.Feedback)
+		case result.Action == nil || result.Action.Label == "":
+			t.Errorf("%s: transcript projection describes no action", code)
+		case !strings.Contains(msg.Content, code):
+			t.Errorf("%s: transcript content lost the code: %q", code, msg.Content)
+		}
+		read[code] = true
+	}
+
+	ledger, err := events.ListEvents(ctx, sess.ID)
+	contractcheck.FailErr(t, "read authz events", err)
+	if brk := authzcontext.VerifyEvents(sess.ID, ledger); brk != nil {
+		t.Errorf("authz chain over removed codes breaks: %+v", *brk)
+	}
+	ledgered := map[string]bool{}
+	for _, event := range ledger {
+		ledgered[event.RejectCode] = true
+	}
+	for _, code := range removed {
+		if !read[code] {
+			t.Errorf("%s: stored receipt was not read back", code)
+		}
+		if !ledgered[code] {
+			t.Errorf("%s: authz ledger row was not read back", code)
+		}
+	}
+}
+
+// releasedRejectionCodes unions the codes every published build's registry
+// declared.
+func releasedRejectionCodes(t *testing.T, root string) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, tag := range postV1Tags(t, root) {
+		maps.Copy(out, registryCodes(t, gitOutput(t, root, "show", tag+":schemas/guidance_registry.json")))
+	}
+	return out
+}
+
+func registryCodes(t *testing.T, raw []byte) map[string]bool {
+	t.Helper()
+	var registry struct {
+		Codes map[string]json.RawMessage `json:"hint_codes"`
+	}
+	contractcheck.FailErr(t, "decode guidance registry", json.Unmarshal(raw, &registry))
+	out := make(map[string]bool, len(registry.Codes))
+	for code := range registry.Codes {
+		out[code] = true
+	}
+	return out
+}
+
+func mustReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path) // #nosec G304 -- repository path
+	contractcheck.FailErr(t, "read "+path, err)
+	return raw
+}

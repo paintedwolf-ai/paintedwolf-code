@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -130,13 +131,14 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 								return nil, 0, nil
 							}
 							return map[string]any{
-								"worker":        "builder",
-								"leg_status":    "complete",
-								"result_handle": "result-1",
-								"disposition":   liveDisp,
-								"acknowledged":  liveAck,
-								"changed":       liveChanged,
-								"not_applied":   []string(nil),
+								"worker":           "builder",
+								"leg_status":       "complete",
+								"result_handle":    "result-1",
+								"acknowledge_call": workerroster.AcknowledgeCall("result-1"),
+								"disposition":      liveDisp,
+								"acknowledged":     liveAck,
+								"changed":          liveChanged,
+								"not_applied":      []string(nil),
 							}, 1, nil
 						})
 
@@ -254,13 +256,14 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 		}
 		noticeReads++
 		return map[string]any{
-			"worker":        "builder",
-			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"disposition":   "landed",
-			"acknowledged":  true,
-			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
+			"worker":           "builder",
+			"leg_status":       "complete",
+			"result_handle":    "result-1",
+			"acknowledge_call": workerroster.AcknowledgeCall("result-1"),
+			"disposition":      "landed",
+			"acknowledged":     true,
+			"changed":          []string{"src/app.go"},
+			"not_applied":      []string(nil),
 		}, 1, nil
 	})
 

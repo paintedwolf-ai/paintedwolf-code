@@ -21,8 +21,9 @@ const (
 
 var recoveryRootNames = map[string]bool{
 	"ProgramRuntime.RecoverProgramPublications": true,
-	"ProgramRuntime.recoverProgramPublication":  true,
-	"ProgramRuntime.materializeProgramOutputs":  true,
+	"commandOutputRecovery.recoverAll":          true,
+	"commandOutputRecovery.recoverOne":          true,
+	"commandOutputRecovery.materialize":         true,
 }
 
 var forbiddenCommandEntrypoints = map[string]bool{
@@ -45,8 +46,9 @@ var publicationRecovery = []invariants.Invariant{{
 	Name: "publication-recovery-never-reexecutes-or-launches",
 	Anchors: []invariants.Anchor{
 		invariants.Func(nativeCommandDir, "ProgramRuntime.RecoverProgramPublications"),
-		invariants.Func(nativeCommandDir, "ProgramRuntime.recoverProgramPublication"),
-		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.recoverAll"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.recoverOne"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.materialize"),
 	},
 	Check: checkPublicationRecoveryIsolation,
 }, {
@@ -56,13 +58,13 @@ var publicationRecovery = []invariants.Invariant{{
 	Name: "command-outputs-publish-through-materialization",
 	Anchors: []invariants.Anchor{
 		invariants.Func(scratchDir, "PublishCommandOutput"),
-		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
+		invariants.Func(nativeCommandDir, "commandOutputRecovery.publish"),
 	},
 	Check: checkCommandOutputPublisher,
 }}
 
 func checkCommandOutputPublisher(r *invariants.Run) {
-	const door = "ProgramRuntime.materializeProgramOutputs"
+	const door = "commandOutputRecovery.publish"
 	refs := 0
 	for _, f := range r.GoFiles(invariants.Production, ".") {
 		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
