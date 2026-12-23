@@ -51,8 +51,7 @@ func (r *recordedActivity) none(t *testing.T) {
 func blockedCredentialWait(t *testing.T) (*credentialFiles, *recordedActivity, chan time.Time, func()) {
 	t.Helper()
 	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	// Keep watcher startup and its timeout separate from the lease timer.
+	attachCredentialRoot(t, files)
 	recorder := &recordedActivity{events: make(chan api.ActivityEvent, 8)}
 	ticks := make(chan time.Time)
 	files.index.events = recorder
