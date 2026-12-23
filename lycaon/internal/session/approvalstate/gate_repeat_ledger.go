@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -49,18 +50,18 @@ func NewGateRepeatLedger() *GateRepeatLedger {
 	}
 }
 
-func (l *GateRepeatLedger) guards(chatSessionID string) *repeatLedgerGuards {
-	chatSessionID = normalizeChat(chatSessionID)
-	g, ok := l.byChat.Load(chatSessionID)
+// guards returns the chat's state, creating it. The caller has checked the key.
+func (l *GateRepeatLedger) guards(chat identitykey.Key) *repeatLedgerGuards {
+	g, ok := l.byChat.Load(chat.String())
 	if !ok {
 		g = &repeatLedgerGuards{byReason: make(map[string]*repeatReasonState)}
-		l.byChat.Store(chatSessionID, g)
+		l.byChat.Store(chat.String(), g)
 	}
 	return g
 }
 
-func (l *GateRepeatLedger) reasonState(chatSessionID, reasonKey string) *repeatReasonState {
-	g := l.guards(chatSessionID)
+func (l *GateRepeatLedger) reasonState(chat identitykey.Key, reasonKey string) *repeatReasonState {
+	g := l.guards(chat)
 	state, ok := g.byReason[reasonKey]
 	if !ok {
 		state = &repeatReasonState{seen: make(map[string]struct{})}
@@ -129,10 +130,15 @@ func (l *GateRepeatLedger) NoteAsk(chatSessionID, reasonKey, subject string) Rep
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	state := l.reasonState(chatSessionID, reasonKey)
+	l.bumpSinceLaunch(reasonKey)
+	// Without a chat session there is no chat to count repeats in.
+	chat, err := identitykey.Of(chatSessionID)
+	if err != nil {
+		return RepeatSnapshot{ReasonKey: reasonKey}
+	}
+	state := l.reasonState(chat, reasonKey)
 	state.noteSubject(subject)
 	state.asks++
-	l.bumpSinceLaunch(reasonKey)
 	return state.snapshot(reasonKey, subject)
 }
 
@@ -148,10 +154,14 @@ func (l *GateRepeatLedger) NoteSuppressed(chatSessionID, reasonKey, subject stri
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	state := l.reasonState(chatSessionID, reasonKey)
+	l.bumpSinceLaunch(reasonKey)
+	chat, err := identitykey.Of(chatSessionID)
+	if err != nil {
+		return
+	}
+	state := l.reasonState(chat, reasonKey)
 	state.noteSubject(subject)
 	state.suppressed++
-	l.bumpSinceLaunch(reasonKey)
 }
 
 // CountsSinceLaunch returns process-lifetime ask counts keyed by reason key.
@@ -170,21 +180,22 @@ func (l *GateRepeatLedger) CountsSinceLaunch() map[string]int {
 
 // NoteUserIntentBoundary clears per-chat repeat counts on a new user turn.
 func (l *GateRepeatLedger) NoteUserIntentBoundary(chatSessionID string) {
-	if l == nil {
+	chat, err := identitykey.Of(chatSessionID)
+	if l == nil || err != nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	g := l.guards(chatSessionID)
-	g.byReason = make(map[string]*repeatReasonState)
+	l.guards(chat).byReason = make(map[string]*repeatReasonState)
 }
 
 // ForgetSession drops all repeat state for the chat.
 func (l *GateRepeatLedger) ForgetSession(chatSessionID string) {
-	if l == nil {
+	chat, err := identitykey.Of(chatSessionID)
+	if l == nil || err != nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.byChat.Delete(normalizeChat(chatSessionID))
+	l.byChat.Delete(chat.String())
 }

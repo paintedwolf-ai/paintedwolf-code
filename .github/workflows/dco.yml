@@ -1,5 +1,9 @@
 name: Original commit certification
-run-name: ${{ inputs.pull_request == '' && inputs.queue_ref != '' && inputs.queue_sha != '' && format('DCO queue {0}', inputs.queue_sha) || 'Original commit certification' }}
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' &&
+      format('DCO queue [{0}] [{1}] PR [{2}] [{3}]', inputs.queue_ref, inputs.queue_sha, inputs.pull_request,
+             inputs.pull_request != '' && inputs.pull_request_sha || '-') ||
+      'Original commit certification' }}
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited]
@@ -14,6 +18,9 @@ on:
         description: Ready pull request number to certify again
         required: false
         type: string
+      pull_request_sha:
+        description: Requested head for tracking only. Certification rereads the live PR.
+        type: string
       queue_ref:
         description: Exact live merge-queue ref to recover
         type: string
@@ -26,14 +33,33 @@ permissions:
   actions: read
   checks: write
   statuses: write
-# Per pull request or merge group, so many open PRs cannot overflow one shared queue.
-concurrency:
-  group: dco-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.merge_group.head_ref || inputs.queue_ref || inputs.pull_request || github.event.workflow_run.head_branch || github.run_id }}
-  queue: max
-  cancel-in-progress: false
 jobs:
   certify:
-    if: (github.event_name != 'pull_request_target' || ((github.event.pull_request.draft == false || github.event.action == 'ready_for_review') && github.actor != 'dependabot[bot]')) && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')
+    # Main PRs certify after CI. Edits and other bases do not start PR CI.
+    if: >-
+      (github.event_name == 'pull_request_target' &&
+        (github.event.pull_request.draft == false || github.event.action == 'ready_for_review') &&
+        github.actor != 'dependabot[bot]' &&
+        (github.event.action == 'edited' || github.event.pull_request.base.ref != 'main')) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion != 'cancelled' &&
+        github.event.workflow_run.conclusion != 'skipped') ||
+      github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
+    # Only admitted jobs compete for the pending slot. A stale completion must
+    # never displace the only wakeup for a newer head or another PR.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha &&
+              format('dco-group-{0}', github.event.merge_group.head_sha) ||
+            github.event_name == 'workflow_dispatch' && format('dco-recovery-{0}', github.run_id) ||
+            github.event.pull_request.number && github.event.pull_request.head.sha &&
+              format('dco-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) ||
+            github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1] &&
+              github.event.workflow_run.head_sha &&
+              github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha &&
+              format('dco-pr-{0}-{1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.head_sha) ||
+            format('dco-run-{0}', github.run_id) }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -48,7 +74,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: paintedwolf-ai/dco-checker
-          ref: b093c36537f83b44288684e8689a25d7cbbb0e37
+          ref: 9020e5cb7fbc8499b6fbbd04f03db350d8c2133f
           path: .queue-dco-checker
           persist-credentials: false
       - name: Certify the exact recovered queue group
@@ -58,13 +84,14 @@ jobs:
           PYTHONPATH: scripts
           PULL_REQUEST: ${{ inputs.pull_request }}
           QUEUE_REF: ${{ inputs.queue_ref }}
+          AUTOMATIC_RECOVERY: ${{ github.actor == 'github-actions[bot]' && github.run_attempt == '1' }}
           QUEUE_SHA: ${{ inputs.queue_sha }}
           DCO_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DCO_RUN_ID: ${{ github.run_id }}
           DCO_RUN_ATTEMPT: ${{ github.run_attempt }}
           DCO_CALLER_REVISION: ${{ github.workflow_sha }}
-          DCO_CHECKER_REVISION: b093c36537f83b44288684e8689a25d7cbbb0e37
+          DCO_CHECKER_REVISION: 9020e5cb7fbc8499b6fbbd04f03db350d8c2133f
         run: python3 -m ci_policy.queue_certification .queue-dco-checker/scripts/dco_check.py
       - name: Certify original PR commits
         if: github.event_name != 'workflow_dispatch' || (inputs.queue_ref == '' && inputs.queue_sha == '')
-        uses: paintedwolf-ai/dco-checker@b093c36537f83b44288684e8689a25d7cbbb0e37
+        uses: paintedwolf-ai/dco-checker@9020e5cb7fbc8499b6fbbd04f03db350d8c2133f

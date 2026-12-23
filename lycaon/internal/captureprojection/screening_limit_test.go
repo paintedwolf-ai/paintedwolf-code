@@ -10,7 +10,7 @@ import (
 )
 
 func TestScreeningLimitClassifiesDetectorWorkBudget(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build bundled matcher", err)
 	projector := New(matcher, nil)
 	memory := &streamMemoryFixture{}

@@ -2,11 +2,10 @@ package history
 
 import (
 	"context"
+	"os"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/limits"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -14,14 +13,19 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestMain(m *testing.M) {
+	guidancetestsetup.Install()
+	os.Exit(m.Run())
+}
+
 func newCompactionManager(t *testing.T, cfg compaction.CompactionConfig) (*Service, *store.Repositories) {
 	t.Helper()
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	data := storetest.New(t, testdbseed.DefaultProjectID)
 	workspace := sessionscope.New(data.Sessions)
 	m := New(data.Sessions, data.Transcript, data.Compaction, lifecycle.New(data.Sessions), workspace, limits.New(settings.DefaultSessionLimits(), workspace), nil, func(context.Context, *api.Session) bool { return false })

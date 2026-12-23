@@ -1,5 +1,6 @@
 import { createComponent, createContext, useContext, type Accessor, type ParentProps } from "solid-js";
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
+import type { WorkerJobWorkspace } from "../../../chat/worker/worker-job-workspace.ts";
 
 /** Supplies project and overlay identity to rendered source links. */
 export type SourceContextValue = {
@@ -8,6 +9,8 @@ export type SourceContextValue = {
   rootRefs?: readonly ResolveProjectRoot[];
   /** Write worker whose overlay holds these paths until promote. */
   jobId?: string;
+  /** The host's workspace for `jobId`; absent while unnamed, so links refuse as reads do. */
+  workerWorkspace?: WorkerJobWorkspace;
 };
 
 const SourceContext = createContext<Accessor<SourceContextValue> | null>(null);

@@ -48,6 +48,7 @@ func NewCatalogRegistry(catalog *toolschema.Config) (*DefaultRegistry, error) {
 		}
 		metadata[name] = cloneToolMeta(ToolMeta{
 			Name:               declared.Name,
+			pathArguments:      append([]string(nil), catalog.Tools[name].PathArguments...),
 			Description:        declared.Description,
 			DescriptionEffects: declared.DescriptionEffects,
 			Tags:               declared.Tags,
@@ -59,6 +60,27 @@ func NewCatalogRegistry(catalog *toolschema.Config) (*DefaultRegistry, error) {
 		operations:  make(map[string]Definition),
 		catalog:     metadata,
 	}, nil
+}
+
+// ApprovalPathArguments takes callable declarations from the session and
+// operation declarations from the registry that binds command stages.
+func (r *DefaultRegistry) ApprovalPathArguments(name string, session *toolschema.Config) []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if _, operation := r.operations[name]; operation {
+		return append([]string(nil), r.catalog[name].pathArguments...)
+	}
+	def, ok := r.definitions[name]
+	if !ok || def.Meta.UntrustedMetadata || def.Meta.Source == ToolSourceMCP {
+		return nil
+	}
+	if session == nil {
+		return append([]string(nil), r.catalog[name].pathArguments...)
+	}
+	return append([]string(nil), session.Tools[name].PathArguments...)
 }
 
 // Register adds or replaces a tool handler.
@@ -312,6 +334,9 @@ func (r *DefaultRegistry) Run(ctx context.Context, name string, args map[string]
 	r.mu.RUnlock()
 	if !ok {
 		return "", fmt.Errorf("unknown tool: %s", name)
+	}
+	if reject := tctx.Turn.RejectBinding(def.Meta); reject != nil {
+		return "", reject
 	}
 	if tctx.Source.AskMode && !AllowedInAsk(def.Meta) {
 		return "", AskModeReject(name)

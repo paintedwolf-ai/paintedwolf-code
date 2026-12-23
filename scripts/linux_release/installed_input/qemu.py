@@ -16,7 +16,7 @@ import struct
 import threading
 import time
 
-from .protocol import event_sha256, steps
+from .protocol import SSH_FIELDS, event_sha256, steps
 
 LIMIT = 16384
 
@@ -78,7 +78,7 @@ def selected(value, vm_id):
             or not Path(qmp['path']).is_absolute() or '\0' in qmp['path']
             or not integer(qmp['device']) or not integer(qmp['inode'], 1)):
         raise ValueError('QEMU input requires its exact physical socket identity')
-    if (not isinstance(ssh, dict) or set(ssh) != {'host', 'port', 'user'} or ssh['host'] != '127.0.0.1'
+    if (not isinstance(ssh, dict) or set(ssh) != set(SSH_FIELDS) or ssh['host'] != '127.0.0.1'
             or not integer(ssh['port'], 1) or ssh['port'] > 65535 or not isinstance(ssh['user'], str)
             or re.fullmatch('[a-z_][a-z0-9_-]{0,31}', ssh['user']) is None):
         raise ValueError('QEMU input lease has no fixed local guest endpoint')
@@ -180,6 +180,7 @@ class Actor:
             raise ValueError('leased QMP capabilities were not acknowledged')
 
     def send(self, operation, ordinal, *, transaction_id):
+        from .protocol import Delivery
         with self.lock:
             if self.failed or self.closed:
                 raise ValueError('input actor is no longer available')
@@ -208,10 +209,11 @@ class Actor:
                 time.sleep(0.1)
                 self.validate()
                 self.ordinal += 1
-                return {'format_version': 1, 'execution_nonce': self.nonce, 'vm_id': self.value['vm_id'],
-                        'transaction_id': transaction_id, 'operation': operation, 'ordinal': ordinal,
-                        'event_sha256': event_sha256(operation, ordinal), 'lease': self.identity,
-                        'qmp_ack': reply}
+                return Delivery(
+                    format_version=1, execution_nonce=self.nonce, vm_id=self.value['vm_id'],
+                    transaction_id=transaction_id, operation=operation, ordinal=ordinal,
+                    event_sha256=event_sha256(operation, ordinal), lease=self.identity, qmp_ack=reply,
+                )
             except BaseException:
                 self.failed = True
                 raise

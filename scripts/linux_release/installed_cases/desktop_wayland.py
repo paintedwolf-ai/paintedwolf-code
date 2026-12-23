@@ -21,7 +21,7 @@ import tempfile
 import time
 import urllib.request
 
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, failure_observations, retain
 
 PURE_WAYLAND_CASES = frozenset({
     ("clipboard", "no-xwayland"),
@@ -41,6 +41,7 @@ from .wayland.session import (
     _ONBOARDING_PRIORITY_LABELS,
     _OWNED_AT_SPI_APP_NAMES,
     _check_tools,
+    check_session_tools,
     _extract_pw_nodes,
     _walk_sway_tree,
 )
@@ -343,12 +344,10 @@ def _execute_pure_wayland_case_inprocess(
             handler(session, observations)
         status = "passed"
     except CaseUnavailable as error:
-        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
-        observations["failure_observations"] = getattr(error, "observations", {})
+        observations.update(failure_observations(error))
         status = "unverified"
     except (CaseFailed, OSError, ValueError) as error:
-        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
-        observations["failure_observations"] = getattr(error, "observations", {})
+        observations.update(failure_observations(error))
         status = "failed"
     finally:
         streams = session.streams()
@@ -377,11 +376,8 @@ def execute_pure_wayland_case(
         return _execute_pure_wayland_case_inprocess(binding, capability, case, root)
 
     _, need_vk = entry
-    tools = ["sway", "swaymsg", "dbus-daemon"]
-    if need_vk:
-        tools.extend(["gcc", "wayland-scanner", "xkbcomp"])
     try:
-        _check_tools(tuple(tools))
+        check_session_tools(need_vk)
     except CaseUnavailable as error:
         return retain(
             binding,
@@ -389,11 +385,7 @@ def execute_pure_wayland_case(
             case,
             root,
             "unverified",
-            {
-                "error_type": type(error).__name__,
-                "reason": str(error),
-                "failure_observations": getattr(error, "observations", {}),
-            },
+            failure_observations(error),
         )
 
     scripts_root = str(Path(__file__).resolve().parents[2])

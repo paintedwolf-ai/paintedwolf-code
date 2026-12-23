@@ -14,7 +14,7 @@ import (
 func TestRecoverOrphanedTurnsDrainsMultiplePages(t *testing.T) {
 	ctx := context.Background()
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
-	recovery := NewRecovery(sessionStore.Sessions, sessionStore.Turns, transcript.New(sessionStore.Sessions, sessionStore.Transcript, sessionStore.Turns, sessionStore.People, nil), NewStatus(sessionStore.Sessions, sessionStore.Transcript), nil)
+	recovery := NewRecovery(sessionStore.Sessions, sessionStore.Turns, transcript.New(sessionStore.Sessions, sessionStore.Transcript, sessionStore.Turns, sessionStore.People, nil), NewStatus(sessionStore.Sessions, sessionStore.Transcript), nil, nil)
 	for i := 0; i < sessionRecoveryPageSize+7; i++ {
 		sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "Create", err)

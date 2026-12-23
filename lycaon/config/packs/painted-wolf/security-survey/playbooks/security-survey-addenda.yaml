@@ -2,7 +2,7 @@ id: security-survey-addenda
 extends: worker-leg-default
 description: Threat-model survey worker checklist
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["execute", "research"]
 checklist:
   - "Orient with `repo-map` (or `survey_repo`) or `summarize`; use only host-bound workflow scan ids"

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
 // MaxPageMessages and MaxHistoryPageBytes bound message pages by count and bytes.
@@ -65,7 +66,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
 	}
-	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
+	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, tx *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return MessageReceipt{}, err
@@ -111,6 +112,16 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			ReplyToSeq: nullInt(spec.ReplyToSeq), NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
 		}); err != nil {
 			return MessageReceipt{}, err
+		}
+		if round.Valid && strings.TrimSpace(r.JobID) != "" {
+			if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+				Kind:           "message",
+				TaskID:         r.JobID,
+				Round:          round.Int64,
+				SourceRecordID: id,
+			}); err != nil {
+				return MessageReceipt{}, err
+			}
 		}
 		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64}, nil
 	})

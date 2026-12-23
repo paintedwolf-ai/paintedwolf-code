@@ -57,7 +57,7 @@ func RecordTextContributionTx(ctx context.Context, tx *sql.Tx, contribution Text
 	if err != nil {
 		return err
 	}
-	for kind, ranges := range map[string][]TextIdentityRange{"inserted": contribution.Inserted, "deleted": contribution.Deleted} {
+	for kind, ranges := range identityRanges(contribution.Inserted, contribution.Deleted) {
 		for _, span := range ranges {
 			if span.End <= span.Start {
 				continue
@@ -72,6 +72,14 @@ func RecordTextContributionTx(ctx context.Context, tx *sql.Tx, contribution Text
 	return nil
 }
 
+// Persisted ranges and selection queries use the same identity dimensions.
+func identityRanges[T any](inserted, deleted []T) map[db.SourceTextIdentityKind][]T {
+	return map[db.SourceTextIdentityKind][]T{
+		db.SourceTextIdentityKindInserted: inserted,
+		db.SourceTextIdentityKindDeleted:  deleted,
+	}
+}
+
 type ContributionSelection struct {
 	ThroughRevision   int64
 	Inserted, Deleted []TextSpan
@@ -79,12 +87,12 @@ type ContributionSelection struct {
 
 type contributionRange struct {
 	TextIdentityRange
-	Kind string `json:"kind"`
+	Kind db.SourceTextIdentityKind `json:"kind"`
 }
 
 func contributionRanges(selection ContributionSelection) (string, error) {
 	ranges := make([]contributionRange, 0, len(selection.Inserted)+len(selection.Deleted))
-	for kind, spans := range map[string][]TextSpan{"inserted": selection.Inserted, "deleted": selection.Deleted} {
+	for kind, spans := range identityRanges(selection.Inserted, selection.Deleted) {
 		for _, span := range spans {
 			if span.Length > 0 {
 				ranges = append(ranges, contributionRange{TextIdentityRange: TextIdentityRange{Client: span.Client, Start: span.Clock, End: span.Clock + span.Length}, Kind: kind})

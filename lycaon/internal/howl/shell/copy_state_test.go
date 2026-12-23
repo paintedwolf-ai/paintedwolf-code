@@ -122,31 +122,31 @@ func sd07TestReaders() *recordrelations.Readers {
 	scanRoot := "root-A"
 	scanPath := "main.go"
 	return &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "user", Kind: &msgKind, CreatedAt: "2026-01-01T00:00:00Z", Body: "protected transcript body", RowUntrusted: true},
-			}, nil
+			}, nil, nil
 		},
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
 				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
-			}, nil
+			}, nil, nil
 		},
-		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
 			if req.Equal["handle_id"] == "web#1" {
 				return []recordrelations.ObservationLinesRow{
 					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "web body line", RowUntrusted: true},
-				}, nil
+				}, nil, nil
 			}
 			return []recordrelations.ObservationLinesRow{
 				{HandleId: "local#1", SessionId: "s1", LineNo: 1, Text: "local body line", RowUntrusted: false},
-			}, nil
+			}, nil, nil
 		},
-		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
 				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: &scanRoot, Path: &scanPath, Summary: "leaked token ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"},
-			}, nil
+			}, nil, nil
 		},
 	}
 }
@@ -684,13 +684,13 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 
 	// Actor 1 copies persistable scan_findings into a root table.
 	_, _, err := runSQL(t, brokerActor1, nil, "copy-scans", "root.db",
-		"ATTACH 'records.db' AS records; CREATE TABLE saved_scans AS SELECT fingerprint, summary FROM records.scan_findings")
+		"CREATE TABLE saved_scans AS SELECT fingerprint, summary FROM scan_findings")
 	if err != nil {
 		t.Fatalf("persistable copy of scan_findings failed: %v", err)
 	}
 
 	// Actor 2 (different per-actor records key, same root-A) reads the copied
-	// table and its lineage in howl.investigation_sources.
+	// table and its lineage in catalog.investigation_sources.
 	brokerActor2 := &copyFixtureBroker{
 		rootID:  "root-A",
 		recID:   "rec-actor-2",
@@ -704,7 +704,7 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 		t.Fatalf("actor 2 read saved_scans: out=%q err=%v", rowsOut, err)
 	}
 	_, lineageOut, err := runSQL(t, brokerActor2, nil, "read-lineage", "root.db",
-		"SELECT object_name, root_id, relation FROM howl.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
+		"SELECT object_name, root_id, relation FROM catalog.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
 	if err != nil || strings.TrimSpace(lineageOut) != "saved_scans|root-A|scan_findings" {
 		t.Fatalf("actor 2 read investigation_sources: out=%q err=%v", lineageOut, err)
 	}
@@ -759,7 +759,7 @@ func catalogAllFakeReaders(t *testing.T, rels []recordrelations.Relation) *recor
 				}
 			}
 			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
-			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1)), reflect.Zero(field.Type().Out(2))}
 		}))
 	}
 	return readers

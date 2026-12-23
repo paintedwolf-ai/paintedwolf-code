@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
@@ -33,6 +34,10 @@ type workspaceStore struct {
 	leases      map[string]*Lease
 	policy      admit.Policy
 	generations map[string]int64
+	// tempGrowth holds temp pages beyond tempHeadroom; tempKept is its size
+	// between statements.
+	tempGrowth func()
+	tempKept   int64
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -47,21 +52,18 @@ type session struct {
 	opts                         Options
 	bindings                     map[string]any
 	delivered, bytes, statements int
-	// unresolved counts call sites in the current statement's scope that
-	// are listed in unresolved_calls instead of calls.
-	unresolved      int64
-	retired         map[string]bool
-	result          Result
-	module          *graphsql.Module
-	records         *recordsql.Module
-	copyState       *CopyState
-	unregister      func()
+	retired                      map[string]bool
+	result                       Result
+	module                       *graphsql.Module
+	records                      *recordsql.Module
+	copyState                    *CopyState
+	unregister                   func()
+	deadlineAfter                sqlconn.After
+	release                      func()
 	inStep          bool
 	pendingRollback bool
 	// unsettled is why the last transaction's end is not known.
-	unsettled     error
-	deadlineAfter sqlconn.After
-	release       func()
+	unsettled error
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -80,7 +82,7 @@ func privatePath(path string, readonly, create bool) (string, error) {
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return "", fail(Missing, "missing read-only workspace")
 		}
-		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 			if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
 				return "", fail(Recovery, "workspace busy or recovery required")
 			}
@@ -113,16 +115,6 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	return s, err
 }
 
-// A session holds its temp store ceiling and one output batch for the whole
-// invocation, so whether rows reach the caller never depends on what this or
-// an earlier statement loaded. The batch comes out of the temp ceiling: a
-// handoff or export holds two sessions or a session and its image buffers
-// within one evaluation memory account.
-const (
-	sessionBytes = 32 << 20
-	tempBytes    = sessionBytes - deliveryBytes
-)
-
 func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (*session, error) {
 	var err error
 	cs := in.CopyState
@@ -135,7 +127,8 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
 	s.unregister = cs.RegisterDiscard(func() {
-		s.rollbackUncommitted(ctx)
+		// The refusal that triggers this also stops finish, which reports a failed rollback.
+		_ = s.rollbackUncommitted(ctx)
 	})
 	ok := false
 	defer func() {
@@ -146,6 +139,9 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := validLease(ctx, main); err != nil {
 		return nil, err
 	}
+	// The configured SQLite ceilings and one output batch are held for the
+	// whole invocation, so whether rows reach the caller never depends on
+	// what this or an earlier statement loaded.
 	s.release, err = in.Budget.Reserve(ctx, main.RootID, sessionBytes)
 	if err != nil {
 		return nil, err
@@ -180,7 +176,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		ReadOnly:             ro,
 		Records:              main.Records,
 		Objects:              map[string]schema.Object{},
-		Schemas:              map[string]bool{"main": true, "temp": true, "howl": true},
+		Schemas:              map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true},
 		Sourceless:           map[string]bool{"main": main.Records},
 		Reach:                main.Reach,
 		WritableRecords:      writableRecords,
@@ -190,6 +186,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
+	s.records.SetOrigin("main", main.RootID, "")
 	ok = true
 	return s, nil
 }
@@ -252,6 +249,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 		s.module.Close()
 	}
 
+	s.store.releaseTemp()
 	if s.release != nil {
 		s.release()
 	}
@@ -270,13 +268,15 @@ CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
+const sessionSetup = `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
+ PRAGMA synchronous=FULL;PRAGMA cache_size=-2048;
+ ATTACH DATABASE ':memory:' AS ` + schema.CatalogSchema + `; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`
+
 func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err := sqlconn.Limits(s.c); err != nil {
 		return err
 	}
-	if _, err := s.c.ExecContext(ctx, `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
- PRAGMA synchronous=FULL;PRAGMA cache_size=-2048;
- ATTACH DATABASE ':memory:' AS howl; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`); err != nil {
+	if _, err := s.c.ExecContext(ctx, sessionSetup); err != nil {
 		return err
 	}
 	if !s.policy.ReadOnly {
@@ -285,7 +285,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			return fail(Recovery, "unsupported workspace journal")
 		}
 	}
-	for name, bytes := range map[string]int{"main": RootBytes, "temp": tempBytes, "howl": 4 << 20} {
+	for name, bytes := range map[string]int{"main": RootBytes, "temp": tempHeadroom, schema.CatalogSchema: howlBytes} {
 		var size, limit int
 		if err := s.c.QueryRowContext(ctx, "PRAGMA "+name+".page_size").Scan(&size); err != nil {
 			return err
@@ -318,7 +318,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 		}
 	}
 	for _, o := range records {
-		s.policy.Objects[o.Name] = o
+		s.policy.Objects[o.Qualified()] = o
 	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {
@@ -392,7 +392,11 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
 			continue
 		}
-		if s.leases[alias].Records && o.Kind != schema.Record {
+		if s.leases[alias].Records {
+			if o.Kind != schema.Record || !o.Records {
+				continue
+			}
+		} else if o.Records {
 			continue
 		}
 		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {

@@ -77,13 +77,12 @@ class UnittestSelectionTests(unittest.TestCase):
                                  *(["--", *flags] if flags else [])],
                                 cwd=ROOT, env=environment, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        lines = [line for line in (result.stdout + result.stderr).splitlines()
-                 if line.startswith("task: [test:runner] ")]
-        self.assertEqual(len(lines), 1,
-                         f"expected one actual runner recipe; stdout={result.stdout!r}; "
-                         f"stderr={result.stderr!r}")
-        command = shlex.split(lines[0].partition("] ")[2])
-        self.assertEqual(command, ["python3", str(ROOT / "scripts/ci_policy/runner_tests.py"), *flags])
+        prefix = "task: [test:runner] "
+        commands = [shlex.split(line.removeprefix(prefix))
+                    for line in (result.stdout + result.stderr).splitlines() if line.startswith(prefix)]
+        invocations = [argv for argv in commands if argv[:1] == ["python3"]]
+        self.assertEqual(invocations, [["python3", str(ROOT / "scripts/ci_policy/runner_tests.py"), *flags]],
+                         result.stdout + result.stderr)
 
     def test_actual_task_runner_recipe_forwards_patterns_without_changing_default(self):
         for flags in ([], ["-k", "*Terminal*", "-k", "crash receipt"]):

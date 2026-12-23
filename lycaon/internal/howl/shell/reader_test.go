@@ -373,7 +373,7 @@ func TestReaderViewObservations(t *testing.T) {
 	}
 	check := func(want string) {
 		t.Helper()
-		got := read("SELECT coverage FROM howl.investigations WHERE object_name='combined'", true)
+		got := read("SELECT coverage FROM catalog.investigations WHERE object_name='combined'", true)
 		if !slices.Equal(got, []any{want}) {
 			t.Fatal(got, want)
 		}

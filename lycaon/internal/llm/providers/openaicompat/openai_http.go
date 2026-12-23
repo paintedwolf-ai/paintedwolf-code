@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func (p *Provider) postChat(ctx context.Context, model string, body []byte, clie
 	if client == nil {
 		client = providerhttp.RequestClient()
 	}
-	resp, err := client.Do(req)
+	resp, err := providerwire.RecordHTTPAttempt(modelcall.AttemptCaptureFromContext(ctx), req, client.Do)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +104,7 @@ func (p *Provider) postChat(ctx context.Context, model string, body []byte, clie
 func (p *Provider) promptCacheRequestHeaders(req modelcall.CompletionRequest) map[string]string {
 	req.Model = p.ResolveModel(req)
 	entry, _ := p.ModelEntry(req.Model)
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	proj := providerwire.ProjectPromptCacheForRoute(p.id, req, p.profile.PromptCache, entry.EffectiveCapabilities())
 	if proj.SessionAffinityHeader == "" || proj.SessionAffinityValue == "" {
 		return nil
 	}
@@ -131,8 +132,7 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 		var lastToolProgress time.Time
 		var routeProvider, generationID string
 
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner := newSSEScanner(resp.Body)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" || !strings.HasPrefix(line, "data:") {
@@ -265,4 +265,10 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{ReasoningDetails: reasoningDetails, Usage: usage, FinishReason: finishReason, RouteProvider: routeProvider, GenerationID: generationID, Done: true, Err: modelcall.OutputTruncation(req, p.id, model, finishReason, usage, false)})
 	}()
 	return ch, nil
+}
+
+func newSSEScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	return scanner
 }

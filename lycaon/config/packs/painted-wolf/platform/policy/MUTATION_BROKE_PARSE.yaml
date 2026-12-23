@@ -3,8 +3,8 @@ id: MUTATION_BROKE_PARSE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.admitted_mutation_forms, paintedwolf.can_command, paintedwolf.command_loader_call, paintedwolf.command_surface, paintedwolf.command_tee_reachable, paintedwolf.mutation_forms_loadable_without_schema, paintedwolf.mutation_new_path, paintedwolf.operation, paintedwolf.parse_error, paintedwolf.parse_errors, paintedwolf.path, paintedwolf.python_indent_lines, paintedwolf.rejection_code, paintedwolf.syntax_diagnostics_truncated, paintedwolf.syntax_override_commands]
-when: paintedwolf.operation in ["edit", "replace_lines", "code_rewrite", "write", "command"] && paintedwolf.rejection_code == "MUTATION_BROKE_PARSE"
+requires_facts: [paintedwolf.admitted_mutation_forms, paintedwolf.can_command, paintedwolf.command_loader_call, paintedwolf.command_surface, paintedwolf.command_tee_reachable, paintedwolf.mutation_forms_loadable_without_schema, paintedwolf.mutation_new_path, paintedwolf.parse_error, paintedwolf.parse_errors, paintedwolf.path, paintedwolf.python_indent_lines, paintedwolf.rejection_code, paintedwolf.syntax_diagnostics_truncated, paintedwolf.syntax_override_commands]
+when: paintedwolf.rejection_code == "MUTATION_BROKE_PARSE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:edit

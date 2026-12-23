@@ -63,7 +63,7 @@ func TestHistoricalNegativeLineage(t *testing.T) {
 			h.blocked[authority] = revoked
 			if revoked {
 				invoke(t, h, "hidden", 1, "", "-readonly", path, "SELECT count(*) FROM queue")
-				invoke(t, h, "catalog", 0, "0\n", "-readonly", path, "SELECT count(*) FROM howl.investigations WHERE object_name='queue'")
+				invoke(t, h, "catalog", 0, "0\n", "-readonly", path, "SELECT count(*) FROM catalog.investigations WHERE object_name='queue'")
 				var blocked bytes.Buffer
 				if _, err := Export(ctx, transferOwner(h, "denied", path), "queue", &blocked, key); err == nil || blocked.Len() != 0 {
 					t.Fatal("export after revocation")
@@ -71,7 +71,7 @@ func TestHistoricalNegativeLineage(t *testing.T) {
 				continue
 			}
 			invoke(t, h, "historical", 3, "1\n", "-readonly", path, "SELECT missing FROM queue")
-			invoke(t, h, "status", 0, "partial\n", "-readonly", path, "SELECT coverage FROM howl.investigations WHERE object_name='queue'")
+			invoke(t, h, "status", 0, "partial\n", "-readonly", path, "SELECT coverage FROM catalog.investigations WHERE object_name='queue'")
 		}
 	}
 }
@@ -94,7 +94,7 @@ func TestBoundAttachmentLimit(t *testing.T) {
 func TestViewCoverageLifetime(t *testing.T) {
 	h := graphHost(t)
 	invoke(t, h, "create", 0, "", mainPath, "CREATE VIEW current_queue AS SELECT caller FROM calls")
-	const status = "SELECT coverage FROM howl.investigations WHERE object_name='current_queue';"
+	const status = "SELECT coverage FROM catalog.investigations WHERE object_name='current_queue';"
 	const read = "SELECT * FROM current_queue;"
 	invoke(t, h, "initial", 0, "unevaluated\nx\ncomplete\n", "-readonly", mainPath, status+read+status)
 	complete := h.facts["coverage"]

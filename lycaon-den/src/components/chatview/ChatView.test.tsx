@@ -326,7 +326,7 @@ describe("ChatView composer", () => {
   it("answers a pending workflow question from the composer", async () => {
     const resolveWorkflowFeedback = vi.fn(async () => ({}));
     const { onSend, composer, setWorkflows } = mountChat({ client: { resolveWorkflowFeedback } });
-    setWorkflows({ active: workflowRun({ phase_id: "ask-phase", prompt: "Which branch?" }) });
+    setWorkflows({ active: workflowRun({ phase_id: "ask-phase", prompt: "Which branch?", response_type: "text" }) });
     expect((await screen.findByTestId("workflow-feedback-prompt")).textContent).toContain("Which branch?");
 
     await sendDraft(composer(), "main");

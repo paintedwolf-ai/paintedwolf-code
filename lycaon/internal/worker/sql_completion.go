@@ -119,6 +119,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		}); err != nil {
 			return JobCompletion{}, err
 		}
+		if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, api.WorkerStatusComplete, result.Status, overlayPath != "", mergeStatus); err != nil {
+			return JobCompletion{}, err
+		}
 	}
 	if mergeStatus != "" {
 		n, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
@@ -165,12 +168,13 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	q := s.queries.WithTx(tx)
 	completedAt := timelayout.Format(time.Now().UTC())
 	var resultJSON sql.NullString
+	var partial api.WorkerResult
 	ownerExists, err := q.WorkerJobHasParentSession(ctx, claimed.ID)
 	if err != nil {
 		return false, err
 	}
 	if ownerExists != 0 {
-		partial, err := failedAttemptResult(ctx, q, claimed.ID)
+		partial, err = failedAttemptResult(ctx, q, claimed.ID)
 		if err != nil {
 			return false, err
 		}
@@ -218,6 +222,13 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		}
 	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
+		return false, err
+	}
+	failMergeStatus := api.WorkerMergeStatus("")
+	if strings.TrimSpace(keptCheckpoint) != "" {
+		failMergeStatus = api.WorkerMergeStatusPending
+	}
+	if err := appendWorkerCompletionEventsTx(ctx, q, tx, claimed.ID, resultID, api.WorkerStatusFailed, partial.Status, false, failMergeStatus); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {

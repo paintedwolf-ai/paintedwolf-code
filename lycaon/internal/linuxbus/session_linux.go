@@ -10,6 +10,13 @@ import (
 	"time"
 )
 
+func (a SocketAddress) dialAddress() string {
+	if a.Abstract {
+		return "\x00" + a.Path
+	}
+	return a.Path
+}
+
 // Connect opens the first reachable address within one bounded deadline.
 func (s Session) Connect(ctx context.Context) (*dbus.Conn, error) {
 	if len(s.Addresses) == 0 {

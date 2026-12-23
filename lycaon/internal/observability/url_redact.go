@@ -3,29 +3,11 @@ package observability
 import (
 	"net/url"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/credentialname"
 )
 
 const redactedQueryValue = "REDACTED"
-
-// sensitiveQueryKeyFrags match query names case-insensitively.
-var sensitiveQueryKeyFrags = []string{
-	"token",
-	"key",
-	"api_key",
-	"access_token",
-	"secret",
-	"password",
-	"passwd",
-	"pwd",
-	"auth",
-	"bearer",
-	"credential",
-	"signature",
-	"sig",
-	"otp",
-	"session",
-	"sid",
-}
 
 // RedactURLForLog removes user info and redacts sensitive query values.
 func RedactURLForLog(raw string) string {
@@ -44,7 +26,7 @@ func RedactURLForLog(raw string) string {
 	}
 	q := u.Query()
 	for key := range q {
-		if queryKeySensitive(key) {
+		if credentialname.Bundled().Matches(credentialname.URL, key) {
 			q.Set(key, redactedQueryValue)
 			changed = true
 		}
@@ -64,7 +46,7 @@ func RedactQueryForLog(rawQuery string) string {
 	q, err := url.ParseQuery(rawQuery)
 	changed := false
 	for key := range q {
-		if queryKeySensitive(key) {
+		if credentialname.Bundled().Matches(credentialname.URL, key) {
 			q.Set(key, redactedQueryValue)
 			changed = true
 		}
@@ -74,17 +56,4 @@ func RedactQueryForLog(rawQuery string) string {
 		return rawQuery
 	}
 	return q.Encode()
-}
-
-func queryKeySensitive(key string) bool {
-	lower := strings.ToLower(strings.TrimSpace(key))
-	if lower == "" {
-		return false
-	}
-	for _, frag := range sensitiveQueryKeyFrags {
-		if strings.Contains(lower, frag) {
-			return true
-		}
-	}
-	return false
 }

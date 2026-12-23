@@ -2,6 +2,8 @@ package webresearch
 
 import (
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // The declared set is derived from the catalog, so a real fan-out declares the
@@ -13,7 +15,7 @@ func TestDeclaredEndpointHostsCoversSeedAndResultsProviders(t *testing.T) {
 	settings := Settings{
 		SearchEnabled:    true,
 		Config:           map[string]map[string]string{},
-		EnabledProviders: []string{directWireProviderID},
+		EnabledProviders: []string{string(api.WebSearchProviderDirect)},
 	}
 	cat := reg.Catalog()
 	for _, entry := range cat.Entries() {

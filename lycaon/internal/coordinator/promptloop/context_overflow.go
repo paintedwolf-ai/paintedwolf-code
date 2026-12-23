@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -106,12 +107,22 @@ func (l *modelTurn) compactHistoryToWindow(
 	info := compaction.SessionInfo{
 		ID: sessionID,
 	}
+	if l.Deps.SessionAreasFor != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			return l.Deps.SessionAreasFor(ctx, id)
+		})
+		info.SessionAreas = areasFor(sessionID)
+		info.AreasForSession = areasFor
+	}
 	if sess != nil {
 		info.AgentType = sess.AgentType
 		info.ParentSessionID = sess.ParentSessionID
 		info.ProjectID = sess.ProjectID
 		info.Model = sess.Model
 		info.ProviderID = sess.ProviderID
+		if l != nil && l.Deps.LLMService != nil && l.Deps.LLMService.Registry != nil {
+			info.ModelIDNamespace, info.ProviderNamespaceKnown = l.Deps.LLMService.Registry.ProviderNamespace(info.ProviderID)
+		}
 	}
 	maxTokens := targetTokens
 	if beforeTokens > 0 && beforeTokens <= maxTokens {

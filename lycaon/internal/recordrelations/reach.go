@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,70 +20,6 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
-// RecordsCommandScopeAdmits decides whether a command_scope: records authority
-// frame admits the resolved command without inspecting raw command text.
-// Admitted forms:
-//   - managed sqlite3 (never device files)
-//   - cat, head, and sed -n exclusively on operands under @skills/
-func RecordsCommandScopeAdmits(specName string, native bool, deviceDatabase bool, argv []string) bool {
-	if !native {
-		return false
-	}
-	switch specName {
-	case "sqlite3":
-		return !deviceDatabase
-	case "cat", "head":
-		return allSkillsOperands(argv[1:], false)
-	case "sed":
-		return allSkillsOperands(argv[1:], true)
-	default:
-		return false
-	}
-}
-
-func allSkillsOperands(args []string, requireQuiet bool) bool {
-	sawQuiet := !requireQuiet
-	sawOperand := false
-	endFlags := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !endFlags && arg == "--" {
-			endFlags = true
-			continue
-		}
-		if !endFlags && strings.HasPrefix(arg, "-") && arg != "-" {
-			if requireQuiet {
-				if arg == "-n" || arg == "--quiet" || arg == "--silent" {
-					sawQuiet = true
-					continue
-				}
-				if arg == "-e" {
-					i++
-					continue
-				}
-				return false
-			}
-			if arg == "-n" {
-				i++
-				continue
-			}
-			if strings.HasPrefix(arg, "-n") {
-				continue
-			}
-			return false
-		}
-		if requireQuiet && !sawOperand && !strings.HasPrefix(arg, "@skills/") {
-			sawOperand = true
-			continue
-		}
-		if !strings.HasPrefix(arg, "@skills/") || strings.Contains(arg, "..") {
-			return false
-		}
-		sawOperand = true
-	}
-	return sawQuiet && sawOperand
-}
-
 // NotAvailableError reports a relation or scope request outside the actor's reach.
 type NotAvailableError struct {
 	Relation Name
@@ -99,15 +36,19 @@ func (e *NotAvailableError) Error() string {
 	return fmt.Sprintf("record relation %s is not available", e.Relation)
 }
 
-// Topology carries the actor's session position, root visibility and review
-// assignment. Reach derives solely from these facts and never from tool names.
+// Topology carries the actor's session position, lineage, sandbox, root
+// visibility and review assignment. Reach derives solely from these facts and
+// never from tool names.
 type Topology struct {
-	SessionID         string
-	LegID             string
-	WorkerID          string
-	IsWorker          bool
-	VisibleRoots      map[string]bool
-	ReviewAssignments map[string]bool
+	SessionID           string
+	RootSessionID       string
+	LegID               string
+	WorkerID            string
+	SandboxID           string
+	IsWorker            bool
+	VisibleRoots        map[string]bool
+	ReviewAssignments   map[string]bool
+	ChildWorkerSessions map[string]string
 }
 
 // Reach pins an actor's effective record-kind, execution-capability, command-scope
@@ -115,19 +56,25 @@ type Topology struct {
 type Reach struct {
 	// Kinds lists the allowed record kinds after profile narrowing and deny rules.
 	// Nil means all five kinds are allowed.
-	Kinds            map[Kind]bool
+	Kinds map[Kind]bool
+	// DeniedKinds lists the kinds a rule withdrew, as distinct from kinds the
+	// profile never granted.
+	DeniedKinds      map[Kind]bool
 	AskKinds         map[Kind]bool
+	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
 	LoopbackProbe    bool
 	Topology         Topology
+	askDecided       bool
+	approvedAsk      map[Kind]bool
 }
 
 // AllKinds returns a fresh set containing all five closed record kinds.
 func AllKinds() map[Kind]bool {
-	out := make(map[Kind]bool, len(Kinds))
-	for _, k := range Kinds {
+	out := make(map[Kind]bool, len(allKinds))
+	for _, k := range allKinds {
 		out[k] = true
 	}
 	return out
@@ -151,12 +98,108 @@ func (r Reach) AllowedKind(k Kind) bool {
 
 // NeedsApproval reports whether an ask approval rule applies to k.
 func (r Reach) NeedsApproval(k Kind) bool {
-	return r.AskKinds != nil && r.AskKinds[k]
+	return r.AskKinds != nil && r.AskKinds[k] && (r.approvedAsk == nil || !r.approvedAsk[k])
+}
+
+// CheckAskScope enforces pending ask approval rules for all requested kinds in
+// one call before any reader runs. At most one approval decision is made per
+// invocation: missing or refusing approval fails closed with NotAvailableError,
+// approval never extends beyond the reviewed kinds, and any subsequent unreviewed
+// ask kind after the first decision (including after a caught denial) is refused
+// without re-prompting.
+func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) *NotAvailableError {
+	if r == nil || len(kinds) == 0 {
+		return nil
+	}
+	var pending []Kind
+	for _, k := range kinds {
+		if r.NeedsApproval(k) && !slices.Contains(pending, k) {
+			pending = append(pending, k)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	slices.Sort(pending)
+	var uniqueRels []Name
+	for _, rel := range rels {
+		if rel != "" && !slices.Contains(uniqueRels, rel) {
+			uniqueRels = append(uniqueRels, rel)
+		}
+	}
+	slices.Sort(uniqueRels)
+	var firstRel Name
+	if len(uniqueRels) > 0 {
+		firstRel = uniqueRels[0]
+	}
+	if r.askDecided {
+		return &NotAvailableError{
+			Relation: firstRel,
+			Kind:     pending[0],
+			Reader:   r.ReaderRole(),
+			Reason:   "approval_denied",
+		}
+	}
+	r.askDecided = true
+	if r.AdmitAsk == nil {
+		return &NotAvailableError{
+			Relation: firstRel,
+			Kind:     pending[0],
+			Reader:   r.ReaderRole(),
+			Reason:   "approval_required",
+		}
+	}
+	if err := r.AdmitAsk(ctx, pending, uniqueRels); err != nil {
+		return &NotAvailableError{
+			Relation: firstRel,
+			Kind:     pending[0],
+			Reader:   r.ReaderRole(),
+			Reason:   "approval_denied",
+		}
+	}
+	if r.approvedAsk == nil {
+		r.approvedAsk = map[Kind]bool{}
+	}
+	for _, k := range pending {
+		r.approvedAsk[k] = true
+	}
+	return nil
+}
+
+// CheckAsk enforces any pending ask approval rule for one kind before reader access.
+func (r *Reach) CheckAsk(ctx context.Context, kind Kind, rel Name) *NotAvailableError {
+	return r.CheckAskScope(ctx, []Kind{kind}, []Name{rel})
 }
 
 // AllowedRootOwner reports whether owner is expanded by RootRelations.
 func (r Reach) AllowedRootOwner(owner string) bool {
 	return slices.Contains(r.RootRelations, owner)
+}
+
+// RecordsCommandForm declares one command form admitted under command_scope: records.
+// Shared between records-scope dispatch/preparation and command form tables.
+type RecordsCommandForm struct {
+	Name                 string
+	ManagedDatabaseOnly  bool
+	RequireQuietFlag     bool
+	SkillReadOnlyTargets bool
+}
+
+var recordsCommandForms = []RecordsCommandForm{
+	{Name: "sqlite3", ManagedDatabaseOnly: true},
+	{Name: "cat", SkillReadOnlyTargets: true},
+	{Name: "head", SkillReadOnlyTargets: true},
+	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
+}
+
+// LookupRecordsCommandForm returns the typed records-scope form policy for name.
+func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
+	for _, f := range recordsCommandForms {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return RecordsCommandForm{}, false
 }
 
 // CanReadObject decides whether the actor may read object name on either a
@@ -175,6 +218,16 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 			}
 		}
 		return true, nil
+	}
+	// An explicit denial holds for every relation of the kind, including one a
+	// profile admits by capability without granting the kind.
+	if r.DeniedKinds[rel.Kind] {
+		return false, &NotAvailableError{
+			Relation: rel.Name,
+			Kind:     rel.Kind,
+			Reader:   r.ReaderRole(),
+			Reason:   "withheld_kind",
+		}
 	}
 	// Effectful producer-starting relations require their declared capability.
 	switch rel.ExecutionCapability {
@@ -246,42 +299,16 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 
 // FilterRows enforces the topology rule of rel's record kind before rows reach
 // SQLite. A pushed equality may reduce reader work, never widen permitted rows.
-// FilterReadRows applies topology filtering to ReadRows while preserving each
-// row's per-row untrusted flag.
-func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
-	if len(rows) == 0 {
-		return rows
-	}
-	meta, ok := Lookup(string(rel))
-	if !ok {
-		return rows
-	}
-	colPos := func(col string) int { return slices.Index(meta.Columns, col) }
-	strAt := func(row []any, idx int) string {
-		if idx < 0 || idx >= len(row) || row[idx] == nil {
-			return ""
-		}
-		s, _ := row[idx].(string)
-		return s
-	}
-	sessionIdx := colPos("session_id")
-	legIdx := colPos("leg_id")
-	workerIdx := colPos("worker_id")
-	rootIdx := colPos("root_id")
-	assignIdx := colPos("assignment_id")
-
-	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
-	out := make([]ReadRow, 0, len(rows))
-	for _, row := range rows {
-		if !r.rowPermitted(meta, row.Values, strAt, sessionIdx, legIdx, workerIdx, rootIdx, assignIdx, widened) {
-			continue
-		}
-		out = append(out, row)
-	}
-	return out
-}
-
 func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
+	return filterPermitted(r, rel, rows, func(row []any) []any { return row }, scopeVal)
+}
+
+// FilterReadRows is FilterRows for rows that carry their own untrusted flag.
+func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) []ReadRow {
+	return filterPermitted(r, rel, rows, func(row ReadRow) []any { return row.Values }, scopeVal)
+}
+
+func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, scopeVal string) []R {
 	if len(rows) == 0 {
 		return rows
 	}
@@ -289,95 +316,172 @@ func (r Reach) FilterRows(rel Name, rows [][]any, scopeVal string) [][]any {
 	if !ok {
 		return rows
 	}
-	colPos := func(col string) int { return slices.Index(meta.Columns, col) }
-	strAt := func(row []any, idx int) string {
-		if idx < 0 || idx >= len(row) || row[idx] == nil {
-			return ""
-		}
-		s, _ := row[idx].(string)
-		return s
+	cols := authorityColumns{
+		session:    slices.Index(meta.Columns, "session_id"),
+		leg:        slices.Index(meta.Columns, "leg_id"),
+		worker:     slices.Index(meta.Columns, "worker_id"),
+		root:       slices.Index(meta.Columns, "root_id"),
+		assignment: slices.Index(meta.Columns, "assignment_id"),
+		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
-	sessionIdx := colPos("session_id")
-	legIdx := colPos("leg_id")
-	workerIdx := colPos("worker_id")
-	rootIdx := colPos("root_id")
-	assignIdx := colPos("assignment_id")
-
 	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
-	out := make([][]any, 0, len(rows))
+	out := make([]R, 0, len(rows))
 	for _, row := range rows {
-		if !r.rowPermitted(meta, row, strAt, sessionIdx, legIdx, workerIdx, rootIdx, assignIdx, widened) {
-			continue
+		if r.rowPermitted(meta, values(row), cols, widened) {
+			out = append(out, row)
 		}
-		out = append(out, row)
 	}
 	return out
 }
 
-func (r Reach) rowPermitted(
-	meta Relation,
-	row []any,
-	strAt func([]any, int) string,
-	sessionIdx, legIdx, workerIdx, rootIdx, assignIdx int,
-	widened bool,
-) bool {
+// authorityColumns holds the position of each identity a row can carry, or -1.
+type authorityColumns struct {
+	session, leg, worker, root, assignment, sandbox int
+}
+
+func textAt(row []any, idx int) string {
+	if idx < 0 || idx >= len(row) {
+		return ""
+	}
+	s, _ := row[idx].(string)
+	return s
+}
+
+func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, widened bool) bool {
 	top := r.Topology
 	// Visible-root filter applies whenever a row carries a root_id and VisibleRoots is configured.
-	if rootIdx >= 0 && top.VisibleRoots != nil {
-		if rid := strAt(row, rootIdx); rid != "" && !top.VisibleRoots[rid] {
+	if cols.root >= 0 && top.VisibleRoots != nil {
+		if rid := textAt(row, cols.root); rid != "" && !top.VisibleRoots[rid] {
 			return false
 		}
 	}
+	sid := textAt(row, cols.session)
+	wid := textAt(row, cols.worker)
 	switch meta.Kind {
 	case SessionKind:
 		if widened {
 			return true
 		}
+		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
+			return false
+		}
 		if top.IsWorker {
-			if sessionIdx >= 0 && top.SessionID != "" {
-				if sid := strAt(row, sessionIdx); sid != "" && sid != top.SessionID {
-					return false
-				}
-			}
-			if legIdx >= 0 && top.LegID != "" {
-				if lid := strAt(row, legIdx); lid != "" && lid != top.LegID {
-					return false
-				}
-			}
-			if workerIdx >= 0 && top.WorkerID != "" {
-				if wid := strAt(row, workerIdx); wid != "" && wid != top.WorkerID {
-					return false
-				}
-			}
-		} else if sessionIdx >= 0 && top.SessionID != "" {
-			if sid := strAt(row, sessionIdx); sid != "" && sid != top.SessionID {
-				// Root session sees its own session and its workers (worker_id != "").
-				if workerIdx < 0 || strAt(row, workerIdx) == "" {
-					return false
-				}
+			if lid := textAt(row, cols.leg); lid != "" && !top.ownsLeg(lid) {
+				return false
 			}
 		}
 	case CoordinationKind:
 		if meta.Name == SharedFindings {
 			return true
 		}
-		if top.IsWorker && workerIdx >= 0 && top.WorkerID != "" {
-			if wid := strAt(row, workerIdx); wid != "" && wid != top.WorkerID {
+		if top.IsWorker && cols.worker >= 0 && !top.ownsWorker(wid) {
+			return false
+		}
+		if !top.ownsSessionAndWorker(false, sid, wid) {
+			return false
+		}
+		if top.IsWorker {
+			if lid := textAt(row, cols.leg); lid != "" && !top.ownsLeg(lid) {
 				return false
 			}
 		}
 	case ReviewKind:
 		if top.IsWorker {
-			if assignIdx < 0 || top.ReviewAssignments == nil {
+			if cols.assignment < 0 || top.ReviewAssignments == nil {
 				return false
 			}
-			aid := strAt(row, assignIdx)
-			if aid == "" || !top.ReviewAssignments[aid] {
+			if aid := textAt(row, cols.assignment); aid == "" || !top.ReviewAssignments[aid] {
 				return false
 			}
 		}
-	case RootKind, SandboxKind:
-		// Root visibility already applied above; sandbox rows belong to this sandbox.
+		if !top.ownsSessionAndWorker(false, sid, wid) {
+			return false
+		}
+	case SandboxKind:
+		if cols.sandbox >= 0 && !top.ownsSandbox(textAt(row, cols.sandbox)) {
+			return false
+		}
+		if !top.ownsSessionAndWorker(cols.session >= 0, sid, wid) {
+			return false
+		}
+	case RootKind:
+		// Visible-root filter already enforced above.
 	}
 	return true
+}
+
+func (top Topology) ownsSessionAndWorker(requireSession bool, sid, wid string) bool {
+	if requireSession && sid == "" {
+		return false
+	}
+	if sid != "" && wid != "" {
+		return top.ownsSessionWorkerPair(sid, wid)
+	}
+	if sid != "" && !top.ownsSession(sid) {
+		return false
+	}
+	if wid != "" && !top.ownsWorker(wid) {
+		return false
+	}
+	return true
+}
+
+func (top Topology) ownsSessionWorkerPair(sid, wid string) bool {
+	if sid == "" || wid == "" {
+		return false
+	}
+	if top.IsWorker {
+		return top.SessionID != "" && sid == top.SessionID && top.WorkerID != "" && wid == top.WorkerID
+	}
+	if top.ChildWorkerSessions == nil {
+		return false
+	}
+	expectedSess, ok := top.ChildWorkerSessions[wid]
+	if !ok {
+		return false
+	}
+	if expectedSess != "" {
+		return sid == expectedSess
+	}
+	return top.SessionID != "" && sid == top.SessionID
+}
+
+func (top Topology) ownsSession(sid string) bool {
+	if top.SessionID == "" || sid == "" {
+		return false
+	}
+	if top.IsWorker {
+		return sid == top.SessionID
+	}
+	if sid == top.SessionID {
+		return true
+	}
+	for _, csid := range top.ChildWorkerSessions {
+		if csid != "" && csid == sid {
+			return true
+		}
+	}
+	return false
+}
+
+func (top Topology) ownsWorker(wid string) bool {
+	if wid == "" {
+		return false
+	}
+	if top.IsWorker {
+		return top.WorkerID != "" && wid == top.WorkerID
+	}
+	if top.ChildWorkerSessions == nil {
+		return false
+	}
+	_, ok := top.ChildWorkerSessions[wid]
+	return ok
+}
+
+func (top Topology) ownsLeg(lid string) bool {
+	return lid != "" && top.LegID != "" && lid == top.LegID
+}
+
+func (top Topology) ownsSandbox(sb string) bool {
+	return sb != "" && top.SandboxID != "" && sb == top.SandboxID
 }

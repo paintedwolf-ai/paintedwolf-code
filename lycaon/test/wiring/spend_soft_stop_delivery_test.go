@@ -203,9 +203,6 @@ func newSpendSoftStopLoopFixture(
 				profiles, err := sandbox.LoadToolProfiles()
 				return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true, SpawnAllowlist: spawn.AmbientAllowedAgents()}, err
 			},
-			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
-				PromptTurnSurface: func(string) string { return "implement_dispatch" },
-			},
 		},
 		Model: promptloop.ModelDeps{
 			LLM: client,

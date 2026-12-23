@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -42,26 +43,26 @@ func guestCopyReaders(secret string) *recordrelations.Readers {
 	webSnip := "web snippet " + secret
 	localSnip := "local clean snippet"
 	return &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "user", Kind: &msgKind, CreatedAt: "2026-01-01T00:00:00Z", Body: "protected message " + secret, RowUntrusted: true},
-			}, nil
+			}, nil, nil
 		},
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
 				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
-			}, nil
+			}, nil, nil
 		},
-		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
 			if req.Equal["handle_id"] == "web#1" {
 				return []recordrelations.ObservationLinesRow{
 					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "web body " + secret, RowUntrusted: true},
-				}, nil
+				}, nil, nil
 			}
 			return []recordrelations.ObservationLinesRow{
 				{HandleId: "local#1", SessionId: "s1", LineNo: 1, Text: "local body clean", RowUntrusted: false},
-			}, nil
+			}, nil, nil
 		},
 	}
 }
@@ -95,7 +96,7 @@ func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 			RawArgs: map[string]any{"code": code},
 			CallID:  "f25-guest", Actor: "agent", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
 					Namespace: "db",
 					Order:     []string{"records.db"},
@@ -106,7 +107,7 @@ func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 					CopyState: cs,
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute guest", err)
 		return resp
@@ -197,8 +198,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as c:
 	if respRefused.CopyRefused == nil || respRefused.CopyRefused.Target != "notes" || !slices.Contains(respRefused.CopyRefused.Relations, "messages") {
 		t.Fatalf("CopyRefused = %+v, want target=notes relations=[messages]", respRefused.CopyRefused)
 	}
-	if respRefused.Stop == nil || respRefused.Stop.Code != pythonruntime.StopRecordsCopyRefused {
-		t.Fatalf("Stop = %+v, want %q", respRefused.Stop, pythonruntime.StopRecordsCopyRefused)
+	if respRefused.Stop == nil || respRefused.Stop.Code != policycode.CommandRecordsCopyRefused {
+		t.Fatalf("Stop = %+v, want %q", respRefused.Stop, policycode.CommandRecordsCopyRefused)
 	}
 }
 
@@ -244,7 +245,7 @@ func TestF26NamespaceBoundaryInvariant(t *testing.T) {
 	for _, inside := range []string{"@db", "@db/records.db", "@db/RECORDS.DB"} {
 		sess, latch := newSess()
 		_, _, err := sess.handle(workspaceRequestFrame{Action: "protected", Root: inside, Operation: "open"})
-		if err == nil || latch.Stop() == nil || latch.Stop().Code != pythonruntime.StopDatabaseProtected {
+		if err == nil || latch.Stop() == nil || latch.Stop().Code != policycode.PythonDatabaseProtected {
 			t.Errorf("protected %s: err=%v stop=%+v, want StopDatabaseProtected", inside, err, latch.Stop())
 		}
 	}

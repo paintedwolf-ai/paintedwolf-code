@@ -2,9 +2,10 @@
 import re
 from focused_outcomes import required_fields, same
 from portable_command.artifacts import grade_artifacts, delivered_suite
+from portable_command.contracts import ProgramResult, RESOURCE_METRICS
 from verification_evidence import matches as verification_matches
 
-PROGRAM_FIELDS = ('stdout', 'stderr', 'status', 'host_stop', 'complete')
+PROGRAM_FIELDS = tuple(ProgramResult.__annotations__)
 
 
 def exact_records(actual, expected):
@@ -100,6 +101,5 @@ def grade_resources(profile, measurement, binding):
             or any(not isinstance(binding.get(k), str) or not re.fullmatch('[0-9a-f]{64}', binding[k])
                    for k in required[:3]) or binding['cache_state'] not in {'cold', 'warm'}):
         return {'qualification': 'unqualified', 'passed': False}
-    keys = ('wall_ms', 'peak_rss_bytes', 'spool_bytes', 'cancel_ms')
-    passed = all(type(measurement.get(k)) in (int, float) and 0 <= measurement[k] <= profile[k] for k in keys)
+    passed = all(type(measurement.get(k)) in (int, float) and 0 <= measurement[k] <= profile[k] for k in RESOURCE_METRICS)
     return {'qualification': 'resource-measurement', 'passed': passed}

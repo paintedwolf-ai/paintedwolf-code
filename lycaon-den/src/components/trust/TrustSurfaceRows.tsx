@@ -4,6 +4,7 @@ import { TRUST_COPY, trustCountLabel, trustSurfaceHint } from "../../settings/se
 import { instructionLineCount } from "../../settings/security/trust-model.ts";
 import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
 import { SettingsListRow } from "../settings/SettingsListRow.tsx";
+import { TRUST_SURFACE_ID } from "../../api/vocab.generated.ts";
 
 type Props = {
   surfaces: ProjectTrustSurface[];
@@ -65,7 +66,7 @@ export function TrustSurfaceRows(props: Props) {
 
 function countText(surface: ProjectTrustSurface): string {
   const base = trustCountLabel(surface.id, surface.count);
-  if (surface.id !== "agents_md") return base;
+  if (surface.id !== TRUST_SURFACE_ID.AGENTS_MD) return base;
   const lines = instructionLineCount(surface);
   return lines > 0 ? `${base}, ${lines} lines` : base;
 }

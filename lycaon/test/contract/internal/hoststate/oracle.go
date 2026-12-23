@@ -33,6 +33,7 @@ import (
 
 // TurnAuthority freezes the exact production-projected tool schemas, native
 // program reach, and prompt Reader for one coordinator or worker turn.
+// Schema trees can be shared across turns. Treat them as read-only.
 type TurnAuthority struct {
 	PythonRuntime   bool
 	Metas           []tools.ToolMeta
@@ -108,6 +109,7 @@ type authorityMemoStore struct {
 
 	projTurnMu sync.Mutex
 	projTurns  map[string]projectedTurnToolsEntry
+	schemas    sync.Map // schemaKey to frozen argument schema
 
 	frozenMu      sync.RWMutex
 	frozenTurns   map[string]TurnAuthority
@@ -553,7 +555,7 @@ func FreezeTurnAuthorityWithResources(
 		}
 		postLoadSchemas := turn.DeferredSchemas
 		offered := toolMetaNames(metas)
-		projectedSchemas := toolMetaSchemas(metas)
+		projectedSchemas := store.freezeSchemas(metas, postLoadSchemas)
 		schemasDigest, encErr := digestAdmittedValue(projectedSchemas)
 		proj = projectedTurnToolsEntry{
 			metas:            metas,
@@ -649,14 +651,15 @@ func buildCoordinatorTurnInputs(
 
 func coordinatorFixtureSession(state CoordinatorState) *api.Session {
 	sess := &api.Session{
-		ID:        "coord-fixture",
-		ProjectID: state.PythonHost.ProjectID,
-		Mode:      state.SessionMode,
-		Posture:   state.Posture,
-		AgentType: prompts.CoordinatorProfileID,
+		ID:              "coord-fixture",
+		ProjectID:       state.PythonHost.ProjectID,
+		Mode:            state.SessionMode,
+		Posture:         state.Posture,
+		AgentType:       prompts.CoordinatorProfileID,
+		WorkspaceRootID: state.ActiveRootID,
 	}
-	if len(state.Roots) > 0 {
-		sess.WorkspacePath = state.Roots[0].Ref.Path
+	if activePath := activeRootPath(state.Roots, state.ActiveRootID); activePath != "" {
+		sess.WorkspacePath = activePath
 	}
 	return sess
 }
@@ -701,14 +704,6 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 		out[i] = m.Name
 	}
 	slices.Sort(out)
-	return out
-}
-
-func toolMetaSchemas(metas []tools.ToolMeta) map[string]map[string]any {
-	out := make(map[string]map[string]any, len(metas))
-	for _, m := range metas {
-		out[m.Name] = m.ArgsSchema
-	}
 	return out
 }
 

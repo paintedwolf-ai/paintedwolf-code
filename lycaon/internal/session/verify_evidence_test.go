@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/verification"
@@ -177,7 +177,7 @@ func TestVerifyGateState_sourceChangeInvalidatesPass(t *testing.T) {
 	if passed, _, _ := mgr.Verification.GateState(context.Background(), sess, history); !passed {
 		t.Fatal("current revision did not accept its verify evidence")
 	}
-	repochange.Advance(sess.WorkspacePath)
+	repochangetest.Touch(t, sess.WorkspacePath)
 	if passed, repair, unverified := mgr.Verification.GateState(context.Background(), sess, history); passed || !repair || unverified {
 		t.Fatalf("stale pass must retain its attempt: pass=%v repair=%v unverified=%v", passed, repair, unverified)
 	}

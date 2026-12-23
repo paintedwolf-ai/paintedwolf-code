@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from preparation import validate_decision_controls
 from provider_checks import check_model, disposition, load_plan, run_checks, select_references, source_fingerprint
 from smoke import Application
+from capture_storage import config_directory, ledger_path
 
 
 class PreflightControlsTests(unittest.TestCase):
@@ -51,7 +52,8 @@ class PreflightWaitTests(unittest.TestCase):
             self.application.wait_for(lambda: None, 'preparation')
 
     def test_typed_submission_failure_ends_wait(self):
-        with sqlite3.connect(self.application.directory/'store.db') as db:
+        config_directory(self.application.directory).mkdir()
+        with sqlite3.connect(ledger_path(self.application.directory)) as db:
             db.execute('CREATE TABLE prompt_submissions(session_id TEXT,status TEXT,error_code TEXT)')
             db.execute("INSERT INTO prompt_submissions VALUES('root','failed','fixture_error')")
         with self.assertRaisesRegex(RuntimeError, 'submission failed'):

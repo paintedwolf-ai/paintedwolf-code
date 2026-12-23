@@ -5,12 +5,12 @@ package sessioncontracts
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -29,11 +29,7 @@ import (
 )
 
 func TestCreateSessionAttachesAmbientImplementRun(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	root := filepath.Join(testpath.ModuleRoot(), "internal")
 
 	sqlDB := contractfixture.MustOpenWorkflowTestDB(t)
 	store := store.NewSQL(sqlDB)
@@ -141,11 +137,7 @@ func TestCreateSessionCatalogOmitsImplement(t *testing.T) {
 }
 
 func TestCreateSessionWithInvalidProjectWorkflowAttachesAmbientImplement(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	root := filepath.Join(testpath.ModuleRoot(), "internal")
 
 	sqlDB := contractfixture.MustOpenWorkflowTestDB(t)
 	store := store.NewSQL(sqlDB)

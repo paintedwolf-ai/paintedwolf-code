@@ -34,7 +34,7 @@ func TestCatalogGoldenCurlRefusals(t *testing.T) {
 		}
 		t.Run(golden.ID, func(t *testing.T) {
 			r := h.curl(t.Context(), words[1:]...)
-			if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != *golden.Expected.Diagnostic || r.transfer != (Transfer{}) {
+			if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code.String() != *golden.Expected.Diagnostic || r.transfer != (Transfer{}) {
 				t.Fatalf("%s: %v, want %s", golden.Program, r.err, *golden.Expected.Diagnostic)
 			}
 		})

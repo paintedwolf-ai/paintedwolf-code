@@ -90,3 +90,41 @@ func TestSourceContextDeduplicatesBeforeBounding(t *testing.T) {
 		t.Fatal("recall lost incomplete source context")
 	}
 }
+
+func TestCheckoutFileLocationNamesTheRecordedCheckoutTarget(t *testing.T) {
+	wtDir := t.TempDir()
+	mapped := filepath.Join(wtDir, "src", "app.ts")
+	rootDir := filepath.Join(wtDir, "root-dir")
+	rec := &stubCheckoutUsageRecorder{resolved: map[string]ResolvedCheckoutPath{
+		mapped:  {RepoID: "repo-1", WorktreeID: "11111111-1111-4111-8111-111111111111", RootID: "root-main", RootRel: "src/app.ts"},
+		rootDir: {RepoID: "repo-1", WorktreeID: "11111111-1111-4111-8111-111111111111", RootID: "root-main", RootRel: "."},
+	}}
+	for _, tc := range []struct {
+		name   string
+		source InvocationSource
+		path   string
+		want   bool
+	}{
+		{name: "mapped file", source: InvocationSource{CheckoutUsage: rec}, path: mapped, want: true},
+		{name: "checkout root itself", source: InvocationSource{CheckoutUsage: rec}, path: rootDir},
+		{name: "unregistered path", source: InvocationSource{CheckoutUsage: rec}, path: filepath.Join(wtDir, "other.ts")},
+		{name: "no checkout inventory", path: mapped},
+		{name: "worker branch", source: InvocationSource{CheckoutUsage: rec, WorkerBranchRoot: wtDir}, path: mapped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := ToolContext{Identity: InvocationIdentity{ProjectID: "p"}, Source: tc.source, Effects: InvocationEffects{Out: &ToolInvocationOut{}}}
+			got, ok := c.CheckoutFileLocation(tc.path)
+			if ok != tc.want {
+				t.Fatalf("located = %v, want %v (%+v)", ok, tc.want, got)
+			}
+			if !ok {
+				return
+			}
+			c.RecordSourcePath(tc.path, api.NavigationEntryKindFile)
+			locs := c.Effects.Out.SourceContext.Locations
+			if len(locs) != 1 || locs[0].WorktreeID != got.WorktreeID || locs[0].RootID != got.RootID || locs[0].Path != got.Path {
+				t.Fatalf("checkout location %+v differs from recorded target %+v", got, locs)
+			}
+		})
+	}
+}

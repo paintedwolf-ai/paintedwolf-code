@@ -9,16 +9,19 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+
+from verification_tests.support import GoFixture
 
 import verification_lifecycle.custody as custody
 import verification_lifecycle.terminal as lifetime
 if os.name != "nt":
     import fcntl
+    from artifact_paths import run_root
     from verification_lifecycle import run_lease
+    from verification_tests.scheduler.high_fd import dup_high_fd
 from verification_health import owner_identity
 from verification_resources import Reservation, entries as reservations
 import verification_execute
@@ -31,11 +34,9 @@ spec.loader.exec_module(execution)
 
 
 @unittest.skipIf(os.name == "nt", "requires inherited POSIX capability locks")
-class TerminalFixture(unittest.TestCase):
+class TerminalFixture(GoFixture):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        super().setUp()
         self.queue = execution.Queue(self.root / "queue", self.root / "history")
         self.sequence = 0
 
@@ -178,7 +179,7 @@ class TerminalProcessTests(TerminalFixture):
         self.assertEqual(code, 0, log.read_text())
         temp, go_temp = json.loads(log.read_text())
         self.assertEqual(go_temp, temp)
-        self.assertEqual(Path(temp).parent.parent.resolve(), run_lease.RUN_ROOT.resolve())
+        self.assertEqual(Path(temp).parent.parent.resolve(), run_root(os.environ).resolve())
         self.assertFalse(Path(temp).parent.exists())
 
     def test_exception_cleanup_cannot_manufacture_stage_terminal_authority(self):
@@ -312,8 +313,7 @@ class TerminalProcessTests(TerminalFixture):
         git_ok = subprocess.CompletedProcess(["git"], 0, stdout="d" * 40 + "\n")
         fake_git = lambda cmd, *a, **kw: git_ok if cmd[0] == "git" else real_run(cmd, *a, **kw)
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
-                        PW_TEST_EXECUTION_FD=str(batch.file.fileno()),
-                        GOCACHE="off", PW_HOST_TMPDIR=str(self.root)), \
+                        PW_TEST_EXECUTION_FD=str(batch.file.fileno())), \
                 patch.object(subprocess, "run", side_effect=fake_git), \
                 patch.object(verification_advisories, "source_stamp", return_value={}), \
                 patch.object(verification_execute, "resolve_request", side_effect=lambda r: r["plan"]["stages"]), \
@@ -680,7 +680,7 @@ class TerminalProcessTests(TerminalFixture):
         (directory / "plan.json").write_text(json.dumps(plan))
         # The environment names a descriptor this process never received; another thread's file holds the number.
         with (self.root / "transient").open("w") as transient:
-            foreign = fcntl.fcntl(transient.fileno(), fcntl.F_DUPFD, 300)
+            foreign = dup_high_fd(transient.fileno(), preferred=300)
         open_foreign = [foreign]
         self.addCleanup(lambda: [os.close(fd) for fd in open_foreign])
         spawn = subprocess.Popen

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // shedding analyzes inside the same account as the SQL image: each load
@@ -99,9 +100,7 @@ func TestShedAtImageLimits(t *testing.T) {
 	probe, _ := setup(t, &shedding{limit: 1 << 40})
 	image := func(s relation.Snapshot) int64 {
 		n, err := probe.imageCost(t.Context(), s)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "measure image cost", err)
 		return n
 	}
 	wide, slim, none := image(full), image(narrow), image(limited)
@@ -155,13 +154,9 @@ func TestShedAcrossGenerationChange(t *testing.T) {
 	full, narrow, limited := shedSnapshots()
 	probe, _ := setup(t, &shedding{limit: 1 << 40})
 	wide, err := probe.imageCost(t.Context(), full)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "measure full image cost", err)
 	none, err := probe.imageCost(t.Context(), limited)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "measure limited image cost", err)
 	for _, tc := range []struct {
 		name, second, next string
 		limit              int64

@@ -213,7 +213,7 @@ describe("savedApprovalRowView property over every wire ApprovalGrantCategory", 
         if (commandSummary !== undefined) {
           details.command_summary = commandSummary;
         }
-        let targetKind = "action";
+        let targetKind: ApprovalGrant["subject"]["targets"][number]["kind"] = "action";
         if (category === "path") {
           targetKind = "path";
           details.path = title;
@@ -400,5 +400,106 @@ describe("formatGrantExpiry", () => {
 
   it("returns a dash for malformed timestamps", () => {
     expect(formatGrantExpiry("not-a-date", now)).toBe("—");
+  });
+});
+
+describe("savedApprovalRowView for path grants", () => {
+  it("projects the granted spelling and distinct authorized path as structured row data", () => {
+    const row = savedApprovalRowView(
+      grant({
+        id: "path-alias",
+        scope: "device",
+        category: "path",
+        subject: {
+          kind: "path_access",
+          title: "/tmp/shared-cache",
+          summary: "unrelated summary",
+          targets: [
+            {
+              kind: "path",
+              label: "/tmp/shared-cache",
+              details: {
+                path: "/tmp/shared-cache",
+                resolved_path: "/private/tmp/shared-cache",
+                access: "write",
+                tree: true,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(row.subject).toBe("/tmp/shared-cache");
+    expect(row.pathScope).toBe("tree");
+    expect(row.authorizedPath).toBe("/private/tmp/shared-cache");
+    expect(row.allows).toContain("/private/tmp/shared-cache");
+  });
+
+  it("falls back to the stored path and omits authorizedPath when no distinct canonical path is present", () => {
+    const row = savedApprovalRowView(
+      grant({
+        id: "path-canonical",
+        scope: "project",
+        category: "path",
+        subject: {
+          kind: "path_access",
+          title: "/private/tmp/shared-cache",
+          summary: "everything in shared-cache/",
+          targets: [
+            {
+              kind: "path",
+              label: "/private/tmp/shared-cache",
+              details: {
+                access: "write",
+                tree: false,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(row.subject).toBe("/private/tmp/shared-cache");
+    expect(row.pathScope).toBe("exact");
+    expect(row.authorizedPath).toBeUndefined();
+  });
+
+  it("derives pathScope strictly from structured details.tree independent of subject.summary", () => {
+    const cases: ReadonlyArray<{
+      name: string;
+      summary: string;
+      tree: boolean | undefined;
+      wantScope: "tree" | "exact" | "unspecified";
+    }> = [
+      { name: "tree=true with non-tree summary", summary: "single file", tree: true, wantScope: "tree" },
+      { name: "tree=false with tree-like summary", summary: "everything in shared-cache/", tree: false, wantScope: "exact" },
+      { name: "missing tree with tree-like summary", summary: "everything in shared-cache/", tree: undefined, wantScope: "unspecified" },
+      { name: "missing tree with empty summary", summary: "", tree: undefined, wantScope: "unspecified" },
+    ];
+
+    for (const tc of cases) {
+      const details: Record<string, unknown> = {
+        path: "/tmp/shared-cache",
+        access: "read",
+      };
+      if (tc.tree !== undefined) {
+        details.tree = tc.tree;
+      }
+      const row = savedApprovalRowView(
+        grant({
+          id: tc.name,
+          scope: "project",
+          category: "path",
+          subject: {
+            kind: "path_access",
+            title: "/tmp/shared-cache",
+            summary: tc.summary,
+            targets: [{ kind: "path", label: "/tmp/shared-cache", details }],
+          },
+        }),
+      );
+      expect(row.pathScope, tc.name).toBe(tc.wantScope);
+      expect(row.subject, tc.name).toBe("/tmp/shared-cache");
+      expect(row.authorizedPath, tc.name).toBeUndefined();
+    }
   });
 });

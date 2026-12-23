@@ -192,10 +192,8 @@ func scanAdmissionKey(job *api.CodeScan) string {
 }
 
 func scanWorkPriority(trigger api.ScanTrigger) backgroundwork.Priority {
-	switch trigger {
-	case api.ScanTriggerWriteBurst, api.ScanTriggerAuthorityRefresh:
+	if scanbase.ProactiveTrigger(trigger) {
 		return backgroundwork.PriorityProactive
-	default:
-		return backgroundwork.PriorityIntegrity
 	}
+	return backgroundwork.PriorityIntegrity
 }

@@ -1,6 +1,9 @@
 package invocation
 
-import "context"
+import (
+	"context"
+	_ "embed"
+)
 
 const outputPublicationPageSize = 64
 
@@ -18,12 +21,7 @@ func (r *SQLRecorder) ProgramPublicationPending(ctx context.Context, session, pr
 
 // ProgramOutputPublicationFiles reads scoped file copies from committed output.
 func (r *SQLRecorder) ProgramOutputPublicationFiles(ctx context.Context, session, program, after string) ([]ProgramOutputPublicationFile, error) {
-	rows, err := r.database.QueryContext(ctx, `
-		SELECT o.id, COALESCE(o.execution_id,''), o.stream, o.reference
-		FROM invocation_program_outputs o
-		JOIN invocation_programs p ON p.id=o.program_id
-		JOIN invocation_receipts i ON i.id=p.parent_receipt_id
-		WHERE o.program_id=? AND i.session_id=? AND o.id>? AND o.stream IN ('stdout','stderr')`+publishedProgramOutput+`
+	rows, err := r.database.QueryContext(ctx, outputPublicationFilesSQL+publishedProgramOutput+`
 		ORDER BY o.id LIMIT ?`, program, session, after, outputPublicationPageSize)
 	if err != nil {
 		return nil, err
@@ -39,3 +37,6 @@ func (r *SQLRecorder) ProgramOutputPublicationFiles(ctx context.Context, session
 	}
 	return files, rows.Err()
 }
+
+//go:embed output_publication_files.sql
+var outputPublicationFilesSQL string

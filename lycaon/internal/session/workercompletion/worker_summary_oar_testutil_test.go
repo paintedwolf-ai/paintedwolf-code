@@ -1,8 +1,8 @@
 package workercompletion_test
 
 import (
+	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 
@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 var (
@@ -21,23 +22,26 @@ var (
 func workerTestOARPipeline(t *testing.T) *oar.GuardPipeline {
 	t.Helper()
 	workerTestPipelineOnce.Do(func() {
-		_, file, _, ok := runtime.Caller(0)
-		if !ok {
-			workerTestPipelineErr = errString("runtime.Caller failed")
-			return
-		}
-		root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+		root := testpath.ModuleRoot()
 		profile := filepath.Join(root, "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
 		if err := anchorcatalog.InstallBundled(); err != nil {
 			workerTestPipelineErr = err
 			return
 		}
-		declaration, err := oar.LoadEngineDeclaration(profile)
+		rawDecl, err := os.ReadFile(profile)
 		if err != nil {
 			workerTestPipelineErr = err
 			return
 		}
-		oar.InstallEngineDeclaration(declaration)
+		declaration, err := oar.ParseEngineDeclaration(rawDecl)
+		if err != nil {
+			workerTestPipelineErr = err
+			return
+		}
+		if err := oar.InstallEngineDeclaration(declaration); err != nil {
+			workerTestPipelineErr = err
+			return
+		}
 		schemaDir := filepath.Join(filepath.Dir(root), "schemas")
 		loader, err := oar.NewLoader(schemaDir)
 		if err != nil {
@@ -58,10 +62,6 @@ func workerTestOARPipeline(t *testing.T) *oar.GuardPipeline {
 	}
 	return workerTestPipeline
 }
-
-type errString string
-
-func (e errString) Error() string { return string(e) }
 
 func withWorkerPipeline(t *testing.T, in workercompletion.WorkerSummaryEvalInput) workercompletion.WorkerSummaryEvalInput {
 	t.Helper()

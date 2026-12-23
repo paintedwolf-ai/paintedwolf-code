@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -36,7 +36,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 			RawArgs: map[string]any{"code": code},
 			CallID:  "paths", Actor: "agent", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
 					Namespace: "db",
 					Order:     []string{"App.db"},
@@ -46,7 +46,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 					Validate:  func(ctx context.Context) error { return ctx.Err() },
 					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		return resp
@@ -139,7 +139,7 @@ print("ordinary-ok")
 	for _, tc := range managedCases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := run(tc.code)
-			if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopDatabaseProtected {
+			if resp.Stop == nil || resp.Stop.Code != policycode.PythonDatabaseProtected {
 				t.Fatalf("%s: want StopDatabaseProtected, got stop=%+v exit=%d stderr=%q", tc.name, resp.Stop, resp.ExitCode, resp.Stderr)
 			}
 		})
@@ -183,7 +183,7 @@ except OSError:
 		RawArgs: map[string]any{"code": listErrCode},
 		CallID:  "list-err", Actor: "agent", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-		Databases: func(context.Context, string) (Databases, error) {
+		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 			return Databases{
 				Namespace: "db",
 				Order:     []string{"App.db"},
@@ -198,7 +198,7 @@ except OSError:
 				},
 				Refusal: func(err error) string { return string(shell.Kind(err)) },
 			}, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "list error execute", err)
 	if resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "list-error-ok" {

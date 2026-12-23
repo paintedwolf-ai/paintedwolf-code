@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // validateProgramStart bounds receipt metadata by the catalog trace ceilings.
@@ -100,11 +101,11 @@ func programTraceFootprint(s toolcontract.ProgramStart) (int64, int64) {
 }
 
 func insertProgram(ctx context.Context, tx *sql.Tx, in toolcontract.ProgramStart) error {
-	var state string
+	var state api.InvocationStatus
 	if err := tx.QueryRowContext(ctx, "SELECT status FROM invocation_receipts WHERE id = ?", in.Version.ParentReceiptID).Scan(&state); err != nil {
 		return fmt.Errorf("program parent: %w", err)
 	}
-	if state != "running" {
+	if state != api.InvocationStatusRunning {
 		return fmt.Errorf("program parent is not running")
 	}
 	events, bytes := programTraceFootprint(in)
@@ -239,7 +240,9 @@ func insertProgramChild(ctx context.Context, tx *sql.Tx, in toolcontract.Program
 }
 
 func validateChildParent(ctx context.Context, tx *sql.Tx, in toolcontract.ProgramChildStart) error {
-	var parent, root, session, state, catalog, unit, receiptStatus, receiptToolCall string
+	var parent, root, session, catalog, unit, receiptToolCall string
+	var state api.CommandProgramState
+	var receiptStatus api.InvocationStatus
 	var start, end int64
 	var line, column int
 	var receiptInvoked bool
@@ -249,12 +252,12 @@ func validateChildParent(ctx context.Context, tx *sql.Tx, in toolcontract.Progra
 		return fmt.Errorf("child program identity: %w", err)
 	}
 	v := in.Invocation
-	if parent != in.ParentReceiptID || session != v.SessionID || catalog != v.CatalogDigest || unit != v.SourceUnitID || start != int64(v.Span.StartByte) || end != int64(v.Span.EndByte) || line != v.Span.Line || column != v.Span.Column || (state != "running" && state != "waiting") {
+	if parent != in.ParentReceiptID || session != v.SessionID || catalog != v.CatalogDigest || unit != v.SourceUnitID || start != int64(v.Span.StartByte) || end != int64(v.Span.EndByte) || line != v.Span.Line || column != v.Span.Column || !state.IsActive() {
 		return fmt.Errorf("child differs from its retained program")
 	}
 	if in.StartOwner != nil {
 		ownerIn := in.StartOwner.Invocation()
-		if in.ModelToolCallID == "" || (receiptStatus != "running" && (receiptStatus != "completed" || !receiptInvoked)) || receiptToolCall != in.ModelToolCallID || ownerIn.Identity != v.Identity || ownerIn.ActorID != v.ActorID || ownerIn.Scope != v.Scope || in.StartOwner.Definition().Digest() != in.Definition.Digest() {
+		if in.ModelToolCallID == "" || (receiptStatus != api.InvocationStatusRunning && (receiptStatus != api.InvocationStatusCompleted || !receiptInvoked)) || receiptToolCall != in.ModelToolCallID || ownerIn.Identity != v.Identity || ownerIn.ActorID != v.ActorID || ownerIn.Scope != v.Scope || in.StartOwner.Definition().Digest() != in.Definition.Digest() {
 			return fmt.Errorf("child owner start differs from its retained program")
 		}
 	}

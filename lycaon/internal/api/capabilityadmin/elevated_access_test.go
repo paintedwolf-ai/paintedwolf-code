@@ -25,7 +25,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func elevatedTestHandler(t *testing.T) (*Handler, *wire.Session, sessionstore.SessionRepository) {
+func elevatedTestHandler(t *testing.T, adjust ...func(*Deps)) (*Handler, *wire.Session, sessionstore.SessionRepository) {
 	sessionFixture := storetest.New(t)
 
 	t.Helper()
@@ -37,7 +37,11 @@ func elevatedTestHandler(t *testing.T) (*Handler, *wire.Session, sessionstore.Se
 	testutil.FailErr(t, "create project", err)
 	chat, err := sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{}, p.ID)
 	testutil.FailErr(t, "create chat", err)
-	handler := New(&httpio.Responder{Logger: slog.Default()}, withHost(t, Deps{Projects: projects, Settings: &settings.Service{Approvals: approvals}, Gate: settings.NewRuleApprovalGate(approvals, settingstest.EmptySources()), Store: sessions}))
+	deps := Deps{Projects: projects, Settings: &settings.Service{Approvals: approvals}, Gate: settings.NewRuleApprovalGate(approvals, settingstest.EmptySources()), Store: sessions}
+	for _, fn := range adjust {
+		fn(&deps)
+	}
+	handler := New(&httpio.Responder{Logger: slog.Default()}, withHost(t, deps))
 	return &handler, chat, sessions.Sessions
 }
 

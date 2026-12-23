@@ -62,6 +62,12 @@ func parseHeaders(raw any) ([]outboundhttp.Header, error) {
 	return out, nil
 }
 
+// BasicAuthArgs builds the http_request argument record before secret
+// resolution. Both fields can contain sensitive values or references.
+func BasicAuthArgs(username, password string) map[string]any {
+	return map[string]any{"scheme": "basic", "username": username, "password": password}
+}
+
 // authHeader encodes credentials after secret substitution.
 func authHeader(raw any, headers []outboundhttp.Header, resolvedUsername bool) (*outboundhttp.Header, error) {
 	if raw == nil {

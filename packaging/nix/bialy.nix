@@ -9,6 +9,7 @@ let
     root = sourcePath;
     fileset = lib.fileset.unions [
       (sourcePath + "/lycaon/internal/decide/native")
+      (sourcePath + "/lycaon/config/packs/painted-wolf/platform/host/decision-heads.json")
       (sourcePath + "/scripts/bialy/rank-rubric.json")
     ];
   };
@@ -31,7 +32,7 @@ in rust.buildRustPackage {
   meta = {
     description = "Painted Wolf Code local decision engine with Vulkan support";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
     mainProgram = "bialy";
   };
 }

@@ -2,11 +2,12 @@ package workeradmission
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,13 +53,13 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 	}
 	if id.AgentType == "" {
 		return id, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"reason": "missing_agent_type", "field": "agent_type", "tool": "task"},
 		}
 	}
 	capable, known := prompts.AgentMutationCapable(id.AgentType)
 	if !known {
-		return id, &toolrejection.ToolReject{Code: "WORKER_TYPE_UNAVAILABLE", Data: map[string]any{"agent_type": id.AgentType, "reason": "profile_unavailable"}}
+		return id, &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": id.AgentType, "reason": "profile_unavailable"}}
 	}
 	id.MutationCapable = capable
 	return id, nil

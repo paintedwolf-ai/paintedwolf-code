@@ -50,7 +50,7 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	findingsDigest := findings.BuildDigestFromRows(rows, root)
+	findingsDigest := findings.BuildDigestFromRows(rows)
 	queue := s.Sessions.Chats.Drafts.Snapshot(id)
 	coordinator, _ := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
 	workers, checkpoints, err := s.sessionBootstrapWorkersAndCheckpoints(
@@ -69,11 +69,15 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	outcomes := s.Sessions.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(id)
+	activeLLMCall, activeLLMCallSeq, activeLLMCallEpoch := s.EventPublisher.SessionLLMCallSnapshot(id)
 	httpio.WriteJSON(w, http.StatusOK, wire.SessionBootstrap{
 		EventCursor:        eventCursor,
 		ContinuationNotice: outcomes.Notices.Snapshot(),
 		Continuations:      outcomes.Actions.Snapshot(),
 		Activities:         s.EventPublisher.SessionActivities(id),
+		ActiveLLMCall:      activeLLMCall,
+		ActiveLLMCallSeq:   activeLLMCallSeq,
+		ActiveLLMCallEpoch: activeLLMCallEpoch,
 		Session:            *sess, Transcript: transcript,
 		Progress: progressDigest, TurnClock: s.Sessions.Runner.Clocks.Read(r.Context(), root), Findings: findingsDigest, Queue: queue,
 		Coordinator: coordinator, Workers: workers, Checkpoints: checkpoints,

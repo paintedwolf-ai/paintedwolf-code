@@ -155,10 +155,11 @@ func (s *session) checkRequestCopy(p *admit.Plan, sources []string) error {
 	return nil
 }
 
-// endRequests keeps a statement's requests, or drops them when it failed.
-func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, failed error) {
+// endRequests keeps a statement's requests, or drops them when it failed. It
+// returns why the statement failed.
+func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, failed error) error {
 	if !p.HasRequestWrites() {
-		return
+		return failed
 	}
 	s.records.SetCopyCheck(nil)
 	s.records.SetWrittenColumns(nil)
@@ -166,10 +167,11 @@ func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, fai
 	case failed == nil:
 		s.records.CommitStatementWrite()
 	case auto:
-		s.rollbackUncommitted(ctx)
+		return s.rollbackAfter(ctx, failed)
 	default:
 		s.records.RollbackStatementWrite()
 	}
+	return failed
 }
 
 // approveRequests returns the transaction's requests once they are approved.

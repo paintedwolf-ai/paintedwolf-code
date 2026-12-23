@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/limits"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -160,7 +161,7 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 			if status != 2 || nativeStop != "TOOL_ARGS_INVALID" || hits.Load() != 0 {
 				t.Errorf("native exit=%d stop=%s receiver count=%d", status, nativeStop, hits.Load())
 			}
-			if res.Stop == nil || res.Stop.Code != "TOOL_ARGS_INVALID" {
+			if res.Stop == nil || res.Stop.Code != policycode.ToolArgsInvalid {
 				t.Fatal("Python lost its typed validation stop")
 			}
 			gotDestination, gotCause, found := strings.Cut(res.Stop.Reason, ": ")

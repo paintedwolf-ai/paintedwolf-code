@@ -1,4 +1,5 @@
 description: "Read one shared finding's retained body by ID, or page ordered finding summaries after a sequence number."
+path_arguments: []
 schema:
   type: object
   properties:

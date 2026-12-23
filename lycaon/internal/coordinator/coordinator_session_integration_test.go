@@ -4,8 +4,6 @@ package coordinator_test
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -18,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -28,19 +25,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/testutil/prompttest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func sessionIntegrationRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "..", "..")
-}
 
 func wireManagerPromptPolicy(t *testing.T, mgr *session.Host, root string) {
 	t.Helper()
@@ -52,7 +41,7 @@ func wireManagerPromptPolicy(t *testing.T, mgr *session.Host, root string) {
 	testutil.FailErr(t, "LoadPostureRegistry", err)
 	packs, err := rules.LoadBundledRules()
 	testutil.FailErr(t, "LoadBundledRules", err)
-	if err := rules.ValidatePostureRules(postures, sessionposture.AllSessionPostures(), packs); err != nil {
+	if err := rules.ValidatePostureRules(postures, api.AllSessionPostureValues(), packs); err != nil {
 		testutil.FailErr(t, "ValidatePostureRules", err)
 	}
 	condReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
@@ -68,7 +57,7 @@ func wireManagerPromptPolicy(t *testing.T, mgr *session.Host, root string) {
 
 func TestManagerPromptUsesCoordinatorAssembly(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
-	root := sessionIntegrationRoot(t)
+	root := testpath.ModuleRoot()
 	ctx := context.Background()
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
 	store := storetest.New(t, testdbseed.DefaultProjectID)
@@ -93,7 +82,7 @@ func TestManagerPromptUsesCoordinatorAssembly(t *testing.T) {
 
 func TestManagerKickNudgeViaRuntime(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
-	root := sessionIntegrationRoot(t)
+	root := testpath.ModuleRoot()
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
@@ -121,7 +110,7 @@ func TestManagerKickNudgeViaRuntime(t *testing.T) {
 }
 
 func TestRuntimeAssemblyEngineDirect(t *testing.T) {
-	root := sessionIntegrationRoot(t)
+	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	deps := assembly.AssemblyDeps{
 		Prompts:          pe,

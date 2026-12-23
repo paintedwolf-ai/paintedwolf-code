@@ -1,12 +1,12 @@
 package promptinput
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +20,9 @@ type HostSignal struct {
 
 // Input is one user-facing or host-authored turn.
 type Input struct {
-	RecoveryContinuationID string `json:"recovery_continuation_id,omitempty"`
+	// TurnKind says who opened the turn; Validate keeps the payloads consistent with it.
+	TurnKind               turnkind.Kind `json:"turn_kind"`
+	RecoveryContinuationID string        `json:"recovery_continuation_id,omitempty"`
 	// ModeIntent applies only when the user submission is admitted.
 	ModeIntent    *api.SessionMode   `json:"-"`
 	SourceContext *api.SourceContext `json:"source_context,omitempty"`
@@ -55,7 +57,18 @@ func (in *Input) ReadJournal(data string) error {
 	if data == store.RecoveryReentryJSON {
 		return store.ErrRecoveryInputUnavailable
 	}
-	return json.Unmarshal([]byte(data), in)
+	return decodeJournal(data, in)
+}
+
+// SubmissionMessageID is the persisted admission identity shared by coalesced inputs.
+func (in Input) SubmissionMessageID() string {
+	if id := strings.TrimSpace(in.SubmissionID); id != "" {
+		return id
+	}
+	if len(in.SubmissionIDs) > 0 {
+		return strings.TrimSpace(in.SubmissionIDs[0])
+	}
+	return ""
 }
 
 func (in Input) HostSignalID() string {
@@ -94,7 +107,8 @@ func Coalesce(inputs []Input) Input {
 		continuation = continuation || in.Continuation
 	}
 	return Input{
-		Text: strings.Join(texts, "\n\n"), SubmissionIDs: submissionIDs,
+		TurnKind: turnkind.User,
+		Text:     strings.Join(texts, "\n\n"), SubmissionIDs: submissionIDs,
 		Continuation: continuation, AuthorPersonID: author,
 	}
 }
@@ -102,6 +116,7 @@ func Coalesce(inputs []Input) Input {
 // draftFields are the Input fields a text-only submission may carry and still
 // ride the next-turn draft; any other field the input sets keeps it off.
 var draftFields = api.DeclareFields[Input](api.FieldSet{
+	"TurnKind":       "user turns ride the draft; non-user turns are excluded before field inspection",
 	"Text":           "the draft itself",
 	"SubmissionID":   "the receipt the draft settles",
 	"SubmissionIDs":  "the receipts the draft settles",
@@ -114,7 +129,7 @@ var draftFields = api.DeclareFields[Input](api.FieldSet{
 
 // RidesQueue reports a text-only input that can ride the next-turn draft.
 func (in Input) RidesQueue() bool {
-	if strings.TrimSpace(in.Text) == "" || in.SourceContext != nil && len(in.SourceContext.Locations) > 0 {
+	if strings.TrimSpace(in.Text) == "" || !in.IsUserTurn() || in.SourceContext != nil && len(in.SourceContext.Locations) > 0 {
 		return false
 	}
 	v := reflect.ValueOf(in)

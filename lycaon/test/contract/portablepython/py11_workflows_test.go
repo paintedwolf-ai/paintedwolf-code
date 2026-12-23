@@ -580,6 +580,17 @@ rc = int(pytest.main([
 ]))
 assert rc == 0, f"pytest with explicit pytest_mock failed: rc={rc}"
 
+# 1b. Repeated dynamic module creates and imports after populated FileFinder misses
+import importlib
+for _idx, _mod_name in enumerate(("dyn_cache_mod_a", "dyn_cache_mod_b"), start=1):
+    try:
+        importlib.import_module(_mod_name)
+        raise AssertionError(f"unexpected pre-existing {_mod_name}")
+    except ModuleNotFoundError:
+        pass
+    Path(f"{_mod_name}.py").write_text(f"VAL = {_idx}\n", encoding="utf-8")
+    assert importlib.import_module(_mod_name).VAL == _idx
+
 # 2. freezegun freeze within context + restoration check
 before = datetime.now(timezone.utc)
 with freeze_time("2025-07-04 12:30:00"):

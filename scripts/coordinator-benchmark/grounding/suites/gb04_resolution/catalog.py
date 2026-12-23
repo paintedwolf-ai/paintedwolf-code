@@ -641,3 +641,7 @@ def validate_gb04_catalog() -> dict[str, int]:
         if not slot.assert_exact_verdicts:
             raise ValueError(f"Slot {slot.selector} must set assert_exact_verdicts=True (D018)")
     return summary
+
+
+def family_counts() -> dict[str, int]:
+    return {"total": 0, "passed": 0, "diverged": 0}

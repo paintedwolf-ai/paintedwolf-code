@@ -1,27 +1,37 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
+
+// bindRecordsAuthority gives every owner under this executor the one approval
+// gate for host records and the one card that asks for them.
+func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
+	if policy, ok := e.Metadata.policy.(*ApprovalPolicyEngine); ok && tc.Host.RecordsApprovalGate == nil {
+		tc.Host.RecordsApprovalGate = policy.gate
+	}
+	call := *tc
+	tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+		return e.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
+	}
+}
 
 // applyPreInvokeBoundary prepares and reviews confinement.
 func (e *Executor) applyPreInvokeBoundary(
@@ -38,6 +48,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.Local.SocksProxyEnv = true
 	}
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
+	e.bindRecordsAuthority(&tc)
 	var hostResourceResolution *hostresources.ActionResolution
 	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)
 	if err != nil {
@@ -96,9 +107,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
-	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != "jq_edit" && secrets != nil && secrets.HasUnsafeFileBytes() {
+	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != toolcontract.ToolJqEdit && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-			Code: "SECRET_REFERENCE_VALUE_UNSAFE",
+			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},
 		})
 	}
@@ -158,6 +169,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
+	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)
 	if socketPreflight != nil && socketPreflight.ReviewedApproval != nil {
 		tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, socketPreflight.ReviewedApproval.FileAccess...)
 		tc.RecordCurrentActionReview(args, confReq, socketPreflight.ReviewedAction, socketPreflight.ReviewedApproval)
@@ -204,6 +216,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 		tc.Local.SocksProxyEnv = true
 	}
 	tc.Host.ExecutableAlternates = e.Network.execAlternates
+	e.bindRecordsAuthority(&tc)
 	var hostResourceResolution *hostresources.ActionResolution
 	var err error
 	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)
@@ -261,6 +274,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
+	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)
 	return ctx, args, tc, nil
 }
 
@@ -323,23 +337,16 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	// Preserve the actual admission decision on this operation. A later
-	// rejection from an invoked owner cannot make this assertion.
-	rejectPolicy := func(rej *toolrejection.ToolReject) error {
-		rej.BeforeEffect = true
-		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, rej)
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		return nil, err
 	}
-	if decision.Blocked {
-		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return nil, rejectPolicy(toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	changesFiles := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
+	needsGate := len(tc.Files.PolicyWriteGrants) != 0 || changesFiles && decision.RequiresApproval
+	needsCheckpoint := needsGate || decision.RequiresApproval && !toolcontract.IsClass(tool, toolcontract.ClassProcessControl)
+	if needsGate && e.Approvals.approvalGate == nil || needsCheckpoint && e.Approvals.checkpointMgr == nil {
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, BeforeEffect: true})
 	}
-	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
-		return nil, rejectPolicy(&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable})
-	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) {
-		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
-			return nil, rejectPolicy(&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable})
-		}
+	if changesFiles {
 		if decision.Approval != nil {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
 		} else if !boundaryApprovalSatisfied {
@@ -348,21 +355,18 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	// Process operations review their resolved instances inside the owner.
-	if tool == "process_list" || tool == "process_signal" {
+	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}
 	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
+		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
 		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
 			*slot = decision.Approval
 		}
 	}
 	for decision.RequiresApproval {
-		if e.Approvals.checkpointMgr == nil {
-			return nil, rejectPolicy(&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable})
-		}
 		reviewedApproval := decision.Approval
-		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, *tc, reviewedApproval, confReq)
+		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
 		if err != nil {
 			return nil, err
 		}
@@ -385,9 +389,8 @@ func (e *Executor) applyPreInvokePolicy(
 		if err != nil {
 			return nil, err
 		}
-		if decision.Blocked {
-			e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-			return nil, rejectPolicy(toolprofiles.PolicyBlockReject(decision, tool, profileID))
+		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+			return nil, err
 		}
 	}
 	return args, nil
@@ -414,8 +417,7 @@ func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socket
 	tc.Socket.SocketActionDigest = preflight.ActionDigest
 	tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
 	tc.Socket.SocketAuthorizationSource = preflight.AuthorizationSource
-	tc.Socket.SocketScopes = append([]string(nil), preflight.SocketScopes...)
-	tc.Socket.SocketGrantStates = append([]string(nil), preflight.SocketGrantStates...)
+	tc.Socket.SocketScopes = maps.Clone(preflight.SocketScopes)
 }
 
 // applyDirectIPPreflight carries the direct-network preflight into the call.

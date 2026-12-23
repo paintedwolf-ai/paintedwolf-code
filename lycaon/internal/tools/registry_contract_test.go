@@ -22,6 +22,14 @@ func TestRegistryPublishesOneDefinitionSnapshot(t *testing.T) {
 	}
 }
 
+func (reg *DefaultRegistry) PublicationContended() bool {
+	if !reg.dynamicMu.TryRLock() {
+		return true
+	}
+	reg.dynamicMu.RUnlock()
+	return false
+}
+
 func TestRegistryPrefixLeaseMakesSourceStateAndDefinitionsAtomic(t *testing.T) {
 	reg := NewDefaultRegistry()
 	handler := func(context.Context, map[string]any, ToolContext) (string, error) { return "ok", nil }
@@ -41,13 +49,7 @@ func TestRegistryPrefixLeaseMakesSourceStateAndDefinitionsAtomic(t *testing.T) {
 		})
 	}()
 	<-started
-	testutil.WaitFor(t, "the definition transaction waits for the write lock", func() bool {
-		if !reg.dynamicMu.TryRLock() {
-			return true
-		}
-		reg.dynamicMu.RUnlock()
-		return false
-	})
+	testutil.WaitFor(t, "the definition transaction waits for the write lock", reg.PublicationContended)
 	select {
 	case <-callbackEntered:
 		t.Fatal("definition transaction crossed a live invocation lease")

@@ -53,7 +53,7 @@ func NewProjectOverlayTestServer(t *testing.T, opts ...TestDeps) (*hostapi.Serve
 	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(conditionRegistry))
 	engine, err := rules.NewPostureRuleEngine(postures, packs, conditionRegistry)
 	testutil.FailErr(t, "build posture rule engine", err)
-	overlay := rules.NewProjectRulesOverlay(conditionRegistry)
+	overlay := rules.NewProjectRulesOverlay(conditionRegistry, &mgr.Catalog)
 	engine.Overlay = overlay
 	mgr.Profiles.SetPostureRegistry(postures)
 	mgr.Coordinator.Guards.SetRules(engine)

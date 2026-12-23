@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -126,7 +127,7 @@ func ensureReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact
 			return nil, ctx.Err()
 		}
 	}
-	if err := storeReleaseArchive(ctx, root, pin, options); err != nil {
+	if err := storeReleaseArchive(ctx, root, pin, options, httpclient.DefaultDownloadRetry()); err != nil {
 		return nil, err
 	}
 	return openPinnedArchive(ctx, path, pin)
