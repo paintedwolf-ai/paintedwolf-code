@@ -88,19 +88,38 @@ func (r *faultyRuns) LatestChildByParentRunID(ctx context.Context, id string) (*
 	return r.RunsRepository.LatestChildByParentRunID(ctx, id)
 }
 
+// faultySessions fails the session read gates evaluate in.
+type faultySessions struct {
+	workflow.SessionLookup
+	err error
+}
+
+func (s *faultySessions) Get(ctx context.Context, id string) (*api.Session, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.SessionLookup.Get(ctx, id)
+}
+
 type transitionHarness struct {
 	mgr      *workflow.RunManager
 	sessions *store.Repositories
 	dir      string
 	leaves   *leafTruth
 	runs     *faultyRuns
+	reads    *faultySessions
 }
 
 func newTransitionHarness(t *testing.T, manifest workflowdef.Manifest) *transitionHarness {
 	t.Helper()
 	mgr, sessions, _, dir := testManager(t)
-	h := &transitionHarness{mgr: mgr, sessions: sessions, dir: dir, leaves: &leafTruth{}, runs: &faultyRuns{RunsRepository: mgr.Store.Runs}}
-	mgr.SetConditionRegistry(h.leaves.registry(t))
+	h := &transitionHarness{
+		mgr: mgr, sessions: sessions, dir: dir, leaves: &leafTruth{},
+		runs: &faultyRuns{RunsRepository: mgr.Store.Runs}, reads: &faultySessions{SessionLookup: sessions.Sessions},
+	}
+	registry := h.leaves.registry(t)
+	mgr.SetConditionRegistry(registry)
+	mgr.Phases.Gates = workflow.RegistryGateEvaluator{Registry: registry, Sessions: h.reads}
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
 		workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest,
 	})
@@ -197,6 +216,7 @@ type transitionCase struct {
 	manifestErr error
 	varsErr     error
 	childErr    error
+	sessionErr  error
 }
 
 // transitionFault breaks one thing a transition needs.
@@ -292,6 +312,9 @@ func faultsOf(t *testing.T, route transitionRoute) []transitionFault {
 			c.vars[runstate.WorkflowRequestFeedbackID] = map[string]any{"status": runstate.RequestStatusPending}
 		}, workflowphases.ReasonPendingInput)
 	}
+	if route.phase.CompleteWhen != "" || route.entered() != "" {
+		add("session read", "leaf", func(c *transitionCase) { c.sessionErr = errInjectedRead }, workflowphases.ReasonEvaluationFailed)
+	}
 	for _, leaf := range gateLeaves(t, route.phase) {
 		reasons := []workflowphases.TransitionReason{leafReason(route, leaf)}
 		if route.phase.TopologyBound() {
@@ -324,6 +347,7 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 	}
 	*h.runs = faultyRuns{RunsRepository: h.mgr.Store.Runs}
 	*h.leaves = c.leaves
+	h.reads.err = nil
 	sess, err := h.sessions.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &c.mode}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	run := &api.WorkflowRun{
@@ -339,6 +363,7 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 		run.ParentRunID = &parent.ID
 	}
 	testutil.FailErr(t, "create run", h.mgr.Store.State.CreateState(ctx, run, h.dir, c.vars))
+	h.reads.err = c.sessionErr
 	h.runs.manifestErr, h.runs.varsErr, h.runs.childErr = c.manifestErr, c.varsErr, c.childErr
 	if c.childOpen {
 		h.runs.child = &api.WorkflowRun{ID: uuid.NewString(), ParentRunID: &run.ID, Status: api.WorkflowRunStatusRunning}
