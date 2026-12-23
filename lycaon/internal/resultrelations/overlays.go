@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -36,10 +35,7 @@ func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (
 		if err != nil {
 			return nil, nil, err
 		}
-		changes, complete, err := r.changes(ctx, task)
-		if err != nil {
-			return nil, nil, err
-		}
+		changes, complete := r.changes(ctx, task)
 		if !complete {
 			gaps = append(gaps, unlisted(res.ResultID, 1))
 		}
@@ -55,15 +51,14 @@ func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) (
 
 // changes reads a result's inventory. When the host cannot read it, the
 // worker's change report names paths without saying how they changed, or
-// whether it names them all. A failed read with no report is an error: no rows
-// would say the result changed nothing. A path that fits no root is left out
-// and the list is not complete.
-func (r reader) changes(ctx context.Context, task *api.WorkerTask) (changes []session.ResultChange, complete bool, err error) {
+// whether it names them all. A path that fits no root is left out and the list
+// is not complete.
+func (r reader) changes(ctx context.Context, task *api.WorkerTask) (changes []session.ResultChange, complete bool) {
 	roots := r.src.Roots(ctx, task)
 	changes, ok, readErr := session.ResultChanges(ctx, task, roots)
 	if readErr == nil && ok {
 		placed := slices.DeleteFunc(slices.Clone(changes), func(c session.ResultChange) bool { return c.RootID == "" })
-		return placed, len(placed) == len(changes), nil
+		return placed, len(placed) == len(changes)
 	}
 	changes = nil
 	var reported []string
@@ -75,12 +70,9 @@ func (r reader) changes(ctx context.Context, task *api.WorkerTask) (changes []se
 		changes = append(changes, session.ResultChange{RootID: p.RootID, Rel: p.Rel, Kind: session.ChangeUnknown})
 	}
 	if readErr != nil {
-		if len(reported) == 0 {
-			return nil, false, fmt.Errorf("read what job %s changed: %w", task.ID, readErr)
-		}
 		slog.WarnContext(ctx, "read a result's stored changes", "job_id", task.ID, "error", readErr)
 	}
-	return changes, false, nil
+	return changes, false
 }
 
 // rooted places reported paths under their roots. all is false when one fits none.
@@ -162,14 +154,15 @@ func (r reader) overlayOverlaps(ctx context.Context, _ recordrelations.Request) 
 	if err != nil {
 		return nil, nil, err
 	}
+	gaps = plan.gaps()
 	for _, s := range plan.Shared {
 		if s.RootID != "" && slices.ContainsFunc(s.Handles, plan.own) {
 			out = append(out, recordrelations.OverlayOverlapsRow{
-				RootId: s.RootID, Path: s.Rel, OverlayCount: int64(len(s.Handles)), RowUntrusted: true,
+				RootId: s.RootID, Path: s.Rel, OverlayCount: int64(len(s.Handles)), Complete: flag(len(gaps) == 0), RowUntrusted: true,
 			})
 		}
 	}
-	return out, plan.gaps(), nil
+	return out, gaps, nil
 }
 
 func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request) (out []recordrelations.PromotionOrderRow, gaps []recordrelations.Incomplete, err error) {
@@ -232,10 +225,7 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recor
 	if err != nil {
 		return nil, false, err
 	}
-	changes, complete, err := r.changes(ctx, task)
-	if err != nil {
-		return nil, false, err
-	}
+	changes, complete := r.changes(ctx, task)
 	type path struct{ root, rel string }
 	status := map[path]string{}
 	for _, c := range changes {
@@ -244,6 +234,7 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recor
 	roots := r.src.Roots(ctx, task)
 	clean, cleanPlaced := rooted(roots, e.CleanPaths)
 	conflicting, conflictsPlaced := rooted(roots, e.ConflictPaths)
+	complete = complete && cleanPlaced && conflictsPlaced
 	for _, p := range clean {
 		status[path{p.RootID, p.Rel}] = StatusClean
 	}
@@ -256,10 +247,10 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) (out []recor
 	for _, p := range at {
 		out = append(out, recordrelations.OverlayConflictsRow{
 			OverlayId: e.Handle, RootId: p.root, Path: p.rel, Status: status[p],
-			Preview: string(e.Preview), PreviewId: stringPtr(e.PreviewID), RowUntrusted: true,
+			Preview: string(e.Preview), PreviewId: stringPtr(e.PreviewID), Complete: flag(complete), RowUntrusted: true,
 		})
 	}
-	return out, complete && cleanPlaced && conflictsPlaced, nil
+	return out, complete, nil
 }
 
 func jsonList(ids []string) (*string, error) {

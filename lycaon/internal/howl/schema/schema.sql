@@ -128,5 +128,5 @@ CREATE TABLE records.workspaces(workspace_id TEXT NOT NULL PRIMARY KEY, task_id 
 CREATE TABLE records.workspace_origins(origin_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, result_ref TEXT, root_ids TEXT);
 CREATE TABLE records.included_results(workspace_id TEXT NOT NULL, result_ref TEXT NOT NULL, task_id TEXT, how TEXT NOT NULL, PRIMARY KEY(workspace_id,result_ref));
 CREATE TABLE records.promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, "before" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL, reason TEXT, preview TEXT NOT NULL);
-CREATE TABLE records.overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, PRIMARY KEY(root_id,path));
-CREATE TABLE records.overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE records.overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+CREATE TABLE records.overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
