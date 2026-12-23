@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -164,6 +165,27 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 		if s.access.operand(public) != "" {
 			t.Errorf("operand %q resolved", public)
 		}
+	}
+}
+
+// A database that is no longer available says so on the first connection to it.
+func TestWorkspaceConnectKeepsTheReasonOfALostDatabase(t *testing.T) {
+	_, p := newDeviceProbe(t)
+	s := newWorkspaceSession(t.Context(), Databases{
+		Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Refusal: testRefusal,
+		Validate: func(_ context.Context, used ...string) error {
+			if len(used) != 0 {
+				return workspace.ErrUnavailable
+			}
+			return nil
+		},
+	}, pythonruntime.NewStopLatch(nil), p)
+	if s == nil {
+		t.Fatal("session refused")
+	}
+	defer s.cancel()
+	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/src.db"}); !errors.Is(err, workspace.ErrUnavailable) {
+		t.Fatalf("connect = %v, want %v", err, workspace.ErrUnavailable)
 	}
 }
 

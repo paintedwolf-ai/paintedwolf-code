@@ -86,7 +86,9 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{}, Broker: b, Budget: budget,
 	}}
 	var keys []string
-	named := map[string]string{}
+	records, err := frame.Lookup(workspace.RecordsName)
+	testutil.FailErr(t, "records entry", err)
+	named := map[string]string{records.Name: records.Key}
 	for i, e := range frame.Entries() {
 		operand := filepath.Join(dir, e.Name)
 		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seeds[i]}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
@@ -108,9 +110,7 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 		if len(used) != 0 {
 			consumed = nil
 			for _, name := range used {
-				if key, ok := named[name]; ok {
-					consumed = append(consumed, key)
-				}
+				consumed = append(consumed, named[name])
 			}
 		}
 		return frame.Guard(ctx, consumed, func() error { return nil })

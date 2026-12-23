@@ -141,12 +141,18 @@ def run_modes(connect, committed):
     return obs
 
 oracle = os.path.join(tempfile.gettempdir(), "oracle_records.db")
-watcher = sqlite3.connect(oracle)
-watcher.execute("CREATE TABLE shared_findings(finding_id TEXT PRIMARY KEY, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL)")
-watcher.commit()
-versions = [watcher.execute("PRAGMA data_version").fetchone()[0]]
+setup = sqlite3.connect(oracle)
+setup.execute("CREATE TABLE shared_findings(finding_id TEXT PRIMARY KEY, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL)")
+setup.close()
+# The file header counts commits. Another connection could not read it while
+# the first one writes.
+def change_counter():
+    with open(oracle, "rb") as f:
+        f.seek(24)
+        return f.read(4)
+versions = [change_counter()]
 def committed():
-    versions.append(watcher.execute("PRAGMA data_version").fetchone()[0])
+    versions.append(change_counter())
 want = run_modes(lambda **kw: sqlite3.connect(oracle, **kw), committed)
 got = run_modes(lambda **kw: sqlite3.connect(PATHS[1], **kw), lambda: None)
 wrong = {key: (got[key], want[key]) for key in want if got[key] != want[key]}

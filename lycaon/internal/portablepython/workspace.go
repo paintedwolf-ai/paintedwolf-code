@@ -196,8 +196,8 @@ func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*s
 		// A name outside the view is unknown on every route.
 		return nil, shell.ErrUnknownName
 	}
-	if b.access.Validate(ctx, name) != nil {
-		return nil, errWorkspace
+	if err := b.access.Validate(ctx, name); err != nil {
+		return nil, err
 	}
 	b.used[name] = true
 	switch {
