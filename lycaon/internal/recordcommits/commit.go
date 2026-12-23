@@ -156,13 +156,10 @@ func (p *Pending) Finish(ctx context.Context, verdict RootVerdict) (Record, erro
 }
 
 func (s *Store) withdraw(ctx context.Context, r Record) error {
-	err := one(s.queries.DeletePreparedRecordCommit(context.WithoutCancel(ctx), db.DeletePreparedRecordCommitParams{
+	defer s.announce()
+	return one(s.queries.DeletePreparedRecordCommit(context.WithoutCancel(ctx), db.DeletePreparedRecordCommitParams{
 		SessionID: r.SessionID, OperationID: r.OperationID, Position: r.Position, Fence: r.fence,
 	}))
-	if err == nil {
-		s.announce()
-	}
-	return err
 }
 
 // End settles the work the tool call left for its end, once its last user has
@@ -246,6 +243,7 @@ func (s *Store) decideEnd(ctx context.Context, r Record) (Record, error) {
 }
 
 func (s *Store) decidePart(ctx context.Context, r Record, settle func(tx *sql.Tx, next *Record) error) (Record, error) {
+	defer s.announce()
 	next := r
 	next.SetAside = ""
 	answered, err := s.transact(ctx, func(q *db.Queries, tx *sql.Tx) error {
@@ -267,7 +265,6 @@ func (s *Store) decidePart(ctx context.Context, r Record, settle func(tx *sql.Tx
 	if err != nil {
 		return r, err
 	}
-	s.announce()
 	return next, nil
 }
 
@@ -352,8 +349,8 @@ func servicesOf(requests []recordrelations.WriteRequest) []string {
 }
 
 // whenFree runs fn in a transaction that found no earlier commit holding the
-// same services in this session. Waiting happens outside the transaction and
-// ends within HoldWait.
+// same services in this session. A held commit waits outside the transaction for
+// a record to move and then looks again. HoldWait is only its deadline.
 func (s *Store) whenFree(ctx context.Context, r Record, fn func(q *db.Queries, tx *sql.Tx) error) (answered bool, err error) {
 	services := servicesOf(r.requests())
 	expired, stop := s.after(HoldWait)

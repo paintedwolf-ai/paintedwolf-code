@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -69,10 +68,9 @@ func TestFenceStopsAnOlderAnswer(t *testing.T) {
 	}
 }
 
-// A commit waits for an earlier one on the same service in its session. The
-// wait ends with a typed refusal that applied nothing, and other sessions never
-// wait.
-func TestCommitWaitsForAnEarlierOneOnItsService(t *testing.T) {
+// A commit that waited past its deadline is refused and applied nothing, and
+// other sessions never wait.
+func TestHeldCommitEndsAtItsDeadline(t *testing.T) {
 	b := recordcommitstest.New(t, "s", "other")
 	b.After = recordcommitstest.Expired
 	b.Open()
@@ -84,26 +82,68 @@ func TestCommitWaitsForAnEarlierOneOnItsService(t *testing.T) {
 	testutil.FailErr(t, "another session", err)
 	_, err = pending.Finish(t.Context(), recordcommits.RootCommitted)
 	testutil.FailErr(t, "finish", err)
-
-	calls, waiting := 0, make(chan struct{})
-	b.After = func(d time.Duration) (<-chan time.Time, func()) {
-		if calls++; calls == 2 {
-			close(waiting)
-		}
-		return recordcommitstest.Never(d)
-	}
-	b.Open()
-	_, pending = prepare(t, b, "s", "third")
-	done := make(chan error, 1)
-	go func() {
-		_, err := b.Store.Begin("s", "fourth", "worker").Commit(context.Background(), "fourth", finding("fourth"))
-		done <- err
-	}()
-	<-waiting
-	_, err = pending.Finish(t.Context(), recordcommits.RootCommitted)
-	testutil.FailErr(t, "finish third", err)
-	testutil.FailErr(t, "released commit", <-done)
-	if got := b.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, []string{"beside", "first", "third", "fourth"}) {
+	if got := b.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, []string{"beside", "first"}) {
 		t.Fatalf("applied %v", got)
 	}
+}
+
+// Everything that ends a hold wakes the commit that waits for it, also when the
+// host never learned that its own write took effect. The deadline never comes
+// here, so a missed wake leaves the commit waiting.
+func TestEndOfAHoldWakesTheWaitingCommit(t *testing.T) {
+	finish := func(verdict recordcommits.RootVerdict) func(*recordcommitstest.Bench, *recordcommits.Pending) {
+		return func(_ *recordcommitstest.Bench, p *recordcommits.Pending) {
+			// The record says what happened, whatever this answer is.
+			_, _ = p.Finish(context.Background(), verdict)
+		}
+	}
+	for _, end := range []struct {
+		name string
+		run  func(*recordcommitstest.Bench, *recordcommits.Pending)
+		want []string
+	}{
+		{"applied", finish(recordcommits.RootCommitted), []string{"held", "waiting"}},
+		{"withdrawn", finish(recordcommits.RootUntouched), []string{"waiting"}},
+		// The bench has no roots, so recovery sets the record aside.
+		{"set aside", func(b *recordcommitstest.Bench, _ *recordcommits.Pending) {
+			_ = b.Store.Recover(context.Background(), "s")
+		}, []string{"waiting"}},
+	} {
+		for _, fault := range []recordcommitstest.Fault{recordcommitstest.NoFault, recordcommitstest.LoseAnswer, recordcommitstest.LoseAnswerAndRead} {
+			t.Run(end.name+"/"+fault.String(), func(t *testing.T) {
+				b := recordcommitstest.New(t, "s")
+				b.After = recordcommitstest.Never
+				held := make(chan struct{}, 1)
+				b.Faults.OnRollback = func() {
+					select {
+					case held <- struct{}{}:
+					default:
+					}
+				}
+				b.Open()
+				_, pending := prepare(t, b, "s", "held")
+				done := make(chan error, 1)
+				go func() {
+					_, err := b.Store.Begin("s", "waiting", "worker").Commit(context.Background(), "waiting", finding("waiting"))
+					done <- err
+				}()
+				<-held
+				b.Faults.Arm(lastStep(end.name), fault)
+				end.run(b, pending)
+				testutil.FailErr(t, "waiting commit", <-done)
+				if got := b.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, end.want) {
+					t.Fatalf("applied %v, want %v", got, end.want)
+				}
+			})
+		}
+	}
+}
+
+// lastStep is the durable step that ends the hold. Recovery claims the record
+// before it sets it aside.
+func lastStep(end string) int {
+	if end == "set aside" {
+		return 2
+	}
+	return 1
 }

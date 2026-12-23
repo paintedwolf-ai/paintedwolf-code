@@ -73,8 +73,8 @@ const (
 	RootReplaced
 )
 
-// ErrRootBusy reports a root whose writer is live. Its writer settles the
-// record.
+// ErrRootBusy reports a root whose writer is live. The writer may still be
+// between its root and its requests, so the record is left for a later recovery.
 var ErrRootBusy = errors.New("root has a live writer")
 
 // Roots opens the root files that records name.
@@ -115,7 +115,8 @@ type Store struct {
 
 	mu   sync.Mutex
 	live map[callKey]*liveCall
-	// moved is closed and replaced whenever a record leaves the prepared state.
+	// moved is closed and replaced after every write that may end a hold. A write
+	// whose answer was lost counts, because it may have taken effect.
 	moved chan struct{}
 }
 

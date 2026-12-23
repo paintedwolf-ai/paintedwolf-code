@@ -44,6 +44,10 @@ var (
 // Faults counts durable steps, on the main database and on roots alike, and
 // injects one fault at one of them.
 type Faults struct {
+	// OnRollback runs after each transaction the host gave up. Set it before the
+	// database is used.
+	OnRollback func()
+
 	mu       sync.Mutex
 	at       int
 	fault    Fault
@@ -200,5 +204,9 @@ func (t *transaction) Commit() error {
 
 func (t *transaction) Rollback() error {
 	t.conn.inTx = false
-	return t.Tx.Rollback()
+	err := t.Tx.Rollback()
+	if t.conn.faults.OnRollback != nil {
+		t.conn.faults.OnRollback()
+	}
+	return err
 }

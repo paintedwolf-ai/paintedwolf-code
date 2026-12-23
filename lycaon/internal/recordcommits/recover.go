@@ -159,13 +159,10 @@ func (s *Store) setAside(ctx context.Context, r Record, reason SetAside) error {
 	if r.SetAside == reason {
 		return nil
 	}
-	err := one(s.queries.SetAsideRecordCommit(ctx, db.SetAsideRecordCommitParams{
+	defer s.announce()
+	return one(s.queries.SetAsideRecordCommit(ctx, db.SetAsideRecordCommitParams{
 		SetAside: string(reason), SessionID: r.SessionID, OperationID: r.OperationID, Position: r.Position, State: string(r.State), Fence: r.fence,
 	}))
-	if err == nil {
-		s.announce()
-	}
-	return err
 }
 
 // ErrNotSetAside reports a record that recovery can still settle, or that is
@@ -191,9 +188,9 @@ func (s *Store) Discard(ctx context.Context, k Key, by string) (Record, error) {
 	if r.endPart {
 		next.EndOutcome = discarded
 	}
+	defer s.announce()
 	if err := decide(ctx, s.queries, r, next); err != nil {
 		return Record{}, err
 	}
-	s.announce()
 	return next, nil
 }
