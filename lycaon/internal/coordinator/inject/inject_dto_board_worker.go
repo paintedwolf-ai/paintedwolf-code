@@ -284,14 +284,14 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		}
 	}
 	occurrence := map[string]any{
-		"pack_sentinel":         data.PackSentinel,
-		"now_line":              data.NowLine,
-		"omit_delegation":       data.OmitDelegation,
-		"include_scan_legend":   data.IncludeScanLegend,
-		"orientation_roots":     orientationRoots,
-		"root_omitted_count":    data.RootOmittedCount,
-		"workers_omitted":       data.WorkersOmitted,
-		"lines":                 lines,
+		"pack_sentinel":       data.PackSentinel,
+		"now_line":            data.NowLine,
+		"omit_delegation":     data.OmitDelegation,
+		"include_scan_legend": data.IncludeScanLegend,
+		"orientation_roots":   orientationRoots,
+		"root_omitted_count":  data.RootOmittedCount,
+		"workers_omitted":     data.WorkersOmitted,
+		"lines":               lines,
 		"scan_coverage_query": data.ScanCoverageQuery,
 	}
 	return prompts.Vars(data.Reader, occurrence)

@@ -754,7 +754,14 @@
         "compact",
         "full",
         "forensic"
-      ]
+      ],
+      "groups": {
+        "lists_workers": [
+          "compact",
+          "full",
+          "forensic"
+        ]
+      }
     },
     "BriefingAttemptStatus": {
       "values": [

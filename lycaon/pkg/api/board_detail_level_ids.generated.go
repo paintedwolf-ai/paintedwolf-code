@@ -24,3 +24,18 @@ var allBoardDetailLevelValues = []BoardDetailLevel{
 func AllBoardDetailLevelValues() []BoardDetailLevel {
 	return append([]BoardDetailLevel(nil), allBoardDetailLevelValues...)
 }
+
+// IsListsWorkers reports whether the value is in the lists_workers group: The
+// read names its workers and the active workflow run.
+func (v BoardDetailLevel) IsListsWorkers() bool {
+	switch v {
+	case BoardDetailLevelCompact, BoardDetailLevelFull, BoardDetailLevelForensic:
+		return true
+	}
+	return false
+}
+
+// BoardDetailLevelListsWorkersValues returns the lists_workers group in vocab order.
+func BoardDetailLevelListsWorkersValues() []BoardDetailLevel {
+	return []BoardDetailLevel{BoardDetailLevelCompact, BoardDetailLevelFull, BoardDetailLevelForensic}
+}
