@@ -143,7 +143,8 @@ func (l *Lineage) CarriedBy(jobIDs ...string) (carriers []Result, unread []strin
 }
 
 // Landings returns the unsettled landings that jobID shares changes with: those
-// it carries, and those that carry it.
+// it carries, and those that carry it. A landing whose lineage cannot be read
+// counts, because it may carry it.
 func (l *Lineage) Landings(jobID string) ([]string, error) {
 	r, err := l.result(jobID)
 	if err != nil {
@@ -163,10 +164,15 @@ func (l *Lineage) Landings(jobID string) ([]string, error) {
 		}
 		return toParents, nil
 	})
-	carriers, _ := l.CarriedBy(jobID)
+	carriers, unread := l.CarriedBy(jobID)
 	for _, carrier := range carriers {
 		if carrier.Status == api.WorkerMergeStatusApplying {
 			found = append(found, carrier.JobID)
+		}
+	}
+	for _, id := range unread {
+		if l.byJob[id].Status == api.WorkerMergeStatusApplying {
+			found = append(found, id)
 		}
 	}
 	return found, err

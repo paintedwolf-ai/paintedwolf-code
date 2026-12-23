@@ -271,6 +271,7 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		{JobID: "a", CheckpointID: "cp-a", Status: api.WorkerMergeStatusPending},
 		{JobID: "b", CheckpointID: "cp-b", Status: api.WorkerMergeStatusPending},
 		{JobID: "c", StartsFrom: []string{"cp-a"}},
+		{JobID: "d", CheckpointID: "cp-d", Status: api.WorkerMergeStatusApplying},
 	}, func(id string) (resultlineage.Checkpoint, error) {
 		parents, ok := stored[id]
 		if !ok {
@@ -287,7 +288,10 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 	if line, err := lineage.Of("b"); err == nil {
 		t.Errorf("an unreadable start answered %+v", line)
 	}
-	if carriers, unread := lineage.CarriedBy("a"); len(carriers) != 1 || carriers[0].JobID != "c" || !slices.Equal(unread, []string{"b"}) {
+	if carriers, unread := lineage.CarriedBy("a"); len(carriers) != 1 || carriers[0].JobID != "c" || !slices.Equal(unread, []string{"b", "d"}) {
 		t.Errorf("carried by %v, unread %v", carriers, unread)
+	}
+	if landings, err := lineage.Landings("a"); err != nil || !slices.Equal(landings, []string{"d"}) {
+		t.Errorf("landings in the way: %v, %v", landings, err)
 	}
 }
