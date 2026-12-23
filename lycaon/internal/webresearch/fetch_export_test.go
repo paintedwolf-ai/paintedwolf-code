@@ -232,7 +232,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	if string(savedBytes) != longBody {
 		t.Fatalf("saved full.txt length = %d, want %d", len(savedBytes), len(longBody))
 	}
-	assess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-fetch", "full.txt", true)
+	assess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-fetch", "full.txt")
 	testutil.FailErr(t, "inspect full.txt custody", err)
 	if !assess.Found || !assess.ExternalUntrusted || assess.Custody != scratchexport.CustodyExternal || !assess.ExactMappingValid {
 		t.Fatalf("unexpected custody for fetch_url export: %+v", assess)

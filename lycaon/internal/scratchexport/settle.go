@@ -12,17 +12,16 @@ import (
 // and never changes the outcome. The only failure is a destination that does
 // not hold the saved bytes.
 func (p *Publisher) settleVisible(ctx context.Context, at exportFolders, intent PublicationIntent) (ExportOutcome, error) {
-	version, err := verifyPublishedRegularFile(at.scratch, intent.DestRel, intent.Bytes, intent.StagedIdentity, intent.SHA256)
+	err := verifyPublishedRegularFile(at.scratch, intent.DestRel, intent.Bytes, intent.StagedIdentity, intent.SHA256)
 	if errors.Is(err, ErrProvenanceMismatch) {
 		return ExportOutcome{}, err
 	}
 	if err != nil {
-		// The rename moved this very file. Without its version, its origin
-		// counts and exact source mapping does not.
+		// The rename moved this very file, so it is saved even if it cannot be
+		// read back now.
 		warnExport(ctx, intent, "read back a saved result", err)
-		version = FileVersion{EntryIdentity: intent.StagedIdentity}
 	}
-	receipt := buildReceipt(intent, version)
+	receipt := buildReceipt(intent)
 	intent.Receipt = &receipt
 	return p.recordPublished(ctx, at, intent)
 }
@@ -32,7 +31,7 @@ func (p *Publisher) settleVisible(ctx context.Context, at exportFolders, intent 
 func (p *Publisher) recordPublished(ctx context.Context, at exportFolders, intent PublicationIntent) (ExportOutcome, error) {
 	outcome := NewExportSuccess(*intent.Receipt)
 	outcome.ResponseBody = intent.ResponseBody
-	originErr := p.recordOrigin(at, intent, intent.Receipt.FileVersion)
+	originErr := p.recordOrigin(at, intent)
 	var intentErr error
 	if intent.State != intentPublished {
 		intent.State = intentPublished
@@ -54,8 +53,8 @@ func (p *Publisher) recordPublished(ctx context.Context, at exportFolders, inten
 
 // recordOrigin binds the origin of a saved file to its path. A record another
 // export left there stays only while its own file is still in place.
-func (p *Publisher) recordOrigin(at exportFolders, intent PublicationIntent, version FileVersion) error {
-	rec := buildOriginRecord(intent, version)
+func (p *Publisher) recordOrigin(at exportFolders, intent PublicationIntent) error {
+	rec := buildOriginRecord(intent)
 	if intent.Renamed {
 		rec = joinOrigins([]OriginRecord{rec})
 	}
@@ -70,9 +69,8 @@ func (p *Publisher) recordOrigin(at exportFolders, intent PublicationIntent, ver
 	if matches, _ := verifyFileMatchesIntent(at.scratch, intent.DestRel, intent); matches {
 		return p.Provenance.Record(at.meta, rec)
 	}
-	current, err := inspectCommittedRecord(at.scratch, intent.DestRel, old, true)
-	if err != nil || !current.Mutated {
-		return err
+	if unchanged, _ := holdsSavedFile(at.scratch, intent.DestRel, old.EntryIdentity, old.SHA256, old.Bytes); unchanged {
+		return nil
 	}
 	return p.Provenance.Record(at.meta, joinOrigins([]OriginRecord{rec, old}))
 }
@@ -116,7 +114,7 @@ func (p *Publisher) settleFailed(ctx context.Context, at exportFolders, intent P
 		err = errors.Join(err, fmt.Errorf("%w: %w", ErrCleanupFailed, cleanupErr))
 	}
 	if intent.Renamed {
-		err = errors.Join(err, p.recordOrigin(at, intent, FileVersion{EntryIdentity: intent.StagedIdentity}))
+		err = errors.Join(err, p.recordOrigin(at, intent))
 	}
 	if err == nil {
 		err = intent.remove(at.meta)

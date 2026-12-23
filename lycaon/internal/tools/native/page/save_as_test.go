@@ -137,7 +137,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 	if !strings.Contains(string(savedRaw), "rendered-dashboard-body") || !strings.Contains(string(savedRaw), `"mime":"image/png"`) {
 		t.Fatalf("saved page-snap.json missing native state/artifact fields: %s", string(savedRaw))
 	}
-	assess, err := svc.Inspect(hostMetaDir, scratchDir, "sess-page", "page-snap.json", true)
+	assess, err := svc.Inspect(hostMetaDir, scratchDir, "sess-page", "page-snap.json")
 	testutil.FailErr(t, "inspect page-snap.json custody", err)
 	if !assess.Found || assess.Custody != scratchexport.CustodyExternal || !assess.ExternalUntrusted || assess.ExactMappingValid {
 		t.Fatalf("unexpected page-snap.json custody: %+v", assess)

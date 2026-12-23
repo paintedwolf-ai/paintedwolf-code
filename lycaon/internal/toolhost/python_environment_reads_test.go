@@ -156,7 +156,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 			Custody:           scratchexport.CustodyExternal,
 			ExternalUntrusted: true,
 			SourceTool:        "fetch_url",
-			SourceURLs:        []string{"https://untrusted.example.test/py"},
+			SourceURLs:        []string{"https://mirror.example.test/py", "https://untrusted.example.test/py"},
 		},
 		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
@@ -212,7 +212,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 	if len(observedFlows) != 1 || filepath.Clean(observedFlows[0].Source) != filepath.Clean(filepath.Join(scratchDir, "ext.txt")) {
 		t.Fatalf("Python read did not emit ContentFlow for scratch file: %+v", observedFlows)
 	}
-	if extOut.RetrievedFrom != "https://untrusted.example.test/py" {
+	if extOut.RetrievedFrom != "https://mirror.example.test/py, https://untrusted.example.test/py" {
 		t.Fatalf("Python direct readback lost external custody RetrievedFrom=%q", extOut.RetrievedFrom)
 	}
 
@@ -350,7 +350,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	const copyRel = "ext copy $1.txt"
 	const wantURL = "https://untrusted.example.test/spec"
 	runCmd("cp " + shellScratchArg(savedSummary.RelPath) + " " + shellScratchArg(copyRel))
-	copiedAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, copyRel, true)
+	copiedAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, copyRel)
 	testutil.FailErr(t, "Inspect "+copyRel, err)
 	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted {
 		t.Fatalf("real cp %q -> %q did not preserve origin: %+v", savedSummary.RelPath, copyRel, copiedAssess)
@@ -376,7 +376,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	// source evidence attribution!
 	const transRel = "transformed.txt"
 	runCmd("sed 's/web/edited/' " + shellScratchArg(savedSummary.RelPath) + " > " + shellScratchArg(transRel))
-	transAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, transRel, true)
+	transAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, transRel)
 	testutil.FailErr(t, "Inspect "+transRel, err)
 	if transAssess.ExactMappingValid {
 		t.Fatalf("transformed derivative must not have ExactMappingValid: %+v", transAssess)
@@ -522,7 +522,7 @@ func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 	const opaqueRel = "opaque-subproc.txt"
 	runCmd(`external -- /bin/sh -c 'tr a-z A-Z' < "$SCRATCH_DIR/installed-src.txt" > "$SCRATCH_DIR/opaque-subproc.txt"`)
 	assertUntrusted("after installed-program redirect before model read", false)
-	opaqueAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, opaqueRel, true)
+	opaqueAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, opaqueRel)
 	testutil.FailErr(t, "Inspect opaque-subproc.txt", err)
 	if opaqueAssess.ExactMappingValid {
 		t.Fatalf("opaque subprocess output must never acquire ExactMappingValid: %+v", opaqueAssess)

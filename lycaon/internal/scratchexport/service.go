@@ -142,11 +142,11 @@ func (s *Service) Publish(ctx context.Context, req ServiceRequest) (Receipt, err
 }
 
 // Inspect delegates to the host-authoritative provenance store.
-func (s *Service) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, verifyDigest bool) (CustodyAssessment, error) {
+func (s *Service) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string) (CustodyAssessment, error) {
 	if !s.available() {
 		return CustodyAssessment{}, ErrScratchUnavailable
 	}
-	return s.Publisher.Provenance.Inspect(hostMetaRoot, scratchRoot, sessionID, relPath, verifyDigest)
+	return s.Publisher.Provenance.Inspect(hostMetaRoot, scratchRoot, sessionID, relPath)
 }
 
 // RecordDerivedCopy binds host-authoritative provenance for a scratch file
@@ -165,11 +165,11 @@ func (s *Service) RecordDerivedCopy(hostMetaRoot, scratchRoot string, src Origin
 	if err != nil {
 		return OriginRecord{}, err
 	}
-	ver, sha, size, err := InspectFileVersionAndDigest(scratchRoot, dest.RelPath)
+	identity, sha, size, err := describeScratchFile(scratchRoot, dest.RelPath)
 	if err != nil {
 		return OriginRecord{}, err
 	}
-	derived := DeriveFromCopy(src, dest.RelPath, exactCopy, ver, sha, size)
+	derived := DeriveFromCopy(src, dest.RelPath, exactCopy, identity, sha, size)
 	if err := s.Publisher.Provenance.Record(hostMetaRoot, derived); err != nil {
 		return OriginRecord{}, err
 	}

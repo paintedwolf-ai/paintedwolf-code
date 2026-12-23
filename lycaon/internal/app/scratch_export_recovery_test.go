@@ -169,7 +169,7 @@ func TestBootFinishesInterruptedExportsTheSessionMayStillWrite(t *testing.T) {
 				t.Fatalf("boot %d %s: file %q, %v with outcome %+v", boot+1, s.id, content, readErr, outcome)
 			}
 			if outcome.Succeeded {
-				custody, err := exports.Inspect(s.dirs.ExportMeta, s.dirs.Scratch, s.id, "interrupted.txt", true)
+				custody, err := exports.Inspect(s.dirs.ExportMeta, s.dirs.Scratch, s.id, "interrupted.txt")
 				testutil.FailErr(t, "inspect finished export", err)
 				if !custody.Found || custody.PendingIntent || !custody.ExternalUntrusted {
 					t.Fatalf("boot %d %s: custody %+v", boot+1, s.id, custody)

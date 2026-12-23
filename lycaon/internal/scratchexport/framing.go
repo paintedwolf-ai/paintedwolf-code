@@ -11,8 +11,8 @@ import (
 type Format string
 
 const (
-	FormatText  Format = "text"
-	FormatJSON  Format = "json"
+	FormatText Format = "text"
+	FormatJSON Format = "json"
 )
 
 // Valid reports whether f is a supported scratch export format.

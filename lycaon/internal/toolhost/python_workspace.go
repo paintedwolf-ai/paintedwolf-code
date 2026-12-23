@@ -52,7 +52,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 				if scratchExport == nil || metaDir == "" || sessionID == "" {
 					return nil
 				}
-				assessment, err := scratchExport.Inspect(metaDir, cleanScratch, sessionID, rel, true)
+				assessment, err := scratchExport.Inspect(metaDir, cleanScratch, sessionID, rel)
 				if err != nil {
 					return err
 				}

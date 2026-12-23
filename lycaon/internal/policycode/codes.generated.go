@@ -459,6 +459,7 @@ var (
 	ScratchExportInvalidDestination             = Code{"SCRATCH_EXPORT_INVALID_DESTINATION", api.ToolResultUiVisibilityBenign}
 	ScratchExportInvalidFormat                  = Code{"SCRATCH_EXPORT_INVALID_FORMAT", api.ToolResultUiVisibilityBenign}
 	ScratchExportNonRegularTarget               = Code{"SCRATCH_EXPORT_NON_REGULAR_TARGET", api.ToolResultUiVisibilityBenign}
+	ScratchExportOperationUnfinished            = Code{"SCRATCH_EXPORT_OPERATION_UNFINISHED", api.ToolResultUiVisibilityBenign}
 	ScratchExportOutcomePersistenceFailed       = Code{"SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED", api.ToolResultUiVisibilityBenign}
 	ScratchExportParentMissing                  = Code{"SCRATCH_EXPORT_PARENT_MISSING", api.ToolResultUiVisibilityBenign}
 	ScratchExportParentNotDirectory             = Code{"SCRATCH_EXPORT_PARENT_NOT_DIRECTORY", api.ToolResultUiVisibilityBenign}

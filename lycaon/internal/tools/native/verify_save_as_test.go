@@ -129,7 +129,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	if !strings.Contains(string(savedBytes), "verify-ok") {
 		t.Fatalf("saved verify.json missing stdout: %s", string(savedBytes))
 	}
-	assess, err := svc.Inspect(hostMetaDir, scratchDir, f.Session, "verify.json", true)
+	assess, err := svc.Inspect(hostMetaDir, scratchDir, f.Session, "verify.json")
 	testutil.FailErr(t, "inspect verify.json custody", err)
 	if !assess.Found || assess.Custody != scratchexport.CustodyMixed || !assess.ExternalUntrusted || assess.ExactMappingValid {
 		t.Fatalf("verify.json must bind conservative CustodyMixed + ExternalUntrusted + ExactMappingValid=false: %+v", assess)
@@ -429,7 +429,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	if !strings.Contains(string(savedRaw), cmdSentinel) {
 		t.Fatalf("verify-parked.json missing command output: %s", string(savedRaw))
 	}
-	assess1, err := svc.Inspect(metaDir, scratchDir, f.Session, "verify-parked.json", true)
+	assess1, err := svc.Inspect(metaDir, scratchDir, f.Session, "verify-parked.json")
 	testutil.FailErr(t, "Inspect verify-parked.json", err)
 	if !assess1.Found || !assess1.ExternalUntrusted || assess1.ExactMappingValid {
 		t.Fatalf("unexpected verify custody: %+v", assess1)

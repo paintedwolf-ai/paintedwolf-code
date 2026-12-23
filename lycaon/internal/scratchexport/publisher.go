@@ -147,7 +147,7 @@ func (p *Publisher) stage(ctx context.Context, at exportFolders, req ServiceRequ
 	}
 	p.reach("after_stage")
 	if req.FormatResponse != nil {
-		intent.ResponseBody, err = req.FormatResponse(buildReceipt(*intent, FileVersion{}))
+		intent.ResponseBody, err = req.FormatResponse(buildReceipt(*intent))
 		if err != nil {
 			return fmt.Errorf("format export response: %w", err)
 		}

@@ -64,7 +64,8 @@ A tool whose catalog entry declares `save_as` can write its full result to a new
 - **The reply says what is on disk.** The result is staged, then renamed into place. Until the rename a stop or an error leaves no file; after it the save has happened, and a stop changes neither the file nor the reply.
 - **Permission is asked right before the file appears**, also when a save interrupted by an app stop is finished at the next start.
 - **Room is what the folder holds.** Every file in scratch counts. A result that can be cut is cut to the room that is left, and deleting files makes room again.
-- **Origin stays with the file.** A saved result that came from outside stays marked as such after a restart and after edits.
+- **Origin stays with the file.** A saved result that came from outside stays marked as such after a restart and after edits. Commands and Python name the same source for it, and only its digest shows that it is unchanged.
+- **A saved check still says how it ended.** The reply to `verify` with `save_as` gives the exit code whether the call, its background program or a restart settles it, and the verdict where one was recorded. A check that was stopped has no result: the reply says so and no file appears.
 - **A repeated call returns the recorded reply** and does not run the tool again.
 
 ## Python

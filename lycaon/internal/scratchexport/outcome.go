@@ -19,7 +19,6 @@ type Receipt struct {
 	ProducerTruncated bool        `json:"producer_truncated,omitempty"`
 	ExportTruncated   bool        `json:"export_truncated,omitempty"`
 	Continuation      any         `json:"continuation,omitempty"`
-	FileVersion       FileVersion `json:"file_version"`
 }
 
 // ExportOutcome is what an invocation's save_as did. ResponseBody is the reply

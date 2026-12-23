@@ -184,7 +184,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 		return toolcontract.ProducerResult{Status: 0}, nil
 	})
 	testutil.FailErr(t, "cp ext.txt -> ext-copy.txt", err)
-	copiedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-copy.txt", true)
+	copiedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-copy.txt")
 	testutil.FailErr(t, "Inspect ext-copy.txt", err)
 	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted || !slices.Contains(copiedAssess.SourceURLs, "https://untrusted.example.test/data") {
 		t.Fatalf("exact cp did not retain origin/exact mapping: %+v", copiedAssess)
@@ -204,7 +204,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 		return toolcontract.ProducerResult{Status: 0}, nil
 	})
 	testutil.FailErr(t, "mv ext-copy.txt -> ext-moved.txt", err)
-	movedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-moved.txt", true)
+	movedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-moved.txt")
 	testutil.FailErr(t, "Inspect ext-moved.txt", err)
 	if !movedAssess.Found || movedAssess.ExactMappingValid || !movedAssess.ExternalUntrusted {
 		t.Fatalf("mv must invalidate ExactMappingValid while retaining ExternalUntrusted: %+v", movedAssess)
@@ -213,7 +213,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	// 5. Mutation/substitution of ext.txt invalidates verified attribution while
 	// preserving conservative ExternalUntrusted custody!
 	testutil.FailErr(t, "mutate ext.txt", os.WriteFile(srcAbs, []byte("mutated bytes\n"), 0o600))
-	mutAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext.txt", true)
+	mutAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext.txt")
 	testutil.FailErr(t, "Inspect mutated ext.txt", err)
 	if !mutAssess.Mutated || mutAssess.ExactMappingValid || !mutAssess.ExternalUntrusted {
 		t.Fatalf("mutated file must lose ExactMappingValid and retain ExternalUntrusted: %+v", mutAssess)
@@ -221,7 +221,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 
 	// 6. Opaque subprocess output cannot acquire verified attribution!
 	testutil.FailErr(t, "write opaque subprocess file", os.WriteFile(filepath.Join(scratchDir, "opaque.txt"), []byte("subprocess output\n"), 0o600))
-	opaqueAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "opaque.txt", true)
+	opaqueAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "opaque.txt")
 	testutil.FailErr(t, "Inspect opaque.txt", err)
 	if opaqueAssess.Found || opaqueAssess.ExactMappingValid {
 		t.Fatalf("opaque subprocess output must never acquire verified attribution: %+v", opaqueAssess)

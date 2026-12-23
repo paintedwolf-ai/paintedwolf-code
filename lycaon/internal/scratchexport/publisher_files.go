@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 )
 
-func buildReceipt(intent PublicationIntent, version FileVersion) Receipt {
+func buildReceipt(intent PublicationIntent) Receipt {
 	return Receipt{
 		SavedPath:         intent.DisplayPath,
 		RelPath:           intent.DestRel,
@@ -27,7 +27,6 @@ func buildReceipt(intent PublicationIntent, version FileVersion) Receipt {
 		ProducerTruncated: intent.ProducerTruncated,
 		ExportTruncated:   intent.ExportTruncated,
 		Continuation:      intent.Continuation,
-		FileVersion:       version,
 	}
 }
 
@@ -49,55 +48,55 @@ func verifyStagedRegularFile(scratchRoot, stagedRel string, expectedBytes int64)
 	return fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
 }
 
-func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64, expectedIdentity, expectedSHA string) (FileVersion, error) {
+func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64, expectedIdentity, expectedSHA string) error {
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
-		return FileVersion{}, err
+		return err
 	}
 	defer func() { _ = root.Close() }()
 
 	st, err := root.Stat(destRel, false, nil)
 	if errors.Is(err, fs.ErrNotExist) {
-		return FileVersion{}, fmt.Errorf("%w: published file is gone", ErrProvenanceMismatch)
+		return fmt.Errorf("%w: published file is gone", ErrProvenanceMismatch)
 	}
 	if err != nil {
-		return FileVersion{}, err
+		return err
 	}
 	if !st.Mode.IsRegular() || (st.POSIX && st.Links != 1) || st.Size != expectedBytes {
-		return FileVersion{}, fmt.Errorf("%w: published file verification failed", ErrProvenanceMismatch)
+		return fmt.Errorf("%w: published file verification failed", ErrProvenanceMismatch)
 	}
 	f, err := root.Open(destRel)
 	if err != nil {
-		return FileVersion{}, err
+		return err
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return FileVersion{}, err
+		return err
 	}
 	if info.Size() != expectedBytes {
-		return FileVersion{}, fmt.Errorf("%w: published size %d differs from staged %d", ErrProvenanceMismatch, info.Size(), expectedBytes)
+		return fmt.Errorf("%w: published size %d differs from staged %d", ErrProvenanceMismatch, info.Size(), expectedBytes)
 	}
-	version, err := captureFileVersion(filepath.Join(scratchRoot, filepath.FromSlash(destRel)), info)
+	identity, err := fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(destRel)))
 	if err != nil {
-		return FileVersion{}, err
+		return err
 	}
-	if expectedIdentity != "" && !fspath.SameEntryAcrossRestart(expectedIdentity, version.EntryIdentity) {
-		return FileVersion{}, fmt.Errorf("%w: published entry identity differs from staged file", ErrProvenanceMismatch)
+	if expectedIdentity != "" && !fspath.SameEntryAcrossRestart(expectedIdentity, identity) {
+		return fmt.Errorf("%w: published entry identity differs from staged file", ErrProvenanceMismatch)
 	}
 	if expectedSHA != "" {
 		digest, err := hashReader(f)
 		if err != nil {
-			return FileVersion{}, err
+			return err
 		}
 		if digest != expectedSHA {
-			return FileVersion{}, fmt.Errorf("%w: published digest differs from staged file", ErrProvenanceMismatch)
+			return fmt.Errorf("%w: published digest differs from staged file", ErrProvenanceMismatch)
 		}
 	}
-	return version, nil
+	return nil
 }
 
-func buildOriginRecord(intent PublicationIntent, version FileVersion) OriginRecord {
+func buildOriginRecord(intent PublicationIntent) OriginRecord {
 	origin := NormalizeOrigin(intent.Origin)
 	return OriginRecord{
 		SessionID:         intent.SessionID,
@@ -107,7 +106,7 @@ func buildOriginRecord(intent PublicationIntent, version FileVersion) OriginReco
 		Format:            intent.Format,
 		SHA256:            intent.SHA256,
 		Bytes:             intent.Bytes,
-		FileVersion:       version,
+		EntryIdentity:     intent.StagedIdentity,
 		Custody:           origin.Custody,
 		ExternalUntrusted: origin.ExternalUntrusted,
 		SourceTool:        origin.SourceTool,

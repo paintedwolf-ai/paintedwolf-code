@@ -148,6 +148,13 @@ func leftStaging(at exportFolders, intent PublicationIntent) bool {
 // verifyFileMatchesIntent reports whether relPath is the very file intent
 // staged, and whether anything is there at all.
 func verifyFileMatchesIntent(scratchRoot, relPath string, intent PublicationIntent) (matches bool, exists bool) {
+	return holdsSavedFile(scratchRoot, relPath, intent.StagedIdentity, intent.SHA256, intent.Bytes)
+}
+
+// holdsSavedFile reports whether relPath still is the file an export saved: the
+// same entry with the same bytes. Only the digest shows that; a file's times and
+// size do not.
+func holdsSavedFile(scratchRoot, relPath, identity, wantDigest string, size int64) (matches bool, exists bool) {
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
 		return false, false
@@ -158,11 +165,11 @@ func verifyFileMatchesIntent(scratchRoot, relPath string, intent PublicationInte
 	if err != nil {
 		return false, !errors.Is(err, fs.ErrNotExist)
 	}
-	if intent.StagedIdentity == "" || !st.Mode.IsRegular() || (st.POSIX && st.Links != 1) || st.Size != intent.Bytes {
+	if identity == "" || !st.Mode.IsRegular() || (st.POSIX && st.Links != 1) || st.Size != size {
 		return false, true
 	}
 	actualIdentity, err := fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(relPath)))
-	if err != nil || !fspath.SameEntryAcrossRestart(intent.StagedIdentity, actualIdentity) {
+	if err != nil || !fspath.SameEntryAcrossRestart(identity, actualIdentity) {
 		return false, true
 	}
 	f, err := root.Open(relPath)
@@ -172,5 +179,5 @@ func verifyFileMatchesIntent(scratchRoot, relPath string, intent PublicationInte
 	defer func() { _ = f.Close() }()
 
 	digest, err := hashReader(f)
-	return err == nil && digest == intent.SHA256, true
+	return err == nil && digest == wantDigest, true
 }

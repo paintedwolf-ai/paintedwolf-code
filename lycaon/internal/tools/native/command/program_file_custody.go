@@ -57,7 +57,7 @@ func (r *programRun) inspectScratchCustody(rel string) (scratchexport.CustodyAss
 	if scratchDir == "" || metaDir == "" || sessionID == "" {
 		return scratchexport.CustodyAssessment{}, false, nil
 	}
-	assessment, err := r.tc.Host.ScratchExport.Inspect(metaDir, scratchDir, sessionID, rel, true)
+	assessment, err := r.tc.Host.ScratchExport.Inspect(metaDir, scratchDir, sessionID, rel)
 	if err != nil {
 		return scratchexport.CustodyAssessment{}, false, err
 	}

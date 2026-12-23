@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,38 +31,32 @@ const (
 	CustodyOpaque CustodyClass = "opaque"
 )
 
-// FileVersion binds provenance metadata to one concrete regular file version.
-type FileVersion struct {
-	EntryIdentity string                  `json:"entry_identity"`
-	Stat          scratch.StatFingerprint `json:"stat"`
-}
-
 // OriginInput supplies producer-known origin and custody facts before publication.
 type OriginInput struct {
-	Custody           CustodyClass      `json:"custody"`
-	ExternalUntrusted bool              `json:"external_untrusted"`
-	SourceTool        string            `json:"source_tool,omitempty"`
-	SourceURLs        []string          `json:"source_urls,omitempty"`
-	ExactMappingValid bool              `json:"exact_mapping_valid"`
+	Custody           CustodyClass `json:"custody"`
+	ExternalUntrusted bool         `json:"external_untrusted"`
+	SourceTool        string       `json:"source_tool,omitempty"`
+	SourceURLs        []string     `json:"source_urls,omitempty"`
+	ExactMappingValid bool         `json:"exact_mapping_valid"`
 }
 
-// OriginRecord is the durable provenance record bound to session, file version,
+// OriginRecord is the durable provenance record bound to session, file identity
 // and digest under host authority (outside writable scratch).
 type OriginRecord struct {
-	SessionID         string            `json:"session_id"`
-	InvocationID      string            `json:"invocation_id"`
-	RelPath           string            `json:"rel_path"`
-	DisplayPath       string            `json:"display_path"`
-	Format            Format            `json:"format"`
-	SHA256            string            `json:"sha256"`
-	Bytes             int64             `json:"bytes"`
-	FileVersion       FileVersion       `json:"file_version"`
-	Custody           CustodyClass      `json:"custody"`
-	ExternalUntrusted bool              `json:"external_untrusted"`
-	SourceTool        string            `json:"source_tool,omitempty"`
-	SourceURLs        []string          `json:"source_urls,omitempty"`
-	ExactMappingValid bool              `json:"exact_mapping_valid"`
-	PublishedAt       string            `json:"published_at,omitempty"`
+	SessionID         string       `json:"session_id"`
+	InvocationID      string       `json:"invocation_id"`
+	RelPath           string       `json:"rel_path"`
+	DisplayPath       string       `json:"display_path"`
+	Format            Format       `json:"format"`
+	SHA256            string       `json:"sha256"`
+	Bytes             int64        `json:"bytes"`
+	EntryIdentity     string       `json:"entry_identity"`
+	Custody           CustodyClass `json:"custody"`
+	ExternalUntrusted bool         `json:"external_untrusted"`
+	SourceTool        string       `json:"source_tool,omitempty"`
+	SourceURLs        []string     `json:"source_urls,omitempty"`
+	ExactMappingValid bool         `json:"exact_mapping_valid"`
+	PublishedAt       string       `json:"published_at,omitempty"`
 }
 
 // CustodyAssessment reports the verified custody state of a scratch file.
@@ -143,11 +136,11 @@ func NormalizeOrigin(in OriginInput) OriginInput {
 // DeriveFromCopy computes conservative custody for a scratch file copied or
 // derived from src. Only an exact copy of an unmodified source keeps its exact
 // mapping; every other result keeps the external origin alone.
-func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newVersion FileVersion, newSHA256 string, newBytes int64) OriginRecord {
+func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newIdentity, newSHA256 string, newBytes int64) OriginRecord {
 	dest := src
 	dest.RelPath = destRel
 	dest.DisplayPath = projectroot.ScratchAddress(destRel)
-	dest.FileVersion = newVersion
+	dest.EntryIdentity = newIdentity
 	dest.SHA256 = newSHA256
 	dest.Bytes = newBytes
 	dest.SourceURLs = append([]string(nil), src.SourceURLs...)
@@ -218,7 +211,7 @@ func (ProvenanceStore) Load(hostMetaRoot, sessionID, relPath string) (OriginReco
 // so a visible file always has at least one of them. An export whose file is
 // there governs it; otherwise a record that still matches does; otherwise every
 // origin the file may have had counts.
-func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, verifyDigest bool) (CustodyAssessment, error) {
+func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string) (CustodyAssessment, error) {
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
 		return CustodyAssessment{}, err
 	}
@@ -243,16 +236,16 @@ func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath s
 		if !exists {
 			continue
 		}
-		origin := buildOriginRecord(intent, FileVersion{EntryIdentity: intent.StagedIdentity})
+		origin := buildOriginRecord(intent)
 		if matches && intent.State != intentFailed {
 			return assessOrigin(origin, false, true), nil
 		}
 		possible = append(possible, origin)
 	}
 	if recorded {
-		committed, err := inspectCommittedRecord(scratchRoot, dest.RelPath, rec, verifyDigest)
-		if err != nil || !committed.Mutated || len(possible) == 0 {
-			return committed, err
+		unchanged, _ := holdsSavedFile(scratchRoot, dest.RelPath, rec.EntryIdentity, rec.SHA256, rec.Bytes)
+		if unchanged || len(possible) == 0 {
+			return assessOrigin(rec, !unchanged, false), nil
 		}
 		possible = append(possible, rec)
 	}
@@ -300,39 +293,6 @@ func joinOrigins(origins []OriginRecord) OriginRecord {
 	return joined
 }
 
-func inspectCommittedRecord(scratchRoot, relPath string, rec OriginRecord, verifyDigest bool) (CustodyAssessment, error) {
-	root, err := fseffect.OpenReadRoot(scratchRoot)
-	if err != nil {
-		return CustodyAssessment{}, err
-	}
-	defer func() { _ = root.Close() }()
-
-	mutated := false
-	st, statErr := root.Stat(relPath, false, nil)
-	if statErr != nil || !st.Mode.IsRegular() || (st.POSIX && st.Links > 1) {
-		mutated = true
-	} else {
-		f, openErr := root.Open(relPath)
-		if openErr != nil {
-			mutated = true
-		} else {
-			info, infoErr := f.Stat()
-			liveVersion, verErr := captureFileVersion(filepath.Join(scratchRoot, filepath.FromSlash(relPath)), info)
-			if infoErr != nil || verErr != nil || liveVersion != rec.FileVersion || info.Size() != rec.Bytes {
-				mutated = true
-			} else if verifyDigest {
-				digest, hashErr := hashReader(f)
-				if hashErr != nil || digest != rec.SHA256 {
-					mutated = true
-				}
-			}
-			_ = f.Close()
-		}
-	}
-
-	return assessOrigin(rec, mutated, false), nil
-}
-
 func conservativeMutatedCustody(base CustodyClass, external bool) CustodyClass {
 	if external || base == CustodyExternal || base == CustodyMixed {
 		if base == CustodyMixed {
@@ -366,21 +326,6 @@ func provenanceRelPath(relPath string) string {
 	return provenanceDir + "/" + hex.EncodeToString(sum[:]) + ".json"
 }
 
-func captureFileVersion(absPath string, info fs.FileInfo) (FileVersion, error) {
-	if info == nil {
-		return FileVersion{}, fmt.Errorf("%w: missing file info", ErrProvenanceMismatch)
-	}
-	identity, err := fspath.EntryIdentity(absPath)
-	if err != nil {
-		return FileVersion{}, err
-	}
-	fp, ok := scratch.StatFingerprintFromInfo(info)
-	if !ok {
-		return FileVersion{}, fmt.Errorf("%w: stat fingerprint unavailable", ErrProvenanceMismatch)
-	}
-	return FileVersion{EntryIdentity: identity, Stat: fp}, nil
-}
-
 func hashReader(r io.Reader) (string, error) {
 	h := sha256.New()
 	if _, err := io.Copy(h, r); err != nil {
@@ -389,38 +334,29 @@ func hashReader(r io.Reader) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// InspectFileVersionAndDigest opens a regular file under scratchRoot via a
-// rooted descriptor and returns its FileVersion, SHA-256 hex digest, and byte
-// length. Symlinks and non-regular files are rejected.
-func InspectFileVersionAndDigest(scratchRoot, relPath string) (FileVersion, string, int64, error) {
-	dest, err := scratch.NormalizeDestination(relPath)
-	if err != nil {
-		return FileVersion{}, "", 0, err
-	}
+// describeScratchFile returns the identity, digest and size of the regular file
+// at relPath. Symlinks and other entries are refused.
+func describeScratchFile(scratchRoot, relPath string) (identity, digest string, size int64, err error) {
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
-		return FileVersion{}, "", 0, err
+		return "", "", 0, err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.Open(filepath.FromSlash(dest.RelPath))
+	f, err := root.Open(filepath.FromSlash(relPath))
 	if err != nil {
-		return FileVersion{}, "", 0, err
+		return "", "", 0, err
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return FileVersion{}, "", 0, err
+		return "", "", 0, err
 	}
 	if !info.Mode().IsRegular() {
-		return FileVersion{}, "", 0, ErrNonRegularTarget
+		return "", "", 0, ErrNonRegularTarget
 	}
-	ver, err := captureFileVersion(filepath.Join(scratchRoot, filepath.FromSlash(dest.RelPath)), info)
-	if err != nil {
-		return FileVersion{}, "", 0, err
+	if identity, err = fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(relPath))); err != nil {
+		return "", "", 0, err
 	}
-	sha, err := hashReader(f)
-	if err != nil {
-		return FileVersion{}, "", 0, err
-	}
-	return ver, sha, info.Size(), nil
+	digest, err = hashReader(f)
+	return identity, digest, info.Size(), err
 }

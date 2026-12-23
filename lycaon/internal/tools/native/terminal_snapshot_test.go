@@ -289,7 +289,7 @@ func TestTerminalSnapshotSaveAsRealCapturePreservesVisualCustodyReplayAndLateFai
 	if savedSnap.Surface != "tui" || !savedSnap.State.AltScreen || !strings.HasPrefix(strings.TrimRight(savedSnap.Snapshot.Lines[0], " "), "TERM-SAVEAS-HEADER") {
 		t.Fatalf("saved term-snap.json missing native state/grid: %+v", savedSnap)
 	}
-	assess, err := svc.Inspect(hostMetaDir, scratchDir, "sess-term-saveas", "term-snap.json", true)
+	assess, err := svc.Inspect(hostMetaDir, scratchDir, "sess-term-saveas", "term-snap.json")
 	testutil.FailErr(t, "inspect term-snap.json custody", err)
 	if !assess.Found || assess.Custody != scratchexport.CustodyMixed || !assess.ExternalUntrusted || assess.ExactMappingValid {
 		t.Fatalf("term-snap.json must bind conservative CustodyMixed + ExternalUntrusted + ExactMappingValid=false: %+v", assess)

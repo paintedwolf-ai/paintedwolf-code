@@ -2633,6 +2633,11 @@
       "emit": "guard:scratch_export",
       "summary": "That path in $scratch is a folder or a special file."
     },
+    "SCRATCH_EXPORT_OPERATION_UNFINISHED": {
+      "category": "recoverable",
+      "emit": "guard:scratch_export",
+      "summary": "The call stopped before it had a result, so nothing was saved to $scratch."
+    },
     "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED": {
       "category": "recoverable",
       "emit": "guard:scratch_export",

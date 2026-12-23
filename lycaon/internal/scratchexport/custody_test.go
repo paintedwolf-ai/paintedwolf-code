@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,7 +27,8 @@ func requireExternal(t *testing.T, when string, got CustodyAssessment) {
 
 // From the moment an external result is visible, at every step after that, after
 // a restart at any of them and after an edit by hand, a reader learns where it
-// came from, and an edited file is never taken for an exact copy. That holds too
+// came from, and an edited file is never taken for an exact copy, whatever its
+// size and times say. That holds too
 // when an earlier local export left its record at the same path.
 func TestVisibleExternalResultAlwaysNamesItsOrigin(t *testing.T) {
 	const dest = "page.txt"
@@ -63,15 +65,22 @@ func TestVisibleExternalResultAlwaysNamesItsOrigin(t *testing.T) {
 						f.publishUntilCrash(pub, req, crash)
 					}
 					pub.reached = nil
+					if _, there := f.saved(dest); there {
+						later := time.Now().Add(time.Hour)
+						testutil.FailErr(t, "touch the file", os.Chtimes(filepath.Join(f.at.scratch, dest), later, later))
+						check("after a touch", false)
+					}
 					_, visible := f.saved(dest)
 					edited := editFirst && visible
 					if edited {
-						f.put(dest, "edited by hand")
+						f.editKeepingSizeAndTimes(dest)
 					}
 					check("before recovery", edited)
 					f.recoverSession(pub, allowRecovery)
 					check("after recovery", edited)
-					f.put(dest, "edited by hand")
+					if visible && !edited {
+						f.editKeepingSizeAndTimes(dest)
+					}
 					if visible {
 						check("after a later edit", true)
 					}
@@ -91,7 +100,7 @@ func TestInspectionDuringSettlementFindsTheOrigin(t *testing.T) {
 		settled = true
 		f.recoverSession(pub, allowRecovery)
 	}}
-	got, err := store.Inspect(f.at.meta, f.at.scratch, testSession, "page.txt", true)
+	got, err := store.Inspect(f.at.meta, f.at.scratch, testSession, "page.txt")
 	testutil.FailErr(t, "inspect", err)
 	requireExternal(t, "while it settles", got)
 	if !settled || len(f.intents()) != 0 {
@@ -113,7 +122,7 @@ func TestUnreadableRecordsAreErrors(t *testing.T) {
 			f.publishUntilCrash(pub, req, "after_rename")
 			intent := filepath.Join(f.at.meta, intentsSubdir, f.intents()[0])
 			testutil.FailErr(t, "damage the intent", os.WriteFile(intent, content, 0o600))
-			if _, err := pub.Provenance.Inspect(f.at.meta, f.at.scratch, testSession, "page.txt", true); !errors.Is(err, errRecordUnreadable) {
+			if _, err := pub.Provenance.Inspect(f.at.meta, f.at.scratch, testSession, "page.txt"); !errors.Is(err, errRecordUnreadable) {
 				t.Fatalf("inspect = %v, want an unreadable record", err)
 			}
 			if _, err := pub.Publish(t.Context(), req); !errors.Is(err, errRecordUnreadable) || f.produced.Load() != 1 {
@@ -140,7 +149,7 @@ func TestExportRecordsStayPrivateToTheirSession(t *testing.T) {
 	pub := f.publisher(4096)
 	_, err := pub.Publish(t.Context(), f.request("inv", "out.txt", "content"))
 	testutil.FailErr(t, "export", err)
-	if _, err := pub.Provenance.Inspect(f.at.meta, f.at.scratch, "sess-other", "out.txt", true); !errors.Is(err, ErrSessionMismatch) {
+	if _, err := pub.Provenance.Inspect(f.at.meta, f.at.scratch, "sess-other", "out.txt"); !errors.Is(err, ErrSessionMismatch) {
 		t.Fatalf("cross-session inspect = %v", err)
 	}
 	inside := f.request("inv-inside", "inside.txt", "content")
@@ -153,11 +162,11 @@ func TestExportRecordsStayPrivateToTheirSession(t *testing.T) {
 // A copy keeps exact source mapping only when its bytes are the source's.
 func TestDerivedCopyKeepsCustody(t *testing.T) {
 	src := OriginRecord{RelPath: "a", SHA256: "digest", Bytes: 12, Custody: CustodyMixed, ExternalUntrusted: true, ExactMappingValid: true}
-	exact := DeriveFromCopy(src, "b", true, src.FileVersion, src.SHA256, src.Bytes)
+	exact := DeriveFromCopy(src, "b", true, src.EntryIdentity, src.SHA256, src.Bytes)
 	if !exact.ExactMappingValid || !exact.ExternalUntrusted {
 		t.Fatalf("exact copy = %+v", exact)
 	}
-	changed := DeriveFromCopy(src, "c", false, src.FileVersion, "other", 9)
+	changed := DeriveFromCopy(src, "c", false, src.EntryIdentity, "other", 9)
 	if changed.ExactMappingValid || !changed.ExternalUntrusted || changed.Custody != CustodyMixed {
 		t.Fatalf("changed copy = %+v", changed)
 	}

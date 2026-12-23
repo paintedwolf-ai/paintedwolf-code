@@ -120,7 +120,7 @@ func TestWebSearchSaveAsControlledSelectionReplayAndPreflight(t *testing.T) {
 	}
 
 	// Verify external custody and source URLs at rest.
-	inspected, err := svc.Inspect(metaDir, scratchDir, "sess-search", "results.json", true)
+	inspected, err := svc.Inspect(metaDir, scratchDir, "sess-search", "results.json")
 	testutil.FailErr(t, "Inspect saved search export", err)
 	if !inspected.Found || inspected.Custody != scratchexport.CustodyExternal || !inspected.ExternalUntrusted {
 		t.Fatalf("expected external untrusted custody, got %+v", inspected)

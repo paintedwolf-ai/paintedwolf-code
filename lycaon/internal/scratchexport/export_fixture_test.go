@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -99,7 +100,7 @@ func (f *exportFixture) outcome(invocation string) (ExportOutcome, bool) {
 
 func (f *exportFixture) inspect(dest string) CustodyAssessment {
 	f.t.Helper()
-	assessment, err := ProvenanceStore{}.Inspect(f.at.meta, f.at.scratch, testSession, dest, true)
+	assessment, err := ProvenanceStore{}.Inspect(f.at.meta, f.at.scratch, testSession, dest)
 	testutil.FailErr(f.t, "inspect "+dest, err)
 	return assessment
 }
@@ -118,6 +119,19 @@ func (f *exportFixture) saved(dest string) (string, bool) {
 func (f *exportFixture) put(dest, content string) {
 	f.t.Helper()
 	testutil.FailErr(f.t, "write "+dest, os.WriteFile(filepath.Join(f.at.scratch, dest), []byte(content), 0o600))
+}
+
+// editKeepingSizeAndTimes changes the bytes at dest and nothing a listing shows.
+func (f *exportFixture) editKeepingSizeAndTimes(dest string) {
+	f.t.Helper()
+	path := filepath.Join(f.at.scratch, dest)
+	info, err := os.Stat(path)
+	testutil.FailErr(f.t, "stat "+dest, err)
+	content, _ := f.saved(dest)
+	edited := []byte(content)
+	slices.Reverse(edited)
+	f.put(dest, string(edited))
+	testutil.FailErr(f.t, "restore times of "+dest, os.Chtimes(path, info.ModTime(), info.ModTime()))
 }
 
 func (f *exportFixture) entries(dir string) []string {
