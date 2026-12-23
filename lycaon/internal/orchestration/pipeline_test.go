@@ -288,9 +288,6 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 	}
 	r.mu.Unlock()
 
-	if r.dispatched != nil {
-		r.dispatched <- struct{}{}
-	}
 	if waitBarrier != nil {
 		select {
 		case <-waitBarrier:
@@ -310,6 +307,9 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 		if err != nil {
 			return nil, err
 		}
+		if r.dispatched != nil {
+			r.dispatched <- struct{}{}
+		}
 		return r.afterSettle(ctx, updated)
 	}
 	fixture, ok := r.TopologyWorkers.(*orchestration.MemoryTopologyWorkers)
@@ -318,6 +318,9 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 	}
 	if _, err := fixture.DispatchUnit(ctx, batchID, unitID); err != nil {
 		return nil, err
+	}
+	if r.dispatched != nil {
+		r.dispatched <- struct{}{}
 	}
 	if r.holdOutcomes != nil {
 		select {

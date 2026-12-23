@@ -60,16 +60,16 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		var renders, checks int
 		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
 			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context) error { checks++; return nil }}, nil
 			},
-			WorkspaceHelp: func(_ context.Context, namespace, basename string) (string, error) {
-				renders++
-				if namespace != variable || basename != name {
-					t.Fatal("help rebound to a different scope")
-				}
-				return witness, nil
-			},
+				Help: func(_ context.Context, namespace, basename string) (string, error) {
+					renders++
+					if namespace != variable || basename != name {
+						t.Fatal("help rebound to a different scope")
+					}
+					return witness, nil
+				}},
 		})
 		testutil.FailErr(t, "probe help", err)
 		if out.Stdout != ordinaryHelp.Stdout+"\n"+witness || renders != 1 || checks != 2 {
