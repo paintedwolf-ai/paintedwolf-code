@@ -1004,6 +1004,9 @@ func TestPathCandidatesStopAtAnIncompleteWatch(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "watch-limit-root")
 	writeIndexFile(t, root.Path, "a.go", "package a\n")
 	startWatch()
+	if repochange.Coverage(root.Path).Recursive {
+		t.Skip("one stream covers the whole tree, so no folder limit applies")
+	}
 	reader := waitIndex(t, c, root)
 	defer func() { testutil.FailErr(t, "close reader", reader.Close()) }()
 	query := PathCandidateQuery{Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}}
