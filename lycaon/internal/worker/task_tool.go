@@ -53,6 +53,7 @@ type TaskToolDeps struct {
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
 	ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
+	WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error)
 }
 
 // IdentityResolver supplies the same plan source to task admission and execution.
@@ -126,6 +127,16 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
+		var reviewedStoppedWorker string
+		if subject != nil {
+			name, stopped, err := deps.Reviews.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), subject.ResultID)
+			if err != nil {
+				return "", err
+			}
+			if stopped {
+				reviewedStoppedWorker = name
+			}
+		}
 		if after, err = resolveTaskAddresses(ctx, deps, tctx, after, scopePtr); err != nil {
 			return "", err
 		}
@@ -197,17 +208,9 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		var reviewedStoppedWorker string
 		if subject != nil {
 			if err := deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
 				return "", err
-			}
-			if checker, ok := deps.Reviews.(interface {
-				WorkerStoppedWithWorkLeft(context.Context, workerrecords.Actor, string) (string, bool, error)
-			}); ok {
-				if name, stopped, _ := checker.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), subject.ResultID); stopped {
-					reviewedStoppedWorker = name
-				}
 			}
 		}
 		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {

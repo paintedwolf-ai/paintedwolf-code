@@ -73,20 +73,22 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if !toolreach.FromContext(ctx).Known() && (len(tctx.Turn.TurnOfferedToolNames) > 0 || len(tctx.Turn.TurnOfferedToolSchemas) > 0) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tctx))
 		}
+		// Landing changes nothing about how the worker stopped, so a failed read refuses before it.
+		stoppedWorker, stoppedWithWorkLeft, err := deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle)
+		if err != nil {
+			return "", err
+		}
 		out, err := deps.Merge.PromoteOverlay(ctx, tctx.Identity.SessionID, overlayID, in)
 		out.ResultHandle = resultHandle
-		var stoppedWorker string
-		var stoppedWithWorkLeft bool
 		if err == nil {
 			tools.ReportSyntaxOverride(ctx, tctx, out.Applied...)
-			stoppedWorker, stoppedWithWorkLeft, _ = deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle)
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.JobID)
 			tctx.Effects.Out.Completion = overlayCompletion("overlay_promotion", out, "promoted")
 			tctx.Effects.Out.OverlayPromotion = out.OverlayPromotion
 		}
-		return formatOverlayPromoteHostContent(ctx, handle, out, stoppedWorker, stoppedWithWorkLeft, err)
+		return formatOverlayPromoteHostContent(ctx, handle, out, stoppedWorker, stoppedWithWorkLeft && err == nil, err)
 	}); err != nil {
 		return err
 	}
@@ -102,6 +104,10 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		defer unlock()
 		captureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
 		reason := strings.TrimSpace(stringArg(args["reason"]))
+		stoppedWorker, stoppedWithWorkLeft, err := deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle)
+		if err != nil {
+			return "", err
+		}
 		out, err := deps.Merge.RejectOverlay(ctx, tctx.Identity.SessionID, overlayID, reason)
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.OverlayID)
@@ -115,11 +121,8 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		}
 		out.Later = overlayHandles(ctx, deps.Merge.Names, out.Later)
 		out.Orphaned = overlayHandles(ctx, deps.Merge.Names, out.Orphaned)
-		if err == nil {
-			if workerName, stopped, _ := deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle); stopped {
-				out.Worker = workerName
-				out.WorkerStoppedWithWorkLeft = true
-			}
+		if err == nil && stoppedWithWorkLeft {
+			out.Worker, out.WorkerStoppedWithWorkLeft = stoppedWorker, true
 		}
 		return formatOverlayRejectHostContent(ctx, handle, out, err)
 	}); err != nil {

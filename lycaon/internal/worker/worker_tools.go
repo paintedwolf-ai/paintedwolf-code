@@ -247,12 +247,16 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if handle == "" || reason == "" {
 			return "", fmt.Errorf("overlay_id and reason are required")
 		}
+		workerName, stopped, err := deps.Ops.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle)
+		if err != nil {
+			return "", err
+		}
 		d, err := deps.Ops.Shelve(ctx, coordinatorActor(tctx), op, handle, reason)
 		if err != nil {
 			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
 		}
 		payload := map[string]any{"overlay_id": d.ResultID, "status": d.ChangeState, "reason": d.ShelveReason, "accounted": d.AccountedAt != ""}
-		if workerName, stopped, _ := deps.Ops.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle); stopped {
+		if stopped {
 			payload["worker"] = workerName
 			payload["worker_stopped_with_work_left"] = true
 			if note := guidance.WorkersStoppedWithWorkLeft(ctx, workerName); note != "" {
