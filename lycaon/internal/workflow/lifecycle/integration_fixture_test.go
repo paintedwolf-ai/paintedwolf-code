@@ -70,9 +70,6 @@ func seedValidPlanContent(t *testing.T, blueprintMgr *blueprint.Manager, bluepri
 
 func registryDepsForTests(mgr *workflow.RunManager, blueprintMgr *blueprint.Manager, base conditions.RegistryDeps) conditions.RegistryDeps {
 	if blueprintMgr != nil {
-		base.BlueprintGet = func(ctx context.Context, path string) (*api.Blueprint, error) {
-			return blueprintMgr.Get(ctx, testdbseed.DefaultProjectID, path)
-		}
 		base.BlueprintContent = func(_ context.Context, projectDir, relPath string) (string, error) {
 			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
 		}

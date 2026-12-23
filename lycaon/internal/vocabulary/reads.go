@@ -30,10 +30,6 @@ const (
 	ReadsChildRun
 	// ReadsApprovals is the session's approval answers.
 	ReadsApprovals
-	// ReadsGrounding is the session's grounding state.
-	ReadsGrounding
-	// ReadsRepeatedCalls is the session's count of repeated calls.
-	ReadsRepeatedCalls
 	readsEnd
 )
 

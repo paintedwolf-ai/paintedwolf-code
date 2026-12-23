@@ -43,9 +43,6 @@ func TestRegistryGateEvaluatorGatesList(t *testing.T) {
 	const planBody = conditionstest.PlanWithTasks
 	blueprintPath := settingsoverlay.Rel("blueprints/plan.md")
 	deps := conditionstest.DependenciesWithEvidence()
-	deps.BlueprintGet = func(_ context.Context, path string) (*api.Blueprint, error) {
-		return &api.Blueprint{Path: path, Content: planBody}, nil
-	}
 	deps.BlueprintContent = func(_ context.Context, _, relPath string) (string, error) {
 		if relPath != blueprintPath {
 			return "", os.ErrNotExist
