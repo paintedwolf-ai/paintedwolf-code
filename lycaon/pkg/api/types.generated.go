@@ -3614,6 +3614,21 @@ func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// DatabaseCoverage What the list left out. No gaps means every database the caller may see was read in full.
+type DatabaseCoverage struct {
+	Gaps []DatabaseGap `json:"gaps"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseCoverage) MarshalJSON() ([]byte, error) {
+	type wire DatabaseCoverage
+	value := wire(v)
+	if value.Gaps == nil {
+		value.Gaps = []DatabaseGap{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // DatabaseGap A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
 type DatabaseGap struct {
 	RootID string            `json:"root_id"`
@@ -5835,6 +5850,21 @@ type IndexWarmingMeta struct {
 	SkipReason string   `json:"skip_reason,omitempty"`
 }
 
+// InvestigationCoverage The workers whose tables this page could not offer.
+type InvestigationCoverage struct {
+	Gaps []InvestigationGap `json:"gaps"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvestigationCoverage) MarshalJSON() ([]byte, error) {
+	type wire InvestigationCoverage
+	value := wire(v)
+	if value.Gaps == nil {
+		value.Gaps = []InvestigationGap{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // InvestigationGap A worker of this chat whose tables could not be read, reported on the page that reaches it.
 type InvestigationGap struct {
 	Worker string            `json:"worker"`
@@ -5855,18 +5885,15 @@ type InvestigationOffer struct {
 
 // InvestigationOptions
 type InvestigationOptions struct {
-	Gaps       []InvestigationGap   `json:"gaps"`
-	NextCursor string               `json:"next_cursor,omitempty"`
-	Offers     []InvestigationOffer `json:"offers"`
+	Coverage   InvestigationCoverage `json:"coverage"`
+	NextCursor string                `json:"next_cursor,omitempty"`
+	Offers     []InvestigationOffer  `json:"offers"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
 func (v InvestigationOptions) MarshalJSON() ([]byte, error) {
 	type wire InvestigationOptions
 	value := wire(v)
-	if value.Gaps == nil {
-		value.Gaps = []InvestigationGap{}
-	}
 	if value.Offers == nil {
 		value.Offers = []InvestigationOffer{}
 	}
@@ -9516,17 +9543,14 @@ func (v SessionDatabase) MarshalJSON() ([]byte, error) {
 
 // SessionDatabases
 type SessionDatabases struct {
-	Gaps    []DatabaseGap     `json:"gaps"`
-	Entries []SessionDatabase `json:"entries"`
+	Coverage DatabaseCoverage  `json:"coverage"`
+	Entries  []SessionDatabase `json:"entries"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
 func (v SessionDatabases) MarshalJSON() ([]byte, error) {
 	type wire SessionDatabases
 	value := wire(v)
-	if value.Gaps == nil {
-		value.Gaps = []DatabaseGap{}
-	}
 	if value.Entries == nil {
 		value.Entries = []SessionDatabase{}
 	}

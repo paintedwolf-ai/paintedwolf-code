@@ -16772,6 +16772,18 @@ components:
           format: int64
         partial:
           type: boolean
+    InvestigationCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: The workers whose tables this page could not offer.
+      required:
+        - gaps
+      properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationGap'
     InvestigationGap:
       type: object
       x-go-generate: true
@@ -16791,12 +16803,10 @@ components:
       additionalProperties: false
       required:
         - offers
-        - gaps
+        - coverage
       properties:
-        gaps:
-          type: array
-          items:
-            $ref: '#/components/schemas/InvestigationGap'
+        coverage:
+          $ref: '#/components/schemas/InvestigationCoverage'
         next_cursor:
           type: string
         offers:
@@ -25075,16 +25085,26 @@ components:
       additionalProperties: false
       required:
         - entries
+        - coverage
+      properties:
+        coverage:
+          $ref: '#/components/schemas/DatabaseCoverage'
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionDatabase'
+    DatabaseCoverage:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: What the list left out. No gaps means every database the caller may see was read in full.
+      required:
         - gaps
       properties:
         gaps:
           type: array
           items:
             $ref: '#/components/schemas/DatabaseGap'
-        entries:
-          type: array
-          items:
-            $ref: '#/components/schemas/SessionDatabase'
     DatabaseGap:
       type: object
       x-go-generate: true
