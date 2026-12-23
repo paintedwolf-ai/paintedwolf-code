@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -883,24 +884,23 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 		t.Fatalf("unexpected approved execution result: out=%q calls=%d", res.out, producerCalls.Load())
 	}
 
-	shared := toolcontract.Contract{Batch: toolcontract.BatchShared}
-	if toolcontract.BatchGroupableCalls(
-		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"}, shared,
-		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "@scratch/sub/spec.txt"}, shared,
+	if !scratch.SaveAsConflict(
+		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"},
+		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "@scratch/sub/spec.txt"},
 	) {
-		t.Fatalf("BatchGroupableCalls must serialize sibling calls with the same normalized save_as destination")
+		t.Fatalf("SaveAsConflict must separate sibling calls that share one same normalized save_as destination")
 	}
-	if toolcontract.BatchGroupableCalls(
-		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"}, shared,
-		"read", map[string]any{"path": "@scratch/sub/spec.txt"}, shared,
+	if !scratch.SaveAsConflict(
+		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"},
+		"read", map[string]any{"path": "@scratch/sub/spec.txt"},
 	) {
-		t.Fatalf("BatchGroupableCalls must serialize save_as writer with sibling reader of same scratch path")
+		t.Fatalf("SaveAsConflict must separate a save_as writer from a sibling reader of the same scratch path")
 	}
-	if !toolcontract.BatchGroupableCalls(
-		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "a.txt"}, shared,
-		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "b.txt"}, shared,
+	if scratch.SaveAsConflict(
+		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "a.txt"},
+		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "b.txt"},
 	) {
-		t.Fatalf("BatchGroupableCalls should allow distinct normalized save_as destinations")
+		t.Fatalf("SaveAsConflict should allow distinct normalized save_as destinations")
 	}
 }
 
@@ -958,7 +958,7 @@ func TestSaveAsInvalidDestinationsRejectedBeforeApprovalAndSerializedInBatch(t *
 	// Invalid destinations (traversal before cleaning, backslashes, surrounding
 	// whitespace, ADS colon, trailing dot/space, reserved host dir, absolute,
 	// non-scratch virtual prefix) must be rejected BEFORE approval ever runs
-	// and must NEVER be grouped in parallel by BatchGroupableCalls.
+	// and must NEVER be grouped in parallel with a sibling.
 	invalidDests := []string{
 		"a/../b.txt",
 		"@scratch/a/../b.txt",
@@ -971,7 +971,6 @@ func TestSaveAsInvalidDestinationsRejectedBeforeApprovalAndSerializedInBatch(t *
 		"/tmp/abs.txt",
 		"@output/out.txt",
 	}
-	shared := toolcontract.Contract{Batch: toolcontract.BatchShared}
 	for _, bad := range invalidDests {
 		gate := &saveAsRecordingGate{deny: true}
 		exec := toolexecution.NewExecutor(
@@ -992,22 +991,22 @@ func TestSaveAsInvalidDestinationsRejectedBeforeApprovalAndSerializedInBatch(t *
 		if producerCalls.Load() != 0 {
 			t.Fatalf("invalid save_as %q invoked producer", bad)
 		}
-		if toolcontract.BatchGroupableCalls(
-			"fetch_url", map[string]any{"url": "https://a.test", "save_as": bad}, shared,
-			"fetch_url", map[string]any{"url": "https://b.test", "save_as": "other.txt"}, shared,
+		if !scratch.SaveAsConflict(
+			"fetch_url", map[string]any{"url": "https://a.test", "save_as": bad},
+			"fetch_url", map[string]any{"url": "https://b.test", "save_as": "other.txt"},
 		) {
-			t.Fatalf("BatchGroupableCalls grouped invalid save_as %q in parallel with valid sibling", bad)
+			t.Fatalf("SaveAsConflict allowed invalid save_as %q in parallel with valid sibling", bad)
 		}
 		if !strings.HasPrefix(bad, "@output/") {
 			ref := bad
 			if !strings.HasPrefix(ref, "@scratch/") {
 				ref = "@scratch/" + bad
 			}
-			if toolcontract.BatchGroupableCalls(
-				"fetch_url", map[string]any{"url": "https://a.test", "save_as": "other.txt"}, shared,
-				"read", map[string]any{"path": ref}, shared,
+			if !scratch.SaveAsConflict(
+				"fetch_url", map[string]any{"url": "https://a.test", "save_as": "other.txt"},
+				"read", map[string]any{"path": ref},
 			) {
-				t.Fatalf("BatchGroupableCalls grouped invalid @scratch ref %q in parallel with save_as writer", ref)
+				t.Fatalf("SaveAsConflict allowed invalid @scratch ref %q in parallel with save_as writer", ref)
 			}
 		}
 	}

@@ -205,7 +205,7 @@ func collectMutationTools(msgs []api.Message) []string {
 				continue
 			}
 			for _, name := range pending {
-				if toolcontract.ChangesFiles(name) {
+				if toolcontract.RecordedFileChange(name) {
 					seen[name] = struct{}{}
 				}
 			}

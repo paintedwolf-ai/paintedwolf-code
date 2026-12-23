@@ -149,5 +149,5 @@ func rejectedChange(result *api.ToolResult) bool {
 	if receipt.Status != api.InvocationStatusRejected || receipt.Failure == nil {
 		return false
 	}
-	return prerequisiteTool(receipt.Failure.Code) == toolcontract.ToolUpdateProgress || toolcontract.ChangesFiles(result.Tool)
+	return prerequisiteTool(receipt.Failure.Code) == toolcontract.ToolUpdateProgress || toolcontract.RecordedFileChange(result.Tool)
 }

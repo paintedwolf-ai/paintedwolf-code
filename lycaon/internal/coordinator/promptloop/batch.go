@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -138,6 +139,12 @@ type toolCallOutcome struct {
 	planItemCompleted bool
 }
 
+// batchGroupableCalls reports whether two adjacent calls may run together under
+// their contracts and their scratch destinations.
+func batchGroupableCalls(aName string, aArgs map[string]any, a toolcontract.Contract, bName string, bArgs map[string]any, b toolcontract.Contract) bool {
+	return toolcontract.BatchGroupableCalls(aName, aArgs, a, bName, bArgs, b) && !scratch.SaveAsConflict(aName, aArgs, bName, bArgs)
+}
+
 func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]api.ToolCall {
 	if len(calls) == 0 {
 		return nil
@@ -149,7 +156,7 @@ func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]ap
 		if i+1 < len(calls) {
 			left, leftOK := registryContract(reg, calls[i].Name)
 			right, rightOK := registryContract(reg, calls[i+1].Name)
-			groupable = leftOK && rightOK && toolcontract.BatchGroupableCalls(
+			groupable = leftOK && rightOK && batchGroupableCalls(
 				calls[i].Name, calls[i].Args, left, calls[i+1].Name, calls[i+1].Args, right,
 			)
 		}
@@ -158,7 +165,7 @@ func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]ap
 			for j < len(calls) {
 				previous, previousOK := registryContract(reg, calls[j-1].Name)
 				current, currentOK := registryContract(reg, calls[j].Name)
-				if !previousOK || !currentOK || !toolcontract.BatchGroupableCalls(
+				if !previousOK || !currentOK || !batchGroupableCalls(
 					calls[j-1].Name, calls[j-1].Args, previous, calls[j].Name, calls[j].Args, current,
 				) {
 					break

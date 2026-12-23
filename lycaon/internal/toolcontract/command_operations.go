@@ -95,6 +95,13 @@ func HistoricalPartialFileChange(name string) bool {
 	}
 }
 
+// RecordedFileChange reports whether a recorded call changed project files. It
+// covers the live tools and the retired tools that edited part of a file, so a
+// stored session reads the same after those tools leave the catalog.
+func RecordedFileChange(name string) bool {
+	return ChangesFiles(name) || HistoricalPartialFileChange(name)
+}
+
 // ProgramResultProvenanceTool reports whether persisted or live tool results
 // for name may carry bound CommandProgram provenance.
 func ProgramResultProvenanceTool(name string) bool {

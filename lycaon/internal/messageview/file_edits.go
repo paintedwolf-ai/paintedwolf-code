@@ -13,7 +13,7 @@ func projectFileEdits(msg api.Message) api.Message {
 	out.ToolCalls = slices.Clone(msg.ToolCalls)
 	for i := range out.ToolCalls {
 		call := &out.ToolCalls[i]
-		if toolcontract.ChangesFiles(call.Name) {
+		if toolcontract.RecordedFileChange(call.Name) {
 			call.Args = sourcePresentationArgs(call.Args)
 		}
 	}
