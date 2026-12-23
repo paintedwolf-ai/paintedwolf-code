@@ -3,6 +3,7 @@ package portablepython_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -62,10 +63,15 @@ type stagedDatabase struct {
 	private   string
 }
 
-func newStagedDatabase(t *testing.T, writable bool, seed string) stagedDatabase {
+// newStagedDatabase seeds one root per script.
+func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatabase {
 	t.Helper()
 	private, dir := t.TempDir(), t.TempDir()
-	reg := &stagedRegistry{inv: workspace.Inventory{Scope: workspace.Scope{Project: "project", Session: "first", Actor: "coordinator"}, Roots: []workspace.Root{{ID: "root-A", Label: "src", Authority: "v1", Visible: true}}}}
+	reg := &stagedRegistry{inv: workspace.Inventory{Scope: workspace.Scope{Project: "project", Session: "first", Actor: "coordinator"}}}
+	for i := range seeds {
+		id := string(rune('A' + i))
+		reg.inv.Roots = append(reg.inv.Roots, workspace.Root{ID: "root-" + id, Label: "src" + strings.Repeat(id, i), Authority: "v1", Visible: true})
+	}
 	d := workspace.NewDirectory(private, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
 	frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
@@ -74,23 +80,27 @@ func newStagedDatabase(t *testing.T, writable bool, seed string) stagedDatabase 
 		return &guestAuthority{}, closeFunc(func() error { return nil }), nil
 	})
 	testutil.FailErr(t, "broker", err)
-	e := frame.Entries()[0]
 	budget := &stagedBudget{}
-	operand := filepath.Join(dir, e.Name)
-	r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seed}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
-	if err != nil || r.Status != 0 {
-		t.Fatalf("seed %+v %v", r, err)
+	out := stagedDatabase{private: private, databases: portablepython.Databases{
+		Namespace: frame.Namespace(), Roots: map[string]string{}, Writable: map[string]bool{}, Broker: b, Budget: budget,
+	}}
+	var keys []string
+	for i, e := range frame.Entries() {
+		operand := filepath.Join(dir, e.Name)
+		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seeds[i]}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+		if err != nil || r.Status != 0 {
+			t.Fatalf("seed %+v %v", r, err)
+		}
+		if i == 0 {
+			out.committed = filepath.Join(private, e.Key+".sqlite")
+		}
+		keys = append(keys, e.Key)
+		out.databases.Order = append(out.databases.Order, e.Name)
+		out.databases.Roots[e.Name] = operand
+		out.databases.Writable[e.Name] = writable
 	}
-	keys := []string{e.Key}
-	return stagedDatabase{
-		committed: filepath.Join(private, e.Key+".sqlite"),
-		private:   private,
-		databases: portablepython.Databases{
-			Namespace: frame.Namespace(), Order: []string{e.Name}, Roots: map[string]string{e.Name: operand},
-			Writable: map[string]bool{e.Name: writable}, Broker: b, Budget: budget,
-			Validate: func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) },
-		},
-	}
+	out.databases.Validate = func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) }
+	return out
 }
 
 func (s stagedDatabase) run(t *testing.T, code string) *portablepython.ToolResponse {
@@ -99,9 +109,10 @@ func (s stagedDatabase) run(t *testing.T, code string) *portablepython.ToolRespo
 	if !svc.WorkspaceAvailable() {
 		t.Fatal("missing verified importer")
 	}
-	name := s.databases.Order[0]
+	names, err := json.Marshal(s.databases.Order)
+	testutil.FailErr(t, "names", err)
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-		RawArgs: map[string]any{"code": "import os, sqlite3\nPATH = os.environ['db'] + '/" + name + "'\n" + code}, ReadOnly: true,
+		RawArgs: map[string]any{"code": "import os, sqlite3\nPATHS = [os.environ['db'] + '/' + name for name in " + string(names) + "]\nPATH = PATHS[0]\n" + code}, ReadOnly: true,
 		CallID: "staged", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
@@ -320,5 +331,26 @@ func TestPythonGuestHardeningObservations(t *testing.T) {
 	}
 	if _, err := os.Stat(guestProbeFile); !os.IsNotExist(err) {
 		t.Fatalf("guest file-access probe touched %s: %v", guestProbeFile, err)
+	}
+}
+
+// An attached database shows what this program already saved to it, and the
+// rows derived from it are published with it.
+func TestAttachedDatabaseShowsStagedChanges(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v)", "CREATE TABLE copied(v)")
+	resp := s.run(t, `
+peer = sqlite3.connect(PATH)
+peer.execute("INSERT INTO notes VALUES(1,'fresh')")
+peer.commit()
+db = sqlite3.connect(PATHS[1])
+db.execute("ATTACH DATABASE ? AS peer", (PATH,))
+db.execute("INSERT INTO copied SELECT v FROM peer.notes")
+db.commit()
+print(db.execute("SELECT v FROM copied").fetchall())
+db.close()
+peer.close()
+`)
+	if resp.ExitCode != 0 || resp.Stdout != "[('fresh',)]\n" || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished || len(resp.Databases.RootOutcomes) != 2 {
+		t.Fatalf("exit=%d out=%q err=%q databases=%+v diagnostics=%v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Databases, resp.RuntimeDiagnostics)
 	}
 }

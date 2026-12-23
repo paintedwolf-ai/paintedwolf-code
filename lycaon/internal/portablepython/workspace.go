@@ -2,7 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -53,8 +52,6 @@ const (
 	DatabaseInterrupted DatabaseOutcome = "interrupted"
 	// DatabaseDiscarded: the program did not finish cleanly, so its staged changes were discarded.
 	DatabaseDiscarded DatabaseOutcome = "discarded"
-	// DatabaseUnpublished: legacy constant retained for callers checking unpublished status.
-	DatabaseUnpublished DatabaseOutcome = "staged_unpublished"
 )
 
 // DatabaseRootOutcome records the per-root settlement outcome for a multi-root
@@ -90,10 +87,6 @@ type DatabaseSettlement struct {
 	CommittedSteps      []string              `json:"committed_steps,omitempty"`
 }
 
-// ErrDatabaseUnpublished keeps a clean program with staged database changes
-// from publishing its file changes alone or reading as a success.
-var ErrDatabaseUnpublished = errors.New("staged database changes were not published")
-
 // WorkspaceUsage is a value-free record of host work, independent of whether
 // Python caught an exception. It contains no identities or guest data.
 type WorkspaceUsage struct {
@@ -122,11 +115,14 @@ func (d Databases) name(public string) string {
 
 func (d Databases) operand(public string) string { return d.Roots[d.name(public)] }
 
-// guestBroker opens committed roots read-only. A staged connection opens its
-// one staged image, bound to its operand, and nothing else for writing.
+// guestBroker opens roots read-only. A staged connection opens its one staged
+// image, bound to its operand, and nothing else for writing. A root this
+// program already staged is read from that image, so an attachment sees the
+// program's own committed work as sqlite3 would.
 type guestBroker struct {
 	shell.Broker
 	access  Databases
+	stages  map[string]shell.Staging
 	stage   shell.Staging
 	operand string
 }
@@ -141,6 +137,9 @@ func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*s
 			return nil, errWorkspace
 		}
 		return b.stage.Lease(ctx)
+	}
+	if st := b.stages[operand]; st != nil {
+		return st.Lease(ctx)
 	}
 	return b.Broker.Open(ctx, operand, true)
 }

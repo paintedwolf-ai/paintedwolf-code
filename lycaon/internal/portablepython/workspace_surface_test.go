@@ -60,18 +60,18 @@ assert db.execute("SELECT count(*) FROM notes").fetchone() == (2,)
 		t.Fatalf("staged images remain: %v %v", left, err)
 	}
 
-	// Control: committing before exit stages the row and discards nothing.
+	// Control: committing before exit saves the row and discards nothing.
 	ctrl := newStagedDatabase(t, true, seed)
 	cresp := ctrl.run(t, `
 db = sqlite3.connect(PATH)
 db.execute("INSERT INTO notes VALUES(2, 'committed')")
 db.commit()
 `)
-	if cresp.ExitCode != 0 || cresp.CleanCompletion {
+	if cresp.ExitCode != 0 || !cresp.CleanCompletion {
 		t.Fatalf("commit control: exit=%d clean=%t stderr=%q", cresp.ExitCode, cresp.CleanCompletion, cresp.Stderr)
 	}
-	if cresp.Databases == nil || cresp.Databases.Outcome != portablepython.DatabaseUnpublished || cresp.Databases.Roots != 1 || cresp.Databases.DiscardedStatements != 0 {
-		t.Fatalf("commit control settlement = %+v, want outcome=staged_unpublished roots=1 discarded_statements=0", cresp.Databases)
+	if cresp.Databases == nil || cresp.Databases.Outcome != portablepython.DatabasePublished || cresp.Databases.Roots != 1 || cresp.Databases.DiscardedStatements != 0 {
+		t.Fatalf("commit control settlement = %+v, want outcome=published roots=1 discarded_statements=0", cresp.Databases)
 	}
 }
 
@@ -107,6 +107,12 @@ def run_surface(connect_fn):
     obs["sel"] = (cur.rowcount, cur.lastrowid, cur.fetchall())
     db.commit()
     obs["after_commit"] = db.in_transaction
+    for label, refused in (("missing", "INSERT INTO absent VALUES(1)"), ("syntax", "INSERT INTO items VALUES(")):
+        try:
+            db.execute(refused)
+        except sqlite3.Error:
+            pass
+        obs["refused_" + label] = db.in_transaction
 
     # 2. Context manager: commit on success, rollback on exception, stays open.
     with db:
@@ -318,14 +324,14 @@ func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
 	if resp.ExitCode != 0 {
 		t.Fatalf("oracle parity failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
 	}
-	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
-		t.Fatalf("databases = %+v, want staged_unpublished roots=1", resp.Databases)
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished || resp.Databases.Roots != 1 {
+		t.Fatalf("databases = %+v, want published roots=1", resp.Databases)
 	}
 	if resp.Workspace.Statements == 0 || resp.Workspace.Rows == 0 {
 		t.Fatalf("workspace usage = %+v, want nonzero statements and rows", resp.Workspace)
 	}
-	if imageDigest(t, s.committed) != before {
-		t.Fatal("staging modified committed image")
+	if imageDigest(t, s.committed) == before {
+		t.Fatal("published program left the saved database unchanged")
 	}
 }
 
@@ -475,11 +481,11 @@ func TestGuestSurfaceImplicitTransactionAndModeSwitchOracleParity(t *testing.T) 
 	if resp.ExitCode != 0 {
 		t.Fatalf("implicit/mode-switch oracle parity failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
 	}
-	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
-		t.Fatalf("databases = %+v, want staged_unpublished roots=1", resp.Databases)
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished || resp.Databases.Roots != 1 {
+		t.Fatalf("databases = %+v, want published roots=1", resp.Databases)
 	}
-	if imageDigest(t, s.committed) != before {
-		t.Fatal("staging modified committed image")
+	if imageDigest(t, s.committed) == before {
+		t.Fatal("published program left the saved database unchanged")
 	}
 }
 
@@ -628,11 +634,11 @@ reopened.close()
 	if resp.ExitCode != 0 {
 		t.Fatalf("pandas to_sql failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
 	}
-	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
+	if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished || resp.Databases.Roots != 1 {
 		t.Fatalf("pandas settlement = clean=%t databases=%+v", resp.CleanCompletion, resp.Databases)
 	}
-	if imageDigest(t, s.committed) != before {
-		t.Fatal("pandas staging modified committed image")
+	if imageDigest(t, s.committed) == before {
+		t.Fatal("published program left the saved database unchanged")
 	}
 }
 
@@ -735,7 +741,7 @@ db.rollback()
 assert db.execute("SELECT count(*) FROM blobs").fetchone() == (1,)
 db.close()
 `)
-	if qResp.ExitCode != 0 || qResp.Databases == nil || qResp.Databases.Outcome != portablepython.DatabaseUnpublished || qResp.Databases.Roots != 1 {
+	if qResp.ExitCode != 0 || qResp.Databases == nil || qResp.Databases.Outcome != portablepython.DatabasePublished || qResp.Databases.Roots != 1 {
 		t.Fatalf("quota test failed: exit=%d databases=%+v stderr=%q stop=%+v", qResp.ExitCode, qResp.Databases, qResp.Stderr, qResp.Stop)
 	}
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -51,7 +50,6 @@ func (s *spyMutationRecorder) RecordPrimaryMutation(_ context.Context, _, _, rel
 func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
-	t.Setenv(prompts.DatabaseTrialEnv, string(prompts.DatabaseWorked))
 	ctx := t.Context()
 
 	f := newComposedProgramFixture(t)

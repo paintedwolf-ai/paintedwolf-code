@@ -508,17 +508,10 @@ func (s *workspaceSession) handleRootCommitFailure(
 	firstErr error,
 ) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
 	decision := DatabaseRefused
-	restoreAvail := false
 	if len(committedSteps) > 0 {
 		decision = DatabasePartialSettlement
-		restoreAvail = true
-		for i := range outcomes {
-			if outcomes[i].Outcome == DatabasePublished {
-				outcomes[i].RestoreAvailable = true
-				outcomes[i].RestoreGeneration = outcomes[i].Generation
-			}
-		}
 	}
+	restoreAvail := restoreOffered(outcomes)
 	var report *pythonruntime.SettlementReport
 	if overlay != nil {
 		report, _ = overlay.Settle(context.WithoutCancel(ctx), false)
@@ -623,13 +616,7 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 		dec.OverlayPending = false
 		dec.OutboxCleanupPending = true
 		dec.Reason = "file_conflict"
-		dec.RestoreAvailable = true
-		for i := range dec.RootOutcomes {
-			if dec.RootOutcomes[i].Outcome == DatabasePublished {
-				dec.RootOutcomes[i].RestoreAvailable = true
-				dec.RootOutcomes[i].RestoreGeneration = dec.RootOutcomes[i].Generation
-			}
-		}
+		dec.RestoreAvailable = restoreOffered(dec.RootOutcomes)
 		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
 			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
 		}
@@ -654,6 +641,15 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 	dec.OverlayPending = true
 	saveErr := saveIfStore(receipts, dec)
 	return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
+}
+
+// restoreOffered reports whether a person can put back a database this
+// program changed. Only a change that removed or replaced saved rows keeps
+// the earlier rows to restore.
+func restoreOffered(outcomes []DatabaseRootOutcome) bool {
+	return slices.ContainsFunc(outcomes, func(ro DatabaseRootOutcome) bool {
+		return ro.Outcome == DatabasePublished && ro.RestoreAvailable
+	})
 }
 
 func classifyRootFailure(rootName, opID string, summary shell.StagedChangeSummary, err error) DatabaseRootOutcome {
@@ -870,9 +866,6 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 		pending.OverlayPending = false
 		pending.OverlayMutations = nil
 		pending.Reason = "file_conflict"
-		if report != nil && len(report.Published) > 0 {
-			pending.RestoreAvailable = true
-		}
 		saveErr := saveIfStore(f.receipts, pending)
 		f.decision = &pending
 		return report, errors.Join(pubErr, saveErr)

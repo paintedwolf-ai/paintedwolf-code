@@ -159,7 +159,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		in := shell.Invocation{
 			Origin:      s.access.Origin,
 			Args:        []string{q.Root},
-			Broker:      guestBroker{Broker: s.access.Broker, access: s.access},
+			Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages},
 			Budget:      s.access.Budget,
 			OperationID: s.access.OperationID,
 			Previews:    s.access.Previews[rootName],
@@ -236,6 +236,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if err != nil {
 			return out, nil, err
 		}
+		wasOpen := conn.reader.InTransaction()
 		if q.Begin {
 			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
 				return out, nil, err
@@ -243,6 +244,14 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		}
 		c, err := conn.reader.Execute(q.SQL, p)
 		if err != nil {
+			// sqlite3 begins only once a statement compiles. A statement
+			// refused before it ran must not leave its transaction, and the
+			// locks that come with it, behind.
+			if !wasOpen && conn.reader.InTransaction() && shell.Kind(err) != shell.Execution {
+				if undo := conn.reader.Rollback(); undo != nil {
+					err = errors.Join(err, undo)
+				}
+			}
 			return out, nil, err
 		}
 		rc, lrid := c.RowCount, c.LastRowID
@@ -384,7 +393,7 @@ func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequ
 // staged returns the invocation's staged image of a writable root, created
 // at the first connect so TEMP and transactions stay on one connection.
 func (s *workspaceSession) staged(public string) (guestBroker, error) {
-	b := guestBroker{Broker: s.access.Broker, access: s.access, operand: s.access.operand(public)}
+	b := guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, operand: s.access.operand(public)}
 	if b.operand == "" {
 		return b, errWorkspace
 	}

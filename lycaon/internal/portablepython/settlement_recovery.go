@@ -233,15 +233,7 @@ func RetryPendingOverlay(
 		terminal.OverlayMutations = nil
 		terminal.OutboxCleanupPending = outboxID != ""
 		terminal.Reason = "file_conflict"
-		if len(terminal.RootOutcomes) > 0 || (report != nil && len(report.Published) > 0) {
-			terminal.RestoreAvailable = true
-			for i := range terminal.RootOutcomes {
-				if terminal.RootOutcomes[i].Outcome == DatabasePublished {
-					terminal.RootOutcomes[i].RestoreAvailable = true
-					terminal.RootOutcomes[i].RestoreGeneration = terminal.RootOutcomes[i].Generation
-				}
-			}
-		}
+		terminal.RestoreAvailable = restoreOffered(terminal.RootOutcomes)
 		if saveErr := receipts.Save(terminal); saveErr != nil {
 			return dec, &settlementPersistenceError{op: "save partial settlement receipt", err: saveErr}
 		}
@@ -399,7 +391,7 @@ func reconcileInterruptedSettlement(
 				Objects:           pr.Objects,
 				Destructive:       pr.Destructive,
 				Digest:            pr.Digest,
-				RestoreAvailable:  true,
+				RestoreAvailable:  pr.Destructive,
 				RestoreGeneration: gen,
 			})
 			dec.CommittedSteps = appendUniqueStep(dec.CommittedSteps, "db_commit:"+pr.Root)
@@ -430,7 +422,7 @@ func reconcileInterruptedSettlement(
 	case committedCount < len(dec.PlannedRoots):
 		dec.Decision = DatabasePartialSettlement
 		dec.Reason = "interrupted_between_roots"
-		dec.RestoreAvailable = true
+		dec.RestoreAvailable = restoreOffered(dec.RootOutcomes)
 		dec.OverlayPending = false
 		if err := receipts.Save(*dec); err != nil {
 			return dec, fmt.Errorf("save reconciled partial settlement: %w", err)

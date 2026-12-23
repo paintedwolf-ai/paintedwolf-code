@@ -68,7 +68,7 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 	case portablepython.DatabaseInterrupted:
 		data["database_uncertain"] = true
 		stop = DatabaseStateUnverifiedCode
-	case portablepython.DatabaseRefused, portablepython.DatabaseUnpublished:
+	case portablepython.DatabaseRefused:
 		stop = classifyRefusedSettlement(data, reason, settlementReviewPending(ds))
 	}
 	return &toolrejection.ToolReject{Code: stop, Data: data, NoFallback: true}
