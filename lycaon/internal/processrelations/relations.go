@@ -43,7 +43,7 @@ func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) (
 	rows := make([]recordrelations.ProcessDetailsRow, len(details))
 	for i, d := range details {
 		rows[i] = recordrelations.ProcessDetailsRow{
-			Id: d.ID, Incarnation: d.Incarnation, Mode: optional(d.Mode), Command: d.Command,
+			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
 			ExitCode: integer(d.ExitCode), Signal: optional(d.Signal), Refusals: integer(d.Refusals),
 			Reason: optional(string(d.Reason)), Failure: optional(d.Failure), StartedAt: timelayout.Format(d.StartedAt),
 			RowUntrusted: true,

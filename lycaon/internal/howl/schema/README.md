@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 addc045df0eebe110fe32d884d23a0dee7af79056ace62bc608da8eae24b09cf
+DDL SHA-256 7014296c83e0b637cd211206d99e239fd9504525221676a2fcd5bb71a0766099
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -456,7 +456,7 @@ CREATE TABLE held_calls(held_id TEXT NOT NULL PRIMARY KEY, tool TEXT NOT NULL, s
 ## records.process_details
 
 ```sql
-CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL, mode TEXT, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER, reason TEXT, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT, quiet_ms INTEGER /* milliseconds since the program last wrote output; compare with >= to wait for quiet */);
+CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER, reason TEXT, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT, quiet_ms INTEGER /* milliseconds since the program last wrote output; compare with >= to wait for quiet */);
 ```
 
 ## records.output
