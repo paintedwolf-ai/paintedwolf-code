@@ -37,7 +37,7 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			}
 		})
 		t.Cleanup(unbind)
-		repochangetest.ControlStream(t, rootPath)
+		repochangetest.ControlStream(t, rootPath, repochange.SettleQuiet)
 		repochangetest.Watch(t, rootPath)
 		testutil.WaitFor(t, "watcher coverage complete", func() bool {
 			cov := repochange.Coverage(rootPath)
@@ -1041,7 +1041,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	root.ID = "cand-telemetry-" + filepath.Base(filepath.Dir(root.Path))
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
-	repochangetest.ControlStream(t, root.Path)
+	repochangetest.ControlStream(t, root.Path, repochange.SettleQuiet)
 	repochangetest.Watch(t, root.Path)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root.Path)
