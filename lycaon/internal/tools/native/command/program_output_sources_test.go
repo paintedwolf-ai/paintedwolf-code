@@ -449,6 +449,12 @@ func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFi
 	}
 }
 
+// prepareInTurn announces the turn first, as the prompt loop does.
+func prepareInTurn(ctx context.Context, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.PendingNote, bool) {
+	svc.BeginTurn(in.SessionID, in.TurnID)
+	return svc.Prepare(ctx, in)
+}
+
 func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, fx producerReachFixture) {
 	t.Helper()
 	overlayAR, _ := collectBoundedAreaRead(ctx, areaReadInput{
@@ -458,7 +464,7 @@ func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, 
 	if overlayAR.CountsKnown {
 		t.Fatalf("expected CountsKnown=false when allowDiskMetadata=false")
 	}
-	ovCand, okOv := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+	ovCand, okOv := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
 		SessionID:        "sess-overlay",
 		ProjectID:        "proj1",
 		SessionOutputDir: fx.outDir,
@@ -499,7 +505,7 @@ func checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *tes
 
 	fx := seedProducerReachFixture(t, ctx)
 
-	cand, ok := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+	cand, ok := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
 		ProjectID:        "proj1",
 		SessionOutputDir: fx.outDir,
@@ -533,7 +539,7 @@ func checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *tes
 	// must leave the area unclaimed for retry; subsequent real delivery (true, true)
 	// must claim the area and deduplicate a third request in the same session.
 	fx.svc.Settle(cand, true, false)
-	cand2, ok2 := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+	cand2, ok2 := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
 		ProjectID:        "proj1",
 		SessionOutputDir: fx.outDir,
@@ -550,7 +556,7 @@ func checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *tes
 		t.Fatalf("expected area to remain available after suppressed note delivery")
 	}
 	fx.svc.Settle(cand2, true, true)
-	if dupCand, okDup := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+	if dupCand, okDup := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
 		ProjectID:        "proj1",
 		SessionOutputDir: fx.outDir,
@@ -567,7 +573,7 @@ func checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *tes
 	}
 
 	// Non-callable control (docs/guide.md) produces area note with zero external call reach and no pointer.
-	docCand, okDoc := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+	docCand, okDoc := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
 		ProjectID:        "proj1",
 		SessionOutputDir: fx.outDir,
@@ -875,7 +881,7 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 			t.Fatalf("expected expired capture deadline with work remaining, elapsed=%v", out.Facts.SourceNav.CaptureWorkElapsed)
 		}
 		svc := sourcenav.NewService(nil, nil, nil)
-		cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 			SessionID:   "s-e2e",
 			TurnID:      "t1",
 			CallerID:    "coordinator",
@@ -1094,7 +1100,7 @@ func checkRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t
 	}
 
 	svc := sourcenav.NewService(nil, nil, nil)
-	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+	cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 		SessionID:   "s-prio",
 		TurnID:      "t1",
 		CallerID:    "coordinator",
@@ -1159,7 +1165,7 @@ func checkRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNeste
 		t.Fatalf("expected AreaReads preserved for complete inner unit nested inside outer section")
 	}
 	svc := sourcenav.NewService(nil, nil, nil)
-	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+	cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 		SessionID:   "s-nested",
 		TurnID:      "t1",
 		CallerID:    "coordinator",
@@ -1183,7 +1189,7 @@ func checkRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNeste
 	if len(armBNav.AreaReads) == 0 {
 		t.Fatalf("expected AreaReads preserved for Arm B partial slice")
 	}
-	candB, okB := svc.Prepare(ctx, sourcenav.EvaluateInput{
+	candB, okB := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 		SessionID:        "s-arm-b",
 		TurnID:           "t1",
 		CallerID:         "coordinator",

@@ -554,13 +554,13 @@ func TestCT11DeletesScratchAndNonEditableBypass(t *testing.T) {
 			Store:       store,
 			Roots: []pythondocuments.RootSpec{
 				{ID: "r1", Label: "workspace", Default: true},
-				{ID: projectroot.VirtualScratchLabel, Label: projectroot.VirtualScratchLabel},
+				{ID: projectroot.VirtualScratchLabel, Label: projectroot.VirtualScratchLabel, GuestPath: "/scratch"},
 			},
 		})
 
 		broken := "package p\nfunc Broken( {\n"
 		f, errno := overlay.Open(context.Background(), pythonruntime.OpenRequest{
-			Path:  "@scratch/draft.go",
+			Path:  "/scratch/draft.go",
 			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
 		})
 		if errno != pythonruntime.ErrnoSuccess {

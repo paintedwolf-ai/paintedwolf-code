@@ -82,13 +82,15 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	if !scratchexport.ToolSupportsSaveAs(mixedProducer) {
 		t.Fatalf("%s is not a save_as producer", mixedProducer)
 	}
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "catalog", err)
 	projRoot := t.TempDir()
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 
 	// 1. Publish verified external export (exact mapping valid) and mixed export.
-	_, err := svc.Publish(ctx, scratchexport.ServiceRequest{
+	_, err = svc.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              "sess-cust",
 		InvocationID:           "inv-ext-1",
 		ScratchRoot:            scratchDir,
@@ -131,6 +133,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 
 	makeRun := func() *programRun {
 		return &programRun{
+			catalog: catalog,
 			tc: tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "sess-cust"},
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: projRoot, IsPrimary: true}}},
