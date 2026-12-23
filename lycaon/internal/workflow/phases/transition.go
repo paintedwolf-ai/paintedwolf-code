@@ -143,11 +143,14 @@ func (m *Service) ChoiceTransitionArmed(ctx context.Context, run *api.WorkflowRu
 	}
 	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
 	ec.PhaseDeclaresHumanApproval = declaresHumanApproval(manifest, run.CurrentPhase)
-	ok, err := evaluateReadinessCondition(m.Registry, ec, when)
+	if m.Registry == nil {
+		return false, nil
+	}
+	node, err := m.Registry.ParseExpression(when)
 	if err != nil {
 		return false, err
 	}
-	return ok, nil
+	return m.Registry.EvaluateExpression(node, ec)
 }
 
 // clearChoiceEntryProofs resets evidence scoped to the target phase.

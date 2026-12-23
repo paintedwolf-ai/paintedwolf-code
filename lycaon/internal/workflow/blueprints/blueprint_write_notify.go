@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -44,10 +43,11 @@ func (m *Service) NotifyBlueprintPathWritten(ctx context.Context, sessionID, pro
 	if moved := m.maybeRetargetBoundBlueprint(ctx, active); moved != nil {
 		active = moved
 	}
-	changedWarning := false
-	if vars, err := m.Runs.GetScaffoldVars(ctx, active.ID); err == nil {
-		changedWarning = scaffoldvars.HumanApprovalAwaiting(vars)
+	_ = m.SyncTranscriptForRun(ctx, active, true)
+	run, err := m.Phases.TryAutoAdvanceThroughCommittedGates(ctx, active.ID, 8)
+	if err != nil || run.Revision == active.Revision {
+		// The run row did not change, so no committed event shows what the new
+		// blueprint text means for its approval.
+		m.Publication.PublishView(ctx, active)
 	}
-	_ = m.SyncTranscriptForRun(ctx, active, changedWarning)
-	_, _ = m.Phases.TryAutoAdvanceThroughCommittedGates(ctx, active.ID, 8)
 }

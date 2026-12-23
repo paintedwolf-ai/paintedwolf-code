@@ -38,20 +38,17 @@ func (m *Runs) mutationEventsOutboxed() bool {
 	return m != nil && m.Transactions != nil && m.Transactions.MutationEventsOutboxed()
 }
 
-func (m *Runs) PublishSession(ctx context.Context, run *api.WorkflowRun) {
-	if m == nil || m.Events == nil || run == nil {
-		return
+func (m *Runs) projectKey(ctx context.Context, run *api.WorkflowRun) string {
+	if run.ProjectID != "" {
+		return run.ProjectID
 	}
-	key := run.ProjectID
-	if key == "" {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			key = sess.ProjectID
-		}
+	if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
+		return sess.ProjectID
 	}
-	if m.mutationEventsOutboxed() {
-		m.Events.RefreshWorkflowDerived(ctx, key, run.SessionID)
-		return
-	}
+	return ""
+}
+
+func (m *Runs) publishUpdated(ctx context.Context, key string, run *api.WorkflowRun) {
 	m.Events.PublishWorkflow(ctx, key, run.SessionID, api.WorkflowEvent{
 		Event:         api.WorkflowEventKindRunUpdated,
 		WorkflowID:    run.WorkflowID,
@@ -60,6 +57,27 @@ func (m *Runs) PublishSession(ctx context.Context, run *api.WorkflowRun) {
 		Phase:         run.CurrentPhase,
 		Status:        string(run.Status),
 	})
+}
+
+// PublishView publishes run's current view after something it is evaluated
+// from changed without a write to the run.
+func (m *Runs) PublishView(ctx context.Context, run *api.WorkflowRun) {
+	if m == nil || m.Events == nil || run == nil {
+		return
+	}
+	m.publishUpdated(ctx, m.projectKey(ctx, run), run)
+}
+
+func (m *Runs) PublishSession(ctx context.Context, run *api.WorkflowRun) {
+	if m == nil || m.Events == nil || run == nil {
+		return
+	}
+	key := m.projectKey(ctx, run)
+	if m.mutationEventsOutboxed() {
+		m.Events.RefreshWorkflowDerived(ctx, key, run.SessionID)
+		return
+	}
+	m.publishUpdated(ctx, key, run)
 }
 
 func (m *Runs) Publish(ctx context.Context, sess *api.Session, run *api.WorkflowRun) {
@@ -74,14 +92,7 @@ func (m *Runs) Publish(ctx context.Context, sess *api.Session, run *api.Workflow
 		m.Events.RefreshWorkflowDerived(ctx, key, run.SessionID)
 		return
 	}
-	m.Events.PublishWorkflow(ctx, key, run.SessionID, api.WorkflowEvent{
-		Event:         api.WorkflowEventKindRunUpdated,
-		WorkflowID:    run.WorkflowID,
-		WorkflowRunID: run.ID,
-		Run:           m.publishedRun(ctx, run),
-		Phase:         run.CurrentPhase,
-		Status:        string(run.Status),
-	})
+	m.publishUpdated(ctx, key, run)
 }
 
 func (m *Runs) PublishPhaseAdvanced(ctx context.Context, run *api.WorkflowRun, previousPhase string) {
@@ -91,12 +102,7 @@ func (m *Runs) PublishPhaseAdvanced(ctx context.Context, run *api.WorkflowRun, p
 	if m.OnPhaseAutoAdvanced != nil && run.Status == api.WorkflowRunStatusRunning {
 		m.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
 	}
-	key := run.ProjectID
-	if key == "" {
-		if sess, err := m.Sessions.Get(ctx, run.SessionID); err == nil && sess != nil {
-			key = sess.ProjectID
-		}
-	}
+	key := m.projectKey(ctx, run)
 	if m.Events == nil {
 		return
 	}
