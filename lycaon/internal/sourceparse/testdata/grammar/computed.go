@@ -81,3 +81,145 @@ var SchemeSyntax = map[string]string{
 	"case-lambda":   "(case-lambda ((a) a) ((a b) b))",
 	"syntax-rules":  "(define-syntax m (syntax-rules () ((_ a) a)))",
 }
+
+// ComputedNested holds computed-head fixtures that nest multiple real calls
+// (in both the head and its arguments) so each site can be verified to count
+// exactly once.
+var ComputedNested = map[string]struct {
+	Path  string
+	Text  string
+	Calls []string
+}{
+	"clojure": {
+		Path:  "a.clj",
+		Text:  "(defn h [] 1)\n(defn f [x] (fn [y] y))\n(defn k [] 2)\n(defn g [] ((f (h)) (k)))\n",
+		Calls: []string{"f", "h", "k"},
+	},
+	"commonlisp": {
+		Path:  "a.lisp",
+		Text:  "(defun h () 1)\n(defun f (x) x)\n(defun k () 2)\n(defun g () ((lambda (y) (f (h))) (k)))\n",
+		Calls: []string{"f", "h", "k"},
+	},
+	"perl": {
+		Path:  "a.pl",
+		Text:  "sub h { return 1; }\nsub f { return sub { return 1; }; }\nsub k { return 2; }\nsub g { return &{f(h())}(k()); }\n",
+		Calls: []string{"f", "h", "k"},
+	},
+	"scheme": {
+		Path:  "a.scm",
+		Text:  "(define (h) 1)\n(define (f x) (lambda (y) y))\n(define (k) 2)\n(define (g) ((f (h)) (k)))\n",
+		Calls: []string{"f", "h", "k"},
+	},
+}
+
+// QuotedComputed holds quoted computed-head data that must record neither a
+// computed call site nor a call to any nested function.
+var QuotedComputed = map[string]struct {
+	Path  string
+	Text  string
+	Quote string
+}{
+	"clojure/quote_shorthand": {
+		Path:  "a.clj",
+		Text:  "(defn f [] (fn [x] x))\n(defn g [] '((f) x))\n",
+		Quote: "'((f) x)",
+	},
+	"clojure/quote_form": {
+		Path:  "a.clj",
+		Text:  "(defn f [] (fn [x] x))\n(defn g [] (quote ((f) x)))\n",
+		Quote: "(quote ((f) x))",
+	},
+	"clojure/syntax_quote": {
+		Path:  "a.clj",
+		Text:  "(defn f [] (fn [x] x))\n(defn g [] `((f) x))\n",
+		Quote: "`((f) x)",
+	},
+	"commonlisp/quote_shorthand": {
+		Path:  "a.lisp",
+		Text:  "(defun f () 1)\n(defun g () '((lambda () (f)) x))\n",
+		Quote: "'((lambda () (f)) x)",
+	},
+	"commonlisp/quote_form": {
+		Path:  "a.lisp",
+		Text:  "(defun f () 1)\n(defun g () (quote ((lambda () (f)) x)))\n",
+		Quote: "(quote ((lambda () (f)) x))",
+	},
+	"scheme/quote_shorthand": {
+		Path:  "a.scm",
+		Text:  "(define (f) (lambda (x) x))\n(define (g) '((f) x))\n",
+		Quote: "'((f) x)",
+	},
+	"scheme/quote_form": {
+		Path:  "a.scm",
+		Text:  "(define (f) (lambda (x) x))\n(define (g) (quote ((f) x)))\n",
+		Quote: "(quote ((f) x))",
+	},
+	"scheme/quasiquote": {
+		Path:  "a.scm",
+		Text:  "(define (f) (lambda (x) x))\n(define (g) `((f) x))\n",
+		Quote: "`((f) x)",
+	},
+	"r/quote_form": {
+		Path:  "a.r",
+		Text:  "f <- function() function() 1\ng <- function() quote(f()())\n",
+		Quote: "quote(f()())",
+	},
+}
+
+// QuotationDepth holds quasiquote/syntax-quote fixtures exercising unquote,
+// unquote-splicing, nested quotation depth, and ordinary quote dominance.
+var QuotationDepth = map[string]struct {
+	Path            string
+	Text            string
+	ExpectedCalls   map[string]int
+	DynamicDispatch int
+}{
+	"clojure/unquote_and_splice": {
+		Path:            "a.clj",
+		Text:            "(defn f [] (fn [x] x))\n(defn h [] [1])\n(defn g [] `[~(f) ~@(h) ((f) x)])\n",
+		ExpectedCalls:   map[string]int{"f": 1, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"clojure/unquoted_computed_head": {
+		Path:            "a.clj",
+		Text:            "(defn f [] (fn [x] x))\n(defn g [] `[~((f) 1) ((f) 2)])\n",
+		ExpectedCalls:   map[string]int{"f": 1},
+		DynamicDispatch: 1,
+	},
+	"clojure/nested_syntax_quote": {
+		Path:            "a.clj",
+		Text:            "(defn f [] 1)\n(defn h [] 2)\n(defn g [] ``(~(f) ~~(h)))\n",
+		ExpectedCalls:   map[string]int{"f": 0, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"scheme/unquote_and_splice": {
+		Path:            "a.scm",
+		Text:            "(define (f) (lambda (x) x))\n(define (h) '(1))\n(define (g) `(,(f) ,@(h) ((f) x)))\n",
+		ExpectedCalls:   map[string]int{"f": 1, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"scheme/nested_quasiquote": {
+		Path:            "a.scm",
+		Text:            "(define (f) 1)\n(define (h) 2)\n(define (g) ``(,(f) ,,(h)))\n",
+		ExpectedCalls:   map[string]int{"f": 0, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"scheme/quote_blocks_unquote": {
+		Path:            "a.scm",
+		Text:            "(define (f) 1)\n(define (g) '(,(f)))\n",
+		ExpectedCalls:   map[string]int{"f": 0},
+		DynamicDispatch: 0,
+	},
+	"commonlisp/unquote_and_splice": {
+		Path:            "a.lisp",
+		Text:            "(defun f () 1)\n(defun h () '(1))\n(defun g () `(,(f) ,@(h) ((lambda () (f)) x)))\n",
+		ExpectedCalls:   map[string]int{"f": 1, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"commonlisp/nested_quasiquote": {
+		Path:            "a.lisp",
+		Text:            "(defun f () 1)\n(defun h () 2)\n(defun g () ``(,(f) ,,(h)))\n",
+		ExpectedCalls:   map[string]int{"f": 0, "h": 1},
+		DynamicDispatch: 0,
+	},
+}
