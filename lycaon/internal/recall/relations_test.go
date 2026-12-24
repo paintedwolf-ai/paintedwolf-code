@@ -158,7 +158,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 	}
 	var before []taken
 	for i := range 4 {
-		message, handle := tr.deliver(t, coordinatorSession, "grep", fmt.Sprintf("result %d\nsecond line\n\nlast of %d\n", i, i))
+		message, handle := tr.deliver(t, coordinatorSession, "verify", fmt.Sprintf("result %d\nsecond line\n\nlast of %d\n", i, i))
 		text, gaps := tr.lines(t, handle)
 		if len(text) != 4 || len(gaps) != 0 {
 			t.Fatalf("%s = %q with gaps %v, want its four lines", handle, text, gaps)
@@ -204,7 +204,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 
 	tr.rewind(t, before[2].message)
 	check("a rewind", 2)
-	_, next := tr.deliver(t, coordinatorSession, "grep", "something else\n")
+	_, next := tr.deliver(t, coordinatorSession, "verify", "something else\n")
 	if slices.ContainsFunc(before, func(was taken) bool { return was.handle == next }) {
 		t.Errorf("the next result took the earlier handle %s", next)
 	}
@@ -221,7 +221,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 // One handle in several reachable sessions is refused until the session is named.
 func TestLinesNeverMixSessions(t *testing.T) {
 	tr := newTranscript(t)
-	_, own := tr.deliver(t, coordinatorSession, "grep", "own\n")
+	_, own := tr.deliver(t, coordinatorSession, "verify", "own\n")
 	if text, _ := tr.lines(t, own); !slices.Equal(text, []string{"own"}) {
 		t.Fatalf("own lines = %q", text)
 	}
@@ -229,7 +229,7 @@ func TestLinesNeverMixSessions(t *testing.T) {
 	if rows, _, err := tr.readers.ObservationLines(t.Context(), unpinned); err != nil || len(rows) != 1 {
 		t.Fatalf("a handle in one session = %v, %v, want its line", rows, err)
 	}
-	_, other := tr.deliver(t, workerSession, "grep", "worker\n")
+	_, other := tr.deliver(t, workerSession, "verify", "worker\n")
 	if other != own {
 		t.Fatalf("worker handle %s differs from %s; the case is not covered", other, own)
 	}
@@ -239,7 +239,7 @@ func TestLinesNeverMixSessions(t *testing.T) {
 		t.Fatalf("a handle in two sessions = %v, want session_id required", err)
 	}
 	// A result in a session this caller cannot reach makes nothing ambiguous.
-	tr.deliver(t, siblingSession, "grep", "sibling\n")
+	tr.deliver(t, siblingSession, "verify", "sibling\n")
 	worker := tr.bind(recordrelations.Topology{SessionID: workerSession, WorkerID: "w1", IsWorker: true})
 	rows, _, err := worker.ObservationLines(t.Context(), unpinned)
 	if err != nil || len(rows) != 1 || rows[0].Text != "worker" {
@@ -250,9 +250,9 @@ func TestLinesNeverMixSessions(t *testing.T) {
 // A body is stated incomplete when it was cut or its bytes are gone.
 func TestUnretainedBodyIsStated(t *testing.T) {
 	tr := newTranscript(t)
-	_, whole := tr.deliver(t, coordinatorSession, "grep", "whole\n")
-	_, cut := tr.deliver(t, coordinatorSession, "grep", strings.Repeat("line\n", evidence.EvidenceCaptureBodyCapBytes/5+10))
-	_, lost := tr.deliver(t, coordinatorSession, "grep", "lost\n")
+	_, whole := tr.deliver(t, coordinatorSession, "verify", "whole\n")
+	_, cut := tr.deliver(t, coordinatorSession, "verify", strings.Repeat("line\n", evidence.EvidenceCaptureBodyCapBytes/5+10))
+	_, lost := tr.deliver(t, coordinatorSession, "verify", "lost\n")
 	_, err := tr.db.ExecContext(t.Context(), `UPDATE evidence_records SET content_blob_sha256 = ? WHERE handle = ?`, strings.Repeat("0", 64), lost)
 	testutil.FailErr(t, "lose body", err)
 	const summary = "summary#1"
@@ -277,7 +277,7 @@ func TestOneStatementReadsTheChatOnce(t *testing.T) {
 	tr := newTranscript(t)
 	var handles []string
 	for i := range 5 {
-		_, handle := tr.deliver(t, coordinatorSession, "grep", fmt.Sprintf("result %d\n", i))
+		_, handle := tr.deliver(t, coordinatorSession, "verify", fmt.Sprintf("result %d\n", i))
 		handles = append(handles, handle)
 	}
 	readable := func(ctx context.Context, handle string) bool {
@@ -419,7 +419,7 @@ func TestMessagesMatchHistory(t *testing.T) {
 func TestObservationsMatchRecall(t *testing.T) {
 	tr := newTranscript(t)
 	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","offset":4,"end_line":5,"content":"fourth\nfifth"}`)
-	tr.deliver(t, coordinatorSession, "grep", "built\n\nin 3 seconds")
+	tr.deliver(t, coordinatorSession, "verify", "built\n\nin 3 seconds")
 	tr.deliver(t, workerSession, "git_log", "commit needle")
 	rows := tr.observations(t, nil)
 	if len(rows) != 3 {
@@ -499,9 +499,9 @@ func TestSideRecordsFollowTheirCall(t *testing.T) {
 // A result two messages list stays while one of them does.
 func TestRewindKeepsAResultAnEarlierMessageLists(t *testing.T) {
 	tr := newTranscript(t)
-	_, shared := tr.deliver(t, coordinatorSession, "grep", "shared\n")
-	anchor := tr.deliverHandle(t, coordinatorSession, "grep", "shown again", shared)
-	_, later := tr.deliver(t, coordinatorSession, "grep", "later\n")
+	_, shared := tr.deliver(t, coordinatorSession, "verify", "shared\n")
+	anchor := tr.deliverHandle(t, coordinatorSession, "verify", "shown again", shared)
+	_, later := tr.deliver(t, coordinatorSession, "verify", "later\n")
 	tr.rewind(t, anchor)
 	rows := tr.observations(t, nil)
 	for handle, want := range map[string]string{shared: "available", later: "removed"} {
