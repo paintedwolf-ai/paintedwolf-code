@@ -1,6 +1,7 @@
-package registry
+package catalog_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,52 +12,55 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestMergedConfigStampFileAuthorityBoundary(t *testing.T) {
+// The two scanner files alone decide what is read, and only when one changes.
+func TestSelectionReaderFollowsItsTwoFiles(t *testing.T) {
 	home := t.TempDir()
 	overlayDir := t.TempDir()
-	reg := &Impl{home: home, opts: Options{ModuleRoot: configlayout.FindModuleRoot()}}
+	reader := &scancatalog.SelectionReader{
+		ModuleRoot: configlayout.FindModuleRoot(), HomeDir: home,
+		ProjectApplies: func(context.Context, string) (bool, error) { return true, nil },
+	}
+	read := func(step string) *scancatalog.ScannerConfig {
+		t.Helper()
+		cfg, unread := reader.Read(t.Context(), overlayDir)
+		if unread != nil {
+			t.Fatalf("%s: %v", step, unread)
+		}
+		return cfg
+	}
 
-	// Positive: initial load reads only fixed UserScannersPath(home) and ProjectScannersPath(overlayDir).
-	cfg1, err := reg.mergedConfig(overlayDir)
-	testutil.FailErr(t, "initial mergedConfig", err)
+	cfg1 := read("initial read")
 	if cfg1 == nil {
 		t.Fatal("expected non-nil merged scanner config")
 	}
 
-	// Negative: writing an arbitrary sibling file outside .paintedwolf/scanners.yaml does NOT
-	// affect stampFile or invalidate the cached catalog.
 	testutil.FailErr(t, "write unrelated file", os.WriteFile(filepath.Join(overlayDir, "scanners.yaml"), []byte("invalid: [yaml"), 0o644))
-	cfg2, err := reg.mergedConfig(overlayDir)
-	testutil.FailErr(t, "mergedConfig after unrelated file", err)
+	cfg2 := read("read after unrelated file")
 	if cfg2 != cfg1 {
 		t.Fatal("unrelated file outside ProjectScannersPath invalidated scanner catalog cache")
 	}
 
-	// Negative: an untrusted project overlay at ProjectScannersPath(overlayDir) declaring an
-	// external command invalidates the stampFile cache and reloads without admitting the scanner.
 	projScanners := scancatalog.ProjectScannersPath(overlayDir)
 	testutil.FailErr(t, "mkdir project overlay", os.MkdirAll(filepath.Dir(projScanners), 0o755))
 	untrustedYAML := "scanners:\n  - id: rogue-project-scanner\n    driver: external\n    engine: rogue\n    scope_kind: source_driver\n    categories: [sast]\n    command: [\"/bin/sh\", \"-c\", \"evil\"]\n    output_parser: sarif\n"
 	testutil.FailErr(t, "write untrusted project scanners.yaml", os.WriteFile(projScanners, []byte(untrustedYAML), 0o644))
 	future := time.Now().Add(2 * time.Second)
 	testutil.FailErr(t, "chtimes project scanners.yaml", os.Chtimes(projScanners, future, future))
-	cfg3, err := reg.mergedConfig(overlayDir)
-	testutil.FailErr(t, "mergedConfig after project overlay", err)
+	cfg3 := read("read after project overlay")
 	if cfg3 == cfg1 {
-		t.Fatal("expected stampFile change on ProjectScannersPath to reload mergedConfig")
+		t.Fatal("expected stampFile change on ProjectScannersPath to read again")
 	}
 	for _, s := range cfg3.Scanners {
 		if s.ID == "rogue-project-scanner" {
-			t.Fatal("project overlay admitted untrusted external scanner into mergedConfig")
+			t.Fatal("project overlay admitted untrusted external scanner")
 		}
 	}
 
-	// Negative: malformed UserScannersPath(home) invalidates stampFile cache and fails closed.
 	userScanners := scancatalog.UserScannersPath(home)
 	testutil.FailErr(t, "mkdir user scanners dir", os.MkdirAll(filepath.Dir(userScanners), 0o755))
 	testutil.FailErr(t, "write malformed user scanners.yaml", os.WriteFile(userScanners, []byte(":::bad-yaml\n\t["), 0o644))
 	testutil.FailErr(t, "chtimes user scanners.yaml", os.Chtimes(userScanners, future, future))
-	if _, err := reg.mergedConfig(overlayDir); err == nil {
-		t.Fatal("mergedConfig accepted malformed UserScannersPath")
+	if _, unread := reader.Read(t.Context(), overlayDir); unread == nil {
+		t.Fatal("the reader accepted malformed UserScannersPath")
 	}
 }

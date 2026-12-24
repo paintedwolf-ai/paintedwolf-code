@@ -28,14 +28,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	if err != nil {
 		return nil, err
 	}
-	selected, unread := scanbase.ListSelectedScanners(ctx, b.c.Registry, canonical)
-	if unread != nil {
-		slog.WarnContext(ctx, "read scanner selection", "component", "scan_cadence", "path", canonical, "error", unread)
-	}
-	selectedIDs := make(map[string]struct{}, len(selected))
-	for _, scanner := range selected {
-		selectedIDs[scanner.ID] = struct{}{}
-	}
+	selection := scanbase.SelectedScanners(ctx, b.c.Registry, canonical)
 	open, err := b.c.reads.OpenScansForPath(ctx, canonical)
 	if err != nil {
 		return nil, err
@@ -53,14 +46,19 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	free := make(map[string]int)
 	for i := range rows {
 		row := &rows[i]
-		if _, ok := selectedIDs[row.ScannerID]; !ok {
-			if unread != nil {
-				continue
-			}
-			if err := planner.retireLocked(ctx, row); err != nil {
+		switch selection.State(row.ScannerID) {
+		case scanbase.ScannerNotSelected:
+			if err := planner.retireLocked(ctx, *row); err != nil {
 				return nil, err
 			}
 			continue
+		case scanbase.SelectionNotKnown:
+			// Its full pass waits for it.
+			if row.DesiredPassID != "" {
+				owed[row.DesiredPassID]++
+			}
+			continue
+		case scanbase.ScannerSelected:
 		}
 		if _, err := refreshAvailabilityLocked(ctx, b.c, row); err != nil {
 			return nil, err
