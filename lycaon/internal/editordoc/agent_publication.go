@@ -42,7 +42,7 @@ func (s *Service) publishOneAgentEdit(ctx context.Context, p *project.Project, d
 	defer s.ops.RUnlock()
 	unlock := s.docLocks.lock(documentLockKey(docID))
 	defer unlock()
-	current, err := s.checked(ctx, docID, p.ID)
+	current, err := s.settledDocument(ctx, p, docID)
 	if err != nil {
 		return nil, err
 	}

@@ -13,7 +13,7 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 	s := c.s
 	s.ops.Lock()
 	defer s.ops.Unlock()
-	mutations, err := s.store.PendingMutations(ctx)
+	mutations, err := s.store.PendingMutations(ctx, "")
 	if err != nil {
 		return err
 	}
@@ -32,7 +32,7 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
 			continue
 		}
-		if err := s.recoverMutation(ctx, p, mutation); err != nil && !errors.Is(err, ErrRecoveryUnavailable) {
+		if err := s.recoverMutation(ctx, p, mutation); err != nil && !errors.Is(err, ErrRecoveryUnavailable) && !errors.Is(err, errPublicationUnread) {
 			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
 		}
 	}
@@ -51,6 +51,34 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+// settledDocument reads a document after finishing the saves it has pending,
+// so that the next change starts from what the file and its history hold.
+func (c saveCommitter) settledDocument(ctx context.Context, p *project.Project, id string) (*Document, error) {
+	s := c.s
+	d, err := s.checked(ctx, id, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := s.store.PendingMutations(ctx, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(pending) == 0 {
+		return d, nil
+	}
+	release, err := s.reserveDocumentSource(ctx, p, d)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	for _, mutation := range pending {
+		if err := s.recoverMutation(ctx, p, mutation); err != nil {
+			return nil, err
+		}
+	}
+	return s.checked(ctx, id, p.ID)
+}
+
 func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, mutation *Mutation) error {
 	s := c.s
 	document, err := s.store.Get(ctx, mutation.DocumentID)
@@ -58,7 +86,9 @@ func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, 
 		return err
 	}
 	if mutation.Status == MutationPrepared {
-		if _, err := s.publicationApplied(ctx, document, mutation); err != nil {
+		if _, err := s.publicationApplied(ctx, document, mutation); errors.Is(err, errPublicationUnread) {
+			return err
+		} else if err != nil {
 			return s.abandonRecovery(ctx, document, mutation, err)
 		}
 	}

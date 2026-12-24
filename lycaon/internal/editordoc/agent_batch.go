@@ -150,6 +150,11 @@ func (b agentBatchPlanner) planAgentBatch(ctx context.Context, inputs []AgentEdi
 		return batch, true, nil
 	}
 	for _, item := range batch {
+		document, err := s.settledDocument(ctx, item.project, item.document.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		item.document = document
 		if err := s.admitExecutionPin(ctx, item.document, item.input); err != nil {
 			return nil, false, err
 		}

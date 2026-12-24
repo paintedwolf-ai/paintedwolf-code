@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -39,7 +40,7 @@ func (c savePublisher) Save(ctx context.Context, p *project.Project, id, clientI
 	if replay != nil {
 		return s.resumeSave(ctx, p, replay)
 	}
-	current, err := s.checked(ctx, id, p.ID)
+	current, err := s.settledDocument(ctx, p, id)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +225,9 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 	d = current
 	if m.Status == MutationPrepared {
 		if err := s.publishMutation(ctx, p, d, m); err != nil {
+			if errors.Is(err, errPublicationUnread) {
+				return nil, err
+			}
 			status := MutationFailed
 			if errors.Is(err, projectsource.ErrSourceWriteConflict) {
 				status = MutationConflict
@@ -288,16 +292,24 @@ func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, 
 	}
 	if err != nil {
 		// The write can fail after its bytes are in place.
-		if applied, readErr := c.s.publicationApplied(ctx, d, m); readErr == nil && applied {
+		applied, readErr := c.s.publicationApplied(ctx, d, m)
+		if applied {
 			return nil
+		}
+		if errors.Is(readErr, errPublicationUnread) {
+			return errors.Join(err, readErr)
 		}
 	}
 	return err
 }
 
+// errPublicationUnread is no answer from the disk. The save stays pending until
+// the file can be read.
+var errPublicationUnread = errors.New("the saved file cannot be read")
+
 // publicationApplied asks the disk whether the journaled bytes are at the
 // document's path. A file that is neither those bytes nor the ones the save
-// expects is a conflict.
+// expects, a part of them included, is a conflict.
 func (c savePublisher) publicationApplied(ctx context.Context, d *Document, m *Mutation) (bool, error) {
 	if d.Path != m.Path || d.RootID != m.RootID {
 		return false, projectsource.ErrSourceWriteConflict
@@ -318,6 +330,8 @@ func (c savePublisher) publicationApplied(ctx context.Context, d *Document, m *M
 	case errors.Is(err, fs.ErrNotExist) && m.Creates():
 	case errors.Is(err, fs.ErrNotExist):
 		return false, projectsource.ErrSourceNotFound
+	case unreadableFile(err):
+		return false, fmt.Errorf("%w: %w", errPublicationUnread, err)
 	default:
 		return false, err
 	}
@@ -328,6 +342,13 @@ func (c savePublisher) publicationApplied(ctx context.Context, d *Document, m *M
 		return false, nil
 	}
 	return false, projectsource.ErrSourceWriteConflict
+}
+
+// unreadableFile separates a file the system fails to read from a path that
+// holds something other than a file.
+func unreadableFile(err error) bool {
+	var failure syscall.Errno
+	return errors.As(err, &failure) && !errors.Is(failure, syscall.EISDIR) && !errors.Is(failure, syscall.ENOTDIR) && !errors.Is(failure, syscall.ELOOP)
 }
 
 // Creates reports a publication that expects no file at its path.
@@ -348,6 +369,9 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	savedMixed := textfile.HasMixedEOL(m.Content)
 	next.BaseEOL, next.BaseMixedEOL = m.EOL, savedMixed
 	applied, diskErr := s.publicationApplied(ctx, d, m)
+	if errors.Is(diskErr, errPublicationUnread) {
+		return diskErr
+	}
 	next.Diverged = diskErr != nil || !applied
 	next.Absent = false
 	if d.Revision == m.DraftRevision {

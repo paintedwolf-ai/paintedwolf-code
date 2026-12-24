@@ -79,6 +79,9 @@ func (r *RewindService) Resolve(ctx context.Context, p *project.Project, id stri
 	if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
+	if d, err = s.settledDocument(ctx, p, id); err != nil {
+		return nil, err
+	}
 	if d.Revision != in.ExpectedRevision {
 		return nil, ErrRevisionConflict
 	}

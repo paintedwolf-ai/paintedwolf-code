@@ -233,8 +233,10 @@ func (s *Store) updateMutation(ctx context.Context, x execer, m *Mutation) error
 	return err
 }
 
-func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+pendingMutationsSQL)
+// PendingMutations lists the unfinished saves of one document, or of every
+// document when documentID is empty.
+func (s *Store) PendingMutations(ctx context.Context, documentID string) ([]*Mutation, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+pendingMutationsSQL, documentID, documentID)
 	if err != nil {
 		return nil, err
 	}

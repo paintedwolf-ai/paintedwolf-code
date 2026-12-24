@@ -12,11 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A save may stop at any of its steps, and another program may then write to
-// the file. Whether the save is repeated, or recovered at the next start and
-// then repeated, it ends as if it had not stopped: the file holds the draft and
-// history the text the save replaced, once. Another program's text stays.
-func TestAStoppedSaveEndsAsIfItHadNotStopped(t *testing.T) {
+// saveSteps stop a save at each of its steps. Each returns the context to save
+// with and the way to let the next save through.
+func saveSteps() map[string]func(*testing.T, agentFixture) (context.Context, func()) {
 	journal := func(event, status string) func(*testing.T, agentFixture) (context.Context, func()) {
 		return func(t *testing.T, f agentFixture) (context.Context, func()) {
 			_, err := f.store.db.ExecContext(t.Context(), `CREATE TRIGGER stop_save BEFORE `+event+` ON editor_mutations WHEN NEW.status='`+status+`' BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
@@ -27,32 +25,46 @@ func TestAStoppedSaveEndsAsIfItHadNotStopped(t *testing.T) {
 			}
 		}
 	}
-	steps := map[string]func(*testing.T, agentFixture) (context.Context, func()){
+	recordTheWrite := journal("UPDATE", string(MutationFileApplied))
+	return map[string]func(*testing.T, agentFixture) (context.Context, func()){
 		"recording the intent": journal("INSERT", string(MutationPrepared)),
 		"writing the file": func(t *testing.T, f agentFixture) (context.Context, func()) {
 			ctx, cancel := context.WithCancel(t.Context())
 			f.service.beforePublish = func(context.Context, *Document, *Mutation) { cancel() }
 			return ctx, func() { f.service.beforePublish = nil }
 		},
-		"recording the write":  journal("UPDATE", string(MutationFileApplied)),
+		"syncing the folder": func(t *testing.T, f agentFixture) (context.Context, func()) {
+			f.service.afterPublish = func() error { return errors.New("the folder cannot be synced") }
+			ctx, resume := recordTheWrite(t, f)
+			return ctx, func() { f.service.afterPublish = nil; resume() }
+		},
+		"recording the write":  recordTheWrite,
 		"recording the change": journal("UPDATE", string(MutationComplete)),
 	}
-	const before, draft, theirs = "before\n", "draft\n", "theirs\n"
-	for step, stop := range steps {
+}
+
+// A save may stop at any of its steps. Whether the same save is repeated, the
+// document is saved anew, or the app starts again in between, it ends as if it
+// had not stopped: the file holds the draft, and history has the text the save
+// replaced, once. A file that holds anything else stays as it is, a part of the
+// draft included. A file that cannot be read is no answer: the save waits.
+func TestAStoppedSaveEndsAsIfItHadNotStopped(t *testing.T) {
+	const before, draft = "before\n", "draft\n"
+	foreign := map[string]string{"another program's text": "theirs\n", "a part of the draft": draft[:3]}
+	for step, stop := range saveSteps() {
 		for _, created := range []bool{false, true} {
-			for _, restarted := range []bool{false, true} {
-				for _, changed := range []bool{false, true} {
-					name := step
-					for label, on := range map[string]bool{", new file": created, ", restarted": restarted, ", file changed": changed} {
-						if on {
-							name += label
-						}
+			for _, next := range []string{"the same save", "a new save", "a restart"} {
+				for _, file := range []string{"as the save left it", "another program's text", "a part of the draft", "unreadable for a while"} {
+					name := step + ", " + next + ", " + file
+					if created {
+						name += ", new file"
 					}
 					t.Run(name, func(t *testing.T) {
 						f := newAgentFixture(t, map[string]string{"a.txt": before})
+						path := filepath.Join(f.root, "a.txt")
 						d := f.open(t, "a.txt")
 						if created {
-							testutil.FailErr(t, "remove the file", os.Remove(filepath.Join(f.root, "a.txt")))
+							testutil.FailErr(t, "remove the file", os.Remove(path))
 							_, err := f.service.ObserveDisk(t.Context(), f.project, d.ID, "window")
 							testutil.FailErr(t, "observe the removal", err)
 							d, err = f.store.Get(t.Context(), d.ID)
@@ -71,78 +83,87 @@ func TestAStoppedSaveEndsAsIfItHadNotStopped(t *testing.T) {
 							t.Fatalf("the save did not stop: %+v", saved)
 						}
 						resume()
-						if changed {
-							f.write(t, "a.txt", theirs)
-						}
 						f.recorder.records = nil
-						if restarted {
+						proceed := func() (*Document, error) {
+							if next != "a new save" {
+								return save(t.Context())
+							}
+							operation = uuid.NewString()
+							saved, err := save(t.Context())
+							if errors.Is(err, ErrRevisionConflict) {
+								// Finishing the earlier save moved the document on.
+								d, err = f.store.Get(t.Context(), d.ID)
+								testutil.FailErr(t, "read the document", err)
+								operation = uuid.NewString()
+								saved, err = save(t.Context())
+							}
+							return saved, err
+						}
+						text, isForeign := foreign[file]
+						if isForeign {
+							f.write(t, "a.txt", text)
+						}
+						unreadable := false
+						if file == "unreadable for a while" {
+							_, statErr := os.Stat(path)
+							unreadable = statErr == nil
+						}
+						if unreadable {
+							testutil.FailErr(t, "lock the file", os.Chmod(path, 0))
+						}
+						if next == "a restart" {
 							testutil.FailErr(t, "stop the service", f.service.Close(t.Context()))
 							f.service = New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project}, documentcore.New)
 							closeServiceAtCleanup(t, f.service)
 							testutil.FailErr(t, "recover at start", f.service.Recover(t.Context()))
 						}
-						saved, err := save(t.Context())
+						if unreadable {
+							saved, err := proceed()
+							if err == nil {
+								t.Fatalf("a save of an unreadable file ended: %+v", saved)
+							}
+							if len(f.recorder.records) != 0 {
+								t.Fatalf("history took an unanswered save: %+v", f.recorder.records)
+							}
+							testutil.FailErr(t, "unlock the file", os.Chmod(path, 0o644))
+						}
+						saved, err := proceed()
 
-						if changed {
+						if isForeign {
 							if err == nil && !saved.Diverged {
-								t.Fatalf("the save hides another program's text: %+v", saved)
+								t.Fatalf("the save hides what the file holds: %+v", saved)
 							}
 							kept, getErr := f.store.Get(t.Context(), d.ID)
 							testutil.FailErr(t, "read the draft", getErr)
-							if disk := f.disk(t, "a.txt"); disk != theirs || kept.Draft != draft {
+							if disk := f.disk(t, "a.txt"); disk != text || kept.Draft != draft {
 								t.Fatalf("file %q, draft %q", disk, kept.Draft)
 							}
 							return
 						}
-						testutil.FailErr(t, "repeat the save", err)
+						testutil.FailErr(t, "save again", err)
 						if disk := f.disk(t, "a.txt"); disk != draft || saved.Dirty || saved.Diverged || saved.Absent {
 							t.Fatalf("file %q, document %+v", disk, saved)
-						}
-						if len(f.recorder.records) != 1 {
-							t.Fatalf("history has %d changes: %+v", len(f.recorder.records), f.recorder.records)
 						}
 						replaced := before
 						if created {
 							replaced = ""
 						}
-						if record := f.recorder.records[0]; string(record.Before) != replaced || string(record.After) != draft {
-							t.Fatalf("history replaced %q with %q, want %q with %q", record.Before, record.After, replaced, draft)
+						changes := 0
+						for _, record := range f.recorder.records {
+							if string(record.Before) == string(record.After) {
+								continue
+							}
+							changes++
+							if string(record.Before) != replaced || string(record.After) != draft {
+								t.Fatalf("history replaced %q with %q, want %q with %q", record.Before, record.After, replaced, draft)
+							}
+						}
+						if changes != 1 {
+							t.Fatalf("history has %d changes: %+v", changes, f.recorder.records)
 						}
 					})
 				}
 			}
 		}
-	}
-}
-
-// A write can report a failure after its bytes are in place, for example when
-// the folder cannot be synced. The save then counts as made: it is recorded
-// once, with the text it replaced.
-func TestAWriteThatFailsAfterItLandedIsASave(t *testing.T) {
-	for name, replaced := range map[string]string{"new file": "", "existing file": "before\n"} {
-		t.Run(name, func(t *testing.T) {
-			f := newAgentFixture(t, map[string]string{"a.txt": "before\n"})
-			d := f.open(t, "a.txt")
-			if replaced == "" {
-				testutil.FailErr(t, "remove the file", os.Remove(filepath.Join(f.root, "a.txt")))
-				_, err := f.service.ObserveDisk(t.Context(), f.project, d.ID, "window")
-				testutil.FailErr(t, "observe the removal", err)
-				d, err = f.store.Get(t.Context(), d.ID)
-				testutil.FailErr(t, "read the document", err)
-			}
-			d, err := f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{
-				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision}, Content: "draft\n", EOL: "lf"})
-			testutil.FailErr(t, "type", err)
-			f.service.afterPublish = func() error { return errors.New("sync the folder") }
-
-			saved, err := f.service.Save(t.Context(), f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
-			testutil.FailErr(t, "save", err)
-			if disk := f.disk(t, "a.txt"); disk != "draft\n" || saved.Dirty || saved.Diverged || saved.Absent {
-				t.Fatalf("file %q, document %+v", disk, saved)
-			}
-			if len(f.recorder.records) != 1 || string(f.recorder.records[0].Before) != replaced || string(f.recorder.records[0].After) != "draft\n" {
-				t.Fatalf("history %+v, want %q replaced once", f.recorder.records, replaced)
-			}
-		})
 	}
 }

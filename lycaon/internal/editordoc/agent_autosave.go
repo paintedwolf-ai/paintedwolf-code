@@ -130,7 +130,7 @@ func (s *Service) saveForAgent(ctx context.Context, p *project.Project, document
 	defer s.ops.RUnlock()
 	unlock := s.docLocks.lock(documentLockKey(documentID))
 	defer unlock()
-	current, err := s.checked(ctx, documentID, p.ID)
+	current, err := s.settledDocument(ctx, p, documentID)
 	if err != nil {
 		return err
 	}
