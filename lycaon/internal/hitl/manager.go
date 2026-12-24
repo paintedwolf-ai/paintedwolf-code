@@ -178,7 +178,10 @@ func CurrentActionReviewCovers(
 		}
 	}
 	for _, file := range ReviewedFiles(action) {
-		if !slices.Contains(review.Files, file) {
+		// A folder the card named stands for the files in it.
+		if !slices.ContainsFunc(review.Files, func(named NativePathTarget) bool {
+			return (named.Write || !file.Write) && confine.PathAtOrUnder(file.Path, named.Path)
+		}) {
 			return false
 		}
 	}
@@ -199,6 +202,27 @@ func detectionIdentityEqual(a, b DetectionMatch) bool {
 type NativePathTarget struct {
 	Path  string
 	Write bool
+}
+
+// OnTargets returns the action on those of its file operands that keep accepts.
+func (a ProposedAction) OnTargets(keep func(NativePathTarget) bool) ProposedAction {
+	inv := a.Invocation
+	targets, files, resolved, places := []NativePathTarget{}, []string{}, []string{}, []projectroot.FilePlaces{}
+	for i, target := range inv.NativePathTargets {
+		if !keep(target) {
+			continue
+		}
+		targets, files = append(targets, target), append(files, target.Path)
+		if i < len(inv.ResolvedFiles) {
+			resolved = append(resolved, inv.ResolvedFiles[i])
+		}
+		if i < len(inv.Places) {
+			places = append(places, inv.Places[i])
+		}
+	}
+	inv.NativePathTargets, inv.Files, inv.ResolvedFiles, inv.Places = targets, files, resolved, places
+	a.Invocation = inv
+	return a
 }
 
 // UnplacedFile is the place of a file named by a path alone.

@@ -12,6 +12,8 @@ type Place struct {
 	// Rel is the slash path in the folder, and Abs the slash path of the file
 	// in the folder itself, after links.
 	Rel, Abs string
+	// Folder says that a folder lies there now.
+	Folder bool
 	// FoldsCase says that names differing only in case are one file there.
 	FoldsCase bool
 }

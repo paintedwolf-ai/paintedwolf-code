@@ -88,8 +88,23 @@ func resolvePattern(pattern string) string {
 	return path.Join(filepath.ToSlash(fspath.CanonicalPath(filepath.FromSlash(literal))), wild)
 }
 
-// Covers reports whether the rule covers the file at place.
+// anyFile is a name that only a wildcard matches.
+const anyFile = "\x00any"
+
+// Covers reports whether the rule covers the file at place. A folder is covered
+// when every file put in it would be.
 func (r PathRule) Covers(place projectroot.Place) bool {
+	if r.coversFile(place) {
+		return true
+	}
+	if !place.Folder {
+		return false
+	}
+	place.Rel, place.Abs = path.Join(place.Rel, anyFile), path.Join(place.Abs, anyFile)
+	return r.coversFile(place)
+}
+
+func (r PathRule) coversFile(place projectroot.Place) bool {
 	if r.within != "" && place.Root.ID != r.within {
 		return false
 	}

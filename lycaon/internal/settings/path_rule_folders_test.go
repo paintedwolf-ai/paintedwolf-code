@@ -79,3 +79,29 @@ func TestUnreadableApprovalRulesTightenTheProject(t *testing.T) {
 		}
 	}
 }
+
+// An operation on a folder reaches every file in it, so the folder is covered
+// whenever any new file there would be.
+func TestFolderIsCoveredLikeAnyFileInIt(t *testing.T) {
+	root := projectroot.RootRef{ID: "primary", Label: "app", Path: t.TempDir(), IsPrimary: true}
+	at := func(rel string, folder bool) projectroot.Place {
+		return projectroot.Place{Root: root, Rel: rel, Abs: filepath.ToSlash(filepath.Join(root.Path, rel)), Folder: folder}
+	}
+	covered := 0
+	for _, pattern := range []string{"data/secrets", "data/secrets/**", "data/secrets/*", "data/**", "**/secrets/**", "@app/data/secrets/**",
+		filepath.ToSlash(root.Path) + "/data/secrets/**", "*.pem", "data/secrets/*.pem", "data/secrets/key.pem", "**"} {
+		rule := settings.PathRuleEverywhere(pattern, []projectroot.RootRef{root})
+		for _, folder := range []string{".", "data", "data/secrets", "data/secrets/below", "other"} {
+			want := rule.Covers(at(filepath.ToSlash(filepath.Join(folder, "unforeseen")), false))
+			if got := rule.Covers(at(folder, true)); got != want {
+				t.Errorf("%s: folder %s covered = %v, a new file in it = %v", pattern, folder, got, want)
+			}
+			if want {
+				covered++
+			}
+		}
+	}
+	if covered == 0 {
+		t.Fatal("no pattern covered any folder")
+	}
+}

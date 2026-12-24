@@ -3,15 +3,18 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pathgrant"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools.ToolContext) tools.FileChangeReviewer {
@@ -120,4 +123,29 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
 		return err
 	}
+}
+
+// readsNeedAnswer reports whether what a file change reads needs an answer of
+// its own. The review of the changes sees only the files that change, so a
+// person is asked before the run.
+func (e *Approvals) readsNeedAnswer(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) (bool, error) {
+	if !decision.RequiresApproval || e.approvalGate == nil {
+		return false, nil
+	}
+	action := proposedActionFromPolicy(eval)
+	reads := action.OnTargets(func(target hitl.NativePathTarget) bool { return !target.Write })
+	if len(reads.Invocation.NativePathTargets) == 0 {
+		return false, nil
+	}
+	asked, err := e.approvalGate.Evaluate(ctx, reads)
+	if err != nil || !asked.Required() {
+		return false, err
+	}
+	other, err := e.approvalGate.Evaluate(ctx, action.OnTargets(func(hitl.NativePathTarget) bool { return false }))
+	if err != nil || !other.Required() {
+		return err == nil, err
+	}
+	return len(asked.FileAccess) > len(other.FileAccess) ||
+		slices.ContainsFunc(asked.Decision.Gates(), func(g api.ApprovalGate) bool { return !slices.Contains(other.Decision.Gates(), g) }) ||
+		slices.ContainsFunc(asked.MatchedRules, func(r hitl.ApprovalRuleMatch) bool { return !slices.Contains(other.MatchedRules, r) }), nil
 }

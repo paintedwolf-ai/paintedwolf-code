@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"iter"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -58,6 +59,11 @@ func (p FilePlacer) Of(path string) []projectroot.Place {
 	places := p.at(entry)
 	if target := fspath.CanonicalPath(path); target != "" && target != entry {
 		places = append(places, p.at(target)...)
+	}
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		for i := range places {
+			places[i].Folder = true
+		}
 	}
 	return places
 }

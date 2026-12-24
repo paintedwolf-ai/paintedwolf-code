@@ -333,12 +333,18 @@ func (e *Executor) applyPreInvokePolicy(
 		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 			return nil, fmt.Errorf("file change approval checkpoints not configured")
 		}
-		if decision.Approval != nil {
+		askFirst, err := e.Approvals.readsNeedAnswer(ctx, policyEval, decision)
+		if err != nil {
+			return nil, err
+		}
+		if decision.Approval != nil && !askFirst {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
 		} else if !boundaryApprovalSatisfied {
 			tc.Files.PreparedFileAccess = nil
 		}
-		return args, nil
+		if !askFirst {
+			return args, nil
+		}
 	}
 	// Process operations review their resolved instances inside the owner.
 	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {

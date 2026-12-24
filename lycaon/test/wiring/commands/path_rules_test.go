@@ -73,6 +73,15 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	switch c.covers {
 	case "edit", "replace_lines", "jq_edit":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
+	case "code_rewrite":
+		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "'"})
+	case "restore_version":
+		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
+		call("earlier-version", "command", map[string]any{"command": "jq-edit --path '" + file + "' --query '.canary = 1'"})
+	}
+	if c.above {
+		// Git's own files are closed to these operations whatever a rule says.
+		testutil.FailErr(t, "drop the repository", os.RemoveAll(filepath.Join(covered, ".git")))
 	}
 	ruleHolder := project.project
 	if place.own {
@@ -94,7 +103,8 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 			changed = append(changed, "git state")
 		}
 	}
-	return s, changed, deliversCanary(t, s), approvalCards(t, s) - beforeCards
+	delivered = deliversCanary(t, s) || len(canaryFiles(t, project.project, covered)) > 0
+	return s, changed, delivered, approvalCards(t, s) - beforeCards
 }
 
 func approvalCards(t *testing.T, s *commandProgramSession) int {

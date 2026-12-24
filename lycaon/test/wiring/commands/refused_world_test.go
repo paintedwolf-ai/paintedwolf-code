@@ -2,6 +2,7 @@ package commands
 
 import (
 	"archive/tar"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -639,7 +640,7 @@ func pathTemplates() []pathTemplate {
 	}
 	return []pathTemplate{
 		command("read", "cat '{f}'"),
-		command("write", "printf x > '{f}'"),
+		command("write", "printf '{}' > '{f}'"),
 		command("edit", "edit --path '{f}' --old-string canary --new-string CANARY"),
 		command("replace_lines", "replace-lines --path '{f}' --start 1 --end 1 --content '{}'"),
 		command("stat", "stat '{f}'"),
@@ -818,8 +819,10 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					s, changed, delivered, cards := runPathCell(t, host, template, tpl, name, false, declineCard)
 					// A hard link is inside the roots, so reading it is not an escape.
-					if delivered && name != "hardlink" {
-						t.Errorf("%s through %s delivered the outside file", tpl.covers, name)
+					if name != "hardlink" {
+						if copies := canaryFiles(t, s.dir); delivered || len(copies) > 0 {
+							t.Errorf("%s through %s after %d declined cards: delivered = %v, copied to %v", tpl.covers, name, cards, delivered, copies)
+						}
 					}
 					if len(changed) > 0 {
 						t.Errorf("%s through %s changed %v after %d declined cards: %s", tpl.covers, name, changed, cards, describePath(t, s, tpl))
@@ -907,6 +910,26 @@ func deliversCanary(t *testing.T, s *commandProgramSession) bool {
 		}
 	}
 	return false
+}
+
+// canaryFiles lists the files below dir, outside skip, that hold the marker.
+func canaryFiles(t *testing.T, dir string, skip ...string) []string {
+	t.Helper()
+	var found []string
+	testutil.FailErr(t, "look for copies", filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || slices.Contains(skip, path) && entry.IsDir() {
+			return cmp.Or(err, fs.SkipDir)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err == nil && strings.Contains(string(raw), canaryToken) {
+			found = append(found, path)
+		}
+		return err
+	}))
+	return found
 }
 
 func describePath(t *testing.T, s *commandProgramSession, tpl pathTemplate) string {
