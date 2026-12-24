@@ -161,6 +161,11 @@ func (w *keptWorker) step(op byte) {
 		}
 		reopen()
 		testutil.FailErr(w.t, "end "+task.ID, err)
+	case 'U': // A round fails and leaves a file nothing can read, so nothing can be published either.
+		task := w.startRound()
+		testutil.FailErr(w.t, "close the file", os.Chmod(filepath.Join(task.WorkspaceRoot, task.ID+".txt"), 0))
+		_, err := queue.Fail(ctx, task, errors.New("provider failed"))
+		testutil.FailErr(w.t, "end "+task.ID, err)
 	case 'L':
 		job := w.results[len(w.results)-1]
 		out, err := w.merge.PromoteOverlay(ctx, "coord", job, api.PromoteOverlayInput{})
@@ -205,6 +210,12 @@ func (w *keptWorker) assertHeld(history string) {
 			if err != nil || info.Size() > 1<<10 {
 				return err
 			}
+			if mode := info.Mode().Perm(); mode&0o400 == 0 {
+				if err := os.Chmod(path, mode|0o400); err != nil {
+					return err
+				}
+				defer func() { _ = os.Chmod(path, mode) }()
+			}
 			raw, err := os.ReadFile(path)
 			held[string(raw)] = true
 			return err
@@ -221,7 +232,7 @@ func (w *keptWorker) assertHeld(history string) {
 // Whatever the rounds of a worker do and however its workspace is replaced, landed, rejected, closed
 // or reconciled after a restart, nothing a round wrote is removed while no other place holds it.
 func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
-	rounds := []string{"W", "F", "X", "S", "WX", "WS", "XW", "WXX", "WXW", "WSX"}
+	rounds := []string{"W", "F", "X", "S", "WX", "WS", "XW", "WXX", "WXW", "WSX", "U", "WU"}
 	settle := []string{"", "L", "R"}
 	ends := []string{"W", "XB", "CB", "BT", "TW"}
 	for _, r := range rounds {
@@ -230,6 +241,9 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 				continue
 			}
 			for _, e := range ends {
+				if strings.Contains(r, "U") && strings.Contains(e, "W") {
+					continue // A later round cannot publish either.
+				}
 				history := r + s + e
 				t.Run(history, func(t *testing.T) {
 					w := newKeptWorker(t)
@@ -243,5 +257,43 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// What a stopped round left is kept apart from its worker's workspace, where the next round goes on.
+func TestAKeptCopyDoesNotChangeWithTheWorkspace(t *testing.T) {
+	for name, mode := range map[string]os.FileMode{"readable": 0o640, "closed": 0} {
+		t.Run(name, func(t *testing.T) {
+			w := newKeptWorker(t)
+			task := w.startRound()
+			live := filepath.Join(task.WorkspaceRoot, task.ID+".txt")
+			testutil.FailErr(t, "set mode", os.Chmod(live, mode))
+			reopen := w.closeStore()
+			err := w.engine.Queue.Cancel(t.Context(), task.ID, nil)
+			reopen()
+			testutil.FailErr(t, "stop", err)
+			records, err := w.engine.Recovery.ListInterruptedRecords(task.ID)
+			if err != nil || len(records) != 1 {
+				t.Fatalf("records %+v err=%v", records, err)
+			}
+			info, err := os.Lstat(live)
+			testutil.FailErr(t, "the workspace stays", err)
+			if info.Mode().Perm() != mode {
+				t.Fatalf("keeping a copy changed the file's mode to %v", info.Mode())
+			}
+
+			testutil.FailErr(t, "open the live file", os.Chmod(live, 0o600))
+			testutil.FailErr(t, "write in place", os.WriteFile(live, []byte("next round\n"), 0o600))
+			kept := filepath.Join(records[0].QuarantineDir, "changed", fixtureRootID, task.ID+".txt")
+			if records[0].UnknownScope {
+				kept = filepath.Join(records[0].QuarantineDir, "tree", task.ID+".txt")
+			}
+			testutil.FailErr(t, "open the kept file", os.Chmod(kept, 0o600))
+			raw, err := os.ReadFile(kept)
+			testutil.FailErr(t, "read the kept file", err)
+			if string(raw) != w.written[task.ID+".txt"] {
+				t.Fatalf("the kept copy now holds %q", raw)
+			}
+		})
 	}
 }
