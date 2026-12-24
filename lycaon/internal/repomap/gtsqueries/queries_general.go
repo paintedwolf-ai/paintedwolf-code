@@ -139,6 +139,7 @@ var generalTagsQueries = map[string]string{
 (getter_signature name: (identifier) @name) @definition.method
 (_ (identifier) @name . (selector (argument_part))) @reference.call
 (_ (selector (unconditional_assignable_selector (identifier) @name)) . (selector (argument_part))) @reference.call
+(_ (selector (conditional_assignable_selector (identifier) @name)) . (selector (argument_part))) @reference.call
 (type_alias . (type_identifier) @name) @definition.type
 (setter_signature name: (identifier) @name) @definition.method
 (extension_declaration name: (identifier) @name) @definition.type

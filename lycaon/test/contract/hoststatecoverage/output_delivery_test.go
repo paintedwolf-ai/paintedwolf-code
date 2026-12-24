@@ -46,7 +46,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	repos := store.NewSQL(db)
 	repos.SetDataDir(data)
 	f := &deliveryFixture{data: workspace, dirs: make(map[bool]scratch.Directories), feedback: policyfeedback.New(),
-		views: outputviews.New(db, data, outputviews.DefaultMaxSessionOutputBytes, nil)}
+		views: outputviews.New(db, data, outputviews.DefaultMaxSessionOutputBytes)}
 	f.feedback.SetRenderer(oar.NewRenderer(nil, nil))
 	f.feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
 		DataDir: data, OutputViews: f.views, CommitAdvisoryEvidence: repos.Evidence.CommitAdvisoryDetail,
@@ -60,7 +60,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	return f
 }
 
-func deliveredItems() []string {
+func outputItems() []string {
 	items := make([]string, 30)
 	for i := range items {
 		items[i] = fmt.Sprintf("dir/subdir/file_with_a_long_name_%02d.go", i)
@@ -70,10 +70,14 @@ func deliveredItems() []string {
 
 // The decision carries more text than a result holds, so its list has to be
 // delivered through a file or a handle.
-func outputDecision() *oar.Decision {
-	items := deliveredItems()
+func outputDecision(whole bool) *oar.Decision {
+	items := outputItems()
+	total := guidance.UnknownListTotal
+	if whole {
+		total = len(items)
+	}
 	data := map[string]any{}
-	guidance.StateList(data, "grep_stopped_inputs", items, len(items))
+	guidance.StateList(data, "grep_stopped_inputs", items, total)
 	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles, ReadsList: true, Data: data,
 		Copy: map[string]string{"message": "Search stopped", "what": strings.Join(items, "\n"), "cause": "Search budget reached."}}
 }
@@ -85,7 +89,7 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		ToolName: "command", ToolCallID: key, OccurrenceKey: key, Revision: key,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
-	decision := outputDecision()
+	decision := outputDecision(seed.Whole)
 	const original = "result"
 	wire, facts := f.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, original, &oar.PipelineResult{Enforced: true, Decision: decision})
 	details := facts.FeedbackFor(decision.Code).Details
@@ -98,8 +102,11 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		strings.Contains(wire, "advisory#") {
 		t.Fatalf("seed %+v path=%q handle=%q result=%q", seed, path, handle, wire)
 	}
+	if details["advisory_detail_complete"] != seed.Whole {
+		t.Fatalf("seed %+v: the retained list is called whole: %v", seed, details["advisory_detail_complete"])
+	}
 	checkProviderDelivery(t, seed, wire, facts)
-	if seed.Grant == "ready" && seed.Scratch {
+	if seed.Grant == "ready" && seed.Whole && seed.Scratch {
 		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
 		meta.Budget.Record(strings.Repeat("x", guidance.MaxCombinedOptionalPostInvokeWarnBytes), false)
 		meta.OccurrenceKey += "-spent"
@@ -145,8 +152,13 @@ func checkProviderDelivery(t *testing.T, seed hoststate.OutputSeed, wire string,
 
 func checkDeliveryBody(t *testing.T, seed hoststate.OutputSeed, body, key string) {
 	t.Helper()
-	if !strings.Contains(body, key) || !strings.Contains(body, strings.Join(deliveredItems(), "\n")) {
-		t.Fatalf("seed %+v retained the wrong occurrence or an incomplete list for %q: %.260q", seed, key, body)
+	if !strings.Contains(body, key) {
+		t.Fatalf("seed %+v retained another occurrence than %q: %.260q", seed, key, body)
+	}
+	for _, item := range outputItems() {
+		if !strings.Contains(body, item) {
+			t.Fatalf("seed %+v retained a list without %q", seed, item)
+		}
 	}
 }
 
@@ -189,7 +201,7 @@ func TestSessionOutputDeliveryMatrix(t *testing.T) {
 			probes = append(probes, outputProbe{seed, turn, previous, key})
 		}
 	}
-	if len(seen) != 48 || len(probes) != 24 {
+	if len(seen) != 96 || len(probes) != 48 {
 		t.Fatalf("incomplete matrix: %d cells and %d Python probes", len(seen), len(probes))
 	}
 	t.Run("portable-python", func(t *testing.T) { checkPythonOutputs(t, probes) })

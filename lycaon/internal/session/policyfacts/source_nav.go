@@ -11,23 +11,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetSourceNav binds the source navigation evaluator for post-invoke notes.
-func (m *Service) SetSourceNav(svc *sourcenav.Service) {
-	if m != nil {
-		m.sourceNav = svc
-	}
-}
-
 // BeginSourceNavTurn establishes authoritative turn ownership for sessionID.
 func (m *Service) BeginSourceNavTurn(sessionID, turnID string) {
-	if m != nil && m.sourceNav != nil {
+	if m != nil {
 		m.sourceNav.BeginTurn(sessionID, turnID)
 	}
 }
 
 // EndSourceNavTurn releases authoritative turn ownership when turnID is still active.
 func (m *Service) EndSourceNavTurn(sessionID, turnID string) {
-	if m != nil && m.sourceNav != nil {
+	if m != nil {
 		m.sourceNav.EndTurn(sessionID, turnID)
 	}
 }
@@ -39,17 +32,13 @@ func (m *Service) observeSourceNavigation(
 	tool string,
 	raised guidance.ToolResultFacts,
 ) (sourcenav.PendingNote, bool) {
-	if gc == nil || sess == nil || sess.IsWorkerChild() {
+	if m == nil || gc == nil || sess == nil || sess.IsWorkerChild() {
 		return sourcenav.PendingNote{}, false
 	}
 	if !raised.Succeeded() || raised.SourceNav.Empty() {
 		return sourcenav.PendingNote{}, false
 	}
 	if tool != "command" && tool != "python" {
-		return sourcenav.PendingNote{}, false
-	}
-	svc := m.sourceNav
-	if svc == nil {
 		return sourcenav.PendingNote{}, false
 	}
 	enabled := m.effectiveSourceNavPolicies(ctx, sess.ID)
@@ -67,7 +56,7 @@ func (m *Service) observeSourceNavigation(
 	if strings.TrimSpace(obs.InvocationID) == "" {
 		obs.InvocationID = firstNonEmptyTrimmed(meta.OccurrenceKey, meta.ToolCallID)
 	}
-	pending, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+	pending, ok := m.sourceNav.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:       sess.ID,
 		TurnID:          turnID,
 		CallerID:        callerID,
@@ -94,7 +83,7 @@ func firstNonEmptyTrimmed(values ...string) string {
 }
 
 func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, output, delivered string) {
-	if m.sourceNav == nil {
+	if m == nil {
 		return
 	}
 	linesDelivered := !deliveredFacts.ContentReplaced && deliveredFacts.Succeeded()
@@ -127,7 +116,7 @@ func (m *Service) AllSourceNavDisabled(ctx context.Context, sessionID string) bo
 // rule declares guidance.SourceNavigationNoteEmit. Missing or disabled rules
 // are omitted so evaluation fails closed.
 func (m *Service) effectiveSourceNavPolicies(ctx context.Context, sessionID string) map[string]bool {
-	if m.Pipeline == nil {
+	if m == nil || m.Pipeline == nil {
 		return nil
 	}
 	rules := m.Pipeline.EffectiveRules(ctx, sessionID)

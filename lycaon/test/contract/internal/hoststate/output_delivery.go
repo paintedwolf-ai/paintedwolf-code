@@ -15,7 +15,9 @@ import (
 type OutputSeed struct {
 	Worker, Scratch bool
 	Command, Python bool
-	Grant           string
+	// Whole reports that the producer's list holds everything there is.
+	Whole bool
+	Grant string
 }
 
 // OutputSeeds keeps this delivery-time product separate from the global
@@ -23,10 +25,13 @@ type OutputSeed struct {
 func OutputSeeds() []OutputSeed {
 	var rows []OutputSeed
 	for mask := 0; mask < 16; mask++ {
-		for _, grant := range []string{"absent", "ready", "revoked"} {
-			rows = append(rows, OutputSeed{
-				Worker: mask&1 != 0, Scratch: mask&2 != 0, Command: mask&4 != 0, Python: mask&8 != 0, Grant: grant,
-			})
+		for _, whole := range []bool{true, false} {
+			for _, grant := range []string{"absent", "ready", "revoked"} {
+				rows = append(rows, OutputSeed{
+					Worker: mask&1 != 0, Scratch: mask&2 != 0, Command: mask&4 != 0, Python: mask&8 != 0,
+					Whole: whole, Grant: grant,
+				})
+			}
 		}
 	}
 	return rows

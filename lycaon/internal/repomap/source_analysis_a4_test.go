@@ -185,7 +185,7 @@ var a4LanguageFixtures = []a4LanguageFixture{
 	{
 		lang: "hcl", filename: "main.tf",
 		src:          "resource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"my-logs\"\n  acl    = \"private\"\n}\n",
-		wantUnitName: "resource", wantUnitKind: "section", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
+		wantUnitName: "logs", wantUnitKind: "section", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
 	},
 	{
 		lang: "html", filename: "index.html",
