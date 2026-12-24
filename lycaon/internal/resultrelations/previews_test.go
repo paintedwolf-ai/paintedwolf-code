@@ -120,6 +120,19 @@ func TestAPreviewIsWhatLandingTheResultsDoes(t *testing.T) {
 	}
 }
 
+// A result that changes no file still has a row, or the preview would leave it out unsaid.
+func TestAPreviewNamesAResultThatOnlyAddsAFolder(t *testing.T) {
+	h := newHost(t)
+	w := h.hire(t, "folder")
+	h.start(t, w, nil)
+	testutil.FailErr(t, "add a folder", os.Mkdir(h.edit(t, w, "root-a", "empty"), 0o755))
+	h.finish(t, w)
+	name := h.handle(t, w)
+	if _, results := h.preview(t, name); !sameResults(results, []previewed{{name, true, []string{"empty"}, nil}}) {
+		t.Fatalf("a new folder is previewed as %+v", results)
+	}
+}
+
 func TestAPreviewIsNamedAfterWhatItRead(t *testing.T) {
 	h := newHost(t)
 	a := h.handle(t, h.stage(t, "a", nil, map[string]string{"main.go": "package a\n"}))

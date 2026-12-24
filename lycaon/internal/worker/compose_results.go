@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"maps"
 	"path/filepath"
@@ -24,46 +25,59 @@ import (
 func (s *MergeService) Compose(ctx context.Context, of promotionstate.OpenResults, jobIDs []string) (promotionstate.Composed, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	chat := judgedResults(of)
+	trial := composing{chat: chat, identity: sha256.New()}
 	var out promotionstate.Composed
-	var on *landings
-	var project landedOn
-	identity := sha256.New()
 	for _, id := range jobIDs {
-		at := slices.IndexFunc(chat.open.tasks, func(task api.WorkerTask) bool { return task.ID == id })
-		if at < 0 {
-			return out, &promotionstate.ComposeRefusedError{Reason: promotionstate.ComposeIneligible, JobID: id}
-		}
-		task := &chat.open.tasks[at]
-		_, done, err := s.openWork(ctx, chat, task, func(files []string) ([]string, error) { return files, nil })
+		result, err := s.composeNext(ctx, &trial, id)
 		if err != nil {
-			return out, refusedCompose(id, err)
+			return promotionstate.Composed{}, err
 		}
-		defer done()
-		if on == nil {
-			if on, err = s.landings(ctx, chat, task); err != nil {
-				return out, refusedCompose(id, err)
-			}
-			project = on.project
-		}
-		changes, err := on.changes(ctx, task, "", project.landed)
-		if err != nil {
-			return out, refusedCompose(id, err)
-		}
-		if held := changes.obstacle; held != nil {
-			return out, &promotionstate.ComposeRefusedError{Reason: promotionstate.ComposeBaseBlocked, JobID: held.JobID}
-		}
-		next, preview, err := on.add(ctx, project, task, changes)
-		if err != nil {
-			return out, refusedCompose(id, err)
-		}
-		project = next
-		identify(identity, id, changes.manifest, preview)
-		out.Results = append(out.Results, promotionstate.ComposedResult{
-			JobID: id, Lands: len(preview.Conflicts) == 0, Files: composedFiles(changes.manifest, preview),
-		})
+		out.Results = append(out.Results, result)
 	}
-	out.ID = "preview-" + hex.EncodeToString(identity.Sum(nil)[:12])
+	out.ID = "preview-" + hex.EncodeToString(trial.identity.Sum(nil)[:12])
 	return out, nil
+}
+
+// composing is the project with the results composed so far landed on it.
+type composing struct {
+	chat     ChatResults
+	on       *landings
+	project  landedOn
+	identity hash.Hash
+}
+
+func (s *MergeService) composeNext(ctx context.Context, trial *composing, id string) (promotionstate.ComposedResult, error) {
+	none := promotionstate.ComposedResult{}
+	at := slices.IndexFunc(trial.chat.open.tasks, func(task api.WorkerTask) bool { return task.ID == id })
+	if at < 0 {
+		return none, &promotionstate.ComposeRefusedError{Reason: promotionstate.ComposeIneligible, JobID: id}
+	}
+	task := &trial.chat.open.tasks[at]
+	_, done, err := s.openWork(ctx, trial.chat, task, func(files []string) ([]string, error) { return files, nil })
+	if err != nil {
+		return none, refusedCompose(id, err)
+	}
+	defer done()
+	if trial.on == nil {
+		if trial.on, err = s.landings(ctx, trial.chat, task); err != nil {
+			return none, refusedCompose(id, err)
+		}
+		trial.project = trial.on.project
+	}
+	changes, err := trial.on.changes(ctx, task, "", trial.project.landed)
+	if err != nil {
+		return none, refusedCompose(id, err)
+	}
+	if held := changes.obstacle; held != nil {
+		return none, &promotionstate.ComposeRefusedError{Reason: promotionstate.ComposeBaseBlocked, JobID: held.JobID}
+	}
+	next, preview, err := trial.on.add(ctx, trial.project, task, changes)
+	if err != nil {
+		return none, refusedCompose(id, err)
+	}
+	trial.project = next
+	identify(trial.identity, id, changes.manifest, preview)
+	return promotionstate.ComposedResult{JobID: id, Lands: len(preview.Conflicts) == 0, Files: composedFiles(changes.manifest, preview)}, nil
 }
 
 func refusedCompose(jobID string, err error) error {
@@ -88,23 +102,37 @@ func identify(identity io.Writer, jobID string, manifest checkpoint.Manifest, pr
 	}
 }
 
-// composedFiles lists the files a result changes. A folder is listed only where
-// it conflicts.
+// composedFiles lists the files a result changes. Folders are listed where they
+// conflict, and for a result that changes nothing else.
 func composedFiles(manifest checkpoint.Manifest, preview *checkpoint.PromotionPreview) []promotionstate.ComposedFile {
 	conflicts := map[layeredfs.QualifiedPath]bool{}
 	for _, conflict := range preview.Conflicts {
-		path := conflict.Path
-		path.Rel = filepath.ToSlash(filepath.Clean(path.Rel))
-		conflicts[path] = true
+		conflicts[slashed(conflict.Path)] = true
 	}
+	files := session.ManifestChanges(manifest)
 	var out []promotionstate.ComposedFile
-	for _, c := range session.ManifestChanges(manifest) {
+	for _, c := range files {
 		at := layeredfs.QualifiedPath{RootID: c.RootID, Rel: c.Rel}
 		out = append(out, promotionstate.ComposedFile{RootID: c.RootID, Rel: c.Rel, Change: string(c.Kind), Conflict: conflicts[at]})
 		delete(conflicts, at)
 	}
-	for path := range conflicts {
-		out = append(out, promotionstate.ComposedFile{RootID: path.RootID, Rel: path.Rel, Change: string(session.ChangeUnknown), Conflict: true})
+	for _, entry := range manifest.Entries {
+		at := slashed(entry.Path)
+		if !conflicts[at] && len(files) > 0 {
+			continue
+		}
+		change := session.ChangeModified
+		if entry.Deleted {
+			change = session.ChangeDeleted
+		} else if entry.Base.Kind == layeredfs.EntryAbsent {
+			change = session.ChangeAdded
+		}
+		out = append(out, promotionstate.ComposedFile{RootID: at.RootID, Rel: at.Rel, Change: string(change), Conflict: conflicts[at]})
 	}
 	return out
+}
+
+func slashed(path layeredfs.QualifiedPath) layeredfs.QualifiedPath {
+	path.Rel = filepath.ToSlash(filepath.Clean(path.Rel))
+	return path
 }
