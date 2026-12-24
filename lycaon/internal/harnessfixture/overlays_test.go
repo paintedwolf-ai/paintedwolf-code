@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -66,7 +67,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 			t.Fatalf("child parent: %s", child.ParentSessionID)
 		}
 	}
-	service := &worker.MergeService{Queue: queue, Branches: queue.Branches, Store: worker.NewSQLStore(database), Projects: projects, Workspace: manager, DataDir: t.TempDir(), Sources: worker.PromotionSources{Ledger: ledger, History: ledger.Walk}}
+	service := &resultlanding.MergeService{Queue: queue, Branches: queue.Branches, Store: worker.NewSQLStore(database), Projects: projects, Workspace: manager, DataDir: t.TempDir(), Sources: resultlanding.PromotionSources{Ledger: ledger, History: ledger.Walk}}
 	first := evidence.Overlays[0].JobID
 	landed, err := service.PromoteOverlay(t.Context(), parent.ID, first, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote first overlay", err)

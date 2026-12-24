@@ -6,8 +6,8 @@ import (
 
 	"github.com/lycaon/lycaon/test/wiring"
 
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -46,7 +46,7 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 		t.Fatalf("reading history left %d unread messages, want %d", after, before)
 	}
 
-	var preview worker.OverlayToolResult
+	var preview resultlanding.OverlayToolResult
 	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": round.ResultID})), &preview))
 	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 0 || len(preview.NotClean) != 0 {
 		t.Fatalf("kept work previews as not clean %+v (counts %v)", preview.NotClean, preview.StatusCounts)

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -49,7 +50,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		Status:                api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
-	svc := &worker.MergeService{
+	svc := &resultlanding.MergeService{
 		Queue: contractMergeQueue{task: task}, Branches: contractMergeQueue{task: task},
 		Reject: rejectFmt,
 	}

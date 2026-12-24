@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/worker"
 )
@@ -41,7 +42,7 @@ type gitRuntime struct {
 
 type workerCoordination struct {
 	cfg            worker.WorkersConfig
-	merge          *worker.MergeService
+	merge          *resultlanding.MergeService
 	poller         *worker.LocalWorkerPoller
 	harnessWorkers *harnessfixture.Workers
 }

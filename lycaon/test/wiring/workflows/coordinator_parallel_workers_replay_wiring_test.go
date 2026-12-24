@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -101,7 +102,7 @@ func TestCoordinatorParallelWorkersReplayConflictAtomicRejection(t *testing.T) {
 		Status:                wire.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
-	svc := &worker.MergeService{
+	svc := &resultlanding.MergeService{
 		Queue: replayMergeQueue{task: task}, Branches: replayMergeQueue{task: task},
 		Reject: rejectFmt,
 	}

@@ -1,4 +1,4 @@
-package worker
+package worker_test
 
 import (
 	"archive/zip"
@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,10 +54,10 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	qServices := NewSQLServices(sqlDB, 4)
+	qServices := worker.NewSQLServices(sqlDB, 4)
 	q := qServices.Queue
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-	q.Branches.SetWorkerWorkspaceManager(EarlierFormatBranches{mgr})
+	q.Branches.SetWorkerWorkspaceManager(worker.EarlierFormatBranches{mgr})
 
 	id, err := q.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
@@ -67,7 +69,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if len(provisioning) != 1 || provisioning[0].ID != id || provisioning[0].Sealed {
 		t.Fatalf("pending branch ownership = %+v", provisioning)
 	}
-	claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim next", err)
 	claimed, err = q.Branches.ClaimWorkerBranch(ctx, claimed.ID)
 	testutil.FailErr(t, "claim branch", err)
@@ -81,7 +83,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if !committed {
 		t.Fatal("completion was not committed")
 	}
-	task, ok := q.reads.Get(id)
+	task, ok := q.Reads().Get(id)
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending || task.WorkspaceOverlayPath == "" {
 		t.Fatalf("task after completion = %+v", task)
 	}
@@ -94,9 +96,9 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	testutil.FailErr(t, "changes before eviction", err)
 
 	if relocate {
-		qServices, mgr = RelocateWorkerInstallation(t, sqlDB, id)
+		qServices, mgr = worker.RelocateWorkerInstallation(t, sqlDB, id)
 		q = qServices.Queue
-		task, ok = q.reads.Get(id)
+		task, ok = q.Reads().Get(id)
 		if !ok {
 			t.Fatal("restored worker missing")
 		}
@@ -110,7 +112,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if workspace.BranchTreePresent(root) {
 		t.Fatal("tree should be gone")
 	}
-	if roots := TaskRootRefs(ctx, task, nil); len(roots) != 1 || roots[0].Path != project {
+	if roots := worker.TaskRootRefs(ctx, task, nil); len(roots) != 1 || roots[0].Path != project {
 		t.Fatalf("roots after eviction = %+v", roots)
 	}
 
@@ -140,7 +142,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	lease.Release()
 	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, root))
 
-	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
+	svc := &resultlanding.MergeService{Queue: q.Reads(), Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote after eviction", err)
 	if out.Status != api.WorkerMergeStatusMerged {
@@ -194,12 +196,12 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	testutil.FailErr(t, "open initial private Git", err)
 	initialManager := workspace.NewManager(initialBranches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(initialGit).
 		WithRecovery(openEngineRecovery(t, dataDir, initialGit))
-	queue := NewSQLServices(database, 1).Queue
+	queue := worker.NewSQLServices(database, 1).Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(initialManager)
 	id, err := queue.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}}, AgentType: "implementer", Prompt: "edit", Brief: "edit"})
 	testutil.FailErr(t, "enqueue", err)
-	next, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	next, err := queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim next", err)
 	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
 	testutil.FailErr(t, "claim branch", err)
@@ -275,7 +277,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	testutil.FailErr(t, "apply relocated worker archive", backup.ApplyPending(ctx, newRoot))
 
 	restoredDB := testdbfixture.OpenPath(t, filepath.Join(newRoot, "store.db"))
-	restoredServices := NewSQLServices(restoredDB, 4)
+	restoredServices := worker.NewSQLServices(restoredDB, 4)
 	restored := restoredServices.Queue
 	restored.Branches.SetBaselineStore(sourceledger.New(restoredDB, filepath.Join(newRoot, "source-content"), sourceledger.Timing{}).Baselines)
 	manager := workspace.NewManager(filepath.Join(newRoot, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
@@ -287,7 +289,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery", err)
 
-	task, ok = restored.reads.Get(id)
+	task, ok = restored.Reads().Get(id)
 	if !ok {
 		t.Fatal("restored worker missing")
 	}
@@ -318,14 +320,14 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
-	svc := &MergeService{Queue: restored.reads, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
+	svc := &resultlanding.MergeService{Queue: restored.Reads(), Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
 
 // promoteRestoredCheckpoint recreates the target repository and promotes the restored checkpoint
 // into it, files, refs and objects.
-func promoteRestoredCheckpoint(t *testing.T, svc *MergeService, project, id, checkpointID, workerCommit string) {
+func promoteRestoredCheckpoint(t *testing.T, svc *resultlanding.MergeService, project, id, checkpointID, workerCommit string) {
 	t.Helper()
 	// Promotion runs inside the coordinator's tool call.
 	ctx, origCheckpointID := gitexec.AgentEntry(t.Context()), checkpointID

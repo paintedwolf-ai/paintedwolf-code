@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -53,7 +54,7 @@ type host struct {
 	services  worker.SQLServices
 	records   *workerrecords.Store
 	decisions workerops.Decisions
-	merge     *worker.MergeService
+	merge     *resultlanding.MergeService
 	promotion *promotionstate.Service
 	source    resultrelations.Sources
 	roots     map[string]string
@@ -108,7 +109,7 @@ func newHost(t *testing.T) *host {
 	h.decisions = sessiondecisions.NewSQL(h.db)
 	promotion := promotionstate.New()
 	h.promotion = promotion
-	h.merge = &worker.MergeService{
+	h.merge = &resultlanding.MergeService{
 		Queue: h.services.Tasks, Branches: branches, Store: h.services.Promotions, DataDir: data,
 		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks,
 	}

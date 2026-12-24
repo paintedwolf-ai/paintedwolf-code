@@ -199,7 +199,7 @@ var workerViews = []invariants.Invariant{{
 	Name:    "view-path-consumers-flush-through-fssync",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fssync")},
 	Check: func(r *invariants.Run) {
-		dirs := []string{"internal/workspace", "internal/worker", "internal/session", "internal/tools", "internal/toolhost",
+		dirs := []string{"internal/workspace", "internal/worker", "internal/resultlanding", "internal/session", "internal/tools", "internal/toolhost",
 			"internal/layeredfs/consumer", "internal/api/sourceapi"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			// Match zero-arg Sync and Mmap by name so interfaces and other types

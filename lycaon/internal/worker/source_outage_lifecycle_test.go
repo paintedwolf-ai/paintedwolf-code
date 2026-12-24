@@ -1,6 +1,6 @@
 //go:build fieldfixture && darwin
 
-package worker
+package worker_test
 
 import (
 	"os"
@@ -8,9 +8,11 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/sourceoutage"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +37,7 @@ func outageSource(t *testing.T) func(string) string {
 
 // Invoked after process recovery and before the ordinary successful promotion.
 // The same task and retained checkpoint must remain usable after source failure.
-func assertWorkerSourceOutageRetry(t *testing.T, service *MergeService, task *api.WorkerTask, source string) {
+func assertWorkerSourceOutageRetry(t *testing.T, service *resultlanding.MergeService, task *api.WorkerTask, source string) {
 	t.Helper()
 	if !sourceoutage.Controlled() {
 		return
@@ -69,5 +71,5 @@ func assertWorkerSourceOutageRetry(t *testing.T, service *MergeService, task *ap
 		t.Fatal("failed promotion detached the task checkpoint")
 	}
 	sourceoutage.Restore(t)
-	AssertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
+	worker.AssertFileHolds(t, filepath.Join(source, "main.go"), "package main\n")
 }

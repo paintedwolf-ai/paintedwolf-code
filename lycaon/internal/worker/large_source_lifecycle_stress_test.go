@@ -1,6 +1,6 @@
 //go:build stress
 
-package worker
+package worker_test
 
 import (
 	"bytes"
@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,7 +82,7 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != name {
 		t.Fatal("checkpoint scope differs from the single authored file")
 	}
-	service := &MergeService{Queue: fixture.Queue.reads, Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.DB), Workspace: fixture.Manager}
+	service := &resultlanding.MergeService{Queue: fixture.Queue.Reads(), Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.DB), Workspace: fixture.Manager}
 	started = time.Now()
 	result, err := service.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
 	t.Logf("promotion elapsed=%s", time.Since(started))
@@ -88,8 +90,8 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	if result.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("scale promotion = %+v", result)
 	}
-	AssertFileHolds(t, sourceFile, string(content))
-	AssertFileHolds(t, filepath.Join(source, "README.md"), string(original))
+	worker.AssertFileHolds(t, sourceFile, string(content))
+	worker.AssertFileHolds(t, filepath.Join(source, "README.md"), string(original))
 	if got := gittest.Run(t, source, "rev-parse", "HEAD"); strings.TrimSpace(got) != head {
 		t.Fatal("promotion changed source HEAD")
 	}
@@ -129,7 +131,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 		t.Fatalf("checkpoint entries = %d, published = %v, want >= %d", len(manifest.Entries), published, fileCount)
 	}
 
-	service := &MergeService{Queue: fixture.Queue.reads, Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.DB), Workspace: fixture.Manager}
+	service := &resultlanding.MergeService{Queue: fixture.Queue.Reads(), Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.DB), Workspace: fixture.Manager}
 
 	p1Start := time.Now()
 	prev1, err := service.PreviewForSession(t.Context(), "", completed.ID, "", nil)
@@ -151,11 +153,11 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 	if promoted.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote status = %s, want merged", promoted.Status)
 	}
-	AssertFileHolds(t, filepath.Join(source, "probe", "d00", "f0000.txt"), "probe-file-0000\n")
-	AssertFileHolds(t, filepath.Join(source, "probe", "d34", "f3499.txt"), "probe-file-3499\n")
+	worker.AssertFileHolds(t, filepath.Join(source, "probe", "d00", "f0000.txt"), "probe-file-0000\n")
+	worker.AssertFileHolds(t, filepath.Join(source, "probe", "d34", "f3499.txt"), "probe-file-3499\n")
 }
 
-func newLargeSourceWorkerFixture(t *testing.T, source string) *LayeredWorkerFixture {
+func newLargeSourceWorkerFixture(t *testing.T, source string) *worker.LayeredWorkerFixture {
 	t.Helper()
 	admissiontest.Enable(t)
 	database := testdbfixture.Open(t, "store.db")
@@ -167,21 +169,21 @@ func newLargeSourceWorkerFixture(t *testing.T, source string) *LayeredWorkerFixt
 	selector := workspace.HostSelector()
 	selector.BudgetFor = adaptertest.ZeroBudget
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(git)
-	services := NewSQLServices(database, 4)
+	services := worker.NewSQLServices(database, 4)
 	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(testbaseline.DataDir(t, database), "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	return &LayeredWorkerFixture{DB: database, Queue: queue, Promotions: services.Promotions, Manager: manager, Source: source, Branches: branches}
+	return &worker.LayeredWorkerFixture{DB: database, Queue: queue, Promotions: services.Promotions, Manager: manager, Source: source, Branches: branches}
 }
 
-func claimLargeSourceWorker(t *testing.T, f *LayeredWorkerFixture, name string) *api.WorkerTask {
+func claimLargeSourceWorker(t *testing.T, f *worker.LayeredWorkerFixture, name string) *api.WorkerTask {
 	t.Helper()
 	id, err := f.Queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.Source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{name}},
 		AgentType: "implementer", Prompt: "Create the scoped file", Brief: "Create the scoped file",
 	})
 	testutil.FailErr(t, "enqueue scale worker", err)
-	next, err := f.Queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	next, err := f.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim scale worker", err)
 	if next == nil {
 		t.Fatal("scale worker was not claimable")

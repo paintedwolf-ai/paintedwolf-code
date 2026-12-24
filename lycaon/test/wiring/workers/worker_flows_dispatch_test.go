@@ -8,10 +8,10 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -118,7 +118,7 @@ func TestFlowThreeWriteWorkersLandWithOneConflict(t *testing.T) {
 	f.wantState("store", workerstate.Delivered, workerstate.ReasonUnaccounted)
 	f.wantState("cli", workerstate.Delivered, workerstate.ReasonUnaccounted)
 
-	var preview worker.OverlayToolResult
+	var preview resultlanding.OverlayToolResult
 	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": b.ResultID})), &preview))
 	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 1 || len(preview.NotClean) != 1 ||
 		preview.NotClean[0].Path != "shared.go" || preview.NotClean[0].Status != api.WorkerPromotePathOutcomeConflict {

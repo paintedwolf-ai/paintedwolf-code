@@ -3,6 +3,7 @@ package contract
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -19,11 +20,11 @@ func registerContractWorkerSurfaceTools(t *testing.T, reg *tools.DefaultRegistry
 	if err := worker.RegisterWorkerCancelTool(reg, worker.CancelToolDeps{Cancel: &worker.CancelService{}, Workers: ops}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerCancelTool", err)
 	}
-	if err := worker.RegisterOverlayTools(reg, worker.OverlayToolDeps{
-		Merge:   &worker.MergeService{},
+	if err := resultlanding.RegisterOverlayTools(reg, resultlanding.OverlayToolDeps{
+		Merge:   &resultlanding.MergeService{},
 		Results: ops,
 	}); err != nil {
-		contractcheck.FailErr(t, "worker.RegisterOverlayTools", err)
+		contractcheck.FailErr(t, "resultlanding.RegisterOverlayTools", err)
 	}
 	if err := worker.RegisterAnswerDecisionTool(reg, worker.AnswerDecisionToolDeps{
 		Answer:  answerDecisionService(t),

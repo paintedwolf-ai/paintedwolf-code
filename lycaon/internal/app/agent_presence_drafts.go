@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,7 +40,7 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 	if err != nil {
 		return nil, err
 	}
-	promote := worker.PromoteRootsForTask(task, roots)
+	promote := resultlanding.PromoteRootsForTask(task, roots)
 	files := make([]agentpresence.DraftFile, 0, len(paths))
 	for _, changed := range paths {
 		// Changed paths are baseline spellings; parse them once into their
@@ -62,7 +62,7 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 // deleted, binary, or unreadable file leaves the draft whole-file. It reports
 // false for a branch file whose bytes still match the primary file, which
 // promotion would not change.
-func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, promote worker.PromoteRoots, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
+func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, promote resultlanding.PromoteRoots, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
 	primaryBytes, branchBytes, branchPresent, err := promote.ReadPairBytesAt(task, rootID, scopeRel)
 	if err == nil && branchPresent && primaryBytes != nil && bytes.Equal(primaryBytes, branchBytes) {
 		return false

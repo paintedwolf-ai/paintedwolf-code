@@ -3,11 +3,16 @@ package worker_test
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -100,5 +105,51 @@ func TestReconcileProjectSandboxesRetainsWorkerLanes(t *testing.T) {
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatal("a lane no state names should be removed")
+	}
+}
+
+func TestActiveSandboxBranches(t *testing.T) {
+	tasks := []api.WorkerTask{
+		{ID: "live-run", Status: api.WorkerStatusRunning, WorkspaceRoot: "/tmp/w1", Scope: writeScope()},
+		{ID: "await-promote", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/w2", Scope: writeScope(), MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "merged", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/w3", Scope: writeScope(), MergeStatus: api.WorkerMergeStatusMerged},
+		{ID: "failed", Status: api.WorkerStatusFailed, WorkspaceRoot: "/tmp/w4", Scope: writeScope()},
+		{ID: "read-only", Status: api.WorkerStatusRunning, WorkspaceRoot: "/tmp/w5", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}},
+	}
+	got := worker.ActiveSandboxBranches(tasks)
+	for _, id := range []string{"live-run", "await-promote", "w1", "w2"} {
+		if _, ok := got[id]; !ok {
+			t.Fatalf("ActiveSandboxBranches missing %q: %v", id, got)
+		}
+	}
+	for _, id := range []string{"merged", "failed", "read-only", "w3", "w4", "w5"} {
+		if _, ok := got[id]; ok {
+			t.Fatalf("ActiveSandboxBranches should not retain %q: %v", id, got)
+		}
+	}
+}
+
+func writeScope() *api.TaskScope {
+	return &api.TaskScope{Mode: api.TaskScopeModeWrite}
+}
+
+func TestTaskRootRefsUsesBranchSnapshotAfterProjectRename(t *testing.T) {
+	ctx := t.Context()
+	reg := projecttest.NewRegistry(t)
+	p, err := reg.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{
+		{Path: t.TempDir(), Label: "app"}, {Path: t.TempDir(), Label: "docs"},
+	}})
+	testutil.FailErr(t, "create project", err)
+	roots := project.RootRefsFrom(p)
+	mgr := workspace.NewManager(filepath.Join(t.TempDir(), "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(ctx, roots, roots, roots[0].ID, "job-1")
+	testutil.FailErr(t, "create workspace", err)
+	renamed := "manuals"
+	_, err = reg.PatchRoot(ctx, p.ID, roots[1].ID, project.PatchRootParams{Label: &renamed})
+	testutil.FailErr(t, "rename root", err)
+
+	refs := worker.TaskRootRefs(ctx, &api.WorkerTask{ProjectID: p.ID, WorkspaceRoot: binding.Root}, reg)
+	if len(refs) != 2 || refs[1].Label != "docs" || refs[1].ID != roots[1].ID {
+		t.Fatalf("refs = %+v", refs)
 	}
 }

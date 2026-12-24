@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -238,7 +239,7 @@ type e2eRunOutcome struct {
 
 // runWiredProductWorkflow executes real production entry points without ever
 // calling cmddiag.ObserveWEA directly:
-//  1. worker.MergeService.PromoteOverlay (real disk writes + commits)
+//  1. resultlanding.MergeService.PromoteOverlay (real disk writes + commits)
 //  2. editordoc.Service.ApplyAgentEdit + real SQLite sourceledger.History
 //  3. confine.StartEgressBroker + BindAction + real descendant curl through broker
 //     (real broker-owned positive AND denial receipts + real HTTP arrivals)
@@ -250,7 +251,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 	out := e2eRunOutcome{ContradictionRuleHits: map[cmddiag.RuleID]int{}}
 	const sessionID = "11111111-2222-3333-4444-555555555555"
 
-	// 1. REAL WORKER PROMOTION (worker.MergeService.PromoteOverlay)
+	// 1. REAL WORKER PROMOTION (resultlanding.MergeService.PromoteOverlay)
 	runPromotion := func(jobID string, touchedPaths []string, fileName, body string) {
 		primaryDir := t.TempDir()
 		branchDir := filepath.Join(primaryDir, settingsoverlay.DirName(), "overlays", jobID)
@@ -276,7 +277,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 		}
 		store := &stubMergeStore{}
 		queue := &stubMergeQueue{task: task}
-		svc := &worker.MergeService{
+		svc := &resultlanding.MergeService{
 			Queue:    queue,
 			Branches: queue,
 			Store:    store,

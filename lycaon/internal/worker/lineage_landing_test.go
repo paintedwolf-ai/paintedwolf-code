@@ -1,22 +1,17 @@
-package worker
+package worker_test
 
 import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -161,7 +156,7 @@ func (h *lineageHistory) start(t *testing.T, name string) {
 	}
 	_, err = h.records.AdmitRound(t.Context(), h.coord, workerrecords.Op{ID: "admit-" + id}, h.workers[name], spec)
 	h.must(t, "admit round", err)
-	claimed, err := h.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	claimed, err := h.queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	h.must(t, "claim", err)
 	if claimed == nil || claimed.ID != id {
 		h.fail(t, "claimed %+v, want %s", claimed, id)
@@ -361,7 +356,7 @@ func (h *lineageHistory) shelve(t *testing.T, id string) {
 // check compares every job's record and the whole project with the model.
 func (h *lineageHistory) check(t *testing.T) {
 	for _, id := range h.order {
-		task, ok := h.queue.reads.Get(id)
+		task, ok := h.queue.Reads().Get(id)
 		if !ok || task.MergeStatus != h.jobs[id].status {
 			h.fail(t, "%s is %q, want %q", id, task.MergeStatus, h.jobs[id].status)
 		}
@@ -478,8 +473,8 @@ func TestAStackedLaneNeedsAFinishedBase(t *testing.T) {
 	testutil.FailErr(t, "enqueue", err)
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-second"}, second.WorkerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round", err)
-	task, _ := f.queue.reads.Get(id)
-	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, ErrStackedBaseUnavailable) {
+	task, _ := f.queue.Reads().Get(id)
+	if _, _, err := f.lanes.Prepare(t.Context(), task, f.roots); !errors.Is(err, worker.ErrStackedBaseUnavailable) {
 		t.Fatalf("a lane was prepared on a running round: %v", err)
 	}
 }

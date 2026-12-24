@@ -1,4 +1,4 @@
-package worker
+package worker_test
 
 import (
 	"context"
@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -34,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
@@ -122,17 +124,17 @@ type raceQualificationEnv struct {
 	sqlDB      *db.Store
 	primary    string
 	roots      []projectroot.RootRef
-	queue      *SQLQueue
+	queue      *worker.SQLQueue
 	records    *workerrecords.Store
 	decisions  sessiondecisions.Store
 	workspaces *faultWorkspaces
 	laneState  *mutableLaneState
-	lanes      *WorkerLanes
+	lanes      *worker.WorkerLanes
 	ops        *workerops.Service
-	merge      *MergeService
-	answer     *AnswerDecisionService
-	shown      *ShownOnce
-	cancel     *CancelService
+	merge      *resultlanding.MergeService
+	answer     *worker.AnswerDecisionService
+	shown      *worker.ShownOnce
+	cancel     *worker.CancelService
 	reg        *tools.DefaultRegistry
 	coord      workerrecords.Actor
 }
@@ -147,7 +149,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	projects := project.NewSQLRegistry(sqlDB)
 
 	outbox := eventoutbox.New(sqlDB, nil)
-	queueServices := NewSQLServices(sqlDB, 4)
+	queueServices := worker.NewSQLServices(sqlDB, 4)
 	queue := queueServices.Queue
 	queue.SetEventOutbox(outbox)
 	queue.Branches.SetProjectStore(projects)
@@ -162,14 +164,14 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{inner: mgr}
 	records := workerrecords.New(sqlDB)
-	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.reads)}
-	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
+	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.Reads())}
+	lanes := &worker.WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)
 
 	decisions := sessiondecisions.NewSQL(sqlDB)
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
-			Records: records, Jobs: queue.reads, Decisions: decisions,
+			Records: records, Jobs: queue.Reads(), Decisions: decisions,
 			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
@@ -190,38 +192,38 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	rejectFmt := guidance.NewStaticRejectFormatter(cfg)
 
-	merge := &MergeService{
-		Queue: queue.reads, Branches: queue.Branches,
+	merge := &resultlanding.MergeService{
+		Queue: queue.Reads(), Branches: queue.Branches,
 		Store:     queueServices.Promotions,
 		Projects:  projects,
 		Workspace: mgr,
 		Reject:    rejectFmt,
 		Names:     records,
-		Sessions:  queue.reads,
-		Sources:   PromotionSources{Ledger: ledger},
+		Sessions:  queue.Reads(),
+		Sources:   resultlanding.PromotionSources{Ledger: ledger},
 		DataDir:   dataDir,
 		Lanes:     lanes,
 	}
 
 	msgStore := sessionstore.NewSQL(sqlDB)
 	msgStore.SetEventOutbox(outbox, &events.Publisher{})
-	shown := &ShownOnce{Taken: map[string]bool{}, Hidden: map[string]bool{}}
-	answer := &AnswerDecisionService{
-		Queue: queue, Tasks: queue.reads, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),
+	shown := &worker.ShownOnce{Taken: map[string]bool{}, Hidden: map[string]bool{}}
+	answer := &worker.AnswerDecisionService{
+		Queue: queue, Tasks: queue.Reads(), Decisions: decisions, Resolver: worker.NewSQLDecisionResolver(msgStore, queue),
 		Reject: rejectFmt, Shown: shown,
 	}
-	cancel := &CancelService{Queue: queue, Tasks: queue.reads, Reject: rejectFmt, Names: records}
+	cancel := &worker.CancelService{Queue: queue, Tasks: queue.Reads(), Reject: rejectFmt, Names: records}
 
 	reg := tools.NewDefaultRegistry()
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
-	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: TestComposePrompt,
+	testutil.FailErr(t, "register task", worker.RegisterTaskTool(reg, worker.TaskToolDeps{
+		Queue: queue, Agents: agents, Workers: worker.DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: worker.TestComposePrompt,
 	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: TestComposePrompt}))
-	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
-	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
-	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
+	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.Reads(), Workers: worker.DefaultWorkersConfig(), Plan: plan, ComposePrompt: worker.TestComposePrompt}))
+	testutil.FailErr(t, "register overlay tools", resultlanding.RegisterOverlayTools(reg, resultlanding.OverlayToolDeps{Merge: merge, Results: ops}))
+	testutil.FailErr(t, "register answer tool", worker.RegisterAnswerDecisionTool(reg, worker.AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
+	testutil.FailErr(t, "register cancel tool", worker.RegisterWorkerCancelTool(reg, worker.CancelToolDeps{Cancel: cancel, Workers: ops}))
 
 	return &raceQualificationEnv{
 		sqlDB:      sqlDB,
@@ -246,7 +248,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 func (e *raceQualificationEnv) invoke(t *testing.T, tool, callID string, args map[string]any) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
 	var roster tools.TurnWorkerRoster
-	if tool == InstructWorkerTool && e.ops != nil {
+	if tool == worker.InstructWorkerTool && e.ops != nil {
 		aff, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, workerops.AffordanceScope{})
 		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
@@ -276,13 +278,13 @@ func (e *raceQualificationEnv) insertChildSession(t *testing.T, childID, agent s
 
 func (e *raceQualificationEnv) claimAndBranch(t *testing.T, jobID, childID string) *api.WorkerTask {
 	t.Helper()
-	claimed, err := e.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "qual", ExecutionTarget: api.ExecutionTargetLocal})
+	claimed, err := e.queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "qual", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim "+jobID, err)
 	if claimed == nil || claimed.ID != jobID {
 		t.Fatalf("claimed = %+v, want %s", claimed, jobID)
 	}
 	if claimed.ChildSessionID == "" && childID != "" {
-		testutil.FailErr(t, "bind child", e.queue.store.SetChildSessionID(t.Context(), jobID, childID))
+		testutil.FailErr(t, "bind child", e.queue.Store().SetChildSessionID(t.Context(), jobID, childID))
 		claimed.ChildSessionID = childID
 	}
 	branched, err := e.queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
@@ -364,7 +366,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	var instructErr error
 	go func() {
 		defer close(instructDone)
-		instructOut, instructEffects, instructErr = e.invoke(t, InstructWorkerTool, "instruct-r2", map[string]any{
+		instructOut, instructEffects, instructErr = e.invoke(t, worker.InstructWorkerTool, "instruct-r2", map[string]any{
 			"worker": "fixer", "instructions": "now add v2",
 		})
 	}()
@@ -411,23 +413,23 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	names2, _, err := e.records.NamesByJob(t.Context(), job2.ID)
 	testutil.FailErr(t, "names job 2", err)
 
-	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-r3", map[string]any{
+	_, _, err = e.invoke(t, worker.InstructWorkerTool, "instruct-r3", map[string]any{
 		"worker": "fixer", "instructions": "also add extra.go",
 	})
 	testutil.FailErr(t, "instruct r3", err)
 
 	// While R3 is unsettled, rejecting or shelving R2 is refused, while previewing and promoting R2 are admitted.
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
-	WantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "defer"})
-	WantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	worker.WantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	_, _, err = e.invoke(t, worker.ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "defer"})
+	worker.WantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
-	WantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
+	worker.WantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
 	_, _, err = e.invoke(t, "preview_overlay", "preview-while-working", map[string]any{"overlay_id": names2.Handle})
 	testutil.FailErr(t, "preview sealed earlier result while later round is admitted", err)
 	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
 	testutil.FailErr(t, "promote sealed earlier result while later round is admitted", err)
-	if task2, ok := e.queue.reads.Get(job2.ID); !ok || task2.MergeStatus != api.WorkerMergeStatusMerged {
+	if task2, ok := e.queue.Reads().Get(job2.ID); !ok || task2.MergeStatus != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote r2 status = %+v, want merged", task2)
 	}
 }
@@ -460,7 +462,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	_, _, err = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
 	testutil.FailErr(t, "promote r1", err)
 
-	_, effects2, err := e.invoke(t, InstructWorkerTool, "instruct-r2", map[string]any{
+	_, effects2, err := e.invoke(t, worker.InstructWorkerTool, "instruct-r2", map[string]any{
 		"worker": "fixer", "instructions": "write v2",
 	})
 	testutil.FailErr(t, "instruct r2", err)
@@ -479,7 +481,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	}
 	testutil.FailErr(t, "mark job 2 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 
-	_, effects3, err := e.invoke(t, InstructWorkerTool, "instruct-r3", map[string]any{
+	_, effects3, err := e.invoke(t, worker.InstructWorkerTool, "instruct-r3", map[string]any{
 		"worker": "fixer", "instructions": "also add extra.go",
 	})
 	testutil.FailErr(t, "instruct r3", err)
@@ -516,7 +518,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 		wg.Add(1)
 		go func(idx int, body string) {
 			defer wg.Done()
-			raw, eff, callErr := e.invokeWithRoster(t, InstructWorkerTool, "dual-"+string(rune('a'+idx)), map[string]any{
+			raw, eff, callErr := e.invokeWithRoster(t, worker.InstructWorkerTool, "dual-"+string(rune('a'+idx)), map[string]any{
 				"worker": "fixer", "instructions": body,
 			}, dualRoster)
 			if callErr != nil {
@@ -607,10 +609,10 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	e.laneState.mu.Lock()
 	e.laneState.holders = true
 	e.laneState.mu.Unlock()
-	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-held", map[string]any{
+	_, _, err = e.invoke(t, worker.InstructWorkerTool, "instruct-held", map[string]any{
 		"worker": "builder", "instructions": "continue while writer held",
 	})
-	WantReject(t, err, "INSTRUCT_WORKER_RECOVERING")
+	worker.WantReject(t, err, "INSTRUCT_WORKER_RECOVERING")
 
 	// Clear writer hold; workspace fault still holds ClaimWorkerBranch without losing landed state;
 	// clearing workspace fault lets ClaimWorkerBranch retry preparation only and succeed.
@@ -618,11 +620,11 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	e.laneState.holders = false
 	e.laneState.mu.Unlock()
 
-	_, eff2, err := e.invoke(t, InstructWorkerTool, "instruct-retry", map[string]any{
+	_, eff2, err := e.invoke(t, worker.InstructWorkerTool, "instruct-retry", map[string]any{
 		"worker": "builder", "instructions": "add tests for feature.go",
 	})
 	testutil.FailErr(t, "instruct r2", err)
-	claimed2, err := e.queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "qual", ExecutionTarget: api.ExecutionTargetLocal})
+	claimed2, err := e.queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "qual", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim r2", err)
 	if _, branchErr := e.queue.Branches.ClaimWorkerBranch(t.Context(), claimed2.ID); branchErr == nil {
 		t.Fatal("ClaimWorkerBranch succeeded while workspace fault remained active")
@@ -713,36 +715,36 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Unshown question is refused with DECISION_NOT_SHOWN; instruct_worker while asking is refused.
 	e.shown.Hidden[askJob.ID] = true
 	_, _, err = e.invoke(t, "answer_decision", "ans-hidden", map[string]any{"worker": "asker", "answer": "UTF-8"})
-	WantReject(t, err, policycode.DecisionNotShown.String())
-	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-while-asking", map[string]any{"worker": "asker", "instructions": "guess UTF-8"})
-	WantReject(t, err, "INSTRUCT_WORKER_ASKING")
+	worker.WantReject(t, err, policycode.DecisionNotShown.String())
+	_, _, err = e.invoke(t, worker.InstructWorkerTool, "instruct-while-asking", map[string]any{"worker": "asker", "instructions": "guess UTF-8"})
+	worker.WantReject(t, err, "INSTRUCT_WORKER_ASKING")
 
 	// Shown question resumes the same job; second answer in the same batch is refused.
 	delete(e.shown.Hidden, askJob.ID)
 	_, _, err = e.invoke(t, "answer_decision", "ans-ok", map[string]any{"worker": "asker", "answer": "Use UTF-8 everywhere"})
 	testutil.FailErr(t, "answer asking worker", err)
 	_, _, err = e.invoke(t, "answer_decision", "ans-twice", map[string]any{"worker": "asker", "answer": "Actually Latin-1"})
-	WantReject(t, err, policycode.DecisionNotFound.String())
+	worker.WantReject(t, err, policycode.DecisionNotFound.String())
 
-	resumed, ok := e.queue.reads.Get(askJob.ID)
+	resumed, ok := e.queue.Reads().Get(askJob.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending {
 		t.Fatalf("resumed job = %+v, want same job pending again", resumed)
 	}
-	if n := CountJobs(t, e.sqlDB); n != 2 {
+	if n := worker.CountJobs(t, e.sqlDB); n != 2 {
 		t.Fatalf("answer_decision created competing job: count=%d, want 2", n)
 	}
 
 	// Stopping asker cancels only asker's lineage; sibling's running job and lane stay untouched.
 	_, _, err = e.invoke(t, "worker_cancel", "stop-asker", map[string]any{"worker": "asker", "reason": "no longer needed"})
 	testutil.FailErr(t, "cancel asker", err)
-	sibAfter, ok := e.queue.reads.Get(sibJob.ID)
+	sibAfter, ok := e.queue.Reads().Get(sibJob.ID)
 	if !ok || sibAfter.Status != api.WorkerStatusRunning {
 		t.Fatalf("sibling disturbed by cancelling asker: %+v", sibAfter)
 	}
 
 	// Stale/unknown result handle returns structured recovery facts.
 	_, _, err = e.invoke(t, "promote_overlay", "stale-handle", map[string]any{"overlay_id": "result-nonexistent"})
-	WantReject(t, err, "RESULT_HANDLE_UNKNOWN")
+	worker.WantReject(t, err, "RESULT_HANDLE_UNKNOWN")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Data["overlay_id"] != "result-nonexistent" {
 		t.Fatalf("unknown handle reject data = %+v", reject)

@@ -1,4 +1,4 @@
-package worker
+package worker_test
 
 import (
 	"fmt"
@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/resultlanding"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -341,7 +343,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
 			}
 			if lastPending != nil {
-				if prev, ok := f.queue.reads.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
+				if prev, ok := f.queue.Reads().Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("seed %d r%d earlier result %s changed after no-op round: %+v", seed, r+1, lastPending.ID, prev)
 				}
 			}
@@ -411,12 +413,12 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 
 		// Promoting Round 2 without resolutions must conflict on conf.txt and overwrite nothing.
 		conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-		WantReject(t, err, policycode.OverlayPromoteConflict.String())
+		worker.WantReject(t, err, policycode.OverlayPromoteConflict.String())
 		if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "conf.txt" {
 			t.Fatalf("conflicts = %+v, want [conf.txt]", conflictOut.Conflicts)
 		}
-		AssertFileHolds(t, filepath.Join(f.source, "conf.txt"), "alpha-person\nbeta\ngamma\n")
-		AssertFileHolds(t, filepath.Join(f.source, "doc.txt"), "line1-r1\nline2\nline3\nline4\nline5\nline6\nline7\nline8-person\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "conf.txt"), "alpha-person\nbeta\ngamma\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "doc.txt"), "line1-r1\nline2\nline3\nline4\nline5\nline6\nline7\nline8-person\n")
 
 		// Resolving conf.txt with keep_ours lands doc.txt cleanly, keeping person's line8 edit AND r2's line1 revert!
 		out2, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{
@@ -426,8 +428,8 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		if out2.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("r2 status = %s", out2.Status)
 		}
-		AssertFileHolds(t, filepath.Join(f.source, "doc.txt"), "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8-person\n")
-		AssertFileHolds(t, filepath.Join(f.source, "conf.txt"), "alpha-person\nbeta\ngamma\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "doc.txt"), "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8-person\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "conf.txt"), "alpha-person\nbeta\ngamma\n")
 	})
 
 	t.Run("person revert after round 1 stays reverted when round 2 changes another file", func(t *testing.T) {
@@ -459,8 +461,8 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		if out2.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("r2 status = %s", out2.Status)
 		}
-		AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-orig\n")
-		AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-orig\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
 	})
 
 	t.Run("canceled later round retains edits and shelved earlier result still composes", func(t *testing.T) {
@@ -490,8 +492,8 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		if out.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("promote r2 status = %s", out.Status)
 		}
-		AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a1\n")
-		AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b2\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a1\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b2\n")
 		_ = r1Done
 	})
 
@@ -518,18 +520,18 @@ func testI21DroppedFileEditedLater(t *testing.T) {
 	if out1.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("r1 status = %s", out1.Status)
 	}
-	AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
-	AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
+	worker.AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
+	worker.AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
 
 	testutil.FailErr(t, "r2 b.txt", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.txt"), []byte("b-r2\n"), 0o644))
 	r2Done := f.completeRound(t, r2)
 
 	conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-	WantReject(t, err, policycode.OverlayPromoteConflict.String())
+	worker.WantReject(t, err, policycode.OverlayPromoteConflict.String())
 	if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "b.txt" {
 		t.Fatalf("conflicts = %+v, want [b.txt]", conflictOut.Conflicts)
 	}
-	AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
+	worker.AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-orig\n")
 
 	out2, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{
 		Resolutions: []api.WorkerPromoteResolution{{Path: "b.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}},
@@ -538,8 +540,8 @@ func testI21DroppedFileEditedLater(t *testing.T) {
 	if out2.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("r2 status = %s", out2.Status)
 	}
-	AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
-	AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
+	worker.AssertFileHolds(t, filepath.Join(f.source, "a.txt"), "a-r1\n")
+	worker.AssertFileHolds(t, filepath.Join(f.source, "b.txt"), "b-r2\n")
 }
 
 func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
@@ -563,7 +565,7 @@ func testI21KeepTheirsMissingCheckpointPath(t *testing.T) {
 // worker unreviewed, including one that carries it; a landing that carries
 // earlier results records them and copies no review.
 func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
-	f := NewWorkerToolsFixture(t)
+	f := worker.NewWorkerToolsFixture(t)
 	// Round 1 (landed separately), Round 2 (open, will be carried), Round 3 (open, will land and carry round 2).
 	f.DeliverWith(t, "job-1", "checkpoint-1")
 	f.DeliverWith(t, "job-2", "checkpoint-2")
@@ -587,7 +589,7 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	testutil.FailErr(t, "create reviewer", err)
 	rawSubj, err := json.Marshal(subject)
 	testutil.FailErr(t, "marshal review subject", err)
-	testutil.FailErr(t, "insert reviewer job", f.Queue.store.InsertTask(t.Context(), api.WorkerTask{
+	testutil.FailErr(t, "insert reviewer job", f.Queue.Store().InsertTask(t.Context(), api.WorkerTask{
 		ID: "rev-job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-rev",
 		AgentType: "code-reviewer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "review", Brief: "review",
@@ -602,29 +604,29 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	// Land round 1 first.
 	projDir := t.TempDir()
 	root1 := filepath.Join(testbaseline.DataDir(t, f.DB), "worker-branches", "lane.r1")
-	bound, err := f.Queue.store.SetWorkerWorkspace(t.Context(), "job-1", root1, testbaseline.Durable(t, "root1", f.DB, "job-1", projDir))
+	bound, err := f.Queue.Store().SetWorkerWorkspace(t.Context(), "job-1", root1, testbaseline.Durable(t, "root1", f.DB, "job-1", projDir))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace job-1: bound=%v err=%v", bound, err)
 	}
-	tok1, ok, err := f.Queue.store.BeginMergeApply(t.Context(), "job-1")
+	tok1, ok, err := f.Queue.Store().BeginMergeApply(t.Context(), "job-1")
 	if err != nil || !ok {
 		t.Fatalf("begin apply job-1: ok=%v err=%v", ok, err)
 	}
-	testutil.FailErr(t, "commit job-1", f.Queue.store.CommitPromotion(t.Context(), "job-1", tok1, PromotionCommit{
+	testutil.FailErr(t, "commit job-1", f.Queue.Store().CommitPromotion(t.Context(), "job-1", tok1, worker.PromotionCommit{
 		Plan: obligation.Plan{ID: "lc-1", WorkerJobID: "job-1", CanonicalPath: projDir},
 	}))
 
 	// Land round 3, which carries round 2.
 	root3 := filepath.Join(testbaseline.DataDir(t, f.DB), "worker-branches", "lane.r3")
-	bound, err = f.Queue.store.SetWorkerWorkspace(t.Context(), "job-3", root3, testbaseline.Durable(t, "root3", f.DB, "job-3", projDir))
+	bound, err = f.Queue.Store().SetWorkerWorkspace(t.Context(), "job-3", root3, testbaseline.Durable(t, "root3", f.DB, "job-3", projDir))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace job-3: bound=%v err=%v", bound, err)
 	}
-	tok3, ok, err := f.Queue.store.BeginMergeApply(t.Context(), "job-3")
+	tok3, ok, err := f.Queue.Store().BeginMergeApply(t.Context(), "job-3")
 	if err != nil || !ok {
 		t.Fatalf("begin apply job-3: ok=%v err=%v", ok, err)
 	}
-	testutil.FailErr(t, "commit job-3", f.Queue.store.CommitPromotion(t.Context(), "job-3", tok3, PromotionCommit{
+	testutil.FailErr(t, "commit job-3", f.Queue.Store().CommitPromotion(t.Context(), "job-3", tok3, worker.PromotionCommit{
 		Plan:    obligation.Plan{ID: "lc-3", WorkerJobID: "job-3", CanonicalPath: projDir},
 		Carried: []string{"job-2"},
 	}))
@@ -649,7 +651,7 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	}
 
 	// ProjectOverlayToolResult carries carried_results in the model-facing projection.
-	proj, err := ProjectOverlayToolResult(api.WorkerMergeResult{
+	proj, err := resultlanding.ProjectOverlayToolResult(api.WorkerMergeResult{
 		JobID:          "job-3",
 		ResultHandle:   "result-job-3",
 		Mode:           "merge",
@@ -706,7 +708,7 @@ func TestI37CommitOnlyRoundSealsSurvivesEvictionAndLands(t *testing.T) {
 		if out.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("promote r2 status = %s, want merged", out.Status)
 		}
-		AssertFileHolds(t, filepath.Join(f.source, "app.go"), "package app // r1\n")
+		worker.AssertFileHolds(t, filepath.Join(f.source, "app.go"), "package app // r1\n")
 		imported := gittest.Run(t, f.source, "for-each-ref", "--format=%(objectname)", "refs/lycaon/workers/")
 		if !strings.Contains(imported, commitOID) {
 			t.Fatalf("project missing imported commit %s; refs=%q", commitOID, imported)
