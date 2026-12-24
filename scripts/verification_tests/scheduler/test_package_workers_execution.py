@@ -87,23 +87,40 @@ class PackageWorkerOrderTests(support.BatchFixture):
         expected = [{"packages": ["fixture/" + name for name in order]}] if order is not None else []
         self.assertEqual(self.records(), expected)
 
-    def test_local_measurement_supersedes_hosted_and_unknown_launches_first(self):
+    def test_local_measurement_supersedes_hosted_and_unknown_precedes_short(self):
         self.check_command({"fixture/good": 60, "fixture/shared": 1, "unselected": 10000},
-                           {"fixture/shared": 300}, ["bad", "shared", "good"])
+                           {"fixture/shared": 300}, ["shared", "bad", "good"])
 
-    def test_equal_measurements_follow_unknowns_in_name_order(self):
-        self.check_command({"fixture/shared": 90}, {"fixture/good": 90}, ["bad", "good", "shared"])
+    def test_equal_measurements_keep_name_order_ahead_of_unknown(self):
+        self.check_command({"fixture/shared": 90}, {"fixture/good": 90}, ["good", "shared", "bad"])
+
+    def test_sharded_local_measurement_supersedes_hosted_and_unknown_launches_first(self):
+        self.check_command({"fixture/good": 60, "fixture/shared": 1, "unselected": 10000},
+                           {"fixture/shared": 300}, ["bad", "shared", "good"],
+                           extra_env={"PW_GO_SHARD": "1/1"})
+
+    def test_sharded_equal_measurements_follow_unknowns_in_name_order(self):
+        self.check_command({"fixture/shared": 90}, {"fixture/good": 90}, ["bad", "good", "shared"],
+                           extra_env={"PW_GO_SHARD": "1/1"})
 
     def test_all_known_measurements_retain_measured_ordering(self):
-        self.check_command({"fixture/bad": 10, "fixture/good": 60, "fixture/shared": 30},
-                           {}, ["good", "shared", "bad"])
+        hosted = {"fixture/bad": 10, "fixture/good": 60, "fixture/shared": 30}
+        self.check_command(hosted, {}, ["good", "shared", "bad"])
+        self.check_command(hosted, {}, ["good", "shared", "bad"], extra_env={"PW_GO_SHARD": "1/1"})
 
-    def test_zero_measurement_is_measured_and_follows_unmeasured(self):
-        self.check_command({"fixture/good": 0, "fixture/shared": 5}, {}, ["bad", "shared", "good"])
+    def test_zero_measurement_is_measured_and_follows_unmeasured_when_sharded(self):
+        hosted = {"fixture/good": 0, "fixture/shared": 5}
+        # Unsharded control: mean is 2.5, so unmeasured bad lands between shared (5) and good (0).
+        self.check_command(hosted, {}, ["shared", "bad", "good"])
+        # Sharded: unmeasured bad launches first, ahead of measured shared (5) and good (0).
+        self.check_command(hosted, {}, ["bad", "shared", "good"], extra_env={"PW_GO_SHARD": "1/1"})
 
-    def test_invalid_hosted_timings_are_classified_as_unmeasured(self):
-        self.check_command({"fixture/bad": True, "fixture/good": -5, "fixture/shared": 10, "unrelated": "bad"},
-                           {}, ["bad", "good", "shared"])
+    def test_invalid_hosted_timings_use_shared_validity_rule_for_unsharded_and_sharded(self):
+        hosted = {"fixture/bad": True, "fixture/good": -5, "fixture/shared": 10, "unrelated": "bad"}
+        # Unsharded control: only shared (10) is valid, so mean is 10 and measured shared precedes unknowns on tie.
+        self.check_command(hosted, {}, ["shared", "bad", "good"])
+        # Sharded: invalid entries classify as unmeasured and launch first by name ahead of measured shared.
+        self.check_command(hosted, {}, ["bad", "good", "shared"], extra_env={"PW_GO_SHARD": "1/1"})
 
     def test_without_measurements_the_command_keeps_name_order(self):
         self.check_command({}, {}, ["bad", "good", "shared"])
@@ -115,7 +132,8 @@ class PackageWorkerOrderTests(support.BatchFixture):
         launched = []
         for shard in ("1/2", "2/2"):
             expected_share = shard_packages(all_packages, shard, hosted)
-            expected_order = [name.removeprefix("fixture/") for name in package_order(expected_share, {**hosted, **local})]
+            expected_order = [name.removeprefix("fixture/")
+                              for name in package_order(expected_share, {**hosted, **local}, sharded=True)]
             self.check_command(hosted, local, expected_order, extra_env={"PW_GO_SHARD": shard})
             launched.append(expected_share)
         self.assertEqual(sorted(p for part in launched for p in part), all_packages)

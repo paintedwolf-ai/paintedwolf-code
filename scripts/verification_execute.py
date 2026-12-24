@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import statistics
 import subprocess
 import time
 import threading
@@ -49,10 +50,14 @@ def measured_packages(packages, durations):
             if package in observations and valid_seconds(observations[package], allow_zero=True)}
 
 
-def package_order(packages, durations):
-    """Start unmeasured packages first by name, then measured packages longest first with name ties."""
+def package_order(packages, durations, *, sharded=False):
+    """For sharded runs, start unmeasured packages first by name then measured longest first;
+    for unsharded runs, give unknowns the selected packages' mean with measured work first on ties."""
     known = measured_packages(packages, durations)
-    return sorted(packages, key=lambda p: (p in known, -known.get(p, 0), p))
+    if sharded:
+        return sorted(packages, key=lambda p: (p in known, -known.get(p, 0), p))
+    unknown = statistics.mean(known.values()) if known else 0
+    return sorted(packages, key=lambda p: (-known.get(p, unknown), p not in known, p))
 
 
 def read_events(path):
@@ -217,7 +222,7 @@ def direct_packages(stage):
     measured = measured_durations()
     selected = shard_packages(packages, shard, measured)
     print("verification shard: " + json.dumps({"shard": shard, "packages": selected}), flush=True)
-    return package_order(selected, measured)
+    return package_order(selected, measured, sharded=True)
 
 
 def direct(names, cli, custody):
@@ -599,7 +604,7 @@ class Executor:
             durations = measured_packages(packages, {**self.measured, **package_durations(self.queue, key)})
             flags = [*first["options"], *first["flags"]]
             go_stage = packages, durations, go_flags(os.environ, flags).race, flags
-            command = digest_command(first, package_order(packages, durations))
+            command = digest_command(first, package_order(packages, durations, sharded=bool(os.environ.get("PW_GO_SHARD"))))
         else:
             command = task_command(first)
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)

@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 import random
+import statistics
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -93,7 +94,7 @@ class HostedExecutionTests(unittest.TestCase):
                 self.assertEqual(execution.direct(["test:full"], [], ()), 0)
                 order = digest.call_args.args[1]
                 expected_share = shard_packages(names, shard, weights)
-                self.assertEqual(order, package_order(expected_share, weights))
+                self.assertEqual(order, package_order(expected_share, weights, sharded=True))
                 launched.append(order)
         self.assertEqual(sorted(p for part in launched for p in part), sorted(names))
         self.assertFalse(set(launched[0]) & set(launched[1]))
@@ -299,20 +300,27 @@ class HostedExecutionTests(unittest.TestCase):
                 shuffled_durations = dict(reversed(list(durations.items())))
                 self.assertEqual(slices, [shard_packages(shuffled, f"{k}/{shard_count}", shuffled_durations)
                                           for k in range(1, shard_count + 1)])
-                # Launch order: unmeasured first by name, then measured longest-first with name ties.
+                # Launch order: sharded puts unmeasured first by name, then measured longest-first with name ties;
+                # unsharded preserves mean ordering with measured work ahead on ties using the same validity rule.
                 for part in slices:
-                    ordered = package_order(part, durations)
-                    self.assertEqual(ordered, package_order(part, known))
+                    ordered = package_order(part, durations, sharded=True)
+                    self.assertEqual(ordered, package_order(part, known, sharded=True))
                     self.assertEqual(sorted(ordered), part)
                     unknown_part = [p for p in ordered if p not in known]
                     measured_part = [p for p in ordered if p in known]
                     self.assertEqual(ordered, unknown_part + measured_part)
                     self.assertEqual(unknown_part, sorted(unknown_part))
                     self.assertEqual(measured_part, sorted(measured_part, key=lambda p: (-known[p], p)))
-                # All-known ordering is unchanged (descending duration then name).
+                    unsharded = package_order(part, durations, sharded=False)
+                    self.assertEqual(unsharded, package_order(part, known, sharded=False))
+                    part_known = {p: known[p] for p in part if p in known}
+                    mean = statistics.mean(part_known.values()) if part_known else 0
+                    self.assertEqual(unsharded, sorted(part, key=lambda p: (-part_known.get(p, mean), p not in part_known, p)))
+                # All-known ordering is unchanged (descending duration then name) for both sharded and unsharded.
                 if len(known) == len(packages):
-                    self.assertEqual(package_order(packages, durations),
-                                     sorted(packages, key=lambda p: (-known[p], p)))
+                    expected_all_known = sorted(packages, key=lambda p: (-known[p], p))
+                    self.assertEqual(package_order(packages, durations, sharded=True), expected_all_known)
+                    self.assertEqual(package_order(packages, durations, sharded=False), expected_all_known)
 
     def test_long_outlier_and_direct_assignment_tie_breaks(self):
         # Measured pass places 600 on shard 0, 200 on shard 1, 100 on shard 1, 0 on shard 1 (fewest load ties).
@@ -323,9 +331,10 @@ class HostedExecutionTests(unittest.TestCase):
         # Measured: shard 0 = [m_big] (600), shard 1 = [m_mid, m_small, m_zero] (300).
         # Unmeasured: u0 -> shard 1 (0 unk, 300 load); u1 -> shard 0 (0 unk, 600 load); u2 -> shard 1 (1 unk, 300 load).
         self.assertEqual(slices, [["m_big", "u1"], ["m_mid", "m_small", "m_zero", "u0", "u2"]])
-        # Launching shard 0 starts u1 ahead of m_big; shard 1 starts u0, u2 ahead of m_mid, m_small, m_zero.
-        self.assertEqual(package_order(slices[0], durations), ["u1", "m_big"])
-        self.assertEqual(package_order(slices[1], durations), ["u0", "u2", "m_mid", "m_small", "m_zero"])
+        # Sharded launch puts unknowns first; unsharded control preserves mean ordering (mean=100 on shard 1).
+        self.assertEqual(package_order(slices[0], durations, sharded=True), ["u1", "m_big"])
+        self.assertEqual(package_order(slices[1], durations, sharded=True), ["u0", "u2", "m_mid", "m_small", "m_zero"])
+        self.assertEqual(package_order(slices[1], durations, sharded=False), ["m_mid", "m_small", "u0", "u2", "m_zero"])
 
     def test_race_selection_sizing_policy_retains_its_separate_contract(self):
         lane = {"shard_seconds": 1000, "package_seconds": 100}
