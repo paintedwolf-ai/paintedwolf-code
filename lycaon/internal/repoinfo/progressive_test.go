@@ -161,7 +161,7 @@ func TestProgressiveBriefServesMaterializedResultDuringRefresh(t *testing.T) {
 	// A catalog refresh retains the materialized summary after its refractory.
 	first.GeneratedAt = time.Now().Add(-briefRevalidateAfter)
 	p.store(dir, first)
-	p.ensureAnalyze(dir)
+	p.ensureAnalyze(dir, indexGeneration{})
 	for {
 		select {
 		case <-refreshStarted:
