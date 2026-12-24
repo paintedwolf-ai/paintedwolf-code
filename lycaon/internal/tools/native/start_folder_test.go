@@ -56,8 +56,8 @@ func (d *startFolderDoors) start(door, cwd string) string {
 	case "command":
 		args["command"] = "external -- /usr/bin/touch " + d.started
 		raw, err = d.CallArgs(d.t, d.t.Context(), args)
-	case "terminal capture":
-		args["terminal_capture"] = map[string]any{}
+	case "terminal_capture", "snapshot_capture":
+		args[door] = map[string]any{}
 		boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: d.tc.Identity.Agent, Tools: map[string]bool{"command": true}}})
 		raw, err = (&command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: boundary, Background: d.Background}).Run(d.t.Context(), args, d.tc)
 	case "terminal":
@@ -91,7 +91,7 @@ func (d *startFolderDoors) requireRefusal(door, got string, want policycode.Code
 // Saving the person's drafts is the last thing a call does before it starts the
 // program, so a folder removed there was there when the call was checked.
 func TestAFolderGoneBeforeTheStartIsReportedAsTheCwd(t *testing.T) {
-	for _, door := range []string{"command", "terminal capture", "terminal"} {
+	for _, door := range []string{"command", "terminal_capture", "snapshot_capture", "terminal"} {
 		t.Run(door, func(t *testing.T) {
 			d := newStartFolderDoors(t)
 			gone := filepath.Join(d.Dir, "gone")
@@ -106,7 +106,7 @@ func TestAFolderTheSandboxHidesIsReportedAsTheCwd(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Seatbelt decides on each path; the program starts and is refused there")
 	}
-	for _, door := range []string{"command", "terminal capture", "terminal"} {
+	for _, door := range []string{"command", "terminal_capture", "snapshot_capture", "terminal"} {
 		t.Run(door, func(t *testing.T) {
 			d := newStartFolderDoors(t)
 			hidden := filepath.Join(d.Dir, "hidden")
