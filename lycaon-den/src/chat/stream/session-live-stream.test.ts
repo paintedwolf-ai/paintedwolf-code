@@ -1,7 +1,6 @@
 import { composingStepLabel } from "../transcript/projection/generating-tokens.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it } from "vitest";
-import { createReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import {
   applyLiveStreamChunkToMessage,
   applyPaintedLiveChunk,
@@ -184,7 +183,6 @@ describe("session-live-stream", () => {
       appStore: {} as AppStore,
       target: { sessionId: "session-1", messageId: "message-1", kind: "parent" },
       signal: controller.signal,
-      backoff: createReconnectBackoff(),
     });
     await Promise.resolve();
     controller.abort();

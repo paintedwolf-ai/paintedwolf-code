@@ -1,6 +1,5 @@
 import { createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import { createReconnectBackoff, type ReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { hasPromptInFlight } from "../session/session-activity.ts";
 import {
@@ -29,32 +28,30 @@ export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
     { equals: samePaintedLiveTargets },
   );
 
-  const waiting = new Set<ReconnectBackoff>();
-  createEffect(
-    () => opts.appStore.state.sidecarStatus === "connected",
-    (connected) => {
-      if (connected) for (const backoff of waiting) backoff.wake();
-    },
-  );
+  const connection = createMemo<{ open: boolean; opened: number }>((previous) => {
+    const open = opts.appStore.state.sidecarStatus === "connected";
+    if (previous && open === previous.open) return previous;
+    return { open, opened: (previous?.opened ?? 0) + (open ? 1 : 0) };
+  });
+  // A read whose connection died may never end, so each return of the app's connection starts every read again.
+  const connectionsOpened = createMemo(() => connection().opened);
 
   createEffect(() => {
     const client = opts.client();
     if (!client) return;
     const currentTargets = targets();
+    connectionsOpened();
     if (currentTargets.length) return { client, targets: currentTargets };
   }, request => untrack(() => {
     if (!request) return;
     const ac = new AbortController();
     for (const target of request.targets) {
-      const backoff = createReconnectBackoff();
-      waiting.add(backoff);
       void followSessionLiveStream({
         client: request.client,
         appStore: opts.appStore,
         target,
         signal: ac.signal,
-        backoff,
-      }).finally(() => waiting.delete(backoff));
+      });
     }
     return () => ac.abort();
   }, false));
