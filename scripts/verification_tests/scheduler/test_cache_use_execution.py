@@ -171,6 +171,8 @@ class RealGoTests(support.GoFixture):
 
     def setUp(self):
         super().setUp()
+        # Ages, operation starts and evictions share this moment, so a slow command changes none of them.
+        self.now = int(time.time())
         self.cache = Path(os.environ["GOCACHE"])
         self.queue = support.execution.Queue(self.root / "queue", self.root / "history")
         self.maintenance = cache.Maintenance(self.queue, dict(os.environ))
@@ -192,9 +194,13 @@ class RealGoTests(support.GoFixture):
                                             cwd=self.module, env=self.env, text=True).strip())
 
     def age(self, seconds, pattern="*"):
-        renewed = time.time() - seconds
+        renewed = self.now - seconds
         for path in self.cache.glob(f"[0-9a-f][0-9a-f]/{pattern}"):
             os.utime(path, (renewed, renewed))
+
+    def start(self, operation):
+        with patch.object(time, "time", return_value=self.now):
+            self.assertTrue(operation.try_acquire())
 
     def test_a_build_that_runs_across_an_eviction_finds_everything_it_holds(self):
         for minutes in (59, 61, 600):
@@ -202,10 +208,10 @@ class RealGoTests(support.GoFixture):
                 exports = {name: self.export(name) for name in ("held", "unused")}
                 self.age(minutes * 60)
                 with running(self.queue) as operation:
-                    self.assertTrue(operation.try_acquire())
+                    self.start(operation)
                     held = self.export("held")
                     contents = held.read_bytes()
-                    result = cache.trim(self.cache, EVERYTHING, now=time.time() + 5 * HOUR)
+                    result = cache.trim(self.cache, EVERYTHING, now=self.now + 5 * HOUR)
                     self.assertEqual(held.read_bytes(), contents)
                     # Entries used in the hour before the operation are kept, because Go does not renew those.
                     self.assertEqual(exports["unused"].exists(), minutes < 60)
@@ -227,13 +233,13 @@ class RealGoTests(support.GoFixture):
 
                 def build_first(entry, held=held, operation=operation):
                     if not held:
-                        self.assertTrue(operation.try_acquire())
+                        self.start(operation)
                         held.append(self.export("held"))
                     return remove(entry)
 
                 # The eviction has already read which operations run and listed the entries.
                 with patch.object(cache, "remove_unused", build_first):
-                    cache.trim(self.cache, EVERYTHING)
+                    cache.trim(self.cache, EVERYTHING, now=self.now)
                     self.assertEqual(bool(held), minutes > 90)
                 self.assertEqual(unused.exists(), minutes < 90)
                 self.assertTrue(all(path.exists() for path in held))
@@ -244,7 +250,7 @@ class RealGoTests(support.GoFixture):
             action.unlink()
         self.age(2 * HOUR)
         self.assertEqual(self.export("held"), export)
-        self.assertLess(time.time() - export.stat().st_mtime, HOUR)
+        self.assertGreaterEqual(export.stat().st_mtime, self.now)
 
 
 class BatchEvictionTests(support.BatchFixture):
