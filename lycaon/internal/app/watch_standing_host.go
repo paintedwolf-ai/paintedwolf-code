@@ -112,9 +112,13 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		ModelPriceCheck: func(ctx context.Context, projectID, modelID string) (bool, error) {
 			return standingModelPriceCheck(b, ctx, projectID, modelID)
 		},
-		SessionTargetCheck: func(ctx context.Context, projectID, sessionID string) (bool, bool, error) {
-			return standingSessionTargetCheck(b, ctx, projectID, sessionID)
+		ChatReadiness: func(ctx context.Context, sessionID string) (watch.ChatReadiness, error) {
+			if b.sessions == nil || b.sessions.Manager == nil {
+				return "", errors.New("standing watch host unavailable")
+			}
+			return b.sessions.Manager.Submissions.ChatReadiness(ctx, sessionID)
 		},
+		RunInFlight: tracker.isActive,
 		ProjectDefaults: func(_ context.Context, roots []string) (string, string, string) {
 			return standingProjectDefaults(b, roots)
 		},
@@ -175,9 +179,6 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if json.Unmarshal(env.Data, &ev) != nil || strings.TrimSpace(ev.SessionID) == "" {
 			return
 		}
-		if tracker.isActive(ev.SessionID) {
-			return
-		}
 		if err := engine.ReconcileSession(ctx, ev.SessionID); err != nil {
 			slog.WarnContext(ctx, "checkpoint reconciliation deferred", "error", err)
 		}
@@ -198,7 +199,7 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if ev.Status == api.SessionStatusIdle {
 			b.watchStore().OfferAmbientWake(ev.ID)
 		}
-		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) {
+		if ev.Status == api.SessionStatusIdle {
 			if err := engine.ReconcileSession(ctx, ev.ID); err != nil {
 				slog.WarnContext(ctx, "watch reconciliation deferred", "error", err)
 			}
@@ -223,24 +224,6 @@ func splitProviderModelID(modelID string) (string, string) {
 		return p, m
 	}
 	return "", strings.TrimSpace(modelID)
-}
-
-func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID, sessionID string) (bool, bool, error) {
-	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
-		return false, false, nil
-	}
-	sess, getErr := b.storage.Sessions.Sessions.Get(ctx, strings.TrimSpace(sessionID))
-	if getErr != nil && !errors.Is(getErr, sessionstore.ErrSessionNotFound) {
-		return false, false, getErr
-	}
-	if getErr == nil && sess != nil && sess.ProjectID == strings.TrimSpace(projectID) && sess.ArchivedAt == nil && !sess.IsWorkerChild() {
-		if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Submissions != nil {
-			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sess.ID)
-			return eligible || retryable, !eligible && retryable, nil
-		}
-		return true, sess.Status != api.SessionStatusIdle, nil
-	}
-	return false, false, nil
 }
 
 func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, string) {
@@ -293,13 +276,6 @@ func dispatchStandingWatchRun(
 		}
 	} else {
 		sessionID = strings.TrimSpace(sw.Target.SessionID)
-		eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sessionID)
-		if !eligible {
-			if retryable {
-				return watch.StandingRunDispatchOutcome{SessionID: sessionID, BusyRetry: true}, nil
-			}
-			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, engine.TargetUnavailable(ctx, sw)
-		}
 	}
 	if b.workflows != nil && b.workflows.Manager != nil && b.workflows.Manager.Ambient != nil {
 		if wfErr := attachWatchWorkflow(ownerCtx, b.workflows.Manager.Ambient, sessionID, sw); wfErr != nil {
@@ -350,37 +326,19 @@ func dispatchStandingWatchRun(
 			return err
 		}
 		defer releaseOutcome()
-		leftTracker := false
-		leaveTracker := func() {
-			if !leftTracker {
-				leftTracker = true
-				tracker.leave(sid)
-			}
-		}
-		defer leaveTracker()
+		defer tracker.leave(sid)
 		turnCtx := runCtx
 		if existingChat {
 			var unlockDispatch func()
 			turnCtx, unlockDispatch = b.sessions.Manager.Submissions.LockDispatch(runCtx, sid)
-			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(turnCtx, sid)
-			if !eligible {
-				if retryable {
-					requeueErr := finish(watch.RunPending)
-					unlockDispatch()
-					leaveTracker()
-					if requeueErr == nil {
-						if eligibleNow, _ := b.sessions.Manager.Submissions.AmbientWakeEligible(runCtx, sid); eligibleNow {
-							_ = engine.DispatchProjectRuns(runCtx, sw.ProjectID)
-						}
-					}
-					return
-				}
-				unlockDispatch()
-				slog.WarnContext(runCtx, "standing watch existing_chat target ineligible at admission", "run_id", runID, "session_id", sid)
-				_ = engine.TargetUnavailable(runCtx, sw)
+			defer unlockDispatch()
+			start, err := engine.AdmitToChat(turnCtx, sw, run)
+			if err != nil {
+				slog.WarnContext(runCtx, "standing watch run could not start yet", "run_id", runID, "session_id", sid, "error", err)
+			}
+			if !start || err != nil {
 				return
 			}
-			defer unlockDispatch()
 		}
 		admitted := false
 		var resp *promptresult.Result

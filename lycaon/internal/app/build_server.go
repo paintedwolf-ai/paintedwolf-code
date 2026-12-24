@@ -429,6 +429,12 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
+	b.worker.poller.WatchRuns = func(ctx context.Context) error {
+		if store := b.watchStore(); store != nil {
+			return store.Standing().Check(ctx)
+		}
+		return nil
+	}
 	return nil
 }
 

@@ -48,6 +48,8 @@ type LocalWorkerPoller struct {
 	Quiet *QuietRounds
 	// Blocked raises notices for waiting jobs whose prerequisite cannot be met.
 	Blocked *BlockedPrerequisites
+	// WatchRuns starts and settles standing watch runs that no event moved on.
+	WatchRuns func(context.Context) error
 	// terminalRetryMin is the first wait before a terminal write retries.
 	terminalRetryMin time.Duration
 	sem              chan struct{}
@@ -177,9 +179,9 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.Run", interval)
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle round runs queue maintenance and one claim attempt: nine reads
-	// and the wait-lease expiry.
-	tick.DeclareStatements(9)
+	// An idle round runs queue maintenance, one claim attempt and the look for
+	// open watch runs: eleven reads and the wait-lease expiry.
+	tick.DeclareStatements(11)
 	var runnable <-chan struct{}
 	if source, ok := p.Queue.(RunnableWakeSource); ok {
 		runnable = source.RunnableWake()
@@ -217,6 +219,9 @@ func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	p.fanOutRecovered(ctx, recovered)
 	p.Quiet.Check(ctx)
 	p.Blocked.Check(ctx)
+	if p.WatchRuns != nil {
+		err = errors.Join(err, p.WatchRuns(ctx))
+	}
 	return err
 }
 

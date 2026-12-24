@@ -158,11 +158,9 @@ type StandingChatProvenance struct {
 type StandingRunDispatchOutcome struct {
 	SessionID        string
 	ModelUnavailable bool
-	BusyRetry        bool
 }
 
 type ModelPriceCheck func(ctx context.Context, projectID, modelID string) (priced bool, err error)
-type SessionTargetCheck func(ctx context.Context, projectID, sessionID string) (exists bool, busy bool, err error)
 type ProjectDefaultsFunc func(ctx context.Context, roots []string) (workflowID, modelID, timeZone string)
 type StandingRunDispatcher func(ctx context.Context, sw StandingWatch, run WatchRun, promptText string) (StandingRunDispatchOutcome, error)
 type StandingNoticeEmitter func(ctx context.Context, projectID, watchID, watchName, code, reason string, clear bool)
@@ -170,14 +168,17 @@ type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID,
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {
-	ResolveExecution   func(context.Context, StandingWatch) (string, error)
-	ModelPriceCheck    ModelPriceCheck
-	SessionTargetCheck SessionTargetCheck
-	ProjectDefaults    ProjectDefaultsFunc
-	RunDispatcher      StandingRunDispatcher
-	NoticeEmitter      StandingNoticeEmitter
-	EventPublisher     WatchEventPublisher
-	EventCommitNotify  func()
+	ResolveExecution func(context.Context, StandingWatch) (string, error)
+	ModelPriceCheck  ModelPriceCheck
+	ChatReadiness    ChatReadinessCheck
+	// RunInFlight reports a chat whose run this process is executing. That
+	// execution records the run's end itself.
+	RunInFlight       func(sessionID string) bool
+	ProjectDefaults   ProjectDefaultsFunc
+	RunDispatcher     StandingRunDispatcher
+	NoticeEmitter     StandingNoticeEmitter
+	EventPublisher    WatchEventPublisher
+	EventCommitNotify func()
 }
 
 // StandingEngine manages person-owned standing watches and their run lifecycle.

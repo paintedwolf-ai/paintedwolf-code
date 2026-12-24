@@ -30,10 +30,6 @@ const (
 	KindStandingTimer
 	// KindStandingGap flushes a standing watch's held change; its ID is the watch.
 	KindStandingGap
-	// KindStandingRetry redispatches a project's standing runs; its ID is the project.
-	KindStandingRetry
-	// KindStandingSession reconciles a standing session's executions; its ID is the session.
-	KindStandingSession
 	// KindStandingOutcome retries recording a standing dispatch outcome; its ID is status:run_id.
 	KindStandingOutcome
 	// KindStandingRetention prunes completed standing watches; it has no ID.
@@ -119,18 +115,6 @@ func (d *DeadlineHeap) Upsert(kind DeadlineKind, id string, dueAt time.Time) {
 		return
 	}
 	d.insertLocked(&DeadlineEntry{Key: key, DueAt: dueAt})
-}
-
-// Different targets share one project dispatch deadline. Preserve the earliest retry.
-func (d *DeadlineHeap) scheduleEarlier(entry DeadlineEntry) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if current := d.byKey[entry.Key]; current == nil {
-		d.insertLocked(&entry)
-	} else if entry.DueAt.Before(current.DueAt) {
-		current.DueAt = entry.DueAt
-		heap.Fix(&d.items, current.index)
-	}
 }
 
 // A concurrent edit may have installed a replacement while this item was in flight.

@@ -73,9 +73,7 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 	if err := commitStandingTx(e, tx); err != nil {
 		return WatchRun{}, err
 	}
-	if err := e.DispatchProjectRuns(ctx, projectID); err != nil {
-		return WatchRun{}, err
-	}
+	e.startProjectRuns(ctx, projectID)
 	return getWatchRunByID(ctx, e.store, runID)
 }
 
@@ -110,10 +108,6 @@ func handleStandingScheduleEntry(ctx context.Context, e *StandingEngine, key Dea
 		return fireStandingTimer(ctx, e, key.ID, now)
 	case KindStandingGap:
 		return flushPendingStandingChange(ctx, e, key.ID, now)
-	case KindStandingRetry:
-		return e.DispatchProjectRuns(ctx, key.ID)
-	case KindStandingSession:
-		return e.reconcileExecutions(ctx, key.ID)
 	case KindStandingOutcome:
 		return e.retryDispatchOutcome(ctx, key.ID)
 	default:
@@ -131,13 +125,8 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 	if err != nil {
 		return err
 	}
-	projects, err := queryActiveStandingRunProjects(ctx, e.store)
-	if err != nil {
-		return err
-	}
 
 	for _, reg := range enabledRegs {
-		projects[reg.Owner.ProjectID] = true
 		for altIdx, cond := range reg.Conditions {
 			if cond.Kind == "file_change" {
 				if snap, _ := decodePersistedManifest(reg.Cursors[fileManifestCursorKey(altIdx)]); snap != nil {
@@ -159,13 +148,7 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 		}
 	}
 
-	if err := e.recoverExecutions(ctx); err != nil {
-		return err
-	}
-	for pid := range projects {
-		e.store.heap.Upsert(KindStandingRetry, pid, now)
-	}
-	return nil
+	return e.recoverExecutions(ctx)
 }
 
 func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registration, error) {
@@ -187,25 +170,6 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 		return nil, err
 	}
 	return enabledRegs, nil
-}
-
-func queryActiveStandingRunProjects(ctx context.Context, s *Store) (map[string]bool, error) {
-	projects := map[string]bool{}
-	rRows, rErr := s.db.QueryContext(ctx, busyStandingRunProjectsSQL)
-	if rErr != nil {
-		return nil, rErr
-	}
-	defer func() { _ = rRows.Close() }()
-	for rRows.Next() {
-		var pid string
-		if err := rRows.Scan(&pid); err != nil {
-			return nil, err
-		}
-		if pid != "" {
-			projects[pid] = true
-		}
-	}
-	return projects, rRows.Err()
 }
 
 func standingTriggerPeriod(conds []awaitstore.Condition, tz string, anchor, occurrence time.Time) time.Duration {

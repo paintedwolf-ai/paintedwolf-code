@@ -95,15 +95,8 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		return err
 	}
 	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
-		exists, busy, err := checkSessionTarget(ctx, e, projectID, sw.Target.SessionID)
-		if err != nil {
+		if start, err := e.AdmitToChat(ctx, sw, run); !start || err != nil {
 			return err
-		}
-		if !exists {
-			return suspendStanding(ctx, e, sw, "target_unavailable")
-		}
-		if busy {
-			return nil
 		}
 	}
 	auth, err := ProjectAuthority(ctx, e.store.db, projectID)
@@ -137,7 +130,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		return errors.Join(err, e.RequeueBusyRunByID(ctx, runID))
 	}
 	out, err := dispatcher(ctx, resolved, run, BuildStandingRunPrompt(resolved, run))
-	if out.BusyRetry || errors.Is(err, ErrStandingBusy) {
+	if errors.Is(err, ErrStandingBusy) {
 		return e.RequeueBusyRunByID(ctx, runID)
 	}
 	if out.ModelUnavailable || err != nil {
@@ -283,7 +276,7 @@ func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, ses
 		return err
 	}
 	e.notifyRunCapacity(run.ProjectID)
-	_ = dispatchStandingOrRetry(ctx, e, run.ProjectID)
+	e.startProjectRuns(ctx, run.ProjectID)
 	return nil
 }
 
@@ -347,10 +340,6 @@ func (e *StandingEngine) SettleRun(ctx context.Context, sessionID string, status
 		sessionRunSQL,
 		strings.TrimSpace(sessionID)).Scan(&runID)
 	if errors.Is(err, sql.ErrNoRows) {
-		var pid string
-		if e.store.db.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, strings.TrimSpace(sessionID)).Scan(&pid) == nil && pid != "" {
-			return e.DispatchProjectRuns(ctx, pid)
-		}
 		return nil
 	}
 	if err != nil {
@@ -472,7 +461,8 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	} else if completedOneShot {
 		retireWatchRuntime(e.store, sw.WatchID)
 	}
-	return dispatchStandingOrRetry(ctx, e, run.ProjectID)
+	e.startProjectRuns(ctx, run.ProjectID)
+	return nil
 }
 
 func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessionID string) error {
@@ -694,21 +684,6 @@ func checkModelPriced(ctx context.Context, e *StandingEngine, projectID, modelID
 		return fn(ctx, projectID, modelID)
 	}
 	return true, nil
-}
-
-func checkSessionTarget(ctx context.Context, e *StandingEngine, projectID, sessionID string) (bool, bool, error) {
-	if fn := e.callbacks().SessionTargetCheck; fn != nil {
-		return fn(ctx, projectID, sessionID)
-	}
-	var pid, status string
-	err := e.store.db.QueryRowContext(ctx, `SELECT project_id, status FROM sessions WHERE id = ?`, strings.TrimSpace(sessionID)).Scan(&pid, &status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
-	}
-	if err != nil || pid != strings.TrimSpace(projectID) {
-		return false, false, err
-	}
-	return true, api.SessionStatus(status).IsWorking(), nil
 }
 
 func lookupProjectDefaults(ctx context.Context, e *StandingEngine, roots []string) (string, string, string) {

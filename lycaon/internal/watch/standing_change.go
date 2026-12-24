@@ -126,7 +126,8 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 		e.store.heap.Upsert(KindStandingGap, sw.WatchID, gapEnd)
 		return true, nil
 	}
-	return true, dispatchStandingOrRetry(ctx, e, sw.ProjectID)
+	e.startProjectRuns(ctx, sw.ProjectID)
+	return true, nil
 }
 
 func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, change coalescedStandingChange, now time.Time) error {

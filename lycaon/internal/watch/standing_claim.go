@@ -53,7 +53,6 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 			return false, err
 		}
 		if _, due := checkHourlyWakeBudget(raw, now); !due.IsZero() {
-			e.retryProjectAt(sw.ProjectID, due)
 			return false, nil
 		}
 	}
@@ -104,10 +103,6 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 	return !full, commitStandingTx(e, tx)
 }
 
-func (e *StandingEngine) retryProjectAt(projectID string, due time.Time) {
-	e.store.heap.scheduleEarlier(DeadlineEntry{Key: DeadlineKey{KindStandingRetry, projectID}, DueAt: due})
-}
-
 // AdmitRunTx converts one exclusive reservation to a start inside the host submission transaction.
 func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sessionID string) error {
 	var snapshot string
@@ -153,12 +148,11 @@ func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sess
 		if sessionID != sw.Target.SessionID {
 			return ErrStandingWithdrawn
 		}
-		ok, retryAt, err := reserveHourlyWakeTx(ctx, tx, sessionID, now)
+		ok, _, err := reserveHourlyWakeTx(ctx, tx, sessionID, now)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			e.retryProjectAt(sw.ProjectID, retryAt)
 			return ErrStandingBusy
 		}
 	}
@@ -207,7 +201,6 @@ func (e *StandingEngine) RequeueBusyRunByID(ctx context.Context, runID string) e
 		return err
 	}
 	e.notifyRunCapacity(projectID)
-	e.retryProjectAt(projectID, e.store.clock.Now().Add(time.Second))
 	return nil
 }
 
@@ -245,10 +238,6 @@ func (e *StandingEngine) RunAdmission(runID, sessionID string, admitted func()) 
 		BeforeCommit: func(ctx context.Context, tx *sql.Tx) error { return e.AdmitRunTx(ctx, tx, runID, sessionID) },
 		AfterCommit:  func() error { NotifyEvents(e.store); admitted(); return nil },
 	}
-}
-
-func (e *StandingEngine) TargetUnavailable(ctx context.Context, sw StandingWatch) error {
-	return suspendStanding(ctx, e, sw, "target_unavailable")
 }
 
 // Both chat linkage and submission admission must still own a usable target.

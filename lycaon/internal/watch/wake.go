@@ -15,9 +15,9 @@ import (
 
 // AmbientWakeGate evaluates session and workflow eligibility before admitting an ambient wake turn.
 type AmbientWakeGate struct {
-	SessionEligible func(ctx context.Context, sessionID string) (eligible bool, retryable bool)
-	WorkflowAdmit   func(ctx context.Context, sessionID string) (allow bool, hasWorkflow bool)
-	DispatchTurn    func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error
+	ChatReadiness ChatReadinessCheck
+	WorkflowAdmit func(ctx context.Context, sessionID string) (allow bool, hasWorkflow bool)
+	DispatchTurn  func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error
 }
 
 var errWakeWithdrawn = errors.New("ambient wake withdrawn")
@@ -35,10 +35,9 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		return false, nil
 	}
 	defer s.wakes.finish(sessionID)
-	if gate.SessionEligible != nil {
-		eligible, _ := gate.SessionEligible(ctx, sessionID)
-		if !eligible {
-			return false, nil
+	if gate.ChatReadiness != nil {
+		if readiness, err := gate.ChatReadiness(ctx, sessionID); err != nil || readiness != ChatReady {
+			return false, err
 		}
 	}
 
@@ -59,8 +58,8 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 	var observe func()
 	err = gate.DispatchTurn(ctx, sessionID, batch.DeliveryID, FormatCollectedBatch(batch), &sessionstore.SubmissionAdmission{
 		Eligible: func(ctx context.Context) bool {
-			if gate.SessionEligible != nil {
-				if ok, _ := gate.SessionEligible(ctx, sessionID); !ok {
+			if gate.ChatReadiness != nil {
+				if readiness, err := gate.ChatReadiness(ctx, sessionID); err != nil || readiness != ChatReady {
 					return false
 				}
 			}
