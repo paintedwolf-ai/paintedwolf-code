@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
-	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,7 +51,7 @@ func (s *Inventory) observeMoves(ctx context.Context, projectID string, roots []
 	if err != nil {
 		return 0, errors.Join(append(failures, err)...)
 	}
-	if err := sourcefeed.EmitBatch(ctx, observedMoves(projectID, roots, landed)); err != nil {
+	if err := sourcefeed.EmitProjectBatch(ctx, projectID, rootRefsOf(roots), observedMoves(landed)); err != nil {
 		failures = append(failures, fmt.Errorf("signal: %w", err))
 	}
 	return len(landed), errors.Join(failures...)
@@ -211,12 +210,11 @@ func (s *Inventory) recordedSize(ctx context.Context, head db.SourceBranchHeads)
 	return version.ByteSize, err
 }
 
-func observedMoves(projectID string, roots []RootSpec, drifts []pathDrift) []sourcefeed.Change {
+func observedMoves(drifts []pathDrift) []sourcefeed.Change {
 	changes := make([]sourcefeed.Change, 0, len(drifts))
 	isDir := false
 	for _, drift := range drifts {
 		changes = append(changes, sourcefeed.Change{
-			ProjectID: projectID, WorkspaceID: sourceworkspace.ID(projectID, rootRefsOf(roots)), WorkspaceKind: api.SourceWorkspaceKindProject,
 			RootID: drift.movedTo.RootID, Path: drift.movedTo.Path, FromRootID: drift.head.RootID, FromPath: drift.head.Path,
 			Op: api.SourceChangeOpRename, Origin: api.SourceChangeOriginExternal, IsDir: &isDir, AfterSHA256: drift.observed.sha,
 		})

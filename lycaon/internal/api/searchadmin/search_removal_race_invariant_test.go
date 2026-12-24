@@ -56,6 +56,7 @@ func mountWithRegistry(t *testing.T, f *searchFixture, reg project.Registry) htt
 	h := New(responses, Dependencies{
 		Database:        f.database,
 		Projects:        reg,
+		EditorDocuments: f.editors,
 		SourceMutations: projectsource.NewSourceMutationService(f.database, ledger),
 		ChatAffiliation: func(*http.Request) (string, int) { return "", 0 },
 		WriteSourceError: func(w http.ResponseWriter, _ *http.Request, err error) {

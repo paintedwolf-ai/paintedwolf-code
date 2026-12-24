@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
@@ -58,10 +59,12 @@ func newDraftSearchFixture(t *testing.T) *draftSearchFixture {
 	}
 	f.handler.sessionStore = sessions
 	f.router = f.mount(f.handler)
+	owner, err := db.New(f.database).GetHostOwner(t.Context())
+	testutil.FailErr(t, "read the host owner", err)
 	return &draftSearchFixture{
 		searchFixture: f,
 		sessions:      sessions,
-		owner:         testutil.HostOwner(),
+		owner:         people.Person{ID: owner.ID, Role: wire.PersonRoleOwner},
 	}
 }
 

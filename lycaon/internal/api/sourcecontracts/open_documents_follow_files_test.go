@@ -158,7 +158,8 @@ func (f *movedDocuments) agentMoves(t *testing.T, fromRoot int, from string, toR
 }
 
 // programMoves renames underneath the host and returns once the watcher has
-// published both paths.
+// named both paths, or once an inventory of a window it could not name has moved
+// the documents. An unnamed window may still be about the files before the move.
 func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, toRoot int, to string, move func(from, to string) error) {
 	t.Helper()
 	f.srv.Sources.Watch.EnsureSourceWatch(t.Context(), f.project.ID)
@@ -166,29 +167,41 @@ func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, t
 		testutil.FailErr(t, "stop watch", sourcefeed.StopProjectWatch(context.Background(), f.project.ID))
 	})
 	contractfixture.DrainBackground(t, f.srv)
-	seen := make(chan sourcefeed.Address, 1024)
-	defer sourcefeed.SubscribeAll(func(projectID, _ string, notice sourcefeed.Notice) {
-		if projectID == f.project.ID {
-			for _, address := range notice.Changed {
-				seen <- address
-			}
-		}
-	})()
-	testutil.FailErr(t, "create destination folder", os.MkdirAll(filepath.Dir(f.abs(toRoot, to)), 0o755))
-	testutil.FailErr(t, "rename underneath", move(f.abs(fromRoot, from), f.abs(toRoot, to)))
 	waiting := map[sourcefeed.Address]bool{
 		{RootID: f.project.Roots[fromRoot].ID, Path: from}: true,
 		{RootID: f.project.Roots[toRoot].ID, Path: to}:     true,
 	}
+	testutil.FailErr(t, "create destination folder", os.MkdirAll(filepath.Dir(f.abs(toRoot, to)), 0o755))
+	contractfixture.DrainBackground(t, f.srv)
+	notices := make(chan sourcefeed.Notice, 1024)
+	defer sourcefeed.SubscribeAll(func(projectID, _ string, notice sourcefeed.Notice) {
+		if projectID == f.project.ID {
+			notices <- notice
+		}
+	})()
+	testutil.FailErr(t, "rename underneath", move(f.abs(fromRoot, from), f.abs(toRoot, to)))
 	for len(waiting) > 0 {
-		select {
-		case address := <-seen:
+		notice := testutil.Receive(t, "the watcher to publish the move", notices)
+		if len(notice.Changed) == 0 {
+			contractfixture.DrainBackground(t, f.srv)
+			if !f.documentAtOrBelow(t, fromRoot, from) {
+				return
+			}
+		}
+		for _, address := range notice.Changed {
 			delete(waiting, address)
-		case <-t.Context().Done():
-			t.Fatalf("the watcher never published %v", waiting)
 		}
 	}
 	contractfixture.DrainBackground(t, f.srv)
+}
+
+func (f *movedDocuments) documentAtOrBelow(t *testing.T, root int, path string) bool {
+	t.Helper()
+	var found bool
+	testutil.FailErr(t, "look for documents at "+path, f.database.QueryRowContext(t.Context(),
+		`SELECT EXISTS(SELECT 1 FROM editor_documents WHERE root_id=?1 AND (path=?2 OR substr(path,1,length(?2)+1)=?2||'/'))`,
+		f.project.Roots[root].ID, path).Scan(&found))
+	return found
 }
 
 func TestOpenDocumentFollowsItsFileWhoeverMovesIt(t *testing.T) {
