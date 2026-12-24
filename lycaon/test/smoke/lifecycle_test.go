@@ -79,12 +79,7 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 		"        name: command\n        args:\n          command: external -- python3 daemon.py %s\n  - pattern: \".*\"\n    text: done\n", daemonToolCallID, token)
 	testutil.FailErr(t, "write mock model", os.WriteFile(filepath.Join(fixtures, "mock_llm.yaml"), []byte(mock), 0o600))
 
-	parent := exec.CommandContext(t.Context(), "cat")
-	parentInput, err := parent.StdinPipe()
-	testutil.FailErr(t, "open stand-in parent input", err)
-	t.Cleanup(func() { _ = parentInput.Close() })
-	parentDone := startSmokeProcess(t, parent)
-
+	parent, parentDone := startStandInParent(t)
 	files := engineFiles{work: work, configRoot: configRoot, tmpDir: tmpDir, apiToken: "lifecycle-" + token}
 	proc, done, baseURL := files.start(t, parent.Process.Pid)
 	apiToken := files.apiToken
@@ -99,6 +94,15 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 		dbPath: files.dbPath(), tmpDir: tmpDir, subscriber: subscriber}
 	engine.owned = ownedProcesses(t, proc.Process.Pid, token)
 	return engine
+}
+
+func startStandInParent(t *testing.T) (*exec.Cmd, *smokeProcess) {
+	t.Helper()
+	parent := exec.CommandContext(t.Context(), "cat")
+	input, err := parent.StdinPipe()
+	testutil.FailErr(t, "open stand-in parent input", err)
+	t.Cleanup(func() { _ = input.Close() })
+	return parent, startSmokeProcess(t, parent)
 }
 
 // engineFiles is what one engine leaves for the next one on the same store.
@@ -132,11 +136,13 @@ func (f engineFiles) start(t *testing.T, parentPID int) (*exec.Cmd, *smokeProces
 		"NODE_DISABLE_COMPILE_CACHE=1",
 		"DISABLE_V8_COMPILE_CACHE=1",
 		startupprotocol.APITokenStdinEnv+"=1",
+		startupprotocol.ControlStdinEnv+"=1",
 		app.ParentPIDEnv+"="+strconv.Itoa(parentPID),
 	)
 	stdin, err := proc.StdinPipe()
 	testutil.FailErr(t, "open engine input", err)
 	done := startSmokeProcess(t, proc)
+	done.control = stdin
 	frame := binary.BigEndian.AppendUint32(nil, uint32(len(f.apiToken)))
 	_, err = stdin.Write(append(frame, f.apiToken...))
 	testutil.FailErr(t, "hand the engine its bearer", err)

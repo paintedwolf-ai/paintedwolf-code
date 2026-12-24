@@ -4,6 +4,7 @@ package smoke_test
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,10 +44,19 @@ const heldWorkerModel = `responses:
 // store takes the worker up again and the worker finishes.
 func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 	testutil.SkipIfShort(t, "starts the real engine")
-	for name, sig := range map[string]syscall.Signal{
-		"terminated":  syscall.SIGTERM,
-		"interrupted": syscall.SIGINT,
-		"killed":      syscall.SIGKILL,
+	signal := func(sig syscall.Signal) func(*os.Process, *os.Process, *smokeProcess) error {
+		return func(engine, _ *os.Process, _ *smokeProcess) error { return engine.Signal(sig) }
+	}
+	for name, end := range map[string]func(engine, parent *os.Process, process *smokeProcess) error{
+		// Quitting, restarting the engine and installing an update all send this frame.
+		"asked by the app": func(_, _ *os.Process, process *smokeProcess) error {
+			_, err := io.WriteString(process.control, "shutdown\n")
+			return err
+		},
+		"left by the app": func(_, parent *os.Process, _ *smokeProcess) error { return parent.Kill() },
+		"terminated":      signal(syscall.SIGTERM),
+		"interrupted":     signal(syscall.SIGINT),
+		"killed":          signal(syscall.SIGKILL),
 	} {
 		t.Run(name, func(t *testing.T) {
 			work := t.TempDir()
@@ -59,14 +69,15 @@ func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 			}
 			testutil.FailErr(t, "write mock model", os.WriteFile(filepath.Join(fixtures, "mock_llm.yaml"), []byte(heldWorkerModel), 0o600))
 
-			proc, done, baseURL := files.start(t, os.Getpid())
+			parent, _ := startStandInParent(t)
+			proc, done, baseURL := files.start(t, parent.Process.Pid)
 			projectID := createSmokeProject(t, baseURL, files.apiToken, project)
 			sessionID := createSmokeSession(t, baseURL, files.apiToken, projectID)
 			submitPrompt(t, baseURL, files.apiToken, sessionID, "delegate the long check")
 			before := awaitWorker(t, baseURL, files.apiToken, projectID, sessionID, "the worker runs its command", func(w api.WorkerTask) bool {
 				return w.Status == api.WorkerStatusRunning && calledTool(t, baseURL, files.apiToken, w.ChildSessionID, "call_long_check")
 			})
-			testutil.FailErr(t, "end the engine", proc.Process.Signal(sig))
+			testutil.FailErr(t, "end the engine", end(proc.Process, parent.Process, done))
 			testutil.AwaitClosed(t, "the engine exits", done.done)
 
 			_, _, baseURL = files.start(t, os.Getpid())
