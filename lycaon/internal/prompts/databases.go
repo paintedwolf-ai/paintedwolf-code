@@ -181,6 +181,10 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		out["workspace_roots"] = projected
 	}
 	delete(out, "records_database")
+	delete(out, "record_rules_unreadable")
+	if reader.view.RecordRulesUnreadable && queriesDatabases(reader) {
+		out["record_rules_unreadable"] = true
+	}
 	delete(out, "databases")
 	records := recordsClaim(reader, projected)
 	if records != nil {

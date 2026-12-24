@@ -194,7 +194,7 @@ func TestDeniedCoordinationRecordsLeaveThePromptAndSQL(t *testing.T) {
 		return reach
 	}
 
-	allowed := profileService.DeniedRecordKinds(t.Context(), sess)
+	allowed, _ := profileService.DeniedRecordKinds(t.Context(), sess)
 	if canOrient, _ := promptFacts(t, sess, profile, allowed)["can_orient"].(bool); !canOrient {
 		t.Fatal("authorized recipient can_orient = false, want true")
 	}
@@ -213,7 +213,7 @@ func TestDeniedCoordinationRecordsLeaveThePromptAndSQL(t *testing.T) {
 			Effect:   settings.ApprovalEffectDeny,
 		}},
 	}))
-	denied := profileService.DeniedRecordKinds(t.Context(), sess)
+	denied, _ := profileService.DeniedRecordKinds(t.Context(), sess)
 	if !denied[recordrelations.CoordinationKind] {
 		t.Fatalf("DeniedRecordKinds = %v, want coordination denied", denied)
 	}

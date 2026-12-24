@@ -241,7 +241,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		offered = []string{"recall"}
 	}
 	plan := toolsurface.Compile(offered, nil)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, FolderDatabase: service.DatabaseFrame(ctx, sess, "fixture").ListsFolder(), SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
 	rows, _, _, omitted := service.PromptRootRows(ctx, sess)
 	rows = service.ProjectDatabases(ctx, sess.ID, "fixture", rows)
@@ -254,6 +254,9 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	claim, shown := projected[0]["database"].(prompts.DatabaseClaim)
 	if shown != (route != "hidden") || claim.Index != shown || claim.Writable != (route == "agent") {
 		t.Fatalf("%s: wrong claims %#v", route, projected)
+	}
+	if route != "hidden" && reader.CanQueryTable("definitions") != shown {
+		t.Fatalf("%s: a folder's database is listed %t and its tables readable %t", route, shown, !shown)
 	}
 	rendered, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 	testutil.FailErr(t, "render", err)

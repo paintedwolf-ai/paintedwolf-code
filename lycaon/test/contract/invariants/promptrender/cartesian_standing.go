@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -618,6 +619,26 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	return nil
 }
 
+// The records are withheld, and said to be, when their rules cannot be read.
+func renderUnreadableRecordRules(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
+		DeniedRecordKinds: recordrelations.AllKinds(), RecordRulesUnreadable: true,
+	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
+	if err != nil {
+		return err
+	}
+	vars, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
+		return err
+	}
+	sum.markCase("record rules that cannot be read")
+	return nil
+}
+
 func runWorkerPersonaAndInjectMatrix(
 	ctx context.Context,
 	s *Stock,
@@ -625,6 +646,9 @@ func runWorkerPersonaAndInjectMatrix(
 	sum *CartesianSummary,
 ) error {
 	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
+		return err
+	}
+	if err := renderUnreadableRecordRules(ctx, s, sum); err != nil {
 		return err
 	}
 	engine := s.Engine()

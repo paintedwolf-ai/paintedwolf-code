@@ -52,6 +52,11 @@ func TestReadersSharingAFingerprintRenderAlike(t *testing.T) {
 			}
 		}
 	}
+	for i := range reflect.TypeFor[readerView]().NumField() {
+		if field := reflect.TypeFor[readerView]().Field(i); !field.IsExported() || field.Tag.Get("json") != "" {
+			t.Errorf("the fingerprint does not cover %s", field.Name)
+		}
+	}
 	if narrowed == 0 {
 		t.Fatal("denying a record kind narrowed no shipped profile")
 	}

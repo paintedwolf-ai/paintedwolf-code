@@ -12,6 +12,9 @@ Workspace folders
 Session records
   • This session's {% for subject in records_database.Subjects %}{% if not forloop.First %}{% if forloop.Last %} and {% else %}, {% endif %}{% endif %}{{ subject }}{% endfor %}
     {% include "partials/database-operand.md" with database=records_database %}
+{% elif record_rules_unreadable %}
+Session records
+  • Not available now: the rules for reading them could not be loaded.
 {% endif %}
 {% if databases %}
 {% include "partials/database-standing.md" %}

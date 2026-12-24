@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -34,6 +35,11 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 		return QuotedOperand(f.namespace, e.Name), e.Name, e.root.ReadOnly
 	}
 	return "", "", false
+}
+
+// ListsFolder reports whether Operand names the database of any folder.
+func (f *Frame) ListsFolder() bool {
+	return f != nil && slices.ContainsFunc(f.entries, func(e Entry) bool { return !e.root.Frozen })
 }
 
 // RecordsOperand is the command word for the session records.

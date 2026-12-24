@@ -28,16 +28,18 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 	listed, absent := 0, 0
 	for _, profile := range profiles {
 		for _, denied := range append([]recordrelations.Kind{""}, recordrelations.Kinds()...) {
-			for _, attached := range []int{0, 1} {
+			for _, openable := range []bool{false, true} {
 				reader, err := prompts.NewReader(prompts.HostFacts{
 					Profiles:          profiles,
-					RootCount:         attached,
+					RootCount:         1,
+					FolderDatabase:    openable,
 					DeniedRecordKinds: map[recordrelations.Kind]bool{denied: denied != ""},
 					RecordsDatabase:   records,
 				}, prompts.TurnProjection{ProfileID: profile.ID, Declared: true})
 				testutil.FailErr(t, "build "+profile.ID, err)
-				rows, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{root}[:attached], "src")
-				for _, row := range rows {
+				rows, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{root}, "src")
+				if openable {
+					row := rows[0]
 					row["database_root_generation"] = int64(1)
 					row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(root, profile.ID), RootGeneration: 1, Operand: folder}
 				}
@@ -68,7 +70,10 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 				text, err := engine.Render(t.Context(), "partials/workspace-roots.md", vars)
 				testutil.FailErr(t, "render", err)
 				if strings.Contains(text, records) != present {
-					t.Errorf("%s with %q denied and %d folders: the prompt and the claim disagree", profile.ID, denied, attached)
+					t.Errorf("%s with %q denied: the prompt and the claim disagree", profile.ID, denied)
+				}
+				if folderListed := strings.Contains(text, folder); folderListed != reader.CanQueryTable("definitions") && profile.CommandScope != recordrelations.CommandScopeRecords {
+					t.Errorf("%s: a folder's database is listed %t, its tables readable %t", profile.ID, folderListed, !folderListed)
 				}
 				databases, explained := vars["databases"].(prompts.DatabasesClaim)
 				_, folderListed := vars["workspace_roots"].([]map[string]any)
