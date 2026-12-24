@@ -2,6 +2,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import {
   isApiErrorCodeDatabaseCommitUnsettled, isApiErrorCodeDatabaseFailure, isApiErrorCodeDatabaseReceiptRefusal,
 } from "../../api/vocab-groups.generated.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { databaseReviewReasonCopy } from "./database-review-copy.ts";
 
 function sourceRefusal(reason: unknown): string | undefined {
@@ -14,7 +15,7 @@ function sourceRefusal(reason: unknown): string | undefined {
  */
 export function databaseFailureCopy(error: unknown, otherwise: string, next = ""): string {
   if (!(error instanceof LycaonApiError) || !isApiErrorCodeDatabaseFailure(error.code)) return otherwise;
-  if (error.code === "database_source_refused") {
+  if (error.code === API_ERROR_CODE.DATABASE_SOURCE_REFUSED) {
     const why = sourceRefusal(error.details?.reason);
     if (why) return [why, "The proposal stays open.", next].filter(Boolean).join(" ");
   }

@@ -89,7 +89,7 @@ Databases live in the app's own data directory under `session-databases`, one fo
 
 A stopped engine can leave a half-finished change behind. SQLite's lock tells it from a change that is still being saved: a live writer means busy, and a leftover change is rolled back when the host next opens the database, even for a read.
 
-Export, import and recovery show what they will do first and apply only to the state that was shown.
+Export, import and recovery show what they will do first and apply only to the state that was shown. When the answer to an approved import or recovery is lost, the person can ask for its receipt until the app window closes, also after a reconnect to the same host. Nobody on another host, in another chat or as another person sees it.
 
 Saved investigations are a storage group of their own in Settings. The group is marked as one that cannot be rebuilt, and the confirmation says so before anything is deleted.
 

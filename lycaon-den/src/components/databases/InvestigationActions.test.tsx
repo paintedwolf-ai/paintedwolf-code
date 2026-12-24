@@ -4,11 +4,13 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
 import { stubClient } from "../../test/client-fixture.ts";
+import { noteHostInfo } from "../../platform/connection/host-identity.ts";
+import { testHostInfo } from "../../platform/connection/host-identity-test.ts";
 import { createSessionsClient } from "../../api/http-capabilities/sessions.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { InvestigationTransfer } from "../../api/types.ts";
 import { InvestigationActions } from "./InvestigationActions.tsx";
-import { PendingRequests } from "./pending-requests.ts";
+import { PendingRequests, requestKey } from "./pending-requests.ts";
 
 afterEach(cleanup);
 
@@ -55,6 +57,7 @@ describe("worker investigations", () => {
       listSessionInvestigations: createSessionsClient(list, { baseUrl: "", apiToken: "" }).listSessionInvestigations,
       transferSessionInvestigation: createSessionsClient(transfer, { baseUrl: "", apiToken: "" }).transferSessionInvestigation,
     });
+    noteHostInfo(testHostInfo(), client);
     const [recipient, setRecipient] = createSignal<LycaonClient>(client);
     render(() => (
       <SessionDatabasesPanel client={recipient()} sessionId={parent} projectId={project} revision={String(revision())} review={false} />
@@ -105,7 +108,9 @@ describe("worker investigations", () => {
     await screen.findByRole("button", { name: /Review worker/ });
     expect(screen.queryByRole("button", { name: /Check previous/ })).toBeNull();
     server.root = root;
-    setRecipient(stubClient({ listSessionDatabases: client.listSessionDatabases }));
+    const elsewhere = stubClient({ listSessionDatabases: client.listSessionDatabases });
+    noteHostInfo(testHostInfo({ host_id: crypto.randomUUID() }), elsewhere);
+    setRecipient(elsewhere);
     flush();
     await screen.findByRole("button", { name: /Review worker/ });
     expect(screen.queryByRole("button", { name: /Check previous/ })).toBeNull();
@@ -126,7 +131,7 @@ describe("worker investigations", () => {
 
   function mount(transfer: (request: InvestigationTransfer) => Promise<{ generation: number; partial: boolean }>) {
     Element.prototype.scrollIntoView = vi.fn();
-    const pending = new PendingRequests<InvestigationTransfer>();
+    const started = vi.spyOn(PendingRequests.prototype, "start");
     const client = stubClient({
       listSessionInvestigations: async () => ({ offers: [{
         adopt: true, owner: "a".repeat(64), digest: "d".repeat(64), table: "tasks", worker: "Worker", partial: false,
@@ -134,9 +139,11 @@ describe("worker investigations", () => {
       }], coverage: { gaps: [] } }),
       transferSessionInvestigation: async (_session: string, request: InvestigationTransfer) => transfer(request),
     });
-    render(() => <InvestigationActions pending={pending} client={client} projectId="p" sessionId="s" rootId="r" name="src.db" generation={3} />);
+    noteHostInfo(testHostInfo(), client);
+    const key = requestKey(client, crypto.randomUUID(), "s", "r")!;
+    render(() => <InvestigationActions requestKey={key} client={client} sessionId="s" rootId="r" name="src.db" generation={3} />);
     flush();
-    return () => pending.resume(client, JSON.stringify(["p", "s", "r"])) !== undefined;
+    return () => started.mock.results.at(-1)?.value?.open === true;
   }
 
   async function copy() {
