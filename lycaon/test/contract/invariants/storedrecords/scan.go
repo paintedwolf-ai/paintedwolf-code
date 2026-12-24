@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -15,6 +16,7 @@ const (
 	module     = "github.com/lycaon/lycaon"
 	dbPackage  = module + "/internal/db"
 	queriesDir = "lycaon/internal/db/queries"
+	schemaDir  = "lycaon/internal/db"
 )
 
 // function is one production function with the values its variables take.
@@ -36,6 +38,7 @@ type site struct {
 type scanner struct {
 	fset    *token.FileSet
 	queries map[string]statement
+	columns map[string]map[string]bool
 	funcs   map[*types.Func]*function
 	order   []*function
 	callers map[*types.Func][]site
@@ -49,9 +52,17 @@ type scanner struct {
 func scan(r *invariants.Run) (map[string]string, int) {
 	queries, err := statements(r.Tree(queriesDir, ".sql"))
 	r.Must(err)
+	var schema strings.Builder
+	for _, file := range r.Tree(schemaDir, ".sql") {
+		if file.Rel == schemaDir+"/schema.sql" {
+			schema.WriteString(file.Text())
+		}
+	}
+	columns, err := tableColumns(schema.String())
+	r.Must(err)
 	prog := callgraph.New(r.Types(), module)
 	s := &scanner{
-		fset: prog.Fset, queries: queries, funcs: map[*types.Func]*function{}, callers: map[*types.Func][]site{},
+		fset: prog.Fset, queries: queries, columns: columns, funcs: map[*types.Func]*function{}, callers: map[*types.Func][]site{},
 		records: map[string]map[string]bool{}, loads: map[string]map[*types.Func]bool{}, found: map[string]string{},
 	}
 	for _, pkg := range prog.Scanned {
@@ -71,9 +82,9 @@ func scan(r *invariants.Run) (map[string]string, int) {
 	for _, fn := range s.order {
 		for call, targets := range fn.calls {
 			for _, target := range targets {
-				if st, ok := s.query(target); ok && st.rewrites {
+				if st, ok := s.query(target); ok && st.table != "" {
 					writes++
-					if !st.guarded {
+					if !st.guarded && !s.checkedBefore(fn, call, st.table) {
 						s.checkWrite(fn, call, target.Name(), st)
 					}
 				}
@@ -250,13 +261,12 @@ func (s *scanner) findRecords() {
 	for _, fn := range s.order {
 		for _, targets := range fn.calls {
 			for _, target := range targets {
-				st, ok := s.query(target)
-				if !ok || !st.reads {
-					continue
-				}
-				if handedOut := results(fn.obj); len(handedOut) > 0 && add(st.table, fn.obj) {
-					for _, typ := range handedOut {
-						s.records[st.table][typ] = true
+				st, _ := s.query(target)
+				for _, table := range st.reads {
+					if handedOut := results(fn.obj); len(handedOut) > 0 && add(table, fn.obj) {
+						for _, typ := range handedOut {
+							s.records[table][typ] = true
+						}
 					}
 				}
 			}
@@ -360,6 +370,26 @@ func (s *scanner) callHandle(fn *function, call *ast.CallExpr) handle {
 	return nil
 }
 
+// checkedBefore reports a guarded change of the same table that the
+// transaction makes before call and whose outcome the function reads.
+func (s *scanner) checkedBefore(fn *function, call *ast.CallExpr, table string) bool {
+	tx := s.callHandle(fn, call)
+	if tx == nil {
+		return false
+	}
+	for earlier, targets := range fn.calls {
+		if earlier.Pos() >= call.Pos() || s.callHandle(fn, earlier) != tx {
+			continue
+		}
+		for _, target := range targets {
+			if st, ok := s.query(target); ok && st.guarded && st.table == table && target.Signature().Results().Len() == 2 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type write struct {
 	at    string
 	query string
@@ -373,7 +403,7 @@ func (s *scanner) checkWrite(fn *function, call *ast.CallExpr, query string, st 
 		if lit := fn.literal(arg); lit != nil {
 			for _, elt := range lit.Elts {
 				if kv, ok := elt.(*ast.KeyValueExpr); ok {
-					if name, ok := kv.Key.(*ast.Ident); ok && !st.keys[foldName(name.Name)] {
+					if name, ok := kv.Key.(*ast.Ident); ok && st.writes(name.Name, s.columns[st.table]) {
 						s.follow(w, fn, kv.Value, s.callHandle(fn, call), map[types.Object]bool{}, map[visit]bool{})
 					}
 				}
@@ -423,6 +453,9 @@ func (s *scanner) follow(w write, fn *function, expr ast.Expr, tx handle, seen m
 			}
 		}
 	case *ast.SelectorExpr:
+		if w.st.leaves(x.Sel.Name, s.columns[w.st.table]) {
+			return
+		}
 		if lit := fn.literal(ast.Unparen(x.X)); lit != nil {
 			for _, elt := range lit.Elts {
 				if kv, ok := elt.(*ast.KeyValueExpr); ok {
@@ -467,7 +500,7 @@ func (s *scanner) follow(w write, fn *function, expr ast.Expr, tx handle, seen m
 func (s *scanner) followCall(w write, fn *function, call *ast.CallExpr, tx handle, next func(ast.Expr)) {
 	for _, target := range fn.calls[call] {
 		if st, ok := s.query(target); ok {
-			if st.reads && st.table == w.st.table {
+			if slices.Contains(st.reads, w.st.table) {
 				s.judge(w, fn, call, target, tx)
 			}
 			return

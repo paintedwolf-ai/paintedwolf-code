@@ -12,6 +12,12 @@ import (
 // storedRecordsFixture is a store whose record reaches the write through a
 // reader, a record parameter and a caller in another package.
 var storedRecordsFixture = map[string]string{
+	"lycaon/internal/db/schema.sql": `CREATE TABLE widgets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    revision INTEGER NOT NULL
+) STRICT;
+`,
 	"lycaon/internal/db/queries/widgets.sql": `-- name: GetWidget :one
 SELECT id, name, revision FROM widgets WHERE id = ?;
 

@@ -31,36 +31,34 @@ func (s *Service) Update(ctx context.Context, req UpdateRequest) (Metadata, erro
 	s.repository.mutationMu.Lock()
 	defer s.repository.mutationMu.Unlock()
 
-	row, err := s.repository.projectRow(ctx, req.ProjectID, req.Reference)
-	if err != nil {
-		return Metadata{}, err
-	}
-	if row.RevokedAt.Valid {
-		return Metadata{}, ErrRevoked
-	}
-	target, err := s.merge(row, req)
-	if err != nil {
-		return Metadata{}, err
-	}
-	changed, err := s.repository.queries.UpdateManagedSecret(ctx, target)
-	if err != nil {
-		if row.Origin == OriginCookieJar && db.IsUniqueConstraint(err) {
-			return Metadata{}, fmt.Errorf("%w: a cookie jar with this name already exists in the target scope", ErrInvalidUpdate)
+	var row, updated db.ManagedSecrets
+	if err := s.repository.inTx(ctx, func(queries *db.Queries) error {
+		var err error
+		if row, err = s.repository.projectRow(ctx, queries, req.ProjectID, req.Reference); err != nil {
+			return err
 		}
+		if row.RevokedAt.Valid {
+			return ErrRevoked
+		}
+		target, err := s.merge(row, req)
+		if err != nil {
+			return err
+		}
+		if _, err := queries.UpdateManagedSecret(ctx, target); err != nil {
+			if row.Origin == OriginCookieJar && db.IsUniqueConstraint(err) {
+				return fmt.Errorf("%w: a cookie jar with this name already exists in the target scope", ErrInvalidUpdate)
+			}
+			return err
+		}
+		updated, err = queries.GetManagedSecret(ctx, row.ID)
+		return err
+	}); err != nil {
 		return Metadata{}, err
 	}
-	if changed == 0 {
-		// Revocation is the only guarded concurrent change.
-		return Metadata{}, ErrRevoked
-	}
-	if target.Scope != row.Scope {
+	if updated.Scope != row.Scope {
 		if err := s.releaseChatCustody(ctx, row.ID); err != nil {
 			return Metadata{}, err
 		}
-	}
-	updated, err := s.repository.queries.GetManagedSecret(ctx, row.ID)
-	if err != nil {
-		return Metadata{}, err
 	}
 	return s.repository.metadataRow(ctx, updated)
 }
@@ -160,7 +158,7 @@ func (s *Service) RevokeProject(ctx context.Context, projectID, reference, perso
 	if personID == "" {
 		return Metadata{}, fmt.Errorf("revoke managed secret: the revoking person is required")
 	}
-	row, err := s.repository.projectRow(ctx, projectID, reference)
+	row, err := s.repository.projectRow(ctx, s.repository.queries, projectID, reference)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -212,7 +210,7 @@ func (s *Service) HoldValue(ctx context.Context, projectID, reference string) (M
 	s.repository.mutationMu.Lock()
 	defer s.repository.mutationMu.Unlock()
 
-	row, err := s.repository.projectRow(ctx, projectID, reference)
+	row, err := s.repository.projectRow(ctx, s.repository.queries, projectID, reference)
 	if err != nil {
 		return Metadata{}, err
 	}

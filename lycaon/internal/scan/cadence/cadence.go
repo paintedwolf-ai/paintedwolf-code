@@ -97,7 +97,7 @@ func (c *Service) BaselineRoot(ctx context.Context, projectDir string) error {
 		if series[i].LastCoveredSnapshotID != "" || series[i].DispatchToken != "" || series[i].Unavailable() {
 			continue
 		}
-		if err := planner.requestRefreshLocked(ctx, &series[i], 0); err != nil {
+		if err := planner.requestRefreshLocked(ctx, &series[i], 0, false); err != nil {
 			c.mu.Unlock()
 			return err
 		}
@@ -143,8 +143,7 @@ func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []str
 	for i := range series {
 		row := &series[i]
 		if wholeTree {
-			row.DesiredPaths = nil
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle()); err != nil {
+			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle(), true); err != nil {
 				return err
 			}
 			continue
@@ -174,10 +173,13 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 	cfg := cadenceCfg(c)
 	for i := range series {
 		row := &series[i]
-		previous := row.LastFileCount
-		row.LastFileCount = fileCount
-		row.UpdatedAt = nowUTC(c)
-		if err := c.series.UpsertSeries(ctx, *row); err != nil {
+		previous := 0
+		if err := planner.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+			previous = row.LastFileCount
+			row.LastFileCount = fileCount
+			row.UpdatedAt = nowUTC(c)
+			return true
+		}); err != nil {
 			return err
 		}
 		if fileCount <= 0 {
@@ -185,7 +187,7 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 		}
 		// The first file count establishes the drift baseline.
 		if previous > 0 && drifted(absInt(fileCount-previous), previous, cfg) {
-			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle()); err != nil {
+			if err := planner.requestRefreshLocked(ctx, row, cfg.RefreshSettle(), false); err != nil {
 				return err
 			}
 		}

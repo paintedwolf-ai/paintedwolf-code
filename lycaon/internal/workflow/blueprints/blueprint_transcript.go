@@ -2,6 +2,7 @@ package blueprints
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"time"
 
@@ -165,13 +166,11 @@ func (m *Service) syncBlueprintTranscript(
 	}
 	if existing, ok := findBlueprintTranscriptMessage(msgs, blueprintPath); ok {
 		return m.changeProposal(ctx, active.SessionID, existing.ID, func(msg *api.Message) (bool, error) {
-			if msg.Content == blueprint.Content && msg.Kind == api.MessageKindBlueprint && msg.Blueprint != nil && *msg.Blueprint == metaCopy {
-				return false, nil
-			}
+			before := *msg
 			msg.Content = blueprint.Content
 			msg.Blueprint = &metaCopy
 			msg.Kind = api.MessageKindBlueprint
-			return true, nil
+			return !reflect.DeepEqual(before, *msg), nil
 		})
 	}
 

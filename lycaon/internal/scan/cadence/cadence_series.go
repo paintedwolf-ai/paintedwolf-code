@@ -16,6 +16,15 @@ type seriesPlanner struct {
 	c *Service
 }
 
+// change changes the stored series that row names and brings row up to date.
+func (p seriesPlanner) change(ctx context.Context, row *scanbase.SeriesRow, change func(*scanbase.SeriesRow) bool) error {
+	stored, err := p.c.series.ChangeSeries(ctx, row.CanonicalPath, row.ScannerID, change)
+	if err == nil && stored != nil {
+		*row = *stored
+	}
+	return err
+}
+
 func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scanbase.SeriesRow, error) {
 	if p.c.roots.isRetired(canonical) {
 		return nil, nil
@@ -51,9 +60,11 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 			}
 			row = &created
 		} else if !scanbase.SameCategories(row.Categories, scanner.Categories) {
-			row.Categories = append([]api.ScanCategory(nil), scanner.Categories...)
-			row.UpdatedAt = now
-			if err := p.c.series.UpsertSeries(ctx, *row); err != nil {
+			if err := p.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+				row.Categories = append([]api.ScanCategory(nil), scanner.Categories...)
+				row.UpdatedAt = now
+				return true
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -87,9 +98,11 @@ func (p seriesPlanner) retireLocked(ctx context.Context, row *scanbase.SeriesRow
 	if row.ActiveScanID == "" {
 		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
 	}
-	clearSeriesDemand(row)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	return p.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+		clearSeriesDemand(row)
+		row.UpdatedAt = now
+		return true
+	})
 }
 
 func clearSeriesDemand(row *scanbase.SeriesRow) {
@@ -108,25 +121,33 @@ func (p seriesPlanner) requestFullLocked(ctx context.Context, row *scanbase.Seri
 		return nil
 	}
 	now := nowUTC(p.c)
-	row.ClearUnavailable()
-	row.DesiredPassID = passID
-	row.DesiredPaths = nil
-	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
-	p.arm(row, now, 0)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	return p.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+		row.ClearUnavailable()
+		row.DesiredPassID = passID
+		row.DesiredPaths = nil
+		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
+		p.arm(row, now, 0)
+		row.UpdatedAt = now
+		return true
+	})
 }
 
 // requestRefreshLocked requests a generation delta, or a baseline if none exists.
-func (p seriesPlanner) requestRefreshLocked(ctx context.Context, row *scanbase.SeriesRow, delay time.Duration) error {
+// The delta of a whole tree replaces the pending paths.
+func (p seriesPlanner) requestRefreshLocked(ctx context.Context, row *scanbase.SeriesRow, delay time.Duration, wholeTree bool) error {
 	if row == nil {
 		return nil
 	}
 	now := nowUTC(p.c)
-	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerAuthorityRefresh)
-	p.arm(row, now, delay)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	return p.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+		if wholeTree {
+			row.DesiredPaths = nil
+		}
+		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerAuthorityRefresh)
+		p.arm(row, now, delay)
+		row.UpdatedAt = now
+		return true
+	})
 }
 
 func (p seriesPlanner) requestPathsLocked(ctx context.Context, row *scanbase.SeriesRow, paths []string, delay time.Duration) error {
@@ -135,17 +156,18 @@ func (p seriesPlanner) requestPathsLocked(ctx context.Context, row *scanbase.Ser
 	}
 	if burstIsWholeTree(paths, row.LastFileCount, cadenceCfg(p.c)) {
 		// Too many paths to carry; the generation diff names them exactly.
-		row.DesiredPaths = nil
-		return p.requestRefreshLocked(ctx, row, delay)
+		return p.requestRefreshLocked(ctx, row, delay, true)
 	}
 	now := nowUTC(p.c)
-	if row.DesiredPassID == "" {
-		row.DesiredPaths = unionSorted(row.DesiredPaths, paths)
-		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
-	}
-	p.arm(row, now, delay)
-	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	return p.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+		if row.DesiredPassID == "" {
+			row.DesiredPaths = unionSorted(row.DesiredPaths, paths)
+			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
+		}
+		p.arm(row, now, delay)
+		row.UpdatedAt = now
+		return true
+	})
 }
 
 // Claimed rows retain pending work until the claim is released.

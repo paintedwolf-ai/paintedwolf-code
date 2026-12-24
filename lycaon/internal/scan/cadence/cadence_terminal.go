@@ -38,25 +38,30 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	if scan.CompletedAt != nil {
 		completedAt = scan.CompletedAt.UTC()
 	}
-	row.ActiveScanID = ""
-	row.LastCompletedAt = completedAt
-	row.UpdatedAt = now
+	return p.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+		if row.ActiveScanID != scan.ID {
+			return false
+		}
+		row.ActiveScanID = ""
+		row.LastCompletedAt = completedAt
+		row.UpdatedAt = now
 
-	if scan.Status == api.CodeScanStatusComplete {
-		row.ConsecutiveFailures = 0
-		row.ClearUnavailable()
-		// The next delta starts at this generation regardless of scan coverage.
-		row.LastCoveredSnapshotID = scan.SourceSnapshotID
-		row.LastCoveredExecutionFingerprint = scan.ExecutionFingerprint
-		if scanbase.EstablishesAuthority(scan) {
-			row.LastSuccessfulScanID = scan.ID
+		if scan.Status == api.CodeScanStatusComplete {
+			row.ConsecutiveFailures = 0
+			row.ClearUnavailable()
+			// The next delta starts at this generation regardless of scan coverage.
+			row.LastCoveredSnapshotID = scan.SourceSnapshotID
+			row.LastCoveredExecutionFingerprint = scan.ExecutionFingerprint
+			if scanbase.EstablishesAuthority(scan) {
+				row.LastSuccessfulScanID = scan.ID
+			}
+			if behind && !row.WantsDispatch() {
+				row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
+				p.arm(row, now, 0)
+			}
 		}
-		if behind && !row.WantsDispatch() {
-			row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
-			p.arm(row, now, 0)
-		}
-	}
-	return p.c.series.UpsertSeries(ctx, *row)
+		return true
+	})
 }
 
 // An empty registry result can indicate a read failure; unknown selection preserves the series.

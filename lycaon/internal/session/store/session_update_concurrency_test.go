@@ -63,7 +63,9 @@ func TestStatusChangeKeepsTheRowAnotherWriterCommitted(t *testing.T) {
 	if got["status"] != string(api.SessionStatusBusy) {
 		t.Fatalf("status = %v, want busy", got["status"])
 	}
-	committed["status"], committed["updated_at"] = got["status"], got["updated_at"]
+	for _, column := range []string{"status", "status_changed_at", "updated_at"} {
+		committed[column] = got[column]
+	}
 	if !reflect.DeepEqual(got, committed) {
 		t.Fatalf("chat row = %v, want %v", got, committed)
 	}

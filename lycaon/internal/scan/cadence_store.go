@@ -198,12 +198,46 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
 }
 
+// ChangeSeries changes the stored series in one transaction and returns it as
+// stored, or nil when there is none. change reports whether it changed the row
+// and must not use the database.
+func (s *SeriesStore) ChangeSeries(ctx context.Context, canonicalPath, scannerID string, change func(*SeriesRow) bool) (*SeriesRow, error) {
+	tx, err := s.tx.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	queries := s.tx.queries.WithTx(tx)
+	stored, err := queries.GetScanSeries(ctx, db.GetScanSeriesParams{
+		CanonicalPath: canonicalPath, ScannerID: scannerID,
+	})
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	row := seriesFromDB(s, stored)
+	if !change(&row) {
+		return &row, nil
+	}
+	if err := writeSeries(ctx, queries, row); err != nil {
+		return nil, err
+	}
+	return &row, finishUpsertSeries(s, row, tx.Commit())
+}
+
+// UpsertSeries stores a series the caller composed. ChangeSeries changes a stored one.
 func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
+	return finishUpsertSeries(s, row, writeSeries(ctx, s.tx.queries, row))
+}
+
+func writeSeries(ctx context.Context, queries *db.Queries, row SeriesRow) error {
 	categories, err := categoriesJSON(row.Categories)
 	if err != nil {
 		return err
 	}
-	err = s.tx.queries.UpsertScanSeries(ctx, db.UpsertScanSeriesParams{
+	return queries.UpsertScanSeries(ctx, db.UpsertScanSeriesParams{
 		CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID, CategoriesJson: categories,
 		DesiredPassID:    row.DesiredPassID,
 		DesiredPathsJson: seriesPathsJSON(row.DesiredPaths), DesiredTrigger: string(row.DesiredTrigger),
@@ -217,7 +251,6 @@ func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {
 		LastCoveredSnapshotID:           row.LastCoveredSnapshotID,
 		LastCoveredExecutionFingerprint: row.LastCoveredExecutionFingerprint, UpdatedAt: formatCadenceTime(row.UpdatedAt),
 	})
-	return finishUpsertSeries(s, row, err)
 }
 
 // DispatchClaimTTL bounds a persisted dispatch lease without a heartbeat.
