@@ -32,12 +32,12 @@ func TestWaitsEndOnAnAnswerOrOnCancellation(t *testing.T) {
 		&runstate.WorkflowVersionUnavailableError{WorkflowID: "workflow", Version: "1.0.0"},
 		fmt.Errorf("get run: %w", runstate.ErrNotFound),
 	} {
-		o.workflows = &WorkflowRunLifecycle{Policy: fixedPolicy{answer}}
+		o.workflows = &WorkflowRunLifecycle{Policy: fixedPolicy{answer}, EndsRun: runstate.EndsRun}
 		if err := o.assertWorkflowRunnable(t.Context(), "run"); !errors.Is(err, answer) {
 			t.Errorf("run that is settled by %v = %v", answer, err)
 		}
 	}
-	o.workflows = &WorkflowRunLifecycle{Policy: fixedPolicy{errors.New("store cannot be read")}}
+	o.workflows = &WorkflowRunLifecycle{Policy: fixedPolicy{errors.New("store cannot be read")}, EndsRun: runstate.EndsRun}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- o.assertWorkflowRunnable(ctx, "run") }()
