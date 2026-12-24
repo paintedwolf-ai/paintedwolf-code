@@ -169,6 +169,8 @@ class Pricing {
 		{"overload", "private static int subtotal() { return 10; }", false},
 		{"reflective lookup", `void run() { Pricing.class.getDeclaredMethod("subtotal"); }`, false},
 		{"incomplete method", "int run( { return 0; }", false},
+		// Only the edited project shows that the new name is one a lookup could say.
+		{"new name in text", `String label() { return "itemTotal"; }`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := workspace{"Pricing.java": preamble + tc.extra + "\n}\n"}
@@ -192,6 +194,8 @@ class Pricing {
 				}
 			} else if plan.Reason == "" || len(plan.Hunks) != 0 {
 				t.Fatalf("unproven operation: %+v", plan)
+			} else if (tc.name == "new name in text") != (plan.Reason == "incomplete_recheck") {
+				t.Fatalf("refused by the wrong reading: %+v", plan)
 			}
 		})
 	}
