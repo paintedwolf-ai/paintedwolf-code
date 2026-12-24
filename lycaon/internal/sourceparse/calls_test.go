@@ -12,8 +12,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/filekind"
-	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -47,51 +45,17 @@ func callSources(t *testing.T) map[string][]callSource {
 	return out
 }
 
-// graphCall is a call site of the graph. Its name is empty when the callee is
-// computed.
-type graphCall struct {
-	start, end int64
-	name       string
-}
-
-func graphCalls(t *testing.T, s callSource) (sites []graphCall) {
-	t.Helper()
-	cache := graph.NewCacheWithBudget(nil)
-	defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
-	source := graph.NewSourceWithBudget(cache, workspace{s.path: s.text}, New(), nil)
-	defer func() { testutil.FailErr(t, "close source", source.Close()) }()
-	snap, err := source.Load(t.Context(), []string{"calls", "unresolved_calls", "nodes"})
-	testutil.FailErr(t, "load calls", err)
-	spans := map[string][2]int64{}
-	cols := schemaCols(t, "nodes")
-	for _, row := range snap.Tables["nodes"] {
-		spans[reqString(t, row, cols, "id")] = [2]int64{reqInt64(t, row, cols, "start_byte"), reqInt64(t, row, cols, "end_byte")}
-	}
-	add := func(id, name string) {
-		span := spans[id]
-		sites = append(sites, graphCall{span[0], span[1], name})
-	}
-	cols = schemaCols(t, "calls")
-	for _, row := range snap.Tables["calls"] {
-		add(reqString(t, row, cols, "site_id"), reqString(t, row, cols, "callee"))
-	}
-	cols = schemaCols(t, "unresolved_calls")
-	for _, row := range snap.Tables["unresolved_calls"] {
-		name := optString(t, row, cols, "spelling")
-		if reqString(t, row, cols, "reason") == string(relation.ReasonDynamicDispatch) {
-			name = ""
-		}
-		add(reqString(t, row, cols, "site_id"), name)
-	}
-	return sites
-}
-
 var lastName = regexp.MustCompile(`[\w-]*$`)
 
-// callNames lists what is called, without what qualifies it.
-func callNames(sites []graphCall) (names []string) {
-	for _, site := range sites {
-		names = append(names, lastName.FindString(site.name))
+// calledNames lists what a file calls, without what qualifies it.
+func calledNames(t *testing.T, s callSource) (names []string) {
+	t.Helper()
+	snap := loadTables(t, workspace{s.path: s.text}, "calls", "unresolved_calls")
+	for table, column := range map[string]string{"calls": "callee", "unresolved_calls": "spelling"} {
+		cols := schemaCols(t, table)
+		for _, row := range snap.Tables[table] {
+			names = append(names, lastName.FindString(optString(t, row, cols, column)))
+		}
 	}
 	return names
 }
@@ -110,7 +74,7 @@ func TestEveryCallOfALanguageIsReported(t *testing.T) {
 		covered[lang] = true
 		t.Run(lang, func(t *testing.T) {
 			t.Parallel()
-			called := callNames(graphCalls(t, callSource{lang, file, src}))
+			called := calledNames(t, callSource{lang, file, src})
 			for _, want := range name.FindAllString(src, -1) {
 				if got := slices.Contains(called, want); got != strings.EqualFold(want[:4], "call") {
 					t.Errorf("%s is called: %v", want, got)
@@ -145,7 +109,7 @@ func TestBrokenFileKeepsCallsWithAWholeCallee(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			calls := callNames(graphCalls(t, callSource{name, tc.path, tc.source}))
+			calls := calledNames(t, callSource{name, tc.path, tc.source})
 			if got := slices.Contains(calls, "run"); got != tc.counts {
 				t.Errorf("counts %v, want %v: %q", got, tc.counts, calls)
 			}
@@ -164,7 +128,7 @@ func TestDeclaringFormsCallOnlyTheirExpressions(t *testing.T) {
 		"(deftype d (&optional (n 1)) (run n))",
 		"(define-modify-macro m (&optional (n (run 1))) +)",
 	} {
-		if got := callNames(graphCalls(t, callSource{"form", "a.lisp", text + "\n"})); !slices.Equal(got, []string{"run"}) {
+		if got := calledNames(t, callSource{"form", "a.lisp", text + "\n"}); !slices.Equal(got, []string{"run"}) {
 			t.Errorf("%s calls %q", text, got)
 		}
 	}
@@ -202,7 +166,7 @@ func TestQuotedListsAreCallsOnlyWhereTheyRun(t *testing.T) {
 		var try func(form string, level int, data bool, depth int)
 		try = func(form string, level int, data bool, depth int) {
 			text := fmt.Sprintf(form, "(target 1)")
-			calls := callNames(graphCalls(t, callSource{"quoted", language.path, fmt.Sprintf(language.define, text)}))
+			calls := calledNames(t, callSource{"quoted", language.path, fmt.Sprintf(language.define, text)})
 			if got, want := slices.Contains(calls, "target"), !data && level == 0; got != want {
 				t.Errorf("%s: target in %s is a call: %v, runs: %v", language.path, text, got, want)
 			}

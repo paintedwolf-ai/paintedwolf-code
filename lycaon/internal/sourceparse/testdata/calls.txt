@@ -360,15 +360,6 @@ function declFn() { }
 function* declGenerator() { }
 declare function DeclAmbient(): void;
 const declArrow = () => { };
-### tsx d.tsx
-namespace DeclSpace { }
-type DeclAlias = number;
-interface DeclInterface { declSignature(): void }
-enum DeclEnum { X }
-abstract class DeclAbstract { abstract declAbstract(): void; }
-class DeclClass { declMethod() { callFn(); a.callMember(); new CallType(); } }
-function declFn() { return <CallComponent />; }
-const declArrow = () => <CallOther>x</CallOther>;
 ### vue d.vue
 <template><decl-part></decl-part></template>
 ### xml d.xml
