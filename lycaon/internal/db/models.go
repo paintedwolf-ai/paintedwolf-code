@@ -2606,6 +2606,11 @@ type WatchDeliveries struct {
 	CommittedAt      sql.NullString `json:"committed_at"`
 }
 
+type WatchFiresOwedTurn struct {
+	SessionID      string `json:"session_id"`
+	PresentationID string `json:"presentation_id"`
+}
+
 type WatchMatches struct {
 	MatchID            string         `json:"match_id"`
 	WatchID            string         `json:"watch_id"`
@@ -2801,12 +2806,11 @@ type WatchWaitSelections struct {
 }
 
 type WatchWakeWork struct {
-	ID                 int64  `json:"id"`
-	Store              string `json:"store"`
-	TableName          string `json:"table_name"`
-	Revision           int64  `json:"revision"`
-	CausalWatchIdsJson string `json:"causal_watch_ids_json"`
-	CreatedAt          string `json:"created_at"`
+	ID        int64  `json:"id"`
+	Store     string `json:"store"`
+	TableName string `json:"table_name"`
+	Revision  int64  `json:"revision"`
+	CreatedAt string `json:"created_at"`
 }
 
 type WorkerAssignmentState struct {
