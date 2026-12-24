@@ -430,8 +430,9 @@ the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
 
 - `src/algo/algo.go` replaces mutable package-global scoring tables with
   immutable `*Scheme` values initialized once per scheme (`default`, `path`,
-  `history`) from pristine defaults. `algo.SchemeByName` returns the selected
-  immutable scheme without mutating package state.
+  `history`) from pristine defaults. `algo.SchemeByName` returns one of them
+  without mutating package state. `algo.Init` only selects the one that the
+  package-level functions and upstream's own `Run` use.
 - `src/result.go` and `src/pattern.go` pass per-invocation sort criteria and
   `*algo.Scheme` through pattern compilation and scoring instead of reading
   package-global `sortCriteria` or package-level `algo` functions.
