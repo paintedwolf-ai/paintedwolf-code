@@ -142,6 +142,54 @@ func TestEverySettingsFileIsTheOneSource(t *testing.T) {
 	}
 }
 
+// The providers file is a list of entries with an API of its own; the same rule
+// holds for each entry's fields.
+func TestTheProvidersFileIsTheOneSource(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config")
+	wiring.CleanupBundledRuntime(t, config)
+	h := wiring.BuildForTestAt(t, dir)
+	server := httptest.NewServer(h.Server)
+	t.Cleanup(server.Close)
+	id, _ := SeedTestProvider(t, server.URL, false)
+
+	list := &settingsFileRun{base: server.URL, url: "/v1/providers", disk: filepath.Join(config, "providers.local.yaml")}
+	entry := &settingsFileRun{base: server.URL, url: "/v1/providers/" + id, disk: list.disk}
+	shows := func(when, field string, want any) {
+		t.Helper()
+		providers, _ := at(list.get(t), []string{"providers"}).([]any)
+		for _, provider := range providers {
+			if at(provider, []string{"id"}) == id {
+				if got := at(provider, []string{field}); !reflect.DeepEqual(got, want) {
+					t.Fatalf("%s the provider's %s is %v, want %v", when, field, got, want)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s the provider is gone: %v", when, providers)
+	}
+	entry.patch(t, `{"max_concurrent_requests":2}`, "")
+
+	stored := list.stored(t)
+	saved, _ := stored["providers"].([]any)
+	for _, provider := range saved {
+		if fields, _ := provider.(map[string]any); fields["id"] == id {
+			fields["label"] = "By hand"
+		}
+	}
+	list.write(t, stored)
+	shows("after a hand edit", "label", "By hand")
+	entry.patch(t, `{"max_concurrent_requests":3}`, "")
+	shows("after the next save", "label", "By hand")
+	shows("after the next save", "max_concurrent_requests", 3.0)
+
+	testutil.FailErr(t, "break the file", os.WriteFile(list.disk, []byte("providers: ["), 0o600))
+	if status, body := journeyGet(t, list.base, list.url); status < 400 || at(decoded(t, body), []string{"code"}) != string(wire.ApiErrorCodeSettingsFileUnreadable) {
+		t.Errorf("an unreadable file is not reported: status=%d body=%s", status, body)
+	}
+	entry.refuse(t, `{"max_concurrent_requests":4}`, "", wire.ApiErrorCodeSettingsFileUnreadable)
+}
+
 // requireEverySettingsFile keeps the cases complete against the API contract.
 func requireEverySettingsFile(t *testing.T, base string, cases []settingsFileCase) {
 	t.Helper()
@@ -241,8 +289,13 @@ func (r *settingsFileRun) get(t *testing.T) any {
 	if status != http.StatusOK {
 		t.Fatalf("GET %s: status=%d body=%s", r.url, status, body)
 	}
+	return decoded(t, body)
+}
+
+func decoded(t *testing.T, body []byte) any {
+	t.Helper()
 	var out any
-	testutil.FailErr(t, "decode settings", json.Unmarshal(body, &out))
+	testutil.FailErr(t, "decode answer", json.Unmarshal(body, &out))
 	return out
 }
 
