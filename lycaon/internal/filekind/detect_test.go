@@ -173,3 +173,20 @@ func TestDetectDepthShallowSkipsRealJSONLog(t *testing.T) {
 		t.Fatalf("tier = %d want not log classifier under shallow", res.Tier)
 	}
 }
+
+// An ending that several formats share names none of them. A whole file name
+// that belongs to one format still does.
+func TestDetectSharedEndingNamesNoLanguage(t *testing.T) {
+	for name, want := range map[string]string{
+		"package.spec": "", "Rules.SPEC": "", "help.txt": "",
+		"buildozer.spec": "ini", "requirements.txt": "requirements",
+	} {
+		got := ""
+		if entry := filekind.GrammarForPath(name); entry != nil {
+			got = entry.Name
+		}
+		if got != want {
+			t.Errorf("%s: language %q, want %q", name, got, want)
+		}
+	}
+}

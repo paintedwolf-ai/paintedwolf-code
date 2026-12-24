@@ -81,9 +81,18 @@ func GrammarForPath(name string) *grammars.LangEntry {
 	if entry == nil {
 		return nil
 	}
-	// The documentation grammar also claims .txt; ordinary text stays unclassified.
-	if strings.EqualFold(filepath.Ext(name), ".txt") && entry.Name == "vimdoc" {
+	if claimed, shared := sharedEndings[strings.ToLower(filepath.Ext(name))]; shared && entry.Name == claimed {
 		return nil
 	}
 	return entry
+}
+
+// sharedEndings lists endings that other formats use as well, with the grammar
+// that claims them all. Such an ending names no language; only a more exact file
+// name does.
+var sharedEndings = map[string]string{
+	// Vim help, and ordinary text.
+	".txt": "vimdoc",
+	// PyInstaller builds, RPM packages and contract specifications.
+	".spec": "python",
 }
