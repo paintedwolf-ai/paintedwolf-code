@@ -89,7 +89,9 @@ func TestIndexChurnSchedulesNoHeadMove(t *testing.T) {
 		f.git.events <- fsnotify.Event{Name: path, Op: fsnotify.Write}
 	}
 	f.settle()
-	testutil.Receive(t, "the index change invalidates status", indexed)
+	if len(indexed) == 0 {
+		t.Fatal("the index change was not reported")
+	}
 	if f.headMoveScheduled() {
 		t.Fatal("index churn scheduled HeadMoved")
 	}

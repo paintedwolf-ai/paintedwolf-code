@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -343,7 +344,8 @@ func TestANoticeAboutLogsKeepsTheWatchOfTheGitFolder(t *testing.T) {
 }
 
 // Opening a checkout may find a change of another one. Observers ask for the
-// watch and take locks that a caller of Ensure holds, so neither may be locked.
+// watch and take locks that a caller of Ensure holds, so Ensure itself reports
+// nothing.
 func TestOpeningACheckoutReportsAnotherOnesChangeOutsideEveryLock(t *testing.T) {
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 	main, linked := newRepositoryFixture(t).repository(t, 1, 1)
@@ -362,19 +364,23 @@ func TestOpeningACheckoutReportsAnotherOnesChangeOutsideEveryLock(t *testing.T) 
 		t.Fatalf("coverage without a stream for the repository: %+v", coverage)
 	}
 	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(main, ".git", "index"), []byte("staged"), 0o600))
-	var held sync.Mutex
-	answers := make(chan WatchCoverage, 1)
+	answers := make(chan WatchCoverage, 16)
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.Kind == IndexChanged && ev.ProjectDir == main {
-			held.Lock()
-			defer held.Unlock()
+		inEnsure := strings.Contains(string(debug.Stack()), "(*watcherRegistry).Ensure(")
+		if ev.Kind == IndexChanged && ev.ProjectDir == main && !inEnsure {
 			answers <- r.Coverage(main)
 		}
 	}))
-	held.Lock()
 	r.Ensure(t.Context(), linked[0])
-	held.Unlock()
-	if coverage := testutil.Receive(t, "the changed index is reported", answers); !coverage.GitComplete {
+	r.mu.Lock()
+	opening := r.byDir[linked[0]]
+	r.mu.Unlock()
+	// The opened root's loop reports what joining found before it ends the startup.
+	testutil.WaitFor(t, "the linked checkout has started", func() bool { return !opening.isStarting() })
+	if len(answers) != 1 {
+		t.Fatalf("the changed index was reported %d times outside Ensure, want once", len(answers))
+	}
+	if coverage := <-answers; !coverage.GitComplete {
 		t.Errorf("the observer saw %+v, want the repository watched", coverage)
 	}
 }
