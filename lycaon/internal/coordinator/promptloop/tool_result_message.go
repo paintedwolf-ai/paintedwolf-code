@@ -49,15 +49,8 @@ func (l *toolInvocations) composeToolResultMessage(
 		result.ToolCallID = call.ID
 		result.AssistantMessageID = strings.TrimSpace(assistantMessageID)
 		result.ToolArgs = call.Args
-		rootSessionID := ""
-		if l.Context.Deps.RootSessionID != nil {
-			rootSessionID = l.Context.Deps.RootSessionID(ctx, sessionID)
-		}
-		projectID := ""
-		if sess != nil {
-			projectID = sess.ProjectID
-		}
-		run.content = applyToolResultSidecars(ctx, l.Deps.VisualStore, l.Deps.DesignateProjectCover, projectID, rootSessionID, sessionID, call.Name, run.content, result, run.captures)
+		applyToolResultSidecars(call.Name, result, run.captures)
+		run.content = l.attachVisual(ctx, sess, sessionID, run.content, result, run.captures.visual)
 	}
 	// Metadata can rewrite content, so provenance framing comes last.
 	content := run.content
@@ -80,17 +73,7 @@ func (l *toolInvocations) composeToolResultMessage(
 	}
 }
 
-func applyToolResultSidecars(
-	ctx context.Context,
-	store visual.Store,
-	designateCover func(ctx context.Context, projectID, rootSessionID, artifactID string) error,
-	projectID string,
-	rootSessionID string,
-	producerSessionID string,
-	toolName, toolContent string,
-	tr *api.ToolResult,
-	captures toolCaptures,
-) string {
+func applyToolResultSidecars(toolName string, tr *api.ToolResult, captures toolCaptures) {
 	guidance.ApplyTaskDispatchMetadata(toolName, tr, captures.dispatch)
 	tr.Instruction = captures.instruction
 	tr.WorkerReport = captures.workerReport
@@ -126,25 +109,47 @@ func applyToolResultSidecars(
 		tr.Listener = captures.listener
 	}
 	tr.CardFacts = captures.cardFacts
-	if visualCap := captures.visual; visualCap != nil && store != nil && strings.TrimSpace(rootSessionID) != "" {
-		stamped, err := visual.AttachToolResult(ctx, store, rootSessionID, producerSessionID, tr.ToolCallID, tr, visualCap, toolContent)
-		if err != nil {
-			return toolContent
-		}
-		toolContent = stamped
-		// Visual artifacts stay visible when textual output is benign.
-		if tr.Visual != nil {
-			tr.UiVisibility = api.ToolResultUiVisibilityNormal
-		}
-		if tr.Visual != nil && designateCover != nil && strings.TrimSpace(projectID) != "" && isCoverProducerTool(toolName) {
-			src := tr.Visual.Source
-			if (src == api.VisualArtifactSourceCapture || src == api.VisualArtifactSourceRender) &&
-				visual.IsRasterMime(tr.Visual.Mime) {
-				_ = designateCover(ctx, projectID, rootSessionID, tr.Visual.ID)
-			}
-		}
+}
+
+// attachVisual stores the picture a call captured and stamps its ID into the
+// result and the returned content.
+func (l *toolInvocations) attachVisual(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, content string,
+	result *api.ToolResult,
+	capture *tools.VisualCapture,
+) string {
+	if capture == nil || l.Deps.VisualStore == nil || l.Context.Deps.RootSessionID == nil {
+		return content
 	}
-	return toolContent
+	rootSessionID := strings.TrimSpace(l.Context.Deps.RootSessionID(ctx, sessionID))
+	if rootSessionID == "" {
+		return content
+	}
+	stamped, err := visual.AttachToolResult(ctx, l.Deps.VisualStore, rootSessionID, sessionID, result.ToolCallID, result, capture, content)
+	if err != nil {
+		visualLog.Error("picture of a tool result was not stored",
+			"session_id", sessionID, "tool_call_id", result.ToolCallID, "tool", result.Tool, "error", err)
+		return content
+	}
+	// Visual artifacts stay visible when textual output is benign.
+	result.UiVisibility = api.ToolResultUiVisibilityNormal
+	l.designateCover(ctx, sess, rootSessionID, result)
+	return stamped
+}
+
+// designateCover makes the still picture of an accepted capture the project's cover.
+func (l *toolInvocations) designateCover(ctx context.Context, sess *api.Session, rootSessionID string, result *api.ToolResult) {
+	if l.Deps.DesignateProjectCover == nil || sess == nil || strings.TrimSpace(sess.ProjectID) == "" ||
+		result.Outcome == api.ToolResultOutcomeRejected || !isCoverProducerTool(result.Tool) {
+		return
+	}
+	picture := result.Visual
+	if (picture.Source == api.VisualArtifactSourceCapture || picture.Source == api.VisualArtifactSourceRender) &&
+		visual.IsRasterMime(picture.Mime) {
+		_ = l.Deps.DesignateProjectCover(ctx, sess.ProjectID, rootSessionID, picture.ID)
+	}
 }
 
 func isCoverProducerTool(toolName string) bool {
@@ -156,7 +161,10 @@ func isCoverProducerTool(toolName string) bool {
 	}
 }
 
-var spillWireLog = observability.LazyComponent("tool_spill")
+var (
+	spillWireLog = observability.LazyComponent("tool_spill")
+	visualLog    = observability.LazyComponent("tool_visual")
+)
 
 // truncateToolResultForSession fits screened tool output to the session wire.
 func (l *toolInvocations) truncateToolResultForSession(

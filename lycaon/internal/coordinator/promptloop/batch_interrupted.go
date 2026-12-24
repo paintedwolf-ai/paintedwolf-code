@@ -238,6 +238,9 @@ func (l *toolBatch) settleRejectedToolCall(
 	if run.captures.commandProgram != nil {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected)
 		out.toolMsg = l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
+	} else if result := out.toolMsg.ToolResult; result != nil {
+		out.toolMsg.Content = l.Tools.attachVisual(ctx, sess, sessionID, out.toolMsg.Content, result, run.captures.visual)
+		result.Content = out.toolMsg.Content
 	}
 	if out.toolMsg.ToolResult != nil {
 		out.toolMsg.ToolResult.Invocation = run.receipt

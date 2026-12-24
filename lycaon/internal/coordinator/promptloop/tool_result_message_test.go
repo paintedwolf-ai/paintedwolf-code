@@ -53,8 +53,7 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 		Files: []api.FileEditSnapshot{{RootID: "root", Path: "new.go", After: "merged"}},
 	}}
 	result := &api.ToolResult{Content: "promoted", ToolCallID: "merge-call"}
-	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"promote_overlay", result.Content, result, toolCapturesFrom(capture))
+	applyToolResultSidecars("promote_overlay", result, toolCapturesFrom(capture))
 	raw, err := json.Marshal(result)
 	testutil.FailErr(t, "marshal promotion result", err)
 	var restored api.ToolResult
@@ -71,8 +70,7 @@ func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
 		InstructionSeq: 5,
 	}}
 	result := &api.ToolResult{Content: "instructed", ToolCallID: "instruct-call"}
-	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"instruct_worker", result.Content, result, toolCapturesFrom(capture))
+	applyToolResultSidecars("instruct_worker", result, toolCapturesFrom(capture))
 	raw, err := json.Marshal(result)
 	testutil.FailErr(t, "marshal instruction result", err)
 	var restored api.ToolResult
@@ -139,11 +137,7 @@ func TestFailedEffectEvidenceRetainsOutcomeWithoutInventingFileProof(t *testing.
 // A yielded process reaches the wire as a typed field.
 func TestApplyToolResultSidecars_stampsProcessHandle(t *testing.T) {
 	tr := &api.ToolResult{Content: `{"running":true,"handle":"h-1"}`, ToolCallID: "call-1"}
-	applyToolResultSidecars(
-		context.Background(), nil, nil, "proj-1", "root-1", "root-1",
-		"command", `{"running":true,"handle":"h-1"}`, tr,
-		toolCaptures{process: &api.ToolProcessHandle{Handle: "h-1", Running: true}},
-	)
+	applyToolResultSidecars("command", tr, toolCaptures{process: &api.ToolProcessHandle{Handle: "h-1", Running: true}})
 	if tr.Process == nil {
 		t.Fatal("tool result carries no process handle")
 	}
@@ -155,10 +149,7 @@ func TestApplyToolResultSidecars_stampsProcessHandle(t *testing.T) {
 // Finished calls leave the process field unset.
 func TestApplyToolResultSidecars_leavesProcessUnsetWhenNothingRan(t *testing.T) {
 	tr := &api.ToolResult{Content: `{"exit_code":0}`, ToolCallID: "call-1"}
-	applyToolResultSidecars(
-		context.Background(), nil, nil, "proj-1", "root-1", "root-1",
-		"command", `{"exit_code":0}`, tr, toolCaptures{},
-	)
+	applyToolResultSidecars("command", tr, toolCaptures{})
 	if tr.Process != nil {
 		t.Fatalf("finished call stamped a process handle: %+v", tr.Process)
 	}
@@ -174,7 +165,7 @@ func TestInvocationOwnerRefPrefersHandlerCapture(t *testing.T) {
 func TestApplyToolResultSidecarsRetainsResolvedSubject(t *testing.T) {
 	out := &tools.ToolInvocationOut{DisplaySubject: "./task den:test:fast"}
 	result := &api.ToolResult{Tool: "command_output", ToolArgs: map[string]any{"handle": "exact-handle"}}
-	applyToolResultSidecars(t.Context(), nil, nil, "project", "session", "session", "command_output", "done", result, toolCapturesFrom(out))
+	applyToolResultSidecars("command_output", result, toolCapturesFrom(out))
 	if result.DisplaySubject != out.DisplaySubject || result.ToolArgs["handle"] != "exact-handle" {
 		t.Fatalf("resolved target or routing identity lost: %+v", result)
 	}
