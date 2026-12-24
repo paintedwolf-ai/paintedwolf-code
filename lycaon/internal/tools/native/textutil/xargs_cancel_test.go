@@ -78,7 +78,8 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			testutil.FailErr(t, "open actual output endpoint", err)
 			testutil.FailErr(t, "close satisfied output consumer", output.CloseConsumer())
 			inv.out = nativeutility.NewOutput(ctx, output, "stream_throughput_bytes", inv.limit("stream_throughput_bytes"))
-			inv.argv = leadingBind(inv.spec, argv, leadingOptions["xargs"])
+			inv.argv, err = (commandprogram.CatalogBinder{}).Bind(inv.spec, argv)
+			testutil.FailErr(t, "bind the options", err)
 			done := make(chan error, 1)
 			go func() { done <- runXargs(inv) }()
 			if err := testutil.Receive(t, "the early-closed consumer ends execution", done); !errors.Is(err, commandprogram.ErrConsumerClosed) {
