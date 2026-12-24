@@ -248,7 +248,7 @@ func TestBoundProfileTagsEveryDenyRule(t *testing.T) {
 			continue
 		}
 		denies++
-		if strings.HasPrefix(trimmed, "deny file-write-create") {
+		if strings.HasPrefix(trimmed, "deny file-write-create") && !strings.Contains(trimmed, "(require-not (vnode-type DIRECTORY))") {
 			dirDenies++
 			if !strings.Contains(block, dirTag) {
 				t.Fatalf("directory-create deny rule carries no directory marker:\n(%s", block)

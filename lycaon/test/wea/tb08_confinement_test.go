@@ -153,7 +153,6 @@ func tb08RunConfined(t *testing.T, self string, c confine.Confinement, name stri
 		t.Fatalf("confinetest.Command(%s): %v", name, err)
 	}
 	defer cleanup()
-	cmd.Env = confine.ProcessEnvironment(os.Environ(), c)
 	if scratch := c.Workspaces.SessionScratch; scratch != "" {
 		cmd.Env = append(cmd.Env, "TMPDIR="+scratch, "TMP="+scratch, "TEMP="+scratch)
 	}
