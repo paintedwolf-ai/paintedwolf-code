@@ -159,7 +159,7 @@ func TestFoldedAndUnvisitedReads(t *testing.T) {
 		}
 		tokens, _, err := sqlconn.Lex(s.store.c, text)
 		testutil.FailErr(t, "lex", err)
-		p, err := s.store.policy.Compile(s.store.c, text, tokens)
+		p, err := s.store.policy.Compile(t.Context(), s.store.c, text, tokens)
 		testutil.FailErr(t, "compile", err)
 		t.Logf("sql=%s prepared=%v loads=%v work=%+v", text, p.Reads, h.loads, s.module.Work())
 		if len(p.Reads) != tc.reads || len(h.loads) != tc.reads || len(s.result.Evidence) != tc.reads || s.module.Work().Visited != 0 || out.Len() != 0 {
