@@ -184,7 +184,7 @@ func TestPullPreparesDraftsOnlyWithAFetchedCommit(t *testing.T) {
 
 func advanceDraftTestRemote(t *testing.T, h *harness, origin string) {
 	t.Helper()
-	h.git("push", "-q", "origin", "main")
+	h.git("push", "-q", "-u", "origin", "main")
 	parent := t.TempDir()
 	other := filepath.Join(parent, "other")
 	if out, stderr, status := h.direct(parent, "clone", "-q", origin, other); status != 0 {

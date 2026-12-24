@@ -63,6 +63,8 @@ type PullSource struct {
 	Commit string
 	// Label is Git's own description, such as "branch 'main' of <url>".
 	Label string
+	// newTag marks an annotated tag this repository does not have yet.
+	newTag bool
 }
 
 // PullMode is how a pull joins what it fetched to the current branch.
@@ -80,8 +82,12 @@ func (s PullSource) Operation(mode PullMode) OperationRequest {
 		return OperationRequest{Kind: "rebase", Ref: s.Commit, Pull: true}
 	}
 	req := OperationRequest{Kind: "merge", Mode: "ff", Ref: s.Commit, Message: "Merge " + s.Label, Pull: true}
-	if mode == PullFastForward {
+	switch {
+	case mode == PullFastForward:
 		req.Mode = "ff_only"
+	case s.newTag:
+		// Git records such a tag in a merge commit rather than moving past it.
+		req.Mode = "no_ff"
 	}
 	return req
 }
@@ -149,7 +155,12 @@ func markedForMerge(ctx context.Context, dir string, operands []string) (PullSou
 		return PullSource{}, pullRefusal(ctx, dir, operands, false)
 	case 1:
 		source := marked[0]
-		source.Commit, err = resolveCommit(ctx, dir, source.Commit)
+		object := source.Commit
+		if source.Commit, err = resolveCommit(ctx, dir, object); err != nil || source.Commit == object {
+			return source, err
+		}
+		known, err := restoreGit(ctx, dir, hermeticOpts(0), "for-each-ref", "--points-at="+object, "--format=%(objectname)", "refs/tags/")
+		source.newTag = !strings.Contains(string(known), object)
 		return source, err
 	}
 	return PullSource{}, pullRefusal(ctx, dir, operands, true)
