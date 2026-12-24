@@ -281,7 +281,7 @@ func (l *leftOutIndex) pythonLeftOut(name string) (string, bool) {
 
 func (l *leftOutIndex) omissionsFor(lang, set string) []omission {
 	if reason := l.unread[set]; reason != "" {
-		return []omission{{File{Path: set, Lang: lang}, reason}}
+		return []omission{{file: File{Path: set, Lang: lang}, reason: reason}}
 	}
 	if set == "*" {
 		return l.byLang[lang]

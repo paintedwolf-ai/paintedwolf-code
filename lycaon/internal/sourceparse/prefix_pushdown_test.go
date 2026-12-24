@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	area "github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -196,7 +197,12 @@ func openIndexRefusedSession(t *testing.T, view prefixView) *prefixSession {
 	})
 	f, err := directory.Capture(t.Context(), r, r.Scope)
 	testutil.FailErr(t, "capture inventory", err)
-	fileCount := int64(len(view.workspace))
+	fileCount := int64(0)
+	for name := range view.workspace {
+		if filekind.LanguageForPath(name) != "" {
+			fileCount++
+		}
+	}
 	s.broker, err = f.StoredBroker("/db", false, func(ctx context.Context, key, id string) (relation.Source, io.Closer, error) {
 		v := view
 		v.rootID = key

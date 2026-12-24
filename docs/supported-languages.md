@@ -132,7 +132,7 @@ imports that it decides stay open.
 |-----------|-------------------------|----------------------|
 | Go | `go.mod`, `go.work`, local `replace`, `vendor`, `internal`, and the package clause | Build tags; packages outside the project |
 | JavaScript, TypeScript, Vue | The relative path; `package.json` with `exports`, `imports` and workspaces; `tsconfig.json` and `jsconfig.json`; `require` and `module.exports` | Installed packages; aliases in the configuration of a bundler |
-| Rust, Cairo | The crate and its module path; `Cargo.toml` or `Scarb.toml` with path and workspace dependencies; `pub use` | Names that a private `use a::*` brings in; `#[path]`; re-exports by macros |
+| Rust, Cairo | The crate and its module path; `Cargo.toml` or `Scarb.toml` with path and workspace dependencies; `pub use` | Names that a private `use a::*` brings in; `#[path]`; the crate path of a `#[macro_export]` macro |
 | Python | The package layout with `__init__.py`, relative imports, and names that a module imports itself | `sys.path`, import roots set in `pyproject.toml`, `import *` |
 | Dart | The relative path; `pubspec.yaml` with path dependencies and workspaces; `export` | An import without `show` or `as`; `export … hide` |
 | Swift | The target directory of a Swift package | Targets with a `path` of their own; Xcode projects |

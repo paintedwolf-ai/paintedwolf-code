@@ -212,7 +212,7 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 		}
 		local := d.symbols[k]
 		if web {
-			local = slices.DeleteFunc(slices.Clone(local), func(b binding) bool { return !d.unit.webVisible(b.index, i) })
+			local = slices.DeleteFunc(slices.Clone(local), func(b binding) bool { return b.kind == "tag" || !d.unit.webVisible(b.index, i) })
 		}
 		if !qualified {
 			local = d.visible(i, runs, local)

@@ -65,7 +65,8 @@ func (l *loss) bytes() int64 {
 	return n
 }
 
-// readLoss collects the text that the parser could not read.
+// readLoss collects the text that the parser could not read. The name in a
+// broken header is part of it, because no declaration has it.
 func (u *unit) readLoss(unread [][2]int) {
 	if !u.malformed {
 		return
@@ -75,10 +76,23 @@ func (u *unit) readLoss(unread [][2]int) {
 		u.loss.read(u.text[span[0]:span[1]])
 	}
 	for i, n := range u.nodes {
-		if u.unread(i) && (n.Parent < 0 || !u.unread(n.Parent)) {
-			u.loss.read(u.raw(i))
+		switch {
+		case u.unread(i):
+			if n.Parent < 0 || !u.unread(n.Parent) {
+				u.loss.read(u.raw(i))
+			}
+		case n.Damage&callform.Header != 0:
+			u.loss.read(u.header(i))
 		}
 	}
+}
+
+// header is the text of a declaration up to its body.
+func (u *unit) header(i int) string {
+	if body := u.field(i, "body"); body > 0 {
+		return u.text[u.nodes[i].Start:u.nodes[body].Start]
+	}
+	return u.raw(i)
 }
 
 // unread reports a node inside an error.

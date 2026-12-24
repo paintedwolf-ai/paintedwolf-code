@@ -73,7 +73,7 @@ func DamageOf(node *gotreesitter.Node, parent callform.Damage, lang *gotreesitte
 	if name == nil {
 		name = node
 	}
-	if node.ChildByFieldName("body", lang) != nil && headerBroken(node, name, lang) {
+	if (node.ChildByFieldName("body", lang) != nil || parameters(node, lang) != nil) && headerBroken(node, name, lang) {
 		damage |= callform.Header
 	}
 	return damage
@@ -93,13 +93,26 @@ func within(node *gotreesitter.Node) callform.Damage {
 	return 0
 }
 
-// headerBroken looks from the definition's start to its body, or to the end
-// of its name where the grammar marks no body.
+// parameters is the last child that declares parameters. Swift has no list
+// around them.
+func parameters(node *gotreesitter.Node, lang *gotreesitter.Language) *gotreesitter.Node {
+	for i := node.ChildCount() - 1; i >= 0; i-- {
+		if child := node.Child(i); child != nil && strings.Contains(child.Type(lang), "parameter") {
+			return child
+		}
+	}
+	return nil
+}
+
+// headerBroken looks from the definition's start to its body. Where the grammar
+// marks no body, the header ends with the parameters or the name.
 func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Language) bool {
 	body := definition.ChildByFieldName("body", lang)
 	end := name.EndByte()
 	if body != nil {
 		end = body.StartByte()
+	} else if list := parameters(definition, lang); list != nil {
+		end = max(end, list.EndByte())
 	}
 	var broken func(node *gotreesitter.Node) bool
 	broken = func(node *gotreesitter.Node) bool {
@@ -112,8 +125,8 @@ func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Langua
 				break
 			}
 			// A missing token has no width, so one directly before the body
-			// starts where the header ends.
-			before := child.StartByte() < end || body != nil && child.IsMissing()
+			// or at the end of the parameters starts where the header ends.
+			before := child.StartByte() < end || child.IsMissing() && (body != nil || node != definition)
 			if fault(child) && before || broken(child) {
 				return true
 			}
