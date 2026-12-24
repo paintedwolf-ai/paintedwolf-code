@@ -17,25 +17,25 @@ instead: Do not repeat the same command
 x-paintedwolf-scenarios:
   - id: several_upstreams
     vars:
-      tool: git_pull
+      tool: command
       git_pull_branch: main
       git_pull_remote: origin
       git_pull_commands: [git pull origin main, git pull origin next]
   - id: remote_without_branch
     vars:
-      tool: git_pull
+      tool: command
       git_pull_branch: main
       git_pull_named_remote: mirror
   - id: upstream_missing
     vars:
-      tool: git_pull
+      tool: command
       git_pull_branch: topic
       git_pull_remote: origin
       git_pull_upstream: topic
   - id: without_upstream
     vars:
-      tool: git_pull
+      tool: command
       git_pull_branch: topic
   - id: detached
     vars:
-      tool: git_pull
+      tool: command
