@@ -48,6 +48,7 @@ func TestEveryCredentialFileNameIsJudgedAlike(t *testing.T) {
 			for file, credential := range map[string]bool{
 				name: true, strings.ToUpper(name): true,
 				name + ".example": false, strings.ToUpper(name + ".example"): false,
+				"certifi/cacert.pem": false, "Certifi/CACERT.pem": false, "other/cacert.pem": true,
 			} {
 				read, write, secret := asks(file, false), asks(file, true), protectedpath.IsCredentialFile("deploy/"+file)
 				if read != credential || write != credential || secret != credential {

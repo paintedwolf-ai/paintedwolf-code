@@ -326,7 +326,7 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 
 func (e nameEntry) matches(path, base string) bool {
 	if e.loc.CredentialFiles != "" {
-		return protectedpath.MatchesCredentialName(e.glob, base)
+		return protectedpath.MatchesCredentialName(e.glob, path)
 	}
 	return confine.GlobMatchesName(path, e.glob, base)
 }

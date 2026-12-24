@@ -65,7 +65,7 @@ func parseCredentialFileCatalog(raw []byte) (credentialFileCatalog, error) {
 	if len(catalog.PrivateKeys) == 0 || len(catalog.Credentials) == 0 {
 		return credentialFileCatalog{}, fmt.Errorf("private_keys and credentials need names")
 	}
-	for _, name := range slices.Concat(catalog.PrivateKeys, catalog.Credentials, catalog.ToolSettings, catalog.Public) {
+	for _, name := range slices.Concat(catalog.PrivateKeys, catalog.Credentials, catalog.ToolSettings) {
 		if strings.Contains(name, "/") {
 			return credentialFileCatalog{}, fmt.Errorf("name %q is a path", name)
 		}
@@ -82,7 +82,7 @@ func (c credentialFileCatalog) fileGlobs() []string {
 	return append(anywhere(slices.Concat(c.PrivateKeys, c.Credentials, c.ToolSettings)), c.Folders...)
 }
 
-// anywhere matches basename globs in every folder.
+// anywhere matches names in every folder.
 func anywhere(names []string) []string {
 	globs := make([]string, len(names))
 	for i, name := range names {
@@ -103,10 +103,14 @@ func CredentialNames(group CredentialGroup) ([]string, error) {
 }
 
 // MatchesCredentialName reports whether a file's basename matches one glob from
-// CredentialNames and is not a public file.
-func MatchesCredentialName(glob, base string) bool {
-	folded := strings.ToLower(base)
-	return pathglob.Match(glob, folded) && !compiledPublicCredentialSet.MatchCandidate(pathglob.PrepareCandidate(folded))
+// CredentialNames and the file is not public.
+func MatchesCredentialName(glob, file string) bool {
+	rel, ok := normalizeCredentialRel(file)
+	if !ok {
+		return false
+	}
+	folded := strings.ToLower(rel)
+	return pathglob.Match(glob, path.Base(folded)) && !compiledPublicCredentialSet.MatchCandidate(pathglob.PrepareCandidate(folded))
 }
 
 // PublicCredentialFields returns the JSON keys whose values are no credential.
