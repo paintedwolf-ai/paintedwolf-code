@@ -22,7 +22,7 @@ func TestInheritedDescriptorsAreFoundWithAndWithoutAListing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open a descriptor without close-on-exec: %v", err)
 		}
-		defer func() { _ = unix.Close(stray) }()
+		t.Cleanup(func() { _ = unix.Close(stray) })
 		strays = append(strays, stray)
 	}
 	unlisted := func() (map[uintptr]struct{}, bool) { return nil, false }

@@ -64,7 +64,7 @@ func TestPreparedLaunchPassesOnlyTheDescriptorsItPlaces(t *testing.T) {
 			for _, from := range []int{3, 10, 50, 500} {
 				stray, err := unix.FcntlInt(held.Fd(), unix.F_DUPFD, from)
 				testutil.FailErr(t, "leave a descriptor open across exec", err)
-				defer func() { _ = unix.Close(stray) }()
+				t.Cleanup(func() { _ = unix.Close(stray) })
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
