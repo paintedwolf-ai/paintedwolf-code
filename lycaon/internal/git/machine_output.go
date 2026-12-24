@@ -2,6 +2,7 @@ package git
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,47 +17,69 @@ type porcelainEntry struct {
 	from   string
 }
 
+// porcelainStatus is one read of git status. A change whose file name is not
+// UTF-8 has no path to hand on, so unnamed holds its status code instead.
+type porcelainStatus struct {
+	branch  string
+	entries []porcelainEntry
+	unnamed []string
+}
+
 type porcelainParser struct {
-	branch       string
-	entries      []porcelainEntry
+	status porcelainStatus
+	// pending is the last change, which a rename source may still complete.
+	pending      porcelainEntry
+	named        bool
 	renameSource bool
 }
 
 func (p *porcelainParser) record(record []byte) error {
 	if p.renameSource {
-		from, err := parseRepoPath(record)
+		from, named, err := repoPathIfNamed(record)
 		if err != nil {
 			return err
 		}
-		p.entries[len(p.entries)-1].from = from
+		p.pending.from, p.named = from, p.named && named
 		p.renameSource = false
+		p.keep()
 		return nil
 	}
 	if len(record) == 0 {
 		return nil
 	}
 	if bytes.HasPrefix(record, []byte("## ")) {
-		p.branch = string(record[3:])
+		p.status.branch = string(record[3:])
 		return nil
 	}
 	if len(record) < 4 || record[2] != ' ' {
 		return fmt.Errorf("parse git status: malformed porcelain record")
 	}
-	path, err := parseRepoPath(record[3:])
+	path, named, err := repoPathIfNamed(record[3:])
 	if err != nil {
 		return err
 	}
 	status := string(record[:2])
-	p.entries = append(p.entries, porcelainEntry{status: status, path: path})
-	p.renameSource = status[0] == 'R' || status[0] == 'C' || status[1] == 'R' || status[1] == 'C'
+	p.pending, p.named = porcelainEntry{status: status, path: path}, named
+	p.renameSource = strings.ContainsAny(status, "RC")
+	if !p.renameSource {
+		p.keep()
+	}
 	return nil
 }
 
-func (p *porcelainParser) finish() (string, []porcelainEntry, error) {
-	if p.renameSource {
-		return "", nil, fmt.Errorf("parse git status: rename source missing")
+func (p *porcelainParser) keep() {
+	if p.named {
+		p.status.entries = append(p.status.entries, p.pending)
+	} else {
+		p.status.unnamed = append(p.status.unnamed, p.pending.status)
 	}
-	return p.branch, p.entries, nil
+}
+
+func (p *porcelainParser) finish() (porcelainStatus, error) {
+	if p.renameSource {
+		return porcelainStatus{}, fmt.Errorf("parse git status: rename source missing")
+	}
+	return p.status, nil
 }
 
 type numstatParser struct {
@@ -221,12 +244,24 @@ func (p *lastTouchParser) record(record []byte) error {
 	return nil
 }
 
+// ErrUnnamedPath reports a file name that is not UTF-8. A list of changes counts
+// such a file; a request that has to address it is refused.
+var ErrUnnamedPath = errors.New("a changed file has a name that is not UTF-8")
+
+func repoPathIfNamed(raw []byte) (path string, named bool, err error) {
+	path, err = parseRepoPath(raw)
+	if errors.Is(err, ErrUnnamedPath) {
+		return "", false, nil
+	}
+	return path, err == nil, err
+}
+
 func parseRepoPath(raw []byte) (string, error) {
 	if len(raw) == 0 {
 		return "", fmt.Errorf("parse git path: empty path")
 	}
 	if !utf8.Valid(raw) {
-		return "", fmt.Errorf("parse git path: non-UTF-8 path is unsupported")
+		return "", ErrUnnamedPath
 	}
 	return string(raw), nil
 }

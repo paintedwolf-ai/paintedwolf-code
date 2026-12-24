@@ -12,6 +12,8 @@ import (
 type CommitStatus struct {
 	Head  string
 	Files []CommitStatusFile
+	// Unnamed counts changes whose file name is not UTF-8.
+	Unnamed int
 }
 
 type CommitStatusFile struct {
@@ -35,16 +37,22 @@ type commitStatusParser struct {
 	out          CommitStatus
 	seenHead     bool
 	renameSource bool
+	// pending is a rename waiting for its source.
+	pending CommitStatusFile
 }
 
 func (p *commitStatusParser) record(raw []byte) error {
 	if p.renameSource {
-		path, err := parseRepoPath(raw)
+		path, _, err := repoPathIfNamed(raw)
 		if err != nil {
 			return err
 		}
-		p.out.Files[len(p.out.Files)-1].FromPath = path
+		file := p.pending
+		if file.FromPath = path; path == "" {
+			file.Path = ""
+		}
 		p.renameSource = false
+		p.keep(file)
 		return nil
 	}
 	record := string(raw)
@@ -65,9 +73,20 @@ func (p *commitStatusParser) record(raw []byte) error {
 	if err != nil {
 		return err
 	}
-	p.out.Files = append(p.out.Files, file)
-	p.renameSource = rename
+	if p.renameSource = rename; rename {
+		p.pending = file
+	} else {
+		p.keep(file)
+	}
 	return nil
+}
+
+func (p *commitStatusParser) keep(file CommitStatusFile) {
+	if file.Path == "" {
+		p.out.Unnamed++
+		return
+	}
+	p.out.Files = append(p.out.Files, file)
 }
 
 func (p *commitStatusParser) finish() (CommitStatus, error) {
@@ -80,10 +99,11 @@ func (p *commitStatusParser) finish() (CommitStatus, error) {
 	return p.out, nil
 }
 
+// parseCommitStatusFile leaves Path empty when the file name is not UTF-8.
 func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	var file CommitStatusFile
 	if strings.HasPrefix(record, "? ") {
-		path, err := parseRepoPath([]byte(record[2:]))
+		path, _, err := repoPathIfNamed([]byte(record[2:]))
 		return CommitStatusFile{Path: path, Status: "??"}, false, err
 	}
 	n := 9
@@ -100,7 +120,7 @@ func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	if len(fields) != n || len(fields[1]) != 2 {
 		return file, false, fmt.Errorf("malformed git status record")
 	}
-	path, err := parseRepoPath([]byte(fields[n-1]))
+	path, _, err := repoPathIfNamed([]byte(fields[n-1]))
 	if err != nil {
 		return file, false, err
 	}

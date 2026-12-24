@@ -172,7 +172,7 @@ func serveGitWorktrees(s *Handler, w http.ResponseWriter, r *http.Request) {
 				entry.Dirty = cached.Status.Dirty
 				entry.StagedCount = cached.Status.StagedCount
 				entry.UnstagedCount = cached.Status.UnstagedCount
-				entry.ChangedCount = len(cached.Status.Files)
+				entry.ChangedCount = cached.Status.ChangedCount()
 				entry.Ahead = cached.Status.Ahead
 				entry.Behind = cached.Status.Behind
 				if cached.Status.Branch != "" && !c.Detached {

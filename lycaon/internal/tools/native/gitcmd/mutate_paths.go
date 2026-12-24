@@ -137,9 +137,12 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 		if err := p.prepareWorktree(ctx); err != nil {
 			return nil, err
 		}
-		changed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
+		changed, unnamed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
 		if err != nil {
 			return nil, err
+		}
+		if unnamed > 0 {
+			return nil, git.ErrUnnamedPath
 		}
 		for _, c := range changed {
 			if matchesDirPrefix(c, rel) {
@@ -176,6 +179,11 @@ func expandStashPaths(ctx context.Context, p Prepared, dir, repoRoot string, raw
 	status, err := p.owners.Git.Status(ctx, repoRoot)
 	if err != nil {
 		return nil, err
+	}
+	for _, code := range status.Unnamed {
+		if includeUntracked || code != "??" {
+			return nil, git.ErrUnnamedPath
+		}
 	}
 	var dirty []string
 	for _, f := range status.Files {

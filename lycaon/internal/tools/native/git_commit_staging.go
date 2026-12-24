@@ -26,7 +26,7 @@ func sessionCommitStaging(ctx context.Context, gm git.GitManager, tctx tools.Too
 	if windows := tctx.Source.History.Windows; windows != nil {
 		tools.AwaitClosingWindows(ctx, windows.OpenSessionWindows(tctx.Identity.ProjectID, tctx.Identity.SessionID), sourceledger.WindowSettleBudget)
 	}
-	changed, err := gm.ChangedPaths(ctx, cwd)
+	changed, unnamed, err := gm.ChangedPaths(ctx, cwd)
 	if err != nil {
 		return git.CommitStaging{}, err
 	}
@@ -38,10 +38,11 @@ func sessionCommitStaging(ctx context.Context, gm git.GitManager, tctx tools.Too
 	if len(authored) == 0 {
 		return git.CommitStaging{}, &toolrejection.ToolReject{
 			Code: policycode.GitCommitNoSessionAuthorship,
-			Data: map[string]any{"git_changed_path_count": len(changed)},
+			Data: map[string]any{"git_changed_path_count": len(changed) + unnamed},
 		}
 	}
 	staging := splitAuthored(authored, changed)
+	staging.ExcludedCount += unnamed
 	if len(staging.Paths) == 0 {
 		return git.CommitStaging{}, fmt.Errorf("no changes to commit")
 	}

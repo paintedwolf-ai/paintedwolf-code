@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -175,11 +176,17 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 		if err := p.prepareWorktree(ctx); err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
 		}
-		if st, sErr := p.owners.Git.Status(ctx, repo.Root); sErr == nil {
-			for _, f := range st.Files {
-				if len(f.Status) >= 2 && f.Status[1] != ' ' && f.Status[1] != '?' && f.Status[1] != '!' {
-					staged = append(staged, f.Path)
-				}
+		st, err := p.owners.Git.Status(ctx, repo.Root)
+		if err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
+		}
+		changed := func(code string) bool { return code[1] != ' ' && code[1] != '?' && code[1] != '!' }
+		if slices.ContainsFunc(st.Unnamed, changed) {
+			return settleGitError(git.ErrUnnamedPath, stderr, toolcontract.EffectNone)
+		}
+		for _, f := range st.Files {
+			if changed(f.Status) {
+				staged = append(staged, f.Path)
 			}
 		}
 	}
