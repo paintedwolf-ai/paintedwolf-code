@@ -208,7 +208,7 @@
     {
       "path": "man/man1/fzf.1",
       "sha256": "78e69a7c384d5222cea8d93df7e91b5c225d51c913c44539beb895e799b38000",
-      "included": true
+      "included": false
     },
     {
       "path": "plugin/fzf.vim",

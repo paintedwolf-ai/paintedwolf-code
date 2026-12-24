@@ -1,9 +1,9 @@
 diff --git b/hostassets.go b/hostassets.go
 new file mode 100644
-index 0000000..287f606
+index 0000000..663a023
 --- /dev/null
 +++ b/hostassets.go
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,54 @@
 +package fzfassets
 +
 +import (
@@ -35,9 +35,6 @@ index 0000000..287f606
 +//go:embed shell/completion.nu
 +var nushellCompletion []byte
 +
-+//go:embed man/man1/fzf.1
-+var manPage []byte
-+
 +func formatScript(label string, content []byte) string {
 +	return "### " + label + " ###\n" + strings.TrimSpace(string(content)) + "\n### end: " + label + " ###\n"
 +}
@@ -60,11 +57,6 @@ index 0000000..287f606
 +// NushellScript returns the exact upstream fzf --nushell shell integration output.
 +func NushellScript() string {
 +	return formatScript("key-bindings.nu", nushellKeyBindings) + formatScript("completion.nu", nushellCompletion)
-+}
-+
-+// ManPage returns the exact pinned upstream fzf(1) manual source bytes.
-+func ManPage() []byte {
-+	return manPage
 +}
 diff --git a/src/algo/algo.go b/src/algo/algo.go
 index 7748a07..86059ab 100644
@@ -576,16 +568,15 @@ index 0000000..8ba947a
 +}
 diff --git b/src/hostadapter.go b/src/hostadapter.go
 new file mode 100644
-index 0000000..f864842
+index 0000000..baf72be
 --- /dev/null
 +++ b/src/hostadapter.go
-@@ -0,0 +1,579 @@
+@@ -0,0 +1,574 @@
 +package fzf
 +
 +import (
 +	"errors"
 +	"slices"
-+	"strings"
 +
 +	"github.com/junegunn/fzf/src/algo"
 +	"github.com/junegunn/fzf/src/util"
@@ -614,7 +605,6 @@ index 0000000..f864842
 +	Query               string
 +	Help                bool
 +	Version             bool
-+	Man                 bool
 +	Bash                bool
 +	Zsh                 bool
 +	Fish                bool
@@ -627,8 +617,9 @@ index 0000000..f864842
 +	Tail                int
 +	HeaderLines         int
 +	Ansi                bool
-+	// Words are the options of argv in order.
-+	Words []HostOptionWord
++	// Words are the options of argv in order, and Defaults the ones the option
++	// file and FZF_DEFAULT_OPTS put before them.
++	Words, Defaults []HostOptionWord
 +}
 +
 +// HostOptionError is a refused argv. Word is the index of the option it names,
@@ -689,6 +680,7 @@ index 0000000..f864842
 +	}
 +
 +	// 3. Explicit command-line arguments.
++	defaults := state.words
 +	state.words, state.wordsDone = nil, false
 +	if err := parseOptionsWithHost(&index, opts, argv, state); err != nil {
 +		word := -1
@@ -763,7 +755,6 @@ index 0000000..f864842
 +		Query:               opts.Query,
 +		Help:                opts.Help,
 +		Version:             opts.Version,
-+		Man:                 opts.Man,
 +		Bash:                opts.Bash,
 +		Zsh:                 opts.Zsh,
 +		Fish:                opts.Fish,
@@ -777,6 +768,7 @@ index 0000000..f864842
 +		HeaderLines:         opts.HeaderLines,
 +		Ansi:                opts.Ansi,
 +		Words:               state.words,
++		Defaults:            defaults,
 +	}, nil
 +}
 +
@@ -823,11 +815,6 @@ index 0000000..f864842
 +	default:
 +		return false
 +	}
-+}
-+
-+// HostUsageText returns the upstream fzf --help text.
-+func HostUsageText() string {
-+	return strings.TrimLeft(Usage, "\n")
 +}
 +
 +// HostVersion returns the pinned upstream fzf version string.

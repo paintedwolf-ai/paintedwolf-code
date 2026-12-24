@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -55,7 +56,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 	})
 
 	effectCertainty := toolcontract.EffectNone
-	if req.Options.HistoryPath != "" {
+	if commandmode.FzfKeepsHistory(req.Options) {
 		created, err := hostAuth.EnsureHistoryFile(ctx, req.Options.HistoryPath)
 		if err != nil {
 			var ref *fzfhost.RefusalError

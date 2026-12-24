@@ -370,6 +370,14 @@ func (e *ArgvError) Error() string {
 	return fmt.Sprintf("%s: %s %q: %s", e.Code, e.Command, e.Word, e.Expected)
 }
 
+// Facts are the refusal facts of the error; the reason is the parser's words.
+func (e *ArgvError) Facts(spec toolcontract.CommandSpecification) map[string]any {
+	return map[string]any{
+		"command": spec.Name, "word": e.Word, "expected": e.Expected, "reason": e.Expected, "expected_form": spec.Argv,
+		"source_start_byte": e.Span.StartByte, "source_end_byte": e.Span.EndByte, "source_line": e.Span.Line, "source_column": e.Span.Column,
+	}
+}
+
 // CatalogBinder implements the language option grammar over catalog forms:
 // exact spellings, --long[=value], clustered short flags with an attached or
 // following value, declared -N shorthand, "--" and GNU-style permutation

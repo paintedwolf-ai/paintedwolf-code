@@ -447,7 +447,7 @@ the Windows terminal packages `github.com/gdamore/tcell/v2` v2.9.0 and
   the option it is refused for.
 - `src/hostsession.go` draws and answers an interactive session over streams,
   commands and files that the host supplies.
-- `hostassets.go` embeds the shell integration scripts and the manual page.
+- `hostassets.go` embeds the shell integration scripts.
 
 The manifest and the patch together account for every file:
 

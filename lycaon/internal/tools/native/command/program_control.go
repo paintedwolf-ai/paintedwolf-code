@@ -264,5 +264,8 @@ func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.Ref
 	if _, present := facts["expected_form"]; !present {
 		facts["expected_form"] = report.Expected
 	}
+	if _, present := facts["reason"]; !present {
+		facts["reason"] = report.Expected
+	}
 	writeShellRefusal(w, report.Operation, report.Operand, reject.Code.String(), policyCopy, facts)
 }

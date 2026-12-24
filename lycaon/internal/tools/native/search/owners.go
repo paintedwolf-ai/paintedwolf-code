@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -15,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
@@ -230,7 +230,7 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	var bindErr *commandprogram.ArgvError
 	if err != nil {
 		if !errors.As(err, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
-			return Prepared{}, argvRejection(err, spec)
+			return Prepared{}, nativeutility.ArgvRejection(err, spec)
 		}
 	}
 	review := bound.Review(o.ops[spec.Name])
@@ -245,11 +245,8 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	if spec.ModeSelector == toolcontract.ModeSelectorFzfInvocation && bindErr == nil {
 		plan, planMode, planErr := o.prepareFzf(ctx, paths, request, &review)
 		if planErr != nil {
-			var argvErr *commandprogram.ArgvError
-			if errors.As(planErr, &argvErr) && argvErr.Code == policycode.CommandOperandInvalid {
-				bindErr = argvErr
-			} else {
-				return Prepared{}, planErr
+			if !errors.As(planErr, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
+				return Prepared{}, nativeutility.ArgvRejection(planErr, spec)
 			}
 		} else {
 			fzfPlan = plan
@@ -325,7 +322,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "fzf" && p.spec.Name != "readtags" {
+	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "readtags" {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}
@@ -391,16 +388,4 @@ func (o *Owners) catalogLimit(id string) (toolcontract.ResourceLimit, bool) {
 		}
 	}
 	return toolcontract.ResourceLimit{}, false
-}
-
-// argvRejection maps a binder error to its catalog rejection.
-func argvRejection(err error, spec toolcontract.CommandSpecification) error {
-	var argvErr *commandprogram.ArgvError
-	if !errors.As(err, &argvErr) {
-		return err
-	}
-	return errors.Join(err, &toolrejection.ToolReject{Code: argvErr.Code, Data: map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}})
 }

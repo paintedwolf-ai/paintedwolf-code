@@ -316,7 +316,7 @@ func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
 	}
 
 	oracleRuns := 0
-	for _, flag := range []string{"--help", "--man", "--bash", "--zsh", "--fish", "--nushell"} {
+	for _, flag := range []string{"--bash", "--zsh", "--fish", "--nushell"} {
 		t.Run(strings.TrimPrefix(flag, "--"), func(t *testing.T) {
 			got := h.exec("", "fzf", flag)
 			if got.err != nil || got.result.Status != 0 || len(got.stdout) == 0 {

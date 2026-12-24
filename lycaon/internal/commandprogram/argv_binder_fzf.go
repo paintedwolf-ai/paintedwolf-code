@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// fzfOptions binds every word with the pinned fzf's own parser. An option the
-// catalog declares keeps its declared key and value role; the parser decides
-// which other options exist and how many words each takes.
+// fzfOptions binds every word with the pinned fzf's own parser, which decides
+// how many words each option takes. The catalog declares which of its options
+// this host carries out.
 func (b *argvBinding) fzfOptions() error {
 	parsed, err := fzf.ParseHostOptions(b.argv[1:].Values(), nil, nil, false)
 	if err != nil {
@@ -35,20 +35,44 @@ func (b *argvBinding) fzfOptions() error {
 			b.bound.EndOfOptions = true
 			continue
 		}
-		spelling, values := option.Name, Fields{}
+		spelling, values := fzfSpelling(option), Fields{}
 		switch {
 		case option.Attached != nil:
 			values = append(values, word.SliceFrom(len(option.Name)+1))
-		case len(spelling) > 2 && !strings.HasPrefix(spelling, "--"):
-			spelling = spelling[:2]
-			values = append(values, word.SliceFrom(2))
+		case len(spelling) < len(option.Name):
+			values = append(values, word.SliceFrom(len(spelling)))
 		}
 		values = append(values, b.argv[first+1:end]...)
 		form, declared := b.exact(spelling, "")
 		if !declared {
-			form = toolcontract.OptionForm{Spellings: []string{spelling}}
+			return b.fail(policycode.CommandOptionUnsupported, word, b.spec.Argv)
 		}
 		b.record(form, spelling, word, values, "")
+	}
+	return nil
+}
+
+// fzfSpelling is the option itself: a short one can carry its value.
+func fzfSpelling(option fzf.HostOptionWord) string {
+	if len(option.Name) > 2 && !strings.HasPrefix(option.Name, "--") {
+		return option.Name[:2]
+	}
+	return option.Name
+}
+
+// RefuseUndeclaredFzf names the first option of argv or of the defaults that
+// the catalog does not declare, so none is ignored.
+func RefuseUndeclaredFzf(parsed *fzf.HostOptions) error {
+	spec, err := toolcontract.CatalogCommand("fzf")
+	if err != nil {
+		return err
+	}
+	declared := toolcontract.CommandSpellings(spec)
+	for _, option := range slices.Concat(parsed.Defaults, parsed.Words) {
+		spelling := fzfSpelling(option)
+		if spelling != "--" && !slices.Contains(declared, spelling) {
+			return &ArgvError{Code: policycode.CommandOptionUnsupported, Command: spec.Name, Word: spelling, Expected: spec.Argv}
+		}
 	}
 	return nil
 }

@@ -54,16 +54,8 @@ func diagnosticCommand(name string) (CommandSpecification, bool, error) {
 	if name == "" {
 		return CommandSpecification{}, false, nil
 	}
-	catalog, err := operationLanguage()
-	if err != nil {
-		return CommandSpecification{}, false, err
-	}
-	for _, command := range catalog.Commands {
-		if command.Name == name {
-			return command, true, nil
-		}
-	}
-	return CommandSpecification{}, false, fmt.Errorf("program diagnostic names unknown catalog command %q", name)
+	command, err := CatalogCommand(name)
+	return command, err == nil, err
 }
 
 // Feedback projects the diagnostic and the frozen catalog's help for its
