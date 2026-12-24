@@ -146,13 +146,7 @@ func validatePlanTasks(content string) bool {
 
 func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	text, ok := planContent(ctx, deps)
-	if !ok {
-		return false, nil
-	}
-	if !PlanStubValidText(text) {
-		return false, nil
-	}
-	return validatePlanTasks(text), nil
+	return ok && PlanStubValidText(text) && validatePlanTasks(text), nil
 }
 
 func implementWorkflowReady(ctx EvalContext, deps RegistryDeps) (bool, error) {

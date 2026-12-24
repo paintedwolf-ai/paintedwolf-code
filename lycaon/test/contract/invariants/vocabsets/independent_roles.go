@@ -47,7 +47,6 @@ func independentRoles() []invariants.Exemption {
 			participant(stockPacks+"platform/host/session-postures.yaml", "/postures/build/command_effects", "sequence"),
 			participant(stockPacks+"platform/host/session-postures.yaml", "/postures/orchestrate/command_effects", "sequence"),
 			participant(stockPacks+"platform/tools/profiles/coordinator.yaml", "/command_effects", "sequence"),
-			participant("lycaon/internal/toolcontract/command_effects.go", "CommandEffects.Classes", "slice"),
 		), Reason: "Surfaces, profiles and postures grant effects separately via NewCommandEffects. Extending the class universe must never widen any of these permissions automatically."},
 		{Key: duplicateIdentity([]string{"arguments", "id", "name"},
 			participant("scripts/bialy/custom_model/receipts.py", "response/return_statement/dictionary/tool_calls/dictionary", "dict"),
