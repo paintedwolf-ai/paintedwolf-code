@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"syscall"
-	"time"
 )
 
 // ReadFile reads the entire contents of qpath from whichever layer owns it.
