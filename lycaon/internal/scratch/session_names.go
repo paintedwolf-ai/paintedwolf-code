@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -81,14 +80,12 @@ func (f *Folders) OutputOwnerForPath(ctx context.Context, path string) (folder, 
 	if f == nil {
 		return "", "", false, nil
 	}
-	stateRoot := fspath.CanonicalPath(f.stateRoot)
-	rel, relErr := filepath.Rel(enginepaths.SessionOutputRootUnder(stateRoot), fspath.CanonicalPath(path))
-	if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	folder, name, ok := enginepaths.SessionOutputOwner(fspath.CanonicalPath(f.stateRoot), fspath.CanonicalPath(path))
+	if !ok {
 		return "", "", false, nil
 	}
-	name, _, _ := strings.Cut(rel, string(filepath.Separator))
 	owner, ok, err = f.SessionFor(ctx, name)
-	return enginepaths.SessionOutputUnder(stateRoot, name), owner, ok, err
+	return folder, owner, ok, err
 }
 
 // IsLegacySessionName keeps legacy folders until the session is migrated.

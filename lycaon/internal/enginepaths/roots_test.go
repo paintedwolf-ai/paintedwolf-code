@@ -71,23 +71,37 @@ func TestAgentWorkspaceRootsUnder_excludesScratch(t *testing.T) {
 	}
 }
 
-func TestSessionScratchOwnerNamesTheFolderAndSession(t *testing.T) {
+func TestSessionFolderOwnersNameTheFolderAndSession(t *testing.T) {
 	state := filepath.Join(string(filepath.Separator), "state")
-	scratch := SessionScratchUnder(state, "s1")
-	for _, tc := range []struct {
-		path    string
-		ok      bool
-		session string
+	for name, area := range map[string]struct {
+		root  func(stateRoot string) string
+		under func(stateRoot, folderName string) string
+		owner func(stateRoot, path string) (string, string, bool)
+		other func(stateRoot, folderName string) string
 	}{
-		{scratch, true, "s1"},
-		{filepath.Join(scratch, "sub", "a.txt"), true, "s1"},
-		{filepath.Join(ScratchRootUnder(state)), false, ""},
-		{filepath.Join(state, "store.db"), false, ""},
-		{filepath.Join(string(filepath.Separator), "elsewhere", "scratch", "s1"), false, ""},
+		"scratch": {ScratchRootUnder, SessionScratchUnder, SessionScratchOwner, SessionOutputUnder},
+		"output":  {SessionOutputRootUnder, SessionOutputUnder, SessionOutputOwner, SessionScratchUnder},
 	} {
-		got, session, ok := SessionScratchOwner(state, tc.path)
-		if ok != tc.ok || session != tc.session || ok && got != SessionScratchUnder(state, tc.session) {
-			t.Errorf("SessionScratchOwner(%q) = %q, %q, %v", tc.path, got, session, ok)
-		}
+		t.Run(name, func(t *testing.T) {
+			folder := area.under(state, "s1")
+			for _, tc := range []struct {
+				path    string
+				ok      bool
+				session string
+			}{
+				{folder, true, "s1"},
+				{filepath.Join(folder, "sub", "a.txt"), true, "s1"},
+				{area.root(state), false, ""},
+				{area.other(state, "s1"), false, ""},
+				{filepath.Join(state, "store.db"), false, ""},
+				{filepath.Join(string(filepath.Separator), "elsewhere", filepath.Base(area.root(state)), "s1"), false, ""},
+				{"relative", false, ""},
+			} {
+				got, session, ok := area.owner(state, tc.path)
+				if ok != tc.ok || session != tc.session || ok && got != folder {
+					t.Errorf("owner of %q = %q, %q, %v", tc.path, got, session, ok)
+				}
+			}
+		})
 	}
 }

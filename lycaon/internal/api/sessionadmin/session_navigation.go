@@ -208,6 +208,8 @@ func (s *Navigation) resolveNavigationJob(
 				return unavailable(key, ""), nil
 			case workerworkspace.FaultNotFound:
 				return unavailable("", ""), nil
+			case workerworkspace.FaultUnavailable:
+				return refs, err
 			}
 		}
 		return refs, err
