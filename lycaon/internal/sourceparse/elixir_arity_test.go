@@ -26,7 +26,7 @@ func TestElixirCallsBindByNameAndArgumentCount(t *testing.T) {
 		"default left out":            {caller("some: 1", "some(x)"), true},
 		"default given":               {caller("some: 2", "some(x, 2)"), true},
 		"below the default":           {caller("some: 0", "some()"), false},
-		"block is an argument":        {caller("two: 2", "two(x) do\n    1\n  end"), true},
+		"block is an argument":        {caller("two: 2", "(two(x) do\n    1\n  end)"), true},
 		"same file":                   {workspace{"m.ex": "defmodule M do\n  def f(), do: 1\n  def g(), do: f()\nend\n"}, true},
 		"same file, other count":      {workspace{"m.ex": "defmodule M do\n  def f(), do: 1\n  def g(x), do: f(x)\nend\n"}, false},
 		"same file, two of a name":    {workspace{"m.ex": "defmodule M do\n  def f(), do: 1\n  def f(x), do: x\n  def g(x), do: f(x)\nend\n"}, true},
