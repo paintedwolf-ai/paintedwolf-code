@@ -376,13 +376,13 @@ func TestAStartLeavesOutOnlyRejectedWork(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q does not start: %v", chain, err)
 		}
-		at := len(open)
+		from := len(open)
 		if start != "" {
-			if _, err := fmt.Sscanf(start, "cp-%d", &at); err != nil {
+			if _, err := fmt.Sscanf(start, "cp-%d", &from); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if at > len(open) || at > 0 && !open[at-1].IsRefused() || slices.ContainsFunc(open[at:], api.WorkerMergeStatus.IsRefused) {
+		if from > len(open) || from > 0 && !open[from-1].IsRefused() || slices.ContainsFunc(open[from:], api.WorkerMergeStatus.IsRefused) {
 			t.Fatalf("%q starts from %q", chain, start)
 		}
 	}
