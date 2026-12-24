@@ -215,14 +215,13 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 		t.Fatalf("nil WriteKinds = %+v, want withheld_kind", dec)
 	}
 
-	// A read-only session writes nothing.
+	// A mode that the host has not stated writes nothing.
 	if dec := worker.AuthorizeWrite(rel, WriteAttempt{
 		Form:    WriteFormInsert,
 		Columns: []string{"text"},
 		Context: WriteContextForegroundSQLite,
-		Mode:    WriteModeReadOnly,
 	}); dec.Allowed || dec.Reason != ReasonReadOnlyMode {
-		t.Fatalf("read-only session = %+v, want read_only", dec)
+		t.Fatalf("unstated mode = %+v, want read_only", dec)
 	}
 
 	// Rowid aliases are refused as COMMAND_DATABASE_HOST_OWNED.

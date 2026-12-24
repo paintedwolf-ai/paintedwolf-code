@@ -32,6 +32,17 @@ func (b *Boundary) RecordsReach(
 	if !ok {
 		return recordrelations.Reach{}, false
 	}
+	return ProfileReach(live, frozen, denied, asked, topology), true
+}
+
+// ProfileReach is what a profile may read and write of the host records under
+// the denied and asked kinds. A frozen profile only narrows the live one.
+func ProfileReach(
+	live ToolProfile,
+	frozen *ToolProfile,
+	denied, asked map[recordrelations.Kind]bool,
+	topology recordrelations.Topology,
+) recordrelations.Reach {
 	kinds := profileKinds(live)
 	writeKinds := profileWriteKinds(live, kinds)
 	allowedOps := profileAllowedWriteOps(live)
@@ -113,12 +124,7 @@ func (b *Boundary) RecordsReach(
 		CommandExecution:       cmdExec,
 		LoopbackProbe:          loopbackProbe,
 		Topology:               topology,
-	}, true
-}
-
-// ProfileRecordKinds returns the effective record kinds allowed by p.
-func ProfileRecordKinds(p ToolProfile) map[recordrelations.Kind]bool {
-	return profileKinds(p)
+	}
 }
 
 func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {

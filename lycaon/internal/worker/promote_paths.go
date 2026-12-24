@@ -89,9 +89,11 @@ type composedPromoteResult struct {
 	manifest      checkpoint.Manifest
 	paths         []string
 	entries       []workercompletion.ChangedEntry
+	// carried names the jobs whose changes the manifest includes besides its own.
+	carried []string
 }
 
-func (s *MergeService) resolveComposedResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (composedPromoteResult, error) {
+func (s *MergeService) resolveComposedResult(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (composedPromoteResult, error) {
 	if s == nil || task == nil {
 		return composedPromoteResult{}, nil
 	}
@@ -107,27 +109,36 @@ func (s *MergeService) resolveComposedResult(ctx context.Context, task *api.Work
 		return composedPromoteResult{hasCheckpoint: false, paths: paths}, nil
 	}
 	effective := manifest
+	var carried []string
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, _, pErr := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter)
+		plan, pErr := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
 		if pErr != nil {
 			return composedPromoteResult{}, pErr
 		}
 		effective = plan.EffectiveManifest
+		line, lErr := chat.Of(task.ID)
+		if lErr != nil {
+			return composedPromoteResult{}, lErr
+		}
+		for _, r := range line.Unlanded {
+			carried = append(carried, r.JobID)
+		}
 	}
 	return composedPromoteResult{
 		hasCheckpoint: true,
 		manifest:      effective,
+		carried:       carried,
 		paths:         session.CheckpointManifestChangedPaths(effective, roots),
 		entries:       session.CheckpointManifestChangedEntries(effective, roots),
 	}, nil
 }
 
-func (s *MergeService) jobPromotePaths(ctx context.Context, task *api.WorkerTask, checkpointID string) ([]string, error) {
+func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
 	if s == nil || task == nil {
 		return nil, nil
 	}
 	roots := s.taskRootRefs(ctx, task)
-	composed, err := s.resolveComposedResult(ctx, task, roots, checkpointID)
+	composed, err := s.resolveComposedResult(ctx, chat, task, roots, checkpointID)
 	if err != nil {
 		return nil, err
 	}

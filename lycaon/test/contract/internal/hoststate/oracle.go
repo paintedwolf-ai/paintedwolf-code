@@ -718,6 +718,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 	host, err := readerfacts.Derive(readerfacts.Observation{
 		Session:               sess,
 		PythonServices:        state.PythonHost.Services,
+		RecordServices:        boundRecordServices(),
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
 		Schemas:               schemas,

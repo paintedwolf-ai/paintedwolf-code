@@ -243,7 +243,10 @@ func independentWriteOracle(
 	if wctx != recordrelations.WriteContextForegroundSQLite && wctx != recordrelations.WriteContextForegroundPython {
 		return false, recordrelations.ReasonContextNotAllowed, nil
 	}
-	if mode != recordrelations.WriteModeNormal {
+	admits := func(op recordrelations.WriteOperation) bool {
+		return mode == recordrelations.WriteModeNormal || op.Ask != recordrelations.AskNone
+	}
+	if mode != recordrelations.WriteModeNormal && (rel.Write == nil || !slices.ContainsFunc(rel.Write.Operations, admits)) {
 		return false, recordrelations.ReasonReadOnlyMode, nil
 	}
 	if rel.Write == nil {
@@ -299,6 +302,9 @@ func independentWriteOracle(
 		}
 	}
 
+	if !admits(*matchedOp) {
+		return false, recordrelations.ReasonReadOnlyMode, nil
+	}
 	if deniedKinds[rel.Kind] {
 		if !(rel.Kind == recordrelations.CoordinationKind && tc.topology.IsWorker && !matchedOp.OpensNewRound) {
 			return false, recordrelations.ReasonRoleDenied, nil
@@ -349,6 +355,16 @@ func independentWriteOracle(
 			return false, recordrelations.ReasonColumnNotAllowed, nil
 		}
 	}
+	if form == recordrelations.WriteFormInsert || form == recordrelations.WriteFormInsertSelect {
+		for _, c := range matchedOwner.RequiredColumns {
+			if !slices.Contains(cols, c) {
+				return false, recordrelations.ReasonColumnNotAllowed, nil
+			}
+		}
+	} else if rel.Write.OwnRows {
+		// The relation's reader has shown the actor its own rows only.
+		return true, "", matchedOp
+	}
 	var owns bool
 	switch matchedOwner.Role {
 	case recordrelations.OwnerWorkerLeg:
@@ -364,6 +380,25 @@ func independentWriteOracle(
 		return false, recordrelations.ReasonNotOwnWorker, nil
 	}
 	return true, "", matchedOp
+}
+
+// namedOperation gives a statement the value by which its operation is told
+// from the others of its form.
+func namedOperation(rel recordrelations.Relation, form recordrelations.WriteFormKind, cols []string) map[string]any {
+	values := map[string]any{}
+	if rel.Write == nil {
+		return values
+	}
+	for _, op := range rel.Write.Operations {
+		d := op.Discriminator
+		if d == nil || !slices.Contains(cols, d.Column) {
+			continue
+		}
+		if slices.ContainsFunc(op.Forms, func(f recordrelations.WriteFormSpec) bool { return f.Kind == form }) {
+			values[d.Column] = d.Values[0]
+		}
+	}
+	return values
 }
 
 // TestAuthorityMatrixW1CatalogSweep sweeps every compiled relation from
@@ -450,6 +485,13 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 						for _, hc := range hostCols {
 							colSets = append(colSets, []string{hc})
 						}
+						for _, op := range rel.Write.Operations {
+							for _, form := range op.Forms {
+								if len(form.Columns) > 0 {
+									colSets = append(colSets, form.Columns)
+								}
+							}
+						}
 					}
 					for _, form := range recordrelations.WriteForms() {
 						for _, cols := range colSets {
@@ -469,6 +511,7 @@ func TestAuthorityMatrixW1CatalogSweep(t *testing.T) {
 									got := reach.AuthorizeWrite(rel, recordrelations.WriteAttempt{
 										Form:      form,
 										Columns:   cols,
+										Values:    namedOperation(rel, form, cols),
 										TargetRow: tc.targetRow,
 										Context:   wctx,
 										Mode:      mode,
@@ -541,7 +584,7 @@ func TestAuthorityMatrixW1RowsAreDecidedOneByOne(t *testing.T) {
 	for want, change := range map[recordrelations.WriteRefusalReason]func(*recordrelations.WriteAttempt){
 		recordrelations.ReasonHostOwnedColumn:   func(a *recordrelations.WriteAttempt) { a.Columns = append([]string{"finding_id"}, a.Columns...) },
 		recordrelations.ReasonContextNotAllowed: func(a *recordrelations.WriteAttempt) { a.Context = recordrelations.WriteContextBackgroundJob },
-		recordrelations.ReasonReadOnlyMode:      func(a *recordrelations.WriteAttempt) { a.Mode = recordrelations.WriteModeReadOnly },
+		recordrelations.ReasonReadOnlyMode:      func(a *recordrelations.WriteAttempt) { a.Mode = "" },
 		recordrelations.ReasonConflictClause:    func(a *recordrelations.WriteAttempt) { a.HasConflictClause = true },
 	} {
 		bad := row

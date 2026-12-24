@@ -498,6 +498,28 @@ func ReadBranchOrigin(branchRoot string) (BranchOrigin, error) {
 	}, nil
 }
 
+// RoundStart returns the checkpoints a branch's next one will record as its
+// start: the last one a result holds, else what the branch was prepared from.
+func RoundStart(branchRoot string, settled SettledCheckpoint) ([]string, error) {
+	origin, err := ReadBranchOrigin(branchRoot)
+	if err != nil {
+		return nil, err
+	}
+	storeDir, _, published := BranchCheckpoint(branchRoot)
+	if !published {
+		return origin.Chain, nil
+	}
+	store, err := checkpoint.NewStore(storeDir)
+	if err != nil {
+		return nil, err
+	}
+	last, err := retainedLaneParentCheckpoint(branchRoot, store, settled)
+	if err != nil || last == "" {
+		return origin.Chain, err
+	}
+	return []string{last}, nil
+}
+
 // BranchCheckpoint names the store and checkpoint a branch last published.
 func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
 	clean := strings.TrimSpace(branchRoot)

@@ -72,6 +72,9 @@ func (p *Proposal) Requests() []recordrelations.WriteRequest {
 	return out
 }
 
+// Approved names the approval that a person resolved for the proposal.
+func (p *Proposal) Approved(approvalID string) { p.commit.Approval = approvalID }
+
 // MaxPrepared bounds the bytes of one prepared value. A record keeps it until
 // the commit settles and the approval shows it.
 const MaxPrepared = 256 << 10

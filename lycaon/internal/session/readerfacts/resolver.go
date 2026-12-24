@@ -38,8 +38,10 @@ type Sources struct {
 
 // Resolver derives prompts.HostFacts for a live session.
 type Resolver struct {
-	src             Sources
-	PythonServices  func() toolcontract.PythonServices
+	src            Sources
+	PythonServices func() toolcontract.PythonServices
+	// RecordServices names the bound services that apply record writes.
+	RecordServices  func() []string
 	webSearch       func() bool
 	allowedAgentsFn func(ctx context.Context, sess *api.Session) ([]string, error)
 }
@@ -72,6 +74,7 @@ type Observation struct {
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	DeniedRecordKinds     map[recordrelations.Kind]bool
+	RecordServices        []string
 	SessionScratchDir     string
 	// AllowedAgents is the run's declared roster; nil uses the ambient roster.
 	AllowedAgents []string
@@ -111,6 +114,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
+		RecordServices:        obs.RecordServices,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
 	}
 	if !sess.IsWorkerChild() {
@@ -182,6 +186,9 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	}
 	if r.PythonServices != nil {
 		obs.PythonServices = r.PythonServices()
+	}
+	if r.RecordServices != nil {
+		obs.RecordServices = r.RecordServices()
 	}
 	// A child the spawn has not created yet has no scratch folder.
 	if !sess.IsWorkerChild() || strings.TrimSpace(sess.ID) != "" {

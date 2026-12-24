@@ -46,6 +46,9 @@ type RoundFrame struct {
 	// PriorChange is landed, rejected, shelved or open for the latest
 	// earlier round that changed files; empty when none did.
 	PriorChange string
+	// StartRejected reports that the result the worker was started on was
+	// rejected before its workspace was last prepared, which left it out.
+	StartRejected bool
 	// EarlierResults are the handles of the worker's settled rounds, oldest
 	// first: the results a later report may cite.
 	EarlierResults []string
@@ -86,6 +89,7 @@ type roundFrameRevKey struct {
 	PriorResultID    string
 	PriorSettledAt   string
 	PriorChange      string
+	StartRejectedAt  string
 	DeliveredResult  string
 	PriorLegStatus   string
 	ResultsAhead     int64
@@ -214,6 +218,16 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
 	}
+	prep, err := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
+	if err != nil && !db.IsNoRows(err) {
+		return RoundFrame{}, false, err
+	}
+	rev.PrepGeneration, rev.PrepCreatedAt = prep.Generation, prep.CreatedAt
+	start, _, err := s.startBase(ctx, w.ID)
+	if err != nil {
+		return RoundFrame{}, false, err
+	}
+	rev.StartRejectedAt = start.RejectedAt
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal,
@@ -240,14 +254,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 				rev.PriorLegStatus = legStatus
 			}
 		}
-		prep, prepErr := s.q.GetLatestWorkerWorkspacePreparation(ctx, w.ID)
-		if prepErr != nil && !db.IsNoRows(prepErr) {
-			return RoundFrame{}, false, prepErr
-		}
-		if prepErr == nil {
-			rev.PrepGeneration = prep.Generation
-			rev.PrepCreatedAt = prep.CreatedAt
-		}
 	}
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
@@ -263,6 +269,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		PriorLegStatus:   rev.PriorLegStatus,
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
+		StartRejected:    start.RejectedBefore(prep.CreatedAt),
 	}
 	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{
 		WorkerID: w.ID, Round: current.Ordinal,
@@ -311,6 +318,40 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	}
 	s.frameCache.put(rev, frame)
 	return frame, true, nil
+}
+
+// StartBase is the earlier result a worker was asked to start on.
+type StartBase struct {
+	JobID string
+	// RejectedAt is empty while the result is not rejected.
+	RejectedAt string
+}
+
+// RejectedBefore reports that a workspace prepared at preparedAt could not hold
+// the base any more.
+func (b StartBase) RejectedBefore(preparedAt string) bool {
+	return b.RejectedAt != "" && preparedAt >= b.RejectedAt
+}
+
+// StartBase reads the result a worker was asked to start on. ok is false for a
+// worker that starts from source.
+func (s *Store) StartBase(ctx context.Context, actor Actor, workerID string) (base StartBase, ok bool, err error) {
+	if err := actor.check(); err != nil {
+		return StartBase{}, false, err
+	}
+	w, _, err := loadWorker(ctx, s.q, actor, workerID)
+	if err != nil {
+		return StartBase{}, false, err
+	}
+	return s.startBase(ctx, w.ID)
+}
+
+func (s *Store) startBase(ctx context.Context, workerID string) (StartBase, bool, error) {
+	row, err := s.q.GetWorkerStartBase(ctx, workerID)
+	if db.IsNoRows(err) {
+		return StartBase{}, false, nil
+	}
+	return StartBase{JobID: row.JobID, RejectedAt: row.RejectedAt}, err == nil, err
 }
 
 // frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round

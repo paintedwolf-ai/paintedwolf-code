@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -50,7 +49,7 @@ func (m readStateMessage) state() string {
 // generated steps did to each message.
 type readStateWorld struct {
 	t           *testing.T
-	db          *sql.DB
+	db          *db.Store
 	store       *workerrecords.Store
 	rng         *rand.Rand
 	clock       time.Time
