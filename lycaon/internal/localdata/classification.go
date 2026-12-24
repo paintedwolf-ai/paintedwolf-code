@@ -78,8 +78,15 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: "power.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "engine power and concurrency policies"},
 	{Name: "history-retention.json", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "history prune policies and schedules"},
 	{Name: "web-research-config.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "user web research preferences and provider selections"},
+	{Name: "detection-packs.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, Reason: "detection packs the person turned off"},
+	{Name: "detection-action-semantics.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, Reason: "device additions to the action meanings detection rules read"},
+	{Name: "consequence-band.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, Reason: "device additions to the high-impact destinations"},
+	{Name: "host-resources.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, Reason: "device catalog of host resources"},
+	{Name: "source-scope.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, Reason: "device rules for which source files scans cover"},
 
 	// Durable directories
+	{Name: "detection-packs", IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "imported detection packs; the folder they came from may be gone"},
+	{Name: "scanners", IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "hand-written output mappers of external scanners"},
 	{Name: appStateDirName, IsDir: true, Class: ClassDurableDir, IncludeInBackup: true, Reason: "application preferences and persisted client states"},
 	{Name: editoroutbox.Directory(), IsDir: true, Class: ClassDurableDir, StoreCoupled: true, IncludeInBackup: true, Reason: "uncommitted editor outbox transactions and recovery frames"},
 	{Name: "pending-project-removals", IsDir: true, Class: ClassArchiveExcluded, StoreCoupled: true, Reason: "operation-owned project trees pending durable removal"},
@@ -101,6 +108,8 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: extpacks.DeviceLockName, IsDir: false, Class: ClassArchiveExcluded, IncludeInDiagnostics: true, Reason: "lockfile pinning locally installed extension versions"},
 	{Name: db.UpgradeRecoveryDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "pre-upgrade recovery snapshots preserved outside backups"},
 	{Name: "local-models", IsDir: true, Class: ClassArchiveExcluded, Reason: "verified local generation model store and seeded weights; excluded from backup archives"},
+	{Name: enginepaths.DecideModelsDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "downloaded decision model; fetched again when absent"},
+	{Name: enginepaths.SessionOutputDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "full command output of sessions, removed with its session"},
 	{Name: enginepaths.WorkerPlacementsFileName, IsDir: false, Class: ClassArchiveExcluded, Reason: "this device's registry of worker branch folders on other volumes; its paths mean nothing elsewhere"},
 	{Name: storeFileName + db.StoreUpgradeJournalSuffix, Class: ClassArchiveExcluded, Reason: "journal for atomic store upgrade publication; resolved under the installation lease"},
 
@@ -133,6 +142,9 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: enginepaths.VerifyDetectFileName, IsDir: false, Class: ClassLocalDataBucket, Bucket: BucketScanScratch, Reason: "detected verify commands cache file"},
 
 	// Runtime
+	{Name: "action-work", IsDir: true, Class: ClassRuntime, Reason: "private staging folders of running tool calls"},
+	{Name: "egress-broker.json", IsDir: false, Class: ClassRuntime, Reason: "ports of the running network broker"},
+	{Name: "restore.pending.json", IsDir: false, Class: ClassRuntime, Reason: "a staged restore the next start applies"},
 	{Name: clisocket.CompletionCacheName, IsDir: false, Class: ClassRuntime, Reason: "project names cache for CLI shell completion, rewritten as projects change"},
 	{Name: enginepaths.SSHDirName, IsDir: true, Class: ClassRuntime, Reason: "host-managed SSH mirror and per-project host keys"},
 	{Name: "locks", IsDir: true, Class: ClassRuntime, Reason: "advisory process file locks for extension installations"},

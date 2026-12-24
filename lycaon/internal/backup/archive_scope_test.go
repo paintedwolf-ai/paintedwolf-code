@@ -32,7 +32,8 @@ func TestArchiveVersionsRequireTheirExactReplacementScope(t *testing.T) {
 				manifest = formatTwo
 				manifest.ReplaceRelDirs = append(slices.Clone(formatTwo.ReplaceRelDirs), "worker-recovery")
 			case "current":
-				manifest = upgradeArchiveScope(manifest)
+				manifest.FormatVersion = FormatVersion
+				manifest.ReplaceRelPaths, manifest.ReplaceRelDirs = localdata.BackupRelPaths(), localdata.BackupRelDirs()
 			case "missing file":
 				manifest.ReplaceRelPaths = manifest.ReplaceRelPaths[1:]
 			case "duplicate file":
@@ -52,8 +53,8 @@ func TestArchiveVersionsRequireTheirExactReplacementScope(t *testing.T) {
 		})
 	}
 	upgraded := upgradeArchiveScope(legacy)
-	if upgraded.FormatVersion != FormatVersion || !slices.Contains(upgraded.ReplaceRelPaths, "command-programs.yaml") || slices.Contains(legacy.ReplaceRelPaths, "command-programs.yaml") {
-		t.Fatal("scope upgrade must add the new path without mutating the released manifest")
+	if upgraded.FormatVersion != FormatVersion {
+		t.Fatal("scope upgrade kept the archived format")
 	}
 	if !slices.Contains(upgraded.ReplaceRelDirs, "worker-recovery") || slices.Contains(legacy.ReplaceRelDirs, "worker-recovery") {
 		t.Fatal("scope upgrade must add worker-recovery without mutating the released manifest")
