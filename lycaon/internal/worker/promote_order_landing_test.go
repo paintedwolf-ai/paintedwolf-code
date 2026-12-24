@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -293,5 +294,20 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		if seen[order] == 0 {
 			t.Errorf("no case ended as %s", order)
 		}
+	}
+}
+
+// One file that must land before another result does not hide a file whose order
+// could not be worked out.
+func TestAFileWithoutAnOrderShowsInTheOrderOfTheResult(t *testing.T) {
+	trial := orderTrial{
+		siblings: map[string][]string{"first.txt": {"breaks"}, "open.txt": {"unread"}},
+		unknown:  map[string]bool{"unread": true},
+		breaks:   map[string][]string{"first.txt": {"breaks"}},
+		order:    ResultOrder{Before: []string{"breaks"}},
+	}
+	rows, whole := trial.settle([]string{"first.txt", "open.txt"})
+	if whole.Kind != api.WorkerPromoteOrderSequential || !slices.Equal(whole.Before, []string{"breaks"}) {
+		t.Errorf("the whole result is ordered %+v, and its files %+v", whole, rows)
 	}
 }
