@@ -7,7 +7,7 @@ metadata:
 
 # Inspect a database
 
-A database listed under Workspace folders with a `sqlite3` command is managed by the host: query that quoted operand with the listed `sqlite3` command, without a capability request. The device steps below do not apply to it.
+A database listed under Workspace folders or Session records is managed by the host: query its quoted operand with `sqlite3`, without a capability request. The device steps below do not apply to it.
 
 For any other database, run the engine's client in `command` and declare its id in `capability_request.host_resources`. {% if "command" in runner_loopback_connect_tools %}A loopback server also needs `capability_request.loopback_connect` for its port; for a remote one{% else %}For a remote server,{% endif %} follow reach-a-network-service.
 

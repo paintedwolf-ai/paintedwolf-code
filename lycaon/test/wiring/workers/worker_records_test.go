@@ -49,10 +49,9 @@ func (m *recordTurns) Stream(ctx context.Context, req modelcall.CompletionReques
 	return m.coordinator.Stream(ctx, req)
 }
 
-// coordinatorReads runs one shell command in a turn of the coordinator's own.
-func coordinatorReads(t *testing.T, h *wiring.Harness, scripts *wiring.QueuedWorkerScripts, session, read string) command.ProgramOutcome {
+// coordinatorCalls makes one tool call in a turn of the coordinator's own.
+func coordinatorCalls(t *testing.T, h *wiring.Harness, scripts *wiring.QueuedWorkerScripts, session string, call api.ToolCall) *api.ToolResult {
 	t.Helper()
-	call := commandCall(uuid.NewString(), read)
 	scripts.Push("coordinator", call)
 	_, err := h.Sessions.Manager.Submissions.Prompt(t.Context(), session, "Read the records")
 	testutil.FailErr(t, "coordinator turn", err)
@@ -60,11 +59,17 @@ func coordinatorReads(t *testing.T, h *wiring.Harness, scripts *wiring.QueuedWor
 	testutil.FailErr(t, "load transcript", err)
 	for _, msg := range messages {
 		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == call.ID {
-			return h.SettledCommandOutcome(t, session, msg.ToolResult.Content)
+			return msg.ToolResult
 		}
 	}
-	t.Fatal("the coordinator's read has no result")
-	return command.ProgramOutcome{}
+	t.Fatalf("the coordinator's %s call has no result", call.Name)
+	return nil
+}
+
+// coordinatorReads runs one shell command in a turn of the coordinator's own.
+func coordinatorReads(t *testing.T, h *wiring.Harness, scripts *wiring.QueuedWorkerScripts, session, read string) command.ProgramOutcome {
+	t.Helper()
+	return h.SettledCommandOutcome(t, session, coordinatorCalls(t, h, scripts, session, commandCall(uuid.NewString(), read)).Content)
 }
 
 func coordinatorRows(t *testing.T, h *wiring.Harness, scripts *wiring.QueuedWorkerScripts, session, read string) []string {
