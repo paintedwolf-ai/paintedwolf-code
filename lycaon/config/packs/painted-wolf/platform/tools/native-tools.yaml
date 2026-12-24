@@ -168,17 +168,18 @@ mutates_path:
   - capture_page
   - code_rewrite
 
-# The argument that names where a call puts files, for a tool that otherwise
-# only reads. A call that carries it changes files, so the rules and reviews for
-# file changes apply to that call. A tool whose every call changes files declares
-# the file_change execution capability, or lands_worker_files when it lands
-# changes that were reviewed where a worker made them.
+# Which calls change files, so that the rules for file changes apply to them.
+# when_arg names the argument that says where a call puts files, for a tool that
+# otherwise only reads. lands_worker_files lists tools that land changes that were
+# reviewed where a worker made them. Any other tool whose every call changes files
+# declares the file_change execution capability instead.
 # Codegen: ./task codegen:native-tool-contracts
-file_change_when_arg:
-  capture_page: download_dir
-  render_view: dest
-lands_worker_files:
-  - promote_overlay
+file_changes:
+  when_arg:
+    capture_page: download_dir
+    render_view: dest
+  lands_worker_files:
+    - promote_overlay
 
 # Tools whose arguments resolve managed-secret references, and the outbound
 # screen that reviews the resolved execution copy. command and terminal screens

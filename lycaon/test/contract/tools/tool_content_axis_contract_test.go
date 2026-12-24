@@ -54,13 +54,13 @@ func TestCallsThatNameAFileDestinationAreWrites(t *testing.T) {
 	t.Parallel()
 	cfg, schemas := loadToolEfficiencyCatalog(t)
 	contractcheck.FailErr(t, "validate tool contracts", cfg.ValidateToolContracts())
-	if len(cfg.FileChangeWhenArg) == 0 {
-		t.Fatal("file_change_when_arg axis is empty")
+	if len(cfg.FileChanges.WhenArg) == 0 {
+		t.Fatal("file_changes.when_arg is empty")
 	}
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	contractcheck.FailErr(t, "build conditions registry", err)
-	for _, tool := range sortedMapKeys(cfg.FileChangeWhenArg) {
-		meta, arg := requireToolSchema(t, schemas, tool), cfg.FileChangeWhenArg[tool]
+	for _, tool := range sortedMapKeys(cfg.FileChanges.WhenArg) {
+		meta, arg := requireToolSchema(t, schemas, tool), cfg.FileChanges.WhenArg[tool]
 		requireSchemaProperty(t, meta.ArgsSchema, tool, arg)
 		if schemaRequires(meta.ArgsSchema, arg) {
 			t.Errorf("%s.%s is required, so every call changes files", tool, arg)
@@ -91,12 +91,12 @@ func TestPathMutatingToolsDeclareTheirWrites(t *testing.T) {
 	contractcheck.FailErr(t, "load native manifest", err)
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	contractcheck.FailErr(t, "build conditions registry", err)
-	for _, tool := range append(cfg.PathMutatingTools(), cfg.LandsWorkerFiles...) {
+	for _, tool := range append(cfg.PathMutatingTools(), cfg.FileChanges.LandsWorkerFiles...) {
 		if _, retired := toolcontract.Retired(tool); retired {
 			continue
 		}
 		args := map[string]any{}
-		if arg := cfg.FileChangeWhenArg[tool]; arg != "" {
+		if arg := cfg.FileChanges.WhenArg[tool]; arg != "" {
 			args[arg] = "saved"
 		}
 		writes, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool, ToolArgs: args})
