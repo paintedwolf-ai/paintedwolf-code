@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
@@ -118,5 +119,67 @@ func TestADispatchWithoutItsWorkflowStoresNothing(t *testing.T) {
 	testutil.FailErr(t, "dispatch once the workflow can be read", err)
 	if jobs() != 1 {
 		t.Fatalf("jobs = %d", jobs())
+	}
+}
+
+// jobReads fails or loses the read of a job.
+type jobReads struct {
+	worker.WorkerQueue
+	err  error
+	gone bool
+}
+
+func (q *jobReads) Get(jobID string) (*api.WorkerTask, bool) {
+	if q.err != nil || q.gone {
+		return nil, false
+	}
+	return q.WorkerQueue.Get(jobID)
+}
+
+func (q *jobReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if q.err != nil || q.gone {
+		return nil, false, q.err
+	}
+	return q.WorkerQueue.ReadTask(ctx, jobID)
+}
+
+// How a worker ended is what its job says. A job that cannot be read is an
+// error, and one that is gone is no success, though the round has a result.
+func TestAnEndedUnitIsWhatItsJobSays(t *testing.T) {
+	for want, result := range map[api.LegStatus]api.WorkerResult{
+		api.LegStatusFailed:   {Status: "failed", Summary: "Scan failed"},
+		api.LegStatusComplete: {Status: "complete", Summary: "Scan done"},
+	} {
+		t.Run(string(want), func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "ended.db")
+			const sessionID = "coord-ended"
+			testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+			queue := worker.NewSQLServices(sqlDB, 4).Queue
+			jobs := &jobReads{WorkerQueue: queue}
+			rt := workertopology.New(workerrecords.New(sqlDB), jobs)
+			batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
+				[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
+			testutil.FailErr(t, "create batch", err)
+			ended, err := workertopologytest.DispatchAndSettle(t.Context(), rt, queue, batch.ID, units[0].ID, result)
+			testutil.FailErr(t, "settle unit", err)
+			if ended.Status != want {
+				t.Fatalf("unit = %+v, want %s", ended, want)
+			}
+
+			jobs.err = errors.New("job cannot be read")
+			if unit, err := rt.GetUnit(t.Context(), batch.ID, units[0].ID); !errors.Is(err, jobs.err) {
+				t.Fatalf("unit of an unread job = %+v, %v", unit, err)
+			}
+			jobs.err, jobs.gone = nil, true
+			if unit, err := rt.GetUnit(t.Context(), batch.ID, units[0].ID); !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
+				t.Fatalf("unit without its job = %+v, %v", unit, err)
+			}
+			jobs.gone = false
+			again, err := rt.GetUnit(t.Context(), batch.ID, units[0].ID)
+			testutil.FailErr(t, "read unit again", err)
+			if again.Status != want || again.Summary != ended.Summary {
+				t.Fatalf("unit read again = %+v, want %+v", again, ended)
+			}
+		})
 	}
 }

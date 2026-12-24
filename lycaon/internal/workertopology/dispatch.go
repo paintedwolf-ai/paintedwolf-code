@@ -202,7 +202,11 @@ func (r *Runtime) projectWorkerUnit(
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
 	if r.Queue != nil && jobID != "" {
-		if task, ok := r.Queue.Get(jobID); ok && task != nil {
+		task, ok, err := r.Queue.ReadTask(ctx, jobID)
+		if err != nil {
+			return "", "", "", "", "", err
+		}
+		if ok {
 			wsID = task.WorkspaceRootID
 			wsRoot = task.WorkspaceRoot
 			switch task.Status {
@@ -225,13 +229,8 @@ func (r *Runtime) projectWorkerUnit(
 			}
 		}
 	}
-	if latest.SettledAt != "" {
-		if latest.ResultID != "" {
-			return api.LegStatusComplete, "", jobID, wsID, wsRoot, nil
-		}
-		return api.LegStatusCanceled, "", jobID, wsID, wsRoot, nil
-	}
-	return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
+	// Only the job says how its round ended; a failed one has a result too.
+	return "", "", "", "", "", fmt.Errorf("%w: worker %q has no job %q", orchestration.ErrTopologyUnitNotFound, w.ID, jobID)
 }
 
 func computeBatchStatus(units []orchestration.TopologyUnit, current orchestration.TopologyBatchStatus) orchestration.TopologyBatchStatus {
