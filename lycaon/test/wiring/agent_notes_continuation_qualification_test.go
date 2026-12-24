@@ -1022,15 +1022,17 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	// Verify the first post-compaction wire request separates the exact byte-identical
 	// pinned user instruction from the injected continuation record (checking both
-	// messages and structured system blocks via the supplied newest fact).
+	// messages and structured system blocks via the range its record query covers or
+	// the supplied newest fact, whichever the receiver's budget holds).
 	newestFact := factTexts[len(factTexts)-1]
+	coveredRange := fmt.Sprintf("WHERE ord <= %d ", viewAccepted.Continuation.ThroughOrd)
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
 	isContinuationBlock := func(text string) bool {
 		if text == userRequest {
 			return false
 		}
-		return strings.Contains(text, newestFact)
+		return strings.Contains(text, coveredRange) || strings.Contains(text, newestFact)
 	}
 	for _, sysText := range extractAnthropicMessageTextBlocks(t, firstPostCompactReq.System) {
 		if isContinuationBlock(sysText) {
@@ -1366,18 +1368,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 				}
 				readFiles[fm[1]] = true
 			case strings.HasPrefix(handle, "command#"):
-				idx := strings.IndexByte(body, '{')
-				if idx < 0 {
-					t.Fatalf("recorded command %q (%q) has no JSON envelope: %q", handle, src.Command, body)
-				}
-				var env struct {
-					State  string `json:"state"`
-					Status *int   `json:"status"`
-					Stdout string `json:"stdout"`
-				}
-				testutil.FailErr(t, "unmarshal recorded command envelope "+handle, json.Unmarshal([]byte(body[idx:]), &env))
-				if env.State != exp.State || env.Status == nil || *env.Status != *exp.Status || strings.TrimRight(env.Stdout, "\n") != exp.Stdout {
-					t.Fatalf("recorded command %q (%q) = %+v, want %+v", handle, src.Command, env, exp)
+				if want := strings.TrimRight(exp.Stdout, "\n"); want == "" || body != want {
+					t.Fatalf("recorded command %q (%q):\ngot:  %q\nwant: %q", handle, src.Command, body, want)
 				}
 			default:
 				t.Fatalf("unsupported recorded handle prefix %q (source %s)", handle, src.MessageID)
