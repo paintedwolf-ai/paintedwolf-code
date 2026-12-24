@@ -66,7 +66,9 @@ type ReplaceRequest struct {
 	Exchange string
 	// ReviewStaged may await user input without holding the destination lock.
 	ReviewStaged func(Target, Result) error
-	// BeforeCommit revalidates the destination under the lock.
+	// BeforeCommit revalidates the destination under the lock. What another
+	// program saves there from then on stays, and the replacement returns
+	// ErrPredicateChanged.
 	BeforeCommit func(Target, Result) error
 }
 

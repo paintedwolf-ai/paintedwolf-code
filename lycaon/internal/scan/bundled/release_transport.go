@@ -119,7 +119,7 @@ func replaceReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifac
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: root, Rel: pin.SHA256 + ".tar.gz"},
 		Source:   io.LimitReader(&releaseContextReader{ctx: ctx, reader: reader}, pin.Bytes+1), Mode: 0o600,
-		BeforeCommit: func(_ fseffect.Target, result fseffect.Result) error {
+		ReviewStaged: func(_ fseffect.Target, result fseffect.Result) error {
 			if result.Bytes != pin.Bytes || result.SHA256 != pin.SHA256 {
 				return fmt.Errorf("release archive differs from pinned size or SHA-256")
 			}

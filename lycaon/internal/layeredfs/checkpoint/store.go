@@ -200,7 +200,7 @@ func (s *Store) stageManifest(m Manifest, beforeSync func() error) error {
 		Source:   bytes.NewReader(raw),
 		Mode:     0o400,
 		DirMode:  0o700,
-		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+		ReviewStaged: func(fseffect.Target, fseffect.Result) error {
 			if beforeSync != nil {
 				return beforeSync()
 			}

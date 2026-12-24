@@ -84,7 +84,7 @@ func (s *Store) commitBytes(ctx context.Context, rel string, compressed []byte) 
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: s.root, Rel: rel},
 		Source:   bytes.NewReader(compressed), Mode: 0o400, DirMode: 0o700,
-		BeforeCommit: func(fseffect.Target, fseffect.Result) error { return ctx.Err() },
+		ReviewStaged: func(fseffect.Target, fseffect.Result) error { return ctx.Err() },
 	})
 	if err != nil {
 		return fmt.Errorf("commit content object: %w", err)
