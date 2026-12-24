@@ -6,10 +6,10 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// recognized decides which definitions of a file with a parse error count.
-// Recovery can assemble a declaration from unrelated text, so its name must
-// stand outside every error node and nothing may be wrong in its header. An
-// error in its body takes away only what the error node holds.
+// recognized decides which definitions of a file with a parse error count. One
+// counts when nothing is wrong from its start to its body. An error around it
+// says nothing about it: one missing brace can put a whole file inside an
+// error. An error in its body takes away only what the error node holds.
 func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
 	var definition, name *gotreesitter.Node
 	for _, c := range m.Captures {
@@ -26,13 +26,17 @@ func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
 	if name == nil {
 		name = definition
 	}
-	return !insideError(name) && !insideError(definition) && !headerBroken(definition, name, lang)
+	return !brokenBetween(name, definition) && !headerBroken(definition, name, lang)
 }
 
-func insideError(node *gotreesitter.Node) bool {
-	for ; node != nil; node = node.Parent() {
+// brokenBetween reports a fault on the way from a name up to its definition.
+func brokenBetween(name, definition *gotreesitter.Node) bool {
+	for node := name; node != nil; node = node.Parent() {
 		if node.IsError() || node.IsMissing() {
 			return true
+		}
+		if node.StartByte() <= definition.StartByte() && node.EndByte() >= definition.EndByte() {
+			return false
 		}
 	}
 	return false
