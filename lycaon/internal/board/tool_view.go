@@ -65,6 +65,7 @@ type boardToolWorker struct {
 	ReadPaths          []string                    `json:"read_paths,omitempty"`
 	ReadOmitted        int                         `json:"read_omitted,omitempty"`
 	Changed            *api.ChangedPathSummary     `json:"changed,omitempty"`
+	MissingWork        *api.WorkerMissingWork      `json:"missing_work,omitempty"`
 	Reservations       []string                    `json:"reservations,omitempty"`
 }
 
@@ -147,6 +148,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 				ReadPaths:          w.ReadPaths,
 				ReadOmitted:        w.ReadOmitted,
 				Changed:            summary,
+				MissingWork:        w.MissingWork,
 				Reservations:       w.Reservations,
 			})
 		}

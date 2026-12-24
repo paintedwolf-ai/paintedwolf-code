@@ -92,6 +92,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
 		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, labels),
+		indexKnob("missing", []string{"missing_work"}, missingWorkLabels),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-round", recipient: unscopedRecipient, knobs: knobs,
@@ -101,6 +102,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			if r.workspace != "" {
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
+			frame.MissingWork = missingWorkCases()[knobValue[int](knobs, set, "missing")]
 			if knobValue[int](knobs, set, "brief") == 0 {
 				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
 			}
@@ -111,6 +113,19 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			return e.unscopedRender(block.Header), nil
 		},
 	}}, nil
+}
+
+var missingWorkLabels = []string{"none", "unread", "named", "unknown", "stated-in-part"}
+
+// missingWorkCases are the answers worker.BranchService.MissingWork gives, in the order of missingWorkLabels.
+func missingWorkCases() []*api.WorkerMissingWork {
+	return []*api.WorkerMissingWork{
+		nil,
+		{Unread: true},
+		{Paths: []string{"a.go"}},
+		{PathsUnknown: true, Folders: []string{"/data/kept-1"}},
+		{Paths: []string{"a.go", "@docs/b.md"}, PathsOmitted: 2, PathsUnknown: true, Folders: []string{"/data/kept-1", "/data/kept-2"}},
+	}
 }
 
 // scanListStub serves the session's scans to the guidance provider.

@@ -400,6 +400,14 @@ func (t WorkerTask) EffectiveScope() TaskScope {
 	return readScope()
 }
 
+// Vars gives templates the fact.
+func (m WorkerMissingWork) Vars() map[string]any {
+	return map[string]any{
+		"paths": m.Paths, "paths_omitted": m.PathsOmitted, "paths_unknown": m.PathsUnknown,
+		"unread": m.Unread, "folders": m.Folders,
+	}
+}
+
 // PrimaryRootPath returns the active workspace root path denormalized on the job row.
 func (t WorkerTask) PrimaryRootPath() string {
 	return strings.TrimSpace(t.WorkspacePath)

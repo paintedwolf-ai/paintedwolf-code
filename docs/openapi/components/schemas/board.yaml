@@ -99,6 +99,9 @@ components:
         changed_omitted:
           type: integer
           minimum: 0
+        missing_work:
+          x-go-pointer: true
+          $ref: worker.yaml#/components/schemas/WorkerMissingWork
         reservations:
           type: array
           items:

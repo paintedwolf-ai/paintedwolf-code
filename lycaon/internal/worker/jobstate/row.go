@@ -20,7 +20,28 @@ import (
 // to decide anything about its result.
 type DamagedError struct {
 	Task *api.WorkerTask
-	Err  error
+	// Facts names the parts that hold such a value.
+	Facts []string
+	Err   error
+}
+
+// The parts of a job that can be damaged.
+const (
+	factScope         = "scope"
+	factWorkspace     = "workspace"
+	factLanding       = "landing"
+	factPrerequisites = "prerequisites"
+	factTimes         = "times"
+)
+
+func (e *DamagedError) add(fact string, err error) {
+	if err == nil {
+		return
+	}
+	if !slices.Contains(e.Facts, fact) {
+		e.Facts = append(e.Facts, fact)
+	}
+	e.Err = errors.Join(e.Err, err)
 }
 
 func (e *DamagedError) Error() string {
@@ -35,6 +56,17 @@ func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
 		return damaged.Task, nil
 	}
 	return task, err
+}
+
+// Stopped gives the readable part of a damaged job that was stopped, and passes on every other
+// answer. A stop settles the round, so nothing is left to decide about it unless its landing state
+// is what cannot be read.
+func Stopped(task *api.WorkerTask, found bool, err error) (*api.WorkerTask, bool, error) {
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task.Status == api.WorkerStatusCanceled && damaged.Task.MergeStatus != "" {
+		return damaged.Task, true, nil
+	}
+	return task, found, err
 }
 
 // FromRow maps a generated worker_jobs row onto the wire type.
@@ -69,7 +101,9 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
-	scope, damage := scopeFromRow(r.ScopeJson)
+	damage := DamagedError{Task: &task}
+	scope, scopeDamage := scopeFromRow(r.ScopeJson)
+	damage.add(factScope, scopeDamage)
 	task.Scope = scope
 	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
 	var failure api.WorkerFailure
@@ -79,15 +113,15 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
 		return nil, err
 	}
-	references, err := reader.resolveWorkerWorkspace(r, &task, damage == nil)
+	references, err := reader.resolveWorkerWorkspace(r, &task, scopeDamage == nil)
 	if err != nil {
 		return nil, err
 	}
-	damage = errors.Join(damage, references)
+	damage.add(factWorkspace, references)
 	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
 		status := api.WorkerMergeStatus(ms)
 		if err := api.ValidateWorkerMergeStatus(status); err != nil {
-			damage = errors.Join(damage, err)
+			damage.add(factLanding, err)
 		} else {
 			task.MergeStatus = status
 		}
@@ -102,11 +136,10 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err != nil {
 		return nil, err
 	}
-	damage = errors.Join(damage, upstream)
+	damage.add(factPrerequisites, upstream)
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
-	if task.CreatedAt, err = db.ParseTime(r.CreatedAt); err != nil {
-		damage = errors.Join(damage, err)
-	}
+	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
+	damage.add(factTimes, err)
 	for _, at := range []struct {
 		into *(*time.Time)
 		from sql.NullString
@@ -114,12 +147,11 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		{&task.StartedAt, r.StartedAt}, {&task.HeartbeatAt, r.HeartbeatAt},
 		{&task.LeaseExpiresAt, r.LeaseExpiresAt}, {&task.CompletedAt, r.CompletedAt},
 	} {
-		if *at.into, err = db.TimePtrFromNull(at.from); err != nil {
-			damage = errors.Join(damage, err)
-		}
+		*at.into, err = db.TimePtrFromNull(at.from)
+		damage.add(factTimes, err)
 	}
-	if damage != nil {
-		return nil, &DamagedError{Task: &task, Err: damage}
+	if damage.Err != nil {
+		return nil, &damage
 	}
 	return &task, nil
 }

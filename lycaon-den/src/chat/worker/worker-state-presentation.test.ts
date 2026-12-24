@@ -3,6 +3,7 @@ import type { BoardWorker, WorkerTask } from "../../api/types.ts";
 import {
   workerDispositionPresentation,
   workerFactActivityLine,
+  workerMissingFactsLine,
   workerStateBadgeLabel,
   workerUnreadPresentation,
 } from "./worker-state-presentation.ts";
@@ -31,6 +32,27 @@ function boardWorker(overrides: Partial<BoardWorker> = {}): BoardWorker {
 }
 
 describe("worker-state-presentation", () => {
+  it("names what an interruption left unsure only on the round it cut into", () => {
+    const missing_work = { paths: ["app.txt"], paths_omitted: 2, folders: ["/kept/one"] };
+    const board = boardWorker({ latest_job_id: "job-1", missing_work });
+    const line = workerMissingFactsLine(worker({ status: "running" }), board);
+    for (const fact of ["app.txt", "2", "/kept/one"]) expect(line).toContain(fact);
+    expect(workerMissingFactsLine(worker({ id: "job-0" }), board)).toBeUndefined();
+    expect(workerMissingFactsLine(worker(), boardWorker({ latest_job_id: "job-1" }))).toBeUndefined();
+    const answers = [missing_work, { paths_unknown: true }, { unread: true }].map((answer) =>
+      workerMissingFactsLine(worker(), boardWorker({ latest_job_id: "job-1", missing_work: answer })),
+    );
+    expect(new Set(answers).size).toBe(answers.length);
+  });
+
+  it("names every part of a stopped worker's record that could not be read", () => {
+    const one = workerMissingFactsLine(worker({ status: "canceled", result: { unread_facts: ["scope"] } }));
+    const two = workerMissingFactsLine(worker({ status: "canceled", result: { unread_facts: ["scope", "times"] } }));
+    expect(one).toBeDefined();
+    expect(two?.startsWith(one ?? "")).toBe(true);
+    expect(two).not.toBe(one);
+  });
+
   it("uses typed wait facts for badges and only then displays the parked reason", () => {
     const running = worker({ status: "running" });
     const stale = worker({ ...running, parked_reason: "old wait" });

@@ -30,6 +30,7 @@ const (
 // task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
+	JobID        string
 	Ordinal      int64
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
@@ -57,6 +58,7 @@ type roundFrameRevKey struct {
 	NextRoundOrd   int64
 	NextMessageSeq int64
 	RoundOrdinal   int64
+	JobID          string
 	PrepGeneration int64
 	PrepCreatedAt  string
 	PriorResultID  string
@@ -177,6 +179,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		NextRoundOrd:   w.NextRoundOrdinal,
 		NextMessageSeq: w.NextMessageSeq,
 		RoundOrdinal:   current.Ordinal,
+		JobID:          current.JobID,
 	}
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
@@ -202,7 +205,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Charter: w.Charter}
+	frame := RoundFrame{JobID: current.JobID, Ordinal: current.Ordinal, Charter: w.Charter}
 	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
 		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
 	})

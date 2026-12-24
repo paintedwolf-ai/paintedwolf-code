@@ -3,12 +3,13 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -18,10 +19,6 @@ import (
 func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, keptCheckpoint string) (bool, error) {
 	if result == nil {
 		result = &api.WorkerResult{Status: "canceled"}
-	}
-	resultJSON, err := db.MarshalJSON(result)
-	if err != nil {
-		return false, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -38,7 +35,16 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 
 	completedAt := timelayout.Format(time.Now().UTC())
-	task, err := jobstate.Readable(s.jobs.FromRow(ctx, tx, job))
+	task, err := s.jobs.FromRow(ctx, tx, job)
+	var damaged *jobstate.DamagedError
+	if errors.As(err, &damaged) {
+		task, err = damaged.Task, nil
+		result.UnreadFacts = damaged.Facts
+	}
+	if err != nil {
+		return false, err
+	}
+	resultJSON, err := db.MarshalJSON(result)
 	if err != nil {
 		return false, err
 	}

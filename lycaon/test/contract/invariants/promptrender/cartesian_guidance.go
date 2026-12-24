@@ -422,6 +422,7 @@ func renderStructuralGuidanceVariants(
 		{"utility/source-remove-permanent", map[string]any{"files": 1, "recovery_known": false, "recovery_bytes": 0, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},
+		{"utility/worker-stopped-unread", map[string]any{"facts": []string{"scope", "times"}}},
 	}
 	for i, tc := range cases {
 		out, err := gr.Render(ctx, tc.ref, tc.data)

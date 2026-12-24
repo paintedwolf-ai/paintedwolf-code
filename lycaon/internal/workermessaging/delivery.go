@@ -24,6 +24,8 @@ const (
 // Delivery prepares and commits message pages through the worker records.
 type Delivery struct {
 	Records *workerrecords.Store
+	// MissingWork names the changes an interruption may have left out of a round's workspace.
+	MissingWork func(ctx context.Context, jobID string) (*api.WorkerMissingWork, error)
 }
 
 var _ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
@@ -136,6 +138,11 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.Wo
 		return inject.WorkerRoundFrame{}, false, err
 	}
 	out := inject.WorkerRoundFrame{Ordinal: frame.Ordinal, Charter: frame.Charter, Workspace: frame.Workspace, PriorChange: frame.PriorChange, EarlierResults: frame.EarlierResults}
+	if d.MissingWork != nil {
+		if out.MissingWork, err = d.MissingWork(ctx, frame.JobID); err != nil {
+			return inject.WorkerRoundFrame{}, false, err
+		}
+	}
 	for _, m := range frame.Instructions {
 		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})
 	}
