@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
-	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -293,23 +292,20 @@ func sharedTargetConflicts(shared []SharedTarget, evaluated map[layeredfs.Qualif
 	var conflicts []PromotionConflict
 	seen := map[layeredfs.QualifiedPath]bool{}
 	for _, target := range shared {
-		for _, pair := range [][2]layeredfs.QualifiedPath{{target.First, target.Second}, {target.Second, target.First}} {
-			if seen[pair[0]] {
+		atFirst, atSecond := target.Messages(target.First.Rel, target.Second.Rel)
+		for path, message := range map[layeredfs.QualifiedPath]string{target.First: atFirst, target.Second: atSecond} {
+			if seen[path] {
 				continue
 			}
-			seen[pair[0]] = true
-			at := evaluated[pair[0]]
-			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, SharedTargetMessage(pair[1].Rel))
-			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
+			seen[path] = true
+			at := evaluated[path]
+			conflict := newConflict(at.entry, at.current, ConflictSharedTarget, message)
+			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget, ResolutionApplyWorker}
 			conflicts = append(conflicts, *conflict)
 		}
 	}
+	slices.SortFunc(conflicts, func(a, b PromotionConflict) int { return strings.Compare(pathKey(a.Path), pathKey(b.Path)) })
 	return conflicts
-}
-
-// SharedTargetMessage explains a shared target to whoever decides which change lands.
-func SharedTargetMessage(other string) string {
-	return fmt.Sprintf("a linked folder makes this the same place as %s, which the result changes differently; land one of the two and drop the other", filepath.ToSlash(other))
 }
 
 func containsBytesSlice(list [][]byte, candidate []byte) bool {

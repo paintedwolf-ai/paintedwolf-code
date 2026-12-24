@@ -8,10 +8,13 @@ import (
 
 // A directory's own stat does not prove that removing its children is reviewed.
 // Every live descendant must have its own matching, deleted checkpoint base.
-func (pr *Promoter) observeRemovedDirectory(m Manifest, parent layeredfs.QualifiedPath) (map[string]TargetObservation, error) {
+func (pr *Promoter) observeRemovedDirectory(plan *targetPlan, m Manifest, parent layeredfs.QualifiedPath) (map[string]TargetObservation, error) {
 	entries := map[layeredfs.QualifiedPath]ManifestEntry{}
 	for _, entry := range m.Entries {
-		entries[entry.Path] = entry
+		// The deletion of an old spelling decides over the change that uses the new one.
+		if known, found := entries[plan.key(entry.Path)]; !found || !known.Deleted {
+			entries[plan.key(entry.Path)] = entry
+		}
 	}
 	root, err := pr.targets.openTargetRoot(parent.RootID)
 	if err != nil {
@@ -32,7 +35,7 @@ func (pr *Promoter) observeRemovedDirectory(m Manifest, parent layeredfs.Qualifi
 		}
 		for _, child := range children {
 			childPath := layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, child.Name())}
-			entry, known := entries[childPath]
+			entry, known := entries[plan.key(childPath)]
 			if !known || (!entry.Deleted && entry.Kind != layeredfs.EntryAbsent) {
 				return false, nil
 			}

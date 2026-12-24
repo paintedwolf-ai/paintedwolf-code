@@ -174,6 +174,12 @@ func previewAfterLinking(t *testing.T, primary string, edits []workerEdit, chang
 
 func previewView(t *testing.T, core *layeredfs.Core, primary string, change func()) (*Promoter, *PromotionPreview) {
 	t.Helper()
+	return previewRoots(t, core, map[string]string{"primary": primary}, nil, change)
+}
+
+// previewRoots previews with a volume that compares names as folding says, or as it does.
+func previewRoots(t *testing.T, core *layeredfs.Core, roots map[string]string, folding func(string) layeredfs.NameFolding, change func()) (*Promoter, *PromotionPreview) {
+	t.Helper()
 	store, err := NewStore(t.TempDir())
 	testutil.FailErr(t, "new store", err)
 	publisher, err := NewPublisher(PublisherConfig{Core: core, Store: store, WorkerID: "w1", TaskID: "t1", ProjectID: "p1"})
@@ -181,8 +187,9 @@ func previewView(t *testing.T, core *layeredfs.Core, primary string, change func
 	_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: "cp-linked", Trigger: TriggerWorkerCompletion})
 	testutil.FailErr(t, "publish", err)
 	change()
-	promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: map[string]string{"primary": primary}, PrimaryRoot: "primary"})
+	promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: roots, PrimaryRoot: "primary"})
 	testutil.FailErr(t, "promoter", err)
+	promoter.targets.folding = folding
 	preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "cp-linked"})
 	testutil.FailErr(t, "preview", err)
 	return promoter, preview
@@ -321,5 +328,114 @@ func TestLandingRefusesAFolderOutsideTheProject(t *testing.T) {
 		if left, err := os.ReadDir(outside); err != nil || len(left) > 0 {
 			t.Fatalf("outside folder holds %v, %v", left, err)
 		}
+	}
+}
+
+// A root inside another root has its files in both. A landing takes them for one file, so two
+// different changes are refused before anything is written and equal ones land once.
+func TestOneFileInTwoNestedRoots(t *testing.T) {
+	inLib := layeredfs.QualifiedPath{RootID: "lib", Rel: "x"}
+	for _, test := range []struct{ name, outer, inner, want string }{
+		{"two contents", "one", "two", ""},
+		{"edited and deleted", "one", "", ""},
+		{"one content", "same", "same", "same"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			primary := seedProject(t, map[string]string{"lib/x": "base", "y": "kept"})
+			roots := map[string]string{"primary": primary, "lib": filepath.Join(primary, "lib")}
+			core, err := layeredfs.New(layeredfs.Config{ViewID: "nested-view", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{
+				{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}, {ID: "lib", Label: "lib", TrunkPath: roots["lib"]},
+			}})
+			testutil.FailErr(t, "new core", err)
+			t.Cleanup(func() { _ = core.ReleaseView() })
+			for path, body := range map[layeredfs.QualifiedPath]string{inPrimary("lib/x"): test.outer, inLib: test.inner} {
+				if body == "" {
+					testutil.FailErr(t, "worker delete", core.Unlink(path, false))
+					continue
+				}
+				_, err := core.WriteFile(path, []byte(body), 0o640)
+				testutil.FailErr(t, "worker write", err)
+			}
+			promoter, preview := previewRoots(t, core, roots, nil, func() {})
+			if got := len(preview.Conflicts) > 0; got != (test.want == "") {
+				t.Errorf("preview conflicts = %+v", preview.Conflicts)
+			}
+			before := projectState(t, primary, true)
+			dir := filepath.Join(t.TempDir(), "tx")
+			txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "nested"})
+			testutil.FailErr(t, "begin", err)
+			if test.want != "" {
+				_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview})
+				testutil.FailErr(t, "land", err)
+				if got, err := os.ReadFile(filepath.Join(primary, "lib", "x")); err != nil || string(got) != test.want {
+					t.Fatalf("landed %q, %v", got, err)
+				}
+				testutil.FailErr(t, "recover", recoverDir(t, dir))
+			} else {
+				inner := PlannedChange{Path: inLib, Action: ActionDelete}
+				if test.inner != "" {
+					inner = PlannedChange{Path: inLib, Action: ActionWriteRegular, Mode: 0o640, MergedBytes: []byte(test.inner)}
+				}
+				if err := txn.ApplyChanges(t.Context(), roots, []PlannedChange{writeChange("lib/x", test.outer), inner}); !errors.Is(err, ErrSharedTarget) {
+					t.Errorf("landing = %v", err)
+				}
+			}
+			if after := projectState(t, primary, true); !slices.Equal(before, after) {
+				t.Errorf("the project is left as\n%v\nwas\n%v", after, before)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, transactionJournalName)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the landing stays unfinished: %v", err)
+			}
+		})
+	}
+}
+
+// A folder that holds another root goes with what that root deletes in it, once.
+func TestRemovedFolderTakesTheRootInItAlong(t *testing.T) {
+	primary := seedProject(t, map[string]string{"dir/lib/x": "base", "y": "kept"})
+	roots := map[string]string{"primary": primary, "lib": filepath.Join(primary, "dir", "lib")}
+	before := projectState(t, primary, true)
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		deletions := []PlannedChange{{Path: layeredfs.QualifiedPath{RootID: "lib", Rel: "x"}, Action: ActionDelete}, deleteChange("dir")}
+		dir := filepath.Join(t.TempDir(), "tx")
+		txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "outer"})
+		testutil.FailErr(t, "begin", err)
+		testutil.FailErr(t, "land", txn.ApplyChanges(t.Context(), roots, []PlannedChange{deletions[order[0]], deletions[order[1]]}))
+		if _, err := os.Lstat(filepath.Join(primary, "dir")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the folder is still there: %v", err)
+		}
+		testutil.FailErr(t, "undo", txn.Rollback(t.Context()))
+		if after := projectState(t, primary, true); !slices.Equal(before, after) {
+			t.Fatalf("undone landing left\n%v\nwas\n%v", after, before)
+		}
+	}
+}
+
+// A worker's folder can become a link, with the files of the folder gone.
+func TestLandingReplacesAFolderWithALink(t *testing.T) {
+	primary := seedProject(t, map[string]string{"real/a": "a", "old/a": "a"})
+	before := projectState(t, primary, true)
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "to-link-view", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
+	testutil.FailErr(t, "new core", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	testutil.FailErr(t, "worker removes file", core.Unlink(inPrimary("old/a"), false))
+	testutil.FailErr(t, "worker removes folder", core.Unlink(inPrimary("old"), true))
+	_, err = core.Symlink("real", inPrimary("old"))
+	testutil.FailErr(t, "worker links folder", err)
+	promoter, preview := previewView(t, core, primary, func() {})
+	if len(preview.Conflicts) > 0 {
+		t.Fatalf("preview conflicts = %+v", preview.Conflicts)
+	}
+	dir := filepath.Join(t.TempDir(), "tx")
+	txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "to-link"})
+	testutil.FailErr(t, "begin", err)
+	_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview})
+	testutil.FailErr(t, "land", err)
+	if target, err := os.Readlink(filepath.Join(primary, "old")); err != nil || target != "real" {
+		t.Fatalf("landed link = %q, %v", target, err)
+	}
+	testutil.FailErr(t, "recover", recoverDir(t, dir))
+	if after := projectState(t, primary, true); !slices.Equal(before, after) {
+		t.Fatalf("recovered project\n%v\nwas\n%v", after, before)
 	}
 }

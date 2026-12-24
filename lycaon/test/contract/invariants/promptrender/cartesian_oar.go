@@ -725,14 +725,16 @@ func runBoundedWorkerRejectionMatrix(
 					paths = shared
 				}
 				data := map[string]any{
-					"overlay_id":     "result-conflict",
-					"worker":         "parser-fix",
-					"conflict_count": int64(len(paths)) + omitted,
-					"paths":          paths,
-					"paths_omitted":  omitted,
+					"overlay_id":             "result-conflict",
+					"worker":                 "parser-fix",
+					"conflict_count":         int64(len(paths)) + omitted,
+					"paths":                  paths,
+					"paths_omitted":          omitted,
+					"content_conflict_count": int64(len(paths)) + omitted,
 				}
 				if len(shared) > 0 {
-					data["shared_file_paths"] = shared
+					data["shared_file_paths"], data["shared_file_paths_omitted"] = shared, omitted
+					data["content_conflict_count"] = int64(0)
 				}
 				obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "result-conflict"}, &toolrejection.ToolReject{
 					Code: policycode.OverlayPromoteConflict,

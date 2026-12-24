@@ -402,6 +402,11 @@ func renderStructuralGuidanceVariants(
 		data map[string]any
 	}{
 		{"enrich/overlay-parent-rejected", map[string]any{"overlay_id": "ov-1", "parent_id": "ov-0"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "clean"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "opaque"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "shared_target"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "reconciled"}},
+		{"enrich/overlay-ready-advisory", map[string]any{"choice": "overlapping"}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectWarn), "code": "W1", "what": "Warn", "cause": "Cause", "why": "Why", "fix": "Adjust.", "instead": "Stop.", "execution": map[string]any{"not_started": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B1", "what": "Same", "cause": "Same", "why": "Same", "fix": "", "instead": "", "execution": map[string]any{"active": true}}},
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B2", "what": "What", "execution": map[string]any{"observed": true}}},

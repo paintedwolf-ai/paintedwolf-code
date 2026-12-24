@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -24,6 +25,8 @@ type promoteMutation struct {
 	originalMode   os.FileMode
 	target         []byte
 	targetExists   bool
+	// notFile means that a side is a folder or a link, which only a checkpoint can land.
+	notFile bool
 }
 
 func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
@@ -61,6 +64,9 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
+	if action == api.WorkerPromoteResolutionActionKeepTheirs && (notFile(identity.Primary) || notFile(identity.Branch)) {
+		return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
+	}
 	original, originalExists, originalMode, err := readOptionalPromoteFile(identity.Primary)
 	if err != nil {
 		return promoteMutation{}, false, err
@@ -70,7 +76,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	}
 	switch action {
 	case api.WorkerPromoteResolutionActionKeepTheirs:
-		plan.target, err = readPromoteFile(identity.Branch)
+		plan.target, plan.targetExists, err = readWorkerFile(identity.Branch)
 	case "", api.WorkerPromoteResolutionActionKeepBoth:
 		plan.target, err = resolvedPrimaryBytes(original, originalExists, path, res)
 	default:
@@ -80,6 +86,41 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 		return promoteMutation{}, false, err
 	}
 	return plan, true, nil
+}
+
+func notFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && !info.Mode().IsRegular()
+}
+
+// readWorkerFile reads the worker's side of a changed path, which is absent when the worker
+// deleted it.
+func readWorkerFile(path string) ([]byte, bool, error) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, false, nil
+	}
+	body, err := readPromoteFile(path)
+	return body, true, err
+}
+
+// checkpointChoices states resolutions as choices for the checkpoint's own changes.
+func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolution, plans []promoteMutation) map[string]checkpoint.ConflictResolution {
+	written := make(map[string]promoteMutation, len(plans))
+	for _, plan := range plans {
+		written[plan.path] = plan
+	}
+	choices := make(map[string]checkpoint.ConflictResolution, len(paths))
+	for _, path := range paths {
+		choice := checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
+		if plan, writes := written[path]; writes {
+			choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionManualBytes, ManualBytes: plan.target}
+			if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(byPath[path].Action))) == api.WorkerPromoteResolutionActionKeepTheirs {
+				choice = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionApplyWorker}
+			}
+		}
+		choices[path] = choice
+	}
+	return choices
 }
 
 func resolvedPrimaryBytes(original []byte, originalExists bool, path string, res api.WorkerPromoteResolution) ([]byte, error) {

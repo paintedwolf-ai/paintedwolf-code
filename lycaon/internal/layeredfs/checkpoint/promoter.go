@@ -25,6 +25,9 @@ type TargetObservation struct {
 	LinkTarget      string                  `json:"link_target,omitempty"`
 	DirectorySHA256 string                  `json:"directory_sha256,omitempty"`
 	DirEmpty        bool                    `json:"dir_empty,omitempty"`
+
+	// target is the place Path named when it was observed.
+	target layeredfs.QualifiedPath
 }
 
 // PlannedActionKind identifies the promotion operation to execute on the target tree.
@@ -126,9 +129,10 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 
 	targetObs := make(map[string]TargetObservation, len(m.Entries))
 	plan := newTargetPlan(pr.targets, map[string]string{})
+	now := plan.beforeChanges()
 	observedByTarget := make(map[layeredfs.QualifiedPath]TargetObservation, len(m.SourceObservations)+len(m.Entries))
 	observeCached := func(qpath layeredfs.QualifiedPath) (TargetObservation, error) {
-		target, err := plan.locate(qpath)
+		target, err := now.locate(qpath)
 		if err != nil {
 			return TargetObservation{}, err
 		}
@@ -160,26 +164,62 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 
 	groupPrimary := make(map[string]layeredfs.QualifiedPath)
 	evaluated := make(map[layeredfs.QualifiedPath]evaluatedEntry, len(m.Entries))
+	origins, renamed := plan.respelledEntries(m.Entries)
+	land := func(changes ...PlannedChange) error {
+		for _, change := range changes {
+			if err := plan.place(change); err != nil {
+				return err
+			}
+			if change.Action != ActionNoop {
+				planned = append(planned, change)
+			}
+		}
+		return nil
+	}
 	for _, entry := range m.Entries {
+		if renamed[entry.Path] {
+			continue
+		}
+		origin, respelled := origins[entry.Path]
+		if !respelled {
+			origin = entry
+		}
 		cur := TargetObservation{Path: entry.Path, Kind: layeredfs.EntryAbsent}
-		if fresh, err := plan.replacesLinkAbove(entry.Path); err != nil {
+		if fresh, err := plan.replacesLinkAbove(origin.Path); err != nil {
 			return nil, err
 		} else if !fresh {
-			if cur, err = observeCached(entry.Path); err != nil {
+			if cur, err = observeCached(origin.Path); err != nil {
 				return nil, err
 			}
+			cur.Path = entry.Path
 			targetObs[pathKey(entry.Path)] = cur
 		}
+		evaluated[entry.Path] = evaluatedEntry{entry, cur}
+		resolution, resolved := req.Resolutions[entry.Path]
+		if respelled {
+			evaluated[origin.Path] = evaluatedEntry{origin, cur}
+			old, known := req.Resolutions[origin.Path]
+			// Only both spellings together can be kept or changed.
+			if (known && old.Choice == ResolutionKeepTarget) != (resolved && resolution.Choice == ResolutionKeepTarget) {
+				conflicts = append(conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, evaluated)...)
+				continue
+			}
+			if known && !resolved {
+				resolution, resolved = old, true
+			}
+		}
+		if resolved && resolution.Choice == ResolutionKeepTarget {
+			requiresVerify = true
+			continue
+		}
 
-		if cur.Kind == layeredfs.EntryDirectory && (entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced) {
-			observed, err := pr.observeRemovedDirectory(m, entry.Path)
+		removes := respelled || entry.Deleted || entry.Kind == layeredfs.EntryAbsent || entry.DirectoryReplaced
+		if cur.Kind == layeredfs.EntryDirectory && removes {
+			observed, err := pr.observeRemovedDirectory(plan, m, origin.Path)
 			if err != nil {
 				return nil, err
 			}
 			if observed == nil {
-				if resolution, ok := req.Resolutions[entry.Path]; ok && resolution.Choice == ResolutionKeepTarget {
-					continue
-				}
 				conflict := newConflict(entry, cur, ConflictDirectoryReplaced, "directory contains target entries without matching deleted checkpoint bases")
 				conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
 				conflicts = append(conflicts, *conflict)
@@ -188,39 +228,41 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 			maps.Copy(targetObs, observed)
 		}
 
-		change, conflict, mergedThreeWay, err := pr.evaluateEntry(entry, cur, groupPrimary)
+		change, conflict, mergedThreeWay, err := pr.evaluateLanding(entry, origin, cur, groupPrimary)
 		if err != nil {
 			return nil, err
 		}
 		requiresVerify = requiresVerify || mergedThreeWay
-		if res, ok := req.Resolutions[entry.Path]; ok {
-			resolved, rErr := applyConflictResolution(entry, cur, res)
-			if rErr != nil {
-				return nil, rErr
-			}
-			if resolved.Action != ActionNoop {
-				planned = append(planned, resolved)
-				if err := plan.place(resolved); err != nil {
-					return nil, err
-				}
-				evaluated[entry.Path] = evaluatedEntry{entry, cur}
-			}
+		switch {
+		case resolved:
 			requiresVerify = true
-			continue
-		}
-		if conflict != nil {
+			if change, err = resolvedChange(entry, cur, resolution); err != nil {
+				return nil, err
+			}
+		case conflict != nil:
 			conflicts = append(conflicts, *conflict)
 			continue
 		}
-		if change.Action != ActionNoop {
-			planned = append(planned, change)
-		} else {
-			change = keptChange(entry)
+		if respelled {
+			if err := land(PlannedChange{Path: origin.Path, Action: ActionDelete}, change); err != nil {
+				return nil, err
+			}
+			continue
 		}
-		if err := plan.place(change); err != nil {
+		if change.Action == ActionNoop {
+			if err := plan.place(keptChange(entry)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := land(change); err != nil {
 			return nil, err
 		}
-		evaluated[entry.Path] = evaluatedEntry{entry, cur}
+	}
+	for path, resolution := range req.Resolutions {
+		if _, known := evaluated[path]; !known && resolution.Choice == ResolutionManualBytes {
+			return nil, fmt.Errorf("%w: content for %s, which the checkpoint does not change", ErrInvalidManifest, pathKey(path))
+		}
 	}
 	if shared := plan.sharedTargets(); len(shared) > 0 {
 		refused := sharedTargetConflicts(shared, evaluated)
@@ -262,33 +304,34 @@ func validatePreviewOwnership(m Manifest, req PreviewRequest) error {
 	return nil
 }
 
-func applyConflictResolution(entry ManifestEntry, cur TargetObservation, res ConflictResolution) (PlannedChange, error) {
+// resolvedChange states what a choice other than keeping the target lands for an entry.
+func resolvedChange(entry ManifestEntry, cur TargetObservation, res ConflictResolution) (PlannedChange, error) {
 	switch res.Choice {
-	case ResolutionKeepTarget:
-		return PlannedChange{Path: entry.Path, Action: ActionNoop}, nil
 	case ResolutionApplyWorker:
 		if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
 			return PlannedChange{Path: entry.Path, Action: ActionDelete}, nil
 		}
-		return PlannedChange{
-			Path:         entry.Path,
-			Action:       ActionWriteRegular,
-			Mode:         entry.Final.Mode,
-			MergedSHA256: entry.Final.SHA256,
-			Xattrs:       cloneXattrs(entry.Final.Xattrs),
-		}, nil
+		change := keptChange(entry)
+		if entry.DirectoryReplaced || (entry.Kind == layeredfs.EntryDirectory && cur.Kind != layeredfs.EntryDirectory && cur.Kind != layeredfs.EntryAbsent) {
+			change = replacingTree(change)
+		}
+		return change, nil
 	case ResolutionManualBytes:
+		mode := pickMode(0, cur.Mode)
+		if entry.Kind == layeredfs.EntryRegular && !entry.Deleted {
+			mode = pickMode(entry.Final.Mode, mode)
+		}
 		return PlannedChange{
 			Path:         entry.Path,
 			Action:       ActionWriteRegular,
-			Mode:         pickMode(entry.Final.Mode, cur.Mode),
-			MergedBytes:  append([]byte(nil), res.ManualBytes...),
+			Mode:         mode,
+			MergedBytes:  append([]byte{}, res.ManualBytes...),
 			MergedSHA256: sha256Hex(res.ManualBytes),
 			Xattrs:       cloneXattrs(entry.Final.Xattrs),
 		}, nil
-	default:
-		return PlannedChange{}, fmt.Errorf("checkpoint: unsupported resolution choice %q", res.Choice)
+	case ResolutionKeepTarget:
 	}
+	return PlannedChange{}, fmt.Errorf("checkpoint: unsupported resolution choice %q", res.Choice)
 }
 
 func pickMode(a, b fs.FileMode) fs.FileMode {

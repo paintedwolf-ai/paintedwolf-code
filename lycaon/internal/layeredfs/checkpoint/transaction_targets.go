@@ -24,6 +24,9 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 	if beneath, err := txn.beneathLink(root, path); err != nil || beneath {
 		return targetImage{Kind: layeredfs.EntryAbsent}, err
 	}
+	if other, err := txn.inOtherSpelling(root, path); err != nil || other {
+		return targetImage{Kind: layeredfs.EntryAbsent}, err
+	}
 	info, err := root.Lstat(path.Rel)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
@@ -112,6 +115,27 @@ func (txn *Transaction) beneathLink(root *targetRoot, path layeredfs.QualifiedPa
 	return false, nil
 }
 
+// inOtherSpelling reports that the project lists path, or a folder above it, in the spelling of
+// another target.
+func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.QualifiedPath) (bool, error) {
+	if len(txn.respelled) == 0 {
+		return false, nil
+	}
+	differs := func(path layeredfs.QualifiedPath) (bool, error) {
+		if !txn.respelled[path] {
+			return false, nil
+		}
+		names, err := root.names(filepath.Dir(path.Rel))
+		return !slices.Contains(names, filepath.Base(path.Rel)), err
+	}
+	for folder := range foldersAbove(path) {
+		if other, err := differs(folder); err != nil || other {
+			return other, err
+		}
+	}
+	return differs(path)
+}
+
 func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[layeredfs.QualifiedPath]targetImage) error {
 	if _, found := images[path]; found {
 		return nil
@@ -187,10 +211,24 @@ func (txn *Transaction) addTargets(changes []PlannedChange) error {
 			after[path] = img
 		}
 	}
+	// A target that a change takes away and a later one makes again is absent in between.
+	absent := map[layeredfs.QualifiedPath]bool{}
 	for _, change := range changes {
 		if err := txn.planTarget(after, change); err != nil {
 			return err
 		}
+		if !removesTree(change.Action) {
+			continue
+		}
+		for path := range after {
+			absent[path] = absent[path] || path == change.Path || isBeneath(path, change.Path)
+		}
+	}
+	prior := func(path layeredfs.QualifiedPath) []targetImage {
+		if absent[path] && before[path].Kind != layeredfs.EntryAbsent && after[path].Kind != layeredfs.EntryAbsent {
+			return []targetImage{{Kind: layeredfs.EntryAbsent}}
+		}
+		return nil
 	}
 	for i := range txn.journal.Targets {
 		target := &txn.journal.Targets[i]
@@ -216,7 +254,7 @@ func (txn *Transaction) addTargets(changes []PlannedChange) error {
 			}
 		}
 		txn.index[path] = idx
-		txn.journal.Targets = append(txn.journal.Targets, targetUndo{Path: path, Before: image, After: after[path]})
+		txn.journal.Targets = append(txn.journal.Targets, targetUndo{Path: path, Before: image, After: after[path], Prior: prior(path)})
 	}
 	txn.journal.PendingSlots = nil
 	return txn.saveJournal(txn.journal)

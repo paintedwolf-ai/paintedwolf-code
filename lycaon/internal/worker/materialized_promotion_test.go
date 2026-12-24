@@ -464,16 +464,11 @@ func TestAuthorizedPromoteGitDirsIsRootScoped(t *testing.T) {
 	}
 }
 
-// The project replaces a folder with a link to another while a worker edits a file in both. Neither
-// the automatic resolutions nor two explicit ones may land both edits: one is chosen, or nothing
-// is written.
-func TestPromoteChoosesOneOfTwoPathsToOneFile(t *testing.T) {
+// completedWorkerResult runs a worker that changes its own copy of source, and returns the service
+// that lands the result.
+func completedWorkerResult(t *testing.T, source string, work func(branch string)) (*MergeService, string) {
+	t.Helper()
 	ctx := t.Context()
-	source := t.TempDir()
-	for _, folder := range []string{"new", "old"} {
-		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(source, folder), 0o755))
-		testutil.FailErr(t, "seed "+folder, os.WriteFile(filepath.Join(source, folder, "a.txt"), []byte("base\n"), 0o644))
-	}
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", source)
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
@@ -497,16 +492,31 @@ func TestPromoteChoosesOneOfTwoPathsToOneFile(t *testing.T) {
 	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
 	testutil.FailErr(t, "claim branch", err)
 	task.ClaimToken = next.ClaimToken
-	for _, folder := range []string{"new", "old"} {
-		testutil.FailErr(t, "worker edits "+folder, os.WriteFile(filepath.Join(task.WorkspaceRoot, folder, "a.txt"), []byte(folder+" edit\n"), 0o644))
-	}
+	work(task.WorkspaceRoot)
 	if won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("complete: won=%v err=%v", won, err)
 	}
+	return &MergeService{Queue: queue, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir}, id
+}
+
+// The project replaces a folder with a link to another while a worker edits a file in both. Neither
+// the automatic resolutions nor two explicit ones may land both edits: one is chosen, or nothing
+// is written.
+func TestPromoteChoosesOneOfTwoPathsToOneFile(t *testing.T) {
+	ctx := t.Context()
+	source := t.TempDir()
+	for _, folder := range []string{"new", "old"} {
+		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(source, folder), 0o755))
+		testutil.FailErr(t, "seed "+folder, os.WriteFile(filepath.Join(source, folder, "a.txt"), []byte("base\n"), 0o644))
+	}
+	service, id := completedWorkerResult(t, source, func(branch string) {
+		for _, folder := range []string{"new", "old"} {
+			testutil.FailErr(t, "worker edits "+folder, os.WriteFile(filepath.Join(branch, folder, "a.txt"), []byte(folder+" edit\n"), 0o644))
+		}
+	})
 	testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(source, "old")))
 	testutil.FailErr(t, "link folder", os.Symlink("new", filepath.Join(source, "old")))
 
-	service := &MergeService{Queue: queue, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir}
 	preview, err := service.PreviewForSession(ctx, "parent", id, "full", nil)
 	testutil.FailErr(t, "preview", err)
 	if len(preview.Conflicts) != 2 || len(preview.CleanPaths) != 0 {
@@ -542,5 +552,78 @@ func TestPromoteChoosesOneOfTwoPathsToOneFile(t *testing.T) {
 	}
 	if body, err := os.ReadFile(filepath.Join(source, "new", "a.txt")); err != nil || string(body) != "old edit\n" {
 		t.Fatalf("landed %q, %v", body, err)
+	}
+}
+
+// A choice for a file in a folder that replaces a link lands in that folder. The file that the link
+// led to was not touched by the worker and stays the project's.
+func TestPromoteChoiceLandsInAReplacedLinkedFolder(t *testing.T) {
+	for name, resolution := range map[string]api.WorkerPromoteResolution{
+		"keep theirs":    {Path: "linked/a.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs},
+		"merged content": {Path: "linked/a.txt", Action: api.WorkerPromoteResolutionActionKeepBoth, Content: "worker\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			source := t.TempDir()
+			testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(source, "real"), 0o755))
+			testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(source, "real", "a.txt"), []byte("project\n"), 0o644))
+			testutil.FailErr(t, "link folder", os.Symlink("real", filepath.Join(source, "linked")))
+			before, err := os.Stat(filepath.Join(source, "real", "a.txt"))
+			testutil.FailErr(t, "stat before", err)
+			service, id := completedWorkerResult(t, source, func(branch string) {
+				testutil.FailErr(t, "worker removes link", os.Remove(filepath.Join(branch, "linked")))
+				testutil.FailErr(t, "worker creates folder", os.Mkdir(filepath.Join(branch, "linked"), 0o755))
+				testutil.FailErr(t, "worker writes", os.WriteFile(filepath.Join(branch, "linked", "a.txt"), []byte("worker\n"), 0o644))
+			})
+			result, err := service.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{resolution}})
+			testutil.FailErr(t, "promote", err)
+			if result.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promotion = %+v", result)
+			}
+			for rel, want := range map[string]string{"real/a.txt": "project\n", "linked/a.txt": "worker\n"} {
+				if body, err := os.ReadFile(filepath.Join(source, rel)); err != nil || string(body) != want {
+					t.Errorf("%s = %q, %v, want %q", rel, body, err, want)
+				}
+			}
+			after, err := os.Stat(filepath.Join(source, "real", "a.txt"))
+			testutil.FailErr(t, "stat after", err)
+			if !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+				t.Error("the landing wrote a file the worker did not touch")
+			}
+			if info, err := os.Lstat(filepath.Join(source, "linked")); err != nil || !info.IsDir() {
+				t.Errorf("linked = %v, %v, want a folder", info, err)
+			}
+		})
+	}
+}
+
+// Either of an edit and a deletion that meet in one place can be the one that lands.
+func TestPromoteLandsTheChosenOfAnEditAndADeletion(t *testing.T) {
+	for kept, want := range map[string]string{"new/a.txt": "new edit\n", "old/a.txt": ""} {
+		t.Run(kept, func(t *testing.T) {
+			source := t.TempDir()
+			for _, folder := range []string{"new", "old"} {
+				testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(source, folder), 0o755))
+				testutil.FailErr(t, "seed "+folder, os.WriteFile(filepath.Join(source, folder, "a.txt"), []byte("base\n"), 0o644))
+			}
+			service, id := completedWorkerResult(t, source, func(branch string) {
+				testutil.FailErr(t, "worker edits", os.WriteFile(filepath.Join(branch, "new", "a.txt"), []byte("new edit\n"), 0o644))
+				testutil.FailErr(t, "worker deletes", os.Remove(filepath.Join(branch, "old", "a.txt")))
+			})
+			testutil.FailErr(t, "remove folder", os.RemoveAll(filepath.Join(source, "old")))
+			testutil.FailErr(t, "link folder", os.Symlink("new", filepath.Join(source, "old")))
+			dropped := map[string]string{"new/a.txt": "old/a.txt", "old/a.txt": "new/a.txt"}[kept]
+			result, err := service.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{
+				{Path: kept, Action: api.WorkerPromoteResolutionActionKeepTheirs}, {Path: dropped, Action: api.WorkerPromoteResolutionActionDrop},
+			}})
+			testutil.FailErr(t, "promote", err)
+			if result.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promotion = %+v", result)
+			}
+			body, err := os.ReadFile(filepath.Join(source, "new", "a.txt"))
+			if want == "" && !errors.Is(err, os.ErrNotExist) || want != "" && (err != nil || string(body) != want) {
+				t.Fatalf("landed %q, %v, want %q", body, err, want)
+			}
+		})
 	}
 }

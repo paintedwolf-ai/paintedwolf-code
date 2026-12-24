@@ -144,6 +144,8 @@ type promotionTargets struct {
 	roots           map[string]string
 	recordPostimage func(layeredfs.QualifiedPath, *os.File) error
 	ops             *SourceOps
+	// folding replaces the probe of how a root's volume compares names.
+	folding func(dir string) layeredfs.NameFolding
 
 	mu    sync.Mutex
 	held  map[string]*targetRoot
