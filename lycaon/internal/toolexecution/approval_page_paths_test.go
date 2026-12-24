@@ -126,7 +126,7 @@ func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
 		t.Fatalf("url capture targets = %#v, want declared and empty", url)
 	}
 	write := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": " downloads "}, nil)
-	want = append(want, hitl.NativePathTarget{Path: "downloads", Write: true})
+	want = append(want, hitl.NativePathTarget{Path: "downloads", Write: true, Folder: true})
 	if !reflect.DeepEqual(write, want) {
 		t.Fatalf("capture with download_dir targets = %+v, want %+v", write, want)
 	}
