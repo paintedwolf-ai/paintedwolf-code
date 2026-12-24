@@ -78,6 +78,11 @@ def declared_variable(name, declaration):
     return name in declaration["names"] or name.startswith(tuple(declaration["prefixes"]))
 
 
+def comparable_variable(name, declaration):
+    return (name in declaration.get("comparable_names", ())
+            or name.startswith(tuple(declaration.get("comparable_prefixes", ()))))
+
+
 def execution_environment(environment, declaration=None):
     """Shared verification receives only declared inputs, so agent sessions and their secrets never
     reach tests or split otherwise identical requests.
@@ -180,9 +185,12 @@ def catalog():
         if not isinstance(recipe.get("report_all_failures", False), bool):
             raise ValueError(f"verification {name} declares report_all_failures as a boolean")
     environment = value["environment"]
-    if (not isinstance(environment, dict) or set(environment) != {"names", "prefixes"}
+    if (not isinstance(environment, dict) or not {"names", "prefixes"}.issubset(environment)
+            or set(environment) - {"names", "prefixes", "comparable_names", "comparable_prefixes"}
             or not all(isinstance(items, list) and all(isinstance(item, str) and item for item in items)
-                       for items in environment.values())):
+                       for items in environment.values())
+            or any(not declared_variable(name, environment) for name in environment.get("comparable_names", ()))
+            or any(prefix not in environment["prefixes"] for prefix in environment.get("comparable_prefixes", ()))):
         raise ValueError("the verification environment declares names and prefixes")
     if not valid_fuzz(value["fuzz"]):
         raise ValueError("the fuzz section declares tags, smoke_seconds and seconds per ./package target")

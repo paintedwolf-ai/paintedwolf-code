@@ -14,10 +14,10 @@ from artifact_paths import artifact_root, bin_dir
 from verification_lifecycle.completion import digest as receipt_digest, sealed_receipt
 from verification_lifecycle.provenance import (
     actual_tools,
+    authoritative_tool_spec,
     git_output,
     pinned_tools,
     platform_identity,
-    required_tool_names,
     resolve_revision_and_base,
     safe_environment_summary,
     stage_identities,
@@ -317,7 +317,7 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
         verify_worktree_inputs(root_path, targets, selection, data=data)
         revision = resolve_revision_and_base(root_path, environment, strict=True)
         needed, _ = required_worktree_inputs(plan["names"], selection, data=data)
-        tool_names = required_tool_names(plan["stages"], needed)
+        tool_names, python_suites = authoritative_tool_spec(plan["stages"], data, needed)
         current_prov = {
             "names": list(plan["names"]),
             "selection": list(selection),
@@ -327,7 +327,9 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
             "platform": platform_identity(),
             "tool_names": tool_names,
             "pinned_tools": pinned_tools(root_path, tool_names),
-            "actual_tools": actual_tools(_resolve_task_binary(root_path, binary, environment), environment, tool_names),
+            "actual_tools": actual_tools(
+                root_path, _resolve_task_binary(root_path, binary, environment), environment, tool_names, python_suites
+            ),
             "environment": current_env_summary,
             "staged_worktree_inputs": staged_worktree_identities(root_path, plan["names"], selection, data=data),
             "stages": stage_identities(plan["stages"], data, effective_env),

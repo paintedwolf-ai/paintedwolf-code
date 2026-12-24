@@ -17,11 +17,21 @@ from verification_tests import support
 class ComparisonExecutionTests(support.BatchFixture):
     def setUp(self):
         super().setUp()
+        self.catalog["environment"]["comparable_names"] = [
+            "PATH", "HOME", "TMPDIR", "USER", "LANG",
+            "GOCACHE", "GOMODCACHE", "GOTMPDIR", "GOFLAGS", "GOTOOLCHAIN",
+            "PW_TEST_WORKERS", "PW_TEST_CAPACITY", "PW_CHANGE_BASE",
+            "PW_ARTIFACT_ROOT", "PW_TEST_ARTIFACT_ROOT", "PW_LOCK_ROOT",
+            "PW_HOST_TMPDIR", "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
+            "FIXTURE_CALLS", "FIXTURE_HOLD", "FIXTURE_RELEASE",
+        ]
+        self.catalog["environment"]["comparable_prefixes"] = ["LC_", "XDG_"]
+        self.save_catalog()
         self.git("branch", "-M", "main")
         (self.repo / "scripts" / "extra_tool.py").write_text("VALUE = 1\n")
         (self.repo / "docs").mkdir(exist_ok=True)
         (self.repo / "docs" / "notes.md").write_text("Initial note.\n")
-        self.git("add", "scripts/extra_tool.py", "docs/notes.md")
+        self.git("add", "scripts/verification-plan.json", "scripts/extra_tool.py", "docs/notes.md")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Add cross-language and prose fixtures")
         self.queue.resume()

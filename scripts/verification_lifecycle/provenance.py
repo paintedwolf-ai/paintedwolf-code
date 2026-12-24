@@ -18,6 +18,7 @@ from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.worktree_inputs import required_worktree_inputs
 from verification_plan import (
     catalog,
+    comparable_variable,
     execution_environment,
     flag_tags,
     host_glibc,
@@ -25,25 +26,8 @@ from verification_plan import (
 )
 from verification_resources import capacity, profile, worker_budget
 
-# Positively identified nonsecret, repo-local variables from the catalog's declared environment.
-# Any declared variable outside this set is never stored or hashed and marks comparison unverified.
-SAFE_COMPARISON_ENV_NAMES = frozenset({
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TZ", "LANG",
-    "COMMAND_MODE", "__CF_USER_TEXT_ENCODING", "CC", "CXX", "SDKROOT",
-    "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CI", "BENCHMARK",
-    "RUSTFLAGS", "RUSTDOCFLAGS", "NODE_OPTIONS",
-    "GOTOOLCHAIN", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTMPDIR", "GOENV",
-    "GOFLAGS", "GOOS", "GOARCH", "GOMAXPROCS", "GO_TEST_P", "GO_TEST_PARALLEL",
-    "CGO_ENABLED", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS",
-    "CARGO_HOME", "CARGO_TARGET_DIR", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUST_BACKTRACE", "RUST_LOG",
-    "BUN_INSTALL",
-    "PW_TEST_WORKERS", "PW_TEST_CAPACITY", "PW_TEST_HOST", "PW_GO_SHARD", "PW_CHANGE_BASE",
-    "PW_ARTIFACT_ROOT", "PW_TEST_ARTIFACT_ROOT", "PW_LOCK_ROOT", "PW_BIN_DIR", "PW_BUILD_DIR",
-    "PW_COMPILER_CACHE_DIR", "PW_HOST_TMPDIR", "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
-    "PW_VITEST_MAX_WORKERS", "PW_FUZZ_WORKERS",
-    "PW_TEST_SNAPSHOT_CAPTURE_ATTEMPTS", "PW_TEST_SNAPSHOT_LOCK_TIMEOUT",
-})
-SAFE_COMPARISON_ENV_PREFIXES = ("LC_", "XDG_", "FIXTURE_")
+# Resource lock families whose host tools are authoritatively resolvable for local comparison.
+AUTHORITATIVE_LOCKS = frozenset({"go", "frontend", "rust", "runner", "lint"})
 HASH_CHUNK_BYTES = 65536
 
 
@@ -124,18 +108,15 @@ def platform_identity():
     }
 
 
-def _is_safe_env_key(key):
-    return key in SAFE_COMPARISON_ENV_NAMES or key.startswith(SAFE_COMPARISON_ENV_PREFIXES)
-
-
 def safe_environment_summary(environment, declaration=None):
-    """Digest positively identified safe nonsecret variables; never store raw values or hash unsupported keys."""
+    """Digest catalog-eligible nonsecret variables; unknowns default to unsupported without storing or hashing."""
+    declaration = declaration if declaration is not None else catalog()["environment"]
     declared = execution_environment(environment, declaration)
     safe = {}
     unsupported = []
     for key in sorted(declared):
         value = declared[key]
-        if _is_safe_env_key(key):
+        if comparable_variable(key, declaration):
             safe[key] = value
         elif value:
             unsupported.append(key)
@@ -167,17 +148,48 @@ def _resolved_file_sha256(path):
     return str(target), file_sha256(target)
 
 
-def required_tool_names(stages, needed_inputs):
-    """Derive required host tool names from resolved stages and catalog worktree input owners."""
+def authoritative_tool_spec(stages, data, needed_inputs):
+    """Derive host tool families from stage resource locks and worktree input declarations."""
+    locks = set()
+    for stage in stages:
+        stage_locks = set(profile(stage, data).get("locks") or ())
+        unsupported = sorted(stage_locks - AUTHORITATIVE_LOCKS)
+        if unsupported:
+            raise ValueError(
+                f"stage {stage['name']} depends on external runtime lock(s): {', '.join(unsupported)}"
+            )
+        locks |= stage_locks
     tools = ["git"]
-    if any(stage.get("kind") == "go" for stage in stages):
+    if "go" in locks or "lint" in locks or not locks or any(s.get("kind") == "go" for s in stages):
         tools.append("go")
-    if "node_modules" in needed_inputs:
+    if "frontend" in locks or "node_modules" in needed_inputs:
         tools.extend(["bun", "node"])
-    if "shell_resources" in needed_inputs or any(
-            stage.get("name") in {"den:test:rust", "decide:test"} for stage in stages):
+    if "rust" in locks or "shell_resources" in needed_inputs:
         tools.extend(["cargo", "rustc"])
-    return tools
+    python_suites = [s["name"] for s in stages if "runner" in (profile(s, data).get("locks") or ())]
+    return sorted(dict.fromkeys(tools)), sorted(set(python_suites))
+
+
+def _prepared_python_suites(root, suite_names):
+    if not suite_names:
+        return {}
+    import coverage_policy
+    from toolchain import python_tools
+    suites = coverage_policy.python_suites()
+    resolved = {}
+    for name in suite_names:
+        suite = suites.get(name)
+        if not suite or not suite.get("requirements"):
+            raise ValueError(f"python suite {name} has no authoritative requirements declaration")
+        req_path = Path(root) / suite["requirements"]
+        if not req_path.is_file():
+            raise ValueError(f"missing requirements declaration for {name}: {req_path}")
+        packages_dir = python_tools.prepared(req_path)
+        resolved[name] = {
+            "requirements_sha256": file_sha256(req_path),
+            "packages_dir": str(Path(packages_dir).resolve(strict=True)),
+        }
+    return resolved
 
 
 def pinned_tools(root, tool_names):
@@ -201,7 +213,7 @@ def pinned_tools(root, tool_names):
     return pins
 
 
-def actual_tools(binary, environment, tool_names):
+def actual_tools(root, binary, environment, tool_names, python_suites=()):
     tools = {
         "python": {"path": str(Path(sys.executable).resolve(strict=True)), "version": sys.version},
     }
@@ -219,6 +231,8 @@ def actual_tools(binary, environment, tool_names):
         except OSError as error:
             raise ValueError(f"tool {name} at {found} cannot be represented safely: {error}") from error
         tools[name] = {"path": tool_path, "sha256": tool_sha}
+    if python_suites:
+        tools["python_suites"] = _prepared_python_suites(root, python_suites)
     return tools
 
 
@@ -346,7 +360,7 @@ def capture_submission_provenance(root, binary, arguments, plan, environment, da
         root_path = Path(root).resolve()
         cli = request_selection(arguments)
         needed, _ = required_worktree_inputs(plan["names"], cli, data=data)
-        tool_names = required_tool_names(plan["stages"], needed)
+        tool_names, python_suites = authoritative_tool_spec(plan["stages"], data, needed)
         revision = resolve_revision_and_base(root_path, environment, strict=False)
         prov = {
             "version": 1,
@@ -360,7 +374,7 @@ def capture_submission_provenance(root, binary, arguments, plan, environment, da
             "capacity": capacity(),
             "platform": platform_identity(),
             "tool_names": tool_names,
-            "actual_tools": actual_tools(binary, environment, tool_names),
+            "actual_tools": actual_tools(root_path, binary, environment, tool_names, python_suites),
             "environment": safe_environment_summary(environment, data["environment"]),
             "stages": stage_identities(plan["stages"], data, environment),
             **revision,
@@ -388,7 +402,7 @@ def receipt_metadata(request, data, source_commit, source_tree, selections, snap
         prov["source_commit"] = source_commit
         prov["source_tree"] = source_tree
         needed, _ = required_worktree_inputs(request["plan"]["names"], selection, data=data)
-        tool_names = required_tool_names(request["plan"]["stages"], needed)
+        tool_names, _ = authoritative_tool_spec(request["plan"]["stages"], data, needed)
         prov["tool_names"] = tool_names
         prov["pinned_tools"] = pinned_tools(snapshot_root, tool_names)
         prov["staged_worktree_inputs"] = staged_worktree_identities(
