@@ -2,6 +2,7 @@ package scope
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -248,6 +250,28 @@ func (m *Service) SettingsPath(ctx context.Context, sess *api.Session) string {
 
 func (m *Service) SettingsRoots(ctx context.Context, sess *api.Session) []string {
 	return m.SurfaceRoots(ctx, projectcontrib.SurfaceProjectSettings, sess)
+}
+
+// LocateFormatError states where an overlay format error's file is, in the
+// project or in the checkout the session works in.
+func (m *Service) LocateFormatError(ctx context.Context, sess *api.Session, err error) error {
+	var format *settingsoverlay.FormatError
+	if m == nil || sess == nil || !errors.As(err, &format) {
+		return err
+	}
+	roots := m.ProjectRoots(ctx, sess.ProjectID)
+	if located := project.LocateFormatError(err, sess.ProjectID, roots); located != err { //nolint:errorlint // An unlocated error comes back as the same value.
+		return located
+	}
+	binding, bound, bindingErr := m.Binding(ctx, sess)
+	if bindingErr != nil || !bound {
+		return err
+	}
+	located := project.LocateFormatError(err, sess.ProjectID, project.SubstituteWorktreeRoots(roots, binding))
+	if errors.As(located, &format) && format.File != nil {
+		format.File.WorktreeID = binding.ID
+	}
+	return located
 }
 
 func (m *Service) PromptRoots(ctx context.Context, sess *api.Session) []string {

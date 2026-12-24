@@ -17746,6 +17746,10 @@ components:
           items:
             $ref: '#/components/schemas/NoticeAction'
           description: Structured in-app destinations for the remedy; clients never infer them from copy.
+        open_target:
+          x-go-pointer: true
+          $ref: '#/components/schemas/NavigationTarget'
+          description: The file the `open_file` action opens.
         tier:
           $ref: '#/components/schemas/NoticeTier'
           description: Host-declared tier for the underlying notice; always `non_catastrophic` on an HTTP error body, which requires a request the user was able to make.
@@ -23525,6 +23529,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NoticeAction'
+        open_target:
+          x-go-pointer: true
+          $ref: '#/components/schemas/NavigationTarget'
+          description: The file the `open_file` action opens.
         tier:
           $ref: '#/components/schemas/NoticeTier'
           description: 'Host-declared tier. Always `non_catastrophic` here: a condition that blocks the app cannot be delivered on a session event, because that needs a session the user cannot reach.'
@@ -31375,6 +31383,7 @@ components:
         - extension_suggestion_invalid
         - overlay_format_unsupported
         - overlay_format_invalid
+        - overlay_format_unreadable
         - project_settings_need_repair
         - project_limits_device_only
         - project_spend_looser
@@ -31641,6 +31650,67 @@ components:
         - prompt_retry
         - prompt_keep_going
         - prompt_rewind_and_retry
+        - open_file
+    NavigationEntryKind:
+      type: string
+      description: Navigable project filesystem entry identity.
+      enum:
+        - file
+        - folder
+    NavigationTarget:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - project_id
+        - root_id
+        - path
+        - entry_kind
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+        file_id:
+          type: string
+          format: uuid
+          description: Host-recorded logical identity for a file outside the project folders.
+        location_id:
+          type: string
+          format: uuid
+          description: Host-recorded visible chat location identifier that admitted an outside target.
+        entry_kind:
+          $ref: '#/components/schemas/NavigationEntryKind'
+        worker_id:
+          type: string
+          format: uuid
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this target belongs to a worker's own copy of the project.
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at resolution time.
+        checkpoint_id:
+          type: string
+          pattern: ^\S*$
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+          description: Verified repository identifier when the target belongs to an attached Git repository.
+        worktree_id:
+          type: string
+          format: uuid
+          description: Verified registered checkout identifier when the target belongs to a Git checkout.
+        revision:
+          type: string
+          maxLength: 128
+          description: Captured revision or immutable Git object identifier for historical navigation.
     NoticeTier:
       type: string
       enum:
@@ -32238,6 +32308,9 @@ components:
         - grounding_escalated
         - host_fault
         - model_refused
+        - overlay_format_invalid
+        - overlay_format_unreadable
+        - overlay_format_unsupported
         - project_mutation_in_progress
         - prompt_failed
         - prompt_file_limit
@@ -34787,66 +34860,6 @@ components:
           $ref: '#/components/schemas/LoopbackPublishedContainer'
         description:
           type: string
-    NavigationEntryKind:
-      type: string
-      description: Navigable project filesystem entry identity.
-      enum:
-        - file
-        - folder
-    NavigationTarget:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - project_id
-        - root_id
-        - path
-        - entry_kind
-      properties:
-        project_id:
-          type: string
-          format: uuid
-        root_id:
-          type: string
-          format: uuid
-        path:
-          type: string
-        file_id:
-          type: string
-          format: uuid
-          description: Host-recorded logical identity for a file outside the project folders.
-        location_id:
-          type: string
-          format: uuid
-          description: Host-recorded visible chat location identifier that admitted an outside target.
-        entry_kind:
-          $ref: '#/components/schemas/NavigationEntryKind'
-        worker_id:
-          type: string
-          format: uuid
-        workspace_key:
-          type: string
-          format: uuid
-          description: Worker workspace key when this target belongs to a worker's own copy of the project.
-        incarnation:
-          type: string
-          description: Opaque incarnation token of the worker workspace at resolution time.
-        checkpoint_id:
-          type: string
-          pattern: ^\S*$
-          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
-        repo_id:
-          type: string
-          pattern: ^[a-zA-Z0-9_-]+$
-          description: Verified repository identifier when the target belongs to an attached Git repository.
-        worktree_id:
-          type: string
-          format: uuid
-          description: Verified registered checkout identifier when the target belongs to a Git checkout.
-        revision:
-          type: string
-          maxLength: 128
-          description: Captured revision or immutable Git object identifier for historical navigation.
     ViewWorkerFile:
       x-go-generate: true
       type: object

@@ -19,19 +19,18 @@ func EnsureCurrentFormat(root string) error {
 		return fmt.Errorf("%w: an overlay root is required", ErrFormatInvalid)
 	}
 	path := FormatPath(root)
-	before, err := os.ReadFile(path)
-	existed := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	before, existed, err := readFormatFile(path)
+	if err != nil {
 		return err
 	}
 	doc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 	if existed {
-		format, err := parseFormat(before)
+		format, err := parseFormat(path, before)
 		if err != nil {
 			return err
 		}
 		if format > MaxFormat {
-			return ErrFormatTooNew
+			return &FormatError{Path: path, Fault: FormatFaultTooNew, Found: format, Minimum: 1}
 		}
 		if format == MaxFormat {
 			return nil
@@ -41,9 +40,6 @@ func EnsureCurrentFormat(root string) error {
 		}
 	}
 	mapping := doc.Content[0]
-	if mapping.Kind != yaml.MappingNode {
-		return fmt.Errorf("%w: %s must be a mapping", ErrFormatInvalid, path)
-	}
 	var marker *yaml.Node
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value == "overlay_format" {

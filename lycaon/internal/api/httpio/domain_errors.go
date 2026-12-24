@@ -64,17 +64,14 @@ func (s *Responder) PathError(w http.ResponseWriter, r *http.Request, err error)
 	}
 }
 
-// OverlayFormatError maps an overlay format refusal to its wire code.
-// Reports whether it handled err.
+// OverlayFormatError writes an overlay format refusal with the file, its fault
+// and the formats allowed. Reports whether it handled err.
 func (s *Responder) OverlayFormatError(w http.ResponseWriter, err error) bool {
-	switch {
-	case errors.Is(err, settingsoverlay.ErrFormatTooNew):
-		s.Fail(w, wire.ApiErrorCodeOverlayFormatUnsupported, "the project overlay format is newer than this app")
-		return true
-	case errors.Is(err, settingsoverlay.ErrFormatInvalid):
-		s.Fail(w, wire.ApiErrorCodeOverlayFormatInvalid, "the project overlay format declaration is invalid")
-		return true
-	default:
+	var format *settingsoverlay.FormatError
+	if !errors.As(err, &format) {
 		return false
 	}
+	code := wire.ApiErrorCode(format.NoticeCode())
+	WriteJSON(w, code.HTTPStatus(), s.ErrorResponse(code, format.NoticeContext(), format.Error()))
+	return true
 }

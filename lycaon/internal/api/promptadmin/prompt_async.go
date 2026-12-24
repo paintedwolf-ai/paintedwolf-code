@@ -53,6 +53,7 @@ func (s *Execution) PublishTurnFailure(ctx context.Context, sessionID string, er
 		return
 	}
 	projectKey := sess.ProjectID
+	err = s.Sessions.Workspace.LocateFormatError(ctx, sess, err)
 	hostErr := renderPromptHostError(s.responses.Notices, err, failedTurnProgress(ctx, s.TranscriptQueries, sessionID))
 	s.EventPublisher.PublishSessionHostError(ctx, projectKey, sessionID, hostErr)
 }

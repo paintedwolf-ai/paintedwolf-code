@@ -15,7 +15,7 @@ import type { setShellNoticeActionSinks } from "../../notices/notice-actions.ts"
 const seams = vi.hoisted(() => ({
   attachment: null as unknown as Parameters<typeof registerComposerAttachmentSink>[0],
   status: null as Parameters<typeof setStatusChipNavigationSink>[0], notice: null as Parameters<typeof setShellNoticeActionSinks>[0],
-  detach: vi.fn(), itemMirror: vi.fn(), workspaceMirror: vi.fn(),
+  reportError: vi.fn(), detach: vi.fn(), itemMirror: vi.fn(), workspaceMirror: vi.fn(),
 }));
 vi.mock("../../chat/composer/add-to-chat.ts", () => ({ registerComposerAttachmentSink: (p: typeof seams.attachment) => { seams.attachment = p; return seams.detach; } }));
 vi.mock("../../chat/status/status-navigation-sink.ts", async (original) => {
@@ -38,6 +38,10 @@ vi.mock("../../notices/notice-actions.ts", async (original) => {
     },
   };
 });
+vi.mock("../../platform/connection/app-connection.ts", async (original) => ({
+  ...(await original<typeof import("../../platform/connection/app-connection.ts")>()),
+  noticeReporterFor: () => ({ reportError: seams.reportError, publish: vi.fn() }),
+}));
 vi.mock("../../platform/windows/item-windows.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/item-windows.ts")>()), startItemWindowViewMirror: seams.itemMirror }));
 vi.mock("../../platform/windows/workspace-view-registry.ts", async (original) => ({ ...(await original<typeof import("../../platform/windows/workspace-view-registry.ts")>()), startWorkspaceViewPresentationMirror: seams.workspaceMirror }));
 
@@ -52,7 +56,7 @@ describe("shell navigation sink lifetime", () => {
       resumeSession: vi.fn(async () => undefined), openWorkers: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(),
       openSettings: vi.fn(), selectContextSection: vi.fn() };
     const view = render(() => {
-      installShellNavigationSinks({ shell, appStore, projects: { byId: () => ({ roots: [{ id: "root" }] }) } as never,
+      installShellNavigationSinks({ shell, appStore, projects: { byId: () => ({ roots: [{ id: "root", path: "/project" }] }) } as never,
         activeChat: () => ({ projectId: "project", sessionId: "session" }), showNoProviderBanner: () => false, ...calls });
       return null;
     });
@@ -62,7 +66,7 @@ describe("shell navigation sink lifetime", () => {
     seams.status?.({ kind: "settings", section: "providers" });
     expect(calls.openStageWithPlacement).toHaveBeenCalledWith("security", "routed"); expect(calls.selectContextSection).toHaveBeenCalledWith("trust");
     expect(seams.attachment.sessionId()).toBe("session"); expect(seams.attachment.projectId()).toBe("project");
-    expect(seams.attachment.projectRoots()).toEqual([{ id: "root" }]); expect(seams.attachment.blockReason()).toBeNull();
+    expect(seams.attachment.projectRoots()).toEqual([{ id: "root", path: "/project" }]); expect(seams.attachment.blockReason()).toBeNull();
     seams.attachment.reveal(); expect(calls.setNav).toHaveBeenCalledWith("projects"); expect(calls.closeSearch).toHaveBeenCalledOnce();
     const lookup = () => ({ roots: [{ id: "root", path: "/repo", label: "repo", is_primary: true }] });
     await loadWorktreeInventory({ listGitWorktrees: async () => ({
@@ -82,6 +86,14 @@ describe("shell navigation sink lifetime", () => {
     }, { lookup });
     flush();
     expect(resolveGitWorktreeTarget(appStore.state, "other-project", "repo-1")).toBe("wt-1");
+    calls.openStageWithPlacement.mockClear();
+    const file = { project_id: "project", root_id: "root", path: ".paintedwolf/overlay.yaml", entry_kind: "file" as const };
+    seams.notice?.openFile?.({ ...file, root_id: "detached" });
+    await vi.waitFor(() => expect(seams.reportError).toHaveBeenCalledOnce());
+    expect(calls.openStageWithPlacement).not.toHaveBeenCalled();
+    seams.notice?.openFile?.(file);
+    await vi.waitFor(() => expect(calls.openStageWithPlacement).toHaveBeenCalledWith("files", "routed"));
+    expect(seams.reportError).toHaveBeenCalledOnce();
     await openSourceLocation({
       projectId: "project",
       rootId: "root",

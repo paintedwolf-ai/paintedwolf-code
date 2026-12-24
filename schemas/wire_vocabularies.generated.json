@@ -219,6 +219,7 @@
         "extension_suggestion_invalid",
         "overlay_format_unsupported",
         "overlay_format_invalid",
+        "overlay_format_unreadable",
         "project_settings_need_repair",
         "project_limits_device_only",
         "project_spend_looser",
@@ -2319,7 +2320,8 @@
         "retry_contribution_frame",
         "prompt_retry",
         "prompt_keep_going",
-        "prompt_rewind_and_retry"
+        "prompt_rewind_and_retry",
+        "open_file"
       ]
     },
     "NoticeScope": {

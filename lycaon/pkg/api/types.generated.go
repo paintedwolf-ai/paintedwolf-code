@@ -4233,6 +4233,8 @@ type ErrorResponse struct {
 	SuggestedAction string `json:"suggested_action,omitempty"`
 	// Structured in-app destinations for the remedy; clients never infer them from copy.
 	Actions []NoticeAction `json:"actions,omitempty"`
+	// The file the `open_file` action opens.
+	OpenTarget *NavigationTarget `json:"open_target,omitempty"`
 	// Host-declared tier for the underlying notice; always `non_catastrophic` on an HTTP error body, which requires a request the user was able to make.
 	Tier NoticeTier `json:"tier,omitempty"`
 	// Host-declared scope for the underlying notice, so a failed request surfaces where it belongs rather than wherever the user happens to be.
@@ -9574,6 +9576,8 @@ type SessionHostError struct {
 	Message         string         `json:"message,omitempty"`
 	SuggestedAction string         `json:"suggested_action,omitempty"`
 	Actions         []NoticeAction `json:"actions,omitempty"`
+	// The file the `open_file` action opens.
+	OpenTarget *NavigationTarget `json:"open_target,omitempty"`
 	// Host-declared tier. Always `non_catastrophic` here: a condition that blocks the app cannot be delivered on a session event, because that needs a session the user cannot reach.
 	Tier NoticeTier `json:"tier,omitempty"`
 	// Host-declared scope. Usually `session` — the enclosing event's `id` names which one — but a condition wider than the chat that raised it (an unconfigured provider, say) is declared at its true scope so it renders once rather than in every chat.

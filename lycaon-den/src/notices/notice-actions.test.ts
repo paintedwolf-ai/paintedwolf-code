@@ -49,6 +49,15 @@ describe("noticeAction", () => {
     expect(noticeAction(notice("open_ai_providers"))).toBeNull();
   });
 
+  it("opens the file the host names, and offers nothing without one", () => {
+    const target = { project_id: "p1", root_id: "r1", worktree_id: "w1", path: ".paintedwolf/overlay.yaml", entry_kind: "file" as const };
+    const openFile = vi.fn();
+    setShellNoticeActionSinks({ openFile });
+    noticeAction({ ...notice("open_file"), openTarget: target })?.run();
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(target);
+    expect(noticeAction(notice("open_file"))).toBeNull();
+  });
+
   it("resolves prompt recovery actions with proper labels and variants", () => {
     const h = promptHandlers();
     registerSessionPromptActions("s1", h);

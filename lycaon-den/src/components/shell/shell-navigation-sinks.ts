@@ -4,6 +4,8 @@ import { registerComposerAttachmentSink } from "../../chat/composer/add-to-chat.
 import { composerComposeBlockReason } from "../../chat/composer/composer-rules.ts";
 import { setStatusChipNavigationSink } from "../../chat/status/status-navigation-sink.ts";
 import { setShellNoticeActionSinks } from "../../notices/notice-actions.ts";
+import { projectScope } from "../../notices/notice-scope.ts";
+import { noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { closeDiffViewer } from "../../platform/navigation/in-app-diff.ts";
 import { type ProjectContextSection } from "../../settings/settings-nav-model.ts";
 import { catalogWorkflowRun } from "../../workflow/workflow-run-stack.ts";
@@ -13,7 +15,7 @@ import { installWalkTranscriptMark } from "../../chat/transcript/presentation/wa
 import { startItemWindowViewMirror } from "../../platform/windows/item-windows.ts";
 import { startWorkspaceViewPresentationMirror } from "../../platform/windows/workspace-view-registry.ts";
 import { registerOpenInSearchSink } from "../../search/search-nav.ts";
-import { registerOpenSourceSink, registerOpenSourceProjectLookup } from "../../platform/navigation/open-source.ts";
+import { openNavigationTarget, registerOpenSourceSink, registerOpenSourceProjectLookup } from "../../platform/navigation/open-source.ts";
 import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
 import { OUTSIDE_ROOT_LABEL } from "../../files/source/outside-namespace.ts";
 import { openSourceInFilesStage } from "../../files/components/project-files-open.ts";
@@ -55,7 +57,12 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
   selectContextSection, showNoProviderBanner }: NavigationSinkDependencies) {
   // Provider nudges and status chips route through this mounted shell.
   createEffect(() => undefined, () => {
-    setShellNoticeActionSinks({ openAIProviders: () => openSettings("providers") });
+    setShellNoticeActionSinks({
+      openAIProviders: () => openSettings("providers"),
+      openFile: (target) =>
+        void openNavigationTarget(target, { focus: true })
+          .catch((err) => noticeReporterFor(projectScope(target.project_id)).reportError(err)),
+    });
     setStatusChipNavigationSink((target) => {
       if (target.kind === "project-context") {
         openStageWithPlacement(target.stage, "routed");

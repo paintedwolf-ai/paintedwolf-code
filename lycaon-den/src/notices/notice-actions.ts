@@ -1,7 +1,7 @@
 import { currentContinuationId } from "./continuation-notices.ts";
 import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../contributions/contribution-store.ts";
-import type { NoticeAction } from "../api/types.ts";
+import type { NavigationTarget, NoticeAction } from "../api/types.ts";
 import type { NoticeScope } from "./notice-scope.ts";
 import { NOTICE_ACTION } from "../api/vocab.generated.ts";
 
@@ -16,6 +16,7 @@ type NoticeActionButton = {
 /** Shell-level navigation sinks; they act on no particular chat. */
 export type ShellNoticeActionSinks = {
   openAIProviders?: () => void;
+  openFile?: (target: NavigationTarget) => void;
 };
 
 /** Prompt recovery handlers registered by one mounted chat. */
@@ -68,6 +69,7 @@ function promptActionsFor(scope: NoticeScope | undefined): SessionPromptActions 
 
 const NOTICE_ACTIONS = {
   open_ai_providers: true,
+  open_file: true,
   retry_contribution_frame: true,
   prompt_retry: true,
   prompt_keep_going: true,
@@ -80,15 +82,21 @@ function isNoticeAction(value: string): value is NoticeAction {
 
 function actionFor(
   kind: NoticeAction,
-  scope: NoticeScope | undefined,
-  code?: string,
+  notice: ActionableNotice,
 ): NoticeActionButton | null {
+  const { scope, code } = notice;
   switch (kind) {
     case NOTICE_ACTION.OPEN_AI_PROVIDERS: {
       const open = shellSinks?.openAIProviders;
       return open
         ? { id: kind, label: "Open AI providers", variant: "secondary", run: open }
         : null;
+    }
+    case NOTICE_ACTION.OPEN_FILE: {
+      const open = shellSinks?.openFile;
+      const target = notice.openTarget;
+      if (!open || !target) return null;
+      return { id: kind, label: "Open file", variant: "primary", run: () => open(target) };
     }
     case NOTICE_ACTION.RETRY_CONTRIBUTION_FRAME:
       return {
@@ -125,6 +133,7 @@ function actionFor(
 type ActionableNotice = {
   code?: string;
   actions?: readonly string[];
+  openTarget?: NavigationTarget;
   /** Prompt actions resolve only against the chat a session scope names. */
   scope?: NoticeScope;
 };
@@ -140,7 +149,7 @@ export function noticeActions(notice: ActionableNotice): readonly NoticeActionBu
   for (const a of notice.actions) {
     const kind = a.trim();
     if (isNoticeAction(kind)) {
-      const act = actionFor(kind, notice.scope, notice.code);
+      const act = actionFor(kind, notice);
       if (act) {
         result.push(act);
       }

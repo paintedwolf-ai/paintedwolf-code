@@ -601,6 +601,10 @@ values:
     status: 409
     comment: >-
       workspace .paintedwolf/overlay.yaml has a missing or invalid overlay_format
+  - id: overlay_format_unreadable
+    status: 409
+    comment: >-
+      workspace .paintedwolf/overlay.yaml exists and cannot be read
   - id: project_settings_need_repair
     status: 409
     comment: >-

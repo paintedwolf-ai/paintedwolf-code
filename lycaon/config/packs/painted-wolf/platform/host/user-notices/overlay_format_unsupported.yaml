@@ -1,3 +1,38 @@
-surfaces: [http]
+surfaces: [http, host_error]
 notification: { tier: non_catastrophic, scope: session }
-use_defaults: true
+context_schema:
+  optional:
+    - path
+    - fault
+    - found
+    - minimum
+    - maximum
+    - artifact
+    - reason
+    - open_target
+title: The project's settings need a newer version
+message: >-
+  {% if path -%}
+  {{ path }} sets overlay_format to {{ found }}. This version reads {{ minimum }} to {{ maximum }}.
+  {%- else -%}
+  The project's overlay_format is higher than this version reads.
+  {%- endif %}
+suggested_action: >-
+  {% if path -%}
+  Update Painted Wolf Code. If the number in {{ path }} is a mistake, set it to a whole number from {{ minimum }} to {{ maximum }}.
+  {%- else -%}
+  Update Painted Wolf Code, then try again.
+  {%- endif %}
+actions:
+  - "{% if open_target %}open_file{% endif %}"
+scenarios:
+  - id: default
+    vars: {}
+  - id: too_new
+    vars:
+      fault: too_new
+      found: 4
+      path: /home/alex/shop/.paintedwolf/overlay.yaml
+      open_target: { root_id: 00000000-0000-4000-8000-000000000001, path: .paintedwolf/overlay.yaml }
+      minimum: 1
+      maximum: 3

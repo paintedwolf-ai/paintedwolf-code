@@ -60,12 +60,8 @@ func ProjectIDQuery(registry project.Registry, responses *httpio.Responder, w ht
 		responses.InternalError(w, r, err)
 		return "", "", false
 	}
-	overlay, err := project.ResolveProjectOverlay(p, "")
+	overlay, err := project.CompatibleProjectOverlay(p, "")
 	if err != nil {
-		responses.InternalError(w, r, err)
-		return "", "", false
-	}
-	if err := overlay.CheckCompatibility(); err != nil {
 		if !responses.OverlayFormatError(w, err) {
 			responses.InternalError(w, r, err)
 		}

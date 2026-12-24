@@ -1,9 +1,6 @@
 package toolcontract
 
-import (
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // BoundOperation is immutable effect metadata for one reached native child.
 // It grants no capability, review, revision base or authority to descendants.
@@ -113,21 +110,6 @@ func (b BoundOperation) Invocation() OperationInvocation { return b.invocation }
 func (b BoundOperation) Command() string                 { return b.command }
 func (b BoundOperation) Mode() string                    { return b.mode }
 func (b BoundOperation) Effects() CommandEffects         { return b.effects }
-
-// Pure reports a bound mode that touches nothing outside its own streams.
-func (b BoundOperation) Pure() bool {
-	for _, command := range b.definition.Facts().Commands {
-		if command.Name != b.command {
-			continue
-		}
-		for _, effect := range command.Effects {
-			if effect.Mode == b.mode {
-				return slices.Equal(effect.Requires, []string{"pure"})
-			}
-		}
-	}
-	return false
-}
 
 // PublicationKind identifies host preparation and syntax redirects independently
 // of lexical utility commands. These are reached write-owner bindings.

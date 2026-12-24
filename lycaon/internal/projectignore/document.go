@@ -173,7 +173,10 @@ func Edit(root, section string, change func(*yaml.Node) error) error {
 				return err
 			}
 			if format < settingsoverlay.MaxFormat {
-				return settingsoverlay.ErrFormatInvalid
+				return &settingsoverlay.FormatError{
+					Path: settingsoverlay.FormatPath(root), Fault: settingsoverlay.FormatFaultTooOldForArtifact,
+					Found: format, Minimum: settingsoverlay.MaxFormat, Artifact: settingsoverlay.Rel(FileName),
+				}
 			}
 			return nil
 		},

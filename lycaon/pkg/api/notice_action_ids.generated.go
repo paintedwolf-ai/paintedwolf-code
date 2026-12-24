@@ -22,6 +22,8 @@ const (
 	// NoticeActionPromptRewindAndRetry reverts project files and transcript suffix
 	// to before the prompt, then restarts it.
 	NoticeActionPromptRewindAndRetry NoticeAction = "prompt_rewind_and_retry"
+	// NoticeActionOpenFile opens the file named by `open_target` in the editor.
+	NoticeActionOpenFile NoticeAction = "open_file"
 )
 
 var allNoticeActionValues = []NoticeAction{
@@ -30,6 +32,7 @@ var allNoticeActionValues = []NoticeAction{
 	NoticeActionPromptRetry,
 	NoticeActionPromptKeepGoing,
 	NoticeActionPromptRewindAndRetry,
+	NoticeActionOpenFile,
 }
 
 // AllNoticeActionValues returns every NoticeAction in vocab order.

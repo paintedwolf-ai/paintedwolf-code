@@ -17,11 +17,8 @@ import (
 const MaxFormat = 3
 const FormatFileName = "overlay.yaml"
 
-var ErrFormatTooNew = errors.New("overlay_format newer than binary")
-var ErrFormatInvalid = errors.New("overlay_format invalid")
-
 type formatDocument struct {
-	OverlayFormat *int `yaml:"overlay_format"`
+	OverlayFormat yaml.Node `yaml:"overlay_format"`
 }
 
 // FormatPath returns the overlay format path for root.
@@ -39,33 +36,70 @@ func ReadFormat(root string) (int, error) {
 	if root == "" {
 		return MaxFormat, nil
 	}
-	data, err := os.ReadFile(FormatPath(root))
+	path := FormatPath(root)
+	data, exists, err := readFormatFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return 1, nil
-		}
-		return 0, fmt.Errorf("read overlay format: %w", err)
+		return 0, err
 	}
-	return parseFormat(data)
+	if !exists {
+		return 1, nil
+	}
+	return parseFormat(path, data)
 }
 
-func parseFormat(data []byte) (int, error) {
-	var doc formatDocument
+func readFormatFile(path string) (data []byte, exists bool, err error) {
+	data, err = os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		var located *os.PathError
+		if errors.As(err, &located) {
+			err = located.Err
+		}
+		return nil, false, &FormatError{Path: path, Fault: FormatFaultUnreadable, Minimum: 1, Cause: err}
+	}
+	return data, true, nil
+}
+
+func parseFormat(path string, data []byte) (int, error) {
+	refuse := func(fault FormatFault, found int, cause error) (int, error) {
+		return 0, &FormatError{Path: path, Fault: fault, Found: found, Minimum: 1, Cause: cause}
+	}
+	var root yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	if err := decoder.Decode(&doc); err != nil {
-		return 0, fmt.Errorf("%w: parse %s: %w", ErrFormatInvalid, FormatFileName, err)
+	if err := decoder.Decode(&root); errors.Is(err, io.EOF) {
+		return refuse(FormatFaultMissing, 0, nil)
+	} else if err != nil {
+		return refuse(FormatFaultNotYAML, 0, err)
 	}
 	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return 0, fmt.Errorf("%w: %s must contain one YAML document", ErrFormatInvalid, FormatFileName)
+	if err := decoder.Decode(&trailing); err == nil {
+		return refuse(FormatFaultSeveralDocuments, 0, nil)
+	} else if !errors.Is(err, io.EOF) {
+		return refuse(FormatFaultNotYAML, 0, err)
 	}
-	if doc.OverlayFormat == nil {
-		return 0, fmt.Errorf("%w: %s requires overlay_format", ErrFormatInvalid, FormatFileName)
+	if root.Content[0].Kind != yaml.MappingNode {
+		return refuse(FormatFaultMissing, 0, nil)
 	}
-	if *doc.OverlayFormat < 1 {
-		return 0, fmt.Errorf("%w: overlay_format must be >= 1", ErrFormatInvalid)
+	var doc formatDocument
+	if err := root.Decode(&doc); err != nil {
+		return refuse(FormatFaultNotYAML, 0, err)
 	}
-	return *doc.OverlayFormat, nil
+	if doc.OverlayFormat.IsZero() {
+		return refuse(FormatFaultMissing, 0, nil)
+	}
+	var format *int
+	if err := doc.OverlayFormat.Decode(&format); err != nil {
+		return refuse(FormatFaultNotWholeNumber, 0, nil)
+	}
+	if format == nil {
+		return refuse(FormatFaultMissing, 0, nil)
+	}
+	if *format < 1 {
+		return refuse(FormatFaultNotPositive, *format, nil)
+	}
+	return *format, nil
 }
 
 // CheckFormat validates one overlay format.
@@ -76,19 +110,18 @@ func CheckFormat(root string) error {
 		return err
 	}
 	if format > MaxFormat {
-		return fmt.Errorf("%w: got %d max %d — upgrade the app", ErrFormatTooNew, format, MaxFormat)
+		return &FormatError{Path: FormatPath(root), Fault: FormatFaultTooNew, Found: format, Minimum: 1}
 	}
-	if strings.TrimSpace(root) == "" {
+	if root == "" {
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(formatMinimums)) {
-		path := filepath.Join(Dir(root), name)
-		if _, err := os.Lstat(path); err == nil {
+		if _, err := os.Lstat(filepath.Join(Dir(root), name)); err == nil {
 			if minimum := formatMinimums[name]; format < minimum {
-				return fmt.Errorf("%w: %s requires overlay_format: %d in %s; review its decisions and set that marker explicitly before loading or editing them", ErrFormatInvalid, path, minimum, FormatPath(root))
+				return &FormatError{Path: FormatPath(root), Fault: FormatFaultTooOldForArtifact, Found: format, Minimum: minimum, Artifact: Rel(name)}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect overlay artifact %s: %w", path, err)
+			return fmt.Errorf("inspect overlay artifact %s: %w", name, err)
 		}
 	}
 	return nil
@@ -97,13 +130,6 @@ func CheckFormat(root string) error {
 // formatMinimums are the overlay files that require at least an overlay
 // format when present.
 var formatMinimums = map[string]int{BasenameIgnores: 3}
-
-// FormatGatedFiles are the overlay basenames an invalid format marker blocks:
-// the marker file and every file with a format minimum. Writes to them repair
-// the overlay.
-func FormatGatedFiles() []string {
-	return append([]string{FormatFileName}, slices.Sorted(maps.Keys(formatMinimums))...)
-}
 
 // CheckFormats validates resolved overlay roots.
 func CheckFormats(paths []string) error {

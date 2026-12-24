@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestReadFormatMissingIsOne(t *testing.T) {
@@ -22,23 +24,58 @@ func TestReadFormatMissingIsOne(t *testing.T) {
 	}
 }
 
-func TestCheckFormatRejectsInvalidAndNewerValues(t *testing.T) {
-	for _, row := range []struct {
-		name string
-		body string
-		want error
-	}{
-		{name: "newer", body: fmt.Sprintf("overlay_format: %d\n", MaxFormat+1), want: ErrFormatTooNew},
-		{name: "missing", body: "other: true\n", want: ErrFormatInvalid},
-		{name: "multiple documents", body: "overlay_format: 1\n---\nother: true\n", want: ErrFormatInvalid},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			root := t.TempDir()
-			writeFormat(t, root, row.body)
-			if err := CheckFormat(root); !errors.Is(err, row.want) {
-				t.Fatalf("CheckFormat error = %v want %v", err, row.want)
-			}
-		})
+// Every way a format file can fail has its own fault, names the file and the
+// formats it may declare, and stops the file from being used.
+func TestCheckFormatStatesEveryFault(t *testing.T) {
+	type fact struct {
+		fault   FormatFault
+		found   int
+		minimum int
+		kind    error
+	}
+	bodies := map[string]fact{
+		"overlay_format: [\n":                   {FormatFaultNotYAML, 0, 1, ErrFormatInvalid},
+		"overlay_format: 1\n---\nother: true\n": {FormatFaultSeveralDocuments, 0, 1, ErrFormatInvalid},
+		"":                                      {FormatFaultMissing, 0, 1, ErrFormatInvalid},
+		"other: true\n":                         {FormatFaultMissing, 0, 1, ErrFormatInvalid},
+		"- overlay_format\n":                    {FormatFaultMissing, 0, 1, ErrFormatInvalid},
+		"overlay_format:\n":                     {FormatFaultMissing, 0, 1, ErrFormatInvalid},
+		"overlay_format: three\n":               {FormatFaultNotWholeNumber, 0, 1, ErrFormatInvalid},
+		"overlay_format: 0\n":                   {FormatFaultNotPositive, 0, 1, ErrFormatInvalid},
+		"overlay_format: 1\n":                   {FormatFaultTooOldForArtifact, 1, formatMinimums[BasenameIgnores], ErrFormatInvalid},
+		fmt.Sprintf("overlay_format: %d\n", MaxFormat+1): {FormatFaultTooNew, MaxFormat + 1, 1, ErrFormatTooNew},
+	}
+	seen := map[FormatFault]bool{}
+	check := func(root string, want fact) {
+		t.Helper()
+		err := CheckFormat(root)
+		var got *FormatError
+		if !errors.As(err, &got) || !errors.Is(err, want.kind) {
+			t.Fatalf("%s: %v, want a format error of kind %v", want.fault, err, want.kind)
+		}
+		if got.Path != FormatPath(root) || (fact{got.Fault, got.Found, got.Minimum, want.kind}) != want {
+			t.Errorf("format error = %+v, want %+v for %s", got, want, FormatPath(root))
+		}
+		seen[got.Fault] = true
+	}
+	for body, want := range bodies {
+		root := t.TempDir()
+		writeFormat(t, root, body)
+		if want.fault == FormatFaultTooOldForArtifact {
+			testutil.FailErr(t, "write ignores", os.WriteFile(filepath.Join(Dir(root), BasenameIgnores), []byte("version: 1\n"), 0o600))
+		}
+		check(root, want)
+	}
+	unreadable := t.TempDir()
+	testutil.FailErr(t, "put a folder in the file's place", os.MkdirAll(FormatPath(unreadable), 0o700))
+	check(unreadable, fact{FormatFaultUnreadable, 0, 1, ErrFormatUnreadable})
+	if err := EnsureCurrentFormat(unreadable); !errors.Is(err, ErrFormatUnreadable) {
+		t.Errorf("raising the format = %v, want the unreadable file refused", err)
+	}
+	for _, fault := range FormatFaults() {
+		if !seen[fault] {
+			t.Errorf("no file produces fault %s", fault)
+		}
 	}
 }
 
