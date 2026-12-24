@@ -382,12 +382,10 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 }
 
 func TestOutagePacingPreservesOtherUpstreamPolicies(t *testing.T) {
-	q := NewSQLServices(testdbfixture.Open(t, "worker.db"), 1).Queue
 	for _, status := range []int{400, 429, 503} {
 		err := providerretry.ExhaustedHTTPError("route", "model", status, 1, errors.New("<html>private gateway</html>"))
-		task := &api.WorkerTask{Attempt: 1, ClaimToken: "claim"}
-		msg, f := q.executionFailure(task, err, true)
-		if f.UpstreamStatus != status || f.RetryNotBeforeMs != 0 || strings.Contains(msg, "<html>") {
+		msg, f, outage := executionFailure(nil, err)
+		if f.UpstreamStatus != status || outage || strings.Contains(msg, "<html>") {
 			t.Fatalf("status %d: %s %+v", status, msg, f)
 		}
 		if status == 400 && executionErrorRetryable(err) {
