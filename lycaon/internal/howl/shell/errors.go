@@ -23,21 +23,24 @@ import (
 type ErrorKind string
 
 const (
-	ReadOnly         ErrorKind = "read_only"
-	Unsupported      ErrorKind = "unsupported"
-	Syntax           ErrorKind = "syntax"
-	UnknownObject    ErrorKind = "unknown_object"
-	UnknownName      ErrorKind = "unknown_name"
-	AttachRefused    ErrorKind = "attach_refused"
-	Missing          ErrorKind = "missing"
-	Recovery         ErrorKind = "recovery"
-	Stale            ErrorKind = "stale"
-	ReviewDenied     ErrorKind = "review_denied"
-	Admission        ErrorKind = "admission"
-	Execution        ErrorKind = "execution"
-	Uncertain        ErrorKind = "uncertain"
-	Unreadable       ErrorKind = "unreadable"
-	Busy             ErrorKind = "busy"
+	ReadOnly      ErrorKind = "read_only"
+	Unsupported   ErrorKind = "unsupported"
+	Syntax        ErrorKind = "syntax"
+	UnknownObject ErrorKind = "unknown_object"
+	UnknownName   ErrorKind = "unknown_name"
+	AttachRefused ErrorKind = "attach_refused"
+	Missing       ErrorKind = "missing"
+	Recovery      ErrorKind = "recovery"
+	Stale         ErrorKind = "stale"
+	ReviewDenied  ErrorKind = "review_denied"
+	Admission     ErrorKind = "admission"
+	Execution     ErrorKind = "execution"
+	Uncertain     ErrorKind = "uncertain"
+	Unreadable    ErrorKind = "unreadable"
+	Busy          ErrorKind = "busy"
+	// SourceChanged is a project read that its files, or the access to them,
+	// did not outlast. It returned nothing.
+	SourceChanged    ErrorKind = "source_changed"
 	Interrupted      ErrorKind = "interrupted"
 	BudgetExceeded   ErrorKind = "budget_exceeded"
 	AlreadyPublished ErrorKind = "already_published"
@@ -164,6 +167,9 @@ func decidedKind(err error) ErrorKind {
 	}
 	if errors.Is(err, graphsql.ErrGeneration) {
 		return Stale
+	}
+	if errors.Is(err, graph.ErrRevoked) {
+		return SourceChanged
 	}
 	if errors.Is(err, ErrUnknownName) {
 		return UnknownName
