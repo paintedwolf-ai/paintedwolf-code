@@ -371,22 +371,7 @@ func (s *FullPassStore) PassIDsWithoutRoots(ctx context.Context, canonicalPath s
 	if s == nil || s.tx.db == nil || canonicalPath == "" {
 		return nil, nil
 	}
-	rows, err := s.tx.db.QueryContext(ctx, `
-		SELECT id FROM security_full_passes
-		WHERE canonical_path = ? AND required_roots_json = '[]' ORDER BY id`, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return s.tx.queries.ListFullPassIDsWithoutRoots(ctx, canonicalPath)
 }
 
 // ListPassesForScope returns durable scan passes matching (projectID, rootID,

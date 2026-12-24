@@ -130,6 +130,7 @@ var (
 	KeyChangedIds                               = NewFactKey[[]string]("paintedwolf.changed_ids", oarcore.TypeListString)
 	KeyChildSessionID                           = NewFactKey[string]("paintedwolf.child_session_id", oarcore.TypeString)
 	KeyChmodAllowedModes                        = NewFactKey[[]string]("paintedwolf.chmod_allowed_modes", oarcore.TypeListString)
+	KeyCitationFile                             = NewFactKey[string]("paintedwolf.citation_file", oarcore.TypeString)
 	KeyCitationUncreditedQuery                  = NewFactKey[string]("paintedwolf.citation_uncredited_query", oarcore.TypeString)
 	KeyCitationUncreditedReason                 = NewFactKey[string]("paintedwolf.citation_uncredited_reason", oarcore.TypeString)
 	KeyCitationUnverifiable                     = NewFactKey[bool]("paintedwolf.citation_unverifiable", oarcore.TypeBool)

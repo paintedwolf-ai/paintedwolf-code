@@ -3,10 +3,12 @@ package guidance
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
 const citationRepairSampleCap = 8
@@ -41,6 +43,11 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 		}
 		if occurrence.Citation != nil {
 			rejected = append(rejected, citedEvidenceFrom(*occurrence.Citation))
+			if _, named := data["citation_file"]; !named && outcome.Outcome == CitationUnverifiable {
+				if operand := citedFileOperand(roots, ev.Ledger, *occurrence.Citation); operand != "" {
+					data["citation_file"] = operand
+				}
+			}
 		}
 		switch {
 		case occurrence.RepairID != "":
@@ -70,6 +77,32 @@ func CloseoutRepairHintData(roots evidence.CitationRoots, draft CloseoutDraft, r
 		data["repair_observations"] = string(raw)
 	}
 	return data
+}
+
+// citedFileOperand is the command word that opens the file a citation names, or
+// whose record it names. It is empty unless one attached folder holds the file.
+func citedFileOperand(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) string {
+	path := citation.Path
+	if path == "" {
+		if rec, ok := evidence.ResolveHandle(ev, citation.Handle); ok {
+			path = rec.Path
+		}
+	}
+	path, candidates := resolveWrittenPath(roots, ev, path)
+	if len(candidates) > 0 {
+		return ""
+	}
+	_, display, ok := evidence.ResolveCitationFile(roots, path)
+	if !ok {
+		return ""
+	}
+	id := evidence.ResolvePathIdentity(roots, display)
+	for _, root := range roots.Roots {
+		if root.ID == id.RootID && root.Variable != "" && !root.Outside {
+			return toolreach.QuotePath(filepath.Join(root.Path, id.ScopeRel), map[string]string{root.Variable: root.Path})
+		}
+	}
+	return ""
 }
 
 // citationTargetsUnavailableBody reports whether a rejected citation targets
