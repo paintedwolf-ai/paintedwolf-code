@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/boards"
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
@@ -30,6 +31,7 @@ type recordReaders struct {
 	host      *toolhost.Runtime
 	git       *git.Manager
 	sessions  *sessions.Runtime
+	workers   *workerruntime.Runtime
 	boards    *boards.Runtime
 	security  *security.Runtime
 	workflows *workflows.Runtime
@@ -38,7 +40,7 @@ type recordReaders struct {
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
-		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions,
+		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
 		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
 	}
 }
@@ -172,8 +174,10 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
 	}
-	if r.security != nil && r.security.Capabilities != nil {
-		deps.Secrets = r.security.Capabilities
+	if r.security != nil {
+		if capabilities := r.security.Capabilities(); capabilities != nil {
+			deps.Secrets = capabilities
+		}
 	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster
