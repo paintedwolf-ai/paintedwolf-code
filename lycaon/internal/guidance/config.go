@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/pkg/api"
 
 	"gopkg.in/yaml.v3"
