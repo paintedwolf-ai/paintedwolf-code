@@ -190,7 +190,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		facts:       facts,
 		factTools:   factTools,
 		schemas:     effectiveSchemas,
-		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, host, resolved),
+		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, recordReach.Readable(), host, resolved),
 	}, nil
 }
 
@@ -483,6 +483,7 @@ func computeReaderFingerprint(
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
 	effectiveSchemas map[string]map[string]any,
+	readableRecords []recordrelations.Name,
 	host HostFacts,
 	turn TurnProjection,
 ) string {
@@ -511,6 +512,8 @@ func computeReaderFingerprint(
 		ReviewsConfinedWrites  bool
 		CommandExternalHidden  bool
 		SessionScratchDir      string
+		ReadableRecords        []recordrelations.Name
+		RecordsDatabase        string
 	}{
 		Host:                   hostKind,
 		ProfileID:              turn.ProfileID,
@@ -536,6 +539,8 @@ func computeReaderFingerprint(
 		ReviewsConfinedWrites:  host.ReviewsConfinedWrites,
 		CommandExternalHidden:  host.CommandExternalHidden,
 		SessionScratchDir:      strings.TrimSpace(host.SessionScratchDir),
+		ReadableRecords:        readableRecords,
+		RecordsDatabase:        host.RecordsDatabase,
 	})
 	if err != nil {
 		return ""

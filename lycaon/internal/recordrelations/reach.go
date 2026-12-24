@@ -292,6 +292,17 @@ func (r Reach) CanRead(name Name) bool {
 	return allowed
 }
 
+// Readable lists the relations the actor may read, in name order.
+func (r Reach) Readable() []Name {
+	var out []Name
+	for _, rel := range compiled {
+		if r.CanRead(rel.Name) {
+			out = append(out, rel.Name)
+		}
+	}
+	return out
+}
+
 // Width is how far a read of session records goes.
 type Width int
 
