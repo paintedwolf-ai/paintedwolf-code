@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RootDependentWorker is an in-flight worker job bound to a folder root.
+// RootDependentWorker is an unsettled worker job bound to a folder root.
 type RootDependentWorker struct {
 	JobID     string           `json:"job_id"`
 	SessionID string           `json:"session_id"`
@@ -251,12 +251,11 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detached projectroot.RootRef, projectRoots []projectroot.RootRef) (RootDependents, error) {
 	var out RootDependents
 	if lister := m.workers; lister != nil {
-		inFlight, err := lister.List(ctx, projectID,
-			api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusHeld)
+		unsettled, err := lister.List(ctx, projectID, api.WorkerStatusUnsettledValues()...)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		for _, task := range inFlight {
+		for _, task := range unsettled {
 			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
 				continue
 			}
