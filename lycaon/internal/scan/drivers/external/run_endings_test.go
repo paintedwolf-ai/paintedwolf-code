@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan"
@@ -114,16 +115,15 @@ func TestScannerEndingsNeverPassForClean(t *testing.T) {
 	testutil.FailErr(t, "write mapper", os.WriteFile(scanoutput.MapperPath(configDir, "endings"), []byte(endingsMapper), 0o600))
 	// The report is placed where the scanner's own command asks for it.
 	script := `#!/bin/sh
+read -r code < "$0.exit"
 next=
 for arg in "$@"; do
-  if [ -n "$next" ]; then cat "$PW_ENDING_REPORT" > "$arg"; written=1; next=; fi
+  if [ -n "$next" ]; then cat "$0.report" > "$arg"; written=1; next=; fi
   case "$arg" in --report-path) next=1 ;; esac
 done
-[ -n "$written" ] || cat "$PW_ENDING_REPORT"
-exit "$PW_ENDING_EXIT"
+[ -n "$written" ] || cat "$0.report"
+exit "$code"
 `
-	reportFile := filepath.Join(configDir, "report")
-	t.Setenv("PW_ENDING_REPORT", reportFile)
 
 	reports := map[string][]scannerReport{
 		scanoutput.OutputParserSARIF:        sarifReports(),
@@ -146,7 +146,7 @@ exit "$PW_ENDING_EXIT"
 		}
 		entry := scancatalog.ScannerEntry{
 			ID: "undeclared", Driver: scancatalog.DriverExternal, Categories: []string{"sast", "security"},
-			Command: []string{"undeclared", scancatalog.ArgTokenScanTarget}, OutputParser: parser,
+			Command: []string{"undeclared-" + parser, scancatalog.ArgTokenScanTarget}, OutputParser: parser,
 		}
 		if parser == scanoutput.OutputParserMapJSON {
 			entry.MapperID = "endings"
@@ -154,38 +154,53 @@ exit "$PW_ENDING_EXIT"
 		entries = append(entries, entry)
 	}
 
+	var scanners sync.WaitGroup
 	for _, entry := range entries {
-		entry.Env = append(entry.Env, "PW_ENDING_REPORT", "PW_ENDING_EXIT")
-		testutil.FailErr(t, "install fixture scanner", os.WriteFile(filepath.Join(bin, entry.Command[0]), []byte(script), 0o700)) // #nosec G306 -- the fixture is executed
+		command := filepath.Join(bin, entry.Command[0])
+		if _, err := os.Stat(command); err == nil {
+			t.Fatalf("two scanners share the command %q", entry.Command[0])
+		}
+		testutil.FailErr(t, "install fixture scanner", os.WriteFile(command, []byte(script), 0o700)) // #nosec G306 -- the fixture is executed
 		scanner, err := NewScanner(entry, projectDir, configDir, "")
 		testutil.FailErr(t, "construct "+entry.ID, err)
-		completed := map[int]bool{0: true}
-		for _, code := range entry.OkExitCodes {
-			completed[code] = true
+		scanners.Go(func() { checkScannerEndings(t, entry, scanner, command, projectDir, reports[entry.OutputParser]) })
+	}
+	scanners.Wait()
+}
+
+func checkScannerEndings(t *testing.T, entry scancatalog.ScannerEntry, scanner scan.Scanner, command, projectDir string, reports []scannerReport) {
+	completed := map[int]bool{0: true}
+	for _, code := range entry.OkExitCodes {
+		completed[code] = true
+	}
+	for _, code := range []int{0, 1, 2, 127} {
+		if err := os.WriteFile(command+".exit", []byte(strconv.Itoa(code)+"\n"), 0o600); err != nil {
+			t.Error(err)
+			return
 		}
-		for _, code := range []int{0, 1, 2, 127} {
-			t.Setenv("PW_ENDING_EXIT", strconv.Itoa(code))
-			for _, report := range reports[entry.OutputParser] {
-				testutil.FailErr(t, "set report", os.WriteFile(reportFile, []byte(report.body), 0o600))
-				name := fmt.Sprintf("%s/%s, exit %d, %s", entry.ID, entry.OutputParser, code, report.name)
-				result, runErr := scanner.Run(context.Background(), scan.ScanRequest{ProjectDir: projectDir})
-				finished := completed[code] && report.finished
-				if runErr != nil {
-					if finished || report.findings > 0 {
-						t.Errorf("%s: lost a usable report: %v", name, runErr)
-					}
-					continue
+		for _, report := range reports {
+			if err := os.WriteFile(command+".report", []byte(report.body), 0o600); err != nil {
+				t.Error(err)
+				return
+			}
+			name := fmt.Sprintf("%s/%s, exit %d, %s", entry.ID, entry.OutputParser, code, report.name)
+			result, runErr := scanner.Run(context.Background(), scan.ScanRequest{ProjectDir: projectDir})
+			finished := completed[code] && report.finished
+			if runErr != nil {
+				if finished || report.findings > 0 {
+					t.Errorf("%s: lost a usable report: %v", name, runErr)
 				}
-				if result.FindingsCount != report.findings || len(result.Findings) != report.findings {
-					t.Errorf("%s: %d findings, want %d", name, result.FindingsCount, report.findings)
-				}
-				coverage := scanoutput.CoverageForResult(result, string(sourcesnapshot.CaptureExact), string(sourcesnapshot.AdmissionScope))
-				if coverage.IsEstablishesAbsence() != finished {
-					t.Errorf("%s: coverage %s, finished %t", name, coverage, finished)
-				}
-				if coverage == api.ScanCoveragePartial && len(result.Warnings) == 0 {
-					t.Errorf("%s: partial coverage without a stated gap", name)
-				}
+				continue
+			}
+			if result.FindingsCount != report.findings || len(result.Findings) != report.findings {
+				t.Errorf("%s: %d findings, want %d", name, result.FindingsCount, report.findings)
+			}
+			coverage := scanoutput.CoverageForResult(result, string(sourcesnapshot.CaptureExact), string(sourcesnapshot.AdmissionScope))
+			if coverage.IsEstablishesAbsence() != finished {
+				t.Errorf("%s: coverage %s, finished %t", name, coverage, finished)
+			}
+			if coverage == api.ScanCoveragePartial && len(result.Warnings) == 0 {
+				t.Errorf("%s: partial coverage without a stated gap", name)
 			}
 		}
 	}
