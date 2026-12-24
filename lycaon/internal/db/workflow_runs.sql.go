@@ -1401,6 +1401,51 @@ func (q *Queries) ResolveWorkflowVerdictOperationDiverged(ctx context.Context, a
 	return result.RowsAffected()
 }
 
+const sessionHasWorkLeft = `-- name: SessionHasWorkLeft :one
+SELECT CAST(
+    EXISTS (
+        SELECT 1 FROM worker_jobs w
+        WHERE w.parent_session_id = ?1 AND (
+            w.status IN (
+                -- codegen:WorkerStatus.unsettled:start
+                'pending', 'running', 'waiting', 'held'
+                -- codegen:WorkerStatus.unsettled:end
+            ) OR NOT EXISTS (
+                SELECT 1 FROM worker_outcome_deliveries d WHERE d.worker_job_id = w.id
+            )
+        )
+    ) OR EXISTS (
+        SELECT 1 FROM wait_leases l
+        WHERE l.session_id = ?1 AND (
+            l.status = 'armed' OR (l.resume_delivered_at IS NULL AND l.status IN (
+                -- codegen:WaitLeaseStatus.woken:start
+                'resolved', 'timed_out'
+                -- codegen:WaitLeaseStatus.woken:end
+            ))
+        )
+    ) OR EXISTS (
+        SELECT 1 FROM prompt_submissions p
+        WHERE p.session_id = ?1 AND p.status IN (
+            -- codegen:PromptSubmissionStatus.pending:start
+            'queued', 'running'
+            -- codegen:PromptSubmissionStatus.pending:end
+        )
+    ) OR EXISTS (
+        SELECT 1 FROM checkpoints c
+        WHERE c.session_id = ?1 AND c.status = 'pending'
+    )
+AS INTEGER) AS work_left
+`
+
+// SessionHasWorkLeft reports whether anything of the session can still go on by
+// itself or by a person: a worker, a result or a wait on its way, a message, an approval.
+func (q *Queries) SessionHasWorkLeft(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionHasWorkLeft, sessionID)
+	var work_left int64
+	err := row.Scan(&work_left)
+	return work_left, err
+}
+
 const setWorkflowRunEndMessageID = `-- name: SetWorkflowRunEndMessageID :exec
 UPDATE workflow_runs SET end_message_id = ? WHERE id = ?
 `
