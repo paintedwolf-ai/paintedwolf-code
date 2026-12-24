@@ -26,21 +26,10 @@ type rootCapture struct {
 	confirmRequired bool
 }
 
-func storeCoverageComplete(s *Store, path string) bool {
-	if s != nil && s.coverageComplete != nil {
-		return s.coverageComplete(path)
-	}
-	return repochange.Coverage(path).Complete
-}
-
 func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (Snapshot, uint64, bool, error) {
 	if !req.Unwatched {
 		for _, root := range req.Roots {
-			if s.ensureRoot != nil {
-				s.ensureRoot(ctx, root.Path)
-			} else {
-				repochange.EnsureRoot(ctx, root.Path)
-			}
+			s.watcher.ensure(ctx, root.Path)
 		}
 	}
 	rootRelease, err := s.acquireRootStorage(ctx, req.Roots, true)
@@ -55,7 +44,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	started := time.Now()
 	if req.Verify == VerifyContentOnLag {
 		req = req.forComparison(func(path string) repochange.SettleStatus {
-			return repochange.SettleRootStatus(ctx, path, deltaQuietWait)
+			return s.watcher.settle(ctx, path, deltaQuietWait)
 		})
 	}
 	unsettledWait := false
@@ -85,7 +74,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			switch {
 			case c.unstableFiles():
 				moved = true
-			case req.Unwatched || capture.confirmRequired || !storeCoverageComplete(s, root.Path):
+			case req.Unwatched || capture.confirmRequired || !s.watcher.complete(root.Path):
 				// Incomplete watcher coverage or an unproven barrier requires a confirming survey.
 				if c.surveyed && !c.confirmed {
 					confirmReq := req
@@ -140,7 +129,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	for _, capture := range captures {
 		c := capture.candidate
 		unstable += len(c.unstable)
-		if len(c.unstable) > 0 || req.Unwatched || capture.confirmRequired || !storeCoverageComplete(s, c.root.Path) {
+		if len(c.unstable) > 0 || req.Unwatched || capture.confirmRequired || !s.watcher.complete(c.root.Path) {
 			quality = CaptureObserved
 		}
 	}
@@ -269,7 +258,7 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 	if err != nil {
 		return 0, err
 	}
-	if before.id != after.id {
+	if before.id != after.id || c.unstableFiles() {
 		return 1, nil
 	}
 	if req.Verify == VerifyContent {
@@ -354,7 +343,10 @@ func (s *Store) captureInto(ctx context.Context, req Request, c *rootCandidate, 
 		return nil
 	case errors.Is(err, errUnstable):
 		c.unstable = append(c.unstable, ref.Path)
-		return nil
+		if entry.Path == "" {
+			return nil
+		}
+		// The earlier version keeps a moving file represented.
 	case err != nil:
 		_ = c.baseline.flush(ctx, s)
 		return err
@@ -407,7 +399,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 		}
 		for i, capture := range captures {
 			c := capture.candidate
-			exact := quality == CaptureExact && !capture.confirmRequired && storeCoverageComplete(s, c.root.Path)
+			exact := quality == CaptureExact && !capture.confirmRequired && s.watcher.complete(c.root.Path)
 			if !exact {
 				allExact = false
 			}

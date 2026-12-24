@@ -103,7 +103,7 @@ func TestCanceledDeltaAdmissionRequiresResurvey(t *testing.T) {
 		t.Run(timing, func(t *testing.T) {
 			root := t.TempDir()
 			coverRoot(t, root)
-			tracker := newDeltaTracker()
+			tracker := newDeltaTracker(processWatcher())
 			tracker.coveredBy(root, "previous", nil, "scope", tracker.sequence(), true)
 			prior := tracker.begin(root, "scope")
 			if prior.covered != "previous" {
