@@ -316,7 +316,7 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
             "selection": list(selection),
             "keep_going": bool(plan["keep_going"]),
             "workers": worker_budget(environment),
-            "capacity": capacity(environment),
+            "capacity": capacity(),
             "platform": platform_identity(),
             "pinned_tools": pinned_tools(root_path),
             "actual_tools": actual_tools(_resolve_task_binary(root_path, binary, environment), environment),

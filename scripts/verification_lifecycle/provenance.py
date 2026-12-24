@@ -372,7 +372,7 @@ def capture_submission_provenance(root, binary, arguments, plan, environment, da
         "selection": cli,
         "keep_going": bool(plan.get("keep_going", False)),
         "workers": worker_budget(environment),
-        "capacity": capacity(environment),
+        "capacity": capacity(),
         "platform": platform_identity(),
         "pinned_tools": pinned_tools(root_path),
         "actual_tools": tools,
