@@ -50,7 +50,7 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 			v.resetScan()
 		}
 		if ctx.Err() != nil {
-			return false, ctx.Err()
+			return false, cmp.Or(err, ctx.Err())
 		}
 		switch {
 		case errors.Is(err, declindex.ErrUnfilled), errors.Is(err, errNotListed), errors.Is(err, pagedview.ErrExpired):
@@ -80,9 +80,12 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
 	query, facts := v.factQuery()
 	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, !v.catalogProven, maxUnreadFacts
-	filling := false
+	var filling *relation.Filling
 	_, err = v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
-		filling = s.Reader.Unread.Left() > 0
+		filling = nil
+		if unread := s.Reader.Unread; unread.Left() > 0 {
+			filling = &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+		}
 		files, partial, err := v.storedFiles(s)
 		if err != nil {
 			return err
@@ -95,8 +98,11 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 		}
 		return read(files, partial, s.Reader)
 	})
-	if filling {
+	if filling != nil {
 		v.fillFacts(ctx)
+		if ctx.Err() != nil {
+			return errors.Join(filling, ctx.Err())
+		}
 	}
 	return err
 }

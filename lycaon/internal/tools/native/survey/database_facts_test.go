@@ -2,6 +2,7 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -82,4 +85,34 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 	clear(docs.drafts)
 	writeSurveyFixtureFile(t, root, "build/step.py", []byte("def step(): return 1\n"))
 	compare("changed")
+}
+
+// A question that ends while a project is read for the first time says how far
+// the reading is, whether it is refused or stopped.
+func TestFirstReadingSaysHowFarItIs(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	root := t.TempDir()
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	total := maxUnreadFacts + 1
+	for i := range total {
+		writeSurveyFixtureFile(t, root, fmt.Sprintf("part%d.py", i), []byte("def step(): return 1\n"))
+	}
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	catalog.Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
+	view, _, _ := scopedSource(t, root, tc)
+	view.Catalog = catalog
+	ctx, stop := context.WithCancel(t.Context())
+	_, err := view.ReadFacts(ctx, relation.Question{}, func([]graph.File, bool, *filefacts.Reader) error {
+		stop()
+		return ctx.Err()
+	})
+	var filling *relation.Filling
+	if !errors.As(err, &filling) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped question ends with %v", err)
+	}
+	if filling.Read < 0 || filling.Read >= filling.Total || filling.Total != total {
+		t.Errorf("%d of %d files read, want fewer than all of %d", filling.Read, filling.Total, total)
+	}
 }
