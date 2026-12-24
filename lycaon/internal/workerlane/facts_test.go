@@ -2,6 +2,7 @@ package workerlane_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -107,7 +108,7 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 }
 
 func TestM14StateReadsMergeAndClaimState(t *testing.T) {
-	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}}
+	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}, "unreadable": nil}
 	snaps := map[string]claim.WorkspaceStateSnapshot{
 		"recovering": {Readiness: claim.StateRecoveryRequired},
 		"busy":       {Readiness: claim.StateReady, Command: claim.CommandRunning},
@@ -121,9 +122,12 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 		},
 	}
 	for job, want := range map[string]bool{"applying": true, "merged": false, "missing": false} {
-		if got, _ := state.PromotionUnsettled(t.Context(), job); got != want {
-			t.Fatalf("PromotionUnsettled(%s) = %v", job, got)
+		if got, err := state.PromotionUnsettled(t.Context(), job); err != nil || got != want {
+			t.Fatalf("PromotionUnsettled(%s) = %v, %v", job, got, err)
 		}
+	}
+	if _, err := state.PromotionUnsettled(t.Context(), "unreadable"); !errors.Is(err, errJobUnreadable) {
+		t.Fatalf("PromotionUnsettled of an unreadable job = %v, want its read failure", err)
 	}
 	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "ready": {false, false}, "unknown": {false, false}} {
 		recovery, holders, _ := state.Readiness(t.Context(), root)
@@ -135,7 +139,16 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 
 type jobLookup map[string]*api.WorkerTask
 
-func (j jobLookup) Get(id string) (*api.WorkerTask, bool) { t, ok := j[id]; return t, ok }
+var errJobUnreadable = errors.New("job unreadable")
+
+// A job without a task cannot be read.
+func (j jobLookup) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j[id]
+	if ok && task == nil {
+		return nil, false, errJobUnreadable
+	}
+	return task, ok, nil
+}
 
 // After a rejection the lane goes back to what its branch records it started
 // from, also in a round whose assignment names no base, and never to one of

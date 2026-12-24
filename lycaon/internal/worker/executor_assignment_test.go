@@ -1281,7 +1281,7 @@ func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
 			t.Fatalf("stop_requested_seq after second stop = %d, want %d", w.StopRequestedSeq, post.Seq)
 		}
 
-		won, next, err := f.q.store.cancelJob(t.Context(), claimed.ID, nil, "")
+		won, next, err := f.q.store.cancelJob(t.Context(), claimed.ID, nil, "", nil)
 		testutil.FailErr(t, "settle stopped round", err)
 		if !won || next.nextJobID != "" {
 			t.Fatalf("a second stop covers the message: won=%v next=%+v", won, next)

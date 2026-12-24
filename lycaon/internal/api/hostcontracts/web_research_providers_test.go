@@ -32,6 +32,7 @@ func TestGetWebResearchProvidersStatus(t *testing.T) {
 		Config:   cfg,
 		Creds:    creds,
 	}}}), nil, "test-token")
+	contractfixture.StopBackgroundOnCleanup(t, s)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/web-research/providers", nil)
 	testutil.FailErr(t, "NewRequest", err)
@@ -92,6 +93,7 @@ func TestTestWebResearchProviderUnknown(t *testing.T) {
 	testutil.FailErr(t, "RegisterCatalogProviders", webresearch.RegisterCatalogProviders(t.Context(), reg))
 	s := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: storetest.New(t, testdbseed.DefaultProjectID)}, External: hostapi.ExternalDependencies{WebResearch: webresearch.Runtime{Catalog: reg.Catalog(), Registry: reg}}}), nil, "test-token")
+	contractfixture.StopBackgroundOnCleanup(t, s)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/web-research/providers/unknown/test", nil)
 	testutil.FailErr(t, "NewRequest", err)
@@ -108,6 +110,7 @@ func TestTestWebResearchProviderNotConfigured(t *testing.T) {
 	testutil.FailErr(t, "RegisterCatalogProviders", webresearch.RegisterCatalogProviders(t.Context(), reg))
 	s := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: storetest.New(t, testdbseed.DefaultProjectID)}, External: hostapi.ExternalDependencies{WebResearch: webresearch.Runtime{Catalog: reg.Catalog(), Registry: reg}}}), nil, "test-token")
+	contractfixture.StopBackgroundOnCleanup(t, s)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/web-research/providers/serper/test", nil)
 	testutil.FailErr(t, "NewRequest", err)
@@ -140,6 +143,7 @@ func TestUpdateWebResearchProviderConfigRejectsMetadataEndpoint(t *testing.T) {
 		Config:   cfg,
 		Creds:    creds,
 	}}}), nil, "test-token")
+	contractfixture.StopBackgroundOnCleanup(t, s)
 
 	body := `{"config":{"endpoint":"http://169.254.169.254/"}}`
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/web-research/providers/searxng", strings.NewReader(body))

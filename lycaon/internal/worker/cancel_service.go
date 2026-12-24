@@ -209,7 +209,11 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Queue.Get(jobID); ok {
+	current, ok, err := s.Queue.ReadTask(settleCtx, jobID)
+	if err != nil {
+		return api.WorkerCancelResult{}, err
+	}
+	if ok {
 		task = current
 	}
 	// A task a concurrent stop already canceled still gets this stop's transcript record.
