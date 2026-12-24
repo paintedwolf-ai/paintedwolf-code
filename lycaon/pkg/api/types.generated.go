@@ -2866,8 +2866,6 @@ type ContentReviewRule struct {
 type ContentReviewSkip struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
-	// Absent when the file is left out without an end.
-	EndsAt *time.Time `json:"ends_at,omitempty"`
 }
 
 // ContinuationNotice

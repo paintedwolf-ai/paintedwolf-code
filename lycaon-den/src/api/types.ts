@@ -7772,7 +7772,7 @@ export interface components {
         /** @enum {string} */
         CheckpointStatus: "pending" | "approved" | "rejected" | "expired" | "canceled";
         /**
-         * @description How long the file under review is left out of the edit review settings. The host takes the file from the checkpoint and stores the choice with the approval. Only valid with decision approve.
+         * @description How long the file on an edit card is left out of the edit review settings.
          * @enum {string}
          */
         ContentReviewSkipDuration: "day" | "always";
@@ -7807,6 +7807,7 @@ export interface components {
             decision: components["schemas"]["ContentApplyDecision"];
             /** @description Host-authored ids from content_apply.hunks. Required only with approve_partial; the host composes final bytes from the stored plan. */
             approved_hunks?: string[];
+            /** @description Leaves the file of this checkpoint out of later reviews. Only valid with decision approve. */
             skip_review?: components["schemas"]["ContentReviewSkipDuration"];
             /** @description Explicit human direction from the composer describing what the agent should do instead. Only valid with decision reject. This does not authorize an alternative edit; it is returned to the agent with the denial. */
             guidance?: string;
@@ -10778,11 +10779,6 @@ export interface components {
             /** Format: uuid */
             id: string;
             path: string;
-            /**
-             * Format: date-time
-             * @description Absent when the file is left out without an end.
-             */
-            ends_at?: string;
         };
         ReviewSettingsResponse: {
             scope: components["schemas"]["SettingsScope"];

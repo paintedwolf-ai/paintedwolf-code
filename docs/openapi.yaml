@@ -21050,11 +21050,10 @@ components:
         - canceled
     ContentReviewSkipDuration:
       type: string
+      description: How long the file on an edit card is left out of the edit review settings.
       enum:
         - day
         - always
-      description: |
-        How long the file under review is left out of the edit review settings. The host takes the file from the checkpoint and stores the choice with the approval. Only valid with decision approve.
     ContentApplyDecision:
       type: string
       enum:
@@ -21138,6 +21137,8 @@ components:
             type: string
             pattern: ^[A-Za-z0-9_.:-]+$
         skip_review:
+          description: |
+            Leaves the file of this checkpoint out of later reviews. Only valid with decision approve.
           $ref: '#/components/schemas/ContentReviewSkipDuration'
         guidance:
           type: string
@@ -28109,11 +28110,6 @@ components:
           format: uuid
         path:
           type: string
-        ends_at:
-          x-go-pointer: true
-          type: string
-          format: date-time
-          description: Absent when the file is left out without an end.
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
