@@ -41,7 +41,7 @@ type Scope struct {
 	identity     string
 	reads        pathreads.Observer
 	// refused is what the observer said of an ignore file; it needs mu.
-	refused error
+	refused      error
 	omitted      map[string]struct{}
 	rootBoundary string
 	// controlPlane is set when the root meets the engine's own state.
