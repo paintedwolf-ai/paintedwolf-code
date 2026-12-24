@@ -53,6 +53,6 @@ func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
 		}
 		writes.Preparers[name] = bound.preparer
 	}
-	b.execution.Host.Executor.SetRecordWrites(writes)
+	b.execution.Host.Executor.Records.SetWrites(writes)
 	return nil
 }

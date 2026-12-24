@@ -52,11 +52,17 @@ func (parityBudget) Reserve(context.Context, string, int64) (func(), error) {
 	return func() {}, nil
 }
 
-// TestRecordsRefusalParityBetweenCommandAndPython verifies that for every
-// records refusal code, the command route and the Portable Python route
-// produce the exact same rejection code, structured facts, live recovery
-// facts, and rendered policy explanation + next steps.
-func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
+// recordsParityFixture is a records frame with the policy engine that explains
+// its refusals to an agent offered both command and python.
+type recordsParityFixture struct {
+	plane    *toolfeedback.BlockPlane
+	boundary *sandbox.Boundary
+	entry    workspace.Entry
+	tc       tools.ToolContext
+}
+
+func newRecordsParityFixture(t *testing.T) (context.Context, *recordsParityFixture) {
+	t.Helper()
 	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
 	testutil.FailErr(t, "oar loader", err)
@@ -66,13 +72,15 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "hint config", err)
-	plane := &toolfeedback.BlockPlane{
+	out := &recordsParityFixture{}
+	out.plane = &toolfeedback.BlockPlane{
 		Pipeline: pipeline,
 		Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil),
 	}
 
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
-	recEntry, err := frame.Lookup(workspace.RecordsName)
+	out.boundary = f.Boundary
+	out.entry, err = frame.Lookup(workspace.RecordsName)
 	testutil.FailErr(t, "lookup records entry", err)
 
 	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
@@ -85,10 +93,9 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 
-	var tc tools.ToolContext
-	tc.Identity.SessionID = "sess-parity"
-	tc.Identity.Agent = "records-parity"
-	tc.Host.Databases = frame
+	out.tc.Identity.SessionID = "sess-parity"
+	out.tc.Identity.Agent = "records-parity"
+	out.tc.Host.Databases = frame
 
 	reach := toolreach.Offered([]string{"command", "python"}).WithSchemas(map[string]map[string]any{
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
@@ -100,27 +107,28 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 		),
 	)
 	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "sess-parity", Mode: "agent"})
-	ctx = toolreach.WithRequest(ctx, reach)
+	return toolreach.WithRequest(ctx, reach), out
+}
 
-	// Produce real shell.RecordsReadOnly errors through shell.Run.
-	_, roRecordsDBErr := shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "CREATE TABLE notes(x TEXT)"},
+// readOnlyRefusal is the error a real write to records.db ends with.
+func readOnlyRefusal(t *testing.T, sql string) error {
+	t.Helper()
+	_, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", sql},
 		Broker: parityRecordsBroker{},
 		Budget: parityBudget{},
 	})
-	if shell.Kind(roRecordsDBErr) != shell.RecordsReadOnly {
-		t.Fatalf("expected RecordsReadOnly for CREATE TABLE on records.db, got %v", roRecordsDBErr)
+	if shell.Kind(err) != shell.RecordsReadOnly {
+		t.Fatalf("expected RecordsReadOnly for %s, got %v", sql, err)
 	}
-	_, roRelationErr := shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "DELETE FROM observations"},
-		Broker: parityRecordsBroker{},
-		Budget: parityBudget{},
-	})
-	if shell.Kind(roRelationErr) != shell.RecordsReadOnly {
-		t.Fatalf("expected RecordsReadOnly for DELETE FROM observations, got %v", roRelationErr)
-	}
+	return err
+}
 
-	cases := []struct {
+// Both routes give a records refusal the same code, facts, recovery and
+// rendered explanation.
+func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
+	ctx, f := newRecordsParityFixture(t)
+	for _, c := range []struct {
 		name   string
 		reason shell.ErrorKind
 		err    error
@@ -157,13 +165,13 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 		{
 			name:   "read-only-records-db",
 			reason: shell.RecordsReadOnly,
-			err:    roRecordsDBErr,
+			err:    readOnlyRefusal(t, "CREATE TABLE notes(x TEXT)"),
 			code:   policycode.CommandRecordsReadOnly,
 		},
 		{
 			name:   "read-only-relation",
 			reason: shell.RecordsReadOnly,
-			err:    roRelationErr,
+			err:    readOnlyRefusal(t, "DELETE FROM observations"),
 			code:   policycode.CommandRecordsReadOnly,
 		},
 		{
@@ -190,15 +198,13 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 			},
 			code: policycode.CommandRecordsCopyRefused,
 		},
-	}
-
-	for _, c := range cases {
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			cmdStop := DatabaseStop(c.reason, c.err, shell.Result{Status: 1})
 			if rel, ok := shell.RecoveryTarget(c.reason, c.err); ok {
-				cmdStop.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, f.Boundary, &recEntry, rel)
+				cmdStop.DatabaseRecovery = projectpaths.DatabaseRecovery(f.tc, f.boundary, &f.entry, rel)
 			}
-			pyStop := pythonRecordsStop(tc, f.Boundary, c.reason, c.err)
+			pyStop := pythonRecordsStop(f.tc, f.boundary, c.reason, c.err)
 
 			if cmdStop.Code != c.code || pyStop.Code != c.code {
 				t.Fatalf("codes differ: cmd=%q py=%q want=%q", cmdStop.Code, pyStop.Code, c.code)
@@ -220,8 +226,8 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 				}
 			}
 
-			cmdErr := plane.RejectObservation(ctx, "command", "records-parity", map[string]any{"command": "sqlite3"}, cloneReject(cmdStop))
-			pyErr := plane.RejectObservation(ctx, "python", "records-parity", map[string]any{"code": "pass"}, cloneReject(pyStop))
+			cmdErr := f.plane.RejectObservation(ctx, "command", "records-parity", map[string]any{"command": "sqlite3"}, cloneReject(cmdStop))
+			pyErr := f.plane.RejectObservation(ctx, "python", "records-parity", map[string]any{"code": "pass"}, cloneReject(pyStop))
 			cmdRef, cmdOK := guidance.RefusalFromError(cmdErr)
 			pyRef, pyOK := guidance.RefusalFromError(pyErr)
 			if !cmdOK || cmdRef == nil || !pyOK || pyRef == nil {
