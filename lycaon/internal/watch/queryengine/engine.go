@@ -119,6 +119,7 @@ type Subscription struct {
 	RetryAt                time.Time
 
 	// Pending evaluation & causal ancestry (SD21 §12).
+	evaluating               bool // has its turn now
 	Registering              bool // serializes initial reconciling eval against StepScheduler
 	PendingEval              bool
 	PendingVisReason         VisibilityReason
@@ -746,40 +747,80 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 	return triggered
 }
 
-// StepScheduler runs one fair round over the pending subscriptions, at most
-// MaxConcurrentAgentPer of each project.
+// StepScheduler runs one fair round over the pending subscriptions, one after
+// the other.
 func (e *Engine) StepScheduler(ctx context.Context) int {
-	e.mu.Lock()
-	picked := e.pickPendingLocked(e.clock.Now())
-	e.mu.Unlock()
-	for _, id := range picked {
-		if e.admitRestored(ctx, id) {
-			e.evaluateByID(ctx, id)
-		}
+	picked := e.takeTurns()
+	for _, sub := range picked {
+		e.takeTurn(ctx, sub)
 	}
 	return len(picked)
 }
 
-func (e *Engine) pickPendingLocked(now time.Time) []string {
-	n := len(e.order)
-	if n == 0 {
-		return nil
+// StartEvaluations starts the evaluations whose turn it is and returns, so a
+// slow statement holds up no other session. The end of one calls OnScheduled.
+func (e *Engine) StartEvaluations(ctx context.Context, running *sync.WaitGroup) {
+	for _, sub := range e.takeTurns() {
+		running.Go(func() {
+			e.takeTurn(ctx, sub)
+			e.scheduled()
+		})
 	}
-	perProject := map[string]int{}
-	var picked []string
-	first := e.nextTurn
-	for i := 0; i < n; i++ {
+}
+
+func (e *Engine) takeTurn(ctx context.Context, sub *Subscription) {
+	defer func() {
+		e.mu.Lock()
+		sub.evaluating = false
+		e.mu.Unlock()
+	}()
+	if e.admitRestored(ctx, sub.WatchID) {
+		e.evaluateByID(ctx, sub.WatchID)
+	}
+}
+
+// turns counts the evaluations that run: at most MaxConcurrentAgentPer in a
+// project, and one in a session, whose evaluations share a limit of unread rows.
+type turns struct {
+	projects map[string]int
+	sessions map[string]bool
+}
+
+func (e *Engine) turnsLocked() turns {
+	t := turns{projects: map[string]int{}, sessions: map[string]bool{}}
+	for _, sub := range e.subsByID {
+		if sub.evaluating {
+			t.add(sub)
+		}
+	}
+	return t
+}
+
+func (t turns) add(sub *Subscription) {
+	t.projects[sub.Route.ProjectID]++
+	t.sessions[sub.Route.SessionID] = true
+}
+
+func (t turns) allow(sub *Subscription) bool {
+	return sub.runnable() && !t.sessions[sub.Route.SessionID] && t.projects[sub.Route.ProjectID] < MaxConcurrentAgentPer
+}
+
+// takeTurns marks the subscriptions that may evaluate now, in turn.
+func (e *Engine) takeTurns() []*Subscription {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now, running := e.clock.Now(), e.turnsLocked()
+	var picked []*Subscription
+	first, n := e.nextTurn, len(e.order)
+	for i := range n {
 		idx := (first + i) % n
-		id := e.order[idx]
-		sub := e.subsByID[id]
-		if sub == nil || !sub.runnable() || sub.RetryAt.After(now) {
+		sub := e.subsByID[e.order[idx]]
+		if sub == nil || sub.RetryAt.After(now) || !running.allow(sub) {
 			continue
 		}
-		if perProject[sub.Route.ProjectID] >= MaxConcurrentAgentPer {
-			continue
-		}
-		perProject[sub.Route.ProjectID]++
-		picked = append(picked, id)
+		running.add(sub)
+		sub.evaluating = true
+		picked = append(picked, sub)
 		e.nextTurn = (idx + 1) % n
 	}
 	return picked
@@ -790,8 +831,8 @@ func (s *Subscription) runnable() bool {
 	return s.PendingEval && !s.Registering && s.State != StateTerminal && !s.Paused && !s.Full
 }
 
-// NextStep returns when the engine next has work, or false when only an advance
-// or a registration can bring it any.
+// NextStep returns when the engine next has work, or false when only an advance,
+// a registration or the end of an evaluation can bring it any.
 func (e *Engine) NextStep() (time.Time, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -805,8 +846,9 @@ func (e *Engine) NextStep() (time.Time, bool) {
 	if entry, ok := e.deadlines.Peek(); ok {
 		consider(entry.DueAt)
 	}
+	running := e.turnsLocked()
 	for _, sub := range e.subsByID {
-		if sub.runnable() {
+		if running.allow(sub) {
 			consider(sub.RetryAt)
 		}
 	}

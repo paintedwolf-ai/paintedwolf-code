@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
@@ -31,6 +32,7 @@ type watchQueryPump struct {
 	hub       events.ReplayHub
 	wake      chan struct{}
 	sequence  int64
+	running   sync.WaitGroup
 }
 
 func (p *watchQueryPump) signal() {
@@ -43,6 +45,9 @@ func (p *watchQueryPump) signal() {
 // Run steps the engine until ctx ends. A lost event subscription ends the run;
 // the next one counts every observed store as changed, since events were missed.
 func (p *watchQueryPump) Run(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer p.running.Wait()
+	defer stop()
 	var observed <-chan wire.EventEnvelope
 	if p.hub != nil {
 		ch, unsubscribe, err := p.hub.Subscribe(ctx, events.Subscription{
@@ -108,7 +113,7 @@ func (p *watchQueryPump) forgetDeleted(event wire.EventEnvelope) {
 
 func (p *watchQueryPump) step(ctx context.Context) {
 	p.engine.StepDueDeadlines(ctx)
-	p.engine.StepScheduler(ctx)
+	p.engine.StartEvaluations(ctx, &p.running)
 }
 
 func (p *watchQueryPump) drainAndStep(ctx context.Context) error {
