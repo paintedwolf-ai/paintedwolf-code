@@ -339,9 +339,9 @@ func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
 
 type fakeTaskLookup map[string]*api.WorkerTask
 
-func (f fakeTaskLookup) Get(id string) (*api.WorkerTask, bool) {
+func (f fakeTaskLookup) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, ok := f[id]
-	return task, ok
+	return task, ok, nil
 }
 
 func TestCardsRejectMismatchedEnvelopeBeforeChangingTranscript(t *testing.T) {

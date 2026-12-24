@@ -310,16 +310,19 @@ func (s *Store) Workers(ctx context.Context, actor Actor) ([]Worker, error) {
 type CloseReceipt struct {
 	WorkerID string `json:"worker_id"`
 	ClosedAt string `json:"closed_at"`
+	// AlreadyClosed: an earlier operation closed the worker, at ClosedAt.
+	AlreadyClosed bool `json:"already_closed,omitempty"`
 }
 
-// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
-// can no longer be used. Its history stays readable.
 // Close reasons the host writes itself.
 const (
 	CloseSuperseded = "superseded"
 	CloseWithdrawn  = "withdrawn"
 )
 
+// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
+// can no longer be used. Its history stays readable. A closed worker is left as
+// it is, and the receipt says so.
 func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason string) (CloseReceipt, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -329,6 +332,9 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return CloseReceipt{}, err
+		}
+		if w.ClosedAt.Valid {
+			return CloseReceipt{WorkerID: w.ID, ClosedAt: w.ClosedAt.String, AlreadyClosed: true}, nil
 		}
 		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
 			return CloseReceipt{}, ErrRoundUnsettled

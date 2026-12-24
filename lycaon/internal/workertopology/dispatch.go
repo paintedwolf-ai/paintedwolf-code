@@ -353,16 +353,22 @@ func (r *Runtime) cancelAbortUnit(
 			coord.markAbortCancel()
 			return nil
 		}
-		task, ok := r.Queue.Get(u.JobID)
+		task, ok, err := r.Queue.ReadTask(ctx, u.JobID)
+		if err != nil {
+			return err
+		}
 		if !ok || !isNeedsDecisionTask(task) {
 			return nil
 		}
 	}
 	if u.WorkerID != "" {
-		if err := r.Records.CloseForBatchAbort(ctx, abort.Actor, abort.BatchID, reason, batchAbortUnit(u)); err != nil {
+		closed, err := r.Records.CloseForBatchAbort(ctx, abort.Actor, abort.BatchID, reason, batchAbortUnit(u))
+		if err != nil {
 			return err
 		}
-		coord.markAbortCancel()
+		if closed {
+			coord.markAbortCancel()
+		}
 	}
 	return nil
 }
@@ -373,28 +379,12 @@ func (r *Runtime) recordBatchAbortIntent(
 	batchID, reason string,
 	units []orchestration.TopologyUnit,
 ) (workerrecords.BatchAbortIntent, error) {
-	var workerIDs []string
-	var preCanceledJobs []string
-	var preClosedWorkers []string
+	workerIDs := make([]string, 0, len(units))
 	for _, u := range units {
 		workerIDs = append(workerIDs, u.WorkerID)
-		if u.JobID != "" {
-			if task, ok := r.Queue.Get(u.JobID); ok && task.Status == api.WorkerStatusCanceled {
-				preCanceledJobs = append(preCanceledJobs, u.JobID)
-			}
-		}
-		if u.WorkerID != "" {
-			if w, err := r.Records.Worker(ctx, actor, u.WorkerID); err == nil && w.ClosedAt != "" {
-				preClosedWorkers = append(preClosedWorkers, u.WorkerID)
-			}
-		}
 	}
 	return r.Records.RecordBatchAbortIntent(ctx, actor, workerrecords.BatchAbortIntent{
-		BatchID:            batchID,
-		Reason:             reason,
-		WorkerIDs:          workerIDs,
-		PreCanceledJobIDs:  preCanceledJobs,
-		PreClosedWorkerIDs: preClosedWorkers,
+		BatchID: batchID, Reason: reason, WorkerIDs: workerIDs,
 	})
 }
 
@@ -405,14 +395,14 @@ func batchAbortUnit(u orchestration.TopologyUnit) workerrecords.BatchAbortUnit {
 func (r *Runtime) abortWonInStorage(
 	ctx context.Context,
 	actor workerrecords.Actor,
-	intent workerrecords.BatchAbortIntent,
+	batchID string,
 	units []orchestration.TopologyUnit,
 ) (bool, error) {
 	ended := make([]workerrecords.BatchAbortUnit, len(units))
 	for i, u := range units {
 		ended[i] = batchAbortUnit(u)
 	}
-	return r.Records.BatchAbortEnded(ctx, actor, intent, ended)
+	return r.Records.BatchAbortEnded(ctx, actor, batchID, ended)
 }
 
 func (r *Runtime) reconcileBatchAbort(
@@ -444,7 +434,7 @@ func (r *Runtime) reconcileBatchAbort(
 	}
 	abortWon := coord.hadAbortCancel()
 	if !abortWon {
-		abortWon, err = r.abortWonInStorage(ctx, actor, intent, units)
+		abortWon, err = r.abortWonInStorage(ctx, actor, batchID, units)
 		if err != nil {
 			return currentStatus, reason, err
 		}
@@ -517,7 +507,11 @@ func (r *Runtime) projectWorkerUnit(
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
 	if jobID != "" {
-		if task, ok := r.Queue.Get(jobID); ok && task != nil {
+		task, ok, err := r.Queue.ReadTask(ctx, jobID)
+		if err != nil {
+			return "", "", "", "", "", err
+		}
+		if ok {
 			wsID = task.WorkspaceRootID
 			wsRoot = task.WorkspaceRoot
 			switch task.Status {

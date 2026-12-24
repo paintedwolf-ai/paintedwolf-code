@@ -3,8 +3,12 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -12,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 const always = 1 << 30
@@ -379,6 +384,45 @@ func TestUnreadableProcessTableIsRetriedAndKeepsTheSessionTracked(t *testing.T) 
 					}
 				})
 			}
+		}
+	}
+}
+
+// A directory goes only when every process that may use it is accounted for, and
+// what was found is killed either way.
+func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
+	for name, apply := range map[string]func(table *fakeProcessTable, late *fakeProcess, times int){
+		"listing fails": func(table *fakeProcessTable, _ *fakeProcess, times int) {
+			table.failures, table.failWith = times, osprocess.SessionListingFailed
+		},
+		"listing misses a member": func(table *fakeProcessTable, _ *fakeProcess, times int) {
+			table.failures, table.failWith = times, osprocess.SessionListingIncomplete
+		},
+		"a member cannot be identified": func(_ *fakeProcessTable, late *fakeProcess, times int) { late.uncertain = times },
+	} {
+		for _, times := range []int{0, 1, always} {
+			t.Run(fmt.Sprintf("%s/%d", name, times), func(t *testing.T) {
+				table := &fakeProcessTable{}
+				leader, late := table.add(fakeSession, fakeSession), table.add(101, fakeSession)
+				apply(table, late, times)
+				scratch := filepath.Join(t.TempDir(), "scratch")
+				testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+				ops := table.ops()
+				reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), reaperOps{
+					processTable: ops.processTable, stopPoll: ops.stopPoll,
+					markedProcesses: func(string) []osprocess.Incarnation { return nil },
+				})
+				if leader.state != osprocess.StateExited {
+					t.Error("the leader survived")
+				}
+				accounted := late.state == osprocess.StateExited
+				if accounted != (times != always) {
+					t.Errorf("member killed = %t after %d failures", accounted, times)
+				}
+				if _, err := os.Stat(scratch); errors.Is(err, os.ErrNotExist) != accounted {
+					t.Errorf("directory stat = %v with every process accounted for = %t", err, accounted)
+				}
+			})
 		}
 	}
 }

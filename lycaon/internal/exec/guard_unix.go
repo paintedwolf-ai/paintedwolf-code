@@ -33,7 +33,7 @@ type processTable struct {
 
 func hostProcessTable() processTable {
 	return processTable{
-		sessionMembers:       osprocess.SessionMembersChecked,
+		sessionMembers:       osprocess.SessionMembers,
 		incarnationOf:        osprocess.IncarnationOf,
 		incarnationAlive:     osprocess.Incarnation.Alive,
 		inspectSessionMember: osprocess.InspectSessionMember,

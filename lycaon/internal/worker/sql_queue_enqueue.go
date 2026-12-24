@@ -250,7 +250,10 @@ func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, re
 		q.mu.Lock()
 		deps := q.cancelReports
 		q.mu.Unlock()
-		result = cancellationResultForJob(ctx, q, jobID, deps)
+		var err error
+		if result, err = cancellationResultForJob(ctx, q, jobID, deps); err != nil {
+			return false, err
+		}
 	}
 	return finalizeCanceled(ctx, q, jobID, result, abort)
 }

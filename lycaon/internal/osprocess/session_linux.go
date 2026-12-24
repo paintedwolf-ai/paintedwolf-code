@@ -54,17 +54,10 @@ func linuxSessionOf(readStat func(int) ([]byte, error), pid int) (int, error) {
 	return record.SessionID, nil
 }
 
-// SessionMembers lists every process whose session id is sid, whatever
-// process group it moved itself into. The leader is included while it exists.
-func SessionMembers(sid int) []int {
-	members, _ := SessionMembersChecked(sid)
-	return members
-}
-
-// SessionMembersChecked lists every process whose session id is sid and reports
+// SessionMembers lists every process whose session id is sid and reports
 // whether the /proc scan was complete, incomplete for at least one live
 // possible member, or failed to read the process table.
-func SessionMembersChecked(sid int) ([]int, SessionListingStatus) {
+func SessionMembers(sid int) ([]int, SessionListingStatus) {
 	return listSessionMembersWithOps(sid, defaultLinuxSessionOps())
 }
 

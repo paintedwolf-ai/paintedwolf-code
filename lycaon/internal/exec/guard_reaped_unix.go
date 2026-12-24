@@ -106,7 +106,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 	unresolved := false
 	stopped := make(map[osprocess.Incarnation]bool, len(members))
 
-	if _, ok := aliveWitness(members, ops); ok {
+	if _, ok := aliveWitness(members, ops.incarnationAlive); ok {
 		deadline := ops.now().Add(reapedStopWaitBudget)
 		settled := false
 		hadIncompleteScan := false
@@ -134,7 +134,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 				}
 			}
 
-			witness, alive := aliveWitness(members, ops)
+			witness, alive := aliveWitness(members, ops.incarnationAlive)
 			if !alive {
 				break
 			}
@@ -158,12 +158,12 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 					settled = true
 				}
 			case scanWitnessLost:
-				if _, stillAlive := aliveWitness(members, ops); stillAlive {
+				if _, stillAlive := aliveWitness(members, ops.incarnationAlive); stillAlive {
 					continue
 				}
 			case scanListFailed, scanUncertain:
 				hadIncompleteScan = true
-				if _, stillAlive := aliveWitness(members, ops); stillAlive {
+				if _, stillAlive := aliveWitness(members, ops.incarnationAlive); stillAlive {
 					continue
 				}
 				unresolved = true
@@ -173,7 +173,7 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 		if !settled {
 			if hadIncompleteScan {
 				unresolved = true
-			} else if _, alive := aliveWitness(members, ops); alive {
+			} else if _, alive := aliveWitness(members, ops.incarnationAlive); alive {
 				unresolved = true
 			}
 		}
@@ -207,9 +207,9 @@ func awaitStoppedOrExited(inc osprocess.Incarnation, deadline time.Time, ops gua
 	}
 }
 
-func aliveWitness(members []osprocess.Incarnation, ops guardOps) (osprocess.Incarnation, bool) {
+func aliveWitness(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) (osprocess.Incarnation, bool) {
 	for _, inc := range members {
-		if ops.incarnationAlive(inc) {
+		if alive(inc) {
 			return inc, true
 		}
 	}

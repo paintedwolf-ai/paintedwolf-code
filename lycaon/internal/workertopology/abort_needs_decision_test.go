@@ -82,6 +82,41 @@ func TestAbortClosesWorkersThatWaitForADecision(t *testing.T) {
 	}
 }
 
+// A job that cannot be read is not a missing job: whichever read of an abort
+// fails, nothing lasting is recorded from it and the retried abort is complete.
+func TestAbortIsNotDecidedFromAFailedRead(t *testing.T) {
+	unreadable := errors.New("job unreadable")
+	for failing, reached := 1, true; reached; failing++ {
+		ctx := t.Context()
+		f := newTopoFixture(t, 2)
+		f.settle(0, "complete")
+		f.settleNeedsDecision(1)
+		reads := 0
+		f.queue.set(func(q *interceptQueue) {
+			q.onRead = func() error {
+				if reads++; reads == failing {
+					return unreadable
+				}
+				return nil
+			}
+		})
+		err := f.rt.AbortBatch(ctx, f.batch.ID, abortReason)
+		f.queue.set(func(q *interceptQueue) { q.onRead = nil })
+		if reached = reads >= failing; !reached && failing == 1 {
+			t.Fatal("the abort read no job")
+		}
+		if reached != errors.Is(err, unreadable) || (err != nil && !reached) {
+			t.Fatalf("read %d of %d fails: abort = %v", failing, reads, err)
+		}
+		if _, recorded, err := f.records.BatchAbortOutcome(ctx, f.actor, f.batch.ID); err != nil || recorded == reached {
+			t.Fatalf("read %d fails: outcome recorded = %t (%v), want %t", failing, recorded, err, !reached)
+		}
+		testutil.FailErr(t, "retried abort", f.rt.AbortBatch(ctx, f.batch.ID, abortReason))
+		f.requireEnded()
+		f.requireOutcome(orchestration.TopologyBatchAborted)
+	}
+}
+
 // One unit canceled by an abort is enough: a unit that completes before the
 // retry does not make the batch read as failed.
 func TestAbortThatEndedOneUnitStaysAnAbort(t *testing.T) {

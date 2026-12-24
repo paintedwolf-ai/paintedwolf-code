@@ -12,14 +12,11 @@ import (
 )
 
 // BatchAbortIntent records durable abort intent for a topology batch before any
-// unit cancellation runs, together with any units that were already canceled or
-// closed prior to the abort so retries and restarts can prove which transition won.
+// unit cancellation runs.
 type BatchAbortIntent struct {
-	BatchID            string   `json:"batch_id"`
-	Reason             string   `json:"reason"`
-	WorkerIDs          []string `json:"worker_ids,omitempty"`
-	PreCanceledJobIDs  []string `json:"pre_canceled_job_ids,omitempty"`
-	PreClosedWorkerIDs []string `json:"pre_closed_worker_ids,omitempty"`
+	BatchID   string   `json:"batch_id"`
+	Reason    string   `json:"reason"`
+	WorkerIDs []string `json:"worker_ids,omitempty"`
 }
 
 // BatchAbortOutcome records the durable terminal outcome reconciled for a
@@ -124,11 +121,9 @@ func (s *Store) RecordBatchAbortIntent(ctx context.Context, actor Actor, intent 
 		reason = "aborted"
 	}
 	normalized := BatchAbortIntent{
-		BatchID:            batchID,
-		Reason:             reason,
-		WorkerIDs:          sortedUniqueStrings(intent.WorkerIDs),
-		PreCanceledJobIDs:  sortedUniqueStrings(intent.PreCanceledJobIDs),
-		PreClosedWorkerIDs: sortedUniqueStrings(intent.PreClosedWorkerIDs),
+		BatchID:   batchID,
+		Reason:    reason,
+		WorkerIDs: sortedUniqueStrings(intent.WorkerIDs),
 	}
 	req := struct {
 		BatchID string `json:"batch_id"`
@@ -229,27 +224,39 @@ type BatchAbortUnit struct {
 	UnitID, WorkerID, JobID string
 }
 
-// CloseForBatchAbort closes the worker of a unit that has no job left to cancel.
-func (s *Store) CloseForBatchAbort(ctx context.Context, actor Actor, batchID, reason string, unit BatchAbortUnit) error {
-	_, err := s.Close(ctx, actor, Op{ID: batchAbortOpID(batchID, abortWorker, unit.UnitID)}, unit.WorkerID, reason)
-	return err
+// CloseForBatchAbort closes the worker of a unit that has no job left to cancel
+// and reports whether the abort closed it rather than finding it closed.
+func (s *Store) CloseForBatchAbort(ctx context.Context, actor Actor, batchID, reason string, unit BatchAbortUnit) (bool, error) {
+	receipt, err := s.Close(ctx, actor, Op{ID: batchAbortOpID(batchID, abortWorker, unit.UnitID)}, unit.WorkerID, reason)
+	return err == nil && !receipt.AlreadyClosed, err
 }
 
 // BatchAbortEnded reports whether the abort itself ended any of the units,
 // rather than finding all of them ended.
-func (s *Store) BatchAbortEnded(ctx context.Context, actor Actor, intent BatchAbortIntent, units []BatchAbortUnit) (bool, error) {
+func (s *Store) BatchAbortEnded(ctx context.Context, actor Actor, batchID string, units []BatchAbortUnit) (bool, error) {
 	for _, u := range units {
-		ids := []string{batchAbortOpID(intent.BatchID, abortHeldJob, u.UnitID)}
-		if u.JobID != "" && !slices.Contains(intent.PreCanceledJobIDs, u.JobID) {
-			ids = append(ids, batchAbortOpID(intent.BatchID, abortJob, u.JobID))
-		}
-		if u.WorkerID != "" && !slices.Contains(intent.PreClosedWorkerIDs, u.WorkerID) {
-			ids = append(ids, batchAbortOpID(intent.BatchID, abortWorker, u.UnitID))
+		ids := []string{batchAbortOpID(batchID, abortHeldJob, u.UnitID)}
+		if u.JobID != "" {
+			ids = append(ids, batchAbortOpID(batchID, abortJob, u.JobID))
 		}
 		for _, id := range ids {
 			if _, _, found, err := s.Operation(ctx, actor, id); err != nil || found {
 				return found, err
 			}
+		}
+		_, raw, found, err := s.Operation(ctx, actor, batchAbortOpID(batchID, abortWorker, u.UnitID))
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			continue
+		}
+		var receipt CloseReceipt
+		if err := json.Unmarshal(raw, &receipt); err != nil {
+			return false, fmt.Errorf("decode worker close: %w", err)
+		}
+		if !receipt.AlreadyClosed {
+			return true, nil
 		}
 	}
 	return false, nil

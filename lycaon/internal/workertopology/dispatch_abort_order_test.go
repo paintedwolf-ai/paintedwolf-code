@@ -36,6 +36,7 @@ type interceptQueue struct {
 	onBeforeRel    func() error
 	onBeforeCancel func(jobID string) error
 	onAfterCancel  func(jobID string, won bool) error
+	onRead         func() error
 	enqueued       []string
 }
 
@@ -97,6 +98,18 @@ func (q *interceptQueue) CancelTransition(ctx context.Context, jobID string, res
 		}
 	}
 	return won, nil
+}
+
+func (q *interceptQueue) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	q.mu.Lock()
+	onRead := q.onRead
+	q.mu.Unlock()
+	if onRead != nil {
+		if err := onRead(); err != nil {
+			return nil, false, err
+		}
+	}
+	return q.WorkerQueue.ReadTask(ctx, jobID)
 }
 
 // recordsHandle calls onBegin once, before the next transaction of the records.
