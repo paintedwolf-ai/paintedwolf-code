@@ -91,6 +91,8 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 			testutil.FailErr(t, "create session", err)
 			sessionID = sess.ID
 			AttachDefaultAmbient(t, h, t.Context(), sessionID)
+			h.SeedProgress(t, t.Context(), sessionID)
+			testutil.FailErr(t, "orient", h.Workflows.Manager.Fanout.RecordBoardOrientReady(t.Context(), sessionID, "orient"))
 		}
 		return h
 	}
@@ -124,8 +126,8 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 				t.Errorf("call %s: request names the rule = %v, call refused = %v", msg.ToolResult.ToolCallID, named, refused)
 			}
 			delete(model.calls, msg.ToolResult.ToolCallID)
-			if refused != denied {
-				t.Errorf("call %s: refused = %v with the rule set to %v", msg.ToolResult.ToolCallID, refused, denied)
+			if refused != denied || !denied && len(msg.ToolResult.Codes) > 0 {
+				t.Errorf("call %s: got %v with the rule set to %v", msg.ToolResult.ToolCallID, msg.ToolResult.Codes, denied)
 			}
 		}
 		if len(model.calls) != before {
