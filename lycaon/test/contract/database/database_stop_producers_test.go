@@ -38,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 // unproducedStop is the typed reason a database stop kind has no real-producer
@@ -242,9 +243,7 @@ func requireNoRecoveryStep(t *testing.T, code string, observations []oar.Resolve
 func TestRecordsFilterRequiredFacts(t *testing.T) {
 	seen := 0
 	catalog, err := recordrelations.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "recordrelations.Load failed", err)
 	for _, name := range catalog.Names() {
 		rel, _ := recordrelations.Lookup(string(name))
 		for _, q := range rel.Requires {
