@@ -39,17 +39,19 @@ func TestLandingPlannedForAVolumeThatIgnoresCase(t *testing.T) {
 	})
 }
 
-func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, folding func(string) layeredfs.NameFolding) {
-	const attribute = "user.painted-wolf-test"
-	project := func(t *testing.T, name string, files map[string]string) string {
-		primary := folder(t, name)
-		for rel, body := range files {
-			path := filepath.Join(primary, rel)
-			testutil.FailErr(t, "create folder of "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
-			testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(body), 0o640))
-		}
-		return primary
-	}
+// spellingCase is a worker's change, and what the project did meanwhile, around two spellings.
+type spellingCase struct {
+	name     string
+	files    map[string]string
+	work     []func(*testing.T, *layeredfs.Core)
+	drift    func(*testing.T, string)
+	conflict bool
+	// attributed puts an extended attribute on every file.
+	attributed bool
+	want       map[string]string
+}
+
+func spellingCases() []spellingCase {
 	rename := func(from, to string) func(*testing.T, *layeredfs.Core) {
 		return func(t *testing.T, core *layeredfs.Core) {
 			testutil.FailErr(t, "worker rename", core.Rename(inPrimary(from), inPrimary(to)))
@@ -78,16 +80,7 @@ func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, fo
 			testutil.FailErr(t, "link folder", os.Symlink(target, filepath.Join(primary, name)))
 		}
 	}
-	for _, test := range []struct {
-		name     string
-		files    map[string]string
-		work     []func(*testing.T, *layeredfs.Core)
-		drift    func(*testing.T, string)
-		conflict bool
-		// attributed puts an extended attribute on every file.
-		attributed bool
-		want       map[string]string
-	}{
+	return []spellingCase{
 		{name: "file renamed", files: map[string]string{"Name": "base"},
 			work: []func(*testing.T, *layeredfs.Core){rename("Name", "name")}, want: map[string]string{"name": "base"}},
 		{name: "file renamed the other way", files: map[string]string{"name": "base"},
@@ -123,88 +116,28 @@ func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, fo
 		{name: "link in another spelling, edited and deleted", files: map[string]string{"new/a": "base", "old/a": "base"},
 			work:  []func(*testing.T, *layeredfs.Core){write("new/a", "one"), remove("old/a")},
 			drift: link("NEW", "old"), conflict: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			primary := project(t, "project-"+test.name, test.files)
-			if test.attributed {
-				for rel := range test.files {
-					file, err := os.Open(filepath.Join(primary, rel))
-					testutil.FailErr(t, "open "+rel, err)
-					err = applyFileXattrs(file, map[string][]byte{attribute: []byte("kept")})
-					_ = file.Close()
-					if errors.Is(err, syscall.ENOTSUP) {
-						t.Skip("this volume has no extended attributes")
-					}
-					testutil.FailErr(t, "attribute of "+rel, err)
-				}
-			}
-			core, err := layeredfs.New(layeredfs.Config{ViewID: "folding-view", BackingDir: t.TempDir(), FoldingProbe: folding, Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
-			testutil.FailErr(t, "new core", err)
-			t.Cleanup(func() { _ = core.ReleaseView() })
-			for _, step := range test.work {
-				step(t, core)
-			}
-			promoter, preview := previewRoots(t, core, map[string]string{"primary": primary}, folding, func() {
-				if test.drift != nil {
-					test.drift(t, primary)
-				}
-			})
-			for _, change := range preview.PlannedChanges {
-				t.Logf("planned: %s %s", change.Action, change.Path.Rel)
-			}
-			before := projectState(t, primary, true)
-			if got := len(preview.Conflicts) > 0; got != test.conflict {
-				t.Errorf("preview conflicts = %+v, want a conflict %v", preview.Conflicts, test.conflict)
-			}
-			dir := filepath.Join(folder(t, "landing-"+t.Name()[strings.LastIndex(t.Name(), "/")+1:]), "tx")
-			txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "folding"})
-			testutil.FailErr(t, "begin", err)
-			txn.targets.folding = folding
-			_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview})
-			landed := projectState(t, primary, true)
-			t.Logf("landing: %v\nbefore %v\nafter  %v", err, before, landed)
-			if err == nil && !test.conflict {
-				var names []string
-				for rel, want := range test.want {
-					got, err := os.ReadFile(filepath.Join(primary, rel))
-					if err != nil || string(got) != want {
-						t.Errorf("%s landed as %q, %v, want %q", rel, got, err, want)
-					}
-					names = append(names, filepath.Join(primary, rel))
-					if test.attributed {
-						file, err := os.Open(filepath.Join(primary, rel))
-						testutil.FailErr(t, "open landed "+rel, err)
-						attributes, err := readFileXattrs(file)
-						_ = file.Close()
-						if err != nil || string(attributes[attribute]) != "kept" {
-							t.Errorf("%s landed with attributes %q, %v", rel, attributes, err)
-						}
-					}
-				}
-				for _, name := range names {
-					if !slices.ContainsFunc(landed, func(line string) bool { return len(line) > len(name) && line[:len(name)+1] == name+" " }) {
-						t.Errorf("the project does not list %s", name)
-					}
-				}
-			} else if !test.conflict {
-				t.Errorf("landing refused: %v", err)
-			}
-			if err == nil {
-				if err := recoverDir(t, dir); err != nil {
-					t.Errorf("recovery: %v", err)
-				}
-			}
-			if after := projectState(t, primary, true); !slices.Equal(before, after) {
-				t.Errorf("undone landing left\n%v\nwas\n%v", after, before)
-			}
-			if _, err := os.Lstat(filepath.Join(dir, transactionJournalName)); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the landing stays unfinished: %v", err)
-			}
-		})
+	}
+}
+
+const spellingAttribute = "user.painted-wolf-test"
+
+func spellingProject(t *testing.T, folder func(*testing.T, string) string, name string, files map[string]string) string {
+	primary := folder(t, name)
+	for rel, body := range files {
+		path := filepath.Join(primary, rel)
+		testutil.FailErr(t, "create folder of "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(body), 0o640))
+	}
+	return primary
+}
+
+func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, folding func(string) layeredfs.NameFolding) {
+	for _, test := range spellingCases() {
+		t.Run(test.name, func(t *testing.T) { landSpellingCase(t, folder, folding, test) })
 	}
 	// Direct changes reach the transaction without a worker's view.
 	t.Run("two spellings changed directly", func(t *testing.T) {
-		primary := project(t, "direct", map[string]string{"Name": "base"})
+		primary := spellingProject(t, folder, "direct", map[string]string{"Name": "base"})
 		before := projectState(t, primary, true)
 		dir := filepath.Join(folder(t, "landing-"+t.Name()[strings.LastIndex(t.Name(), "/")+1:]), "tx")
 		txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "direct"})
@@ -220,4 +153,82 @@ func landInTwoSpellings(t *testing.T, folder func(*testing.T, string) string, fo
 			t.Error("the refused landing changed the project")
 		}
 	})
+}
+
+func landSpellingCase(t *testing.T, folder func(*testing.T, string) string, folding func(string) layeredfs.NameFolding, test spellingCase) {
+	primary := spellingProject(t, folder, "project-"+test.name, test.files)
+	if test.attributed {
+		for rel := range test.files {
+			file, err := os.Open(filepath.Join(primary, rel))
+			testutil.FailErr(t, "open "+rel, err)
+			err = applyFileXattrs(file, map[string][]byte{spellingAttribute: []byte("kept")})
+			_ = file.Close()
+			if errors.Is(err, syscall.ENOTSUP) {
+				t.Skip("this volume has no extended attributes")
+			}
+			testutil.FailErr(t, "attribute of "+rel, err)
+		}
+	}
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "folding-view", BackingDir: t.TempDir(), FoldingProbe: folding, Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
+	testutil.FailErr(t, "new core", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	for _, step := range test.work {
+		step(t, core)
+	}
+	promoter, preview := previewRoots(t, core, map[string]string{"primary": primary}, folding, func() {
+		if test.drift != nil {
+			test.drift(t, primary)
+		}
+	})
+	for _, change := range preview.PlannedChanges {
+		t.Logf("planned: %s %s", change.Action, change.Path.Rel)
+	}
+	before := projectState(t, primary, true)
+	if got := len(preview.Conflicts) > 0; got != test.conflict {
+		t.Errorf("preview conflicts = %+v, want a conflict %v", preview.Conflicts, test.conflict)
+	}
+	dir := filepath.Join(folder(t, "landing-"+t.Name()[strings.LastIndex(t.Name(), "/")+1:]), "tx")
+	txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "folding"})
+	testutil.FailErr(t, "begin", err)
+	txn.targets.folding = folding
+	_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview})
+	landed := projectState(t, primary, true)
+	t.Logf("landing: %v\nbefore %v\nafter  %v", err, before, landed)
+	if err == nil && !test.conflict {
+		var names []string
+		for rel, want := range test.want {
+			got, err := os.ReadFile(filepath.Join(primary, rel))
+			if err != nil || string(got) != want {
+				t.Errorf("%s landed as %q, %v, want %q", rel, got, err, want)
+			}
+			names = append(names, filepath.Join(primary, rel))
+			if test.attributed {
+				file, err := os.Open(filepath.Join(primary, rel))
+				testutil.FailErr(t, "open landed "+rel, err)
+				attributes, err := readFileXattrs(file)
+				_ = file.Close()
+				if err != nil || string(attributes[spellingAttribute]) != "kept" {
+					t.Errorf("%s landed with attributes %q, %v", rel, attributes, err)
+				}
+			}
+		}
+		for _, name := range names {
+			if !slices.ContainsFunc(landed, func(line string) bool { return len(line) > len(name) && line[:len(name)+1] == name+" " }) {
+				t.Errorf("the project does not list %s", name)
+			}
+		}
+	} else if !test.conflict {
+		t.Errorf("landing refused: %v", err)
+	}
+	if err == nil {
+		if err := recoverDir(t, dir); err != nil {
+			t.Errorf("recovery: %v", err)
+		}
+	}
+	if after := projectState(t, primary, true); !slices.Equal(before, after) {
+		t.Errorf("undone landing left\n%v\nwas\n%v", after, before)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, transactionJournalName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the landing stays unfinished: %v", err)
+	}
 }

@@ -129,30 +129,14 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 
 	targetObs := make(map[string]TargetObservation, len(m.Entries))
 	plan := newTargetPlan(pr.targets, map[string]string{})
-	now := plan.beforeChanges()
-	observedByTarget := make(map[layeredfs.QualifiedPath]TargetObservation, len(m.SourceObservations)+len(m.Entries))
-	observeCached := func(qpath layeredfs.QualifiedPath) (TargetObservation, error) {
-		target, err := now.locate(qpath)
-		if err != nil {
-			return TargetObservation{}, err
-		}
-		cur, known := observedByTarget[target]
-		if !known {
-			if cur, err = pr.targets.observeTarget(target); err != nil {
-				return TargetObservation{}, err
-			}
-			observedByTarget[target] = cur
-		}
-		cur.Path = qpath
-		return cur, nil
-	}
+	project := &projectObserver{targets: pr.targets, now: plan.beforeChanges(), seen: map[layeredfs.QualifiedPath]TargetObservation{}}
 	var warnings []string
 	var planned []PlannedChange
 	var conflicts []PromotionConflict
 	requiresVerify := false
 
 	for _, obs := range m.SourceObservations {
-		cur, err := observeCached(obs.Path)
+		cur, err := project.observe(obs.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -188,25 +172,17 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		if fresh, err := plan.replacesLinkAbove(origin.Path); err != nil {
 			return nil, err
 		} else if !fresh {
-			if cur, err = observeCached(origin.Path); err != nil {
+			if cur, err = project.observe(origin.Path); err != nil {
 				return nil, err
 			}
 			cur.Path = entry.Path
 			targetObs[pathKey(entry.Path)] = cur
 		}
-		evaluated[entry.Path] = evaluatedEntry{entry, cur}
-		resolution, resolved := req.Resolutions[entry.Path]
-		if respelled {
-			evaluated[origin.Path] = evaluatedEntry{origin, cur}
-			old, known := req.Resolutions[origin.Path]
-			// Only both spellings together can be kept or changed.
-			if (known && old.Choice == ResolutionKeepTarget) != (resolved && resolution.Choice == ResolutionKeepTarget) {
-				conflicts = append(conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, evaluated)...)
-				continue
-			}
-			if known && !resolved {
-				resolution, resolved = old, true
-			}
+		evaluated[entry.Path], evaluated[origin.Path] = evaluatedEntry{entry, cur}, evaluatedEntry{origin, cur}
+		resolution, resolved, split := entryChoice(req.Resolutions, origin, entry)
+		if split {
+			conflicts = append(conflicts, sharedTargetConflicts([]SharedTarget{{First: origin.Path, Second: entry.Path}}, evaluated)...)
+			continue
 		}
 		if resolved && resolution.Choice == ResolutionKeepTarget {
 			requiresVerify = true
@@ -286,6 +262,29 @@ func (pr *Promoter) Preview(_ context.Context, req PreviewRequest) (*PromotionPr
 		RequiresVerification: requiresVerify || len(conflicts) > 0,
 		CreatedAt:            time.Now().UTC(),
 	}, nil
+}
+
+// projectObserver reads the project as it is now, each place once.
+type projectObserver struct {
+	targets *promotionTargets
+	now     *targetPlan
+	seen    map[layeredfs.QualifiedPath]TargetObservation
+}
+
+func (project *projectObserver) observe(path layeredfs.QualifiedPath) (TargetObservation, error) {
+	target, err := project.now.locate(path)
+	if err != nil {
+		return TargetObservation{}, err
+	}
+	observed, known := project.seen[target]
+	if !known {
+		if observed, err = project.targets.observeTarget(target); err != nil {
+			return TargetObservation{}, err
+		}
+		project.seen[target] = observed
+	}
+	observed.Path = path
+	return observed, nil
 }
 
 func validatePreviewOwnership(m Manifest, req PreviewRequest) error {

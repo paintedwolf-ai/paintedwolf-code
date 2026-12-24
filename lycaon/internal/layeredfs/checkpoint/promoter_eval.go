@@ -29,6 +29,21 @@ func (p *targetPlan) respelledEntries(entries []ManifestEntry) (origins map[laye
 	return origins, renamed
 }
 
+// entryChoice is the choice made for an entry, by its own path or by its old spelling. The two can
+// only be kept or changed together, so split means that the choices disagree.
+func entryChoice(choices map[layeredfs.QualifiedPath]ConflictResolution, origin, entry ManifestEntry) (choice ConflictResolution, made, split bool) {
+	choice, made = choices[entry.Path]
+	if origin.Path == entry.Path {
+		return choice, made, false
+	}
+	old, known := choices[origin.Path]
+	split = (known && old.Choice == ResolutionKeepTarget) != (made && choice.Choice == ResolutionKeepTarget)
+	if !made {
+		choice, made = old, known
+	}
+	return choice, made, split
+}
+
 // evaluateLanding evaluates an entry against the base of its origin: the entry itself, or the
 // deletion of its old spelling.
 func (pr *Promoter) evaluateLanding(
