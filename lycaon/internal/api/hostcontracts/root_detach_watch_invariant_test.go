@@ -327,7 +327,7 @@ func holdDetachWatchOpeners(t *testing.T, srv *hostapi.Server, projectID, detach
 		{
 			name: "git.StatusCache.GetOrLoad",
 			run: func(ctx context.Context) {
-				_, _ = gitStatusCache.GetOrLoad(ctx, detached, true)
+				_, _ = gitStatusCache.GetOrLoad(ctx, detached)
 			},
 		},
 		{

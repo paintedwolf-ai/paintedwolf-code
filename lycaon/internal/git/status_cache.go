@@ -21,10 +21,9 @@ const DefaultStatusCacheTTL = 2 * time.Second
 
 const statusCacheRefreshTimeout = 30 * time.Second
 
-// statusLoader is the porcelain + log surface StatusCache needs (Manager).
+// statusLoader reads the status StatusCache keeps (Manager).
 type statusLoader interface {
 	Status(ctx context.Context, projectDir string) (*GitStatus, error)
-	Log(ctx context.Context, projectDir string, opts GitLogOpts) ([]GitCommit, error)
 }
 
 type statusCacheEntry struct {
@@ -33,11 +32,6 @@ type statusCacheEntry struct {
 	built    time.Time
 	revision uint64
 	stale    bool
-}
-
-type subjectCacheEntry struct {
-	subjects []string
-	built    time.Time
 }
 
 // CachedStatus is one GetOrLoad result.
@@ -58,13 +52,12 @@ type StatusCache struct {
 	ttl    time.Duration
 	now    func() time.Time
 
-	mu       sync.Mutex
-	entries  map[string]*statusCacheEntry
-	subjects map[string]*subjectCacheEntry
+	mu      sync.Mutex
+	entries map[string]*statusCacheEntry
 	// lastSignal records the sources of the most recent Invalidate for dir.
 	// A TTL miss without Invalidate is recorded as SourceTTL on the miss path.
 	lastSignal map[string][]repochange.Source
-	// refreshing holds the dirs a background GetOrRevalidate reload is running for.
+	// refreshing holds the dirs a background reload is running for.
 	refreshing map[string]struct{}
 	// generations prevents invalidated loads from publishing.
 	generations map[string]uint64
@@ -84,7 +77,6 @@ func NewStatusCache(loader statusLoader, opts ...StatusCacheOption) *StatusCache
 		ttl:         DefaultStatusCacheTTL,
 		now:         time.Now,
 		entries:     make(map[string]*statusCacheEntry),
-		subjects:    make(map[string]*subjectCacheEntry),
 		lastSignal:  make(map[string][]repochange.Source),
 		refreshing:  make(map[string]struct{}),
 		generations: make(map[string]uint64),
@@ -114,8 +106,8 @@ func (c *StatusCache) InvalidateWithSource(dir string, source repochange.Source)
 	c.invalidate(dir, []repochange.Source{source})
 }
 
-// invalidate marks status stale, clears subjects, and records who reported the
-// change; no sources means that the report did not say.
+// invalidate marks status stale and records who reported the change;
+// no sources means that the report did not say.
 func (c *StatusCache) invalidate(dir string, sources []repochange.Source) {
 	if c == nil {
 		return
@@ -130,15 +122,13 @@ func (c *StatusCache) invalidate(dir string, sources []repochange.Source) {
 		ent.stale = true
 	}
 	c.generations[key]++
-	delete(c.subjects, key)
 	c.lastSignal[key] = sources
 	c.mu.Unlock()
 }
 
 // GetOrLoad returns cached Status when fresh; otherwise singleflight-loads.
-// force=true skips TTL and any cached value (agent git_status path).
 // Lazily starts the pruned worktree watcher after the first load.
-func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (CachedStatus, error) {
+func (c *StatusCache) GetOrLoad(ctx context.Context, dir string) (CachedStatus, error) {
 	if c == nil || c.loader == nil {
 		return CachedStatus{}, fmt.Errorf("git status cache not configured")
 	}
@@ -149,27 +139,23 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (Ca
 	}
 	repochange.EnsureRoot(ctx, key)
 
-	if !force {
-		if hit, ok := c.lookup(key); ok {
-			return hit, nil
-		}
-		// Expired entries report TTL; other misses retain the invalidation source.
-		c.mu.Lock()
-		if ent := c.entries[key]; ent != nil && c.now().Sub(ent.built) >= c.ttl {
-			c.lastSignal[key] = []repochange.Source{repochange.SourceTTL}
-			ent.stale = true
-		} else if _, had := c.lastSignal[key]; !had {
-			c.lastSignal[key] = []repochange.Source{repochange.SourceTTL}
-		}
-		c.mu.Unlock()
+	if hit, ok := c.lookup(key); ok {
+		return hit, nil
 	}
+	// Expired entries report TTL; other misses retain the invalidation source.
+	c.mu.Lock()
+	if ent := c.entries[key]; ent != nil && c.now().Sub(ent.built) >= c.ttl {
+		c.lastSignal[key] = []repochange.Source{repochange.SourceTTL}
+		ent.stale = true
+	} else if _, had := c.lastSignal[key]; !had {
+		c.lastSignal[key] = []repochange.Source{repochange.SourceTTL}
+	}
+	c.mu.Unlock()
 
 	for {
 		v, err, _ := c.group.Do(key, func() (any, error) {
-			if !force {
-				if hit, ok := c.lookup(key); ok {
-					return hit, nil
-				}
+			if hit, ok := c.lookup(key); ok {
+				return hit, nil
 			}
 			c.mu.Lock()
 			generation := c.generations[key]
@@ -211,27 +197,6 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (Ca
 		}
 		return v.(CachedStatus), nil
 	}
-}
-
-// GetOrRevalidate serves the last snapshot while refreshing stale entries.
-// A cold cache loads synchronously.
-func (c *StatusCache) GetOrRevalidate(ctx context.Context, dir string) (CachedStatus, error) {
-	if c == nil || c.loader == nil {
-		return CachedStatus{}, fmt.Errorf("git status cache not configured")
-	}
-	key := cacheKey(dir)
-	if key == "" {
-		return c.GetOrLoad(ctx, dir, false)
-	}
-	cached, ok := c.lookupAny(key)
-	if !ok {
-		return c.GetOrLoad(ctx, dir, false)
-	}
-	if cached.CacheHit {
-		return cached, nil
-	}
-	c.revalidate(ctx, key)
-	return cached, nil
 }
 
 // Peek returns the cached status entry for dir without triggering a refresh.
@@ -285,53 +250,8 @@ func (c *StatusCache) revalidate(ctx context.Context, key string) {
 			delete(c.refreshing, key)
 			c.mu.Unlock()
 		}()
-		_, _ = c.GetOrLoad(ctx, key, false)
+		_, _ = c.GetOrLoad(ctx, key)
 	}()
-}
-
-// RecentSubjects returns recent commit subjects (separate from Status hot path).
-// force skips the subject TTL cache. Invalidated with HeadMoved via Invalidate.
-func (c *StatusCache) RecentSubjects(ctx context.Context, dir string, force bool, limit int) ([]string, error) {
-	if c == nil || c.loader == nil {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = gitStatusRecentCommitLimit
-	}
-	key := cacheKey(dir)
-	if key == "" {
-		return c.loadSubjects(ctx, dir, limit)
-	}
-	if !force {
-		c.mu.Lock()
-		ent := c.subjects[key]
-		if ent != nil && c.now().Sub(ent.built) < c.ttl {
-			out := append([]string(nil), ent.subjects...)
-			c.mu.Unlock()
-			return out, nil
-		}
-		c.mu.Unlock()
-	}
-	subjects, err := c.loadSubjects(ctx, key, limit)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	c.subjects[key] = &subjectCacheEntry{subjects: append([]string(nil), subjects...), built: c.now()}
-	c.mu.Unlock()
-	return subjects, nil
-}
-
-func (c *StatusCache) loadSubjects(ctx context.Context, dir string, limit int) ([]string, error) {
-	commits, err := c.loader.Log(ctx, dir, GitLogOpts{Limit: limit})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(commits))
-	for _, cm := range commits {
-		out = append(out, cm.Subject)
-	}
-	return out, nil
 }
 
 func (c *StatusCache) lookup(key string) (CachedStatus, bool) {
@@ -422,4 +342,3 @@ func WithStatusCacheClock(now func() time.Time) StatusCacheOption {
 			c.now = now
 		}
 	}
-}
