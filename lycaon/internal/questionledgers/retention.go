@@ -50,7 +50,7 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		             AND NOT EXISTS (
 		                 SELECT 1 FROM worker_decision_log d2
 		                 WHERE d2.decision_id = d.decision_id
-		                   AND d2.transition IN ('answered', 'cleared')
+		                   AND d2.transition != 'opened'
 		             )
 		       ) AS open_decision,
 		       EXISTS (
