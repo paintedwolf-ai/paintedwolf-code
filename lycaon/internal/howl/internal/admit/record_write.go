@@ -1,6 +1,7 @@
 package admit
 
 import (
+	"database/sql"
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -290,17 +291,17 @@ func extractInsertColumns(tokens []string, table string) ([]string, bool) {
 	return nil, false
 }
 
-// checkRecordTargetDDL extends recordTarget to report schema_protected for
-// ALTER TABLE / DROP TABLE on record relations when some of them are writable.
-func (a Policy) checkRecordTargetDDL(tokens []string) *Refusal {
-	code, target, ok := a.recordTarget(tokens)
-	if !ok {
-		return nil
+// checkRecordTargetDDL refuses ALTER TABLE and DROP TABLE on a record relation.
+// It reports a protected schema when some relations are writable.
+func (a Policy) checkRecordTargetDDL(c *sql.Conn, tokens []string) (*Refusal, error) {
+	code, target, ok, err := a.recordTarget(c, tokens)
+	if err != nil || !ok {
+		return nil, err
 	}
 	if len(a.WritableRecords) > 0 {
-		return requestInvalid(code, target, recordrelations.ReasonSchemaProtected, "")
+		return requestInvalid(code, target, recordrelations.ReasonSchemaProtected, ""), nil
 	}
-	return &Refusal{Code: code, Records: true, Target: target}
+	return &Refusal{Code: code, Records: true, Target: target}, nil
 }
 
 // admitTempTrigger admits a temp trigger only on a temp table that is not

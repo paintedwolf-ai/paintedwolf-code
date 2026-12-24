@@ -48,8 +48,9 @@ func (b recordBroker) Open(ctx context.Context, operand string, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
+	lease.Reach = recordcommitstest.Reach(b.session)
 	if lease.Records {
-		lease.RecordReaders, lease.Reach = b.bench.Readers(), recordcommitstest.Reach(b.session)
+		lease.RecordReaders = b.bench.Readers()
 	}
 	if publish := lease.Publish; publish != nil {
 		lease.Publish = func(ctx context.Context, n int64, commit func() error) error {
