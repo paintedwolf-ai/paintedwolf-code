@@ -19,6 +19,9 @@ const (
 	// ContextTrimmed opens the notice that earlier rows left the model window.
 	ContextTrimmed = "[host:context-trimmed]"
 
+	// SecretsReplaced stands for the notice of what the host replaced in a request.
+	SecretsReplaced = "[host:secrets-replaced]"
+
 	// CompactionBannerOpen prefixes a compacted tool result.
 	CompactionBannerOpen = "[compacted "
 	// CompactionBannerClose ends that banner.

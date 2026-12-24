@@ -9,7 +9,7 @@ Product read/write on the project tree.
 
 ### Rules
 
-{% if profile_has_pack_board %}Read `pack_board` only when stale.
+{% if coordination_records %}When the board is stale, read workers with `sqlite3 -readonly {{ coordination_records }} "SELECT name, state, reason, about FROM workers ORDER BY attention_rank"`.
 
 {% endif %}{{ units.orientation }}
 

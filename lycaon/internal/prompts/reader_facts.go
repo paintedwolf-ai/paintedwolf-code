@@ -352,6 +352,7 @@ var recordDatabaseFacts = []struct {
 }{
 	{ReaderFactSessionRecords, recordrelations.Messages},
 	{ReaderFactCoordinationRecords, recordrelations.Workers},
+	{ReaderFactSecretRecords, recordrelations.Secrets},
 }
 
 func publishTurnReaderScalars(

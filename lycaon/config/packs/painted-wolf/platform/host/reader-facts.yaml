@@ -233,6 +233,9 @@ facts:
   - name: runner_write_root_tools
     type: "[]string"
     states: Offered host-runner tools that can write inside workspace roots.
+  - name: secret_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can list managed secrets there; empty otherwise.
   - name: session_mode
     type: string
     states: Active session mode (agent or ask).
