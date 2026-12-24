@@ -4,7 +4,6 @@
 id: example_docs_only
 description: Docs writer — reads the tree and writes prose with native commands; runs no programs
 command_effects: [read_only, mutation]
-record_writes: [session, coordination]
 tools:
   command: sticky
   complete_leg: sticky

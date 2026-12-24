@@ -2,7 +2,6 @@ id: web_research
 description: External web research — search and URL fetch (no repo survey or writes)
 command_effects: [read_only, network_egress]
 records: [session, root, coordination, review]
-record_writes: [session, coordination]
 command_scope: records
 root_relations: [scans]
 tools:

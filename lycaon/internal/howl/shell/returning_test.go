@@ -145,7 +145,7 @@ func (p productInsert) host(t *testing.T) *writableRecordsHost {
 }
 
 func (p productInsert) authorize(h *writableRecordsHost) {
-	h.reach.WriteKinds = recordrelations.AllKinds()
+	h.reach.WriteOperations = map[string]bool{p.op.ID: true}
 	if p.op.Owner[0].Role == recordrelations.OwnerWorkerLeg {
 		h.reach.Topology = recordrelations.Topology{SessionID: "s", RootSessionID: "root", WorkerID: "w", LegID: "leg", IsWorker: true}
 	}

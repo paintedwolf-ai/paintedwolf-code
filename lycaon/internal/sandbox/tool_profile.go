@@ -34,12 +34,8 @@ type ToolProfile struct {
 	// Records narrows which of the five closed record kinds this profile reads.
 	// Nil (omitted in YAML) means all five kinds.
 	Records []recordrelations.Kind
-	// RecordWrites lists the record kinds this profile may write as an explicit
-	// ceiling; every kind must be among Records. Absent or empty confers no
-	// write authority (explicit grants supersede default write assumptions).
-	RecordWrites []recordrelations.Kind
-	// RecordWriteOperations optionally narrows authorized writes to an explicit
-	// allowlist subset of catalog operation IDs within RecordWrites.
+	// RecordWriteOperations lists catalog operation IDs this profile grants
+	// beside those that stand for its tools. WriteOperations has all of them.
 	RecordWriteOperations []string
 	// DenyRecordWriteOperations lists catalog operation IDs explicitly withheld
 	// from this profile (including operations translated at load from released
@@ -142,7 +138,6 @@ type toolProfileFile struct {
 	CommandEffects            []toolcontract.CommandEffectClass `yaml:"command_effects"`
 	MergeReconcileWrites      bool                              `yaml:"merge_reconcile_writes"`
 	Records                   []recordrelations.Kind            `yaml:"records"`
-	RecordWrites              []recordrelations.Kind            `yaml:"record_writes"`
 	RecordWriteOperations     []string                          `yaml:"record_write_operations"`
 	DenyRecordWriteOperations []string                          `yaml:"deny_record_write_operations"`
 	CommandScope              recordrelations.CommandScope      `yaml:"command_scope"`
@@ -191,7 +186,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err := validateWatchConditions(raw.ID, tools, raw.WatchConditions); err != nil {
 		return ToolProfile{}, err
 	}
-	if err := validateRecordsContract(raw.ID, raw.Records, raw.RecordWrites, raw.CommandScope, raw.RootRelations); err != nil {
+	if err := validateRecordsContract(raw.ID, raw.Records, raw.RecordWriteOperations, raw.CommandScope, raw.RootRelations); err != nil {
 		return ToolProfile{}, err
 	}
 	// Deferred profiles require request_tools.
@@ -204,7 +199,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	}
 	// Preserve explicit empty slices ([]Kind{}) distinctly from omitted (nil).
 	records := slices.Clone(raw.Records)
-	recordWrites := slices.Clone(raw.RecordWrites)
 	recordWriteOps := slices.Clone(raw.RecordWriteOperations)
 	denyRecordWriteOps := slices.Clone(raw.DenyRecordWriteOperations)
 	return ToolProfile{
@@ -222,7 +216,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		CommandEffects:            effects,
 		MergeReconcileWrites:      raw.MergeReconcileWrites,
 		Records:                   records,
-		RecordWrites:              recordWrites,
 		RecordWriteOperations:     recordWriteOps,
 		DenyRecordWriteOperations: denyRecordWriteOps,
 		CommandScope:              raw.CommandScope,
@@ -230,7 +223,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	}, nil
 }
 
-func validateRecordsContract(profileID string, records, recordWrites []recordrelations.Kind, scope recordrelations.CommandScope, rootRelations []string) error {
+func validateRecordsContract(profileID string, records []recordrelations.Kind, writeOperations []string, scope recordrelations.CommandScope, rootRelations []string) error {
 	if !recordrelations.ValidCommandScope(scope) {
 		return fmt.Errorf("profile %q has unknown command_scope %q", profileID, scope)
 	}
@@ -247,18 +240,10 @@ func validateRecordsContract(profileID string, records, recordWrites []recordrel
 		}
 		seenKind[k] = true
 	}
-	seenWriteKind := map[recordrelations.Kind]bool{}
-	for _, k := range recordWrites {
-		if !recordrelations.ValidKind(k) {
-			return fmt.Errorf("profile %q has unknown record_writes kind %q", profileID, k)
+	for _, op := range writeOperations {
+		if !recordrelations.ValidWriteOperation(op) {
+			return fmt.Errorf("profile %q has unknown record_write_operations entry %q", profileID, op)
 		}
-		if seenWriteKind[k] {
-			return fmt.Errorf("profile %q repeats record_writes kind %q", profileID, k)
-		}
-		if records != nil && !seenKind[k] {
-			return fmt.Errorf("profile %q record_writes kind %q is not in records", profileID, k)
-		}
-		seenWriteKind[k] = true
 	}
 	seenOwner := map[string]bool{}
 	for _, owner := range rootRelations {

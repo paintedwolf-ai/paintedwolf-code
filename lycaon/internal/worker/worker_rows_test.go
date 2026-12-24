@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -34,19 +35,33 @@ const workersService = "workers"
 type rowsFixture struct {
 	*workerToolsFixture
 	rows *WorkerRows
+	// What the host decides from, which a test may change at any time.
+	webOff, planWithdrawn bool
+	guard                 func(earlier []api.WorkerTask) error
+}
+
+// IsApproved answers for every plan of the fixture.
+func (f *rowsFixture) IsApproved(context.Context, string, string) (bool, error) {
+	return !f.planWithdrawn, nil
 }
 
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
-	f := newWorkerToolsFixture(t)
+	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t), guard: func([]api.WorkerTask) error { return nil }}
+	plan := plantest.Deps(f.records)
+	plan.Approvals = f
 	deps := TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
-		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
+		Plan: plantest.New(t, plan), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
+		WebSearchEnabled: func() bool { return !f.webOff },
 	}
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
 	stops := CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(f.reg, stops))
-	return &rowsFixture{workerToolsFixture: f, rows: NewWorkerRows(deps, stops, f.queue)}
+	f.rows = NewWorkerRows(deps, stops, f.queue, func(_ context.Context, _ string, _ map[string]any, earlier []api.WorkerTask) error {
+		return f.guard(earlier)
+	})
+	return f
 }
 
 func (f *rowsFixture) store() *recordcommits.Store {
@@ -479,18 +494,115 @@ func TestInsertedWorkerIsRefusedDuringAStop(t *testing.T) {
 // The scopes a commit already starts count as occupied for its later rows.
 func TestLaterRowsSeeTheScopesBeforeThem(t *testing.T) {
 	f := newRowsFixture(t)
-	preparer := f.preparer("call")
 	var seen []int
-	preparer.Admit = func(_ context.Context, _ map[string]any, earlier []api.WorkerTask) error {
+	f.guard = func(earlier []api.WorkerTask) error {
 		seen = append(seen, len(earlier))
 		return nil
 	}
-	row := recordrelations.WriteRequest{Relation: recordrelations.Workers, Op: recordrelations.RequestInsert,
-		Values: map[string]any{"agent_type": "implementer", "brief": `{"goal":"change","done_when":["done"]}`}}
-	_, err := preparer.Prepare(t.Context(), recordcommits.Commit{Key: recordcommits.Key{SessionID: "coord", OperationID: "op", Position: 1}, ToolCallID: "call"},
-		[]recordrelations.WriteRequest{row, row, row})
-	testutil.FailErr(t, "prepare", err)
-	if !slices.Equal(seen, []int{0, 1, 2}) {
+	row := map[string]any{"agent_type": "implementer", "brief": `{"goal":"change","done_when":["done"]}`}
+	c, p, err := f.propose(t, "call", row, row, row)
+	testutil.FailErr(t, "propose", err)
+	_, err = c.Commit(t.Context(), p)
+	testutil.FailErr(t, "commit", err)
+	if !slices.Equal(seen, []int{0, 1, 2, 0, 1, 2}) {
 		t.Fatalf("earlier scopes %v", seen)
+	}
+}
+
+// A person may take any time to approve a commit. A start is refused by what has
+// changed in the meantime exactly as the task tool, which runs after its
+// approval, is refused.
+func TestAStartIsJudgedAgainWhenItsRowsCommit(t *testing.T) {
+	brief := map[string]any{"goal": "look", "done_when": []any{"seen"}}
+	planned := workerrecords.WorkerSpec{
+		Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, BlueprintPath: "plan.md", WorkflowWorkID: "leg-1",
+		Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
+	}
+	plan := func(t *testing.T, f *rowsFixture) {
+		t.Helper()
+		_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, planned)
+		testutil.FailErr(t, "plan a worker", err)
+	}
+	for name, c := range map[string]struct {
+		args           map[string]any
+		before, change func(*testing.T, *rowsFixture)
+	}{
+		"web search is turned off": {
+			args:   map[string]any{"agent_type": "web-researcher", "brief": brief},
+			change: func(_ *testing.T, f *rowsFixture) { f.webOff = true },
+		},
+		"the plan's approval is withdrawn": {
+			args:   map[string]any{"workflow_work_id": "leg-1"},
+			before: plan,
+			change: func(_ *testing.T, f *rowsFixture) { f.planWithdrawn = true },
+		},
+		"the planned work is started": {
+			args:   map[string]any{"workflow_work_id": "leg-1"},
+			before: plan,
+			change: func(t *testing.T, f *rowsFixture) {
+				_, err := f.run(t, "task", "other", map[string]any{"workflow_work_id": "leg-1"})
+				testutil.FailErr(t, "start the planned work", err)
+			},
+		},
+		"the result to review is rejected": {
+			args:   map[string]any{"agent_type": "repo-researcher", "review_of": "result-job-1", "brief": brief},
+			before: func(t *testing.T, f *rowsFixture) { f.deliverWith(t, "job-1", "cp-1") },
+			change: func(t *testing.T, f *rowsFixture) {
+				_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_result_dispositions(result_id, worker_id, change_state, change_operation_id, changed_at) VALUES ('result-job-1', ?, 'rejected', 'reject-1', '2026-01-02T03:04:05Z')
+					ON CONFLICT(result_id) DO UPDATE SET change_state = excluded.change_state, change_operation_id = excluded.change_operation_id, changed_at = excluded.changed_at`, f.workerID)
+				testutil.FailErr(t, "reject the result", err)
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			byTool, byRow := newRowsFixture(t), newRowsFixture(t)
+			if c.before != nil {
+				c.before(t, byTool)
+				c.before(t, byRow)
+			}
+			call, p, err := byRow.propose(t, "call", rowOf(t, c.args))
+			testutil.FailErr(t, "propose", err)
+			c.change(t, byTool)
+			c.change(t, byRow)
+			jobs := countJobs(t, byRow.db)
+			_, rowErr := call.Commit(t.Context(), p)
+			_, toolErr := byTool.run(t, "task", "call", c.args)
+			sameRefusal(t, c.args, toolErr, rowErr)
+			if n := countJobs(t, byRow.db); n != jobs {
+				t.Fatalf("a refused row left %d jobs, want %d", n, jobs)
+			}
+		})
+	}
+}
+
+// Nobody approved the terms of a plan that changed while the approval waited.
+func TestAStartIsRefusedWhenItsPlanChangedSinceItsApproval(t *testing.T) {
+	f := newRowsFixture(t)
+	w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
+		Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead, WorkflowWorkID: "leg-1",
+		Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
+	})
+	testutil.FailErr(t, "plan a worker", err)
+	c, p, err := f.propose(t, "call", map[string]any{"workflow_work_id": "leg-1"})
+	testutil.FailErr(t, "propose", err)
+	_, err = f.records.SetCharter(t.Context(), f.coord, workerrecords.Op{ID: "replan"}, w.WorkerID, api.WorkerTaskCharter{Goal: "look elsewhere", DoneWhen: []string{"seen"}})
+	testutil.FailErr(t, "change the plan", err)
+	_, err = c.Commit(t.Context(), p)
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Code != policycode.ToolArgsInvalid || refused.Data["reason"] != "planned_work_changed" || countJobs(t, f.db) != 0 {
+		t.Fatalf("start after the plan changed: %v, %d jobs", err, countJobs(t, f.db))
+	}
+}
+
+// The checks before the task tool also judge a row again at its commit.
+func TestTheGuardOfTheTaskToolJudgesACommit(t *testing.T) {
+	f := newRowsFixture(t)
+	c, p, err := f.propose(t, "call", map[string]any{"agent_type": "repo-researcher", "brief": `{"goal":"look","done_when":["seen"]}`})
+	testutil.FailErr(t, "propose", err)
+	f.guard = func([]api.WorkerTask) error { return &toolrejection.ToolReject{Code: policycode.SessionAskModeActive} }
+	_, err = c.Commit(t.Context(), p)
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Code != policycode.SessionAskModeActive || countJobs(t, f.db) != 0 {
+		t.Fatalf("start after the guard changed: %v, %d jobs", err, countJobs(t, f.db))
 	}
 }

@@ -282,12 +282,20 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 	return relations
 }
 
-// Reach reads every kind and writes the kinds of the two relations.
+// Operations are the writes of Relations, and the shared resource that a test
+// adds beside them.
+var Operations = []string{"shared_findings.insert", "host_resources.insert", "host_resources.share"}
+
+// Reach reads every kind and has the Operations.
 func Reach(session string) *recordrelations.Reach {
+	granted := map[string]bool{}
+	for _, op := range Operations {
+		granted[op] = true
+	}
 	return &recordrelations.Reach{
-		Kinds:      recordrelations.AllKinds(),
-		WriteKinds: map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SandboxKind: true},
-		Topology:   recordrelations.Topology{SessionID: session},
+		Kinds:           recordrelations.AllKinds(),
+		WriteOperations: granted,
+		Topology:        recordrelations.Topology{SessionID: session},
 	}
 }
 

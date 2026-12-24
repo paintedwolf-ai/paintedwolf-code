@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/worker"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // recordWriter is what one relation's writes run on: the service of the tools
@@ -31,7 +30,9 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
 	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	writers := []recordWriter{
-		{relation: recordrelations.Workers, service: workers, preparer: b.workerRowPreparer(workers)},
+		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
+		}},
 		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
@@ -64,14 +65,6 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 
 func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
 	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID)}
-}
-
-func (b *serveBuilder) workerRowPreparer(rows *worker.WorkerRows) func(tools.ToolContext) recordcommits.Preparer {
-	return func(tc tools.ToolContext) recordcommits.Preparer {
-		return worker.WorkerRowPreparer{Rows: rows, Tool: tc, Admit: func(ctx context.Context, args map[string]any, earlier []wire.WorkerTask) error {
-			return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, tc.Identity.SessionID, args, earlier)
-		}}
-	}
 }
 
 func (b *serveBuilder) findingRowPreparer(tc tools.ToolContext) recordcommits.Preparer {

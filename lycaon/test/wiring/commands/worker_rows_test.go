@@ -6,8 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptinput"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/turnkind"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -136,6 +141,49 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 	}
 }
 
+// An editor action has a profile without the tools for workers and the plan, so
+// its rows change neither, also not those of the same chat.
+func TestAnEditorActionWritesNoWorkersAndNoPlan(t *testing.T) {
+	p := newProgramHost(t)
+	s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one"), wire.CreateSessionRequest{},
+		"  - category: tool\n    pattern: task\n    effect: allow\n  - category: tool\n    pattern: worker_cancel\n    effect: allow\n")
+	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("the chat itself started %v: %s", got, s.toolText(t))
+	}
+
+	boundary, ok := editorturn.PresetBoundaryFor(wire.EditorActionPresetEditFile)
+	if !ok {
+		t.Fatal("the edit action has no boundary")
+	}
+	for id, program := range map[string]string{
+		"start": insertsWorkers("path-explorer", readScope, "two"),
+		"stop":  recordsProgram("UPDATE workers SET stop = 'requested' WHERE name = 'one'"),
+		"plan":  recordsProgram("INSERT INTO plan(label) VALUES ('from the editor')"),
+		"done":  recordsProgram("UPDATE plan SET state = 'done' WHERE id = 1"),
+		"check": recordsProgram("INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"),
+	} {
+		p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+			Pattern:      "edit with " + id,
+			ToolCalls:    []llm.MockToolCall{{ID: id, Name: "command", Args: map[string]any{"command": program}}},
+			FollowUpText: "Done.",
+		}}}))
+		_, err := s.h.Sessions.Manager.Submissions.Input(t.Context(), s.session, promptinput.Input{
+			TurnKind: turnkind.User, Text: "edit with " + id, ToolProfile: boundary.ToolProfile, WritePinGlobs: boundary.WritePins("notes.txt"),
+		})
+		testutil.FailErr(t, id, err)
+		if got := s.toolTextOf(t, id); !strings.Contains(got, string(recordrelations.ReasonOperationDenied)) {
+			t.Errorf("%s is not refused as an operation this turn does not have: %s", id, got)
+		}
+	}
+	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
+		t.Errorf("workers = %v, want only the one that the chat started", got)
+	}
+	if got := s.plan(t); !slices.Equal(got, []string{seededPlan}) {
+		t.Errorf("plan = %v, want the chat's own", got)
+	}
+}
+
 // Stopping the session while the approval waits starts nothing.
 func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 	p := newProgramHost(t)
@@ -154,10 +202,15 @@ func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 // toolText is what the program's call returned to the model.
 func (s *commandProgramSession) toolText(t *testing.T) string {
 	t.Helper()
+	return s.toolTextOf(t, "program-1")
+}
+
+func (s *commandProgramSession) toolTextOf(t *testing.T, callID string) string {
+	t.Helper()
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
 	for _, msg := range msgs {
-		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "program-1" {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
 			return msg.ToolResult.Content
 		}
 	}
