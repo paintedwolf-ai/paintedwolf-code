@@ -101,11 +101,11 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 			return nil, nil
 		}
 		if err != nil || run == nil {
-			return nil, err
+			return nil, NotWritten(err)
 		}
 		vars, err := m.reads.GetScaffoldVars(ctx, runID)
 		if err != nil {
-			return nil, err
+			return nil, NotWritten(err)
 		}
 		next, changed, err := mutate(ctx, run, vars)
 		if err != nil {

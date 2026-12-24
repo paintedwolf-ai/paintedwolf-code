@@ -408,10 +408,8 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 		for _, result := range results {
 			state.outputs[result.stage] = result.output
 			state.completed[result.stage] = true
-			if o.workflows != nil && state.workflowRunID != "" {
-				if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, result.stage, result.output, ""); err != nil {
-					return nil, err
-				}
+			if err := o.markStageComplete(ctx, state, result.stage, result.output, ""); err != nil {
+				return nil, err
 			}
 		}
 		o.refreshRunPhase(ctx, state)
@@ -453,14 +451,11 @@ func newPipelineRunState(runID string, stageCount int, req RunRequest, wf *workf
 }
 
 func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stages []PipelineStage, state *runState) error {
-	if o.workflows == nil || state.workflowRunID == "" {
-		return nil
-	}
 	for _, stage := range stages {
 		if !state.completed[stage.Name] {
 			continue
 		}
-		if err := o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, stage.Name, state.outputs[stage.Name], ""); err != nil {
+		if err := o.markStageComplete(ctx, state, stage.Name, state.outputs[stage.Name], ""); err != nil {
 			return err
 		}
 	}
@@ -670,7 +665,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 		return pipelineStageResult{}, newRunFailure(RunFailureCodeStageMissing, stage.Name, fmt.Errorf("pipeline stage %q missing unit", stage.Name))
 	}
 	if len(stage.InputFrom) > 0 {
-		unit, err := o.readUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, state.workflowRunID, batchID, unitID)
 		if err != nil {
 			return pipelineStageResult{}, err
 		}
@@ -682,16 +677,13 @@ func (o *OrchestratorImpl) executePipelineStage(
 		}
 	}
 	for {
-		unit, err := o.readUnit(ctx, batchID, unitID)
+		unit, err := o.readUnit(ctx, state.workflowRunID, batchID, unitID)
 		if err != nil {
 			return pipelineStageResult{}, err
 		}
 		switch unit.Status {
 		case api.LegStatusPending:
-			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
-				return pipelineStageResult{}, err
-			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if err := o.dispatchUnit(ctx, state.workflowRunID, batchID, unitID); err != nil {
 				return pipelineStageResult{}, err
 			}
 		case api.LegStatusComplete:
@@ -704,7 +696,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 			return pipelineStageResult{}, newRunFailure(RunFailureCodeStageFailed, stage.Name, fmt.Errorf("pipeline stage %q %s", stage.Name, unit.Status))
 		case api.LegStatusDispatched, api.LegStatusRunning, api.LegStatusHeld, api.LegStatusRetryPending:
 		}
-		if _, err := o.waitForUnit(ctx, batchID, unitID); err != nil {
+		if _, err := o.waitForUnit(ctx, state.workflowRunID, batchID, unitID); err != nil {
 			return pipelineStageResult{}, err
 		}
 	}

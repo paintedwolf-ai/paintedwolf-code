@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
 const (
@@ -18,16 +19,10 @@ const (
 // ErrTopologyUnitNotFound reports a batch or unit the topology does not have.
 var ErrTopologyUnitNotFound = errors.New("topology unit not found")
 
-// endsRun reports an answer that ends the run, as opposed to a read that failed
-// and says nothing about it.
-func (o *OrchestratorImpl) endsRun(err error) bool {
-	return errors.Is(err, ErrTopologyUnitNotFound) ||
-		o.workflows != nil && o.workflows.EndsRun != nil && o.workflows.EndsRun(err)
-}
-
 // awaitAnswer looks at the store until look reports that its answer is in. A
-// failed read is no answer: the run stays open and the next look decides.
-func (o *OrchestratorImpl) awaitAnswer(ctx context.Context, name string, interval time.Duration, look func() (bool, error)) error {
+// failed read is no answer and a paused run may be resumed, so the wait goes on;
+// it ends when what it waits for, or the run itself, is gone.
+func (o *OrchestratorImpl) awaitAnswer(ctx context.Context, workflowRunID, name string, interval time.Duration, look func() (bool, error)) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	poll := workcount.StartPoll(ctx, "orchestration."+name, interval)
@@ -38,19 +33,23 @@ func (o *OrchestratorImpl) awaitAnswer(ctx context.Context, name string, interva
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err != nil && o.endsRun(err) {
+		if errors.Is(err, ErrTopologyUnitNotFound) || runstate.EndsRun(err) {
 			return err
 		}
-		if (err != nil) != unread {
-			unread = err != nil
-			if unread {
-				slog.WarnContext(ctx, "Topology run cannot be read; it stays open until it can", "wait", name, "error", err)
-			} else {
-				slog.InfoContext(ctx, "Topology run can be read again", "wait", name)
-			}
-		}
 		if err == nil && answered {
+			if unread {
+				slog.InfoContext(ctx, "Topology run can be read again", "workflow_run_id", workflowRunID, "wait", name)
+			}
 			return nil
+		}
+		if _, paused := runstate.IsNotRunnable(err); err != nil && !paused {
+			if ended := o.runEnded(ctx, workflowRunID); ended != nil {
+				return ended
+			}
+			if !unread {
+				slog.WarnContext(ctx, "Topology run cannot be read; it stays open until it can", "workflow_run_id", workflowRunID, "wait", name, "error", err)
+			}
+			unread = true
 		}
 		select {
 		case <-ctx.Done():
@@ -61,17 +60,68 @@ func (o *OrchestratorImpl) awaitAnswer(ctx context.Context, name string, interva
 	}
 }
 
-func (o *OrchestratorImpl) readUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
-	return o.awaitUnit(ctx, "readUnit", batchID, unitID, func(*TopologyUnit) bool { return true })
+// runEnded returns the answer that a run is over. Its workers may stay
+// unreadable after it was canceled.
+func (o *OrchestratorImpl) runEnded(ctx context.Context, workflowRunID string) error {
+	if o.workflows == nil || strings.TrimSpace(workflowRunID) == "" {
+		return nil
+	}
+	run, err := o.workflows.Runs.Get(ctx, workflowRunID)
+	if err == nil && run.Status.IsTerminal() {
+		return &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
+	}
+	if runstate.EndsRun(err) {
+		return err
+	}
+	return nil
 }
 
-func (o *OrchestratorImpl) waitForUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
-	return o.awaitUnit(ctx, "waitForUnit", batchID, unitID, func(unit *TopologyUnit) bool { return unit.Status.IsTerminal() })
+// awaitWrite makes a change of the run once its reads work. It is asked for
+// again only while nothing was stored; any other result is final, because the
+// change may have been made.
+func (o *OrchestratorImpl) awaitWrite(ctx context.Context, workflowRunID, name string, write func() error) error {
+	var result error
+	err := o.awaitAnswer(ctx, workflowRunID, name, unitLookInterval, func() (bool, error) {
+		result = write()
+		var notWritten *runstate.NotWrittenError
+		if _, notRunnable := runstate.IsNotRunnable(result); notRunnable || errors.As(result, &notWritten) {
+			return false, result
+		}
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	return result
 }
 
-func (o *OrchestratorImpl) awaitUnit(ctx context.Context, name, batchID, unitID string, reached func(*TopologyUnit) bool) (*TopologyUnit, error) {
+func (o *OrchestratorImpl) dispatchUnit(ctx context.Context, workflowRunID, batchID, unitID string) error {
+	return o.awaitWrite(ctx, workflowRunID, "dispatchUnit", func() error {
+		_, err := o.workers.DispatchUnit(ctx, batchID, unitID)
+		return err
+	})
+}
+
+func (o *OrchestratorImpl) markStageComplete(ctx context.Context, state *runState, stage, output, designForkCriterion string) error {
+	if o == nil || o.workflows == nil || state == nil || strings.TrimSpace(state.workflowRunID) == "" {
+		return nil
+	}
+	return o.awaitWrite(ctx, state.workflowRunID, "markStageComplete", func() error {
+		return o.workflows.Topology.MarkTopologyStageComplete(ctx, state.workflowRunID, stage, output, designForkCriterion)
+	})
+}
+
+func (o *OrchestratorImpl) readUnit(ctx context.Context, workflowRunID, batchID, unitID string) (*TopologyUnit, error) {
+	return o.awaitUnit(ctx, workflowRunID, "readUnit", batchID, unitID, func(*TopologyUnit) bool { return true })
+}
+
+func (o *OrchestratorImpl) waitForUnit(ctx context.Context, workflowRunID, batchID, unitID string) (*TopologyUnit, error) {
+	return o.awaitUnit(ctx, workflowRunID, "waitForUnit", batchID, unitID, func(unit *TopologyUnit) bool { return unit.Status.IsTerminal() })
+}
+
+func (o *OrchestratorImpl) awaitUnit(ctx context.Context, workflowRunID, name, batchID, unitID string, reached func(*TopologyUnit) bool) (*TopologyUnit, error) {
 	var unit *TopologyUnit
-	err := o.awaitAnswer(ctx, name, unitLookInterval, func() (bool, error) {
+	err := o.awaitAnswer(ctx, workflowRunID, name, unitLookInterval, func() (bool, error) {
 		var err error
 		unit, err = o.workers.GetUnit(ctx, batchID, unitID)
 		return err == nil && reached(unit), err
@@ -82,9 +132,9 @@ func (o *OrchestratorImpl) awaitUnit(ctx context.Context, name, batchID, unitID 
 	return unit, nil
 }
 
-func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unitIDs []string) ([]*TopologyUnit, error) {
+func (o *OrchestratorImpl) settleUnits(ctx context.Context, workflowRunID, batchID string, unitIDs []string) ([]*TopologyUnit, error) {
 	settled := make([]*TopologyUnit, len(unitIDs))
-	err := o.awaitAnswer(ctx, "settleUnits", unitLookInterval, func() (bool, error) {
+	err := o.awaitAnswer(ctx, workflowRunID, "settleUnits", unitLookInterval, func() (bool, error) {
 		open := 0
 		for i, unitID := range unitIDs {
 			if settled[i] != nil {
@@ -111,28 +161,19 @@ func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unit
 // batchByWorkflowRun finds the batch a run already has; an unread answer would
 // otherwise plan the run's workers a second time or end it.
 func (o *OrchestratorImpl) batchByWorkflowRun(ctx context.Context, workflowRunID string) (id string, found bool, err error) {
-	err = o.awaitAnswer(ctx, "batchByWorkflowRun", unitLookInterval, func() (bool, error) {
+	err = o.awaitAnswer(ctx, workflowRunID, "batchByWorkflowRun", unitLookInterval, func() (bool, error) {
 		id, found, err = o.workers.BatchByWorkflowRun(ctx, workflowRunID)
 		return true, err
 	})
 	return id, found, err
 }
 
-func (o *OrchestratorImpl) listUnits(ctx context.Context, batchID string) (units []TopologyUnit, err error) {
-	err = o.awaitAnswer(ctx, "listUnits", unitLookInterval, func() (bool, error) {
+func (o *OrchestratorImpl) listUnits(ctx context.Context, workflowRunID, batchID string) (units []TopologyUnit, err error) {
+	err = o.awaitAnswer(ctx, workflowRunID, "listUnits", unitLookInterval, func() (bool, error) {
 		units, err = o.workers.ListUnits(ctx, batchID)
 		return true, err
 	})
 	return units, err
-}
-
-func (o *OrchestratorImpl) assertWorkflowRunnable(ctx context.Context, workflowRunID string) error {
-	if o.workflows == nil || strings.TrimSpace(workflowRunID) == "" {
-		return nil
-	}
-	return o.awaitAnswer(ctx, "assertWorkflowRunnable", unitLookInterval, func() (bool, error) {
-		return true, o.workflows.Policy.AssertRunnable(ctx, workflowRunID)
-	})
 }
 
 func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state *runState, stage string) error {
@@ -143,7 +184,7 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 	if len(allowed) == 0 {
 		return nil
 	}
-	return o.awaitAnswer(ctx, "waitForWorkflowStagePhase", phaseLookInterval, func() (bool, error) {
+	return o.awaitAnswer(ctx, state.workflowRunID, "waitForWorkflowStagePhase", phaseLookInterval, func() (bool, error) {
 		if err := o.workflows.Policy.AssertRunnable(ctx, state.workflowRunID); err != nil {
 			return false, err
 		}

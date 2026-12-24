@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -60,6 +61,12 @@ func (s *flappingStore) BatchByWorkflowRun(ctx context.Context, runID string) (s
 }
 
 func (s *flappingStore) DispatchUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
+	if err := s.read("dispatch"); err != nil {
+		return nil, &runstate.NotWrittenError{Cause: err}
+	}
+	if s.read("pause") != nil {
+		return nil, &runstate.NotRunnableError{RunID: "run", Status: api.WorkflowRunStatusPaused, Reason: "paused"}
+	}
 	if _, err := s.MemoryTopologyWorkers.DispatchUnit(ctx, batchID, unitID); err != nil {
 		return nil, err
 	}
@@ -79,18 +86,21 @@ func (s *flappingStore) Get(_ context.Context, runID string) (*api.WorkflowRun, 
 }
 
 func (s *flappingStore) MarkTopologyStageComplete(context.Context, string, string, string, string) error {
+	if err := s.read("mark"); err != nil {
+		return &runstate.NotWrittenError{Cause: err}
+	}
 	return nil
 }
 
-// A run keeps its place through reads that fail, dispatches each worker once
-// and finishes; only an answer from the store can end it.
+// A run keeps its place through failed reads and a pause, dispatches each worker
+// once and finishes; only an answer from the store can end it.
 func TestTopologyRunOutlivesFailedReads(t *testing.T) {
 	stages := []PipelineStage{{Name: "first", AgentProfile: ProfileCodeReviewer}, {Name: "second", AgentProfile: ProfileCodeReviewer, InputFrom: []string{"first"}}}
 	fanOut := FanOutSpec{Subtasks: []string{"first", "second"}, ProfileID: ProfileCodeReviewer}
 	pack := PackSpec{Count: 2, ProfileID: ProfileCodeReviewer}
 	for _, pattern := range []TopologyPattern{TopologyPipeline, TopologyFanOut, TopologyPack} {
-		for _, failing := range []string{"batch", "units", "unit", "runnable", "run"} {
-			if failing == "run" && pattern != TopologyPipeline {
+		for _, failing := range []string{"batch", "units", "unit", "dispatch", "pause", "mark", "runnable", "run"} {
+			if (failing == "run" || failing == "runnable") && pattern != TopologyPipeline {
 				continue
 			}
 			t.Run(fmt.Sprintf("%s with failing %s", pattern, failing), func(t *testing.T) {

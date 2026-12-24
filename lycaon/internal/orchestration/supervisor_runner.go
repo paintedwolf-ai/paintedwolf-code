@@ -142,7 +142,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest) (*
 	}
 
 	allUnitIDs := append([]string{supervisorUnitID}, workerUnitIDs...)
-	settled, err := o.settleUnits(ctx, batchID, allUnitIDs)
+	settled, err := o.settleUnits(ctx, state.workflowRunID, batchID, allUnitIDs)
 	if err != nil {
 		return nil, err
 	}

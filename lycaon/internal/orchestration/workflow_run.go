@@ -12,9 +12,6 @@ type WorkflowRunLifecycle struct {
 	Controls WorkflowControls
 	Policy   WorkflowPolicy
 	Topology WorkflowTopology
-	// EndsRun reports an error of Runs or Policy that is an answer about the
-	// run, not a failed read.
-	EndsRun func(error) bool
 }
 type WorkflowRuns interface {
 	Get(context.Context, string) (*api.WorkflowRun, error)

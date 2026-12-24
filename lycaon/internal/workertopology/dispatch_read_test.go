@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -80,5 +81,42 @@ func TestAnAbsentUnitIsAKnownAnswer(t *testing.T) {
 		if err := ask(); !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
 			t.Errorf("%s of an absent unit = %v", name, err)
 		}
+	}
+}
+
+// runReader is a workflow run that can be made unreadable.
+type runReader struct{ err error }
+
+func (r *runReader) AssertRunnable(context.Context, string) error            { return nil }
+func (r *runReader) AssertWorkerTask(context.Context, *api.WorkerTask) error { return r.err }
+
+// A dispatch that could not read its workflow says that nothing was stored, so
+// asking again makes one job.
+func TestADispatchWithoutItsWorkflowStoresNothing(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "unread.db")
+	const sessionID, runID = "coord-unread", "run-unread"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	insertWorkflowRun(t, sqlDB, runID, sessionID)
+	queue := worker.NewSQLServices(sqlDB, 8).Queue
+	run := &runReader{err: errors.New("run cannot be read")}
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: run, Tasks: run})
+	rt := workertopology.New(workerrecords.New(sqlDB), queue)
+	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), WorkflowRunID: runID},
+		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths", Phase: "triage"}})
+	testutil.FailErr(t, "create batch", err)
+	jobs := func() (n int) {
+		testutil.FailErr(t, "count jobs", sqlDB.QueryRowContext(t.Context(), "SELECT count(*) FROM worker_jobs").Scan(&n))
+		return n
+	}
+
+	var notWritten *runstate.NotWrittenError
+	if _, err := rt.DispatchUnit(t.Context(), batch.ID, units[0].ID); !errors.As(err, &notWritten) || jobs() != 0 {
+		t.Fatalf("dispatch without its workflow = %v, %d jobs", err, jobs())
+	}
+	run.err = nil
+	_, err = rt.DispatchUnit(t.Context(), batch.ID, units[0].ID)
+	testutil.FailErr(t, "dispatch once the workflow can be read", err)
+	if jobs() != 1 {
+		t.Fatalf("jobs = %d", jobs())
 	}
 }

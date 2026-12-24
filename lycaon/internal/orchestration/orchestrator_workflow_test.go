@@ -30,7 +30,6 @@ import (
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -108,7 +107,7 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
 		Workers:   rec,
 		Agents:    regAgents,
-		Workflows: &orchestration.WorkflowRunLifecycle{Runs: wfMgr.Store.Runs, Starts: wfMgr.Starts, Controls: wfMgr.Controls, Policy: wfMgr.Policy, Topology: spy, EndsRun: runstate.EndsRun},
+		Workflows: &orchestration.WorkflowRunLifecycle{Runs: wfMgr.Store.Runs, Starts: wfMgr.Starts, Controls: wfMgr.Controls, Policy: wfMgr.Policy, Topology: spy},
 		Catalog:   func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
 	return orch, wfMgr, sessMgr, records, sqlDB, projectDir
