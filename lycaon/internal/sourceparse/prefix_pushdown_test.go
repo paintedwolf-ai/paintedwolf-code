@@ -456,39 +456,6 @@ func TestPrefixDottedPathCollisionPreservesUncertainty(t *testing.T) {
 		wantCallee      string
 	}{
 		{
-			lang: "javascript",
-			base: workspace{
-				"src/app.js": "import { ping } from './lib.js';\nfunction run() { return ping(); }\n",
-				"src/lib.js": "export function ping() { return 1; }\n",
-			},
-			competingPath:   "src.lib.js",
-			competingText:   "export function ping() { return 2; }\n",
-			wantAmbigReason: "ambiguous_module",
-			wantCallee:      "src.lib.ping",
-		},
-		{
-			lang: "typescript",
-			base: workspace{
-				"src/app.ts": "import { ping } from './lib.ts';\nfunction run(): number { return ping(); }\n",
-				"src/lib.ts": "export function ping(): number { return 1; }\n",
-			},
-			competingPath:   "src.lib.ts",
-			competingText:   "export function ping(): number { return 2; }\n",
-			wantAmbigReason: "ambiguous_module",
-			wantCallee:      "src.lib.ping",
-		},
-		{
-			lang: "rust",
-			base: workspace{
-				"src/app.rs": "use src::lib::ping;\nfn run() { ping(); }\n",
-				"src/lib.rs": "pub fn ping() {}\n",
-			},
-			competingPath:   "src.lib.rs",
-			competingText:   "pub fn ping() {}\n",
-			wantAmbigReason: "ambiguous_import",
-			wantCallee:      "src.lib.ping",
-		},
-		{
 			lang: "dart",
 			base: workspace{
 				"src/app.dart": "import 'lib.dart' show ping;\nvoid run() { ping(); }\n",

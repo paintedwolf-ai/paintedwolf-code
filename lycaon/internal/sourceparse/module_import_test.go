@@ -486,6 +486,10 @@ var namedRenameFixtures = map[string]namedRenameFixture{
 		provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
 		caller: "lib/m.js", callerText: "import { f } from './b.js';\nexport function g() { return f() }\nexport function keep() { return 2 }\n",
 	},
+	"vue": {
+		provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
+		caller: "lib/m.vue", callerText: "<template><b>x</b></template><script setup>import { f } from './b.js'\nfunction g() { return f() }\nfunction keep() { return 2 }</script>\n",
+	},
 	"typescript": {
 		provider: "lib/b.ts", providerText: "export function f(): number { return 1 }\n",
 		caller: "lib/m.ts", callerText: "import { f } from './b.js';\nexport function g(): number { return f() }\nexport function keep(): number { return 2 }\n",

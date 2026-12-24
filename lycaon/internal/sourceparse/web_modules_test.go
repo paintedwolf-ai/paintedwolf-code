@@ -62,6 +62,10 @@ func webLayouts() map[string]identityFixture {
 			doors), caller, store},
 		"web method of the same name": {project("import { close } from './store';\nexport class Door {\n  close() { close(); }\n}\nexport const door = { close() { return 1; } };\n",
 			doors), caller, store},
+		"web file with a dotted name": {workspace{
+			"src/app.js": "import { close } from './lib.js';\nexport function run() { close(); }\n",
+			"src/lib.js": "export function close() {}\n", "src.lib.js": "export function close() {}\n",
+		}, "src/app.js", []string{"src/lib.js"}},
 		"web vue scripts": {workspace{
 			"src/store.ts": "export default function open() {}\nexport const close = () => 1;\n", "src/other.ts": "export const close = () => 1;\n",
 			"src/Door.vue": "<template><b>x</b></template>\n<script setup lang=\"ts\">\nimport start, { close } from './store'\nfunction run() { start(); close() }\n</script>\n",

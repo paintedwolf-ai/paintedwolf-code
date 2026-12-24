@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"go/token"
 	"path"
 	"slices"
 
@@ -124,13 +125,13 @@ func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, re
 	return nil, basis
 }
 
-// goVisible drops the declarations of test files, which only the tests of the
-// same directory are compiled with.
+// goVisible keeps what the package in dir exports to the file from. Only the
+// tests of the same directory are compiled with its test files.
 func goVisible(found []decl, from, dir string) []decl {
-	if isGoTest(from) && path.Dir(from) == dir {
-		return found
-	}
-	return slices.DeleteFunc(slices.Clone(found), func(dec decl) bool { return isGoTest(dec.file) })
+	tested := isGoTest(from) && path.Dir(from) == dir
+	return slices.DeleteFunc(slices.Clone(found), func(dec decl) bool {
+		return !token.IsExported(dec.name) || isGoTest(dec.file) && !tested
+	})
 }
 
 // goBlocks are the nodes that end the scope of a name declared in them, and

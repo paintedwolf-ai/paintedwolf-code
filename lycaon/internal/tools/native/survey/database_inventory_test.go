@@ -512,7 +512,7 @@ func TestDatabaseInventoryFreshnessUnderWithheldDelivery(t *testing.T) {
 	canceledView, _, _ := scopedSource(t, root, tc)
 	defer canceledView.Close()
 	canceledView.Catalog = warmCatalog
-	if _, err := canceledView.Files(cancelCtx); !errors.Is(err, context.Canceled) {
+	if _, err := canceledView.Files(cancelCtx, graph.ReadsPath); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled Files err = %v, want context.Canceled", err)
 	}
 }

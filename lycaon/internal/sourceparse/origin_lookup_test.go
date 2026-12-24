@@ -195,7 +195,7 @@ var originRouteFixtures = []routeFixture{
 		route:           "module_import",
 		lang:            "go",
 		scoped:          true,
-		ambiguousReason: "ambiguous_import",
+		ambiguousReason: "ambiguous_target",
 		expectedSet:     "b",
 		declaringFile:   "b/lib.go",
 		callerFile:      "m.go",

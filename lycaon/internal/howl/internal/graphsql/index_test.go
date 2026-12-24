@@ -40,6 +40,8 @@ func TestIndexMatrix(t *testing.T) {
 				var v any = value
 				if c.Type == "INTEGER" {
 					v = int64(i % 2)
+				} else if name == "packages" && c.Name == "role" {
+					v = "requires"
 				}
 				args = append(args, v)
 				rows[i] = append(rows[i], v)

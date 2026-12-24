@@ -8,14 +8,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// padWorkspaceTo adds source files until target of the files are parsed.
 func padWorkspaceTo(base workspace, target int) workspace {
 	out := maps.Clone(base)
+	for name := range base {
+		if filekind.LanguageForPath(name) == "" {
+			target++
+		}
+	}
 	for i := 0; len(out) < target; i++ {
 		name := fmt.Sprintf("pad_%03d.py", i)
 		if _, exists := out[name]; !exists {
