@@ -697,12 +697,12 @@ func (p *provenanceCapture) StageProgramPublication(ctx context.Context, target 
 	return p.ProgramProvenance.StageProgramPublication(ctx, target, prov)
 }
 
-// TestF25CommandPipelineUntrustedMarkingAndScreening proves through the real
+// TestCommandPipelineUntrustedMarkingAndScreening proves through the real
 // command runtime (sqlite3 direct, sqlite3 | jq pipeline, and indirect CTE)
 // that untrusted record rows with untrusted columns mark ProgramHTTPProvenance
 // untrusted and undergo final-delivery secret screening, while unmarked
 // controls (trusted column only, clean local row) stay unmarked.
-func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
+func TestCommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 	const syntheticSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	webSnip := "web snippet " + syntheticSecret
 	localSnip := "local clean snippet"

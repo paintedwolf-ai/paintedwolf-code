@@ -42,7 +42,35 @@ func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.Boar
 	return s.reservations, nil
 }
 
-// Reference roster model helpers (test-only oracle for F16).
+// recordsBroker opens records.db over the given readers and nothing else.
+type recordsBroker struct{ readers *recordrelations.Readers }
+
+func (b recordsBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
+	if operand != "records.db" {
+		return nil, fmt.Errorf("unexpected database %q", operand)
+	}
+	return &shell.Lease{
+		RootID:        "records",
+		ReadOnly:      true,
+		New:           true,
+		Memory:        true,
+		Records:       true,
+		RecordReaders: b.readers,
+		Validate:      func(context.Context) error { return nil },
+		Authorize:     func(context.Context, string) error { return nil },
+		Close:         func() error { return nil },
+	}, nil
+}
+
+func (recordsBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+func (recordsBroker) Publish(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+type noBudget struct{}
+
+func (noBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
+
+// Reference roster model helpers (the expected order, stated separately).
 func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
 	out := slices.Clone(rows)
 	sort.Slice(out, func(i, j int) bool {
@@ -172,7 +200,7 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 		t.Fatalf("asking worker missing reason: got state=%q reason=%v", rows[0].State, rows[0].Reason)
 	}
 
-	// Decision 276: worker_rounds.reply_to projects every reply target as a canonical JSON array.
+	// A reply names every message it answers as a JSON array.
 	src.rounds["w-01"] = []workerrecords.Round{{Ordinal: 1}}
 	src.messages["w-01"] = []workerrecords.Message{
 		{Seq: 4, RoundOrdinal: 1, SenderRole: workerrecords.RoleCoordinator, Body: "q", CreatedAt: "2026-12-22T00:00:00Z"},
@@ -190,18 +218,18 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	}
 }
 
-// TestEachWorkerOnceSQLKeysetAndAttentionOrder proves F16 using actual SQLite
-// SQL queries through shell.OpenReader compared against the independent model.
+// TestEachWorkerOnceSQLKeysetAndAttentionOrder pages and orders workers in SQL
+// and compares the result with the model above.
 func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	src := build45WorkerFixture()
 	readers := &recordrelations.Readers{}
 	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
 
-	broker := &f25Broker{readers: readers}
+	broker := recordsBroker{readers}
 	conn, err := shell.OpenReader(t.Context(), shell.Invocation{
 		Args:   []string{"records.db"},
 		Broker: broker,
-		Budget: f25Budget{},
+		Budget: noBudget{},
 	})
 	if err != nil {
 		t.Fatalf("open records reader: %v", err)
@@ -277,8 +305,8 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	Bind(freshReaders, Deps{SessionID: "sess-1", Workers: fresh})
 	freshConn, err := shell.OpenReader(t.Context(), shell.Invocation{
 		Args:   []string{"records.db"},
-		Broker: &f25Broker{readers: freshReaders},
-		Budget: f25Budget{},
+		Broker: recordsBroker{freshReaders},
+		Budget: noBudget{},
 	})
 	if err != nil {
 		t.Fatalf("open fresh reader: %v", err)
