@@ -163,11 +163,12 @@ func (m *Service) projectDatabases(ctx context.Context, session, profile string,
 		return next
 	}
 	sess, err := m.store.Get(ctx, session)
-	if err != nil {
-		prompts.MarkDatabasesUnread(next)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		// A chat that is not saved yet has no databases.
 		return next
 	}
-	if sess == nil {
+	if err != nil {
+		prompts.MarkDatabasesUnread(next)
 		return next
 	}
 	refs, err := m.Roots(ctx, sess)
