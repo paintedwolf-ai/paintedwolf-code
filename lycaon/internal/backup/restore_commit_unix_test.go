@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -35,7 +36,8 @@ func TestRestoreStaysRepeatableUntilItsEndIsDurable(t *testing.T) {
 func TestUnrecordedRestoreFailureIsReported(t *testing.T) {
 	t.Parallel()
 	root, decision := stageDraftRestore(t, 3)
-	blockLastDeletion(t, root, decision)
+	blocked := filepath.Join(root, filepath.FromSlash(decision.DeleteRelPaths[len(decision.DeleteRelPaths)-1]))
+	testutil.FailErr(t, "block deletion", os.MkdirAll(filepath.Join(blocked, "child"), 0o700))
 	restore, err := loadPendingRestore(root)
 	testutil.FailErr(t, "load pending restore", err)
 	testutil.FailErr(t, "prepare destinations", restore.prepareFileDestinations(root))

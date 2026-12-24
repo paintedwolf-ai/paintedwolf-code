@@ -63,81 +63,141 @@ func requireRestored(t *testing.T, root string, decision PendingMarker) {
 	}
 }
 
-// blockLastDeletion makes the final step of the decision fail until the
-// returned function runs.
-func blockLastDeletion(t *testing.T, root string, decision PendingMarker) func() {
+// stageSmallRestore publishes a decision with every kind of step, without a store.
+func stageSmallRestore(t *testing.T) (string, PendingMarker) {
 	t.Helper()
-	if len(decision.DeleteRelPaths) < 2 {
-		t.Fatalf("fixture deletes %d paths, want one to finish and one to block", len(decision.DeleteRelPaths))
+	root := t.TempDir()
+	staging, recovery := makeRestoreTransactionDirs(t, root, "7da85e16-85da-4c89-9aa6-9aed13fcdcf9")
+	decision := PendingMarker{
+		LiveStoreFilename: storeRelPath, Operation: PendingOperationRestore,
+		StagingDir: staging, RecoveryDir: recovery,
+		DeleteRelPaths: []string{"approvals.yaml", "app-state-v1/646973706c6179.json"},
+		ReplaceRelDirs: []string{"drafts"},
 	}
-	blocked := filepath.Join(root, filepath.FromSlash(decision.DeleteRelPaths[len(decision.DeleteRelPaths)-1]))
-	testutil.FailErr(t, "block deletion", os.MkdirAll(filepath.Join(blocked, "child"), 0o700))
-	return func() { testutil.FailErr(t, "unblock deletion", os.RemoveAll(blocked)) }
+	for _, entry := range []PendingFile{
+		{RelPath: "limits.yaml", Kind: fileKindRegular},
+		{RelPath: "drafts/project/run", Kind: fileKindRegular},
+		{RelPath: "drafts/project/link", Kind: fileKindSymlink},
+	} {
+		body := []byte("staged " + entry.RelPath)
+		if entry.Kind == fileKindSymlink {
+			body = []byte("run")
+		}
+		entry.Mode, entry.SHA256, entry.Size = uint32(fileMode), sha256Hex(body), int64(len(body))
+		decision.Files = append(decision.Files, entry)
+		writeFixture(t, filepath.Join(staging, filepath.FromSlash(entry.RelPath)), string(body))
+		if entry.Kind == fileKindRegular {
+			writeFixture(t, filepath.Join(root, filepath.FromSlash(entry.RelPath)), "live")
+		}
+	}
+	for _, rel := range append([]string{"drafts/stale/file"}, decision.DeleteRelPaths...) {
+		writeFixture(t, filepath.Join(root, filepath.FromSlash(rel)), "live")
+	}
+	testutil.FailErr(t, "publish decision", writeMarkerExclusive(PendingMarkerPath(root), decision))
+	return root, decision
 }
 
-func TestFailedRestoreResumesFromWhatIsOnDisk(t *testing.T) {
+func writeFixture(t *testing.T, path, body string) {
+	t.Helper()
+	testutil.FailErr(t, "create fixture parent", os.MkdirAll(filepath.Dir(path), 0o700))
+	testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte(body), 0o600))
+}
+
+// stopRestoreAfter leaves the disk as a restore that stopped after that many
+// steps: each file, each deletion, then the directories.
+func stopRestoreAfter(t *testing.T, root string, steps int, record func(*pendingRestore)) {
+	t.Helper()
+	restore, err := loadPendingRestore(root)
+	testutil.FailErr(t, "load pending restore", err)
+	_, err = restore.progressBinding()
+	testutil.FailErr(t, "bind complete decision", err)
+	decision := restore.marker
+	files := min(steps, len(decision.Files))
+	restore.marker.Files = decision.Files[:files]
+	restore.marker.DeleteRelPaths = decision.DeleteRelPaths[:min(steps-files, len(decision.DeleteRelPaths))]
+	testutil.FailErr(t, "prepare destinations", restore.prepareFileDestinations(root))
+	testutil.FailErr(t, "install files", restore.installFiles(t.Context(), root))
+	testutil.FailErr(t, "delete files", restore.deleteFiles(root))
+	restore.marker = decision
+	if steps > len(decision.Files)+len(decision.DeleteRelPaths) {
+		testutil.FailErr(t, "replace directories", restore.replaceDirectories(root))
+	}
+	record(restore)
+}
+
+// Whatever step a restore stopped after, whatever it recorded and whatever
+// happened to a path since then, the next start ends at the staged decision.
+func TestStoppedRestoreEndsAtItsDecisionFromEveryStep(t *testing.T) {
 	t.Parallel()
-	changes := map[string]func(t *testing.T, root string, decision PendingMarker){
-		"unchanged": func(*testing.T, string, PendingMarker) {},
-		"missing file": func(t *testing.T, root string, decision PendingMarker) {
-			for _, entry := range []PendingFile{decision.Files[0], decision.Files[len(decision.Files)-1]} {
-				testutil.FailErr(t, "remove installed file", os.Remove(filepath.Join(root, filepath.FromSlash(entry.RelPath))))
-			}
+	records := map[string]func(*testing.T, *pendingRestore){
+		"nothing": func(*testing.T, *pendingRestore) {},
+		"progress and failure": func(t *testing.T, restore *pendingRestore) {
+			testutil.FailErr(t, "checkpoint progress", restore.checkpointProgress())
+			testutil.FailErr(t, "record failure", restore.recordFailure(errors.New("stopped")))
 		},
-		"changed file": func(t *testing.T, root string, decision PendingMarker) {
-			for _, entry := range []PendingFile{decision.Files[0], decision.Files[len(decision.Files)-1]} {
-				testutil.FailErr(t, "change installed file", os.WriteFile(filepath.Join(root, filepath.FromSlash(entry.RelPath)), []byte("changed"), 0o600))
-			}
-		},
-		"unreadable file": func(t *testing.T, root string, decision PendingMarker) {
-			testutil.FailErr(t, "deny reading installed file", os.Chmod(filepath.Join(root, filepath.FromSlash(decision.Files[0].RelPath)), 0))
-		},
-		"returned deletion": func(t *testing.T, root string, decision PendingMarker) {
-			path := filepath.Join(root, filepath.FromSlash(decision.DeleteRelPaths[0]))
-			testutil.FailErr(t, "create deletion parent", os.MkdirAll(filepath.Dir(path), 0o700))
-			testutil.FailErr(t, "return deleted file", os.WriteFile(path, []byte("returned"), 0o600))
+		// Released builds list finished paths in the marker of a failed restore.
+		"released list": func(t *testing.T, restore *pendingRestore) {
+			raw, err := json.Marshal(restore.marker)
+			testutil.FailErr(t, "encode marker", err)
+			var released map[string]any
+			testutil.FailErr(t, "decode marker", json.Unmarshal(raw, &released))
+			released["applied"], released["failed_at"] = decisionPaths(restore.marker)[:restore.completed], "2026-01-01T00:00:00Z"
+			raw, err = json.Marshal(released)
+			testutil.FailErr(t, "encode released marker", err)
+			testutil.FailErr(t, "write released marker", os.WriteFile(restore.markerPath, raw, 0o600))
 		},
 	}
-	for checkpoint, drafts := range map[string]int{"before the first checkpoint": 3, "after a checkpoint": restoreProgressFiles + 1} {
-		for change, apply := range changes {
-			t.Run(checkpoint+"/"+change, func(t *testing.T) {
+	changes := map[string]func(*testing.T, string){
+		"kept":    func(*testing.T, string) {},
+		"missing": func(t *testing.T, path string) { testutil.FailErr(t, "remove path", os.RemoveAll(path)) },
+		"changed": func(t *testing.T, path string) { replaceFixture(t, path); writeFixture(t, path, "changed") },
+		"unreadable": func(t *testing.T, path string) {
+			replaceFixture(t, path)
+			writeFixture(t, path, "changed")
+			testutil.FailErr(t, "deny reading", os.Chmod(path, 0))
+		},
+		"other link": func(t *testing.T, path string) {
+			replaceFixture(t, path)
+			testutil.FailErr(t, "create parent", os.MkdirAll(filepath.Dir(path), 0o700))
+			testutil.FailErr(t, "replace with link", os.Symlink("elsewhere", path))
+		},
+	}
+	_, shape := stageSmallRestore(t)
+	paths := decisionPaths(shape)
+	for steps := range len(paths) + 2 {
+		for recordName, record := range records {
+			t.Run(fmt.Sprintf("after %d steps/%s", steps, recordName), func(t *testing.T) {
 				t.Parallel()
-				root, decision := stageDraftRestore(t, drafts)
-				unblock := blockLastDeletion(t, root, decision)
-				if err := ApplyPending(t.Context(), root); err == nil {
-					t.Fatal("restore completed although a deletion is blocked")
+				for changeName, change := range changes {
+					for _, rel := range paths {
+						root, decision := stageSmallRestore(t)
+						stopRestoreAfter(t, root, steps, func(restore *pendingRestore) { record(t, restore) })
+						change(t, filepath.Join(root, filepath.FromSlash(rel)))
+						if err := ApplyPending(t.Context(), root); err != nil {
+							t.Fatalf("resume with %s %s: %v", rel, changeName, err)
+						}
+						requireRestored(t, root, decision)
+						if _, err := os.Lstat(filepath.Join(root, "drafts", "stale")); !os.IsNotExist(err) {
+							t.Fatalf("restore with %s %s kept a replaced directory's file: %v", rel, changeName, err)
+						}
+					}
 				}
-				if readPendingDecision(t, root).FailedAt == "" {
-					t.Fatal("failed restore cannot be replaced")
-				}
-				apply(t, root, decision)
-				unblock()
-				testutil.FailErr(t, "resume failed restore", ApplyPending(t.Context(), root))
-				requireRestored(t, root, decision)
 			})
 		}
 	}
 }
 
-// Released builds listed finished paths in the marker of a failed restore.
-func TestReleasedMarkerProgressDoesNotStandInForTheDisk(t *testing.T) {
-	t.Parallel()
-	root, decision := stageDraftRestore(t, 3)
-	raw, err := os.ReadFile(PendingMarkerPath(root))
-	testutil.FailErr(t, "read marker", err)
-	var released map[string]any
-	testutil.FailErr(t, "decode marker", json.Unmarshal(raw, &released))
-	applied := append([]string{}, decision.DeleteRelPaths...)
+func decisionPaths(decision PendingMarker) []string {
+	var paths []string
 	for _, entry := range decision.Files {
-		applied = append(applied, entry.RelPath)
-		testutil.FailErr(t, "remove live file", os.Remove(filepath.Join(root, filepath.FromSlash(entry.RelPath))))
+		paths = append(paths, entry.RelPath)
 	}
-	released["applied"], released["failed_at"] = applied, "2026-01-01T00:00:00Z"
-	raw, err = json.Marshal(released)
-	testutil.FailErr(t, "encode released marker", err)
-	testutil.FailErr(t, "write released marker", os.WriteFile(PendingMarkerPath(root), raw, 0o600))
-	testutil.FailErr(t, "resume released restore", ApplyPending(t.Context(), root))
-	requireRestored(t, root, decision)
+	return append(paths, decision.DeleteRelPaths...)
+}
+
+func replaceFixture(t *testing.T, path string) {
+	t.Helper()
+	testutil.FailErr(t, "clear path", os.RemoveAll(path))
 }
 
 // canceledOnce is a context that ends as soon as its condition holds.
