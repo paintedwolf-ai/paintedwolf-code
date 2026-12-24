@@ -53,7 +53,10 @@ func sessionDatabaseFrame(ctx context.Context, s *conformanceSweep, chat string)
 		return ctx, nil, howlws.Entry{}, projectpaths.DatabaseBudget{}, err
 	}
 	scoped := sandbox.WithSessionID(ctx, sess.ID)
-	frame := s.host.Sessions.Manager.Workspace.DatabaseFrame(scoped, sess, profile)
+	frame, err := s.host.Sessions.Manager.Workspace.DatabaseFrame(scoped, sess, profile)
+	if err != nil {
+		return scoped, nil, howlws.Entry{}, projectpaths.DatabaseBudget{}, err
+	}
 	if frame == nil || len(frame.Entries()) == 0 {
 		return scoped, nil, howlws.Entry{}, projectpaths.DatabaseBudget{}, errors.New("session has no workspace database frame")
 	}

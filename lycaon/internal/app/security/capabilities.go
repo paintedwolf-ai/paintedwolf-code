@@ -2,14 +2,19 @@ package security
 
 import (
 	"fmt"
+
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
+// Capture redaction can run before the capability store has reconciled.
+func (b *Runtime) Capabilities() *secretcap.Service { return b.capabilities.Load() }
+
 func (b *Runtime) BuildCapabilities(registry *tools.DefaultRegistry, authority interface{ SetSecretResolver(*secretcap.Service) }) error {
-	if b.Capabilities != nil {
+	if b.Capabilities() != nil {
 		return nil
 	}
 	remember := func(rootSessionID string, values []secretmatch.Remembered) {
@@ -24,6 +29,7 @@ func (b *Runtime) BuildCapabilities(registry *tools.DefaultRegistry, authority i
 	service.Reveals.SetPresence(b.Presence)
 	service.SetUnlocks(b.Unlocks)
 	service.SetFingerprinter(b.Fingerprinter)
+	service.SetBaseEnvChecker(lycexec.IsBaseLaunchEnvironmentKey)
 	// Unlocks live in memory, so none survived the last engine.
 	if err := service.Reveals.CloseUnlocksLeftOpen(b.ctx); err != nil {
 		return err
@@ -34,7 +40,7 @@ func (b *Runtime) BuildCapabilities(registry *tools.DefaultRegistry, authority i
 	if err := native.RegisterSecretCapabilityTools(registry, service); err != nil {
 		return fmt.Errorf("secret capability tools: %w", err)
 	}
+	b.capabilities.Store(service)
 	authority.SetSecretResolver(service)
-	b.Capabilities = service
 	return nil
 }

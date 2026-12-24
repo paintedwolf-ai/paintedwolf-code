@@ -229,9 +229,9 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	}
 	var asked []string
 	ops := defaultReaperOps()
-	ops.markedProcesses = func(dir string) []osprocess.Incarnation {
+	ops.markedProcesses = func(dir string) ([]osprocess.Incarnation, error) {
 		asked = append(asked, dir)
-		return []osprocess.Incarnation{marked}
+		return []osprocess.Incarnation{marked}, nil
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)

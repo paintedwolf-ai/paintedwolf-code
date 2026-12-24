@@ -62,7 +62,7 @@ func TestQueuedBackgroundBuildsAllSettle(t *testing.T) {
 				release()
 				synctest.Wait()
 				for _, root := range roots {
-					if got := catalog.published(rootKey("project", root)); got.State != StateReady {
+					if got := catalog.held(rootKey("project", root), root); got.State != StateReady {
 						t.Errorf("refresh of %s only=%q ended as %q", root.Path, root.Only, got.State)
 					}
 				}

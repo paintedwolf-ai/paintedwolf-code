@@ -206,7 +206,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		return fmt.Errorf("web research tools: %w", err)
 	}
 	httpDeps := httpaction.Deps{Boundary: r.deps.Execution.Host.Boundary, SecretMatcher: deps.SecretMatcher, SecretAsk: deps.SecretAsk}
-	if capabilities := r.deps.Security.Capabilities; capabilities != nil {
+	if capabilities := r.deps.Security.Capabilities(); capabilities != nil {
 		httpDeps.Secrets, httpDeps.Jars = capabilities, capabilities.Jars
 		httpDeps.ResolveSecrets = capabilities.Resolve
 	}

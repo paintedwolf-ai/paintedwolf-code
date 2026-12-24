@@ -244,6 +244,11 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 			}
 			d.info = info
 		}
+		free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+		if err != nil {
+			return nil, err
+		}
+		defer free()
 		if d.stored == nil {
 			db, err := privateDB(d.dir, "rwc")
 			if err != nil {

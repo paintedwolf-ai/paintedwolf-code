@@ -18,12 +18,13 @@ import uuid
 
 from verification_advisories import admission_notice
 from verification_lifecycle.cache_lock import stage_cache
+from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
 from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
-                                    foreground_git_environment, order_of, worker_budget)
+                                    foreground_git_environment, inherited_resources, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
 if os.name == "nt":
@@ -335,9 +336,7 @@ class Queue:
                 except (OSError, ValueError, json.JSONDecodeError) as error:
                     raise ValueError(f"cannot read parent resource custody: {error}") from error
                 if (not isinstance(op, dict) or op.get("state") != "running"
-                        or op.get("batch") != entry["ticket"]
-                        or not isinstance(op.get("locks"), list)
-                        or type(op.get("workers")) is not int or op["workers"] < 1):
+                        or op.get("batch") != entry["ticket"]):
                     raise ValueError("invalid or mismatched parent resource custody")
                 ticket = op.get("ticket")
                 resource_path = self.root / f"{ticket}.resource" if isinstance(ticket, str) else None
@@ -347,33 +346,14 @@ class Queue:
                     live_stat = None
                 if live_stat is None or (live_stat.st_dev, live_stat.st_ino) != (fd_stat.st_dev, fd_stat.st_ino):
                     raise ValueError("parent resource descriptor does not match a live reservation")
-            return {
-                "locks": op["locks"],
-                "shared_locks": op.get("shared_locks", []),
-                "workers": op["workers"],
-            }
+            return inherited_resources(op)
         from verification_resources import entries as reservations
         with self.locked():
             ops = [op for op in reservations(self, lock_file)
                    if op.get("batch") == entry["ticket"] and op.get("state") == "running"]
-        if len(ops) == 1:
-            op = ops[0]
-            return {
-                "locks": op.get("locks", []),
-                "shared_locks": op.get("shared_locks", []),
-                "workers": op.get("workers", 1),
-            }
         if len(ops) > 1:
             raise ValueError("ambiguous parent custody: multiple running reservations without PW_TEST_RESOURCE_FD")
-        admission = entry.get("admission")
-        if (isinstance(admission, dict) and isinstance(admission.get("locks"), list)
-                and type(admission.get("workers")) is int and admission["workers"] >= 1):
-            return {
-                "locks": admission["locks"],
-                "shared_locks": admission.get("shared_locks", []),
-                "workers": admission["workers"],
-            }
-        raise ValueError("missing parent custody admission metadata")
+        return inherited_resources(ops[0] if ops else entry.get("admission"))
 
 
 class Lease:
@@ -644,7 +624,7 @@ def main():
         validate_label(args.label)
     if args.action == "go-arguments":
         env, bounded = bounded_go_arguments(command, os.environ)
-        values = [env[name] for name in GO_CONCURRENCY_ENV_VARS]
+        values = [*(env[name] for name in GO_CONCURRENCY_ENV_VARS), str(int(go_flags(env, bounded).race))]
         sys.stdout.buffer.write(("\0".join([*values, *bounded]) + "\0").encode())
         return 0
     if args.action == "backstop":

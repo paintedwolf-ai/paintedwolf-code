@@ -111,10 +111,6 @@ type unresolvedInventoryCatalog struct {
 	err error
 }
 
-func (c unresolvedInventoryCatalog) Current(_ context.Context, _ string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
-	return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Roots: roots}
-}
-
 func (c unresolvedInventoryCatalog) ObserveWithin(_ context.Context, _ string, roots []sourcecatalog.Root, _ time.Duration) (sourcecatalog.Snapshot, bool, error) {
 	return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Roots: roots}, false, c.err
 }

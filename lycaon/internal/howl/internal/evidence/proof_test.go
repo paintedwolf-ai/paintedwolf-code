@@ -84,11 +84,11 @@ func TestEvidence(t *testing.T) {
 	check("a", false)
 	check("b", true)
 	check("", true)
+	candidates := s.Tables["call_candidates"]
 	s.Tables["call_candidates"] = nil
 	check("a", true)
-	s.Tables["unresolved_calls"][0][6] = "proven_empty"
-	check("a", false)
-	s.Tables["unresolved_calls"][0][7] = int64(0)
+	s.Tables["call_candidates"] = candidates
+	s.Tables["unresolved_calls"][0][columns().siteBounded] = int64(0)
 	check("a", true)
 	s.Tables["coverage"] = nil
 	check("a", true)
