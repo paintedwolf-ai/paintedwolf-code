@@ -16,7 +16,6 @@ import (
 const (
 	toolContractDir      = "internal/toolcontract"
 	toolReachDir         = "internal/toolreach"
-	nativeToolsYAML      = "lycaon/config/packs/painted-wolf/platform/tools/native-tools.yaml"
 	nativeOperationsYAML = "lycaon/config/packs/painted-wolf/platform/tools/native-operations.yaml"
 )
 
@@ -71,32 +70,35 @@ var toolContractFactsRule = invariants.Invariant{
 }
 
 var toolReachRule = invariants.Invariant{
-	Name:    "tool-reach-is-asked-about-catalog-tools",
-	Anchors: []invariants.Anchor{invariants.Decl(toolReachDir, "Request")},
-	Check:   toolReachIsAskedAboutCatalogTools,
+	Name: "tool-reach-is-asked-about-catalog-tools",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(toolReachDir, "Request"),
+		invariants.Decl(toolContractDir, "compiledContracts"),
+	},
+	Check: toolReachIsAskedAboutCatalogTools,
 }
 
-// catalogNames reads the names a manifest declares below key.
-func catalogNames(r *invariants.Run, rel, key string) map[string]bool {
-	var doc map[string]yaml.Node
-	r.Must(yaml.Unmarshal(r.Bytes(rel), &doc))
-	node := doc[key]
-	groups := map[string][]string{}
-	r.Must(node.Decode(&groups))
+// operationNames reads the operations a command can reach. An agent never
+// calls them as tools.
+func operationNames(r *invariants.Run) map[string]bool {
+	var doc struct {
+		Operations map[string][]string `yaml:"operations"`
+	}
+	r.Must(yaml.Unmarshal(r.Bytes(nativeOperationsYAML), &doc))
 	names := map[string]bool{}
-	for _, group := range groups {
+	for _, group := range doc.Operations {
 		for _, name := range group {
 			names[name] = true
 		}
 	}
-	r.Expect(len(names), key+" names in "+rel)
+	r.Expect(len(names), "operations in "+nativeOperationsYAML)
 	return names
 }
 
 // Every field, value and class a tool contract can carry is set on at least
 // one tool or operation that its reader can be given.
 func toolContractFactsHaveMembers(r *invariants.Run) {
-	operations := catalogNames(r, nativeOperationsYAML, "operations")
+	operations := operationNames(r)
 	set, values := compiledContractFacts(r, operations)
 
 	scope := r.TypedPackage(toolContractDir).Types.Scope()
@@ -259,7 +261,13 @@ func stringLiteral(r *invariants.Run, expr ast.Expr) string {
 // A question about the current request names a tool the catalog offers. For
 // any other name the answer never changes.
 func toolReachIsAskedAboutCatalogTools(r *invariants.Run) {
-	tools := catalogNames(r, nativeToolsYAML, "native")
+	operations := operationNames(r)
+	tools := map[string]bool{}
+	for _, row := range mapRows(r, "compiledContracts") {
+		if name := stringLiteral(r, row.Key); !operations[name] {
+			tools[name] = true
+		}
+	}
 	asked := 0
 	for _, pkg := range r.TypedPackages("internal") {
 		for _, file := range pkg.Syntax() {

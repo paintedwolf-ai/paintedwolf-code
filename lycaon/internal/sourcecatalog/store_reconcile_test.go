@@ -222,7 +222,7 @@ func TestTreeStoreBudgetIncludesOpenStoreAndEvictsClosedLRU(t *testing.T) {
 	}
 	aged := time.Now().Add(-time.Hour)
 	testutil.FailErr(t, "age LRU fixture", os.Chtimes(old, aged, aged))
-	budget := treeStoreBytes(live.file) + treeStoreBytes(recent)
+	budget := treeStoreBytes(live.file) + treeStoreBytes(live.structureFile) + treeStoreBytes(recent)
 	removed, err := c.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: budget, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile shared budget", err)
 	if removed != 1 {
@@ -231,7 +231,7 @@ func TestTreeStoreBudgetIncludesOpenStoreAndEvictsClosedLRU(t *testing.T) {
 	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("closed LRU survived open-store usage")
 	}
-	for _, file := range []string{live.file, recent} {
+	for _, file := range []string{live.file, live.structureFile, recent} {
 		if _, err := os.Stat(file); err != nil {
 			t.Fatalf("retained store removed: %s: %v", file, err)
 		}

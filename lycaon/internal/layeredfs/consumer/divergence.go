@@ -21,13 +21,11 @@ func (e *Engine) Divergence(checkpointID string) ([]DivergenceEntry, error) {
 			return nil, err
 		}
 		for _, entry := range manifest.Entries {
-			entries = appendDivergence(entries, layeredfs.ChangeEntry{
-				Path:              entry.Path,
-				Kind:              entry.Kind,
-				Deleted:           entry.Deleted,
-				DirectoryReplaced: entry.DirectoryReplaced,
-				Base:              entry.Base,
-			}, nil)
+			entries = append(entries, DivergenceEntry{
+				Path:      entry.Path,
+				Kind:      divergenceKind(entry.Kind, entry.Base.Kind, entry.Deleted, entry.DirectoryReplaced),
+				EntryKind: entry.Kind,
+			})
 		}
 	} else {
 		changes, err := e.core.EnumerateChanges(false)
@@ -41,11 +39,23 @@ func (e *Engine) Divergence(checkpointID string) ([]DivergenceEntry, error) {
 			}
 		}
 		for _, change := range changes {
-			if change.LogicalChange || change.Deleted || change.DirectoryReplaced {
-				entries = appendDivergence(entries, change, renameOrigins)
+			if !change.LogicalChange && !change.Deleted && !change.DirectoryReplaced {
+				continue
 			}
+			entry := DivergenceEntry{
+				Path:      change.Path,
+				Kind:      divergenceKind(change.Kind, change.Base.Kind, change.Deleted, change.DirectoryReplaced),
+				EntryKind: change.Kind,
+			}
+			if origin, renamed := renameOrigins[change.Path]; renamed {
+				entry.Kind, entry.PreviousPath = DivergenceRenamed, &origin
+			}
+			entries = append(entries, entry)
 		}
 	}
+	entries = slices.DeleteFunc(entries, func(entry DivergenceEntry) bool {
+		return IsInternalStoragePath(entry.Path.Rel)
+	})
 	slices.SortStableFunc(entries, func(a, b DivergenceEntry) int {
 		return cmp.Or(cmp.Compare(a.Path.RootID, b.Path.RootID), cmp.Compare(a.Path.Rel, b.Path.Rel))
 	})
@@ -80,20 +90,15 @@ func (e *Engine) DivergenceRelativePaths() ([]string, error) {
 	return slices.Compact(out), nil
 }
 
-func appendDivergence(entries []DivergenceEntry, change layeredfs.ChangeEntry, renameOrigins map[layeredfs.QualifiedPath]layeredfs.QualifiedPath) []DivergenceEntry {
-	if IsInternalStoragePath(change.Path.Rel) {
-		return entries
+func divergenceKind(now, base layeredfs.EntryKind, deleted, directoryReplaced bool) DivergenceKind {
+	switch {
+	case deleted || now == layeredfs.EntryAbsent:
+		return DivergenceDeleted
+	case directoryReplaced || (base == layeredfs.EntryDirectory && now != layeredfs.EntryDirectory):
+		return DivergenceReplacedDir
+	case base == layeredfs.EntryAbsent:
+		return DivergenceAdded
+	default:
+		return DivergenceModified
 	}
-	entry := DivergenceEntry{Path: change.Path, Kind: DivergenceModified, EntryKind: change.Kind}
-	if origin, renamed := renameOrigins[change.Path]; renamed {
-		entry.PreviousPath = &origin
-		entry.Kind = DivergenceRenamed
-	} else if change.Deleted || change.Kind == layeredfs.EntryAbsent {
-		entry.Kind = DivergenceDeleted
-	} else if change.DirectoryReplaced || (change.Base.Kind == layeredfs.EntryDirectory && change.Kind != layeredfs.EntryDirectory) {
-		entry.Kind = DivergenceReplacedDir
-	} else if change.Base.Kind == layeredfs.EntryAbsent {
-		entry.Kind = DivergenceAdded
-	}
-	return append(entries, entry)
 }

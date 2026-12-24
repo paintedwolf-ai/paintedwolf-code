@@ -158,7 +158,6 @@ func TestClosureFailsClosed(t *testing.T) {
 const (
 	toolContractSource = "lycaon/internal/toolcontract/contract.go"
 	toolTableSource    = "lycaon/internal/toolcontract/contracts.generated.go"
-	toolManifest       = "lycaon/config/packs/painted-wolf/platform/tools/native-tools.yaml"
 	operationManifest  = "lycaon/config/packs/painted-wolf/platform/tools/native-operations.yaml"
 )
 
@@ -230,7 +229,6 @@ var compiledClassMembers = map[Class][]string{
 	ClassProcessControl: {"signal"},
 }
 `,
-		toolManifest:      "native:\n  meta: [wait]\n",
 		operationManifest: "operations:\n  processes: [signal]\n",
 	}
 }
@@ -274,16 +272,15 @@ func TestToolReachFailsClosed(t *testing.T) {
 	asks := func(tool string) string {
 		return "package kick\n\nimport \"github.com/lycaon/lycaon/internal/toolreach\"\n\nfunc ask(r toolreach.Request) bool { return r.Status(\"" + tool + "\") == 1 }\n"
 	}
-	clean := map[string]string{
+	clean := invariantstest.With(toolContractTree(), map[string]string{
 		"lycaon/internal/toolreach/reach.go": "package toolreach\n\ntype Request struct{}\n\nfunc (r Request) Status(tool string) int { return 0 }\n",
-		toolManifest:                         "native:\n  meta: [wait]\n",
 		reader:                               asks("wait"),
-	}
+	})
 	rule := invariantstest.Rule(t, closure.Family, "tool-reach-is-asked-about-catalog-tools")
 	failureModes{
 		rule:   rule,
 		clean:  clean,
-		seeded: invariantstest.With(clean, map[string]string{reader: asks("read")}),
+		seeded: invariantstest.With(clean, map[string]string{reader: asks("signal")}),
 		renamed: invariantstest.With(clean, map[string]string{
 			"lycaon/internal/toolreach/reach.go": "package toolreach\n\ntype Reach struct{}\n\nfunc (r Reach) Status(tool string) int { return 0 }\n",
 			reader:                               "package kick\n",
