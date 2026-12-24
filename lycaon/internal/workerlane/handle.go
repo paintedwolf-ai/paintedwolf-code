@@ -57,7 +57,11 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 		if h.CheckpointID == "" {
 			return h, nil
 		}
-		if _, err := checkpoints.VerifyCheckpointReconstructible(ctx, h.CheckpointID); err != nil {
+		_, err := checkpoints.VerifyCheckpointReconstructible(ctx, h.CheckpointID)
+		if errors.Is(err, recovery.ErrCheckpointUnread) {
+			return Handle{}, err
+		}
+		if err != nil {
 			return Handle{}, fmt.Errorf("%w: %s: %w", ErrHandleStale, h.CheckpointID, err)
 		}
 		return h, nil

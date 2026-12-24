@@ -139,6 +139,9 @@ func branchClaimError(err error) error {
 	if errors.Is(err, ErrWorkerBranchUnread) {
 		return err
 	}
+	if errors.Is(err, recovery.ErrCheckpointUnread) {
+		return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
+	}
 	return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 }
 
@@ -151,15 +154,16 @@ var laneRefusals = []error{
 }
 
 // laneClaimError refuses a claim for good only when the lane states why. Any other error is a
-// question it could not answer, which the next attempt asks again.
+// question it could not answer, which the next attempt asks again. So is a workspace that could not
+// be made because its checkpoint could not be read.
 func laneClaimError(err error) error {
+	if errors.Is(err, ErrWorkerBranchUnread) || errors.Is(err, recovery.ErrCheckpointUnread) {
+		return branchClaimError(err)
+	}
 	for _, refusal := range laneRefusals {
 		if errors.Is(err, refusal) {
 			return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 		}
-	}
-	if errors.Is(err, ErrWorkerBranchUnread) {
-		return err
 	}
 	return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
 }
@@ -209,7 +213,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	activeID := strings.TrimSpace(task.WorkspaceRootID)
 	binding, layout, err := createTaskBranch(ctx, ws, roots, activeID, task.ID, parentCheckpoint)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		return branchClaimError(err)
 	}
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return ErrWorkerBranchClaimFailed

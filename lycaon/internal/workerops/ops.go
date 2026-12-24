@@ -145,6 +145,14 @@ func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name s
 	return s.Reader.Read(ctx, actor, w)
 }
 
+func (s *Service) resolveForStop(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
+	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return s.Reader.forStop().Read(ctx, actor, w)
+}
+
 // Instruct queues an instruction for a running round, or starts a new round
 // for a worker between rounds. An instruction to a delivered worker accounts
 // for its latest complete result: the deliverable stays open on the checklist.
@@ -467,12 +475,12 @@ type Stop struct {
 // cancelled, which settles it, and the worker is closed; a planned worker is
 // closed.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
-	snap, err := s.resolve(ctx, actor, name)
+	snap, err := s.resolveForStop(ctx, actor, name)
 	if err != nil {
 		return Stop{}, err
 	}
 	defer s.lockWorker(snap.Worker.ID)()
-	if snap, err = s.resolve(ctx, actor, name); err != nil {
+	if snap, err = s.resolveForStop(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
 	out := Stop{Worker: snap.Worker.Name}

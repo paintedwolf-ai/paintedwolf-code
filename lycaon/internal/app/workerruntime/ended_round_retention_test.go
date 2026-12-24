@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -228,6 +229,124 @@ func TestAFailedReadDoesNotRefuseARoundItsLane(t *testing.T) {
 			}
 		})
 	}
+}
+
+// usableCheckpoints leaves reading a checkpoint to the preparation of the workspace.
+type usableCheckpoints struct{}
+
+func (usableCheckpoints) VerifyCheckpointReconstructible(context.Context, string) (checkpoint.Manifest, error) {
+	return checkpoint.Manifest{}, nil
+}
+
+// A checkpoint that cannot be read once costs a round one attempt; one that is gone ends it.
+func TestAnUnreadCheckpointDoesNotEndTheRoundThatStartsFromIt(t *testing.T) {
+	for _, part := range []string{"manifest", "content"} {
+		for _, reader := range []string{"admission", "preparation"} {
+			for _, gone := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/gone=%v", part, reader, gone), func(t *testing.T) {
+					w := newLaneWorker(t)
+					path := w.sealedResult("job-1", "cp-A", part)
+					lanes := &worker.WorkerLanes{
+						Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records,
+						State: workerlane.NewM14State(w.engine.Queue), Checkpoints: w.engine.Recovery,
+					}
+					if reader == "preparation" {
+						lanes.Checkpoints = usableCheckpoints{}
+					}
+					queue := w.engine.Queue
+					queue.Branches.SetWorkerLanes(lanes)
+					id := w.admitStackedRound("job-2", "job-1")
+
+					service := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
+					t.Cleanup(service.Close)
+					service.SetTasks(queue)
+					service.SetBranches(queue.Branches)
+					executor := &contextExecutor{service: service, prepare: func(enrich func()) {
+						if gone {
+							testutil.FailErr(t, "remove the file", os.Remove(path))
+							enrich()
+							return
+						}
+						restore := makeUnreadable(t, path)
+						enrich()
+						restore()
+					}}
+					runUntilSettled(t, queue, executor)
+					task, _ := queue.Get(id)
+					want, attempts := api.WorkerStatusComplete, 2
+					if gone {
+						want, attempts = api.WorkerStatusFailed, 1
+					}
+					if executor.failed == nil || task.Status != want || executor.attempt != attempts {
+						t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
+					}
+				})
+			}
+		}
+	}
+}
+
+// makeUnreadable fails every read of a file, for every user, while the file is not absent.
+func makeUnreadable(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	kept := path + ".kept"
+	testutil.FailErr(t, "move the file away", os.Rename(path, kept))
+	testutil.FailErr(t, "link the file to itself", os.Symlink(path, path))
+	return func() {
+		testutil.FailErr(t, "put the file back", os.Rename(kept, path))
+	}
+}
+
+// sealedResult finishes a round whose changes are a checkpoint, and names one file of it.
+func (w *laneWorker) sealedResult(jobID, checkpointID, part string) string {
+	w.t.Helper()
+	round := w.startRound(jobID)
+	lane := *round
+	lane.ID = filepath.Base(round.WorkspaceRoot)
+	view := w.liveView(round.WorkspaceRoot)
+	mutate(w.t, view, checkpointID+"\n")
+	w.publish(&lane, view, checkpointID)
+	now := timelayout.Format(time.Now().UTC())
+	ctx := w.t.Context()
+	_, err := w.database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = 'pending', completed_at = ? WHERE id = ?`, now, jobID)
+	testutil.FailErr(w.t, "complete the round", err)
+	_, err = w.database.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
+	testutil.FailErr(w.t, "insert result", err)
+	_, err = w.database.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`, now, checkpointID, jobID)
+	testutil.FailErr(w.t, "settle the round", err)
+
+	store := checkpointStore(w.engineFixture)
+	if part == "manifest" {
+		return filepath.Join(store.RootDir(), "checkpoints", checkpointID, "manifest.json")
+	}
+	manifest, err := store.LoadManifest(checkpointID)
+	testutil.FailErr(w.t, "read the checkpoint", err)
+	for _, entry := range manifest.Entries {
+		if entry.Path == primaryPath {
+			return store.BlobPath(entry.Final.SHA256)
+		}
+	}
+	w.t.Fatalf("the checkpoint has no %v", primaryPath)
+	return ""
+}
+
+// admitStackedRound queues the first round of another worker, which starts from baseJob's result.
+func (w *laneWorker) admitStackedRound(jobID, baseJob string) string {
+	w.t.Helper()
+	ctx := w.t.Context()
+	created, err := w.records.CreateWorker(ctx, w.coord, workerrecords.Op{ID: "create-" + jobID}, workerrecords.WorkerSpec{
+		Name: "stacker", AgentType: "implementer", ScopeMode: "write",
+	})
+	testutil.FailErr(w.t, "create the stacked worker", err)
+	id, err := w.engine.Queue.Enqueue(ctx, api.WorkerTask{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
+		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: baseJob},
+		AgentType: "implementer", Prompt: jobID, Brief: jobID, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(w.t, "enqueue "+jobID, err)
+	_, err = w.records.AdmitRound(ctx, w.coord, workerrecords.Op{ID: "admit-" + jobID}, created.WorkerID, workerrecords.RoundSpec{JobID: id, ExecutionTarget: "local"})
+	testutil.FailErr(w.t, "admit "+jobID, err)
+	return id
 }
 
 // runUntilSettled lets a poller run the one queued job to its end.

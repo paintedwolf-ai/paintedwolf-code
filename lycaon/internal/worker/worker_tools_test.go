@@ -480,6 +480,35 @@ func TestWorkerCancelByName(t *testing.T) {
 	wantReject(t, err, "WORKER_CANCEL_NOT_RUNNING")
 }
 
+// The agent stops a worker whose running or earlier job is damaged, as a person can.
+func TestWorkerCancelStopsADamagedJob(t *testing.T) {
+	for _, damaged := range []string{"job-running", "job-earlier"} {
+		for column, value := range map[string]string{"merge_status": "unheard-of", "started_at": "yesterday"} {
+			t.Run(damaged+"/"+column, func(t *testing.T) {
+				f := newWorkerToolsFixture(t)
+				f.ops.Reader = workerops.NewReader(f.records, f.queue, f.decisions, nil)
+				testutil.FailErr(t, "register", RegisterWorkerCancelTool(f.reg, CancelToolDeps{Cancel: &CancelService{Queue: f.queue}, Workers: f.ops}))
+				f.deliverWith(t, "job-earlier", "checkpoint-1")
+				_, err := f.records.RecordPreparation(t.Context(), f.coord, workerrecords.Op{ID: "prepare"}, f.workerID, workerrecords.Preparation{
+					SourceResultID: "result-job-earlier", PreparationRef: filepath.Join(t.TempDir(), "lane.1"), BindingGeneration: 1,
+				})
+				testutil.FailErr(t, "record the lane", err)
+				startRunningRound(t, f, "job-running")
+				_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+column+` = ? WHERE id = ?`, value, damaged)
+				testutil.FailErr(t, "damage the job", err)
+
+				out, err := f.run(t, "worker_cancel", "call-stop", map[string]any{"worker": "surveyor"})
+				testutil.FailErr(t, "stop", err)
+				var status string
+				testutil.FailErr(t, "read status", f.db.QueryRowContext(t.Context(), `SELECT status FROM worker_jobs WHERE id = 'job-running'`).Scan(&status))
+				if status != string(api.WorkerStatusCanceled) || !strings.Contains(out, `"status":"canceled"`) {
+					t.Fatalf("the job is %s, the stop answered %s", status, out)
+				}
+			})
+		}
+	}
+}
+
 // Landing a worker's later round lands its earlier rounds' pending changes
 // with it, since the worker's lane carried them forward; an earlier round
 // already rejected stays rejected.

@@ -563,8 +563,11 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 		Input:   stdinBuf.Bytes(),
 	}, revSink)
 	revSink.flush()
-	if err != nil || code != 0 {
-		return nil, fmt.Errorf("rev-list connectivity failed (exit %d): %w: %s", code, err, strings.TrimSpace(string(out)))
+	if err != nil {
+		return nil, fmt.Errorf("rev-list connectivity did not finish (exit %d): %w: %s", code, err, strings.TrimSpace(string(out)))
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("%w: rev-list exit %d: %s", ErrCorruptObjectStore, code, strings.TrimSpace(string(out)))
 	}
 	return revSink.oids, nil
 }

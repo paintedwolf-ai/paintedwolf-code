@@ -273,6 +273,22 @@ func TestRestartWithAnUnreadJobLeavesTheWorkerToItsNextClaim(t *testing.T) {
 	}
 }
 
+func TestRestartWithAnUnreadCheckpointLeavesTheWorkerToItsNextClaim(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	view := f.liveView(task.WorkspaceRoot)
+	mutate(t, view, "checkpoint-A\n")
+	f.publish(task, view, "cp-A")
+
+	engine := f.boot()
+	restore := makeUnreadable(t, filepath.Join(checkpointStore(f).RootDir(), "checkpoints", "cp-A", "manifest.json"))
+	err := engine.RecoverWorkerViews(t.Context())
+	restore()
+	testutil.FailErr(t, "startup recovery", err)
+
+	requireResumable(t, f, task)
+}
+
 // requireResumable claims a worker again and finds its last checkpoint in its workspace.
 func requireResumable(t *testing.T, f *engineFixture, task *api.WorkerTask) {
 	t.Helper()
