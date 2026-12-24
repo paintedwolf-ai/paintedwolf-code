@@ -60,7 +60,9 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 	return PromptLoopDeps{
 		Context: ContextDeps{
 			ResolveEffectiveMode: st.ResolveEffectiveMode,
-			Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},

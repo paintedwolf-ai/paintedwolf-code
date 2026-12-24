@@ -124,9 +124,11 @@ func TestLoopShouldLoopWakeHumanApprovalAwaiting(t *testing.T) {
 	engine := loopwake.NewLoopEngine()
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
-		ParentWorkerReading:  idleParentReading,
-		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		ParentWorkerReading: idleParentReading,
+		QueueInform:         func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{Status: api.SessionStatusIdle}, nil
@@ -148,9 +150,11 @@ func TestLoopShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
 	engine := loopwake.NewLoopEngine()
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
-		ParentWorkerReading:  idleParentReading,
-		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		ParentWorkerReading: idleParentReading,
+		QueueInform:         func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{Status: api.SessionStatusIdle}, nil
@@ -176,9 +180,11 @@ func TestLoopScheduleLegFinished(t *testing.T) {
 	kicked := false
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
-		ParentWorkerReading:  idleParentReading,
-		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		ParentWorkerReading: idleParentReading,
+		QueueInform:         func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{Status: api.SessionStatusBusy}, nil

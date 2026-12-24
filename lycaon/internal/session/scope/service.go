@@ -30,7 +30,7 @@ type Service struct {
 }
 
 func New(store Store) *Service                                 { return &Service{store: store} }
-func (m *Service) SetProjects(projects project.Getter)               { m.projects = projects }
+func (m *Service) SetProjects(projects project.Getter)         { m.projects = projects }
 func (m *Service) SetTrust(trust *settings.TrustSurfacesStore) { m.trust = trust }
 
 // RootHistory is the engine's attachment change record shared by the

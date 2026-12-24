@@ -133,7 +133,9 @@ func TestBoardOrientationRefreshesAtomicTurnFrameBeforeRender(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: advancingOrientRecorder{source: source},
@@ -190,7 +192,9 @@ func TestBoardOrientationRecordsInjectForRefreshedRun(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
 		Prompts: pe, Injects: prompts.NewInjectRenderer(pe),
-		Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: source,
 		Board:            advancingBoard{},
 		BoardOrientReady: recorder,
@@ -221,8 +225,10 @@ func TestWorkerPackBoardFollowsHistory(t *testing.T) {
 	eng.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts: pe,
 		Injects: inj,
-		Limits:  func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
-		Board:   boardEng,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
+		Board: boardEng,
 	}))
 	sess := &api.Session{
 		ID: "worker-board-tail", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
@@ -584,9 +590,11 @@ func runCommandJobsAxisCase(
 
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withListedTurnReader(AssemblyDeps{
-		Prompts:               pe,
-		Injects:               prompts.NewInjectRenderer(pe),
-		Limits:                func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+		Prompts: pe,
+		Injects: prompts.NewInjectRenderer(pe),
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		ImplementSessionState: implState,
 		WebSearchEnabled:      func() bool { return tc.webSearch },
 		CommandJobs:           func(string) []bgprocess.JobSnapshot { return liveJobs },

@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	ErrNotFound           = errors.New("project not found")
+	ErrNotFound = errors.New("project not found")
 	// ErrUnread means the project may exist, but its record could not be read.
 	ErrUnread             = error(noticeerr.NewSentinel("this project's settings could not be read", wire.NoticeCodeProjectSettingsUnreadable))
 	ErrRootNotFound       = errors.New("project root not found")

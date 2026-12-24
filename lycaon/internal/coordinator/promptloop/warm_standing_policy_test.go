@@ -519,9 +519,11 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 	var routes [][4]string
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Tools:            reg,
-			Policy:           policy,
-			Limits:           func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+			Tools:  reg,
+			Policy: policy,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      ledger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {

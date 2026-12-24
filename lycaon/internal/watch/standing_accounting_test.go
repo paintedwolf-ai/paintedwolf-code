@@ -24,8 +24,8 @@ func (watchTestPricer) NoCharge(string, string) bool { return false }
 
 type watchSessionLimits struct{ limit float64 }
 
-func (l *watchSessionLimits) Effective(context.Context, *api.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: l.limit}
+func (l *watchSessionLimits) Effective(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: l.limit}, nil
 }
 
 func TestWH07IndependentRunSpendAndDurableWorkerReceipts(t *testing.T) {

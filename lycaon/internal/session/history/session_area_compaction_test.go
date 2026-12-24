@@ -66,7 +66,8 @@ func TestCompactionSessionInfoResolvesParentChildAndMissingAreas(t *testing.T) {
 	}
 	testutil.FailErr(t, "append parent messages", data.Transcript.AppendMessages(ctx, parent.ID, msgs...))
 
-	info := m.sessionInfo(ctx, parent, msgs)
+	info, err := m.sessionInfo(ctx, parent, msgs)
+	testutil.FailErr(t, "session info", err)
 	if info.SessionAreas != parentAreas {
 		t.Fatalf("info.SessionAreas = %+v, want %+v", info.SessionAreas, parentAreas)
 	}
