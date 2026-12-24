@@ -32,8 +32,9 @@ type Service struct {
 	// Preempt stops a scan a full pass makes redundant; nil leaves it to finish.
 	Preempt func(ctx context.Context, scanID, reason string)
 
-	mu    sync.Mutex
-	roots rootTracker
+	mu      sync.Mutex
+	roots   rootTracker
+	resumed bool
 }
 
 func New(store *scanbase.SQLStore, coord scanbase.ScanCoordinator, registry scanbase.CodeScannerRegistry, settingsStore *settings.SecurityScannersStore, gates scancfg.GatesConfig, triggers *scanbase.TriggerService) *Service {
@@ -86,23 +87,12 @@ func (c *Service) BaselineRoot(ctx context.Context, projectDir string) error {
 	if err != nil {
 		return err
 	}
-	planner := seriesPlanner{c: c}
 	c.mu.Lock()
-	series, err := planner.syncLocked(ctx, canonical)
+	series, err := seriesPlanner{c: c}.syncLocked(ctx, canonical)
+	c.mu.Unlock()
 	if err != nil || len(series) == 0 {
-		c.mu.Unlock()
 		return err
 	}
-	for i := range series {
-		if series[i].LastCoveredSnapshotID != "" || series[i].DispatchToken != "" || series[i].Unavailable() {
-			continue
-		}
-		if err := planner.requestRefreshLocked(ctx, &series[i], 0, false); err != nil {
-			c.mu.Unlock()
-			return err
-		}
-	}
-	c.mu.Unlock()
 	_, failures := (rootDispatcher{c: c}).dispatchRoot(ctx, canonical)
 	var transient []dispatchFailure
 	for _, failure := range failures {
@@ -173,13 +163,12 @@ func (c *Service) NoteTree(ctx context.Context, projectDir string, fileCount int
 	cfg := cadenceCfg(c)
 	for i := range series {
 		row := &series[i]
-		previous := 0
-		if err := planner.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+		previous := row.LastFileCount
+		if err := planner.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
 			previous = row.LastFileCount
 			row.LastFileCount = fileCount
-			row.UpdatedAt = nowUTC(c)
 			return true
-		}); err != nil {
+		}, row); err != nil {
 			return err
 		}
 		if fileCount <= 0 {

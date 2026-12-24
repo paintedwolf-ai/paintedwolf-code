@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -97,9 +96,9 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 		bind.WorkflowRunID = run.ID
 		bind.SessionID = strings.TrimSpace(run.SessionID)
 	}
-	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
-	if len(scanners) == 0 {
-		return fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, parsed.Categories)
+	scanners, err := RequireSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
+	if err != nil {
+		return err
 	}
 	ids := make([]string, 0, len(scanners))
 	for _, meta := range scanners {

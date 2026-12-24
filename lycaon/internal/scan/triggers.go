@@ -70,10 +70,13 @@ func (s *TriggerService) PrepareOverlayPromotion(ctx context.Context, task api.W
 		plan.InitialFailureCode = "SCAN_REGISTRY_UNAVAILABLE"
 		return plan, nil
 	}
-	candidates := ListSelectedScanners(ctx, s.Registry, canonical, api.ScanCategorySAST)
+	candidates, err := ListSelectedScanners(ctx, s.Registry, canonical, api.ScanCategorySAST)
 	switch len(candidates) {
 	case 0:
 		plan.InitialFailure = "no selected static-analysis scanner is runnable"
+		if err != nil {
+			plan.InitialFailure = err.Error()
+		}
 		plan.InitialFailureCode = "SCAN_SCANNER_UNAVAILABLE"
 	case 1:
 		plan.ScannerID = candidates[0].ID

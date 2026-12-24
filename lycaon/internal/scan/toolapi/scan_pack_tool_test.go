@@ -3,6 +3,7 @@ package toolapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,6 +152,44 @@ func TestScanPackToolCanWaitForSummary(t *testing.T) {
 	}
 	if len(payload.ScanIDs) != 1 {
 		t.Fatalf("summary receipt = %#v", payload)
+	}
+}
+
+// projectRegistry selects a scanner for projects that the device does not select.
+type projectRegistry struct {
+	fanOutMockRegistry
+	unread error
+}
+
+func (*projectRegistry) List(...api.ScanCategory) ([]scanbase.ScannerMeta, error) { return nil, nil }
+
+func (r *projectRegistry) ListForProject(_ context.Context, _ string, categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
+	if r.unread != nil {
+		return nil, r.unread
+	}
+	return r.fanOutMockRegistry.List(categories...)
+}
+
+func TestScanPackAsksTheProjectsSelection(t *testing.T) {
+	for name, unread := range map[string]error{"readable": nil, "unreadable": errors.New("scanner settings can't be read")} {
+		t.Run(name, func(t *testing.T) {
+			projectDir := t.TempDir()
+			testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "main.go"), []byte("package main\n"), 0o600))
+			store := scanbase.NewSQLStore(testdbfixture.Open(t, "store.db"))
+			coord := newTestCoordinator(t, store, nil)
+			registry := &projectRegistry{unread: unread}
+			registry.scanners = []scanbase.CodeScanner{
+				&scantest.MockScanner{IDVal: "project-sast", CategoryList: []api.ScanCategory{api.ScanCategorySAST}},
+			}
+			toolReg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(toolReg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, registry, scancadence.New(store, coord, registry, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
+			_, err := toolReg.Run(t.Context(), "scan_pack", map[string]any{
+				"categories": []any{string(api.ScanCategorySAST)},
+			}, scanToolContext("", projectDir))
+			if !errors.Is(err, unread) {
+				t.Fatalf("scan_pack error = %v, want %v", err, unread)
+			}
+		})
 	}
 }
 

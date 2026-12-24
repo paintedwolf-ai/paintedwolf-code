@@ -52,6 +52,8 @@ type sweepQueue struct {
 	pending map[string]uint64
 	// announced sweeps have not run yet.
 	announced map[string]uint64
+	// news closes at the next announcement.
+	news chan struct{}
 	// base is the stamp floor per tree, read from the store once per process.
 	base map[string]uint64
 	// newest is the highest evidence revision asked for per tree.
@@ -71,6 +73,19 @@ func (q *sweepQueue) announce(root string, generation uint64) {
 		q.announced = map[string]uint64{}
 	}
 	q.announced[root] = max(q.announced[root], generation)
+	if q.news != nil {
+		close(q.news)
+		q.news = nil
+	}
+}
+
+func (q *sweepQueue) nextAnnouncement() <-chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.news == nil {
+		q.news = make(chan struct{})
+	}
+	return q.news
 }
 
 func (q *sweepQueue) announcement(root string) (uint64, bool) {
@@ -188,6 +203,22 @@ func (m *Service) SweepAnnounced(ctx context.Context) error {
 		m.sweepAnnounced(ctx, chat)
 	}
 	return nil
+}
+
+// RunAnnouncedSweeps runs sweeps as they are announced. A sweep that ctx
+// interrupts stays owed in the store.
+func (m *Service) RunAnnouncedSweeps(ctx context.Context) error {
+	for {
+		news := m.secretSweeps.nextAnnouncement()
+		if err := m.SweepAnnounced(ctx); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-news:
+		}
+	}
 }
 
 func (m *Service) sweepAnnounced(ctx context.Context, rootSessionID string) {

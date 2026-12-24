@@ -3,6 +3,7 @@ package cadence
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -27,24 +28,19 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	if err != nil || row == nil {
 		return err
 	}
-	if selected, known := p.seriesSelected(ctx, *row); known && !selected {
+	if selected, err := scanbase.ListSelectedScanners(ctx, p.c.Registry, row.CanonicalPath); err == nil && !slices.ContainsFunc(selected, func(meta scanbase.ScannerMeta) bool { return meta.ID == row.ScannerID }) {
 		return p.c.series.DeleteSeries(ctx, row.CanonicalPath, row.ScannerID)
-	} else if !known {
-		slog.WarnContext(ctx, "scanner selection unreadable; keeping cadence series rather than deleting it",
-			"component", "scan_cadence", "path", row.CanonicalPath, "scanner_id", row.ScannerID)
 	}
-	now := nowUTC(p.c)
-	completedAt := now
+	completedAt := nowUTC(p.c)
 	if scan.CompletedAt != nil {
 		completedAt = scan.CompletedAt.UTC()
 	}
-	return p.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
 		if row.ActiveScanID != scan.ID {
 			return false
 		}
 		row.ActiveScanID = ""
 		row.LastCompletedAt = completedAt
-		row.UpdatedAt = now
 
 		if scan.Status == api.CodeScanStatusComplete {
 			row.ConsecutiveFailures = 0
@@ -57,25 +53,10 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			}
 			if behind && !row.WantsDispatch() {
 				row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
-				p.arm(row, now, 0)
 			}
 		}
 		return true
-	})
-}
-
-// An empty registry result can indicate a read failure; unknown selection preserves the series.
-func (p seriesPlanner) seriesSelected(ctx context.Context, row scanbase.SeriesRow) (selected bool, known bool) {
-	scanners := scanbase.ListSelectedScanners(ctx, p.c.Registry, row.CanonicalPath)
-	if len(scanners) == 0 {
-		return false, false
-	}
-	for _, scanner := range scanners {
-		if scanner.ID == row.ScannerID {
-			return true, true
-		}
-	}
-	return false, true
+	}, row)
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {
