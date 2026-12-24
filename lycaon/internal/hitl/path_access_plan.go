@@ -350,6 +350,9 @@ func pathAccessDurationOptions(
 			expiresAt = &expires
 		}
 
+		coverage := ApprovalGrant{
+			Scope: spec.scope, Coverage: baseCoverage, Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryPath},
+		}.CoverageWithReach()
 		deltas := make([]ApprovalAuthorityDelta, 0, len(subjects))
 		for _, subj := range subjects {
 			predicatePath := pathgrant.Path{
@@ -390,7 +393,7 @@ func pathAccessDurationOptions(
 			Rung:           spec.rung,
 			Scope:          spec.scope,
 			Title:          spec.title,
-			Coverage:       baseCoverage,
+			Coverage:       coverage,
 			ExpiresWhen:    spec.expires,
 			ReaskWhen:      reaskWhen,
 			DecisionAction: ApprovalOptionApprove,

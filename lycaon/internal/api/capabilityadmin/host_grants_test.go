@@ -125,7 +125,8 @@ func TestSettingsDeviceHostApprovalHoldsInEveryProject(t *testing.T) {
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: hitl.NetworkEgressTool, Args: map[string]any{
 				"host": "docs.example.com", "transport": string(egressproxy.TransportHTTPRequest)}},
-			Scope: hitl.ActionScope{SessionID: "chat", ProjectID: projectID},
+			Scope:     hitl.ActionScope{SessionID: "chat", ProjectID: projectID},
+			Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
 		}
 		if !s.Access.Gate.GrantCovers(action) {
 			t.Errorf("the approval does not hold in %s", projectID)

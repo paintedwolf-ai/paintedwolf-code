@@ -116,9 +116,6 @@ func QuietSubjectSummary(labels []string) string {
 	}
 }
 
-// DeviceCoverageSuffix marks a device grant whose reach is its project.
-const DeviceCoverageSuffix = ", in this project"
-
 // Secret-specific groups follow the fixed primary and quiet slots.
 const (
 	GroupAlsoAllow     = "Also allow"

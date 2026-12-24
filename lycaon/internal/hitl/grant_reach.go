@@ -36,3 +36,15 @@ func (g ApprovalGrant) HoldsIn(projectID string) bool {
 		return bound == here
 	}
 }
+
+// CoverageWithReach returns the grant's coverage as a card states it. A device
+// grant says in which projects it will hold, before the person answers.
+func (g ApprovalGrant) CoverageWithReach() string {
+	if g.Scope != ApprovalGrantScopeDevice {
+		return g.Coverage
+	}
+	if g.Reach() == api.ApprovalGrantReachEveryProject {
+		return g.Coverage + ", in every project"
+	}
+	return g.Coverage + ", in this project"
+}

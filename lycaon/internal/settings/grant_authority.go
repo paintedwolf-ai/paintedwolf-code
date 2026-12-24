@@ -246,10 +246,9 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
 		if grant.Reach() == api.ApprovalGrantReachEveryProject {
 			grant.ChatSessionID = ""
-		} else {
-			grant.Coverage = coverage + hitl.DeviceCoverageSuffix
-			coverage = grant.Coverage
 		}
+		grant.Coverage = grant.CoverageWithReach()
+		coverage = grant.Coverage
 	}
 	grant.ID = hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategory(rule.Category), rule.Pattern, idChat, idProject, idWitness, nil)
 	return hitl.ApprovalGrantOffer{
@@ -281,14 +280,13 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 			reaskWhen = "a different write root is named"
 		}
 		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
-		coverage := "writes within `" + root + "`"
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
 			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: root, Path: pathPred},
 			ChatSessionID: action.Scope.ChatSession(),
 			ProjectID:     action.Scope.ProjectID,
 			ProjectDir:    action.Scope.ProjectDir,
-			Coverage:      coverage,
+			Coverage:      "writes within `" + root + "`",
 			GrantedAt:     now,
 			Witness:       idWitness,
 			ReaskWhen:     reaskWhen,
@@ -314,10 +312,11 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 			grant.ExpiresAt = &expires
 			grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
 			grant.ChatSessionID = ""
+			grant.Coverage = grant.CoverageWithReach()
 		}
 		grant.ID = hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryPath, root, idChat, idProject, idWitness, nil)
 		return hitl.ApprovalGrantOffer{
-			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
+			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: grant.Coverage,
 			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: subject, Grant: grant,
 		}
 	}

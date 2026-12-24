@@ -131,8 +131,8 @@ export const SAVED_APPROVALS_COPY = {
   recentCounts: (asks: number, allowed: number) =>
     `${asks === 1 ? "1 ask" : `${asks} asks`} · ${allowed} allowed`,
   recentAllAllowed: "allowed every time",
-  recentWiden: (pattern: string) => `Allow ${pattern} on this device for 30 days`,
-  recentWidenDone: (pattern: string) => `${pattern} allowed on this device`,
+  recentWiden: (pattern: string) => `Allow ${pattern} in every project on this device for 30 days`,
+  recentWidenDone: (pattern: string) => `${pattern} allowed in every project on this device`,
   recentWidenError: "Could not save that approval",
   recentSubjects: (subjects: readonly string[]) => subjects.join(" · "),
   socketRevokeTitle: "Revoke local service access?",
