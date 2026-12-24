@@ -37,8 +37,9 @@ type Service struct {
 	// projects could not be read.
 	RootIdentity func(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool, error)
 	// RootVisible reports whether sessionID is authorized to read rootID's scan
-	// results. Without it no session sees a root.
-	RootVisible func(ctx context.Context, sessionID, rootID string) bool
+	// results. Without it no session sees a root. An error means that this could
+	// not be read; nothing is stored for the session then.
+	RootVisible func(ctx context.Context, sessionID, rootID string) (bool, error)
 	// ProofPersistHook is an optional fault-injection / observation hook called
 	// before persisting a durable PassRootProof.
 	ProofPersistHook func(ctx context.Context, proof scanbase.PassRootProof) error

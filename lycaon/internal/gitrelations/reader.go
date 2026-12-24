@@ -415,8 +415,12 @@ func (r *Reader) isShallowRepo(ctx context.Context, repo gitrepo.Repo) (shallow 
 		if dir == "" {
 			continue
 		}
-		if _, statErr := os.Stat(filepath.Join(dir, "shallow")); statErr == nil {
+		_, statErr := os.Stat(filepath.Join(dir, "shallow"))
+		if statErr == nil {
 			return true, false, nil
+		}
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return false, true, nil
 		}
 	}
 	if repo.Root == "" || (repo.GitDir != "" && repo.CommonDir != "") {

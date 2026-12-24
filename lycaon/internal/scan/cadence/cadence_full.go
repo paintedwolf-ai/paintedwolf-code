@@ -2,6 +2,7 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -137,6 +138,10 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 	// requested scope; never join an incompatible single-root or cross-project pass.
 	if open := newestUnfinishedPass(passes); open != nil {
 		openRoots, _, rErr := f.c.fullPasses.RequiredRootsForPass(ctx, open.ID)
+		// A pass whose own roots are corrupt cannot be joined; a new one replaces it.
+		if rErr != nil && !errors.Is(rErr, scanbase.ErrCorruptPassRoots) {
+			return "", rErr
+		}
 		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
 			if !passStarting(*open, series) && len(allPaths) == 1 {
 				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))

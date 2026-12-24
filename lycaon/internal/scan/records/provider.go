@@ -181,13 +181,15 @@ type statementScopeCache struct {
 
 // BindSession attaches the session-level scan_status reader for records.db
 // authorized by session and project scope independently of root mounting.
-func (p *Provider) BindSession(readers *recordrelations.Readers, scope SessionSummaryScope) {
-	if readers == nil || p == nil {
+func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(context.Context) (SessionSummaryScope, error)) {
+	if readers == nil || p == nil || readScope == nil {
 		return
 	}
-	scope.ProjectID = strings.TrimSpace(scope.ProjectID)
-	scope.SessionID = strings.TrimSpace(scope.SessionID)
 	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
+		scope, err := readScope(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
 		return p.readScanStatus(ctx, scope, req)
 	}
 }

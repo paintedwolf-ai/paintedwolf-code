@@ -257,6 +257,10 @@ func runSQLResult(ctx context.Context, readers *recordrelations.Readers, records
 	return strings.TrimSpace(out.String()), res, err
 }
 
+func sessionScope(scope scanrecords.SessionSummaryScope) func(context.Context) (scanrecords.SessionSummaryScope, error) {
+	return func(context.Context) (scanrecords.SessionSummaryScope, error) { return scope, nil }
+}
+
 func runSQL(ctx context.Context, readers *recordrelations.Readers, recordsOnly bool, sqlText string) (string, error) {
 	out, _, err := runSQLResult(ctx, readers, recordsOnly, sqlText)
 	return out, err
@@ -524,11 +528,11 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 	// (a) Unmounted authorized session (zero mounted roots) reads proj-1's
 	//     current, genuine-zero, and beyond-500-page older passes accurately.
 	readers := &recordrelations.Readers{}
-	prov.BindSession(readers, scanrecords.SessionSummaryScope{
+	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{
 		ProjectID:  "proj-1",
 		SessionID:  "sess-unmounted",
 		Authorized: true,
-	})
+	}))
 	out, err := runSQL(t.Context(), readers, true, "SELECT pass_id, severity, open_count, current_assessment, latest_attempt FROM scan_status WHERE pass_id = 'pass-1' ORDER BY severity")
 	testutil.FailErr(t, "scan_status pass-1", err)
 	want := strings.Join([]string{
@@ -558,6 +562,15 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		t.Fatalf("foreign project pass leaked into scan_status: %q", foreignOut)
 	}
 
+	// A session that cannot be read fails the query; no rows would mean no passes.
+	unread := &recordrelations.Readers{}
+	prov.BindSession(unread, func(context.Context) (scanrecords.SessionSummaryScope, error) {
+		return scanrecords.SessionSummaryScope{}, errors.New("session unread")
+	})
+	if out, err := runSQL(t.Context(), unread, true, "SELECT pass_id FROM scan_status"); err == nil {
+		t.Errorf("scan_status of an unread session = %q, want an error", out)
+	}
+
 	// (b) Denied controls: unauthorized session or empty project returns zero rows.
 	for _, tc := range []struct {
 		name  string
@@ -567,7 +580,7 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		{name: "empty_project", scope: scanrecords.SessionSummaryScope{ProjectID: "", SessionID: "sess-1", Authorized: true}},
 	} {
 		deniedReaders := &recordrelations.Readers{}
-		prov.BindSession(deniedReaders, tc.scope)
+		prov.BindSession(deniedReaders, sessionScope(tc.scope))
 		deniedOut, err := runSQL(t.Context(), deniedReaders, true, "SELECT pass_id, severity, open_count FROM scan_status")
 		testutil.FailErr(t, "scan_status "+tc.name, err)
 		if deniedOut != "" {

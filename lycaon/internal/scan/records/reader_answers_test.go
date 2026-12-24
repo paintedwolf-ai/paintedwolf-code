@@ -92,7 +92,7 @@ func answerReaders(prov *scanrecords.Provider, readable scanrecords.Readable) *r
 	prov.BindRoot(readers, scanrecords.RootScope{
 		Readable: readable, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: answerRoot, Audience: "coord",
 	}, "sess-1")
-	prov.BindSession(readers, scanrecords.SessionSummaryScope{ProjectID: "proj-a", SessionID: "sess-1", Authorized: true})
+	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: "proj-a", SessionID: "sess-1", Authorized: true}))
 	return readers
 }
 
