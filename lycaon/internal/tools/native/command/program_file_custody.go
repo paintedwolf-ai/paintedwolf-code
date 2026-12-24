@@ -2,11 +2,14 @@ package command
 
 import (
 	"context"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
@@ -69,7 +72,7 @@ func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evi
 	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
 		stored, err := r.storedCustody(ctx)
 		if err != nil {
-			return nil, err
+			return nil, unreadableOrigins(ctx, err)
 		}
 		return func(changes ...evidence.FileChange) {
 			for _, change := range changes {
@@ -77,6 +80,15 @@ func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evi
 			}
 		}, nil
 	})
+}
+
+// unreadableOrigins refuses an operation before its first effect.
+func unreadableOrigins(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	slog.ErrorContext(ctx, "the origins of files cannot be read", "error", err)
+	return &toolrejection.ToolReject{Code: policycode.FileOriginUnreadable, BeforeEffect: true}
 }
 
 func (r *programRun) recordFileChange(change evidence.FileChange, stored evidence.RecordedOrigins) {

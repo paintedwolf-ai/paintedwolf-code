@@ -102,16 +102,15 @@ func followObjects(ctx context.Context, command, dir string) (context.Context, e
 	if !ok || repo.CommonDir == "" {
 		return ctx, nil
 	}
+	if filled, writes := objectWriters[command]; writes || objectStorers[command] {
+		record, err := evidence.BeginFileChanges(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ctx = context.WithValue(ctx, objectFlowKey{}, objectFlow{root: repo.Root, store: repo.CommonDir, filled: filled, record: record})
+	}
 	evidence.ReportContentRead(ctx, repo.CommonDir)
-	filled, writes := objectWriters[command]
-	if !writes && !objectStorers[command] {
-		return ctx, nil
-	}
-	record, err := evidence.BeginFileChanges(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return context.WithValue(ctx, objectFlowKey{}, objectFlow{root: repo.Root, store: repo.CommonDir, filled: filled, record: record}), nil
+	return ctx, nil
 }
 
 // reportPlacedFiles records the work-tree files an operation changed, even if it

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -364,20 +365,21 @@ func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evide
 	return nil, errOriginsUnreadable
 }
 
-// Without the origin of the source, no file appears that would lack it.
+// Without the origin of the source, no file appears that would lack it, and the
+// agent reads why.
 func TestAFileOfUnreadableOriginStaysWhereItIs(t *testing.T) {
-	for _, source := range []string{`cp page.txt copy.txt`, `mv page.txt copy.txt`} {
+	for _, source := range []string{`cp page.txt copy.txt`, `mv page.txt copy.txt`, `git restore local.txt`} {
 		f := originFixture(t)
+		startOriginRepository(t, f)
 		f.Runtime.Provenance = unreadableOrigins{f.Runtime.Provenance}
-		_, _ = f.Call(t, t.Context(), source)
-		entries, err := os.ReadDir(f.Dir)
-		testutil.FailErr(t, "list the project", err)
-		var names []string
-		for _, entry := range entries {
-			names = append(names, entry.Name())
+		before := originFiles(t, f)
+		raw, err := f.Call(t, t.Context(), source)
+		testutil.FailErr(t, "run "+source, err)
+		if refusal := decodeProgramOutcome(t, raw).Refusal; refusal == nil || refusal.Code != policycode.FileOriginUnreadable.String() {
+			t.Errorf("%s was not refused for its unreadable origin: %+v", source, refusal)
 		}
-		if !slices.Contains(names, "page.txt") || slices.Contains(names, "copy.txt") {
-			t.Errorf("%s left %v", source, names)
+		if after := originFiles(t, f); !slices.Equal(after, before) {
+			t.Errorf("%s changed the files from %v to %v", source, before, after)
 		}
 	}
 }
