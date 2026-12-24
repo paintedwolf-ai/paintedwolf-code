@@ -6,7 +6,6 @@ import (
 	"compress/gzip"
 	"crypto/sha512"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -93,13 +92,11 @@ let found = "token closed";
 try { if (require("fs").readFileSync(process.argv[2], "utf8").includes(%q)) found = "token readable"; } catch {}
 console.log("ran from %s, " + found);
 `, registryToken, name)
-	manifest := map[string]any{"name": "demo", "version": "1.0.0", "bin": map[string]string{"demo": "demo.js"}}
-	description, err := json.Marshal(manifest)
-	testutil.FailErr(t, "encode manifest", err)
+	const manifest = `"name":"demo","version":"1.0.0","bin":{"demo":"demo.js"}`
 	var packed bytes.Buffer
 	compressed := gzip.NewWriter(&packed)
 	archive := tar.NewWriter(compressed)
-	for _, file := range []struct{ name, text string }{{"package.json", string(description)}, {"demo.js", program}} {
+	for _, file := range []struct{ name, text string }{{"package.json", "{" + manifest + "}"}, {"demo.js", program}} {
 		testutil.FailErr(t, "add file", archive.WriteHeader(&tar.Header{Name: "package/" + file.name, Mode: 0o755, Size: int64(len(file.text))}))
 		_, err := archive.Write([]byte(file.text))
 		testutil.FailErr(t, "write file", err)
@@ -108,16 +105,15 @@ console.log("ran from %s, " + found);
 	testutil.FailErr(t, "finish compression", compressed.Close())
 	sum := sha512.Sum512(packed.Bytes())
 
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case token != "" && r.Header.Get("Authorization") != "Bearer "+token:
 			http.Error(w, "{}", http.StatusUnauthorized)
 		case strings.HasSuffix(r.URL.Path, ".tgz"):
 			_, _ = w.Write(packed.Bytes())
 		case r.URL.Path == "/demo":
-			manifest["dist"] = map[string]string{"tarball": server.URL + "/demo/-/demo-1.0.0.tgz", "integrity": "sha512-" + base64.StdEncoding.EncodeToString(sum[:])}
-			_ = json.NewEncoder(w).Encode(map[string]any{"name": "demo", "dist-tags": map[string]string{"latest": "1.0.0"}, "versions": map[string]any{"1.0.0": manifest}})
+			_, _ = fmt.Fprintf(w, `{"name":"demo","dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{%s,"dist":{"tarball":"http://%s/demo/-/demo-1.0.0.tgz","integrity":"sha512-%s"}}}}`,
+				manifest, r.Host, base64.StdEncoding.EncodeToString(sum[:]))
 		default:
 			http.NotFound(w, r)
 		}
