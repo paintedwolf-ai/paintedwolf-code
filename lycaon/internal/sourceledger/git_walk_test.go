@@ -41,8 +41,7 @@ func TestCommitOnlyWalkRecordsInvocationAndTurn(t *testing.T) {
 		next := fmt.Sprintf("commit-%d", i)
 		reader.states[root.Path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: next, HeadRef: "main"}
 		reader.logs = map[string][]gitstate.RefLogEntry{root.Path: {{Commit: next, Subject: "commit: Logical group"}, {Commit: previous, Subject: "commit: Earlier"}}}
-		finish(&err)
-		testutil.FailErr(t, "finish commit", err)
+		finish()
 	}
 	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{Kind: BaselineSession, SessionID: "s1"}, 500, 0, CommitLens{})
 	testutil.FailErr(t, "read commit-only walk", err)
@@ -165,8 +164,7 @@ func TestGitMutationSerializesObservationAndSettlesAfterCancellation(t *testing.
 	}
 	reader.states[root.Path] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "after"}
 	cancel()
-	finish(&err)
-	testutil.FailErr(t, "settle canceled mutation", err)
+	finish()
 	page, err := store.Walk.QueryWalk(ctx, "p1", Baseline{Kind: BaselineSession, SessionID: "s1"}, 10, 0, CommitLens{})
 	testutil.FailErr(t, "read canceled effect", err)
 	if len(page.GitChanges) != 1 || page.GitChanges[0].ToCommit != "after" {
@@ -214,8 +212,7 @@ func TestGitMutationSeparatesPriorDriftAndPagesLinkedEffects(t *testing.T) {
 	testutil.FailErr(t, "begin checkout", err)
 	writeRootFile(t, root, "a.txt", "new branch")
 	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "checkout"}
-	finish(&err)
-	testutil.FailErr(t, "finish checkout", err)
+	finish()
 	baseline := Baseline{Kind: BaselineTurn, SessionID: "s1", Turn: 1}
 	first, err := store.Walk.QueryWalk(ctx, "p1", baseline, 1, 0, CommitLens{})
 	testutil.FailErr(t, "read file page", err)
