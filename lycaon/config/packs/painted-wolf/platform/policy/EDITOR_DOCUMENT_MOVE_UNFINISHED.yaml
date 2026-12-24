@@ -3,7 +3,7 @@ id: EDITOR_DOCUMENT_MOVE_UNFINISHED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "EDITOR_DOCUMENT_MOVE_UNFINISHED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -12,7 +12,7 @@ message: file of an open document is partly moved
 what: 'The file `{{ paintedwolf.path }}` is partly moved, so this call did not change it.'
 cause: A person started to move the file, and the move stopped before it was finished. The text of the open document is kept.
 why: The file is neither at its old path nor safely at its new one, so a change could be lost.
-fix: Tell the user that the move must be retried in Files. After that, find the file at its new path and read it before you edit it.
+fix: Tell the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} that the move must be retried in Files. After that, find the file at its new path and read it before you edit it.
 instead: Branch on Code; work on another file. Creating a file at the old path would get in the way of the move
 x-paintedwolf-scenarios:
   - id: default
@@ -20,3 +20,9 @@ x-paintedwolf-scenarios:
       path: src/main.go
       profile: implement
       tool: edit
+  - id: worker_leg
+    vars:
+      path: src/main.go
+      profile: implement
+      tool: edit
+      worker_leg: true

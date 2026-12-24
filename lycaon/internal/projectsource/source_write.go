@@ -39,6 +39,8 @@ type SourceWriteRequest struct {
 	BaseSHA256 string
 	SessionID  string
 	Turn       int
+	// AfterStage sees each step of the replacement; its error stops it there.
+	AfterStage func(fseffect.Stage) error
 }
 
 // SourceWriteResult reports a completed save.
@@ -57,6 +59,7 @@ type sourceWritePlan struct {
 	OutsideParentIdentity string
 	Result                SourceWriteResult
 	BaseSHA256            string
+	AfterStage            func(fseffect.Stage) error
 	// RootPath anchors the descriptor-relative commit walk.
 	RootPath string
 }
@@ -196,7 +199,7 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 	return &sourceWritePlan{Result: SourceWriteResult{
 		Path: rel, RootID: rootID, AbsPath: abs, SizeBytes: int64(len(next)), SHA256: textfile.SHA256(next),
 		Before: current, After: next, Changed: true,
-	}, BaseSHA256: base, RootPath: rootPath, OutsideParentIdentity: req.OutsideParentIdentity}, nil
+	}, BaseSHA256: base, AfterStage: req.AfterStage, RootPath: rootPath, OutsideParentIdentity: req.OutsideParentIdentity}, nil
 }
 
 // applyProjectSourceWrite converges on a prepared after-image.
@@ -229,6 +232,7 @@ func applyProjectSourceWrite(ctx context.Context, plan *sourceWritePlan) error {
 		Source:                 bytes.NewReader(plan.Result.After),
 		Mode:                   0o644,
 		PreserveMode:           true,
+		AfterStage:             plan.AfterStage,
 		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
 			f, err := target.Open()
 			if err != nil {

@@ -15,7 +15,7 @@ type Replacement struct {
 // StageReplace writes and reviews bytes without publishing the destination.
 // The result also describes bytes written when staging fails.
 func StageReplace(req ReplaceRequest) (*Replacement, Result, error) {
-	return stageReplace(req, nil)
+	return stageReplace(req, req.AfterStage)
 }
 
 // Commit revalidates and publishes the staged stream once.
@@ -38,7 +38,7 @@ func (r *Replacement) Close() {
 	r.close, r.publish = nil, nil
 }
 
-func replace(req ReplaceRequest, inject func(stage) error) (Result, error) {
+func replace(req ReplaceRequest, inject func(Stage) error) (Result, error) {
 	staged, result, err := stageReplace(req, inject)
 	if err != nil {
 		return result, err

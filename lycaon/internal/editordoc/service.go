@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -36,8 +37,8 @@ type serviceCore struct {
 	docLocks      keyedLocks
 	onChange      func(context.Context, Change)
 	beforePublish func(context.Context, *Document, *Mutation)
-	// afterPublish can fail a write that is in place, as a failed folder sync does.
-	afterPublish func() error
+	// afterWriteStage sees each step of a save's file replacement and can stop it there.
+	afterWriteStage func(fseffect.Stage) error
 }
 
 type Service struct {

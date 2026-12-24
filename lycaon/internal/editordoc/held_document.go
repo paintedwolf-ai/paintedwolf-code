@@ -66,10 +66,12 @@ func (c saveCommitter) finishPending(ctx context.Context, p *project.Project, m 
 		return nil, err
 	}
 	if m.Status == MutationPrepared {
-		if _, err := s.publicationApplied(ctx, d, m); errors.Is(err, ErrFileUnread) {
-			return nil, err
-		} else if err != nil {
+		state, err := s.publicationState(ctx, d, m)
+		if state == MutationConflict || state == MutationFailed {
 			return err, s.abandonRecovery(ctx, d, m, err)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	_, err = s.finishMutation(ctx, p, d, m)

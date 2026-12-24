@@ -105,6 +105,7 @@ func ApplySourceWriteCreate(p ProjectSource, req SourceWriteRequest) (*SourceWri
 		Source:                 bytes.NewReader(next),
 		Mode:                   sourceCreateFileMode,
 		DirMode:                sourceCreateDirMode,
+		AfterStage:             req.AfterStage,
 		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
 			// The target must still be free under the parent lock.
 			if _, err := target.Lstat(); err == nil {

@@ -19,7 +19,8 @@ type saveReplay struct {
 	mutation *Mutation
 }
 
-// findSaveReplay validates reused input; nil means the operation ID is unused.
+// findSaveReplay validates reused input; nil means that no save under this
+// operation ID reached the file or waits to.
 func (c savePublisher) findSaveReplay(ctx context.Context, p *project.Project, id, operationID string, actor saveActor, expected int64) (*saveReplay, error) {
 	s := c.s
 	operationID = strings.TrimSpace(operationID)
@@ -36,6 +37,9 @@ func (c savePublisher) findSaveReplay(ctx context.Context, p *project.Project, i
 	}
 	if existing.InputDigest != inputDigest {
 		return nil, ErrOperationConflict
+	}
+	if existing.Status == MutationFailed {
+		return nil, nil
 	}
 	d, err := s.checked(ctx, id, p.ID)
 	if err != nil {

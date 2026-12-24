@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -219,6 +218,7 @@ func (c savePublisher) prepareSaveMutation(ctx context.Context, d *Document, ope
 	if d.Absent {
 		expected = ""
 	} else if before, err = readPublicationPreimage(root, d.Path, parentIdentity); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		_, err = stateWithoutBytes(d.RootID, d.Path, err)
 		return nil, err
 	}
 	content, err := s.serializeDocumentContent(ctx, d, d.Draft, before)
@@ -256,15 +256,13 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 	}
 	d = current
 	if m.Status == MutationPrepared {
-		if err := s.publishMutation(ctx, p, d, m); err != nil {
-			if errors.Is(err, ErrFileUnread) {
-				return nil, err
-			}
-			status := MutationFailed
-			if errors.Is(err, projectsource.ErrSourceWriteConflict) {
-				status = MutationConflict
-			}
-			if settleErr := s.settlePublicationFailure(ctx, d, m, status, err); settleErr != nil {
+		state, err := s.publishMutation(ctx, d, m)
+		switch state {
+		case MutationFileApplied:
+		case MutationPrepared:
+			return nil, err
+		default:
+			if settleErr := s.settlePublicationFailure(ctx, d, m, state, err); settleErr != nil {
 				return nil, errors.Join(err, settleErr)
 			}
 			return nil, err
@@ -285,113 +283,6 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 	return s.mutationResponse(ctx, d, m)
 }
 
-// publishMutation lands the journaled bytes: an exclusive create when the
-// document expected no file, a guarded replacement otherwise. A save that
-// stopped after its write finds the bytes there and does not write again, so
-// the journaled text before the change stays what the file held.
-func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, d *Document, m *Mutation) error {
-	if c.s.beforePublish != nil {
-		c.s.beforePublish(ctx, d, m)
-	}
-	applied, err := c.s.publicationApplied(ctx, d, m)
-	if err != nil || applied {
-		return err
-	}
-	liveP := p
-	if c.s.roots != nil {
-		resolved, err := c.s.projectBranch(ctx, d.ProjectID, d.BranchID)
-		if err != nil {
-			return err
-		}
-		liveP = resolved
-	}
-	if err := checkWorkspace(liveP, d); err != nil {
-		return err
-	}
-	identity, err := c.s.publicationParent(ctx, rootPath(liveP, m.RootID), d)
-	if err != nil {
-		return err
-	}
-	req := projectsource.SourceWriteRequest{Path: m.Path, RootID: m.RootID, Content: m.Content, Encoding: m.Encoding, BaseSHA256: m.ExpectedSHA256, OutsideParentIdentity: identity}
-	liveP = documentProject(liveP, m.RootID)
-	if m.Creates() {
-		_, err = projectsource.ApplySourceWriteCreate(liveP, req)
-	} else {
-		_, err = projectsource.ApplySourceWriteCAS(ctx, liveP, req)
-	}
-	if err == nil && c.s.afterPublish != nil {
-		err = c.s.afterPublish()
-	}
-	if err != nil {
-		// The write can fail after its bytes are in place.
-		applied, readErr := c.s.publicationApplied(ctx, d, m)
-		if applied {
-			return nil
-		}
-		if errors.Is(readErr, ErrFileUnread) {
-			return errors.Join(err, readErr)
-		}
-	}
-	return err
-}
-
-// ErrFileUnread is no answer from the disk: the save stays pending, and the text
-// in the draft, until the file can be read.
-var ErrFileUnread = errors.New("the saved file cannot be read")
-
-// UnreadFile names the file that gave no answer.
-type UnreadFile struct {
-	RootID, Path string
-	Cause        error
-}
-
-func (e *UnreadFile) Error() string   { return ErrFileUnread.Error() + ": " + e.Cause.Error() }
-func (e *UnreadFile) Unwrap() []error { return []error{ErrFileUnread, e.Cause} }
-
-// publicationApplied asks the disk whether the journaled bytes are at the
-// document's path. A file that is neither those bytes nor the ones the save
-// expects, a part of them included, is a conflict.
-func (c savePublisher) publicationApplied(ctx context.Context, d *Document, m *Mutation) (bool, error) {
-	if d.Path != m.Path || d.RootID != m.RootID {
-		return false, projectsource.ErrSourceWriteConflict
-	}
-	root, err := c.s.liveRootPath(ctx, m.ProjectID, m.BranchID, m.RootID)
-	if err != nil {
-		return false, err
-	}
-	identity, err := c.s.publicationParent(ctx, root, d)
-	if err != nil {
-		return false, err
-	}
-	raw, err := readPublicationPreimage(root, m.Path, identity)
-	current := ""
-	switch {
-	case err == nil:
-		current = textfile.SHA256(raw)
-	case errors.Is(err, fs.ErrNotExist) && m.Creates():
-	case errors.Is(err, fs.ErrNotExist):
-		return false, projectsource.ErrSourceNotFound
-	case unreadableFile(err):
-		return false, &UnreadFile{RootID: m.RootID, Path: m.Path, Cause: err}
-	default:
-		return false, err
-	}
-	switch current {
-	case m.AfterSHA256:
-		return true, nil
-	case m.ExpectedSHA256:
-		return false, nil
-	}
-	return false, projectsource.ErrSourceWriteConflict
-}
-
-// unreadableFile separates a file the system fails to read from a path that
-// holds something other than a file.
-func unreadableFile(err error) bool {
-	var failure syscall.Errno
-	return errors.As(err, &failure) && !errors.Is(failure, syscall.EISDIR) && !errors.Is(failure, syscall.ENOTDIR) && !errors.Is(failure, syscall.ELOOP)
-}
-
 // Creates reports a publication that expects no file at its path.
 func (m *Mutation) Creates() bool { return m.ExpectedSHA256 == "" }
 
@@ -409,11 +300,11 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	next.SizeBytes = int64(len(m.AfterBytes))
 	savedMixed := textfile.HasMixedEOL(m.Content)
 	next.BaseEOL, next.BaseMixedEOL = m.EOL, savedMixed
-	applied, diskErr := s.publicationApplied(ctx, d, m)
-	if errors.Is(diskErr, ErrFileUnread) {
-		return diskErr
+	state, err := s.publicationState(ctx, d, m)
+	if state == MutationPrepared && err != nil {
+		return err
 	}
-	next.Diverged = diskErr != nil || !applied
+	next.Diverged = state != MutationFileApplied
 	next.Absent = false
 	if d.Revision == m.DraftRevision {
 		next.MixedEOL = savedMixed

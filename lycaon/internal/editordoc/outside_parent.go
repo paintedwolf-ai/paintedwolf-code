@@ -2,6 +2,7 @@ package editordoc
 
 import (
 	"context"
+	"errors"
 	"path"
 	"strings"
 
@@ -45,7 +46,11 @@ func (o documentOpener) publicationParent(ctx context.Context, root string, d *D
 	}
 	identity, err := projectroot.OutsideDirectoryIdentity(projectroot.OutsideAbs(path.Dir(d.Path)))
 	if err != nil {
-		return "", projectsource.ErrSourceWriteConflict
+		_, err = stateWithoutBytes(d.RootID, d.Path, err)
+		if errors.Is(err, projectsource.ErrSourceNotFound) {
+			err = projectsource.ErrSourceWriteConflict
+		}
+		return "", err
 	}
 	// A host retarget changes the path before the next save.
 	if err := o.bindObservedParent(ctx, d, identity); err != nil {

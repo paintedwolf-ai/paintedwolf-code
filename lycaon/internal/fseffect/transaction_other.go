@@ -10,7 +10,7 @@ import (
 func OpenRead(Location) (*os.File, error)                     { return nil, ErrUnsupported }
 func OpenWrite(Location, bool, os.FileMode) (*os.File, error) { return nil, ErrUnsupported }
 
-func stageReplace(ReplaceRequest, func(stage) error) (*Replacement, Result, error) {
+func stageReplace(ReplaceRequest, func(Stage) error) (*Replacement, Result, error) {
 	return nil, Result{}, ErrUnsupported
 }
 func Remove(RemoveRequest) error                  { return ErrUnsupported }
