@@ -1115,6 +1115,12 @@
       "emit": "guard:tool",
       "summary": "{{ tool }} refused path {{ paintedwolf.path }} outside the allowed git scope."
     },
+    "GIT_PULL_NOTHING_TAKEN": {
+      "branch_instruction": "Do not repeat the same command",
+      "category": "recoverable",
+      "emit": "guard:git_pull_nothing_taken",
+      "summary": "{% if paintedwolf.git_pull_branch %}The fetch finished. {{ paintedwolf.git_pull_branch }} and its files are unchanged.{% else %}The fetch finished. The checked-out commit and its files are unchanged.{% endif %}"
+    },
     "GIT_REMOTE_CHANGED": {
       "branch_instruction": "Do not reach the remote through another network client or an external git",
       "category": "recoverable",
