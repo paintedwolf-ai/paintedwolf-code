@@ -1,11 +1,9 @@
 package storedrecords
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -79,10 +77,7 @@ func scan(r *invariants.Run) (map[string]string, int) {
 		records: map[string]map[string]bool{}, loads: map[string]map[*types.Func]bool{}, found: map[string]string{},
 		doors: map[*types.Func]door{}, runs: map[*ast.CallExpr][]executed{},
 	}
-	for _, pkg := range prog.Scanned {
-		if strings.HasPrefix(pkg.Path, module+"/internal/test") {
-			continue
-		}
+	for _, pkg := range productPackages(r, prog) {
 		for i, file := range pkg.Syntax() {
 			// The generated methods are read from their queries.
 			if strings.HasSuffix(pkg.Files[i].Rel, ".sql.go") {
@@ -117,6 +112,24 @@ func scan(r *invariants.Run) (map[string]string, int) {
 		}
 	}
 	return s.found, writes
+}
+
+// productPackages are the engine's packages and the commands built from them,
+// without the support of tests.
+func productPackages(r *invariants.Run, prog *callgraph.Program) []*invariants.TypedPackage {
+	var out []*invariants.TypedPackage
+	for _, pkg := range prog.Scanned {
+		if !strings.HasPrefix(pkg.Path, module+"/internal/test") {
+			out = append(out, pkg)
+		}
+	}
+	typed := r.Types()
+	for _, path := range typed.Order {
+		if strings.HasPrefix(path, module+"/cmd/") {
+			out = append(out, typed.Packages[path])
+		}
+	}
+	return out
 }
 
 // findDeclaredTables adds the tables that code declares for stores of its own.

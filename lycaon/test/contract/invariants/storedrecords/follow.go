@@ -38,7 +38,7 @@ func (s *scanner) handleOf(fn *function, expr ast.Expr, seen map[types.Object]bo
 		}
 	case *ast.CallExpr:
 		for _, arg := range x.Args {
-			if isTx(fn.info.TypeOf(arg)) {
+			if bindsTransaction(fn.info.TypeOf(arg)) {
 				return s.handleOf(fn, arg, seen)
 			}
 		}
@@ -127,7 +127,7 @@ func (s *scanner) checkWrite(fn *function, call *ast.CallExpr, run executed) {
 			// The place of a value in a slice is known only at run time.
 			spread := run.spread && i == len(run.arguments)-1
 			if spread || i < len(run.parameters) && run.parameters[i].written {
-				s.follow(w, fn, ast.Unparen(arg), tx, map[types.Object]bool{}, map[visit]bool{})
+				s.follow(w, fn, ast.Unparen(arg), tx, map[place]bool{}, map[visit]bool{})
 			}
 		}
 		return
@@ -138,13 +138,13 @@ func (s *scanner) checkWrite(fn *function, call *ast.CallExpr, run executed) {
 			for _, elt := range lit.Elts {
 				if kv, ok := elt.(*ast.KeyValueExpr); ok {
 					if name, ok := kv.Key.(*ast.Ident); ok && run.writes(name.Name, s.columns[run.table]) {
-						s.follow(w, fn, kv.Value, tx, map[types.Object]bool{}, map[visit]bool{})
+						s.follow(w, fn, kv.Value, tx, map[place]bool{}, map[visit]bool{})
 					}
 				}
 			}
 			continue
 		}
-		s.follow(w, fn, arg, tx, map[types.Object]bool{}, map[visit]bool{})
+		s.follow(w, fn, arg, tx, map[place]bool{}, map[visit]bool{})
 	}
 }
 
@@ -169,6 +169,12 @@ func (fn *function) literal(expr ast.Expr) *ast.CompositeLit {
 	return lit
 }
 
+// place is a variable or one field of it.
+type place struct {
+	variable types.Object
+	field    string
+}
+
 type visit struct {
 	param types.Object
 	tx    handle
@@ -176,7 +182,7 @@ type visit struct {
 
 // follow walks a value back to the reads it comes from. tx is the
 // transaction of the write as fn names it; nil when fn cannot be in it.
-func (s *scanner) follow(w write, fn *function, expr ast.Expr, tx handle, seen map[types.Object]bool, lifted map[visit]bool) {
+func (s *scanner) follow(w write, fn *function, expr ast.Expr, tx handle, seen map[place]bool, lifted map[visit]bool) {
 	next := func(expr ast.Expr) { s.follow(w, fn, expr, tx, seen, lifted) }
 	switch x := ast.Unparen(expr).(type) {
 	case *ast.Ident:
@@ -233,12 +239,13 @@ func (s *scanner) follow(w write, fn *function, expr ast.Expr, tx handle, seen m
 
 // followVariable walks a variable, or one field of it, back to the values it
 // takes, the columns read into it, and the callers that hand it in.
-func (s *scanner) followVariable(w write, fn *function, id *ast.Ident, field string, tx handle, seen map[types.Object]bool, lifted map[visit]bool) {
+func (s *scanner) followVariable(w write, fn *function, id *ast.Ident, field string, tx handle, seen map[place]bool, lifted map[visit]bool) {
 	obj := fn.object(id)
-	if obj == nil || seen[obj] {
+	at := place{obj, field}
+	if obj == nil || seen[at] {
 		return
 	}
-	seen[obj] = true
+	seen[at] = true
 	for _, value := range fn.values[obj] {
 		s.follow(w, fn, value, tx, seen, lifted)
 	}
@@ -376,9 +383,9 @@ func (s *scanner) followCallers(w write, fn *function, param int, tx handle, lif
 			outer = tx
 		}
 		if txParam >= 0 && txParam < len(caller.call.Args) {
-			outer = s.handleOf(caller.in, caller.call.Args[txParam], map[types.Object]bool{})
+			outer = s.handleOf(caller.in, caller.call.Args[txParam], map[place]bool{})
 		}
-		s.follow(w, caller.in, caller.call.Args[param], outer, map[types.Object]bool{}, lifted)
+		s.follow(w, caller.in, caller.call.Args[param], outer, map[place]bool{}, lifted)
 	}
 }
 

@@ -281,7 +281,7 @@ func bound(ts tokens, written func(int) bool) []parameter {
 	return out
 }
 
-func (t token) compares() bool {
+func (t lexeme) compares() bool {
 	return t.kind == tokenSymbol && slices.Contains([]string{"=", "==", "<>", "!=", "<=", ">=", "<", ">"}, t.text) ||
 		t.isWord("is", "in", "not", "between", "like")
 }

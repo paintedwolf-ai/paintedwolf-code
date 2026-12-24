@@ -19,19 +19,19 @@ const (
 	tokenSymbol
 )
 
-// token is one lexical unit of SQL. Words are folded to lower case.
-type token struct {
+// lexeme is one lexical unit of SQL. Words are folded to lower case.
+type lexeme struct {
 	kind tokenKind
 	text string
 }
 
-func (t token) is(text string) bool { return t.kind == tokenSymbol && t.text == text }
-func (t token) isWord(words ...string) bool {
+func (t lexeme) is(text string) bool { return t.kind == tokenSymbol && t.text == text }
+func (t lexeme) isWord(words ...string) bool {
 	return t.kind == tokenWord && slices.Contains(words, t.text)
 }
-func (t token) isName() bool { return t.kind == tokenWord || t.kind == tokenQuoted }
+func (t lexeme) isName() bool { return t.kind == tokenWord || t.kind == tokenQuoted }
 
-type tokens []token
+type tokens []lexeme
 
 func lex(sql string) tokens {
 	var out tokens
@@ -41,7 +41,7 @@ func lex(sql string) tokens {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			i++
 		case c == hole:
-			out = append(out, token{kind: tokenHole})
+			out = append(out, lexeme{kind: tokenHole})
 			i++
 		case strings.HasPrefix(sql[i:], "--"):
 			i = endOf(sql, i, "\n")
@@ -49,7 +49,7 @@ func lex(sql string) tokens {
 			i = endOf(sql, i+2, "*/")
 		case c == '\'':
 			end := quotedEnd(sql, i, '\'')
-			out = append(out, token{kind: tokenLiteral, text: sql[i:end]})
+			out = append(out, lexeme{kind: tokenLiteral, text: sql[i:end]})
 			i = end
 		case c == '"' || c == '`' || c == '[':
 			closing := c
@@ -59,9 +59,9 @@ func lex(sql string) tokens {
 			end := quotedEnd(sql, i, closing)
 			name := strings.ToLower(strings.Trim(sql[i:end], "\"`[]"))
 			if strings.ContainsRune(name, hole) {
-				out = append(out, token{kind: tokenHole})
+				out = append(out, lexeme{kind: tokenHole})
 			} else {
-				out = append(out, token{kind: tokenQuoted, text: name})
+				out = append(out, lexeme{kind: tokenQuoted, text: name})
 			}
 			i = end
 		case c == '?' || c == '@' || c == ':' || c == '$':
@@ -69,21 +69,21 @@ func lex(sql string) tokens {
 			for end < len(sql) && wordByte(sql[end]) {
 				end++
 			}
-			out = append(out, token{kind: tokenParameter, text: strings.TrimLeft(sql[i:end], "?@:$")})
+			out = append(out, lexeme{kind: tokenParameter, text: strings.TrimLeft(sql[i:end], "?@:$")})
 			i = end
 		case c >= '0' && c <= '9':
 			end := i + 1
 			for end < len(sql) && (wordByte(sql[end]) || sql[end] == '.') {
 				end++
 			}
-			out = append(out, token{kind: tokenLiteral, text: sql[i:end]})
+			out = append(out, lexeme{kind: tokenLiteral, text: sql[i:end]})
 			i = end
 		case wordByte(c):
 			end := i + 1
 			for end < len(sql) && wordByte(sql[end]) {
 				end++
 			}
-			out = append(out, token{kind: tokenWord, text: strings.ToLower(sql[i:end])})
+			out = append(out, lexeme{kind: tokenWord, text: strings.ToLower(sql[i:end])})
 			i = end
 		default:
 			end := i + 1
@@ -92,7 +92,7 @@ func lex(sql string) tokens {
 			} else if end < len(sql) && slices.Contains([]string{"<=", ">=", "<>", "!=", "==", "||", "->", "<<", ">>"}, sql[i:end+1]) {
 				end++
 			}
-			out = append(out, token{kind: tokenSymbol, text: sql[i:end]})
+			out = append(out, lexeme{kind: tokenSymbol, text: sql[i:end]})
 			i = end
 		}
 	}
@@ -129,7 +129,7 @@ func (ts tokens) withNamedArguments() tokens {
 	var out tokens
 	for i := 0; i < len(ts); i++ {
 		if i+5 < len(ts) && ts[i].isWord("sqlc") && ts[i+1].is(".") && ts[i+2].isWord("arg", "narg") && ts[i+3].is("(") {
-			out = append(out, token{kind: tokenParameter, text: strings.Trim(ts[i+4].text, "'")})
+			out = append(out, lexeme{kind: tokenParameter, text: strings.Trim(ts[i+4].text, "'")})
 			i += 5
 			continue
 		}
@@ -200,5 +200,5 @@ func (ts tokens) name(at int) (string, int) {
 }
 
 func (ts tokens) hasHole() bool {
-	return slices.ContainsFunc(ts, func(t token) bool { return t.kind == tokenHole })
+	return slices.ContainsFunc(ts, func(t lexeme) bool { return t.kind == tokenHole })
 }
