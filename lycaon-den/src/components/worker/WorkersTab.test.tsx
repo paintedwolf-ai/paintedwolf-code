@@ -12,6 +12,7 @@ const noop = () => {};
 const running: WorkerTask = {
   label: "implementer",
   id: "job-1",
+  worker_record_id: "rec-1",
   child_session_id: "child-1",
   parent_session_id: "sess-1",
   agent_type: "implementer",
@@ -62,7 +63,7 @@ const failed: WorkerTask = {
 describe("WorkersTab", () => {
   it("shows the empty hint when there are no session workers", () => {
     render(() => (
-      <WorkersTab workers={[]} selectedId={null} onSelect={noop} onCancel={noop} />
+      <WorkersTab workers={[]} selectedId={null} onSelect={noop} onStop={noop} />
     ));
     expect(screen.getByTestId("workers-tab-empty")).toBeTruthy();
     expect(screen.queryByTestId("workers-tab-row")).toBeNull();
@@ -87,7 +88,7 @@ describe("WorkersTab", () => {
         workers={[running, mergePending, merged, failed, nested]}
         selectedId={null}
         onSelect={onSelect}
-        onCancel={noop}
+        onStop={noop}
       />
     ));
     expect(screen.getAllByTestId("workers-tab-row")).toHaveLength(5);
@@ -113,7 +114,7 @@ describe("WorkersTab", () => {
         ]}
         selectedId={null}
         onSelect={noop}
-        onCancel={noop}
+        onStop={noop}
       />
     ));
     expect(screen.getByTestId("workers-tab-approval")).toBeTruthy();
@@ -124,63 +125,64 @@ describe("WorkersTab", () => {
     ).toBe(true);
   });
 
-  it.each(["waiting", "held"] as const)("keeps Cancel visible for a %s worker", (status) => {
-    const onCancel = vi.fn();
-    render(() => <WorkersTab workers={[{ ...running, status }]} selectedId={null} onSelect={noop} onCancel={onCancel} />);
+  it.each(["waiting", "held"] as const)("keeps Stop visible for a %s worker", (status) => {
+    const onStop = vi.fn();
+    render(() => <WorkersTab workers={[{ ...running, status }]} selectedId={null} onSelect={noop} onStop={onStop} />);
     fireEvent.click(
-      assertNamedControl(screen.getByTestId(`workers-tab-cancel-${running.id}`), "button"),
+      assertNamedControl(screen.getByTestId(`workers-tab-stop-${running.id}`), "button"),
     );
-    expect(onCancel).toHaveBeenCalledWith(running.id);
+    expect(onStop).toHaveBeenCalledWith("rec-1");
   });
 
-  it("offers Cancel only for cancellable workers and fires onCancel", () => {
-    const onCancel = vi.fn();
+  it("offers Stop only for unfinished workers and fires onStop", () => {
+    const onStop = vi.fn();
     render(() => (
       <WorkersTab
         workers={[running, mergePending]}
         selectedId={null}
         onSelect={noop}
-        onCancel={onCancel}
+        onStop={onStop}
       />
     ));
-    const cancels = screen.getAllByTestId(/^workers-tab-cancel-/);
-    expect(cancels).toHaveLength(1); // only the running worker
-    fireEvent.click(assertNamedControl(at(cancels, 0), "button"));
-    expect(onCancel).toHaveBeenCalledWith("job-1");
+    const stops = screen.getAllByTestId(/^workers-tab-stop-/);
+    expect(stops).toHaveLength(1); // only the running worker
+    fireEvent.click(assertNamedControl(at(stops, 0), "button"));
+    expect(onStop).toHaveBeenCalledWith("rec-1");
   });
 
-  it("disables + acks the Cancel button while busy, no-ops a second click, and re-enables when it clears", () => {
-    const [busy, setBusy] = createSignal<string | null>("job-1");
-    const onCancel = vi.fn();
+  it("disables + acks the Stop button while busy, no-ops a second click, and re-enables when it clears", () => {
+    const [busy, setBusy] = createSignal<string | null>("rec-1");
+    const onStop = vi.fn();
     render(() => (
       <WorkersTab
         workers={[running]}
         selectedId={null}
         onSelect={noop}
-        onCancel={onCancel}
-        busyWorkerId={busy}
+        onStop={onStop}
+        stoppingWorkerId={busy}
       />
     ));
-    const cancelBtn = screen.getByTestId("workers-tab-cancel-job-1") as HTMLButtonElement;
-    expect(cancelBtn.disabled).toBe(true);
-    expect(cancelBtn.classList.contains("den-workers-tab-cancel--busy")).toBe(true);
+    const stopBtn = screen.getByTestId("workers-tab-stop-job-1") as HTMLButtonElement;
+    expect(stopBtn.disabled).toBe(true);
+    expect(stopBtn.classList.contains("den-workers-tab-stop--busy")).toBe(true);
 
     // Second click while busy is a no-op — a disabled button does not fire onClick.
-    fireEvent.click(cancelBtn);
-    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(stopBtn);
+    expect(onStop).not.toHaveBeenCalled();
 
-    // Re-enable after the busy signal clears; a click now fires onCancel.
+    // Re-enable after the busy signal clears; a click now fires onStop.
     flush(() => setBusy(null));
-    expect(cancelBtn.disabled).toBe(false);
-    expect(cancelBtn.classList.contains("den-workers-tab-cancel--busy")).toBe(false);
-    fireEvent.click(cancelBtn);
-    expect(onCancel).toHaveBeenCalledWith("job-1");
+    expect(stopBtn.disabled).toBe(false);
+    expect(stopBtn.classList.contains("den-workers-tab-stop--busy")).toBe(false);
+    fireEvent.click(stopBtn);
+    expect(onStop).toHaveBeenCalledWith("rec-1");
   });
 
-  it("leaves another worker's Cancel button enabled while a different worker is busy", () => {
+  it("leaves another worker's Stop button enabled while a different worker is busy", () => {
     const pendingRunning: WorkerTask = {
       ...running,
       id: "job-9",
+      worker_record_id: "rec-9",
       agent_type: "scout",
     };
     render(() => (
@@ -188,15 +190,15 @@ describe("WorkersTab", () => {
         workers={[running, pendingRunning]}
         selectedId={null}
         onSelect={noop}
-        onCancel={noop}
-        busyWorkerId={() => "job-1"}
+        onStop={noop}
+        stoppingWorkerId={() => "rec-1"}
       />
     ));
-    const busyBtn = screen.getByTestId("workers-tab-cancel-job-1") as HTMLButtonElement;
-    const otherBtn = assertNamedControl(screen.getByTestId("workers-tab-cancel-job-9"), "button") as HTMLButtonElement;
+    const busyBtn = screen.getByTestId("workers-tab-stop-job-1") as HTMLButtonElement;
+    const otherBtn = assertNamedControl(screen.getByTestId("workers-tab-stop-job-9"), "button") as HTMLButtonElement;
     expect(busyBtn.disabled).toBe(true);
     expect(otherBtn.disabled).toBe(false);
-    expect(otherBtn.classList.contains("den-workers-tab-cancel--busy")).toBe(false);
+    expect(otherBtn.classList.contains("den-workers-tab-stop--busy")).toBe(false);
   });
 
   it("does not surface worker needs_decision prompts", () => {
@@ -211,7 +213,7 @@ describe("WorkersTab", () => {
         workers={[needsDecision]}
         selectedId={null}
         onSelect={noop}
-        onCancel={noop}
+        onStop={noop}
       />
     ));
     expect(screen.queryByTestId("workers-tab-decision")).toBeNull();
@@ -223,7 +225,7 @@ describe("WorkersTab", () => {
         workers={[running, mergePending]}
         selectedId="job-2"
         onSelect={noop}
-        onCancel={noop}
+        onStop={noop}
       />
     ));
     expect(screen.getByRole("button", { pressed: true }).textContent).toMatch(/Review/i);
@@ -238,7 +240,7 @@ describe("WorkersTab", () => {
     const [workers, setWorkers] = createSignal([running]);
     const onSelect = vi.fn();
     render(() => (
-      <WorkersTab workers={workers()} selectedId={null} onSelect={onSelect} onCancel={noop} />
+      <WorkersTab workers={workers()} selectedId={null} onSelect={onSelect} onStop={noop} />
     ));
     const button = screen.getByRole("button", { pressed: false });
     button.focus();
@@ -246,7 +248,7 @@ describe("WorkersTab", () => {
     flush(() => setWorkers([mergePending, { ...running, brief: "Updated brief", status: "complete" }]));
     expect(screen.getByText("Updated brief").closest("button")).toBe(button);
     expect(document.activeElement).toBe(button);
-    expect(screen.queryByTestId("workers-tab-cancel-job-1")).toBeNull();
+    expect(screen.queryByTestId("workers-tab-stop-job-1")).toBeNull();
     fireEvent.pointerUp(button);
     fireEvent.click(button);
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(running.id);
@@ -258,7 +260,7 @@ describe("WorkersTab", () => {
         workers={[running, mergePending]}
         selectedId={null}
         onSelect={noop}
-        onCancel={noop}
+        onStop={noop}
       />
     ));
     const row = at(screen.getAllByTestId("workers-tab-row"), 0);
@@ -276,7 +278,7 @@ describe("WorkersTab", () => {
       turn_tools_done: 2,
     } as WorkerTask;
     const { container } = render(() => (
-      <WorkersTab workers={[busy]} selectedId={null} onSelect={noop} onCancel={noop} />
+      <WorkersTab workers={[busy]} selectedId={null} onSelect={noop} onStop={noop} />
     ));
     expect(container.querySelector(".den-worker-turns")?.textContent).toBe("34 turns");
     expect(screen.getByTestId("worker-tool-calls").textContent).toBe("128 tools · 2/6");

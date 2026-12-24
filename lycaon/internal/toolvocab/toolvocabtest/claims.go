@@ -41,6 +41,11 @@ func parseClaimDocCached(cat *toolvocab.Catalog, text string) []parsedClaimBlock
 	return parsed
 }
 
+// writeAuthorityClaims are prose routes that require write authority to be true.
+var writeAuthorityClaims = []string{
+	"put longer content in a file",
+}
+
 // schemaPathSpanRe matches a dotted argument path, `a.b` or `a[].b`.
 var schemaPathSpanRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\[\])?(?:\.[a-z][a-z0-9_]*(?:\[\])?)+$`)
 
@@ -66,13 +71,12 @@ func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *Ba
 		cat: cat, idx: idx, vocab: vocab, auth: auth,
 		held:        auth.Reader.Held(),
 		requestable: map[string]bool{},
-		reachable:   auth.Reader.Held(),
+		reachable:   auth.Reader.Reachable(),
 		postReach:   toolreach.Offered(nil),
 		postMut:     effectsAllowMutation(auth.Reader.Effects()),
 	}
 	for _, name := range auth.Reader.Requestable() {
 		g.requestable[name] = true
-		g.reachable[name] = true
 	}
 	g.curReach = currentCommandReach(auth, g.held)
 	g.curMut = g.held[toolcontract.ReachCommandMutation]
@@ -111,7 +115,20 @@ func (g claimGrammar) block(block ClaimBlock, pb parsedClaimBlock) []SubjectViol
 		g.checkSchemaPath(bs, report)
 		g.checkCommandSpan(bs, pb.calls, report)
 	}
+	g.checkWriteAuthorityClaims(b.Text, report)
 	return out
+}
+
+func (g claimGrammar) checkWriteAuthorityClaims(text string, report func(string, int, string)) {
+	if g.curMut || g.postMut || readerAllowsMutation(g.auth.Reader) {
+		return
+	}
+	lower := strings.ToLower(text)
+	for _, claim := range writeAuthorityClaims {
+		if idx := strings.Index(lower, claim); idx >= 0 {
+			report(claim, idx, "offers a file-write route to a recipient without write authority")
+		}
+	}
 }
 
 func (g claimGrammar) checkCall(ex CallExample, calls []toolvocab.Call, report func(string, int, string)) {

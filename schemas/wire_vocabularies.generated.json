@@ -312,6 +312,7 @@
         "model_catalog_refresh_failed",
         "mcp_provider_unreachable",
         "mcp_sync_failed",
+        "mcp_confinement_unavailable",
         "mcp_tool_pin_unreadable",
         "mcp_id_required",
         "mcp_transport_required",
@@ -425,6 +426,7 @@
         "sandbox_socket_path_refused",
         "sandbox_socket_path_limit",
         "sandbox_socket_path_changed",
+        "confinement_unavailable",
         "ask_user_rejected",
         "workflow_validation_failed",
         "managed_secret_not_found",
@@ -716,7 +718,8 @@
         "credential_file",
         "key_material",
         "control_plane_read",
-        "control_plane_write"
+        "control_plane_write",
+        "records"
       ]
     },
     "ArtifactRetentionClass": {
@@ -744,6 +747,21 @@
         "session_deleted",
         "blueprint_deleted"
       ]
+    },
+    "BoardDetailLevel": {
+      "values": [
+        "status",
+        "compact",
+        "full",
+        "forensic"
+      ],
+      "groups": {
+        "lists_workers": [
+          "compact",
+          "full",
+          "forensic"
+        ]
+      }
     },
     "BriefingAttemptStatus": {
       "values": [
@@ -1675,6 +1693,37 @@
         "checkstyle"
       ]
     },
+    "GraphEdgeKind": {
+      "values": [
+        "value",
+        "argument",
+        "result",
+        "control",
+        "effect",
+        "member",
+        "contains",
+        "resolves",
+        "invokes",
+        "imports",
+        "selector_input"
+      ],
+      "groups": {
+        "dependency": [
+          "value",
+          "argument",
+          "result",
+          "control",
+          "effect"
+        ]
+      }
+    },
+    "GraphSupport": {
+      "values": [
+        "supported",
+        "partial",
+        "inapplicable"
+      ]
+    },
     "HistoryStorageLaneId": {
       "values": [
         "store.db",
@@ -1995,6 +2044,12 @@
         ]
       }
     },
+    "JobLiveness": {
+      "values": [
+        "active",
+        "unknown"
+      ]
+    },
     "LLMCallStatus": {
       "values": [
         "started",
@@ -2219,6 +2274,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_continuation",
         "worker_decision_answer",
         "closeout_blocked"
       ],
@@ -2501,6 +2557,15 @@
         ]
       }
     },
+    "ResultChange": {
+      "values": [
+        "none",
+        "open",
+        "landed",
+        "rejected",
+        "shelved"
+      ]
+    },
     "ReviewedArgumentsRepresentation": {
       "values": [
         "",
@@ -2588,6 +2653,12 @@
         "error",
         "warning",
         "info"
+      ]
+    },
+    "ScanPassState": {
+      "values": [
+        "running",
+        "settled"
       ]
     },
     "ScanSourceSnapshot": {
@@ -3066,7 +3137,8 @@
         "unavailable",
         "resource_limit",
         "preparation_failed",
-        "expired"
+        "expired",
+        "confinement_unavailable"
       ]
     },
     "SourceViewKind": {
@@ -3553,6 +3625,10 @@
         "aborted"
       ],
       "groups": {
+        "available": [
+          "merged",
+          "aborted"
+        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3565,11 +3641,6 @@
         "unclaimed": [
           "pending",
           "rebasing"
-        ],
-        "unlanded": [
-          "orphaned",
-          "rejected",
-          "aborted"
         ]
       }
     },
@@ -3581,6 +3652,16 @@
         "refreshed",
         "reset",
         "recovering"
+      ]
+    },
+    "WorkerRoundNextRefused": {
+      "values": [
+        "spend_limit",
+        "workflow_stopped",
+        "approval_withdrawn",
+        "results_waiting",
+        "result_unsealed",
+        "write_overlap"
       ]
     },
     "WorkerStatus": {

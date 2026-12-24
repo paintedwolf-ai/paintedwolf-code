@@ -176,8 +176,8 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
       pendingCheckpoints={appStore.state.pendingCheckpoints}
       selectedId={options.selectedWorkerId()}
       onSelect={options.onOpenWorker}
-      onCancel={(id) => bindings()?.onCancelWorker(id)}
-      busyWorkerId={() => bindings()?.cancellingWorkerId() ?? null}
+      onStop={(id) => bindings()?.onStopWorker(id)}
+      stoppingWorkerId={() => bindings()?.stoppingWorkerId() ?? null}
     />
   );
 

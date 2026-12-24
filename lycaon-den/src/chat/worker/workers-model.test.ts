@@ -4,7 +4,7 @@ import type { WorkerTask } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { sessionWorkers } from "../actions/chat-actions.ts";
 import {
-  canCancelWorker,
+  stoppableWorkerId,
   reconcileWorkerFromListRefresh,
   reconcileSessionWorkersFromList,
   dedupeWorkersById,
@@ -51,8 +51,8 @@ describe("workers-model", () => {
   it.each([
     ["pending", true], ["running", true], ["waiting", true], ["held", true],
     ["complete", false], ["failed", false], ["canceled", false],
-  ] as const)("offers cancellation for %s exactly while the job is active", (status, expected) => {
-    expect(canCancelWorker(worker("job", status))).toBe(expected);
+  ] as const)("offers a stop of the worker for %s exactly while the job is active", (status, expected) => {
+    expect(stoppableWorkerId({ ...worker("job", status), worker_record_id: "rec-1" })).toBe(expected ? "rec-1" : undefined);
   });
 
   it("dedupes workers by job id", () => {
@@ -316,7 +316,7 @@ describe("workers-model", () => {
           tool_result: {
             content:
               '{"job_id":"job-1","child_session_id":"child-1","agent_type":"path-explorer","status":"enqueued"}',
-            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer", label: "Path explorer" },
+            dispatch: { worker_id: "job-1", worker_record_id: "rec-1", child_session_id: "child-1", agent_type: "path-explorer", label: "Path explorer" },
             tool: "task",
             tool_call_id: "tc1",
             assistant_message_id: "a1",
@@ -334,6 +334,7 @@ describe("workers-model", () => {
     syncWorkerFromTaskToolMessage(store, "sess-1", store.state.messages[1]!);
     expect(store.state.workers[0]).toMatchObject({
       id: "job-1",
+      worker_record_id: "rec-1",
       parent_session_id: "sess-1",
       child_session_id: "child-1",
       brief: "Map src/ layout",

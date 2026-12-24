@@ -78,6 +78,7 @@ type engineFixture struct {
 	writeHook func(dir, name string, raw []byte) error
 	faults    recovery.FaultInjector
 	engine    *Runtime
+	branches  []string
 	views     *adapter.ActiveViewRegistry
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
@@ -106,6 +107,9 @@ func newEngineFixtureOn(t *testing.T, database *db.Store) *engineFixture {
 
 func (f *engineFixture) boot() *Runtime {
 	f.t.Helper()
+	for _, root := range f.branches {
+		f.engine.Workspace.DropInMemoryViewState(root)
+	}
 	engine := New(f.database, nil, worker.WorkersConfig{})
 	engine.BranchRoot = enginepaths.WorkerBranchesRootUnder(f.dataRoot)
 	root := enginepaths.WorkerRecoveryRootUnder(f.stateRoot)
@@ -170,6 +174,7 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	if claimed.ID != id || claimed.WorkspaceRoot == "" {
 		f.t.Fatalf("claimed %+v", claimed)
 	}
+	f.branches = append(f.branches, claimed.WorkspaceRoot)
 	projectKey := filepath.Base(filepath.Dir(claimed.WorkspaceRoot))
 	testutil.FailErr(f.t, "record connection", adapter.WriteRecordedConnection(
 		filepath.Join(enginepaths.WorkerBranchesRootUnder(f.stateRoot), ".adapter", projectKey, claimed.ID),

@@ -1343,7 +1343,10 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          description: Prompt or project attachment storage is unavailable
+          description: Prompt or project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - attachment_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -1425,6 +1428,131 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/archives:
+    post:
+      tags:
+        - sessions
+      operationId: reviewSessionDatabaseArchive
+      x-person-action: record
+      summary: Inspect or approve a scoped database export, import or checkpoint restoration
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseArchiveRequest'
+      responses:
+        '200':
+          description: Review details or final operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseArchiveResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/investigations:
+    get:
+      tags:
+        - sessions
+      operationId: listSessionInvestigations
+      summary: Find committed tables eligible for a worker handoff
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: root_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 256
+            default: 256
+      responses:
+        '200':
+          description: Authorized parent and worker transfers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationOptions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+        - sessions
+      operationId: transferSessionInvestigation
+      x-person-action: record
+      summary: Copy one reviewed investigation into a new table
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvestigationTransfer'
+      responses:
+        '200':
+          description: Committed destination generation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvestigationReceipt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/rewind:
@@ -1466,6 +1594,14 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/seen:
@@ -1860,6 +1996,61 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/databases:
+    get:
+      tags:
+        - sessions
+      operationId: listSessionDatabases
+      summary: List authorized chat database metadata and source preview dispositions
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Committed metadata without SQL, query rows or private paths
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDatabases'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/databases/review:
+    post:
+      tags:
+        - sessions
+      operationId: reviewSessionDatabase
+      x-person-action: record
+      summary: Inspect, explicitly apply or cancel one source edit proposal by digest
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseReviewRequest'
+      responses:
+        '200':
+          description: Exact source diff for review or settled disposition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatabaseReviewResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/artifacts:
@@ -4484,6 +4675,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/secret-ignores:
@@ -4793,6 +4992,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/changes:
@@ -4903,6 +5110,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/snapshots:
@@ -4953,6 +5168,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/resolve:
@@ -5005,6 +5228,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/sync:
@@ -5060,6 +5291,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/updates:
@@ -5115,6 +5354,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/leave:
@@ -5257,6 +5504,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/reload:
@@ -5309,6 +5564,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/observe:
@@ -5361,6 +5624,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/save:
@@ -5418,6 +5689,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/secret-spans/preview:
@@ -5474,6 +5753,14 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/secret-spans/mark:
@@ -5535,7 +5822,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required subsystem or process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/attachments:
@@ -5598,7 +5891,10 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          description: Project attachment storage is unavailable
+          description: Project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - attachment_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -7238,7 +7534,10 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableContent'
         '503':
-          description: File briefings are stopping with the engine (file_briefing_unavailable)
+          description: File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - file_briefing_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -7298,7 +7597,10 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          description: File briefings are stopping with the engine (file_briefing_unavailable)
+          description: File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - file_briefing_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -9437,6 +9739,31 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/workers/{id}/stop:
+    post:
+      tags:
+        - workers
+      operationId: stopWorker
+      x-person-action: record
+      summary: Stop a worker
+      description: Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn. Stopping a worker with nothing left to run succeeds and changes nothing.
+      parameters:
+        - $ref: '#/components/parameters/WorkerId'
+      responses:
+        '202':
+          description: Worker stopped
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerStopResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/projects/{id}/board:
     get:
       tags:
@@ -10588,7 +10915,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: MCP provider is unreachable (mcp_provider_unreachable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - mcp_provider_unreachable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/mcp/providers/{provider_id}/refresh:
@@ -14191,7 +14525,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/commands/{command_id}/invoke:
@@ -14260,7 +14601,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/commands/{command_id}/choices/{step_id}:
@@ -14319,7 +14667,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/contribution-search/{source_id}:
@@ -14372,7 +14727,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/extensions:
@@ -16701,6 +17063,186 @@ components:
         API client token from `LYCAON_API_TOKEN` at serve time or `~/.config/paintedwolf/api.token` (mode 0600).
         Not stored in `daemon.json`. Required on all `/v1/*` routes.
   schemas:
+    InvestigationOffer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - owner
+        - digest
+        - worker
+        - table
+        - adopt
+        - source_generation
+        - destination_generation
+        - partial
+      properties:
+        owner:
+          type: string
+        digest:
+          type: string
+        worker:
+          type: string
+        table:
+          type: string
+        adopt:
+          type: boolean
+        source_generation:
+          type: integer
+          format: int64
+        destination_generation:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+    InvestigationOptions:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - offers
+      properties:
+        next_cursor:
+          type: string
+        offers:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationOffer'
+    InvestigationTransfer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - action
+        - root_id
+        - owner
+        - adopt
+        - operation_id
+        - digest
+        - destination
+      properties:
+        action:
+          type: string
+          enum:
+            - copy
+            - check
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        adopt:
+          type: boolean
+        operation_id:
+          type: string
+          format: uuid
+          x-go-name: OperationID
+        owner:
+          type: string
+        digest:
+          type: string
+          minLength: 64
+          maxLength: 64
+        destination:
+          type: string
+          minLength: 1
+          maxLength: 256
+    InvestigationReceipt:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - generation
+        - partial
+      properties:
+        generation:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+    DatabaseArchiveRequest:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - action
+        - mode
+        - root_id
+        - generation
+        - operation_id
+        - table
+        - digest
+        - image
+      properties:
+        action:
+          type: string
+          enum:
+            - export
+            - import
+            - restore
+        mode:
+          type: string
+          enum:
+            - inspect
+            - apply
+            - check
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        generation:
+          type: integer
+          format: int64
+        operation_id:
+          type: string
+          format: uuid
+          x-go-name: OperationID
+        table:
+          type: string
+          maxLength: 256
+        digest:
+          type: string
+          maxLength: 64
+        image:
+          type: string
+          description: Base64 of the approved SQLite file for import
+    DatabaseArchiveResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - generation
+        - source_generation
+        - digest
+        - tables
+        - sources
+        - replaced_rows
+        - partial
+        - image
+      properties:
+        generation:
+          type: integer
+          format: int64
+        source_generation:
+          type: integer
+          format: int64
+        digest:
+          type: string
+        tables:
+          type: array
+          items:
+            type: string
+        sources:
+          type: array
+          items:
+            type: string
+        replaced_rows:
+          type: integer
+          format: int64
+        partial:
+          type: boolean
+        image:
+          type: string
+          description: Base64 SQLite image only on approved export
     Person:
       x-go-generate: true
       type: object
@@ -17022,6 +17564,7 @@ components:
       additionalProperties: false
     BoardDetailLevel:
       type: string
+      description: How much board detail a read renders.
       enum:
         - status
         - compact
@@ -17446,7 +17989,16 @@ components:
         unread_message_count:
           type: integer
           minimum: 0
-          description: Worker messages not yet delivered to a coordinator turn.
+          description: Worker messages not yet read by the coordinator.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
+        message_history_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
         updated_at:
           x-go-type: string
           type: string
@@ -18267,6 +18819,11 @@ components:
         stalled:
           type: boolean
           description: True when a required local preparation child crossed the no-progress stall threshold.
+    JobLiveness:
+      type: string
+      enum:
+        - active
+        - unknown
     BackgroundProcessTerminationReason:
       type: string
       description: 'Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
@@ -18322,6 +18879,8 @@ components:
           description: Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -18351,6 +18910,8 @@ components:
           pattern: ^[A-Za-z0-9_-]+$
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         stages:
           type: array
           items:
@@ -18424,6 +18985,8 @@ components:
             $ref: '#/components/schemas/BackgroundProcessChunk'
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         truncated:
           type: boolean
           description: Earlier output was evicted from the host buffer or cut from this snapshot.
@@ -18532,6 +19095,8 @@ components:
         running:
           type: boolean
           description: True until the host has observed terminal process state. Wait for the process event instead of repeating stop.
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -18589,6 +19154,8 @@ components:
           format: date-time
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -18638,6 +19205,7 @@ components:
           enum:
             - started
             - ports_changed
+            - liveness_changed
             - ended
         revision:
           type: integer
@@ -18645,6 +19213,8 @@ components:
           minimum: 1
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         ports:
           type: array
           items:
@@ -19842,6 +20412,7 @@ components:
         - starred
         - is_draft
         - promotion
+        - promotion_residual
         - cover_artifact_id
         - cover_root_session_id
         - cover_source
@@ -19898,6 +20469,12 @@ components:
             - $ref: '#/components/schemas/ProjectPromotion'
             - type: 'null'
           description: Durable save-to-folder progress, or null when no transition is active.
+        promotion_residual:
+          x-go-type: '*ProjectPromotionResidual'
+          oneOf:
+            - $ref: '#/components/schemas/ProjectPromotionResidual'
+            - type: 'null'
+          description: Typed residual state recorded when a completed promotion preserved unowned content at the old draft path.
         last_activity_at:
           type:
             - string
@@ -23079,6 +23656,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_continuation
         - worker_decision_answer
         - closeout_blocked
     MessageRole:
@@ -24591,7 +25169,7 @@ components:
           description: 'worker: the worker''s role.'
         state:
           type: string
-          description: 'worker: the worker''s state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
+          description: 'worker: the worker''s state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
         used:
           type: integer
           format: int64
@@ -25015,6 +25593,151 @@ components:
           items:
             type: string
             format: uuid
+    SessionDatabases:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionDatabase'
+    SessionDatabase:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - label
+        - name
+        - generation
+        - bytes
+        - last_commit
+        - partial
+        - read_only
+        - plans
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        label:
+          type: string
+        name:
+          type: string
+        generation:
+          type: integer
+          format: int64
+        bytes:
+          type: integer
+          format: int64
+        last_commit:
+          type: string
+        partial:
+          type: boolean
+        read_only:
+          type: boolean
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabasePlan'
+    DatabaseImpact:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - table
+        - effect
+        - existing_rows
+      properties:
+        table:
+          type: string
+        effect:
+          type: string
+        existing_rows:
+          type: integer
+          format: int64
+    DatabasePlan:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - proposal_id
+        - digest
+        - operation
+        - state
+        - files
+        - reason
+        - impacts
+        - generation
+        - parameter_count
+      properties:
+        proposal_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          x-go-name: ProposalID
+        digest:
+          type: string
+        operation:
+          type: string
+        state:
+          type: string
+        files:
+          type: integer
+        reason:
+          type: string
+        generation:
+          type: integer
+          format: int64
+        parameter_count:
+          type: integer
+        impacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseImpact'
+    DatabaseReviewRequest:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - proposal_id
+        - digest
+        - action
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        proposal_id:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          x-go-name: ProposalID
+          minLength: 64
+          maxLength: 64
+        digest:
+          type: string
+          minLength: 64
+          maxLength: 64
+        action:
+          type: string
+          pattern: ^(inspect|apply|cancel|reconcile|authorize|decline)$
+    DatabaseReviewResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - plan
+        - changes
+      properties:
+        plan:
+          $ref: '#/components/schemas/DatabasePlan'
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApprovalFileChange'
     ArtifactListResponse:
       x-go-generate: true
       type: object
@@ -25120,6 +25843,13 @@ components:
         round:
           type: integer
           minimum: 1
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result_handle:
           type: string
           format: uuid
@@ -28670,6 +29400,16 @@ components:
           type: string
         hint_code:
           type: string
+        provenance:
+          $ref: '#/components/schemas/WorkerResultProvenance'
+          description: Host-recorded origin of the result.
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         policy_feedback:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerPolicyFeedback'
@@ -28994,6 +29734,11 @@ components:
           type: array
           items:
             type: string
+        carried_results:
+          description: Handles of the same worker's earlier results that landed with this one.
+          type: array
+          items:
+            type: string
         conflict_digest:
           type: array
           items:
@@ -29270,12 +30015,6 @@ components:
         - worker
         - person
         - host
-    WorkerInstructionStatus:
-      type: string
-      enum:
-        - applied
-        - queued
-        - not_applied
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -29316,6 +30055,15 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        started_by:
+          $ref: '#/components/schemas/WorkerRoundStartedBy'
+        next_round:
+          type: integer
+          minimum: 2
+          description: The round ordinal admitted in this round's settlement. Absent when none was admitted.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'
@@ -29340,7 +30088,8 @@ components:
         - seq
         - sender_role
         - body
-        - delivered
+        - read
+        - read_state
         - created_at
       additionalProperties: false
       properties:
@@ -29352,19 +30101,38 @@ components:
         round_ordinal:
           type: integer
           minimum: 1
+        opened_round:
+          type: integer
+          minimum: 1
+          description: Latest later round whose opening set carried this instruction.
         body:
           type: string
         artifact_ref:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
-        delivered:
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: '#/components/schemas/WorkerReplyState'
+          description: Reply request state when needs_reply is true.
+        read:
           type: boolean
-        instruction_status:
-          $ref: '#/components/schemas/WorkerInstructionStatus'
+          description: True exactly when read_at is present.
+        read_state:
+          $ref: '#/components/schemas/WorkerMessageReadState'
+        read_at:
+          x-go-type: string
+          type: string
+          format: date-time
+          description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: '#/components/schemas/WorkerMessageBlockReason'
+          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: string
           type: string
@@ -29397,6 +30165,11 @@ components:
           $ref: '#/components/schemas/WorkerState'
         reason:
           $ref: '#/components/schemas/WorkerStateReason'
+        results_ahead:
+          x-go-pointer: true
+          type: integer
+          minimum: 0
+          description: How many results may wait for the coordinator while the worker still starts its next round by itself.
         rounds:
           type: array
           items:
@@ -31402,6 +32175,7 @@ components:
         - model_catalog_refresh_failed
         - mcp_provider_unreachable
         - mcp_sync_failed
+        - mcp_confinement_unavailable
         - mcp_tool_pin_unreadable
         - mcp_id_required
         - mcp_transport_required
@@ -31515,6 +32289,7 @@ components:
         - sandbox_socket_path_refused
         - sandbox_socket_path_limit
         - sandbox_socket_path_changed
+        - confinement_unavailable
         - ask_user_rejected
         - workflow_validation_failed
         - managed_secret_not_found
@@ -33877,6 +34652,10 @@ components:
         worker_id:
           type: string
           format: uuid
+        worker_record_id:
+          type: string
+          format: uuid
+          description: Durable worker record identity. Older stored dispatches may omit it.
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.
@@ -34829,6 +35608,16 @@ components:
         view:
           x-go-pointer: true
           $ref: '#/components/schemas/ViewContext'
+    WorkerRoundNextRefused:
+      type: string
+      description: Why a next round called for at settlement was not admitted.
+      enum:
+        - spend_limit
+        - workflow_stopped
+        - approval_withdrawn
+        - results_waiting
+        - result_unsealed
+        - write_overlap
     NavigationStatus:
       type: string
       enum:
@@ -35275,6 +36064,7 @@ components:
       properties:
         changed_paths:
           type: array
+          description: On a settled round's result, the files changed since the worker's previous result.
           items:
             type: string
         changed:
@@ -35282,6 +36072,9 @@ components:
           $ref: '#/components/schemas/ChangedPathSummary'
         workspace_dirty:
           type: boolean
+        changes_in_recovery_folder:
+          type: boolean
+          description: A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
         mutation_tools:
           type: array
           items:
@@ -35296,6 +36089,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerDiffStat'
+    WorkerResultProvenance:
+      type: string
+      enum:
+        - complete_leg
+        - cancel_complete_leg
+        - decision_pending
+        - stopped
+        - report_missing
+        - spend_limit
     WorkerFailure:
       x-go-generate: true
       type: object
@@ -35333,6 +36135,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     ApprovalPathAccess:
       type: string
       enum:
@@ -35416,6 +36221,7 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
+        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.
@@ -37334,11 +38140,34 @@ components:
             - staged
             - installed
             - committed
+        recovery_code:
+          type: string
+          enum:
+            - draft_changed
+            - destination_not_empty
+            - cleanup_failed
+            - removal_conflict
+            - step_failed
+          description: Typed recovery state when a promotion step stopped and kept its phase.
         last_error:
           type: string
         updated_at:
           type: string
           format: date-time
+    ProjectPromotionResidual:
+      x-go-generate: true
+      type: object
+      required:
+        - code
+        - path
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum:
+            - unowned_draft_content
+        path:
+          type: string
     ProjectListResponse:
       x-go-generate: true
       type: object
@@ -43671,6 +44500,49 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerTask'
+    WorkerRoundStartedBy:
+      type: string
+      enum:
+        - dispatch
+        - instruction
+        - continuation
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+        - waiting
+        - answered
+        - ended
+    WorkerMessageReadState:
+      type: string
+      description: Whether a message's complete body reached its recipient's model.
+      enum:
+        - read
+        - unread
+        - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+        - screened
+    WorkerStopResponse:
+      x-go-generate: true
+      type: object
+      required:
+        - worker_id
+        - worker_name
+      additionalProperties: false
+      properties:
+        worker_id:
+          type: string
+          format: uuid
+          description: Durable worker record identity.
+        worker_name:
+          type: string
+          description: Canonical worker name on the session roster.
+        withdrawn:
+          type: boolean
+          description: True when a planned or waiting worker was withdrawn and closed.
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.
@@ -47891,6 +48763,7 @@ components:
         - resource_limit
         - preparation_failed
         - expired
+        - confinement_unavailable
     SourceViewFailure:
       x-go-generate: true
       type: object

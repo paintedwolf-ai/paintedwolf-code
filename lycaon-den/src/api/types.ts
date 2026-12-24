@@ -513,6 +513,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect or approve a scoped database export, import or checkpoint restoration */
+        post: operations["reviewSessionDatabaseArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/investigations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find committed tables eligible for a worker handoff */
+        get: operations["listSessionInvestigations"];
+        put?: never;
+        /** Copy one reviewed investigation into a new table */
+        post: operations["transferSessionInvestigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/rewind": {
         parameters: {
             query?: never;
@@ -809,6 +844,40 @@ export interface paths {
         get: operations["getSessionProgress"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List authorized chat database metadata and source preview dispositions */
+        get: operations["listSessionDatabases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect, explicitly apply or cancel one source edit proposal by digest */
+        post: operations["reviewSessionDatabase"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3476,6 +3545,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workers/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a worker
+         * @description Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn. Stopping a worker with nothing left to run succeeds and changes nothing.
+         */
+        post: operations["stopWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{id}/board": {
         parameters: {
             query?: never;
@@ -6079,6 +6168,69 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        InvestigationOffer: {
+            owner: string;
+            digest: string;
+            worker: string;
+            table: string;
+            adopt: boolean;
+            /** Format: int64 */
+            source_generation: number;
+            /** Format: int64 */
+            destination_generation: number;
+            partial: boolean;
+        };
+        InvestigationOptions: {
+            next_cursor?: string;
+            offers: components["schemas"]["InvestigationOffer"][];
+        };
+        InvestigationTransfer: {
+            /** @enum {string} */
+            action: "copy" | "check";
+            /** Format: uuid */
+            root_id: string;
+            adopt: boolean;
+            /** Format: uuid */
+            operation_id: string;
+            owner: string;
+            digest: string;
+            destination: string;
+        };
+        InvestigationReceipt: {
+            /** Format: int64 */
+            generation: number;
+            partial: boolean;
+        };
+        DatabaseArchiveRequest: {
+            /** @enum {string} */
+            action: "export" | "import" | "restore";
+            /** @enum {string} */
+            mode: "inspect" | "apply" | "check";
+            /** Format: uuid */
+            root_id: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: uuid */
+            operation_id: string;
+            table: string;
+            digest: string;
+            /** @description Base64 of the approved SQLite file for import */
+            image: string;
+        };
+        DatabaseArchiveResult: {
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            source_generation: number;
+            digest: string;
+            tables: string[];
+            sources: string[];
+            /** Format: int64 */
+            replaced_rows: number;
+            partial: boolean;
+            /** @description Base64 SQLite image only on approved export */
+            image: string;
+        };
         /** @description A human who acts on this host. Durable authorship names a person by id; the window or tab they used is a separate client id. */
         Person: {
             /** Format: uuid */
@@ -6237,7 +6389,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -6408,8 +6563,15 @@ export interface components {
             disposition_label?: string;
             /** @description Derived display label for workspace_state. */
             workspace_label?: string;
-            /** @description Worker messages not yet delivered to a coordinator turn. */
+            /** @description Worker messages not yet read by the coordinator. */
             unread_message_count?: number;
+            /** @description Open worker reply requests waiting for a coordinator answer. */
+            replies_waiting?: number;
+            /**
+             * Format: int64
+             * @description Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+             */
+            message_history_revision?: number;
             /**
              * Format: date-time
              * @description Most recent activity timestamp for recency ordering.
@@ -6723,6 +6885,8 @@ export interface components {
             /** @description True when a required local preparation child crossed the no-progress stall threshold. */
             stalled?: boolean;
         };
+        /** @enum {string} */
+        JobLiveness: "active" | "unknown";
         /**
          * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.
          * @enum {string}
@@ -6745,6 +6909,7 @@ export interface components {
              */
             end_offset: number;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             activity?: components["schemas"]["BackgroundProcessActivity"];
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
@@ -6756,6 +6921,7 @@ export interface components {
             output?: components["schemas"]["BackgroundProcessOutput"];
             process_id: string;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             stages?: components["schemas"]["BackgroundProcessStage"][];
             exit_code?: number;
             activity?: components["schemas"]["BackgroundProcessActivity"];
@@ -6787,6 +6953,7 @@ export interface components {
             process_id: string;
             chunks: components["schemas"]["BackgroundProcessChunk"][];
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             /** @description Earlier output was evicted from the host buffer or cut from this snapshot. */
             truncated?: boolean;
             exit_code?: number;
@@ -6833,6 +7000,7 @@ export interface components {
             stop_requested: boolean;
             /** @description True until the host has observed terminal process state. Wait for the process event instead of repeating stop. */
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
@@ -6858,6 +7026,7 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
         };
@@ -6877,10 +7046,11 @@ export interface components {
             /** Format: uuid */
             session_id: string;
             /** @enum {string} */
-            action: "started" | "ports_changed" | "ended";
+            action: "started" | "ports_changed" | "liveness_changed" | "ended";
             /** Format: int64 */
             revision: number;
             running: boolean;
+            liveness?: components["schemas"]["JobLiveness"];
             ports?: string[];
             exit_code?: number;
             termination_reason?: components["schemas"]["BackgroundProcessTerminationReason"];
@@ -7399,6 +7569,8 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
+            /** @description Typed residual state recorded when a completed promotion preserved unowned content at the old draft path. */
+            promotion_residual?: components["schemas"]["ProjectPromotionResidual"] | null;
             /**
              * Format: date-time
              * @description Newest activity_at among the project's sessions; null when it has none.
@@ -8649,7 +8821,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_continuation" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -9314,7 +9486,7 @@ export interface components {
             egress?: "proxy_only" | "direct" | "local_only";
             /** @description worker: the worker's role. */
             role?: string;
-            /** @description worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
+            /** @description worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
             state?: string;
             /**
              * Format: int64
@@ -9521,6 +9693,52 @@ export interface components {
             /** @description Producer session IDs for live artifacts in the project, newest first. */
             session_ids: string[];
         };
+        SessionDatabases: {
+            entries: components["schemas"]["SessionDatabase"][];
+        };
+        SessionDatabase: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            bytes: number;
+            last_commit: string;
+            partial: boolean;
+            read_only: boolean;
+            plans: components["schemas"]["DatabasePlan"][];
+        };
+        DatabaseImpact: {
+            table: string;
+            effect: string;
+            /** Format: int64 */
+            existing_rows: number;
+        };
+        DatabasePlan: {
+            proposal_id: string;
+            digest: string;
+            operation: string;
+            state: string;
+            files: number;
+            reason: string;
+            /** Format: int64 */
+            generation: number;
+            parameter_count: number;
+            impacts: components["schemas"]["DatabaseImpact"][];
+        };
+        DatabaseReviewRequest: {
+            /** Format: uuid */
+            root_id: string;
+            proposal_id: string;
+            digest: string;
+            action: string;
+        };
+        DatabaseReviewResult: {
+            plan: components["schemas"]["DatabasePlan"];
+            changes: components["schemas"]["ApprovalFileChange"][];
+        };
         ArtifactListResponse: {
             artifacts: components["schemas"]["ArtifactListItem"][];
             /** @description Opaque cursor for the next project artifact page; empty at the end. */
@@ -9562,6 +9780,10 @@ export interface components {
             worker_record_id?: string;
             worker_name?: string;
             round?: number;
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             /** Format: uuid */
             result_handle?: string;
             /** Format: uuid */
@@ -11048,6 +11270,12 @@ export interface components {
             response?: string;
             status?: string;
             hint_code?: string;
+            /** @description Host-recorded origin of the result. */
+            provenance?: components["schemas"]["WorkerResultProvenance"];
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
             /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
             report_evaluated?: boolean;
@@ -11185,6 +11413,8 @@ export interface components {
             promote_after?: string[];
             /** @description Handles of results these changes must land before. */
             blocked_by?: string[];
+            /** @description Handles of the same worker's earlier results that landed with this one. */
+            carried_results?: string[];
             conflict_digest?: components["schemas"]["WorkerPromoteConflictDigest"][];
             conflicts?: components["schemas"]["WorkerMergeConflict"][];
             overlay_intent?: components["schemas"]["WorkerOverlayIntent"];
@@ -11332,8 +11562,6 @@ export interface components {
         };
         /** @enum {string} */
         WorkerMessageSenderRole: "coordinator" | "worker" | "person" | "host";
-        /** @enum {string} */
-        WorkerInstructionStatus: "applied" | "queued" | "not_applied";
         WorkerHistoryRound: {
             ordinal: number;
             /**
@@ -11353,6 +11581,11 @@ export interface components {
             review_of?: string;
             /** @description The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded. */
             brief?: string;
+            started_by?: components["schemas"]["WorkerRoundStartedBy"];
+            /** @description The round ordinal admitted in this round's settlement. Absent when none was admitted. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -11365,12 +11598,25 @@ export interface components {
             seq: number;
             sender_role: components["schemas"]["WorkerMessageSenderRole"];
             round_ordinal?: number;
+            /** @description Latest later round whose opening set carried this instruction. */
+            opened_round?: number;
             body: string;
             artifact_ref?: string;
             needs_reply?: boolean;
-            reply_to_seq?: number;
-            delivered: boolean;
-            instruction_status?: components["schemas"]["WorkerInstructionStatus"];
+            /** @description Earlier message numbers this message answers. */
+            reply_to?: number[];
+            /** @description Reply request state when needs_reply is true. */
+            reply_state?: components["schemas"]["WorkerReplyState"];
+            /** @description True exactly when read_at is present. */
+            read: boolean;
+            read_state: components["schemas"]["WorkerMessageReadState"];
+            /**
+             * Format: date-time
+             * @description When the recipient's model read the complete body; absent until read.
+             */
+            read_at?: string;
+            /** @description Why the message could not be shown whole when read_state is blocked. */
+            blocked_reason?: components["schemas"]["WorkerMessageBlockReason"];
             /** Format: date-time */
             created_at: string;
         };
@@ -11384,6 +11630,8 @@ export interface components {
             child_session_id?: string;
             state: components["schemas"]["WorkerState"];
             reason?: components["schemas"]["WorkerStateReason"];
+            /** @description How many results may wait for the coordinator while the worker still starts its next round by itself. */
+            results_ahead?: number;
             rounds: components["schemas"]["WorkerHistoryRound"][];
             messages: components["schemas"]["WorkerHistoryMessage"][];
             before?: number;
@@ -12060,7 +12308,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -13063,6 +13311,11 @@ export interface components {
         WorkerDispatch: {
             /** Format: uuid */
             worker_id: string;
+            /**
+             * Format: uuid
+             * @description Durable worker record identity. Older stored dispatches may omit it.
+             */
+            worker_record_id?: string;
             /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
             label?: string;
             /** Format: uuid */
@@ -13503,6 +13756,11 @@ export interface components {
             truncated: boolean;
             view?: components["schemas"]["ViewContext"];
         };
+        /**
+         * @description Why a next round called for at settlement was not admitted.
+         * @enum {string}
+         */
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap";
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
         /**
@@ -13727,14 +13985,19 @@ export interface components {
             deletions: number;
         };
         WorkerChangeReport: {
+            /** @description On a settled round's result, the files changed since the worker's previous result. */
             changed_paths?: string[];
             changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
+            /** @description A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result. */
+            changes_in_recovery_folder?: boolean;
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;
             diff_stat?: components["schemas"]["WorkerDiffStat"][];
         };
+        /** @enum {string} */
+        WorkerResultProvenance: "complete_leg" | "cancel_complete_leg" | "decision_pending" | "stopped" | "report_missing" | "spend_limit";
         /** @description Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices. */
         WorkerFailure: {
             code?: string;
@@ -13757,6 +14020,8 @@ export interface components {
             scope?: components["schemas"]["NoticeScope"];
             /** @description Which declared resolution produced `tier`/`scope`. */
             resolution?: string;
+            /** @description Policy refusal that prevented a settlement-admitted round from claiming. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
         };
         /** @enum {string} */
         ApprovalPathAccess: "read" | "write";
@@ -13781,7 +14046,7 @@ export interface components {
          * @description What one reviewed target of an approval subject is.
          * @enum {string}
          */
-        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
         /**
          * @description Registry identity the host resolved for a package target.
          * @enum {string}
@@ -14592,9 +14857,19 @@ export interface components {
             init_git: boolean;
             /** @enum {string} */
             phase: "queued" | "staged" | "installed" | "committed";
+            /**
+             * @description Typed recovery state when a promotion step stopped and kept its phase.
+             * @enum {string}
+             */
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
             last_error: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        ProjectPromotionResidual: {
+            /** @enum {string} */
+            code: "unowned_draft_content";
+            path: string;
         };
         ProjectListResponse: {
             projects: components["schemas"]["Project"][];
@@ -17519,6 +17794,34 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
+        /** @enum {string} */
+        WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
+        /**
+         * @description Lifecycle state of a message's reply request.
+         * @enum {string}
+         */
+        WorkerReplyState: "waiting" | "answered" | "ended";
+        /**
+         * @description Whether a message's complete body reached its recipient's model.
+         * @enum {string}
+         */
+        WorkerMessageReadState: "read" | "unread" | "blocked";
+        /**
+         * @description Why a message could not be shown whole to its recipient.
+         * @enum {string}
+         */
+        WorkerMessageBlockReason: "screened";
+        WorkerStopResponse: {
+            /**
+             * Format: uuid
+             * @description Durable worker record identity.
+             */
+            worker_id: string;
+            /** @description Canonical worker name on the session roster. */
+            worker_name: string;
+            /** @description True when a planned or waiting worker was withdrawn and closed. */
+            withdrawn?: boolean;
+        };
         /**
          * @description Derived workspace state for this worker.
          * @enum {string}
@@ -19247,7 +19550,7 @@ export interface components {
          * @description Closed failure classification for a source view that could not be prepared or retained.
          * @enum {string}
          */
-        SourceViewFailureCode: "unavailable" | "resource_limit" | "preparation_failed" | "expired";
+        SourceViewFailureCode: "unavailable" | "resource_limit" | "preparation_failed" | "expired" | "confinement_unavailable";
         SourceViewFailure: {
             code: components["schemas"]["SourceViewFailureCode"];
             message: string;
@@ -21503,7 +21806,7 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
-            /** @description Prompt or project attachment storage is unavailable */
+            /** @description Prompt or project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21580,6 +21883,114 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reviewSessionDatabaseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Review details or final operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseArchiveResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionInvestigations: {
+        parameters: {
+            query: {
+                root_id: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized parent and worker transfers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSessionInvestigation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvestigationTransfer"];
+            };
+        };
+        responses: {
+            /** @description Committed destination generation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
     };
@@ -21615,6 +22026,15 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -22021,6 +22441,63 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Committed metadata without SQL, query rows or private paths */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDatabases"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reviewSessionDatabase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact source diff for review or settled disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseReviewResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             default: components["responses"]["Error"];
         };
     };
@@ -24537,6 +25014,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24811,6 +25297,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24898,6 +25393,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24942,6 +25446,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -24991,6 +25504,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25043,6 +25565,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25095,6 +25626,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25222,6 +25762,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25271,6 +25820,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25315,6 +25873,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25372,6 +25939,15 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25424,6 +26000,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            /** @description Required process confinement is unavailable on this host (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25484,7 +26069,15 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Required subsystem or process confinement is unavailable (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -25539,7 +26132,7 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
-            /** @description Project attachment storage is unavailable */
+            /** @description Project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -27067,7 +27660,7 @@ export interface operations {
             };
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
-            /** @description File briefings are stopping with the engine (file_briefing_unavailable) */
+            /** @description File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -27133,7 +27726,7 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
-            /** @description File briefings are stopping with the engine (file_briefing_unavailable) */
+            /** @description File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -28859,6 +29452,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    stopWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["WorkerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Worker stopped */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerStopResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     getBoard: {
         parameters: {
             query: {
@@ -29808,7 +30427,15 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description MCP provider is unreachable (mcp_provider_unreachable) or required process confinement is unavailable (confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -32810,7 +33437,15 @@ export interface operations {
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -32858,7 +33493,15 @@ export interface operations {
             422: components["responses"]["UnprocessableContent"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -32896,7 +33539,15 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -32933,7 +33584,15 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["BadGateway"];
-            503: components["responses"]["ServiceUnavailable"];
+            /** @description Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -34751,6 +35410,12 @@ export interface operations {
 // ---------------------------------------------------------------------------
 // Flat named exports — call sites import these names directly.
 // ---------------------------------------------------------------------------
+export type InvestigationOffer = components["schemas"]["InvestigationOffer"];
+export type InvestigationOptions = components["schemas"]["InvestigationOptions"];
+export type InvestigationTransfer = components["schemas"]["InvestigationTransfer"];
+export type InvestigationReceipt = components["schemas"]["InvestigationReceipt"];
+export type DatabaseArchiveRequest = components["schemas"]["DatabaseArchiveRequest"];
+export type DatabaseArchiveResult = components["schemas"]["DatabaseArchiveResult"];
 export type Person = components["schemas"]["Person"];
 export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
@@ -34804,6 +35469,7 @@ export type LLMTokenCounts = components["schemas"]["LLMTokenCounts"];
 export type CoordinatorLoopProgress = components["schemas"]["CoordinatorLoopProgress"];
 export type LLMCallEvent = components["schemas"]["LLMCallEvent"];
 export type ActivityEvent = components["schemas"]["ActivityEvent"];
+export type JobLiveness = components["schemas"]["JobLiveness"];
 export type BackgroundProcessTerminationReason = components["schemas"]["BackgroundProcessTerminationReason"];
 export type BackgroundProcessActivity = components["schemas"]["BackgroundProcessActivity"];
 export type BackgroundProcessEvent = components["schemas"]["BackgroundProcessEvent"];
@@ -35063,6 +35729,12 @@ export type ExternalAccessDirectScope = components["schemas"]["ExternalAccessDir
 export type ExternalAccessDetection = components["schemas"]["ExternalAccessDetection"];
 export type ArtifactListItem = components["schemas"]["ArtifactListItem"];
 export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
+export type SessionDatabases = components["schemas"]["SessionDatabases"];
+export type SessionDatabase = components["schemas"]["SessionDatabase"];
+export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
+export type DatabasePlan = components["schemas"]["DatabasePlan"];
+export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];
+export type DatabaseReviewResult = components["schemas"]["DatabaseReviewResult"];
 export type ArtifactListResponse = components["schemas"]["ArtifactListResponse"];
 export type WorkerSummaryStatus = components["schemas"]["WorkerSummaryStatus"];
 export type WorkerBlockerClass = components["schemas"]["WorkerBlockerClass"];
@@ -35232,7 +35904,6 @@ export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathSt
 export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
-export type WorkerInstructionStatus = components["schemas"]["WorkerInstructionStatus"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];
 export type WorkerHistoryMessage = components["schemas"]["WorkerHistoryMessage"];
 export type WorkerHistoryResponse = components["schemas"]["WorkerHistoryResponse"];
@@ -35438,6 +36109,7 @@ export type NavigationEntryKind = components["schemas"]["NavigationEntryKind"];
 export type NavigationTarget = components["schemas"]["NavigationTarget"];
 export type ViewWorkerFile = components["schemas"]["ViewWorkerFile"];
 export type SourceContext = components["schemas"]["SourceContext"];
+export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type NavigationStatus = components["schemas"]["NavigationStatus"];
 export type NavigationUnavailableReason = components["schemas"]["NavigationUnavailableReason"];
 export type NavigationReference = components["schemas"]["NavigationReference"];
@@ -35463,6 +36135,7 @@ export type ChangedPathGroup = components["schemas"]["ChangedPathGroup"];
 export type ChangedPathSummary = components["schemas"]["ChangedPathSummary"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
+export type WorkerResultProvenance = components["schemas"]["WorkerResultProvenance"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
@@ -35548,6 +36221,7 @@ export type ChatVault = components["schemas"]["ChatVault"];
 export type LockVaultRequest = components["schemas"]["LockVaultRequest"];
 export type LockVaultResponse = components["schemas"]["LockVaultResponse"];
 export type ProjectPromotion = components["schemas"]["ProjectPromotion"];
+export type ProjectPromotionResidual = components["schemas"]["ProjectPromotionResidual"];
 export type ProjectListResponse = components["schemas"]["ProjectListResponse"];
 export type CloneProjectRequest = components["schemas"]["CloneProjectRequest"];
 export type FolderDetectProject = components["schemas"]["FolderDetectProject"];
@@ -35783,6 +36457,11 @@ export type WorkflowTopologyLeg = components["schemas"]["WorkflowTopologyLeg"];
 export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
+export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
+export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
+export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
+export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];
+export type WorkerStopResponse = components["schemas"]["WorkerStopResponse"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];

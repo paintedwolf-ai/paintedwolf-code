@@ -26,8 +26,12 @@ type ChangedPathEntry = {
   basename: string;
 };
 
-/** The round's own changed paths; the drawer's job also contributes its live and settled paths. */
+/**
+ * The files a settled result records as changed since the worker's previous result. Until the
+ * round has that record, its report and the drawer job's live paths stand in.
+ */
 function collectChangedPaths(worker: WorkerTask, round: WorkerHistoryRound, isDrawerJob: boolean): string[] {
+  const recorded = round.result?.change_report;
   const seen = new Set<string>();
   const out: string[] = [];
   const pushAll = (items?: readonly string[]) => {
@@ -39,7 +43,10 @@ function collectChangedPaths(worker: WorkerTask, round: WorkerHistoryRound, isDr
       out.push(trimmed);
     }
   };
-  pushAll(round.result?.change_report?.changed_paths);
+  if (recorded) {
+    pushAll(recorded.changed_paths);
+    return out;
+  }
   pushAll(round.result?.completion_report?.files_modified);
   if (isDrawerJob) {
     pushAll(worker.touched_paths);
@@ -191,7 +198,11 @@ export function WorkerRoundEntryActions(props: Props) {
 
       <Show when={changedPaths().length > 0}>
         <section class="den-worker-changed-paths" data-testid="worker-changed-paths">
-          <h4 class="den-worker-transcript-coordination-heading">Changed paths</h4>
+          <h4 class="den-worker-transcript-coordination-heading">
+            {props.round.ordinal > 1 && props.round.result?.change_report
+              ? "Changed since the previous result"
+              : "Changed paths"}
+          </h4>
           <ul class="den-worker-history-list">
             <For each={changedPaths()}>
               {(entry) => (

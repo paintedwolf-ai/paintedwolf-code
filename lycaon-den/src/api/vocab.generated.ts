@@ -138,6 +138,7 @@ import type {
   InvocationRecoveryPolicy,
   InvocationReversibility,
   InvocationStatus,
+  JobLiveness,
   LLMCallStatus,
   LLMCallTerminalCause,
   LLMCallWaitPhase,
@@ -298,15 +299,20 @@ import type {
   WorkerBlockerClass,
   WorkerDependencyState,
   WorkerInstructOutcome,
-  WorkerInstructionStatus,
   WorkerMergeStatus,
+  WorkerMessageBlockReason,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
   WorkerPromoteOrderKind,
   WorkerPromotePathOutcome,
   WorkerPromoteResolutionAction,
+  WorkerReplyState,
   WorkerResultDisposition,
+  WorkerResultProvenance,
   WorkerRosterWorkspaceState,
+  WorkerRoundNextRefused,
+  WorkerRoundStartedBy,
   WorkerState,
   WorkerStateReason,
   WorkerStatus,
@@ -662,6 +668,7 @@ export const API_ERROR_CODE = {
   MODEL_CATALOG_REFRESH_FAILED: "model_catalog_refresh_failed",
   MCP_PROVIDER_UNREACHABLE: "mcp_provider_unreachable",
   MCP_SYNC_FAILED: "mcp_sync_failed",
+  MCP_CONFINEMENT_UNAVAILABLE: "mcp_confinement_unavailable",
   MCP_TOOL_PIN_UNREADABLE: "mcp_tool_pin_unreadable",
   MCP_ID_REQUIRED: "mcp_id_required",
   MCP_TRANSPORT_REQUIRED: "mcp_transport_required",
@@ -775,6 +782,7 @@ export const API_ERROR_CODE = {
   SANDBOX_SOCKET_PATH_REFUSED: "sandbox_socket_path_refused",
   SANDBOX_SOCKET_PATH_LIMIT: "sandbox_socket_path_limit",
   SANDBOX_SOCKET_PATH_CHANGED: "sandbox_socket_path_changed",
+  CONFINEMENT_UNAVAILABLE: "confinement_unavailable",
   ASK_USER_REJECTED: "ask_user_rejected",
   WORKFLOW_VALIDATION_FAILED: "workflow_validation_failed",
   MANAGED_SECRET_NOT_FOUND: "managed_secret_not_found",
@@ -1000,6 +1008,7 @@ export const APPROVAL_TARGET_KIND = {
   KEY_MATERIAL: "key_material",
   CONTROL_PLANE_READ: "control_plane_read",
   CONTROL_PLANE_WRITE: "control_plane_write",
+  RECORDS: "records",
 } as const satisfies Record<string, ApprovalTargetKind>;
 
 export const ARTIFACT_CHANGE_OP = {
@@ -1839,6 +1848,11 @@ export const INVOCATION_STATUS = {
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, InvocationStatus>;
 
+export const JOB_LIVENESS = {
+  ACTIVE: "active",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, JobLiveness>;
+
 export const LLM_CALL_STATUS = {
   ACTIVE: "active",
   OK: "ok",
@@ -2051,6 +2065,7 @@ export const MESSAGE_KIND = {
   HOST_SECRET_REDACTION_NOTICE: "host_secret_redaction_notice",
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
+  WORKER_CONTINUATION: "worker_continuation",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   CLOSEOUT_BLOCKED: "closeout_blocked",
 } as const satisfies Record<string, MessageKind>;
@@ -2711,6 +2726,7 @@ export const SOURCE_VIEW_FAILURE_CODE = {
   RESOURCE_LIMIT: "resource_limit",
   PREPARATION_FAILED: "preparation_failed",
   EXPIRED: "expired",
+  CONFINEMENT_UNAVAILABLE: "confinement_unavailable",
 } as const satisfies Record<string, SourceViewFailureCode>;
 
 export const SOURCE_VIEW_KIND = {
@@ -3097,12 +3113,6 @@ export const WORKER_INSTRUCT_OUTCOME = {
   STARTED: "started",
 } as const satisfies Record<string, WorkerInstructOutcome>;
 
-export const WORKER_INSTRUCTION_STATUS = {
-  APPLIED: "applied",
-  QUEUED: "queued",
-  NOT_APPLIED: "not_applied",
-} as const satisfies Record<string, WorkerInstructionStatus>;
-
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",
   APPLYING: "applying",
@@ -3112,6 +3122,16 @@ export const WORKER_MERGE_STATUS = {
   REJECTED: "rejected",
   ABORTED: "aborted",
 } as const satisfies Record<string, WorkerMergeStatus>;
+
+export const WORKER_MESSAGE_BLOCK_REASON = {
+  SCREENED: "screened",
+} as const satisfies Record<string, WorkerMessageBlockReason>;
+
+export const WORKER_MESSAGE_READ_STATE = {
+  READ: "read",
+  UNREAD: "unread",
+  BLOCKED: "blocked",
+} as const satisfies Record<string, WorkerMessageReadState>;
 
 export const WORKER_MESSAGE_SENDER_ROLE = {
   COORDINATOR: "coordinator",
@@ -3147,6 +3167,12 @@ export const WORKER_PROMOTE_RESOLUTION_ACTION = {
   KEEP_BOTH: "keep_both",
 } as const satisfies Record<string, WorkerPromoteResolutionAction>;
 
+export const WORKER_REPLY_STATE = {
+  WAITING: "waiting",
+  ANSWERED: "answered",
+  ENDED: "ended",
+} as const satisfies Record<string, WorkerReplyState>;
+
 export const WORKER_RESULT_DISPOSITION = {
   UNACCOUNTED: "unaccounted",
   ACCOUNTED: "accounted",
@@ -3156,6 +3182,15 @@ export const WORKER_RESULT_DISPOSITION = {
   SHELVED: "shelved",
 } as const satisfies Record<string, WorkerResultDisposition>;
 
+export const WORKER_RESULT_PROVENANCE = {
+  COMPLETE_LEG: "complete_leg",
+  CANCEL_COMPLETE_LEG: "cancel_complete_leg",
+  DECISION_PENDING: "decision_pending",
+  STOPPED: "stopped",
+  REPORT_MISSING: "report_missing",
+  SPEND_LIMIT: "spend_limit",
+} as const satisfies Record<string, WorkerResultProvenance>;
+
 export const WORKER_ROSTER_WORKSPACE_STATE = {
   SHARED: "shared",
   RETAINED: "retained",
@@ -3164,6 +3199,21 @@ export const WORKER_ROSTER_WORKSPACE_STATE = {
   RESET: "reset",
   RECOVERING: "recovering",
 } as const satisfies Record<string, WorkerRosterWorkspaceState>;
+
+export const WORKER_ROUND_NEXT_REFUSED = {
+  SPEND_LIMIT: "spend_limit",
+  WORKFLOW_STOPPED: "workflow_stopped",
+  APPROVAL_WITHDRAWN: "approval_withdrawn",
+  RESULTS_WAITING: "results_waiting",
+  RESULT_UNSEALED: "result_unsealed",
+  WRITE_OVERLAP: "write_overlap",
+} as const satisfies Record<string, WorkerRoundNextRefused>;
+
+export const WORKER_ROUND_STARTED_BY = {
+  DISPATCH: "dispatch",
+  INSTRUCTION: "instruction",
+  CONTINUATION: "continuation",
+} as const satisfies Record<string, WorkerRoundStartedBy>;
 
 export const WORKER_STATE = {
   PLANNED: "planned",

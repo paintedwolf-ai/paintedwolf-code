@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability/cmddiag"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -62,6 +63,10 @@ func (s *stubMergeQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	}
 	cp := *s.task
 	return &cp, true
+}
+
+func (s *stubMergeQueue) Lineage(context.Context, string, string) (*resultlineage.Lineage, error) {
+	return resultlineage.New([]resultlineage.Result{{JobID: s.task.ID, Status: s.task.MergeStatus}}, nil), nil
 }
 
 func (s *stubMergeQueue) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
@@ -95,8 +100,8 @@ func (s *stubMergeStore) SetMergeStatus(context.Context, string, api.WorkerMerge
 func (s *stubMergeStore) SetMergeStatuses(context.Context, []worker.MergeStatusUpdate) error {
 	return nil
 }
-func (s *stubMergeStore) LaterRounds(context.Context, string) ([]string, bool, error) {
-	return nil, false, nil
+func (s *stubMergeStore) WorkerBusy(context.Context, string) (bool, error) {
+	return false, nil
 }
 func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker.PromotionCommit) error {
 	s.commits++
@@ -304,7 +309,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 	testutil.FailErr(t, "seed app.go", os.WriteFile(filepath.Join(editRoot, "app.go"), []byte("line1\nline2\n"), 0o644))
 	proj := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: editRoot, IsPrimary: true}}}
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	editSvc := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj})
+	editSvc := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj}, documentcore.New)
 	t.Cleanup(func() { _ = editSvc.Close(context.Background()) })
 
 	doc, ok, err := editSvc.OpenText(ctx, projectID, sourcebranch.Trunk, rootID, "app.go")

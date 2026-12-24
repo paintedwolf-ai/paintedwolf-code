@@ -120,7 +120,7 @@ type ActionFact struct {
 	Egress string `json:"egress,omitempty"`
 	// worker: the worker's role.
 	Role string `json:"role,omitempty"`
-	// worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
+	// worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
 	State string `json:"state,omitempty"`
 	// budget: amount used.
 	Used int64 `json:"used,omitempty"`
@@ -1137,6 +1137,7 @@ type BackgroundProcess struct {
 	Output            *BackgroundProcessOutput           `json:"output,omitempty"`
 	ProcessID         string                             `json:"process_id"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	Stages            []BackgroundProcessStage           `json:"stages,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
@@ -1166,6 +1167,7 @@ type BackgroundProcessEvent struct {
 	// Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
 	EndOffset         int64                              `json:"end_offset"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
@@ -1194,6 +1196,7 @@ type BackgroundProcessOutput struct {
 	ProcessID string                   `json:"process_id"`
 	Chunks    []BackgroundProcessChunk `json:"chunks"`
 	Running   bool                     `json:"running"`
+	Liveness  JobLiveness              `json:"liveness,omitempty"`
 	// Earlier output was evicted from the host buffer or cut from this snapshot.
 	Truncated         bool                               `json:"truncated,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
@@ -1229,6 +1232,7 @@ type BackgroundProcessStopResult struct {
 	StopRequested bool `json:"stop_requested"`
 	// True until the host has observed terminal process state. Wait for the process event instead of repeating stop.
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 }
@@ -1533,8 +1537,12 @@ type BoardWorker struct {
 	DispositionLabel string `json:"disposition_label,omitempty"`
 	// Derived display label for workspace_state.
 	WorkspaceLabel string `json:"workspace_label,omitempty"`
-	// Worker messages not yet delivered to a coordinator turn.
+	// Worker messages not yet read by the coordinator.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
+	// Open worker reply requests waiting for a coordinator answer.
+	RepliesWaiting int `json:"replies_waiting,omitempty"`
+	// Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+	MessageHistoryRevision int64 `json:"message_history_revision,omitempty"`
 	// Most recent activity timestamp for recency ordering.
 	UpdatedAt      string   `json:"updated_at,omitempty"`
 	ReadPaths      []string `json:"read_paths,omitempty"`
@@ -3687,6 +3695,99 @@ type CurrentComparisonSource struct {
 	WorktreeID string `json:"worktree_id,omitempty"`
 	Path       string `json:"path,omitempty"`
 	DecodeAs   string `json:"decode_as,omitempty"`
+}
+
+// DatabaseArchiveRequest
+type DatabaseArchiveRequest struct {
+	Action      string `json:"action"`
+	Mode        string `json:"mode"`
+	RootID      string `json:"root_id"`
+	Generation  int64  `json:"generation"`
+	OperationID string `json:"operation_id"`
+	Table       string `json:"table"`
+	Digest      string `json:"digest"`
+	// Base64 of the approved SQLite file for import
+	Image string `json:"image"`
+}
+
+// DatabaseArchiveResult
+type DatabaseArchiveResult struct {
+	Generation       int64    `json:"generation"`
+	SourceGeneration int64    `json:"source_generation"`
+	Digest           string   `json:"digest"`
+	Tables           []string `json:"tables"`
+	Sources          []string `json:"sources"`
+	ReplacedRows     int64    `json:"replaced_rows"`
+	Partial          bool     `json:"partial"`
+	// Base64 SQLite image only on approved export
+	Image string `json:"image"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseArchiveResult
+	value := wire(v)
+	if value.Tables == nil {
+		value.Tables = []string{}
+	}
+	if value.Sources == nil {
+		value.Sources = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseImpact
+type DatabaseImpact struct {
+	Table        string `json:"table"`
+	Effect       string `json:"effect"`
+	ExistingRows int64  `json:"existing_rows"`
+}
+
+// DatabasePlan
+type DatabasePlan struct {
+	ProposalID     string           `json:"proposal_id"`
+	Digest         string           `json:"digest"`
+	Operation      string           `json:"operation"`
+	State          string           `json:"state"`
+	Files          int              `json:"files"`
+	Reason         string           `json:"reason"`
+	Generation     int64            `json:"generation"`
+	ParameterCount int              `json:"parameter_count"`
+	Impacts        []DatabaseImpact `json:"impacts"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabasePlan) MarshalJSON() ([]byte, error) {
+	type wire DatabasePlan
+	value := wire(v)
+	if value.Impacts == nil {
+		value.Impacts = []DatabaseImpact{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewRequest
+type DatabaseReviewRequest struct {
+	RootID     string `json:"root_id"`
+	ProposalID string `json:"proposal_id"`
+	Digest     string `json:"digest"`
+	Action     string `json:"action"`
+}
+
+// DatabaseReviewResult
+type DatabaseReviewResult struct {
+	Plan    DatabasePlan         `json:"plan"`
+	Changes []ApprovalFileChange `json:"changes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseReviewResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseReviewResult
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []ApprovalFileChange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // DenPerfEvent
@@ -5856,6 +5957,51 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InvestigationOffer
+type InvestigationOffer struct {
+	Owner                 string `json:"owner"`
+	Digest                string `json:"digest"`
+	Worker                string `json:"worker"`
+	Table                 string `json:"table"`
+	Adopt                 bool   `json:"adopt"`
+	SourceGeneration      int64  `json:"source_generation"`
+	DestinationGeneration int64  `json:"destination_generation"`
+	Partial               bool   `json:"partial"`
+}
+
+// InvestigationOptions
+type InvestigationOptions struct {
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Offers     []InvestigationOffer `json:"offers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvestigationOptions) MarshalJSON() ([]byte, error) {
+	type wire InvestigationOptions
+	value := wire(v)
+	if value.Offers == nil {
+		value.Offers = []InvestigationOffer{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// InvestigationReceipt
+type InvestigationReceipt struct {
+	Generation int64 `json:"generation"`
+	Partial    bool  `json:"partial"`
+}
+
+// InvestigationTransfer
+type InvestigationTransfer struct {
+	Action      string `json:"action"`
+	RootID      string `json:"root_id"`
+	Adopt       bool   `json:"adopt"`
+	OperationID string `json:"operation_id"`
+	Owner       string `json:"owner"`
+	Digest      string `json:"digest"`
+	Destination string `json:"destination"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -7220,6 +7366,8 @@ type Project struct {
 	IsDraft bool `json:"is_draft"`
 	// Durable save-to-folder progress, or null when no transition is active.
 	Promotion *ProjectPromotion `json:"promotion"`
+	// Typed residual state recorded when a completed promotion preserved unowned content at the old draft path.
+	PromotionResidual *ProjectPromotionResidual `json:"promotion_residual,omitempty"`
 	// Product-render VisualArtifact id for the home-page project card (capture or render).
 	CoverArtifactID *string `json:"cover_artifact_id,omitempty"`
 	// Root session id for fetching cover bytes via GET /v1/sessions/{id}/artifacts/{artifact_id}.
@@ -7277,6 +7425,7 @@ type ProjectBackgroundEvent struct {
 	Action            string                             `json:"action"`
 	Revision          int64                              `json:"revision"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	Ports             []string                           `json:"ports,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
@@ -7300,6 +7449,7 @@ type ProjectBackgroundProcess struct {
 	StartedAt         time.Time                          `json:"started_at"`
 	EndedAt           *time.Time                         `json:"ended_at,omitempty"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 }
@@ -7391,11 +7541,19 @@ func (v ProjectListResponse) MarshalJSON() ([]byte, error) {
 
 // ProjectPromotion
 type ProjectPromotion struct {
-	DestinationPath string    `json:"destination_path"`
-	InitGit         bool      `json:"init_git"`
-	Phase           string    `json:"phase"`
-	LastError       string    `json:"last_error"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	DestinationPath string `json:"destination_path"`
+	InitGit         bool   `json:"init_git"`
+	Phase           string `json:"phase"`
+	// Typed recovery state when a promotion step stopped and kept its phase.
+	RecoveryCode string    `json:"recovery_code,omitempty"`
+	LastError    string    `json:"last_error"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// ProjectPromotionResidual
+type ProjectPromotionResidual struct {
+	Code string `json:"code"`
+	Path string `json:"path"`
 }
 
 // ProjectRemovalAssessment
@@ -9525,6 +9683,44 @@ type SessionContextResponse struct {
 	BudgetRemaining      int `json:"budget_remaining"`
 	CompactionGeneration int `json:"compaction_generation"`
 	OversizedChunks      int `json:"oversized_chunks"`
+}
+
+// SessionDatabase
+type SessionDatabase struct {
+	RootID     string         `json:"root_id"`
+	Label      string         `json:"label"`
+	Name       string         `json:"name"`
+	Generation int64          `json:"generation"`
+	Bytes      int64          `json:"bytes"`
+	LastCommit string         `json:"last_commit"`
+	Partial    bool           `json:"partial"`
+	ReadOnly   bool           `json:"read_only"`
+	Plans      []DatabasePlan `json:"plans"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabase) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabase
+	value := wire(v)
+	if value.Plans == nil {
+		value.Plans = []DatabasePlan{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// SessionDatabases
+type SessionDatabases struct {
+	Entries []SessionDatabase `json:"entries"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabases) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabases
+	value := wire(v)
+	if value.Entries == nil {
+		value.Entries = []SessionDatabase{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SessionEvent
@@ -13050,13 +13246,16 @@ type WebResearchWarmActivity struct {
 
 // WorkerChangeReport
 type WorkerChangeReport struct {
+	// On a settled round's result, the files changed since the worker's previous result.
 	ChangedPaths   []string            `json:"changed_paths,omitempty"`
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	MutationTools  []string            `json:"mutation_tools,omitempty"`
-	SurveyTools    []string            `json:"survey_tools,omitempty"`
-	ReceiptCount   int                 `json:"receipt_count,omitempty"`
-	DiffStat       []WorkerDiffStat    `json:"diff_stat,omitempty"`
+	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+	ChangesInRecoveryFolder bool             `json:"changes_in_recovery_folder,omitempty"`
+	MutationTools           []string         `json:"mutation_tools,omitempty"`
+	SurveyTools             []string         `json:"survey_tools,omitempty"`
+	ReceiptCount            int              `json:"receipt_count,omitempty"`
+	DiffStat                []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
@@ -13154,6 +13353,8 @@ type WorkerDiffStat struct {
 // WorkerDispatch
 type WorkerDispatch struct {
 	WorkerID string `json:"worker_id"`
+	// Durable worker record identity. Older stored dispatches may omit it.
+	WorkerRecordID string `json:"worker_record_id,omitempty"`
 	// Roster display label at dispatch. Older stored dispatches may omit it.
 	Label          string `json:"label,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
@@ -13222,6 +13423,8 @@ type WorkerFailure struct {
 	Scope NoticeScope `json:"scope,omitempty"`
 	// Which declared resolution produced `tier`/`scope`.
 	Resolution string `json:"resolution,omitempty"`
+	// Policy refusal that prevented a settlement-admitted round from claiming.
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
 }
 
 // WorkerFindingDisposition
@@ -13236,31 +13439,43 @@ type WorkerFindingDisposition struct {
 
 // WorkerHistoryMessage
 type WorkerHistoryMessage struct {
-	Seq               int                     `json:"seq"`
-	SenderRole        WorkerMessageSenderRole `json:"sender_role"`
-	RoundOrdinal      int                     `json:"round_ordinal,omitempty"`
-	Body              string                  `json:"body"`
-	ArtifactRef       string                  `json:"artifact_ref,omitempty"`
-	NeedsReply        bool                    `json:"needs_reply,omitempty"`
-	ReplyToSeq        int                     `json:"reply_to_seq,omitempty"`
-	Delivered         bool                    `json:"delivered"`
-	InstructionStatus WorkerInstructionStatus `json:"instruction_status,omitempty"`
-	CreatedAt         string                  `json:"created_at"`
+	Seq          int                     `json:"seq"`
+	SenderRole   WorkerMessageSenderRole `json:"sender_role"`
+	RoundOrdinal int                     `json:"round_ordinal,omitempty"`
+	// Latest later round whose opening set carried this instruction.
+	OpenedRound int    `json:"opened_round,omitempty"`
+	Body        string `json:"body"`
+	ArtifactRef string `json:"artifact_ref,omitempty"`
+	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	// Earlier message numbers this message answers.
+	ReplyTo []int `json:"reply_to,omitempty"`
+	// Reply request state when needs_reply is true.
+	ReplyState WorkerReplyState `json:"reply_state,omitempty"`
+	// True exactly when read_at is present.
+	Read      bool                   `json:"read"`
+	ReadState WorkerMessageReadState `json:"read_state"`
+	// When the recipient's model read the complete body; absent until read.
+	ReadAt string `json:"read_at,omitempty"`
+	// Why the message could not be shown whole when read_state is blocked.
+	BlockedReason WorkerMessageBlockReason `json:"blocked_reason,omitempty"`
+	CreatedAt     string                   `json:"created_at"`
 }
 
 // WorkerHistoryResponse
 type WorkerHistoryResponse struct {
-	WorkerID       string                 `json:"worker_id"`
-	Name           string                 `json:"name"`
-	AgentType      string                 `json:"agent_type"`
-	Brief          string                 `json:"brief,omitempty"`
-	ChildSessionID string                 `json:"child_session_id,omitempty"`
-	State          WorkerState            `json:"state"`
-	Reason         WorkerStateReason      `json:"reason,omitempty"`
-	Rounds         []WorkerHistoryRound   `json:"rounds"`
-	Messages       []WorkerHistoryMessage `json:"messages"`
-	Before         int                    `json:"before,omitempty"`
-	BeforeRound    int                    `json:"before_round,omitempty"`
+	WorkerID       string            `json:"worker_id"`
+	Name           string            `json:"name"`
+	AgentType      string            `json:"agent_type"`
+	Brief          string            `json:"brief,omitempty"`
+	ChildSessionID string            `json:"child_session_id,omitempty"`
+	State          WorkerState       `json:"state"`
+	Reason         WorkerStateReason `json:"reason,omitempty"`
+	// How many results may wait for the coordinator while the worker still starts its next round by itself.
+	ResultsAhead *int                   `json:"results_ahead,omitempty"`
+	Rounds       []WorkerHistoryRound   `json:"rounds"`
+	Messages     []WorkerHistoryMessage `json:"messages"`
+	Before       int                    `json:"before,omitempty"`
+	BeforeRound  int                    `json:"before_round,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -13290,12 +13505,17 @@ type WorkerHistoryRound struct {
 	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
 	ReviewOf            string                  `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
-	Brief         string             `json:"brief,omitempty"`
-	Result        *WorkerResult      `json:"result,omitempty"`
-	Failure       *WorkerFailure     `json:"failure,omitempty"`
-	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
-	CreatedAt     string             `json:"created_at"`
-	SettledAt     string             `json:"settled_at,omitempty"`
+	Brief     string               `json:"brief,omitempty"`
+	StartedBy WorkerRoundStartedBy `json:"started_by,omitempty"`
+	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused   WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	Result        *WorkerResult          `json:"result,omitempty"`
+	Failure       *WorkerFailure         `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta     `json:"worker_summary,omitempty"`
+	CreatedAt     string                 `json:"created_at"`
+	SettledAt     string                 `json:"settled_at,omitempty"`
 }
 
 // WorkerInstructReceipt
@@ -13405,7 +13625,13 @@ type WorkerResult struct {
 	Response         string                  `json:"response,omitempty"`
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
-	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
+	// Host-recorded origin of the result.
+	Provenance WorkerResultProvenance `json:"provenance,omitempty"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused    WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
 }
@@ -13416,6 +13642,16 @@ type WorkerResultBriefingTarget struct {
 	ResultHandle string `json:"result_handle"`
 }
 
+// WorkerStopResponse
+type WorkerStopResponse struct {
+	// Durable worker record identity.
+	WorkerID string `json:"worker_id"`
+	// Canonical worker name on the session roster.
+	WorkerName string `json:"worker_name"`
+	// True when a planned or waiting worker was withdrawn and closed.
+	Withdrawn bool `json:"withdrawn,omitempty"`
+}
+
 // WorkerSummaryMeta
 type WorkerSummaryMeta struct {
 	SourceContext  *SourceContext `json:"source_context,omitempty"`
@@ -13424,9 +13660,13 @@ type WorkerSummaryMeta struct {
 	WorkerRecordID string         `json:"worker_record_id,omitempty"`
 	WorkerName     string         `json:"worker_name,omitempty"`
 	Round          int            `json:"round,omitempty"`
-	ResultHandle   string         `json:"result_handle,omitempty"`
-	ReviewOf       string         `json:"review_of,omitempty"`
-	WorkerID       string         `json:"worker_id"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused  WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	ResultHandle string                 `json:"result_handle,omitempty"`
+	ReviewOf     string                 `json:"review_of,omitempty"`
+	WorkerID     string                 `json:"worker_id"`
 	// Absent for a worker cancelled before it started a session.
 	ChildSessionID  string                 `json:"child_session_id,omitempty"`
 	AgentType       string                 `json:"agent_type"`

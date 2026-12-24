@@ -14,8 +14,8 @@ const claim = {};
 function makeBindings(overrides: Partial<ChatTabRailBindings> = {}): ChatTabRailBindings {
   return {
     sessionId: "s1",
-    onCancelWorker: vi.fn(),
-    cancellingWorkerId: () => null,
+    onStopWorker: vi.fn(),
+    stoppingWorkerId: () => null,
     workflows: {
       workflowPickerOpen: () => true,
       workflowError: () => null,
@@ -175,6 +175,6 @@ describe("StageTabRail", () => {
     if (workerCard) fireEvent.click(workerCard);
     const cancelBtn = Array.from(document.querySelectorAll("button")).find((b) => /cancel|stop/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
     if (cancelBtn) fireEvent.click(cancelBtn);
-    expect(onOpenWorker.mock.calls.length + (workerBindings.onCancelWorker as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(0);
+    expect(onOpenWorker.mock.calls.length + (workerBindings.onStopWorker as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(0);
   });
 });

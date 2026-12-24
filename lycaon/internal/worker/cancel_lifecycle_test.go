@@ -58,18 +58,18 @@ func TestWorkerCancellationCoversEveryActiveState(t *testing.T) {
 					}
 				case api.WorkerStatusPending, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 				}
-				cancel := &CancelService{Queue: queue}
+				cancel := &CancelService{Queue: queue, Tasks: q.reads}
 				switch route {
 				case "job":
 					_, err = cancel.CancelJob(t.Context(), jobID, "fixture canceled")
 				case "session":
 					err = cancel.AbortAllWorkers(t.Context(), "parent-1", testdbseed.DefaultProjectID, "fixture stopped")
 				case "workflow":
-					err = (&RunStopService{Queue: queue}).CancelWorkersByRunID(t.Context(), runID, "fixture stopped")
+					err = (&RunStopService{Queue: queue, Tasks: q.reads}).CancelWorkersByRunID(t.Context(), runID, "fixture stopped")
 				}
 				testutil.FailErr(t, "cancel active worker", err)
 				testutil.FailErr(t, "repeat cancellation", queue.Cancel(t.Context(), jobID, nil))
-				got, ok := queue.Get(jobID)
+				got, ok := q.reads.Get(jobID)
 				if !ok || got.Status != api.WorkerStatusCanceled {
 					t.Fatalf("worker after cancel = %+v", got)
 				}
@@ -102,7 +102,7 @@ func TestPollerAbortReleasesParkedChildWithoutAnExecution(t *testing.T) {
 	testutil.FailErr(t, "enqueue parked cleanup", err)
 	testutil.FailErr(t, "bind parked cleanup child", queue.SetChildSessionID(t.Context(), job, "child-1"))
 	executor := &parkedRuntimeExecutor{}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	testutil.FailErr(t, "abort without live goroutine", poller.Abort(t.Context(), job))
 	if executor.stopped != "child-1" {
 		t.Fatalf("stopped child=%q", executor.stopped)
@@ -116,7 +116,7 @@ func TestPollerAbortReportsParkedRuntimeFailure(t *testing.T) {
 	testutil.FailErr(t, "bind cleanup failure child", queue.SetChildSessionID(t.Context(), job, "child-1"))
 	cleanupErr := errors.New("cleanup failed")
 	executor := &parkedRuntimeExecutor{stopErr: cleanupErr}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	if err := poller.Abort(t.Context(), job); !errors.Is(err, cleanupErr) {
 		t.Fatalf("abort error = %v, want %v", err, cleanupErr)
 	}
@@ -129,7 +129,7 @@ func TestPollerAbortRequiresExecutorForRetainedTask(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
 	job, err := queue.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture"})
 	testutil.FailErr(t, "enqueue missing executor", err)
-	poller := NewLocalWorkerPoller(queue, nil, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, nil, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	if err := poller.Abort(t.Context(), job); err == nil {
 		t.Fatal("cleanup succeeded without an executor")
 	}

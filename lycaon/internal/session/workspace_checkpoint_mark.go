@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -84,19 +83,6 @@ func lockWorkspaceMark(workspaceRoot string) func() {
 		}
 		workspaceMarkStateMu.Unlock()
 	}
-}
-
-// ApplyManifestEntryHookForTest wraps applyManifestEntryToRoot for tests that count
-// applied manifest entries or inject partial-sync failures.
-var ApplyManifestEntryHookForTest atomic.Pointer[func(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry, apply func() error) error]
-
-func applyManifestEntry(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry) error {
-	if hookPtr := ApplyManifestEntryHookForTest.Load(); hookPtr != nil && *hookPtr != nil {
-		return (*hookPtr)(store, rootDir, entry, func() error {
-			return applyManifestEntryToRoot(store, rootDir, entry)
-		})
-	}
-	return applyManifestEntryToRoot(store, rootDir, entry)
 }
 
 func workspaceCheckpointMarkPath(storeDir, workspaceRoot string) string {
@@ -179,12 +165,6 @@ func clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot string) error
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot string) error {
-	cleanRoot := filepath.Clean(workspaceRoot)
-	dropActiveMarkGeneration(cleanRoot)
-	return removeWorkspaceMarkFile(storeDir, cleanRoot)
 }
 
 func dropActiveMarkGeneration(cleanRoot string) {
@@ -315,79 +295,10 @@ func manifestEntryWorkspaceRel(entry checkpoint.ManifestEntry, roots []projectro
 	return "", false
 }
 
-func workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID string, multiRoot bool) bool {
-	cleanRoot := filepath.Clean(workspaceRoot)
-	workspaceMarkStateMu.Lock()
-	activeGen, hasActive := workspaceActiveMarks[cleanRoot]
-	procID := workspaceMarkProcID
-	workspaceMarkStateMu.Unlock()
-	if !hasActive || activeGen == 0 {
-		return false
-	}
-	markPath := workspaceCheckpointMarkPath(storeDir, cleanRoot)
-	if markPath == "" || strings.TrimSpace(checkpointID) == "" {
-		return false
-	}
-	raw, err := os.ReadFile(markPath)
-	if err != nil {
-		return false
-	}
-	var mark workspaceCheckpointMark
-	if err := json.Unmarshal(raw, &mark); err != nil {
-		return false
-	}
-	if mark.Version != workspaceCheckpointMarkVersion ||
-		mark.ProcessID != procID ||
-		mark.Generation != activeGen ||
-		mark.CheckpointID != checkpointID ||
-		mark.WorkspaceRoot != cleanRoot ||
-		mark.MultiRoot != multiRoot {
-		return false
-	}
-	rootID, ok := statDirIdentity(cleanRoot)
-	if !ok || rootID != mark.RootIdentity {
-		return false
-	}
-	return anchorMatches(cleanRoot, mark)
-}
-
 func statDirIdentity(dir string) (workspacePathIdentity, bool) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return workspacePathIdentity{}, false
 	}
 	return capturePathIdentity(info)
-}
-
-func anchorMatches(cleanRoot string, mark workspaceCheckpointMark) bool {
-	if mark.AnchorRel == "" {
-		return true
-	}
-	abs := filepath.Join(cleanRoot, mark.AnchorRel)
-	if mark.AnchorAbsent {
-		_, err := os.Lstat(abs)
-		return errors.Is(err, os.ErrNotExist)
-	}
-	info, err := os.Lstat(abs)
-	if err != nil {
-		return false
-	}
-	id, ok := capturePathIdentity(info)
-	return ok && id == mark.Anchor
-}
-
-func validateCheckpointBranchRoots(task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest) error {
-	if len(roots) <= 1 {
-		return nil
-	}
-	replaced := checkpointNonDirectoryEntries(manifest)
-	for _, entry := range manifest.Entries {
-		if beneathCheckpointNonDirectory(entry.Path, replaced) {
-			continue
-		}
-		if _, err := checkpointBranchDir(task, roots, entry.Path.RootID); err != nil {
-			return err
-		}
-	}
-	return nil
 }

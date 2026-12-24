@@ -57,7 +57,8 @@ tasks:
     internal: true
     dir: scripts/commentlint
     cmds:
-      - go test -timeout 0 ./...
+      # The lane's one time limit, so t.Deadline() is set and a hang ends with Go's stacks.
+      - go test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name comments:check)s" ./...
 
   comments:check:
     desc: Test the source comment scanner and scan the repository
@@ -390,7 +391,7 @@ tasks:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:contract -- {{.CLI_ARGS}}
 
   test:nativegen:macos:
-    desc: Native generation lifecycle and Apple crash diagnostic tests
+    desc: Native generation lifecycle, Apple crash diagnostics and macOS declaration metadata tests
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:nativegen:macos -- {{.CLI_ARGS}}
 
@@ -528,7 +529,7 @@ tasks:
     desc: CI guard — fail on bare t.Fatal(err) patterns, or tests whose verdict depends on elapsed time (Go, Python, TypeScript, Rust)
     cmds:
       - python3 {{.SCRIPTS_DIR}}/rewrite-fail-messages.py --check
-      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout 0 ./...
+      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name test:fail-messages:check)s" ./...
       - go -C {{.SCRIPTS_DIR}}/testsleep run . --root ../../lycaon
       - python3 {{.SCRIPTS_DIR}}/testclock/check.py
 
@@ -1464,6 +1465,32 @@ tasks:
       - >-
         go run ./cmd/codegen-worker-branch-tools
         --out-go ./internal/tools/worker_branch_tools.generated.go
+        --check
+
+  codegen:record-relations:
+    desc: >-
+      Generate the compiled relation catalog, typed rows and reader slots from
+      pack record-relations.yaml and the product DDL
+    dir: '{{.GO_DIR}}'
+    sources:
+      - config/packs/painted-wolf/platform/tools/record-relations.yaml
+      - internal/howl/schema/schema.sql
+      - cmd/codegen-record-relations/**/*
+      - internal/recordrelations/**/*
+    generates:
+      - internal/recordrelations/relations.generated.go
+    cmds:
+      - >-
+        go run ./cmd/codegen-record-relations
+        --out-go ./internal/recordrelations/relations.generated.go
+
+  codegen:record-relations:check:
+    desc: Fail if record-relations codegen output is stale
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - >-
+        go run ./cmd/codegen-record-relations
+        --out-go ./internal/recordrelations/relations.generated.go
         --check
 
   codegen:tool-presentation:

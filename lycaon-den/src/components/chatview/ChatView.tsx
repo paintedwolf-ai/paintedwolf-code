@@ -143,20 +143,20 @@ export function ChatView(props: ChatViewProps) {
   });
 
   // The stream controls terminal worker state.
-  const [cancellationRevision, bumpCancellationRevision] = createSignal(0);
-  let workerCancellation: string | null = null;
-  const cancellingWorkerId = () => { cancellationRevision(); return workerCancellation; };
+  const [stopRevision, bumpStopRevision] = createSignal(0);
+  let workerStop: string | null = null;
+  const stoppingWorkerId = () => { stopRevision(); return workerStop; };
 
-  const cancelWorker = (workerId: string) => {
+  const stopWorker = (workerRecordId: string) => {
     const client = getLycaonClient();
-    if (!client || workerCancellation) return;
-    workerCancellation = workerId;
-    bumpCancellationRevision(revision => revision + 1);
-    void client.cancelWorker(workerId)
+    if (!client || workerStop) return;
+    workerStop = workerRecordId;
+    bumpStopRevision(revision => revision + 1);
+    void client.stopWorker(workerRecordId)
       .catch(err => chatNotices().reportError(err))
       .finally(() => {
-        workerCancellation = null;
-        bumpCancellationRevision(revision => revision + 1);
+        workerStop = null;
+        bumpStopRevision(revision => revision + 1);
       });
   };
 
@@ -188,8 +188,8 @@ export function ChatView(props: ChatViewProps) {
           onJumpToRun: (run) => workflow.bindJumpToRun(run),
         },
         git: binding.git,
-        onCancelWorker: cancelWorker,
-        cancellingWorkerId,
+        onStopWorker: stopWorker,
+        stoppingWorkerId,
       },
       railBindingsClaim,
     );

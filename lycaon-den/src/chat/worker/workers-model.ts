@@ -550,7 +550,8 @@ export function workerEventFromTaskToolMessage(
   return {
     worker_id: jobId,
     label,
-    worker_record_id: summary?.worker_record_id?.trim() || undefined,
+    worker_record_id:
+      toolMessage.tool_result?.dispatch?.worker_record_id?.trim() || summary?.worker_record_id?.trim() || undefined,
     worker_name:
       summary?.worker_name?.trim() || nameFromArgs || undefined,
     round: summary?.round,
@@ -642,8 +643,10 @@ export function syncWorkerFromTaskToolMessage(
   });
 }
 
-export function canCancelWorker(worker: WorkerTask): boolean {
-  return isWorkerStatus(worker.status) && !isWorkerStatusTerminal(worker.status);
+/** The worker a stop on this row names, while its job is unfinished. */
+export function stoppableWorkerId(worker: WorkerTask): string | undefined {
+  if (!isWorkerStatus(worker.status) || isWorkerStatusTerminal(worker.status)) return undefined;
+  return worker.worker_record_id?.trim() || undefined;
 }
 
 /** Real worker jobs for the session family, including failed and canceled runs. */

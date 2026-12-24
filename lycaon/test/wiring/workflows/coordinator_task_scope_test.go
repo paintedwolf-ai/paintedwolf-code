@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -37,7 +37,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 
 	q := h.Workers.Queue
 	capDeps := workeradmission.WorkerCycleGuardDeps{
-		Workers:         q,
+		Workers:         h.Workers.Tasks,
 		MaxWorkers:      func(context.Context, string) int { return 3 },
 		MaxReadWorkers:  func(context.Context, string) int { return 3 },
 		MaxWriteWorkers: func(context.Context, string) int { return 1 },
@@ -76,10 +76,10 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	testutil.FailErr(t, "LoadHintConfig", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	deps := workeradmission.WorkerCycleGuardDeps{
-		Workers: workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, sess.ID),
+		Workers: workertest.NewTasks(t, 8, testdbseed.DefaultProjectID, sess.ID),
 	}
-	q2 := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, sess.ID)
-	deps.Workers = q2
+	q2, q2Reads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, sess.ID)
+	deps.Workers = q2Reads
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}}
 	_, err = q2.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: sess.ID,
@@ -106,37 +106,41 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	}
 }
 
-func TestWorkerPromptIncludesManifestTouchPaths(t *testing.T) {
-	ctx := context.Background()
-	reg, err := anchor.LoadRegistryFromConfigRoot()
-	testutil.FailErr(t, "load anchor registry", err)
-	// Restore the process-wide registry after the test.
-	previous := anchor.DefaultRegistry()
-	anchor.SetDefaultRegistry(reg)
-	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
-	renderer := wiring.WorkerTestInjectRenderer(t)
-	projectDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(projectDir, "internal", "auth"), 0o755); err != nil {
-		testutil.FailErr(t, "create directory", err)
+func TestWorkerScopeFactsAcrossAssignmentAndPreamble(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"src", "linked"} {
+		testutil.FailErr(t, "create project directory", os.MkdirAll(filepath.Join(root, dir), 0o755))
 	}
-	reader, err := prompts.DeclaredReader(nil, "implement")
-	testutil.FailErr(t, "DeclaredReader implement", err)
-	prompt, err := worker.BuildWorkerPrompt(ctx, renderer, reader, "sess-inject-test", projectDir,
-		[]string{"internal/**", "lycaon/**"},
-		&api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}},
-		"Implement login fix",
-	)
-	if err != nil {
-		t.Fatalf("BuildWorkerPrompt: %v", err)
-	}
-	if !strings.Contains(prompt, "internal/**") {
-		t.Fatalf("prompt = %q", prompt)
-	}
-	if strings.Contains(prompt, "lycaon/**") {
-		t.Fatalf("lycaon touch path should be filtered: %q", prompt)
-	}
-	if !strings.HasSuffix(strings.TrimSpace(prompt), "Implement login fix") {
-		t.Fatalf("prompt = %q", prompt)
+	testutil.FailErr(t, "seed linked checkout", os.WriteFile(filepath.Join(root, "linked", ".git"), []byte("gitdir: /repo/.git/worktrees/example\n"), 0o644))
+
+	for _, tc := range []struct {
+		name           string
+		mode           api.TaskScopeMode
+		paths          []string
+		absent, linked bool
+	}{
+		{"read missing", api.TaskScopeModeRead, []string{"new/**"}, false, false},
+		{"write missing", api.TaskScopeModeWrite, []string{"new/**", "other/file.go"}, true, false},
+		{"write existing", api.TaskScopeModeWrite, []string{"src/**"}, false, false},
+		{"write mixed", api.TaskScopeModeWrite, []string{"new/**", "src/**"}, false, false},
+		{"read linked", api.TaskScopeModeRead, []string{"linked/main.go"}, false, false},
+		{"write linked missing", api.TaskScopeModeWrite, []string{"linked/main.go"}, true, true},
+		{"write linked existing", api.TaskScopeModeWrite, []string{"src/**", "linked/**"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope := api.TaskScope{Mode: tc.mode, Paths: tc.paths}
+			preamble := worker.BuildWorkerTaskPreambleData(root, []string{"src/**", "new/**"}, &scope)
+			assignment := inject.BuildWorkerTaskAssignmentData(t.Context(), inject.WorkerTaskAssignmentInput{ProjectDir: root, Scope: scope, HasGit: true})
+			if !slices.Equal(preamble.TouchPaths, []string{"src/**"}) || preamble.ScopeAbsent != tc.absent {
+				t.Fatalf("touch paths=%v absent=%v, want only existing touch paths and absent=%v", preamble.TouchPaths, preamble.ScopeAbsent, tc.absent)
+			}
+			if preamble.ScopeMode != string(tc.mode) || assignment.ScopeMode != string(tc.mode) || !slices.Equal(preamble.ScopePaths, tc.paths) || !slices.Equal(assignment.ScopePaths, tc.paths) {
+				t.Fatalf("scope %v became preamble %s %v and assignment %s %v", scope, preamble.ScopeMode, preamble.ScopePaths, assignment.ScopeMode, assignment.ScopePaths)
+			}
+			if preamble.LinkedCheckout != tc.linked || assignment.LinkedCheckout != tc.linked || assignment.HasGit != (tc.mode == api.TaskScopeModeRead) {
+				t.Fatalf("linked checkout: preamble=%v assignment=%v, want %v; git access=%v", preamble.LinkedCheckout, assignment.LinkedCheckout, tc.linked, assignment.HasGit)
+			}
+		})
 	}
 }
 
@@ -182,7 +186,7 @@ func TestTaskAdmissionUsesTheExecutedIdentity(t *testing.T) {
 			call.Identity.ToolCallID = uuid.NewString()
 			_, err = h.ToolRegistry.Run(ctx, "task", args, call)
 			testutil.FailErr(t, "execute admitted task", err)
-			task, err := h.Workers.Queue.TaskReceipt(ctx, sess.ID, call.Identity.ToolCallID)
+			task, err := h.Workers.Tasks.TaskReceipt(ctx, sess.ID, call.Identity.ToolCallID)
 			testutil.FailErr(t, "read task receipt", err)
 			if task == nil || task.AgentType != tc.agent || !reflect.DeepEqual(task.EffectiveScope(), scope) {
 				t.Fatalf("executed identity = %+v, want %s %+v", task, tc.agent, scope)

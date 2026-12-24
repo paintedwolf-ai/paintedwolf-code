@@ -94,11 +94,11 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		t.Fatalf("expected prerequisite_worker_not_started, got %v", err)
 	}
 
-	// Round 1 completes without modifying app.go or running echo blueprint-ok.
+	// Round 1 stops blocked without modifying app.go or running echo blueprint-ok.
 	scripts.Push("implementer",
 		api.ToolCall{ID: "r1-read", Name: "command", Args: map[string]any{"command": "cat app.go"}},
 		api.ToolCall{ID: "r1-done", Name: "complete_leg", Args: map[string]any{
-			"leg_status":     "partial",
+			"leg_status":     "blocked",
 			"brief":          "Inspected app.go without editing.",
 			"objectives_met": []any{"Inspected file"},
 		}},
@@ -454,7 +454,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		t.Fatalf("read_review assignments = %s", assignRaw)
 	}
 
-	runTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	runTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list workflow tasks", err)
 	var revChildID string
 	for _, rt := range runTasks {
@@ -501,7 +501,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	if rej := toolrejection.AsToolReject(prepErr); rej == nil || rej.Data["reason"] != "workflow_phase_changed" {
 		t.Fatalf("expected workflow_phase_changed on stale phase, got %v (rej=%v)", prepErr, rej)
 	}
-	priorTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	priorTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list prior tasks after stale attempt", err)
 	if len(priorTasks) != 3 {
 		t.Fatalf("prior tasks count = %d, want 3 intact", len(priorTasks))

@@ -187,6 +187,17 @@ describe("History round entry actions", () => {
     });
   });
 
+  it("lists the files a result records as its own, not the ones its worker changed before", async () => {
+    const changed = (path: string) => ({ summary: "", change_report: { changed_paths: [path] } });
+    const rounds = [round(1, { result: changed("src/first.ts") }), round(2, { result: changed("src/second.ts") })];
+    const worker = liveWorker(rounds[1]!, { touched_paths: ["src/first.ts", "src/second.ts"] });
+    renderDrawer(worker, history(rounds));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(2));
+    const listed = rounds.map((entry) =>
+      within(roundEntry(entry.worker_id)).getAllByTestId("worker-changed-path").map((row) => row.dataset.path));
+    expect(listed).toEqual([["src/first.ts"], ["src/second.ts"]]);
+  });
+
   it("offers the reviewed checkpoint on a reviewer's round entry", async () => {
     const reviewed = "00000000-0000-4000-8000-0000000000a1";
     const job = round(1, { review_of: reviewed });
