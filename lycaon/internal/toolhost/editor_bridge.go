@@ -55,14 +55,15 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
-	file, err := b.docs.DraftFile(ctx, b.projectID, doc.ID, doc.Revision)
+	file, err := b.docs.DraftFile(ctx, b.projectID, doc.ID, 0)
 	if err != nil {
 		return pythondocuments.EditorDraft{}, false, err
 	}
+	doc = file.Document
 	return pythondocuments.EditorDraft{
 		DocumentID: doc.ID,
 		Revision:   strconv.FormatInt(doc.Revision, 10),
-		Bytes:      file,
+		Bytes:      file.Bytes,
 		BaseSHA256: doc.BaseSHA256,
 		Dirty:      doc.Dirty,
 		Absent:     doc.Absent,

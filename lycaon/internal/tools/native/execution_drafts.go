@@ -51,17 +51,14 @@ func (e ExecutionRevisions) captureDocument(ctx context.Context, tctx tools.Tool
 	if err != nil || !unsaved {
 		return nil, revision, nil, false, err
 	}
-	doc, open, err := sourceview.OpenPinnedDocument(ctx, tctx, resolved)
-	if err != nil || !open || !doc.Dirty {
+	file, open, err := sourceview.OpenPinnedDraft(ctx, tctx, resolved)
+	if err != nil || !open {
 		return nil, revision, nil, false, err
 	}
+	doc, encoded := file.Document, file.Bytes
 	root, rel := revisionLocation(resolved)
 	revision = toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.AcceptedDocumentRevision, Basis: toolcontract.CapturedRevision,
 		RootID: root, Path: rel, DocumentID: doc.ID, DocumentRevision: doc.Revision, DiskSHA256: doc.BaseSHA256, Representation: toolcontract.OriginalEncodedBytes}
-	encoded, err := draftFile(ctx, tctx, resolved, &doc, revision)
-	if err != nil {
-		return nil, revision, nil, false, err
-	}
 	if int64(len(encoded)) > maxBytes {
 		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(encoded)), maxBytes)
 	}
@@ -88,7 +85,7 @@ func draftFile(ctx context.Context, tctx tools.ToolContext, resolved projectpath
 	if errors.Is(err, tools.ErrEditorDocumentMoved) {
 		return nil, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: pinned, Cause: err}
 	}
-	return file, err
+	return file.Bytes, err
 }
 
 func divergedConflict(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision, doc *tools.EditorDocumentText) *ExecutionRevisionConflict {

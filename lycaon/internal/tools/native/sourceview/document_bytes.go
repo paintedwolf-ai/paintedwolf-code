@@ -27,6 +27,26 @@ func OpenPinnedDocument(ctx context.Context, tctx tools.ToolContext, resolved pr
 	return doc, open, err
 }
 
+// OpenPinnedDraft captures and pins an unsaved revision with the file its save
+// writes, under the program's read lock. A document without one is not open.
+func OpenPinnedDraft(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDraftFile, bool, error) {
+	defer tools.ReadingDrafts(ctx)()
+	doc, open, err := openDocument(ctx, tctx, resolved)
+	if err != nil || !open || !doc.Dirty {
+		return tools.EditorDraftFile{}, false, err
+	}
+	documents, _, ok := DocumentsFor(tctx, resolved)
+	if !ok {
+		return tools.EditorDraftFile{}, false, nil
+	}
+	file, err := documents.DraftFile(ctx, tctx.Identity.ProjectID, doc.ID, 0)
+	if err != nil || !file.Document.Dirty {
+		return tools.EditorDraftFile{}, false, err
+	}
+	tools.PinDraft(ctx, file.Document.ID, file.Document.Revision)
+	return file, true, nil
+}
+
 func openDocument(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDocumentText, bool, error) {
 	documents, address, ok := DocumentsFor(tctx, resolved)
 	if !ok {

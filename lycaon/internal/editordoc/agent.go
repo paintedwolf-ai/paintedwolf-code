@@ -220,15 +220,11 @@ func (a *AgentService) ApplyAgentEdit(ctx context.Context, in AgentEdit) (*Agent
 
 // prepareRetainedAgentEdit publishes accepted bytes before document commit.
 func (b agentBatchPlanner) prepareRetainedAgentEdit(ctx context.Context, d *Document, in AgentEdit) (sourceledger.PreparedHeldEdit, error) {
-	content, err := b.s.serializeDocumentContent(ctx, d, d.Draft, nil)
+	file, err := b.s.draftFileText(ctx, d)
 	if err != nil {
-		if d.Diverged {
-			content = textfile.SerializeEOL(d.Draft, d.EOL)
-		} else {
-			return nil, err
-		}
+		return nil, err
 	}
-	encoded, err := textfile.EncodeBounded(content, d.Encoding, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
+	encoded, err := file.bytes()
 	if err != nil {
 		return nil, err
 	}

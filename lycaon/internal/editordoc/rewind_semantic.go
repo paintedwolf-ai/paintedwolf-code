@@ -188,7 +188,14 @@ func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document
 			return nil, err
 		}
 	}
-	content, err := textfile.EncodeBounded(textfile.SerializeEOL(snapshot.Text, d.EOL), d.Encoding, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
+	file, err := s.documentFileText(ctx, d, snapshot.Text, nil)
+	if errors.Is(err, projectsource.ErrSourceWriteConflict) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	content, err := file.bytes()
 	if err != nil {
 		return nil, err
 	}

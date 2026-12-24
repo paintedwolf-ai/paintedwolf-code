@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -21,19 +22,11 @@ func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID stri
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	text, err := editorDocumentText(d)
+	text, err := a.documentText(ctx, d)
 	if err != nil {
 		return tools.EditorDocumentText{}, false, err
 	}
 	return text, true, nil
-}
-
-func (a editorDocumentsAdapter) ReadPinnedDocument(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDocumentText, error) {
-	document, err := a.service.Pin(ctx, projectID, documentID, revision)
-	if err != nil {
-		return tools.EditorDocumentText{}, documentEditError(err)
-	}
-	return editorDocumentText(document)
 }
 
 func (a editorDocumentsAdapter) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
@@ -47,9 +40,16 @@ func (a editorDocumentsAdapter) RetainRevision(ctx context.Context, projectID, d
 	return documentEditError(err)
 }
 
-func (a editorDocumentsAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error) {
+func (a editorDocumentsAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
 	file, err := a.service.DraftFile(ctx, projectID, documentID, revision)
-	return file, documentEditError(err)
+	if err != nil {
+		return tools.EditorDraftFile{}, documentEditError(err)
+	}
+	sha := file.Document.BaseSHA256
+	if file.Document.Dirty {
+		sha = textfile.SHA256(file.Bytes)
+	}
+	return tools.EditorDraftFile{Document: editorDocumentText(file.Document, sha), Content: file.Content, Bytes: file.Bytes}, nil
 }
 
 func agentCall(call tools.EditorAgentCall) editordoc.AgentCall {
@@ -114,8 +114,8 @@ func documentEditError(err error) error {
 	return err
 }
 
-func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied, error) {
-	text, err := editorDocumentText(result.Document)
+func (a editorDocumentsAdapter) appliedEdit(ctx context.Context, result *editordoc.AgentEditResult) (tools.EditorDocumentApplied, error) {
+	text, err := a.documentText(ctx, result.Document)
 	if err != nil {
 		return tools.EditorDocumentApplied{}, err
 	}
@@ -128,14 +128,18 @@ func (a editorDocumentsAdapter) ApplyAgentEdit(ctx context.Context, projectID st
 	if err != nil {
 		return tools.EditorDocumentApplied{}, documentEditError(err)
 	}
-	return appliedEdit(result)
+	return a.appliedEdit(ctx, result)
 }
 
-func editorDocumentText(d *editordoc.Document) (tools.EditorDocumentText, error) {
-	sha, err := d.DraftSHA256()
+func (a editorDocumentsAdapter) documentText(ctx context.Context, d *editordoc.Document) (tools.EditorDocumentText, error) {
+	sha, err := a.service.DraftSHA256(ctx, d)
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
+	return editorDocumentText(d, sha), nil
+}
+
+func editorDocumentText(d *editordoc.Document, sha string) tools.EditorDocumentText {
 	base := d.BaseSHA256
 	if d.Absent {
 		base = ""
@@ -143,7 +147,7 @@ func editorDocumentText(d *editordoc.Document) (tools.EditorDocumentText, error)
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
 		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: base, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
-	}, nil
+	}
 }
 
 func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
@@ -157,7 +161,7 @@ func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID s
 	}
 	applied := make([]tools.EditorDocumentApplied, len(results))
 	for i, result := range results {
-		if applied[i], err = appliedEdit(result); err != nil {
+		if applied[i], err = a.appliedEdit(ctx, result); err != nil {
 			return nil, err
 		}
 	}
@@ -176,11 +180,7 @@ func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID
 	}
 	out := make([]tools.EditorDocumentPreview, len(previews))
 	for i, preview := range previews {
-		before, err := editorDocumentText(preview.Before)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = tools.EditorDocumentPreview{Before: before, After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes}
+		out[i] = tools.EditorDocumentPreview{Before: editorDocumentText(preview.Before, preview.BeforeSHA256), After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes}
 	}
 	return out, nil
 }
@@ -208,7 +208,7 @@ func (a editorDocumentsAdapter) VisitAgentPublications(ctx context.Context, proj
 			if err != nil {
 				return tools.EditorDocumentPublication{}, documentEditError(err)
 			}
-			text, err := editorDocumentText(doc)
+			text, err := a.documentText(ctx, doc)
 			if err != nil {
 				return tools.EditorDocumentPublication{}, err
 			}
@@ -217,7 +217,7 @@ func (a editorDocumentsAdapter) VisitAgentPublications(ctx context.Context, proj
 				if err != nil {
 					return tools.EditorDocumentText{}, documentEditError(err)
 				}
-				return editorDocumentText(saved)
+				return a.documentText(ctx, saved)
 			}}, nil
 		}})
 	})
@@ -235,7 +235,7 @@ func (a editorDocumentsAdapter) AgentReadBase(ctx context.Context, projectID, se
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
-	text, conversionErr := editorDocumentText(d.Document)
+	text, conversionErr := a.documentText(ctx, d.Document)
 	text.ReadWhole = d.ReadWhole
 	text.ReadSpans = append([]documentcore.LineSpan(nil), d.ReadSpans...)
 	return text, conversionErr

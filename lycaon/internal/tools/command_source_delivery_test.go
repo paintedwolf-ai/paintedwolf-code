@@ -15,16 +15,17 @@ import (
 
 type commandDraftReader struct {
 	EditorDocuments
-	doc   EditorDocumentText
-	whole int
-	spans []documentcore.LineSpan
+	doc     EditorDocumentText
+	content string
+	whole   int
+	spans   []documentcore.LineSpan
 }
 
-func (r *commandDraftReader) ReadPinnedDocument(_ context.Context, project, document string, revision int64) (EditorDocumentText, error) {
+func (r *commandDraftReader) DraftFile(_ context.Context, project, document string, revision int64) (EditorDraftFile, error) {
 	if project != "fixture-project" || document != r.doc.ID || revision != r.doc.Revision {
-		return EditorDocumentText{}, errors.New("pin does not identify the fixture draft")
+		return EditorDraftFile{}, errors.New("pin does not identify the fixture draft")
 	}
-	return r.doc, nil
+	return EditorDraftFile{Document: r.doc, Content: r.content, Bytes: []byte(r.content)}, nil
 }
 
 func (r *commandDraftReader) RememberAgentRead(string, string, EditorDocumentText) { r.whole++ }
@@ -53,7 +54,7 @@ func TestRememberCommandDeliveryCreditsOnlyExactPinnedDraftBytes(t *testing.T) {
 		{"different content digest", "7", draft, textfile.SHA256([]byte("other")), 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reader := &commandDraftReader{doc: EditorDocumentText{
+			reader := &commandDraftReader{content: string(draft), doc: EditorDocumentText{
 				ID: "fixture-document", Revision: 7, Text: string(draft), Encoding: textfile.UTF8, EOL: "lf", Dirty: true,
 			}}
 			tcCtx := ToolContext{

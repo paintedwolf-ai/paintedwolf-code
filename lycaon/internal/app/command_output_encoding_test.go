@@ -7,12 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -119,6 +122,17 @@ func TestCommandOutputKeepsTheEncodingWhenTheSaveFails(t *testing.T) {
 	}
 }
 
+// personReplaces types into the open document and leaves its endings alone.
+func (f *revisionFixture) personReplaces(t *testing.T, name, old, replacement string) {
+	t.Helper()
+	opened, err := f.service.Open(t.Context(), f.project, name, f.rootID, "", "window", nil)
+	testutil.FailErr(t, "open "+name, err)
+	_, err = f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+		Content:         strings.Replace(opened.Draft, old, replacement, 1), EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+	testutil.FailErr(t, "type into "+name, err)
+}
+
 // Unsaved text is read, and added to, as the file its save would write: a line
 // nobody changed keeps its ending.
 func TestCommandsReadAndExtendUnsavedTextAsItsSavedFile(t *testing.T) {
@@ -136,12 +150,7 @@ func TestCommandsReadAndExtendUnsavedTextAsItsSavedFile(t *testing.T) {
 	}
 	f := newRevisionFixture(t, seed)
 	for name, file := range want {
-		opened, err := f.service.Open(t.Context(), f.project, name, f.rootID, "", "window", nil)
-		testutil.FailErr(t, "open "+name, err)
-		_, err = f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, editordoc.SnapshotReplacement{
-			DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
-			Content:         strings.Replace(opened.Draft, "two", "TWO", 1), EOL: opened.EOL, MixedEOL: opened.MixedEOL})
-		testutil.FailErr(t, "type into "+name, err)
+		f.personReplaces(t, name, "two", "TWO")
 		captured, err := f.revisions.CaptureBytes(t.Context(), f.tctx, name, 1<<20)
 		testutil.FailErr(t, "capture "+name, err)
 		if string(captured.Bytes) != file.held {
@@ -150,11 +159,89 @@ func TestCommandsReadAndExtendUnsavedTextAsItsSavedFile(t *testing.T) {
 		captured.Close()
 		destination, err := f.revisions.CaptureDestination(t.Context(), f.tctx, name)
 		testutil.FailErr(t, "capture destination "+name, err)
+		var reviewed []tools.FileChange
+		f.tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+			reviewed = append(reviewed, changes...)
+			return nil
+		}
 		_, err = f.write.Apply(t.Context(), native.WriteInput{Path: name, Exact: true, Append: true, Bytes: []byte(strings.TrimPrefix(file.extended, file.held)),
 			Admission: native.WriteExecutionPinned, Destination: destination}, f.tctx)
 		testutil.FailErr(t, "append to "+name, err)
+		if len(reviewed) != 1 || reviewed[0].Preview.BeforeSHA256 != textfile.SHA256([]byte(file.held)) || reviewed[0].Preview.AfterSHA256 != textfile.SHA256([]byte(file.extended)) {
+			t.Errorf("%s was reviewed as %+v", name, reviewed)
+		}
 		if got := f.disk(t, name); got != file.extended {
 			t.Errorf("%s holds %q after the append, want %q", name, got, file.extended)
 		}
+	}
+}
+
+// What cat shows of an open file is a read, so the agent may edit the file, and
+// the lines it leaves keep their endings. No line end is added to the last one.
+func TestAFileShownByACommandCanBeEdited(t *testing.T) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "limits", err)
+	for _, encoding := range []string{textfile.UTF8, textfile.UTF8BOM} {
+		for ending, text := range map[string]string{"lf": "one\ntwo\nthree", "crlf": "one\r\ntwo\r\nthree", "mixed": "one\r\ntwo\nthree"} {
+			for _, unsaved := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s-%s-unsaved=%v", encoding, ending, unsaved), func(t *testing.T) {
+					f := newRevisionFixture(t, map[string]string{"a.txt": string(testutil.EncodeTextFixture(t, text, encoding))})
+					if unsaved {
+						f.personReplaces(t, "a.txt", "two", "TWO")
+						text = strings.Replace(text, "two", "TWO", 1)
+					}
+					shown, err := f.revisions.CaptureBytes(t.Context(), f.tctx, "a.txt", 1<<20)
+					testutil.FailErr(t, "show the file", err)
+					defer shown.Close()
+					if string(shown.Bytes) != string(testutil.EncodeTextFixture(t, text, encoding)) {
+						t.Fatalf("shown as %q", shown.Bytes)
+					}
+					pin, ok := shown.Revision.SourcePin()
+					if !ok {
+						t.Fatal("what was shown has no source")
+					}
+					memory, err := toolcontract.NewProgramMemory(limits)
+					testutil.FailErr(t, "memory", err)
+					size := int64(len(shown.Bytes))
+					tools.RememberCommandSourceDelivery(t.Context(), f.tctx, memory, toolcontract.StreamSourceMapping{Source: pin, SourceEndByte: size, OutputEndByte: size}, shown.Bytes)
+					edited := strings.ReplaceAll(strings.Replace(text, "one", "ONE", 1), "\r\n", "\n")
+					_, err = f.write.Run(t.Context(), map[string]any{"path": "a.txt", "content": edited}, f.tctx)
+					testutil.FailErr(t, "edit what was shown", err)
+					want := strings.Replace(text, "one", "ONE", 1)
+					if ending == "mixed" {
+						// The changed line takes the document's ending.
+						want = edited
+					}
+					if got := f.disk(t, "a.txt"); got != string(testutil.EncodeTextFixture(t, want, encoding)) {
+						t.Errorf("a.txt holds %q, want %q", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// personTypesAfterOpen types once between two questions about one document.
+type personTypesAfterOpen struct {
+	editorDocumentsAdapter
+	once  sync.Once
+	types func()
+}
+
+func (p *personTypesAfterOpen) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	doc, ok, err := p.editorDocumentsAdapter.OpenDocument(ctx, projectID, branch, rootID, path)
+	p.once.Do(p.types)
+	return doc, ok, err
+}
+
+func TestACommandReadsTextTypedWhileItOpensTheFile(t *testing.T) {
+	f := newRevisionFixture(t, map[string]string{"a.txt": "one\r\ntwo\n"})
+	f.personReplaces(t, "a.txt", "two", "three")
+	f.tctx.Source.EditorDocuments = &personTypesAfterOpen{editorDocumentsAdapter: f.adapter, types: func() { f.personReplaces(t, "a.txt", "three", "four") }}
+	captured, err := f.revisions.CaptureBytes(t.Context(), f.tctx, "a.txt", 1<<20)
+	testutil.FailErr(t, "read while the person types", err)
+	defer captured.Close()
+	if string(captured.Bytes) != "one\r\nfour\n" || captured.Revision.ContentSHA256 != textfile.SHA256(captured.Bytes) {
+		t.Fatalf("read %q as %+v", captured.Bytes, captured.Revision)
 	}
 }

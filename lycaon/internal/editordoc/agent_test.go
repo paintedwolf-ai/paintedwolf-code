@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -392,5 +394,67 @@ func TestAgentPublicationFailureIsAResultNotARefusal(t *testing.T) {
 	}
 	if again != nil && again.Document.Draft != "agent\n" {
 		t.Fatalf("retry changed the document: %+v", again.Document)
+	}
+}
+
+// Text typed before the save of a finished file is done joins that file: it has
+// the file's encoding and line endings, unless the person chose others.
+func TestTextTypedDuringASaveJoinsTheFileThatWasWritten(t *testing.T) {
+	for name, tc := range map[string]struct{ written, chosen, want string }{
+		"crlf":              {"ONE\r\ntwo\r\n", "", "ONE\r\ntwo\r\nmine\r\n"},
+		"mixed":             {"ONE\r\ntwo\n", "", "ONE\r\ntwo\nmine\n"},
+		"the person's crlf": {"ONE\ntwo\n", "crlf", "ONE\r\ntwo\r\nmine\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": "one\ntwo\n"})
+			edit := agentEdit(f.open(t, "a.txt"), tc.written)
+			edit.Encoding = textfile.UTF16LEBOM
+			f.recorder.err = errors.New("held before the save is recorded")
+			result, err := f.service.ApplyAgentEdit(t.Context(), edit)
+			testutil.FailErr(t, "write the file", err)
+			if result.PublicationError == nil {
+				t.Fatal("the save was not held")
+			}
+			held := result.Document
+			eol := held.EOL
+			if tc.chosen != "" {
+				eol = tc.chosen
+			}
+			_, err = f.service.ReplaceSnapshot(t.Context(), held.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: held.Revision},
+				Content:         "ONE\ntwo\nmine\n", EOL: eol, MixedEOL: held.MixedEOL})
+			testutil.FailErr(t, "type", err)
+			f.recorder.err = nil
+			testutil.FailErr(t, "finish the save", f.service.Recover(t.Context()))
+			typed, err := f.store.Get(t.Context(), held.ID)
+			testutil.FailErr(t, "read the document", err)
+			_, err = f.service.Save(t.Context(), f.project, typed.ID, "window", uuid.NewString(), "", 0, typed.Revision)
+			testutil.FailErr(t, "save the typed text", err)
+			if got, want := f.disk(t, "a.txt"), string(testutil.EncodeTextFixture(t, tc.want, textfile.UTF16LEBOM)); got != want {
+				t.Fatalf("file holds %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A rewrite too large to align still reads, and saves, as a file.
+func TestLargeRewriteOfMixedEndingsStaysReadable(t *testing.T) {
+	var before, draft strings.Builder
+	for i := range 700 {
+		fmt.Fprintf(&before, "old %d\r\nkept\n", i)
+		fmt.Fprintf(&draft, "kept\nnew %d\nkept\n", i)
+	}
+	f := newAgentFixture(t, map[string]string{"a.txt": before.String()})
+	d := f.open(t, "a.txt")
+	d, err := f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{
+		DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision},
+		Content:         draft.String(), EOL: d.EOL, MixedEOL: d.MixedEOL})
+	testutil.FailErr(t, "rewrite", err)
+	file, err := f.service.DraftFile(t.Context(), f.project.ID, d.ID, d.Revision)
+	testutil.FailErr(t, "read the rewrite", err)
+	_, err = f.service.Save(t.Context(), f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
+	testutil.FailErr(t, "save the rewrite", err)
+	if f.disk(t, "a.txt") != string(file.Bytes) || strings.ReplaceAll(string(file.Bytes), "\r\n", "\n") != draft.String() {
+		t.Fatal("the rewrite was read as another file than its save wrote")
 	}
 }

@@ -34,7 +34,7 @@ func (a jqEditorAdapter) OpenDocument(ctx context.Context, projectID string, bra
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	sha, _ := d.DraftSHA256()
+	sha, _ := a.service.DraftSHA256(ctx, d)
 	return tools.EditorDocumentText{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, ReadWhole: true}, true, nil
 }
 func (a jqEditorAdapter) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
@@ -71,7 +71,7 @@ func (a jqEditorAdapter) AgentReadBase(ctx context.Context, projectID, sessionID
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
-	sha, _ := d.DraftSHA256()
+	sha, _ := a.service.DraftSHA256(ctx, d.Document)
 	return tools.EditorDocumentText{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256, Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, ReadWhole: d.ReadWhole, ReadSpans: d.ReadSpans}, nil
 }
 func (a jqEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
@@ -88,7 +88,7 @@ func (a jqEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID string
 	}
 	out := make([]tools.EditorDocumentPreview, len(previews))
 	for i, p := range previews {
-		sha, _ := p.Before.DraftSHA256()
+		sha, _ := a.service.DraftSHA256(ctx, p.Before)
 		out[i] = tools.EditorDocumentPreview{Before: tools.EditorDocumentText{ID: p.Before.ID, Revision: p.Before.Revision, Text: p.Before.Draft, SHA256: sha}, After: p.After, AfterSHA256: p.AfterSHA256, BeforeBytes: p.BeforeBytes, AfterBytes: p.AfterBytes}
 	}
 	return out, nil
@@ -101,7 +101,7 @@ func (a jqEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string, e
 		}
 		return tools.EditorDocumentApplied{}, err
 	}
-	sha, _ := res.Document.DraftSHA256()
+	sha, _ := a.service.DraftSHA256(ctx, res.Document)
 	return tools.EditorDocumentApplied{Saved: res.Saved, Document: tools.EditorDocumentText{ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path, Revision: res.Document.Revision, Text: res.Document.Draft, SHA256: sha, BaseSHA256: res.Document.BaseSHA256, Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty}}, nil
 }
 func (a jqEditorAdapter) ApplyAgentEdits(context.Context, string, []tools.EditorDocumentEdit) ([]tools.EditorDocumentApplied, error) {
@@ -114,8 +114,13 @@ func (a jqEditorAdapter) RetainRevision(context.Context, string, string, int64) 
 func (a jqEditorAdapter) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
 }
-func (a jqEditorAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error) {
-	return a.service.DraftFile(ctx, projectID, documentID, revision)
+func (a jqEditorAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	file, err := a.service.DraftFile(ctx, projectID, documentID, revision)
+	if err != nil {
+		return tools.EditorDraftFile{}, err
+	}
+	d := file.Document
+	return tools.EditorDraftFile{Document: tools.EditorDocumentText{ID: d.ID, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, Dirty: d.Dirty}, Content: file.Content, Bytes: file.Bytes}, nil
 }
 func (a jqEditorAdapter) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil

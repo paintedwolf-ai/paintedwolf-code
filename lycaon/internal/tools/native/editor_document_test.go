@@ -152,13 +152,15 @@ func (f *fakeEditorDocuments) SaveForAgentOperation(ctx context.Context, project
 	})
 }
 
-func (f *fakeEditorDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) ([]byte, error) {
+func (f *fakeEditorDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
 	for _, doc := range f.docs {
-		if doc.ID == documentID && doc.Revision == revision {
-			return textfile.EncodeBounded(textfile.SerializeEOL(doc.Text, doc.EOL), doc.Encoding, textfile.LimitsForRaw(readcaps.MaxFileBytes))
+		if doc.ID == documentID && (revision == 0 || doc.Revision == revision) {
+			content := textfile.SerializeEOL(doc.Text, doc.EOL)
+			raw, err := textfile.EncodeBounded(content, doc.Encoding, textfile.LimitsForRaw(readcaps.MaxFileBytes))
+			return tools.EditorDraftFile{Document: *doc, Content: content, Bytes: raw}, err
 		}
 	}
-	return nil, tools.ErrEditorDocumentMoved
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
 }
 func (f *fakeEditorDocuments) SaveForAgentLaunch(ctx context.Context, projectID string, branch sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	var save tools.EditorLaunchSave

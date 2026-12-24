@@ -9,6 +9,7 @@ import (
 type AgentPreview struct {
 	Before                  *Document
 	After                   string
+	BeforeSHA256            string
 	AfterSHA256             string
 	BeforeBytes, AfterBytes int64
 }
@@ -54,7 +55,7 @@ func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit
 		if err != nil {
 			return nil, err
 		}
-		out[i] = AgentPreview{Before: d, After: plan.content, AfterSHA256: textfile.SHA256(after), BeforeBytes: int64(len(before)), AfterBytes: int64(len(after))}
+		out[i] = AgentPreview{Before: d, BeforeSHA256: textfile.SHA256(before), After: plan.content, AfterSHA256: textfile.SHA256(after), BeforeBytes: int64(len(before)), AfterBytes: int64(len(after))}
 	}
 	return out, nil
 }

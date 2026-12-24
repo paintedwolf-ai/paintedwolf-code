@@ -1,7 +1,6 @@
 package textfile
 
 import (
-	"errors"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -175,46 +174,44 @@ const maxMixedEOLLCSCells = 65536
 // O((m+n)*D) time, while large all-rewritten gaps stay bounded in O(maxD^2).
 const maxMixedEOLMyersD = 128
 
-// ErrMixedEOLAlignmentUnresolved is returned when a mixed-EOL interior gap
-// exceeds both bounded alignment caps while surviving original line bodies
-// remain, so untouched line terminators cannot be preserved safely.
-var ErrMixedEOLAlignmentUnresolved = errors.New("mixed-eol interior alignment exceeded bounded budget with surviving lines")
+// undecidedLine marks a line that the file has, at a place the bounded
+// alignment did not find.
+const undecidedLine = -2
 
 // SerializePreservingMixedEOL serializes LF-normalized draft text while keeping
-// the exact original per-line terminators ("\r\n" vs "\n") of untouched lines
-// from beforeRawText. Modified or newly inserted lines take fallbackEOL.
-// If an interior gap exceeds both bounded alignment caps while surviving
-// original lines remain, it fails closed with ErrMixedEOLAlignmentUnresolved.
-func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (string, bool, error) {
-	serialized, mixed, _, err := serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL)
-	return serialized, mixed, err
+// the original terminators ("\r\n" vs "\n") of untouched lines from
+// beforeRawText. Changed and new lines take fallbackEOL. In a rewrite too large
+// to align, a line that beforeRawText has somewhere takes its commonest ending.
+func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (string, bool) {
+	serialized, mixed, _ := serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL)
+	return serialized, mixed
 }
 
 // WithLineEndingsOf gives LF-normalized text the line endings of finished, the
 // text it was taken from, and names finished's line ending, "lf" or "crlf".
 // Unchanged text is finished itself.
-func WithLineEndingsOf(finished, text string) (content, eol string, err error) {
+func WithLineEndingsOf(finished, text string) (content, eol string) {
 	normalized := strings.ReplaceAll(finished, "\r\n", "\n")
 	eol = "lf"
 	if normalized != finished && !HasMixedEOL(finished) {
 		eol = "crlf"
 	}
 	if text == normalized {
-		return finished, eol, nil
+		return finished, eol
 	}
-	content, _, err = SerializePreservingMixedEOL(finished, text, eol)
-	return content, eol, err
+	content, _ = SerializePreservingMixedEOL(finished, text, eol)
+	return content, eol
 }
 
-func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL string) (string, bool, int, error) {
+func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL string) (string, bool, int) {
 	if beforeRawText == "" || !HasMixedEOL(beforeRawText) {
 		serialized := SerializeEOL(draft, fallbackEOL)
-		return serialized, false, 0, nil
+		return serialized, false, 0
 	}
 	beforeLines := splitRawLines(beforeRawText)
 	draftLines := splitRawLines(strings.ReplaceAll(draft, "\r\n", "\n"))
 	if len(draftLines) == 0 {
-		return "", false, 0, nil
+		return "", false, 0
 	}
 	fallbackTerm := "\n"
 	if fallbackEOL == "crlf" {
@@ -243,13 +240,13 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 		midMatch[i] = -1
 	}
 	if beforeEnd > prefix && draftEnd > prefix {
-		alignSteps, err := alignInteriorBounded(beforeLines[prefix:beforeEnd], draftLines[prefix:draftEnd], prefix, midMatch)
-		steps += alignSteps
-		if err != nil {
-			return "", false, steps, err
-		}
+		steps += alignInteriorBounded(beforeLines[prefix:beforeEnd], draftLines[prefix:draftEnd], prefix, midMatch)
 	}
 
+	commonest := "\n"
+	if crlf := strings.Count(beforeRawText, "\r\n"); 2*crlf > strings.Count(beforeRawText, "\n") {
+		commonest = "\r\n"
+	}
 	var b strings.Builder
 	b.Grow(len(draft) + len(draftLines))
 	for j, dl := range draftLines {
@@ -266,21 +263,24 @@ func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL stri
 		default:
 			origIdx = midMatch[j-prefix]
 		}
-		if origIdx >= 0 && origIdx < len(beforeLines) && beforeLines[origIdx].eol != "" {
+		switch {
+		case origIdx == undecidedLine:
+			b.WriteString(commonest)
+		case origIdx >= 0 && origIdx < len(beforeLines) && beforeLines[origIdx].eol != "":
 			b.WriteString(beforeLines[origIdx].eol)
-		} else {
+		default:
 			b.WriteString(fallbackTerm)
 		}
 	}
 	serialized := b.String()
-	return serialized, HasMixedEOL(serialized), steps, nil
+	return serialized, HasMixedEOL(serialized), steps
 }
 
 // alignInteriorBounded maps unchanged interior draft lines to their original
 // indices (offset by baseOffset) using O(N log N) patience anchors on unique
 // lines plus bounded LCS DP inside small gaps. Large rewritten gaps skip DP so
 // total work is strictly bounded.
-func alignInteriorBounded(beforeMid, draftMid []rawLine, baseOffset int, out []int) (int, error) {
+func alignInteriorBounded(beforeMid, draftMid []rawLine, baseOffset int, out []int) int {
 	steps := 0
 	bCount := make(map[string]int, len(beforeMid))
 	bPos := make(map[string]int, len(beforeMid))
@@ -342,20 +342,14 @@ func alignInteriorBounded(beforeMid, draftMid []rawLine, baseOffset int, out []i
 	bLo, dLo := 0, 0
 	for _, a := range anchors {
 		out[a.dIdx] = baseOffset + a.bIdx
-		gapSteps, err := alignGapBounded(beforeMid, draftMid, bLo, a.bIdx, dLo, a.dIdx, baseOffset, out)
-		steps += gapSteps
-		if err != nil {
-			return steps, err
-		}
+		steps += alignGapBounded(beforeMid, draftMid, bLo, a.bIdx, dLo, a.dIdx, baseOffset, out)
 		bLo = a.bIdx + 1
 		dLo = a.dIdx + 1
 	}
-	gapSteps, err := alignGapBounded(beforeMid, draftMid, bLo, len(beforeMid), dLo, len(draftMid), baseOffset, out)
-	steps += gapSteps
-	return steps, err
+	return steps + alignGapBounded(beforeMid, draftMid, bLo, len(beforeMid), dLo, len(draftMid), baseOffset, out)
 }
 
-func alignGapBounded(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffset int, out []int) (int, error) {
+func alignGapBounded(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffset int, out []int) int {
 	steps := 0
 	// Trim matching prefix and suffix inside the gap (handles unchanged repeated lines adjacent to anchors).
 	for bLo < bHi && dLo < dHi && beforeMid[bLo].body == draftMid[dLo].body {
@@ -373,7 +367,7 @@ func alignGapBounded(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffs
 	m := bHi - bLo
 	n := dHi - dLo
 	if m <= 0 || n <= 0 {
-		return steps, nil
+		return steps
 	}
 	// First try bounded Myers O(ND) shortest-edit-script alignment so large
 	// gaps with repeated bodies and small edit distance preserve every
@@ -381,12 +375,10 @@ func alignGapBounded(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffs
 	aligned, myersSteps := alignGapMyers(beforeMid, draftMid, bLo, bHi, dLo, dHi, baseOffset, out)
 	steps += myersSteps
 	if aligned {
-		return steps, nil
+		return steps
 	}
-	// Strictly bound fallback DP work: if m*n exceeds maxMixedEOLLCSCells,
-	// allow fallback ONLY when no original line bodies survive in the gap
-	// (e.g. a full interior rewrite). Otherwise fail closed so untouched
-	// mixed-EOL lines are never silently normalized.
+	// Strictly bound fallback DP work: above maxMixedEOLLCSCells the gap stays
+	// unaligned, and a line body that survives in it is undecided.
 	if int64(m)*int64(n) > maxMixedEOLLCSCells {
 		beforeBodies := make(map[string]struct{}, m)
 		for i := bLo; i < bHi; i++ {
@@ -396,10 +388,10 @@ func alignGapBounded(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffs
 		for j := dLo; j < dHi; j++ {
 			steps++
 			if _, ok := beforeBodies[draftMid[j].body]; ok {
-				return steps, ErrMixedEOLAlignmentUnresolved
+				out[j] = undecidedLine
 			}
 		}
-		return steps, nil
+		return steps
 	}
 	cols := n + 1
 	dp := make([]int, (m+1)*cols)
@@ -428,7 +420,7 @@ func alignGapBounded(beforeMid, draftMid []rawLine, bLo, bHi, dLo, dHi, baseOffs
 			j++
 		}
 	}
-	return steps, nil
+	return steps
 }
 
 // alignGapMyers computes an exact shortest-edit-script alignment for

@@ -159,6 +159,14 @@ type EditorDocumentPreview struct {
 	BeforeBytes, AfterBytes int64
 }
 
+// EditorDraftFile is a document with the file a save of it writes. Content is
+// the text of Bytes, line endings included.
+type EditorDraftFile struct {
+	Document EditorDocumentText
+	Content  string
+	Bytes    []byte
+}
+
 type EditorDocumentPublicationCandidate struct {
 	DraftBytes, BaseBytes int64
 	Load                  func(context.Context) (EditorDocumentPublication, error)
@@ -185,9 +193,10 @@ type EditorDocuments interface {
 	// OpenDocument opens existing supported text, including files without a UI tab.
 	// Missing and unsupported files return ok false.
 	OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (doc EditorDocumentText, ok bool, err error)
-	// DraftFile returns the file a save of the document at revision writes. A
-	// document that moved on returns ErrEditorDocumentMoved.
-	DraftFile(ctx context.Context, projectID, documentID string, revision int64) ([]byte, error)
+	// DraftFile returns a document with the file a save of it writes, read
+	// together. Revision zero is the present one; any other is retained, and
+	// returns ErrEditorDocumentMoved once it is gone.
+	DraftFile(ctx context.Context, projectID, documentID string, revision int64) (EditorDraftFile, error)
 	// VisitUnsavedDocuments streams accepted metadata for an exact path or subtree.
 	// Empty path selects the root; no document is opened or reconciled.
 	VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(EditorDocumentState) error) error

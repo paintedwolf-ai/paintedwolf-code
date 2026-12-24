@@ -151,13 +151,7 @@ func (s *Service) serializeDocumentContent(ctx context.Context, d *Document, dra
 	if err != nil {
 		return "", fmt.Errorf("decode mixed-eol preimage: %w", err)
 	}
-	serialized, _, err := textfile.SerializePreservingMixedEOL(doc.Text(), draft, d.EOL)
-	if err != nil {
-		if errors.Is(err, textfile.ErrMixedEOLAlignmentUnresolved) {
-			return "", projectsource.ErrSourceWriteConflict
-		}
-		return "", fmt.Errorf("preserve mixed-eol terminators: %w", err)
-	}
+	serialized, _ := textfile.SerializePreservingMixedEOL(doc.Text(), draft, d.EOL)
 	return serialized, nil
 }
 
@@ -307,7 +301,10 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	next.BaseEOL, next.BaseMixedEOL = m.EOL, savedMixed
 	next.Diverged = !s.mutationMatchesDisk(ctx, m)
 	next.Absent = false
-	if d.Revision == m.DraftRevision {
+	// Line endings come with the file, like its encoding, unless the person
+	// chose others and has not saved them. A person's own save has that choice.
+	unchosen := m.Origin == api.SourceChangeOriginAgent && d.EOL == d.BaseEOL && d.MixedEOL == d.BaseMixedEOL
+	if d.Revision == m.DraftRevision || unchosen {
 		next.EOL, next.MixedEOL = m.EOL, savedMixed
 	}
 	next.Dirty = next.Draft != next.BaseContent || next.EOL != next.BaseEOL || next.MixedEOL != next.BaseMixedEOL
