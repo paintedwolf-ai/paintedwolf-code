@@ -23,7 +23,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 )
 
-// Transfer is one completed exchange's identity: the request body as sent,
+// Transfer is one completed exchange's identity: the request body as sent
+// over all its requests, with its digest if one carried all of it,
 // the bytes the server sent and the response body handed downstream, after
 // any requested decompression.
 type Transfer struct {

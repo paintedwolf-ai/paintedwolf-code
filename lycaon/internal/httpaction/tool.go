@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -105,7 +106,8 @@ type ExchangeOptions struct {
 
 // Exchange is a command frontend's unmodified response. Presentation and
 // screening belong to the command's model-delivery boundary. SentBodyBytes
-// and SentBodySHA256 identify the request body as it went on the wire.
+// is what the transport sent, replays included. SentBodySHA256 names the body
+// if a request carried all of it.
 type Exchange struct {
 	RedactionReceipts []string
 	CookieJarRef      string
@@ -145,7 +147,6 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 	if err != nil {
 		return Exchange{}, opts.Output.diagnostic(err)
 	}
-	sum := sha256.Sum256(ex.outbound.body)
 	extURLs := externalObservedURLs(tctx.Effects.Secrets, ex.spec, ex.finalURL, ex.redirects)
 	for i, u := range extURLs {
 		extURLs[i] = opts.Output.Text(u)
@@ -157,13 +158,22 @@ func Perform(ctx context.Context, deps Deps, args map[string]any, tctx tools.Too
 		FinalURL:       opts.Output.Text(ex.finalURL),
 		Redirects:      ex.redirects,
 		SentHeaders:    ex.sentHeaders,
-		SentBodyBytes:  int64(len(ex.outbound.body)),
-		SentBodySHA256: hex.EncodeToString(sum[:]),
+		SentBodyBytes:  ex.resp.BodyBytesSent,
+		SentBodySHA256: sentBodyDigest(ex.outbound.body, ex.resp),
 		External:       len(extURLs) > 0,
 		ObservedURLs:   extURLs,
 		Listener:       ex.listener,
 		RemotePage:     remotePage(ex.spec, ex.resp),
 	}, nil
+}
+
+func sentBodyDigest(body []byte, resp outboundhttp.Response) string {
+	whole := func(hop *outboundhttp.HopObservation) bool { return hop != nil && hop.SentBody == int64(len(body)) }
+	if len(body) == 0 || !whole(resp.Observed) && !slices.ContainsFunc(resp.Redirects, func(hop outboundhttp.Hop) bool { return whole(hop.Observed) }) {
+		return ""
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }
 
 // TransportFailure is a request the owner started that failed in transport.

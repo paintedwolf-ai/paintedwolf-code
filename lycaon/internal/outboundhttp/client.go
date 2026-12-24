@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/egress"
@@ -177,7 +178,7 @@ type Hop struct {
 }
 
 type Response struct {
-	// BodyBytesSent counts completed writes of a request body, including redirect replays.
+	// BodyBytesSent counts the request body bytes the transport took, including redirect replays.
 	BodyBytesSent int64      `json:"-"`
 	Status        int        `json:"status"`
 	FinalURL      string     `json:"final_url"`
@@ -334,6 +335,8 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 			ioCancel()
 			return Response{}, err
 		}
+		var bodySent atomic.Int64
+		countBody(req, &bodySent)
 		if dispatch != nil && req.Body != nil && req.Body != http.NoBody {
 			req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
 		}
@@ -341,7 +344,8 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		progress.RequestsStarted++
 		resp, err := client.Do(req)
 		location.restore(resp)
-		progress.SentBodyBytes += tracer.sentBodyBytes(len(body))
+		sentBody := bodySent.Load()
+		progress.SentBodyBytes += sentBody
 		if headTimer != nil {
 			headTimer.Stop()
 		}
@@ -365,7 +369,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 		}
 		hopTiming := tracer.timing(ioStarted, dnsElapsed)
 		observed := tracer.observation(begun, resolved, method, req.URL.RequestURI())
-		observed.TLS = extractTLSInfo(resp.TLS)
+		observed.TLS, observed.SentBody = extractTLSInfo(resp.TLS), sentBody
 		if !isRedirect(resp.StatusCode) || prepared.Redirects == RedirectNone {
 			in.boundResponseReads(resp, timeout, ioCancel)
 			res, finishErr := in.finishResponse(resp, method, current, hops, prepared.MaxBodyBytes, hopTiming, ioStarted, ioElapsed,

@@ -183,7 +183,7 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 func (inv *invocation) evidence() toolcontract.OperationEvidence {
 	evidence := toolcontract.OperationEvidence{Owner: "outbound_http", Kind: "http_exchange"}
 	var refs []string
-	if inv.transfer.SentBytes > 0 {
+	if inv.transfer.SentSHA256 != "" {
 		refs = append(refs, "sent:sha256:"+inv.transfer.SentSHA256)
 	}
 	if inv.transfer.ReceivedSHA256 != "" {
