@@ -1,6 +1,8 @@
 package toolhost
 
 import (
+	"errors"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -13,6 +15,32 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+// refusedPythonFileChange returns the refusal of a file change that ended the
+// program's settlement before any database was saved.
+func refusedPythonFileChange(resp *portablepython.ToolResponse) *toolrejection.ToolReject {
+	report := resp.Settlement
+	if report == nil || committedDatabaseRoots(resp.Databases) > 0 {
+		return nil
+	}
+	var refused *toolrejection.ChangeRefused
+	if !errors.As(report.PartialFailure, &refused) {
+		return nil
+	}
+	reject := toolrejection.AsToolReject(refused.Err)
+	if reject == nil {
+		return nil
+	}
+	out := *reject
+	out.Data = maps.Clone(reject.Data)
+	if out.Data == nil {
+		out.Data = map[string]any{}
+	}
+	out.Data["tool"] = "python"
+	out.Data["program_completed_effects"] = int64(len(report.Published))
+	out.BeforeEffect = reject.BeforeEffect && len(report.Published) == 0
+	return &out
+}
+
 // The receipt is already finalized. Use the host's typed stop and settled facts
 // without interpreting the guest's output or exit status.
 func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
@@ -20,6 +48,9 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		return nil
 	}
 	if resp.Stop == nil {
+		if refusal := refusedPythonFileChange(resp); refusal != nil {
+			return refusal
+		}
 		return PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
 	}
 	stop := resp.Stop
