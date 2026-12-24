@@ -233,7 +233,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 		t.Fatalf("settlement unexpectedly wrote dispositions: %+v", disps)
 	}
 
-	// I19: next job copied authority, scope, base_overlay_id, workflow binding.
+	// I19: next job copied authority, scope and workflow binding; the base belongs to the first round.
 	nextTask, ok := f.q.reads.Get(wantNextID)
 	if !ok || nextTask == nil {
 		t.Fatalf("next task %s missing", wantNextID)
@@ -241,7 +241,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	if nextTask.Status != api.WorkerStatusPending || nextTask.SpawnReason != "" || nextTask.Prompt != "" {
 		t.Fatalf("next task status=%s spawn=%q prompt=%q", nextTask.Status, nextTask.SpawnReason, nextTask.Prompt)
 	}
-	if nextTask.Scope == nil || nextTask.Scope.Mode != api.TaskScopeModeWrite || nextTask.Scope.BaseOverlayID != "base-ov-1" || len(nextTask.Scope.Paths) != 1 || nextTask.Scope.Paths[0] != "pkg/a.go" {
+	if nextTask.Scope == nil || nextTask.Scope.Mode != api.TaskScopeModeWrite || nextTask.Scope.BaseOverlayID != "" || len(nextTask.Scope.Paths) != 1 || nextTask.Scope.Paths[0] != "pkg/a.go" {
 		t.Fatalf("next task scope = %+v", nextTask.Scope)
 	}
 	if nextTask.WorkspaceRootID != "root-1" || nextTask.WorkspacePath != "/repo/root" ||
@@ -1344,7 +1344,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 		ID:    "job-fail-1",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	won, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, "", "")
+	won, err := f.q.store.FailJob(t.Context(), claimed1, "boom", nil, nil, "", "")
 	testutil.FailErr(t, "fail round 1", err)
 	if !won {
 		t.Fatalf("expected FailJob to win")
