@@ -157,7 +157,7 @@ func TestUnreadableRootKeepsTheFolderItNames(t *testing.T) {
 	second := f.create(t, "second", f.path)
 	checkpoint, scans := f.saveState(t, f.first, f.path)
 	parent := filepath.Dir(f.oldPath)
-	readable := func() { testutil.FailErr(t, "allow reading", os.Chmod(parent, 0o700)) } //nolint:gosec // A folder needs its search bit.
+	readable := func() { testutil.FailErr(t, "allow reading", os.Chmod(parent, 0o700)) }
 	t.Cleanup(readable)
 
 	testutil.FailErr(t, "deny reading", os.Chmod(parent, 0))
