@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -26,16 +27,14 @@ var errCheckUnderAgentLaunch = errors.New("privategit: repository checks need th
 type checkRepo struct {
 	dir        string
 	objectsDir string
-	outputs    []string
 }
 
-// newCheckRepo makes a check repository whose Git may also write below outputs.
-func newCheckRepo(objectsDir string, outputs ...string) (_ *checkRepo, err error) {
+func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
 	dir, err := os.MkdirTemp(filepath.Dir(objectsDir), "verify-repo-*")
 	if err != nil {
 		return nil, err
 	}
-	r := &checkRepo{dir: dir, objectsDir: objectsDir, outputs: outputs}
+	r := &checkRepo{dir: dir, objectsDir: objectsDir}
 	defer func() {
 		if err != nil {
 			r.close()
@@ -60,7 +59,35 @@ func newCheckRepo(objectsDir string, outputs ...string) (_ *checkRepo, err error
 
 func (r *checkRepo) close() { _ = os.RemoveAll(r.dir) }
 
-// run starts Git confined to the check repository, its outputs and the retained objects, without a network.
+// movePacks moves the packs Git wrote into the check repository to dir, each index after its pack.
+func (r *checkRepo) movePacks(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	written := filepath.Join(r.dir, "objects", "pack")
+	entries, err := os.ReadDir(written)
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(entries, func(a, b os.DirEntry) int {
+		index := func(e os.DirEntry) int {
+			if filepath.Ext(e.Name()) == ".idx" {
+				return 1
+			}
+			return 0
+		}
+		return index(a) - index(b)
+	})
+	for _, entry := range entries {
+		if err := os.Rename(filepath.Join(written, entry.Name()), filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// run starts Git confined to the check repository, without a network. Its folder is the only one Git
+// writes: a second one would be another device to Git, which renames its finished files into place.
 func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, stdout io.Writer) error {
 	if _, launched := gitexec.AgentLaunchFrom(ctx); launched {
 		return errCheckUnderAgentLaunch
@@ -69,7 +96,7 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 	if private == "" {
 		private = filepath.Dir(r.objectsDir)
 	}
-	writable := append([]string{r.dir}, r.outputs...)
+	writable := []string{r.dir}
 	box, applied := confine.DefaultConfinement(confine.Request{
 		Roots: writable, Egress: confine.EgressDeny,
 		View: confine.ViewBoundary{

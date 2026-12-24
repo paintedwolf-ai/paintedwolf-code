@@ -45,12 +45,21 @@ func newHostileRepo(t *testing.T) *hostileRepo {
 	}
 	h.secretHead = strings.TrimSpace(gittest.Run(t, h.secret, "rev-parse", "HEAD"))
 	h.mgr = newTestManager(t, tmp)
-	newMountedViewWithManager(t, h.mgr, h.viewID, h.trunk)
+	h.mount(h.trunk)
 	testutil.FailErr(t, "first operation", h.operation(gitexec.AgentEntry(t.Context())))
 	h.git = privateGitDirUnder(h.mgr.cfg.BackingDir, h.viewID, ".")
 	h.head = h.commit("worker's own", h.run("rev-parse", "HEAD"))
 	h.run("update-ref", "HEAD", h.head)
 	return h
+}
+
+// mount gives the worker a view whose repository lies beside the folder, as a real mount's does.
+func (h *hostileRepo) mount(trunk string, authorized ...string) {
+	h.t.Helper()
+	newMountedViewWithManager(h.t, h.mgr, h.viewID, trunk, authorized...)
+	view, err := getManagedView(h.mgr, h.viewID)
+	testutil.FailErr(h.t, "find view", err)
+	view.kernelMounted = true
 }
 
 func (h *hostileRepo) operation(ctx context.Context) error {
@@ -193,7 +202,7 @@ func TestAWorkerContinuesAPersonsBorrowingClone(t *testing.T) {
 				t.Fatalf("the clone borrows nothing: %v", err)
 			}
 			h := &hostileRepo{t: t, mgr: newTestManager(t, tmp), viewID: "view-borrowing", trunk: trunk}
-			newMountedViewWithManager(t, h.mgr, h.viewID, trunk, base)
+			h.mount(trunk, base)
 			testutil.FailErr(t, "first operation", h.operation(gitexec.AgentEntry(t.Context())))
 			h.git = privateGitDirUnder(h.mgr.cfg.BackingDir, h.viewID, ".")
 			borrowed := h.run("rev-parse", "HEAD")
@@ -218,7 +227,7 @@ func TestABorrowingCloneWithoutItsLenderNamesTheMissingFolder(t *testing.T) {
 	gittest.InitCommit(t, base, "initial")
 	gittest.Run(t, tmp, "clone", "-q", "--shared", base, trunk)
 	h := &hostileRepo{t: t, mgr: newTestManager(t, tmp), viewID: "view-lender", trunk: trunk}
-	newMountedViewWithManager(t, h.mgr, h.viewID, trunk)
+	h.mount(trunk)
 	err = h.operation(gitexec.AgentEntry(t.Context()))
 	if !errors.Is(err, ErrUnauthorizedGitTarget) || !strings.Contains(err.Error(), filepath.Join(base, ".git", "objects")) {
 		t.Fatalf("a lender in no folder of the project: %v", err)

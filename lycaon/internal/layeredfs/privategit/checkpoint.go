@@ -366,7 +366,7 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 		return nil
 	}
 	// Capturing the checkpoint retained every object it names.
-	check, err := newCheckRepo(m.store.ObjectsDir(), dst)
+	check, err := newCheckRepo(m.store.ObjectsDir())
 	if err != nil {
 		return err
 	}
@@ -374,11 +374,11 @@ func (m *Manager) ExportCheckpointObjects(ctx context.Context, viewID string, st
 	for _, oid := range exportBoundary(ctx, view, check, state.InitialRefs) {
 		fmt.Fprintf(&revisions, "^%s\n", oid)
 	}
-	if err := os.MkdirAll(filepath.Join(dst, "pack"), 0o700); err != nil {
-		return err
-	}
-	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(dst, "pack", "pack")}
+	args := []string{"pack-objects", "--revs", "--quiet", filepath.Join(check.dir, "objects", "pack", "pack")}
 	if err := check.run(ctx, args, gitexec.Opts{Input: []byte(revisions.String())}, io.Discard); err != nil {
+		return fmt.Errorf("privategit: export checkpoint objects: %w", err)
+	}
+	if err := check.movePacks(filepath.Join(dst, "pack")); err != nil {
 		return fmt.Errorf("privategit: export checkpoint objects: %w", err)
 	}
 	return nil

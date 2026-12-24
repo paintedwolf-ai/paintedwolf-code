@@ -26,6 +26,7 @@ func (g gitInPlace) ResolveMutableGitTarget(rel string) (string, bool, bool, err
 }
 
 func (f logFixture) withGitInPlace(c *Core) *Core {
+	c.cfg.GitAllowPassthrough = true
 	c.roots.providers["primary"] = gitInPlace{LowerProvider: c.roots.providers["primary"], trunk: f.trunk}
 	return c
 }
