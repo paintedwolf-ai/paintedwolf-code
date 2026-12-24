@@ -79,6 +79,7 @@ var housekeepingTables = map[string]bool{
 	"source_blob_reclaim_queue":      true,
 	"artifact_gc_queue":              true,
 	"checkpoint_resolution_ordinals": true,
+	"removed_records":                true, // proof that a deleted record existed, read only to reclaim its files
 	"session_source_turns":           true, // permanent attribution allocation accompanies the announced message insert
 }
 
