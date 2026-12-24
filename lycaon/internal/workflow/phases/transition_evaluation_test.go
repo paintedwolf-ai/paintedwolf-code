@@ -670,8 +670,9 @@ func TestEarlierEvaluationNeverAuthorizesTransition(t *testing.T) {
 	}
 }
 
-// Two callers that take the same route from the same revision move the run once.
-// The first to evaluate waits until both have called.
+// Two callers that take the same route from the same revision leave the run
+// where one leaves it: the later one repeats the first answer or is told that
+// its revision is stale. The first to evaluate waits until both have called.
 func TestOneOfTwoCallersTakesARoute(t *testing.T) {
 	for key, manifest := range shippedTransitionManifests(t) {
 		t.Run(key, func(t *testing.T) {
@@ -680,6 +681,11 @@ func TestOneOfTwoCallersTakesARoute(t *testing.T) {
 				if route.auto || route.child {
 					continue
 				}
+				once := h.start(t, route)
+				if err := h.take(runstate.WithExpectedRevision(t.Context(), once.Revision), route, once.ID); err != nil && !errors.Is(err, runstate.ErrInheritedBlueprintNotApproved) {
+					t.Fatalf("%s: %v", route.name(), err)
+				}
+				want, _ := h.stored(t, once.ID)
 				run := h.start(t, route)
 				var called sync.WaitGroup
 				called.Add(2)
@@ -692,18 +698,15 @@ func TestOneOfTwoCallersTakesARoute(t *testing.T) {
 						errs <- h.take(ctx, route, run.ID)
 					}()
 				}
-				var moved int
 				for range 2 {
-					err := <-errs
-					switch {
-					case err == nil, errors.Is(err, runstate.ErrInheritedBlueprintNotApproved):
-						moved++
-					case !errors.Is(err, runstate.ErrRevisionConflict):
-						t.Errorf("%s: the later caller got %v, want a stale revision", route.name(), err)
+					if err := <-errs; err != nil && !errors.Is(err, runstate.ErrInheritedBlueprintNotApproved) && !errors.Is(err, runstate.ErrRevisionConflict) {
+						t.Errorf("%s: a caller got %v, want the move or a stale revision", route.name(), err)
 					}
 				}
-				if moved != 1 {
-					t.Errorf("%s: %d callers moved the run, want 1", route.name(), moved)
+				got, _ := h.stored(t, run.ID)
+				if got.CurrentPhase != want.CurrentPhase || got.Status != want.Status || got.Revision-run.Revision != want.Revision-once.Revision {
+					t.Errorf("%s: two callers left the run at %s, %s, revision %d; one leaves it at %s, %s, %d", route.name(),
+						got.CurrentPhase, got.Status, got.Revision, want.CurrentPhase, want.Status, want.Revision)
 				}
 			}
 		})

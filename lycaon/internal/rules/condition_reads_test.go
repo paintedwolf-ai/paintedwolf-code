@@ -186,7 +186,7 @@ func TestConditionsDeclareTheirReads(t *testing.T) {
 					reads.begin()
 					held, err := reg.Evaluate(id, conditions.EvalContext{
 						Ctx: t.Context(), SessionID: "session", ProjectID: "project", ProjectDir: t.TempDir(),
-						BlueprintPath: "plan.md", WorkflowRunID: "run", Phase: "work", Vars: vars,
+						BlueprintPath: "plan.md", WorkflowRunID: "run", Phase: "work", PhaseDeclaresHumanApproval: true, Vars: vars,
 					})
 					read |= reads.seen
 					if reads.failed && (held || err == nil) {
