@@ -172,7 +172,7 @@ func runOwedChild(t *testing.T, scenario owedScenario, dir, killAt string) {
 		})
 		model.turn.Open()
 	}
-	waitForOwedShown(t, h, session)
+	waitForOwedShown(t, h, session, scenario.kind.finishes())
 	tracer.armed.Store(false)
 	os.Exit(finishedExit)
 }
@@ -188,7 +188,7 @@ func runOwedBootChild(t *testing.T, scenario owedScenario, dir string) {
 			model.turn.Open()
 			h := BuildForTestAt(t, dir, model.options()...)
 			h.Start(t)
-			continueOwed(t, h, string(session))
+			continueOwed(t, h, string(session), scenario.kind.finishes())
 		})
 		writeCrashJSON(t, filepath.Join(dir, name), dumpStore(t, filepath.Join(dir, crashStore)))
 	}
