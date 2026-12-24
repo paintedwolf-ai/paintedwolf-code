@@ -3,10 +3,10 @@
 package textutil
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -69,7 +69,8 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			children := &heldXargsChildren{input: input, parallel: parallel, secondStarted: make(chan struct{}), secondStopped: make(chan struct{})}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			inv := &invocation{ctx: ctx, owners: h.owners, ports: h.ports(), request: commandprogram.OperationRequest{Argv: commandprogram.Fields{{Value: "xargs"}}}, streams: commandprogram.Streams{Input: input, Error: io.Discard}}
+			argv := commandprogram.Fields{{Value: "xargs"}, {Value: "-n"}, {Value: "1"}, {Value: "-P"}, {Value: strconv.Itoa(parallel)}}
+			inv := &invocation{ctx: ctx, owners: h.owners, ports: h.ports(), spec: h.owners.specs["xargs"], request: commandprogram.OperationRequest{Argv: argv}, streams: commandprogram.Streams{Input: input, Error: io.Discard}}
 			inv.ports.Nested = children
 			budget, err := commandprogram.NewByteBudget("fixture", 1024)
 			testutil.FailErr(t, "open actual output endpoint", err)
@@ -77,10 +78,9 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			testutil.FailErr(t, "open actual output endpoint", err)
 			testutil.FailErr(t, "close satisfied output consumer", output.CloseConsumer())
 			inv.out = nativeutility.NewOutput(ctx, output, "stream_throughput_bytes", inv.limit("stream_throughput_bytes"))
-			plan := xargsPlan{count: 1, parallel: parallel, maxChars: inv.limit("argv_bytes")}
-			parser := &xargsInput{inv: inv, ctx: ctx, reader: bufio.NewReaderSize(input, 64<<10)}
+			inv.argv = leadingBind(inv.spec, argv, leadingOptions["xargs"])
 			done := make(chan error, 1)
-			go func() { done <- (xargsRun{inv: inv}).execute(parser, plan) }()
+			go func() { done <- runXargs(inv) }()
 			if err := testutil.Receive(t, "the early-closed consumer ends execution", done); !errors.Is(err, commandprogram.ErrConsumerClosed) {
 				t.Fatalf("early close: %v", err)
 			}
