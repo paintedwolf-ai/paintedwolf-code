@@ -14,6 +14,7 @@
 #               row's message, and the identity columns a statement projects
 #               beside them; separate from evidence
 # untrusted     columns that may carry text the host did not write
+#               and the reading session did not write itself
 # persistable   rows may be copied into a root database
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
 # requires      columns a read must pin by equality, each with the relation and
@@ -907,7 +908,7 @@ relations:
     kind: session
     owner: progress
     evidence: { kind: none }
-    untrusted: [label]
+    untrusted: []
     persistable: false
     completeness: delivery_only
     reader: none
@@ -950,7 +951,7 @@ relations:
     kind: session
     owner: progress
     evidence: { kind: none }
-    untrusted: [artifact_identity, selector, checker, action_selector, expected]
+    untrusted: []
     persistable: false
     completeness: delivery_only
     reader: none

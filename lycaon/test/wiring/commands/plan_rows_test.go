@@ -66,6 +66,9 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 			if got := s.outcome(t, "program-1"); got.Status != 0 || got.Stdout != c.stdout {
 				t.Errorf("read %q, want %q (%+v)", got.Stdout, c.stdout, got)
 			}
+			if s.h.Store.Evidence.SessionUntrustedContent(s.session) {
+				t.Error("a chat that read its own plan counts as one that read untrusted content")
+			}
 		})
 	}
 }

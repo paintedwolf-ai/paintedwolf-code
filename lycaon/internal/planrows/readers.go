@@ -42,7 +42,7 @@ func Bind(target *recordrelations.Readers, source Source, sessionID string) {
 				return nil, err
 			}
 			at := int64(i + 1)
-			out[i] = recordrelations.PlanRow{Id: id, Label: item.Label, State: item.State, Position: &at, RowUntrusted: true}
+			out[i] = recordrelations.PlanRow{Id: id, Label: item.Label, State: item.State, Position: &at}
 		}
 		return out, nil
 	})
@@ -86,7 +86,7 @@ func checkRow(check progress.Check) (recordrelations.PlanChecksRow, error) {
 		Minimum: optional(int64(predicate.Minimum)), Maximum: optional(int64(predicate.Maximum)),
 		SupersededBy: optional(int64(check.SupersededBy)), //nolint:gosec // G115 — the store counts in int64.
 		Decision:     string(record.Decision.Status), Reason: optional(record.Decision.Reason),
-		ReceiptId: optional(record.Decision.ReceiptID), RowUntrusted: true,
+		ReceiptId: optional(record.Decision.ReceiptID),
 	}, nil
 }
 
