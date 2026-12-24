@@ -25,12 +25,13 @@ export function DatabaseArchiveActions(props: Props) {
   // sides of every asynchronous approval, including native file selection.
   const { client, row, sessionId: session, reviews, key } = untrack(() => ({
     client: props.client, row: props.row, sessionId: props.sessionId,
-    reviews: props.pending.for(props.client),
+    reviews: props.pending,
     key: JSON.stringify([props.projectId, props.sessionId, props.row.root_id]),
   }));
-  const kept = reviews.get(key);
+  let operation = reviews.resume(client, key);
+  const kept = operation?.value;
   const resumed = kept && (kept.submitted || kept.name === row.name && kept.request.generation === row.generation) ? kept : undefined;
-  if (!resumed) reviews.delete(key);
+  if (!resumed) endOperation();
   const [open, setOpen] = createSignal(!!kept);
   const [table, setTable] = createSignal("");
   const [pending, setPending] = createSignal<ArchiveReview | undefined>(resumed);
@@ -47,8 +48,12 @@ export function DatabaseArchiveActions(props: Props) {
     if (closed || props.client !== client || props.row !== row || props.sessionId !== session || row.read_only)
       throw new Error("Review closed");
   }
+  function endOperation() {
+    operation?.end();
+    operation = undefined;
+  }
   function reset() {
-    reviews.delete(key);
+    endOperation();
     setPending(undefined);
     setStatus("");
     setUncertain(false);
@@ -81,7 +86,7 @@ export function DatabaseArchiveActions(props: Props) {
       current();
       if (result.generation !== row.generation || !result.digest || !result.tables.length || result.image) throw new Error("Invalid review");
       const reviewed = { request, result, name: row.name, submitted: false };
-      reviews.set(key, reviewed);
+      operation = reviews.start(client, key, reviewed);
       setPending(reviewed);
     } catch (error) {
       setStatus(databaseFailureCopy(error, "Review unavailable. Check the table name, file and database generation."));
@@ -120,7 +125,7 @@ export function DatabaseArchiveActions(props: Props) {
         setStatus("SQLite file sent to the chosen destination.");
       } else {
         current();
-        reviews.set(key, { ...item, request: { ...request, image: "" }, submitted: true });
+        operation?.update({ ...item, request: { ...request, image: "" }, submitted: true });
         const receipt = await submit();
         reset();
         setStatus(`Committed at generation ${receipt.generation}. Refresh to see current tables.`);
