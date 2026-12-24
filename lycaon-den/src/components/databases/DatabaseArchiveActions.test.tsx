@@ -19,7 +19,11 @@ const row: SessionDatabase = {
   root_id: crypto.randomUUID(), name: "app.db", label: "app", read_only: false,
   bytes: 1024, generation: 3, last_commit: "", partial: false, plans: [],
 };
-const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+const click = async (name: string) => {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(button);
+};
 
 function mount() {
   const review = vi.fn(async (_session: string, req: DatabaseArchiveRequest) => ({

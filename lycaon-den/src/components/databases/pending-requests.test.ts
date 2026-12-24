@@ -42,10 +42,10 @@ describe.each(Object.entries(states))("a request that is %s", (name, { open, wai
     expect(second?.value).toEqual(at("unconfirmed"));
   });
 
-  it("keeps its result whatever arrives after it", () => {
-    const request = new PendingRequests<RequestProgress>().start("key", at(state));
+  it("cannot follow the end of the same request", () => {
+    const request = new PendingRequests<RequestProgress>().start("key", at("committing"));
     request?.update({ state: "ended", message: "saved" });
-    request?.update({ state: "unconfirmed", message: "lost" });
+    request?.update({ state, message: "late" });
     expect(request?.value).toMatchObject({ state: "ended", message: "saved" });
   });
 });
