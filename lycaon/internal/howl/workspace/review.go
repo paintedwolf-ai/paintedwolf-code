@@ -290,8 +290,12 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 				return err
 			}
 			use.rows, use.bytes, use.hunks = use.rows+1, use.bytes+len(b), use.hunks+len(item.Preview.Hunks)
+			replacing, err := jsonList(ReviewStateReplacingValues())
+			if err != nil {
+				return err
+			}
 			var superseded bool
-			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reviews AS mine JOIN reviews AS newer USING(owner,authority,target) WHERE mine.plan=? AND newer.rowid>mine.rowid AND newer.state IN ('ready','applying','applied','partial'))", in.PlanID).Scan(&superseded); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reviews AS mine JOIN reviews AS newer USING(owner,authority,target) WHERE mine.plan=? AND newer.rowid>mine.rowid AND newer.state IN (SELECT value FROM json_each(?)))", in.PlanID, replacing).Scan(&superseded); err != nil {
 				return err
 			}
 			switch {
@@ -315,14 +319,7 @@ func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []rel
 
 // failedRead reports a read that gave no answer about the source.
 func failedRead(err error) bool {
-	if err != nil && !shell.Decided(err) {
-		return true
-	}
-	switch shell.Kind(err) {
-	case shell.Unreadable, shell.Busy, shell.Interrupted, shell.BudgetExceeded:
-		return true
-	}
-	return false
+	return err != nil && (!shell.Decided(err) || shell.Kind(err).IsUndecided())
 }
 
 // save records a decision or its outcome.

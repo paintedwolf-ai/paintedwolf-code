@@ -1533,7 +1533,20 @@
         "awaiting_approval",
         "authorized",
         "declined"
-      ]
+      ],
+      "groups": {
+        "replacing": [
+          "ready",
+          "applying",
+          "applied",
+          "partial"
+        ],
+        "undecided": [
+          "pending",
+          "ready",
+          "applying"
+        ]
+      }
     },
     "DatabaseWriteEffect": {
       "values": [
@@ -1572,6 +1585,11 @@
           "update_all",
           "update_filtered",
           "update"
+        ],
+        "naming": [
+          "create_table",
+          "create_view",
+          "create_index"
         ]
       }
     },

@@ -99,7 +99,7 @@ func (s *workspaceStore) refreshDerived(ctx context.Context) error {
 
 func (s *workspaceStore) presentDerived(ctx context.Context, alias string) (map[string]string, error) {
 	// #nosec G202 -- Only the quoted schema alias varies.
-	rows, err := s.c.QueryContext(ctx, "SELECT name,sql FROM "+quote(alias)+".sqlite_schema WHERE type IN ('table','view') AND sql IS NOT NULL AND name NOT IN (SELECT name FROM "+quote(alias)+".howl_objects)")
+	rows, err := s.c.QueryContext(ctx, "SELECT name,sql FROM "+quote(alias)+".sqlite_schema WHERE sql IS NOT NULL AND name NOT IN (SELECT name FROM "+quote(alias)+".howl_objects)")
 	if err != nil {
 		return nil, err
 	}

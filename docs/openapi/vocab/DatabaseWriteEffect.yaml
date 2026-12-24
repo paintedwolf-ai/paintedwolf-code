@@ -8,6 +8,7 @@ go_const_prefix: Effect
 description: What a statement does to one table.
 groups:
   destructive: It can remove or replace saved rows, so a person decides.
+  naming: It gives a new object the name it is made with.
 values:
   - id: drop_table
     groups: [destructive]
@@ -17,8 +18,11 @@ values:
     groups: [destructive]
   - id: alter_table
   - id: create_table
+    groups: [naming]
   - id: create_view
+    groups: [naming]
   - id: create_index
+    groups: [naming]
   - id: insert_or_update
     groups: [destructive]
   - id: replace

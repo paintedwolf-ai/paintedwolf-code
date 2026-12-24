@@ -48,3 +48,33 @@ var allReviewStateValues = []ReviewState{
 func AllReviewStateValues() []ReviewState {
 	return append([]ReviewState(nil), allReviewStateValues...)
 }
+
+// IsReplacing reports whether the value is in the replacing group: A proposal
+// that got this far replaces an earlier one for the same target.
+func (v ReviewState) IsReplacing() bool {
+	switch v {
+	case ReviewReady, ReviewApplying, ReviewApplied, ReviewPartial:
+		return true
+	}
+	return false
+}
+
+// ReviewStateReplacingValues returns the replacing group in vocab order.
+func ReviewStateReplacingValues() []ReviewState {
+	return []ReviewState{ReviewReady, ReviewApplying, ReviewApplied, ReviewPartial}
+}
+
+// IsUndecided reports whether the value is in the undecided group: Nobody has
+// settled the proposal yet, so it keeps its room.
+func (v ReviewState) IsUndecided() bool {
+	switch v {
+	case ReviewPending, ReviewReady, ReviewApplying:
+		return true
+	}
+	return false
+}
+
+// ReviewStateUndecidedValues returns the undecided group in vocab order.
+func ReviewStateUndecidedValues() []ReviewState {
+	return []ReviewState{ReviewPending, ReviewReady, ReviewApplying}
+}

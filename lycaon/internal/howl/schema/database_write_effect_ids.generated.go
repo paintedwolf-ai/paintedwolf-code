@@ -79,3 +79,18 @@ func (v WriteEffect) IsDestructive() bool {
 func WriteEffectDestructiveValues() []WriteEffect {
 	return []WriteEffect{EffectDropTable, EffectDropColumn, EffectInsertOrUpdate, EffectReplace, EffectDeleteOrUpdate, EffectDeleteAll, EffectDeleteFiltered, EffectDelete, EffectUpdateOrReplace, EffectUpdateAll, EffectUpdateFiltered, EffectUpdate}
 }
+
+// IsNaming reports whether the value is in the naming group: It gives a new
+// object the name it is made with.
+func (v WriteEffect) IsNaming() bool {
+	switch v {
+	case EffectCreateTable, EffectCreateView, EffectCreateIndex:
+		return true
+	}
+	return false
+}
+
+// WriteEffectNamingValues returns the naming group in vocab order.
+func WriteEffectNamingValues() []WriteEffect {
+	return []WriteEffect{EffectCreateTable, EffectCreateView, EffectCreateIndex}
+}
