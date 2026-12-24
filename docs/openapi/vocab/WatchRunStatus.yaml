@@ -1,8 +1,9 @@
 # WatchRunStatus: the lifecycle of one standing watch run. Stored in
-# watch_runs.status. The watch constants and the SQL lists are generated from
-# this file.
+# watch_runs.status and carried by WatchRun.status. The watch constants, the SQL
+# lists and the OpenAPI schema are generated from this file.
 name: WatchRunStatus
 go_package: lycaon/internal/watch
+openapi: true
 go_const_prefix: Run
 description: The lifecycle of one standing watch run.
 groups:

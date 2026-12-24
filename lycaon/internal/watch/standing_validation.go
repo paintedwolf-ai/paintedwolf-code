@@ -108,7 +108,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		normGate = &gc
 	}
 
-	minGap := DefaultMinGapMinutes
+	minGap := api.DefaultWatchMinGapMinutes
 	if in.MinGapMinutes != nil {
 		minGap = *in.MinGapMinutes
 		if minGap < api.CreateStandingWatchRequestMinGapMinutesMin || minGap > api.CreateStandingWatchRequestMinGapMinutesMax {
@@ -159,7 +159,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		workflowID = api.DefaultWorkflowID
 	}
 
-	spendLimit := DefaultRunSpendLimitUSD
+	spendLimit := defaultRunSpendLimitUSD
 	if in.RunSpendLimitUSD != nil {
 		spendLimit = *in.RunSpendLimitUSD
 		if math.IsNaN(spendLimit) || spendLimit < minRunSpendLimitUSD || spendLimit > maxRunSpendLimitUSD {
@@ -174,7 +174,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		return preparedStandingInput{}, err
 	}
 
-	dailyCap := DefaultDailyRunCap
+	dailyCap := api.DefaultWatchDailyRunCap
 	if in.DailyRunCap != nil {
 		dailyCap = *in.DailyRunCap
 		if dailyCap < api.CreateStandingWatchRequestDailyRunCapMin || dailyCap > api.CreateStandingWatchRequestDailyRunCapMax {

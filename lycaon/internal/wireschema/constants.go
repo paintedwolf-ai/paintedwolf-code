@@ -1,17 +1,20 @@
 package wireschema
 
 import (
+	"errors"
 	"fmt"
 	"go/token"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-// Constant is a string schema marked x-wire-constant: one declared wire
-// value that Go and Den both read from the contract.
+// Constant is a string or integer schema marked x-wire-constant: one declared
+// wire value that Go and Den both read from the contract. Literal is its
+// spelling in both languages.
 type Constant struct {
-	Schema, GoName, Value, Description string
+	Schema, GoName, Literal, Description string
 }
 
 // Constants returns the component schemas marked x-wire-constant, in
@@ -32,8 +35,9 @@ func Constants(raw []byte) ([]Constant, error) {
 			continue
 		}
 		constant := value(schema, "const")
-		if scalar(schema, "type") != "string" || constant == nil || constant.Kind != yaml.ScalarNode {
-			return nil, fmt.Errorf("%s: x-wire-constant needs a string schema with const", name)
+		literal, err := constantLiteral(scalar(schema, "type"), constant)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		goName := scalar(schema, "x-go-name")
 		if goName == "" {
@@ -42,9 +46,25 @@ func Constants(raw []byte) ([]Constant, error) {
 		if !ExportedGoName(goName) {
 			return nil, fmt.Errorf("%s: invalid Go constant name %q", name, goName)
 		}
-		out = append(out, Constant{Schema: name, GoName: goName, Value: constant.Value, Description: strings.Join(strings.Fields(scalar(schema, "description")), " ")})
+		out = append(out, Constant{Schema: name, GoName: goName, Literal: literal, Description: strings.Join(strings.Fields(scalar(schema, "description")), " ")})
 	}
 	return out, nil
+}
+
+func constantLiteral(kind string, constant *yaml.Node) (string, error) {
+	if constant != nil && constant.Kind == yaml.ScalarNode {
+		switch kind {
+		case "string":
+			return strconv.Quote(constant.Value), nil
+		case "integer":
+			var number int64
+			if err := constant.Decode(&number); err != nil {
+				return "", err
+			}
+			return strconv.FormatInt(number, 10), nil
+		}
+	}
+	return "", errors.New("x-wire-constant needs a string or integer schema with const")
 }
 
 // ExportedGoName reports whether name can declare an exported Go identifier.

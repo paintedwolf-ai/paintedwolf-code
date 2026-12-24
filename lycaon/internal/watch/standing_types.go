@@ -18,13 +18,12 @@ import (
 const (
 	minRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMin) / 1e9
 	maxRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMax) / 1e9
+
+	defaultRunSpendLimitUSD = float64(api.DefaultWatchRunSpendLimitNanoUSD) / 1e9
 )
 
 const (
 	MaxConcurrentProjectRuns    = 4
-	DefaultMinGapMinutes        = 15
-	DefaultRunSpendLimitUSD     = 2.00
-	DefaultDailyRunCap          = 8
 	MaxConsecutiveFailures      = 3
 	CompletedRetentionWindow    = 30 * 24 * time.Hour
 	MaxCatchupWindow            = 24 * time.Hour
