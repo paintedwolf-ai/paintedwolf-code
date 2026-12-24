@@ -566,9 +566,9 @@ examples:
     snippet: |-
       import jc
       from pathlib import Path
-      rows = jc.parse('ss', Path('ss.txt').read_text())       # Linux ss output
-      ans = jc.parse('dig', Path('dig.txt').read_text())      # DNS dig output
-      logs = jc.parse('clf', Path('access.log').read_text())  # Common Log Format
+      rows = jc.parse('ss', Path('ss.txt').read_text(), quiet=True)       # Linux ss output
+      ans = jc.parse('dig', Path('dig.txt').read_text(), quiet=True)      # DNS dig output
+      logs = jc.parse('clf', Path('access.log').read_text(), quiet=True)  # Common Log Format
   - id: dpkt-capture
     title: "Read saved pcap/pcapng timeline with dpkt"
     distribution: dpkt
