@@ -460,6 +460,86 @@ func TestAChangeIsToldOnceWhereverWritesAndRestartsFall(t *testing.T) {
 	}
 }
 
+// A watch that is paused, or whose source cannot be read in full, tells what it
+// missed when that is over, and tells it once, whichever steps lie between.
+func TestAnInterruptedWatchTellsWhatItMissedOnce(t *testing.T) {
+	database := openQueryEngineTestDB(t)
+	for _, interruption := range []struct {
+		name       string
+		begin, end func(*journey)
+	}{
+		{"paused", func(j *journey) {
+			testutil.FailErr(j.t, "pause", j.engine.PauseForRoute(j.t.Context(), j.route(), "w_journey"))
+		}, func(j *journey) {
+			testutil.FailErr(j.t, "resume", j.engine.ResumeForRoute(j.t.Context(), j.route(), "w_journey"))
+		}},
+		{"incomplete", func(j *journey) {
+			j.incomplete = true
+			j.advance()
+		}, func(j *journey) {
+			j.incomplete = false
+			j.advance()
+		}},
+	} {
+		for _, mode := range []sqlshape.Mode{sqlshape.ModeSatisfied, sqlshape.ModeChange, sqlshape.ModeOccurrence} {
+			run := func(t *testing.T, first, last int) (*journey, int) {
+				t.Helper()
+				for _, statement := range []string{`DELETE FROM watch_query_subscriptions`, `DELETE FROM owed_results`} {
+					_, err := database.ExecContext(t.Context(), statement)
+					testutil.FailErr(t, "reset", err)
+				}
+				j := &journey{t: t, database: database, mode: mode, contract: sqlshape.ContractTransactional, repeats: true}
+				j.clock = &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+				interrupted := false
+				j.boot()
+				j.register()
+				registering := j.step
+				j.onStep = func(string) {
+					switch j.step - registering {
+					case first:
+						interrupted = true
+						interruption.begin(j)
+						j.write()
+					case last:
+						interrupted = false
+						interruption.end(j)
+					}
+				}
+				j.settle()
+				j.at("between")
+				j.write()
+				j.settle()
+				j.at("after")
+				steps := j.step - registering
+				j.onStep = nil
+				if interrupted {
+					interruption.end(j)
+				}
+				j.settle()
+				return j, steps
+			}
+			t.Run(fmt.Sprintf("%s/%s", interruption.name, mode), func(t *testing.T) {
+				for first := 1; ; first++ {
+					for last := first + 1; ; last++ {
+						j, steps := run(t, first, last)
+						if first > steps {
+							return
+						}
+						j.check()
+						j.checkOwed()
+						if t.Failed() {
+							t.Fatalf("interrupted from step %d to %d after the registration: %v", first, last, j.names)
+						}
+						if last > steps {
+							break
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 // A wider view may hold the answer already. It is told once, wherever the view
 // widens, although no data advances.
 func TestAnAnswerThatAWiderViewShowsIsToldOnce(t *testing.T) {
