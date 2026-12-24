@@ -257,56 +257,6 @@ func (m *Service) publishedState(sessionID, workspacePath string) (*governance.A
 	return state, true
 }
 
-func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath string) *governance.AgentsMDSessionState {
-	if m == nil || strings.TrimSpace(sessionID) == "" {
-		return &governance.AgentsMDSessionState{}
-	}
-	workspacePath = strings.TrimSpace(workspacePath)
-	if state, ok := m.publishedState(sessionID, workspacePath); ok {
-		return state
-	}
-	if workspacePath == "" {
-		return &governance.AgentsMDSessionState{}
-	}
-	rootHash := observability.OpaqueRootHash(workspacePath)
-	b, joining := m.startOrJoinBuild(ctx, sessionID, workspacePath)
-	waitMode := "owner"
-	if joining {
-		waitMode = "waiter"
-	}
-	_, waitSpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyIndexWait,
-		observability.PhaseOwner{JobSeq: b.seq, CallID: b.callID, Role: observability.CallRole(b.role)}, nil,
-		"wait_mode", waitMode,
-		"root_hash", rootHash,
-	)
-	select {
-	case <-b.done:
-		waitSpan.End(b.err)
-		if b.state == nil {
-			return &governance.AgentsMDSessionState{RootPath: workspacePath}
-		}
-		return b.state
-	case <-ctx.Done():
-		waitSpan.End(ctx.Err())
-		return &governance.AgentsMDSessionState{RootPath: workspacePath}
-	}
-}
-
-// Warm caches AGENTS.md index metadata for a session workspace.
-func (m *Service) Warm(ctx context.Context, sess *api.Session) {
-	if m == nil || sess == nil {
-		return
-	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
-		return
-	}
-	workspacePath, err := m.sessionPath(ctx, sess)
-	if err != nil {
-		return
-	}
-	m.ensureState(ctx, sess.ID, workspacePath)
-}
-
 // IndexSnapshot is the published AGENTS.md index of a session's active root.
 // The zero value is the answer while no index is published.
 type IndexSnapshot struct {
@@ -388,20 +338,6 @@ func (m *Service) maxBodyBytes() int {
 		return governance.DefaultAgentsMDInjectMaxBodyBytes
 	}
 	return agentsMDInjectMaxBody
-}
-
-func (m *Service) Chain(ctx context.Context, sess *api.Session, relPath string) (api.Message, error) {
-	if m == nil || m.renderer == nil || sess == nil {
-		return api.Message{}, nil
-	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
-		return api.Message{}, nil
-	}
-	relPath = strings.TrimSpace(relPath)
-	if relPath == "" {
-		return api.Message{}, nil
-	}
-	return m.forPaths(ctx, sess, []string{relPath})
 }
 
 // ForPaths renders the policy chain for suggested task paths.

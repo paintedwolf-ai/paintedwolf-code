@@ -474,7 +474,6 @@ type MessageStreams interface {
 	CacheComposing(sessionID, messageID string, sampled int)
 	CacheLive(sessionID, messageID, content string, tokens []string, generatingTokens int)
 	CacheReplay(messageID, content string, tokens []string)
-	Project(context.Context, string, api.Message) error
 	Finish(context.Context, string)
 }
 

@@ -53,7 +53,6 @@ type Anchors interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)
 }
 type OverlayPromoter interface {
-	PromoteOverlay(context.Context, string, string, api.PromoteOverlayInput) (api.WorkerMergeResult, error)
 	RejectOverlay(context.Context, string, string, string) (api.OverlayRejectOutcome, error)
 }
 type Service struct {

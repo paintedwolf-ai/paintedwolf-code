@@ -38,9 +38,6 @@ type RunsRepository interface {
 }
 
 type StateRepository interface {
-	CreateState(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
-	Update(ctx context.Context, run *api.WorkflowRun) error
-	CommitState(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
 	UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir string, vars map[string]any) error
 }
 

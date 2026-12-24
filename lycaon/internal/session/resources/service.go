@@ -38,13 +38,6 @@ func (s *Service) RegisterDisposal(name string, order int, cleanup func(context.
 	return s.Registry.RegisterDisposal(resourcelifecycle.ScopeSession, name, order, func(ctx context.Context, scope resourcelifecycle.Scope) error { return cleanup(ctx, scope.ID) })
 }
 
-func (s *Service) Dispose(ctx context.Context, sessionID string) {
-	_ = s.Registry.Dispose(ctx, resourcelifecycle.SessionScope(sessionID))
-	if s.Queue != nil {
-		s.Queue.Clear(sessionID)
-	}
-}
-
 func (s *Service) release(ctx context.Context, scope resourcelifecycle.Scope) error {
 	if scope.ID == "" {
 		return nil

@@ -77,11 +77,6 @@ func (m *Service) LockAdmission(sessionID string) func() {
 	return lock.Unlock
 }
 
-// DispatchLock exposes the same ordering lane to deterministic contention probes.
-func (m *Service) DispatchLock(sessionID string) *promptstate.Lock {
-	return m.dispatch.Acquire(sessionID)
-}
-
 // Detached starts a new asynchronous dispatch lane.
 func Detached(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, promptSubmissionDispatchContextKey{}, "")

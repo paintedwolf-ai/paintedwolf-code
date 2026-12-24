@@ -229,23 +229,6 @@ func (s *Scheduler) drain(project string) {
 	}
 }
 
-// ExpireQueued settles queued work that waited past its bound. Callers invoke
-// it from their own reconciliation; it never starts a timer itself.
-func (s *Scheduler) ExpireQueued(project string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	lane := s.lane(project)
-	kept := lane.queue[:0]
-	for _, queued := range lane.queue {
-		if s.now().Sub(queued.queuedAt) > queued.job.Policy.QueueWait {
-			s.expire(queued)
-			continue
-		}
-		kept = append(kept, queued)
-	}
-	lane.queue = kept
-}
-
 func (s *Scheduler) expire(r *run) {
 	s.forget(r)
 	if r.job.Expired == nil {

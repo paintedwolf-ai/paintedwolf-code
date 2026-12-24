@@ -201,18 +201,6 @@ func (b *WriteRootCheckpointBroker) SessionReadPaths(ctx context.Context, sessio
 	return b.ReadRuntime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
-// SessionReadPathsForProject returns live read grants for the chat session and explicit project.
-func (b *WriteRootCheckpointBroker) SessionReadPathsForProject(ctx context.Context, sessionID, parentSessionID, projectID string) []string {
-	if b == nil || b.ReadRuntime == nil {
-		return nil
-	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
-	if strings.TrimSpace(projectID) == "" {
-		projectID = b.sessionProjectID(ctx, rootSessionID)
-	}
-	return b.ReadRuntime.SessionWriteRoots(rootSessionID, projectID)
-}
-
 // raiseReadPathCard builds and awaits a read-path checkpoint.
 func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	ctx context.Context, review sandboxPathReview,

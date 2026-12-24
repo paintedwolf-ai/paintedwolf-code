@@ -277,22 +277,6 @@ func (r *ToolApprovalCoalesce) NoteJoin(chatSessionID, grantKey, toolCallID stri
 	return entry.joinedCount
 }
 
-// JoinedCount returns the current waiter count for a pending grantKey (0 if none).
-func (r *ToolApprovalCoalesce) JoinedCount(chatSessionID, grantKey string) int {
-	chat, err := identitykey.Of(chatSessionID)
-	if r == nil || err != nil {
-		return 0
-	}
-	grantKey = strings.TrimSpace(grantKey)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	entry, ok := r.guards(chat).pending[grantKey]
-	if !ok || entry == nil {
-		return 0
-	}
-	return entry.joinedCount
-}
-
 // JoinedToolCallIDs returns a copy of the capped tool_call id list for a pending key.
 func (r *ToolApprovalCoalesce) JoinedToolCallIDs(chatSessionID, grantKey string) []string {
 	chat, err := identitykey.Of(chatSessionID)

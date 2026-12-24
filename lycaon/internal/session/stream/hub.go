@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,28 +136,6 @@ func (m *State) Subscribe(messageID string) (<-chan Frame, func()) {
 		})
 	}
 	return sub.frames, unsub
-}
-
-// Schedule coalesces persistence and session-stream delivery.
-func (m *State) Schedule(ctx context.Context, sessionID string, msg api.Message) {
-	hub := m.hub
-	if hub == nil || msg.ID == "" {
-		_ = m.persistLiveProjection(ctx, sessionID, msg)
-		return
-	}
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	hub.sessionMsg[sessionID] = msg.ID
-	hub.pending[msg.ID] = livePending{sessionID: sessionID, msg: msg}
-	if timer, ok := hub.timers[msg.ID]; ok {
-		timer.Stop()
-	}
-	msgID := msg.ID
-	// Persist the final draft even if the turn ends before the timer fires.
-	flushCtx := context.WithoutCancel(ctx)
-	hub.timers[msgID] = time.AfterFunc(events.DebounceLiveProjection, func() {
-		hub.flush(flushCtx, msgID, m.persistLiveProjection)
-	})
 }
 
 // Flush persists pending drafts and delivers their stream frames.

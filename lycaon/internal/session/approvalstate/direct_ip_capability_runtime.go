@@ -35,16 +35,6 @@ func NewDirectIPCapabilityRuntime(stores ...hitl.CapabilityGrantStore) *DirectIP
 	return &DirectIPCapabilityRuntime{store: store}
 }
 
-// SetGrantStore attaches this view to the shared gate grant store.
-func (r *DirectIPCapabilityRuntime) SetGrantStore(store hitl.CapabilityGrantStore) {
-	if r == nil || store == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.store = store
-}
-
 func (r *DirectIPCapabilityRuntime) grantStore() hitl.CapabilityGrantStore {
 	if r == nil {
 		return nil
@@ -96,17 +86,6 @@ func (r *DirectIPCapabilityRuntime) IssuePermit(identity hitl.EffectPermitIdenti
 		ConfinementDigest: confinementDigest,
 	})
 	_, _ = store.ApplyGrant(*delta.Grant)
-}
-
-// RevokePermit removes an unconsumed direct-IP once-grant during approval rollback.
-func (r *DirectIPCapabilityRuntime) RevokePermit(identity hitl.EffectPermitIdentity, actionDigest string) {
-	store := r.grantStore()
-	if store == nil || !identity.Valid() {
-		return
-	}
-	if key, err := hitl.DirectIPOncePermitKey(identity, strings.TrimSpace(actionDigest)); err == nil {
-		store.RevokeOnceGrantByKey(key.String())
-	}
 }
 
 // ConsumePermit atomically consumes a scope=once direct-IP grant for the invocation.

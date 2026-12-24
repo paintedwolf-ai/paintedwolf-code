@@ -159,15 +159,3 @@ func (r *PostureRegistry) Get(posture api.SessionPosture) (PostureSpec, error) {
 	}
 	return spec, nil
 }
-
-// List returns all posture specs sorted by id.
-func (r *PostureRegistry) List() []PostureSpec {
-	if r == nil {
-		return nil
-	}
-	out := make([]PostureSpec, 0, len(r.entries))
-	for _, s := range r.entries {
-		out = append(out, s)
-	}
-	return out
-}

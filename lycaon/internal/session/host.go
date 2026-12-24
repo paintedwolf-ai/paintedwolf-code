@@ -132,14 +132,6 @@ func (m *Host) SetLoopbackProvenance(p LoopbackProvenanceResolver) {
 	}
 }
 
-// LoopbackProvenance returns the installed loopback provenance resolver.
-func (m *Host) LoopbackProvenance() LoopbackProvenanceResolver {
-	if m == nil {
-		return nil
-	}
-	return m.loopbackProv
-}
-
 // NewHost acquires the session domains and binds their shared resources.
 func NewHost(store *sessionstore.Repositories, modelSources Models, registry tools.ToolRegistry) *Host {
 	client, svc, cfg, tracker := modelSources.Client, modelSources.Provider, modelSources.Limits, modelSources.Cost

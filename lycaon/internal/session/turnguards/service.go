@@ -63,7 +63,6 @@ type WorkflowPolicy interface {
 	ActivePhaseGuardState(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState
 	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
 	ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool
-	AllowedAgents(ctx context.Context, sessionID string) []string
 	CurrentPhase(ctx context.Context, sessionID string) string
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 }
@@ -73,7 +72,6 @@ type WorkflowAmbient interface {
 	ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int
 }
 type WorkflowBlueprints interface {
-	ActivePlan(ctx context.Context, sessionID string) (planID, content string, ok bool)
 }
 type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)

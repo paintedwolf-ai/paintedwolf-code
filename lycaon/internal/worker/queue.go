@@ -173,11 +173,6 @@ func ExecuteFailureCode(err error) string {
 	return "worker_execute_failed"
 }
 
-// RunnableNotifier announces newly claimable durable queue state.
-type RunnableNotifier interface {
-	NotifyRunnable()
-}
-
 // RunnableWakeSource exposes process-local runnable notifications to a claimer.
 type RunnableWakeSource interface {
 	RunnableWake() <-chan struct{}

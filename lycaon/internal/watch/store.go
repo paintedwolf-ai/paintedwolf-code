@@ -84,7 +84,6 @@ func (s *Store) Standing() *StandingEngine {
 }
 
 func (s *Store) Clock() Clock        { return s.clock }
-func (s *Store) Heap() *DeadlineHeap { return s.heap }
 func (s *Store) Database() db.Handle { return s.db }
 func (s *Store) Configured() bool    { return s != nil && s.db != nil }
 

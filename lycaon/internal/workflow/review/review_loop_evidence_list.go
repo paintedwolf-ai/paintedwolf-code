@@ -37,23 +37,3 @@ func (m *Verdicts) ListReviewLoopEvidence(ctx context.Context, sessionID, workfl
 	}
 	return inspector.ListReviewFamilyRecords(ctx, m.EvidenceStore, projectDir, workflowRunID, phaseSlot)
 }
-
-// ListReviewLoopEvidenceForType returns records of one review evidence type for a run/slot.
-func (m *Verdicts) ListReviewLoopEvidenceForType(
-	ctx context.Context,
-	sessionID, workflowRunID, phaseSlot string,
-	gateType evidence.GateType,
-) ([]evidence.Record, error) {
-	if m == nil || m.EvidenceStore == nil {
-		return nil, nil
-	}
-	projectDir := ""
-	if m.EvidenceProjectDir != nil {
-		dir, err := m.EvidenceProjectDir(ctx, sessionID)
-		if err != nil {
-			return nil, err
-		}
-		projectDir = dir
-	}
-	return inspector.ListGateRecords(ctx, m.EvidenceStore, projectDir, workflowRunID, phaseSlot, []evidence.GateType{gateType})
-}

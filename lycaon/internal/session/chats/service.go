@@ -23,7 +23,6 @@ import (
 )
 
 type Sessions interface {
-	Create(ctx context.Context, req api.CreateSessionRequest, projectID string) (*api.Session, error)
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, id string) (*api.Session, error)
 	GetWorktreeBinding(ctx context.Context, sessionID string) (*store.WorktreeBinding, bool, error)
@@ -39,7 +38,6 @@ type Sessions interface {
 }
 
 type Policy interface {
-	Warm(context.Context, *api.Session)
 }
 type Workers interface {
 	AbortAllWorkers(context.Context, string, string, string) error

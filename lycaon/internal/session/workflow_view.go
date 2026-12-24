@@ -55,7 +55,6 @@ type WorkflowPolicy interface {
 	ActiveReviewVerdictPending(ctx context.Context, sessionID string) bool
 	ActiveCloseoutGateState(ctx context.Context, sessionID string) (workflowfacts.WorkflowCloseoutGateState, error)
 	AssertSessionCompletion(context.Context, string) error
-	AllowedAgents(ctx context.Context, sessionID string) []string
 	ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool)
 	ResolvedRequest(ctx context.Context, sessionID string) (workflowfacts.ResolvedWorkflowRequest, error)
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
@@ -70,7 +69,6 @@ type WorkflowAmbient interface {
 }
 
 type WorkflowBlueprints interface {
-	ActivePlan(ctx context.Context, sessionID string) (planID, content string, ok bool)
 }
 
 type WorkflowBatch interface {

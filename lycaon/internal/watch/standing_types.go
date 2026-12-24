@@ -35,12 +35,6 @@ const (
 	NoticeStandingWatchDisabled = "standing_watch_disabled"
 )
 
-// Underway reports a run admitted to its session and not yet settled. A
-// pending run has not been admitted.
-func (s WatchRunStatus) Underway() bool {
-	return s.IsActive()
-}
-
 type StandingTarget struct {
 	Kind      api.StandingWatchTargetKind `json:"kind"`
 	SessionID string                      `json:"session_id,omitempty"`

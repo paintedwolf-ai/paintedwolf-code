@@ -30,39 +30,6 @@ type Approvals struct {
 	OnHumanApprovalAdvanced HumanApprovalAdvancedHook
 }
 
-func (m *Approvals) ValidatePlanApprovalReady(ctx context.Context, projectID, blueprintPath, projectDir string) error {
-	if m == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(blueprintPath) == "" {
-		return nil
-	}
-	active, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, blueprintPath)
-	if err != nil || active == nil {
-		return err
-	}
-	return m.validateHumanApprovalReady(ctx, active.ID, projectDir)
-}
-
-func (m *Approvals) SyncPlanApproved(ctx context.Context, projectID, blueprintPath, projectDir string) (*api.WorkflowRun, error) {
-	if m == nil || strings.TrimSpace(projectID) == "" || strings.TrimSpace(blueprintPath) == "" {
-		return nil, nil
-	}
-	active, err := m.Runs.ActiveByProjectForBlueprint(ctx, projectID, blueprintPath)
-	if err != nil || active == nil {
-		return active, err
-	}
-	previousPhase := active.CurrentPhase
-	previousStatus := active.Status
-	run, err := m.SyncHumanApproval(ctx, active.ID, projectDir)
-	if err != nil || run == nil {
-		return run, err
-	}
-	if m.OnHumanApprovalAdvanced != nil &&
-		!run.Status.IsTerminal() &&
-		(previousPhase != run.CurrentPhase || previousStatus != run.Status) {
-		m.OnHumanApprovalAdvanced(ctx, run)
-	}
-	return run, nil
-}
-
 func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, projectDir, runID string, expectedRevision int64, expectedDigest string) (*api.WorkflowRun, error) {
 	if m == nil || m.Getter == nil {
 		return nil, fmt.Errorf("workflow blueprint approval not configured")
@@ -133,35 +100,6 @@ func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir str
 		return run, nil
 	}
 	return m.recordHumanApproval(ctx, runID, projectDir, run.CurrentPhase, def.HumanApproval)
-}
-
-func (m *Approvals) validateHumanApprovalReady(ctx context.Context, runID, projectDir string) error {
-	if m == nil || strings.TrimSpace(runID) == "" {
-		return nil
-	}
-	ready := false
-	bound := false
-	if _, err := m.Vars.StampInProject(ctx, runID, projectDir, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		ready, bound = false, false
-		manifest, err := m.Resolver.ForRun(ctx, run)
-		if err != nil {
-			return nil, false, err
-		}
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || def.HumanApproval == nil {
-			return nil, false, nil
-		}
-		bound = true
-		vars = workflowphases.RefreshHumanApprovalReady(ctx, m.Registry, def, vars, run.BlueprintPath, projectDir)
-		ready = conditions.DotPathTruthy(vars, "human_approval.ready")
-		return vars, true, nil
-	}); err != nil {
-		return err
-	}
-	if bound && !ready {
-		return runstate.ErrHumanApprovalNotReady
-	}
-	return nil
 }
 
 func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, phaseID string, cfg *workflowdef.HumanApprovalConfig) (*api.WorkflowRun, error) {

@@ -97,12 +97,6 @@ type LoopbackProvenanceResolver interface {
 	HeldByOther(ctx context.Context, sessionID, workspaceDir string, port uint16) bool
 }
 
-// LoopbackEndpointInspector inspects the listeners answering a specific loopback address and port.
-type LoopbackEndpointInspector interface {
-	LoopbackProvenanceResolver
-	InspectEndpoint(ctx context.Context, sessionID, workspaceDir string, endpoint netip.AddrPort) (bool, ProvenanceEvidence)
-}
-
 // socketListener is one process holding one listening TCP socket. PID is zero
 // when the holder cannot be inspected; Addr is invalid when the bind address
 // could not be read.

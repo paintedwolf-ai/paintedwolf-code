@@ -19,5 +19,4 @@ type CompactionRepository interface {
 	StagePendingCompactionEnrichment(ctx context.Context, sessionID string, candidate PendingCompactionEnrichment) (bool, error)
 	GetPendingCompactionEnrichment(ctx context.Context, sessionID string) (*PendingCompactionEnrichment, bool, error)
 	PromotePendingCompactionEnrichment(ctx context.Context, sessionID string, expected PendingCompactionEnrichment) (bool, error)
-	DiscardPendingCompactionEnrichment(ctx context.Context, sessionID string) error
 }

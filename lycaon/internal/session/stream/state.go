@@ -113,15 +113,6 @@ func (m *State) CacheReplay(messageID, content string, tokens []string) {
 	m.streamReplay.put(messageID, entry)
 }
 
-// Project coalesces live draft persist and session-stream fan-out.
-func (m *State) Project(ctx context.Context, sessionID string, msg api.Message) error {
-	if m == nil || msg.ID == "" {
-		return nil
-	}
-	m.Schedule(ctx, sessionID, m.StampMessage(sessionID, msg))
-	return nil
-}
-
 func (m *State) persistLiveProjection(ctx context.Context, sessionID string, msg api.Message) error {
 	if m == nil || m.store == nil || msg.ID == "" {
 		return nil
