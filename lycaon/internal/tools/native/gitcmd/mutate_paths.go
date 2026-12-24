@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -142,7 +143,7 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 			return nil, err
 		}
 		if unnamed > 0 {
-			return nil, git.ErrUnnamedPath
+			return nil, gitstate.ErrUnnamedPath
 		}
 		for _, c := range changed {
 			if matchesDirPrefix(c, rel) {
@@ -182,7 +183,7 @@ func expandStashPaths(ctx context.Context, p Prepared, dir, repoRoot string, raw
 	}
 	for _, code := range status.Unnamed {
 		if includeUntracked || code != "??" {
-			return nil, git.ErrUnnamedPath
+			return nil, gitstate.ErrUnnamedPath
 		}
 	}
 	var dirty []string

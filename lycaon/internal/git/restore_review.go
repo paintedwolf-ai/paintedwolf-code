@@ -151,13 +151,13 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 	if err != nil {
 		return err
 	}
-	_, local, err := readPorcelainStatus(ctx, top, false)
+	local, err := readPorcelainStatus(ctx, top, false)
 	if err != nil {
 		return err
 	}
-	unsaved := make(map[string]bool, len(local))
-	for _, entry := range local {
-		unsaved[entry.path] = true
+	unsaved := make(map[string]bool, len(local.Changes))
+	for _, change := range local.Changes {
+		unsaved[change.Path] = true
 	}
 	all := make(map[string]bool)
 	for _, path := range append(beforePaths, afterPaths...) {

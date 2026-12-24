@@ -2,85 +2,13 @@ package git
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
-
-// from is the rename or copy source recorded after the destination.
-type porcelainEntry struct {
-	status string
-	path   string
-	from   string
-}
-
-// porcelainStatus is one read of git status. A change whose file name is not
-// UTF-8 has no path to hand on, so unnamed holds its status code instead.
-type porcelainStatus struct {
-	branch  string
-	entries []porcelainEntry
-	unnamed []string
-}
-
-type porcelainParser struct {
-	status porcelainStatus
-	// pending is the last change, which a rename source may still complete.
-	pending      porcelainEntry
-	named        bool
-	renameSource bool
-}
-
-func (p *porcelainParser) record(record []byte) error {
-	if p.renameSource {
-		from, named, err := repoPathIfNamed(record)
-		if err != nil {
-			return err
-		}
-		p.pending.from, p.named = from, p.named && named
-		p.renameSource = false
-		p.keep()
-		return nil
-	}
-	if len(record) == 0 {
-		return nil
-	}
-	if bytes.HasPrefix(record, []byte("## ")) {
-		p.status.branch = string(record[3:])
-		return nil
-	}
-	if len(record) < 4 || record[2] != ' ' {
-		return fmt.Errorf("parse git status: malformed porcelain record")
-	}
-	path, named, err := repoPathIfNamed(record[3:])
-	if err != nil {
-		return err
-	}
-	status := string(record[:2])
-	p.pending, p.named = porcelainEntry{status: status, path: path}, named
-	p.renameSource = strings.ContainsAny(status, "RC")
-	if !p.renameSource {
-		p.keep()
-	}
-	return nil
-}
-
-func (p *porcelainParser) keep() {
-	if p.named {
-		p.status.entries = append(p.status.entries, p.pending)
-	} else {
-		p.status.unnamed = append(p.status.unnamed, p.pending.status)
-	}
-}
-
-func (p *porcelainParser) finish() (porcelainStatus, error) {
-	if p.renameSource {
-		return porcelainStatus{}, fmt.Errorf("parse git status: rename source missing")
-	}
-	return p.status, nil
-}
 
 type numstatParser struct {
 	stats       []GitDiffStatEntry
@@ -90,7 +18,7 @@ type numstatParser struct {
 
 func (p *numstatParser) record(record []byte) error {
 	if p.renameStage != 0 {
-		path, err := parseRepoPath(record)
+		path, err := gitstate.ParsePath(record)
 		if err != nil {
 			return err
 		}
@@ -116,7 +44,7 @@ func (p *numstatParser) record(record []byte) error {
 		p.renameStage = 1
 		return nil
 	}
-	path, err := parseRepoPath(fields[2])
+	path, err := gitstate.ParsePath(fields[2])
 	if err != nil {
 		return err
 	}
@@ -155,7 +83,7 @@ func normalizeDiffOID(raw string) string {
 
 func (p *rawDiffParser) record(record []byte) error {
 	if p.pathStage != 0 {
-		parsed, err := parseRepoPath(record)
+		parsed, err := gitstate.ParsePath(record)
 		if err != nil {
 			return err
 		}
@@ -231,7 +159,7 @@ func (p *lastTouchParser) record(record []byte) error {
 		record = record[1:]
 	}
 	p.firstPath = false
-	path, err := parseRepoPath(record)
+	path, err := gitstate.ParsePath(record)
 	if err != nil {
 		return err
 	}
@@ -242,26 +170,4 @@ func (p *lastTouchParser) record(record []byte) error {
 		p.result[path] = p.current
 	}
 	return nil
-}
-
-// ErrUnnamedPath reports a file name that is not UTF-8. A list of changes counts
-// such a file; a request that has to address it is refused.
-var ErrUnnamedPath = errors.New("a changed file has a name that is not UTF-8")
-
-func repoPathIfNamed(raw []byte) (path string, named bool, err error) {
-	path, err = parseRepoPath(raw)
-	if errors.Is(err, ErrUnnamedPath) {
-		return "", false, nil
-	}
-	return path, err == nil, err
-}
-
-func parseRepoPath(raw []byte) (string, error) {
-	if len(raw) == 0 {
-		return "", fmt.Errorf("parse git path: empty path")
-	}
-	if !utf8.Valid(raw) {
-		return "", ErrUnnamedPath
-	}
-	return string(raw), nil
 }

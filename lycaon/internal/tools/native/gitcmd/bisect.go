@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -151,7 +152,7 @@ func (b *bisect) start() (int, error) {
 	}
 	for _, code := range status.Unnamed {
 		if code != "??" {
-			return 0, git.ErrUnnamedPath
+			return 0, gitstate.ErrUnnamedPath
 		}
 	}
 	for _, entry := range status.Files {

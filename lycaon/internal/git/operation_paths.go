@@ -1,7 +1,6 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // fetchHead lists what the last fetch brought.
@@ -66,15 +66,15 @@ func (p *preparedOperation) affectedPaths(ctx context.Context, dir string) ([]st
 			return []string{}, nil
 		}
 	}
-	local, err := p.localChanges()
+	local, err := gitstate.ParseStatus([]byte(p.status))
 	if err != nil {
 		return nil, err
 	}
 	paths := []string{}
-	for _, entry := range local {
-		if p.takesOut(entry) {
-			paths = append(paths, entry.path)
-			if from := renameSource(entry); from != "" {
+	for _, change := range local.Changes {
+		if p.takesOut(change) {
+			paths = append(paths, change.Path)
+			if from := renameSource(change); from != "" {
 				paths = append(paths, from)
 			}
 		}
@@ -92,18 +92,18 @@ func (p *preparedOperation) affectedPaths(ctx context.Context, dir string) ([]st
 
 // takesOut reports a local change the operation removes from the tree. Git
 // refuses the other operations rather than let them replace such a file.
-func (p *preparedOperation) takesOut(entry porcelainEntry) bool {
+func (p *preparedOperation) takesOut(change gitstate.Change) bool {
 	r := p.request
-	untracked := entry.status == "??"
+	untracked := change.Code == "??"
 	switch r.Kind {
 	case "reset":
 		return (r.Mode == "hard" || r.Mode == "merge" || r.Mode == "keep") && (!untracked || r.IncludeUntracked)
 	case "clean":
-		return untracked && inRequestedScope(r.Paths, entry.path)
+		return untracked && inRequestedScope(r.Paths, change.Path)
 	case "stash":
-		return (!untracked || r.IncludeUntracked) && inRequestedScope(r.Paths, entry.path)
+		return (!untracked || r.IncludeUntracked) && inRequestedScope(r.Paths, change.Path)
 	case "checkout":
-		return !untracked && r.Action == "paths" && inRequestedScope(r.Paths, entry.path)
+		return !untracked && r.Action == "paths" && inRequestedScope(r.Paths, change.Path)
 	case "merge", "cherry-pick", "revert", "rebase":
 		return !untracked && r.continuing()
 	}
@@ -117,28 +117,13 @@ func inRequestedScope(scope []string, path string) bool {
 	})
 }
 
-// localChanges lists the files that differ from HEAD, untracked ones included.
-func (p *preparedOperation) localChanges() ([]porcelainEntry, error) {
-	var parser porcelainParser
-	for _, record := range bytes.Split([]byte(p.status), []byte{0}) {
-		if len(record) == 0 {
-			continue
-		}
-		if err := parser.record(record); err != nil {
-			return nil, err
-		}
-	}
-	_, entries, err := parser.finish()
-	return entries, err
-}
-
 // unsavedPaths are the files this operation changes whose present text no
 // commit holds.
 func (p *preparedOperation) unsavedPaths(ctx context.Context, dir string) ([]string, error) {
 	if len(p.result.Paths) == 0 || p.request.indexOnly() {
 		return nil, nil
 	}
-	local, err := p.localChanges()
+	local, err := gitstate.ParseStatus([]byte(p.status))
 	if err != nil {
 		return nil, err
 	}
@@ -147,9 +132,9 @@ func (p *preparedOperation) unsavedPaths(ctx context.Context, dir string) ([]str
 		changed[path] = true
 	}
 	unsaved := []string{}
-	for _, entry := range local {
-		if changed[entry.path] {
-			unsaved = append(unsaved, entry.path)
+	for _, change := range local.Changes {
+		if changed[change.Path] {
+			unsaved = append(unsaved, change.Path)
 		}
 	}
 	replaced, err := p.replacedIgnoredFiles(ctx, dir, changed)
@@ -194,7 +179,8 @@ func (p *preparedOperation) targets() []string {
 }
 
 // differences visits the paths that differ between the current commit and oid,
-// limited to the kinds of difference filter names; empty means every kind.
+// limited to the kinds of difference filter names; empty means every kind. A
+// file name that is not UTF-8 is left out: history has no path for it.
 func (p *preparedOperation) differences(ctx context.Context, dir, oid, filter string, visit func(string) error) error {
 	args := []string{"diff", "--name-only", "--no-renames", "-z"}
 	if filter != "" {
@@ -205,7 +191,10 @@ func (p *preparedOperation) differences(ctx context.Context, dir, oid, filter st
 		if len(raw) == 0 {
 			return nil
 		}
-		path, err := parseRepoPath(raw)
+		path, err := gitstate.ParsePath(raw)
+		if errors.Is(err, gitstate.ErrUnnamedPath) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

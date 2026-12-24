@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -182,7 +183,7 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 		}
 		changed := func(code string) bool { return code[1] != ' ' && code[1] != '?' && code[1] != '!' }
 		if slices.ContainsFunc(st.Unnamed, changed) {
-			return settleGitError(git.ErrUnnamedPath, stderr, toolcontract.EffectNone)
+			return settleGitError(gitstate.ErrUnnamedPath, stderr, toolcontract.EffectNone)
 		}
 		for _, f := range st.Files {
 			if changed(f.Status) {

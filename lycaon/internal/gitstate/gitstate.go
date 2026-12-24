@@ -1,6 +1,6 @@
-// Package gitstate classifies observed git repository positions and ref
-// movements into source-history transitions, from HEAD, the current branch,
-// and the reflog's fixed "action: detail" subjects.
+// Package gitstate reads git status, and classifies observed repository
+// positions and ref movements into source-history transitions, from HEAD, the
+// current branch, and the reflog's fixed "action: detail" subjects.
 package gitstate
 
 import (

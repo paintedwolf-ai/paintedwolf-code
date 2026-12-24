@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // usesPrivateIndex reports a stash of chosen paths or the return of one.
@@ -113,7 +114,7 @@ func (p *operationPlan) stashPaths(ctx context.Context, dir string) ([]string, e
 	}
 	paths := []string{}
 	collect := func(raw []byte) error {
-		path, err := parseRepoPath(raw)
+		path, err := gitstate.ParsePath(raw)
 		if err != nil {
 			return err
 		}

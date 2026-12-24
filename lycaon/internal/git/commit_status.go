@@ -2,10 +2,12 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // CommitStatus holds Git's current index/worktree facts against one HEAD.
@@ -43,7 +45,7 @@ type commitStatusParser struct {
 
 func (p *commitStatusParser) record(raw []byte) error {
 	if p.renameSource {
-		path, _, err := repoPathIfNamed(raw)
+		path, err := namedPath(raw)
 		if err != nil {
 			return err
 		}
@@ -103,7 +105,7 @@ func (p *commitStatusParser) finish() (CommitStatus, error) {
 func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	var file CommitStatusFile
 	if strings.HasPrefix(record, "? ") {
-		path, _, err := repoPathIfNamed([]byte(record[2:]))
+		path, err := namedPath([]byte(record[2:]))
 		return CommitStatusFile{Path: path, Status: "??"}, false, err
 	}
 	n := 9
@@ -120,10 +122,19 @@ func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	if len(fields) != n || len(fields[1]) != 2 {
 		return file, false, fmt.Errorf("malformed git status record")
 	}
-	path, _, err := repoPathIfNamed([]byte(fields[n-1]))
+	path, err := namedPath([]byte(fields[n-1]))
 	if err != nil {
 		return file, false, err
 	}
 	file = CommitStatusFile{Path: path, Status: fields[1], Submodule: fields[2]}
 	return file, record[0] == '2', nil
+}
+
+// namedPath is empty for a file name that is not UTF-8.
+func namedPath(raw []byte) (string, error) {
+	path, err := gitstate.ParsePath(raw)
+	if errors.Is(err, gitstate.ErrUnnamedPath) {
+		return "", nil
+	}
+	return path, err
 }

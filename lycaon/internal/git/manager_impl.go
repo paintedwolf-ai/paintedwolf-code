@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -62,20 +61,21 @@ func (m *gitDiffStatusManager) Status(ctx context.Context, projectDir string) (*
 	if err != nil {
 		return nil, err
 	}
-	status := &GitStatus{Files: []GitStatusEntry{}, Unnamed: read.unnamed}
-	parseStatusBranchLine(read.branch, status)
+	status := &GitStatus{Files: []GitStatusEntry{}}
+	parseStatusBranchLine(read.Branch, status)
 	if head, readErr := ReadHeadSHA(dir); readErr == nil {
 		if len(head) > 8 {
 			head = head[:8]
 		}
 		status.HeadShort = head
 	}
-	codes := slices.Clone(read.unnamed)
-	for _, entry := range read.entries {
-		status.Files = append(status.Files, GitStatusEntry{Path: entry.path, OldPath: entry.from, Status: entry.status})
-		codes = append(codes, entry.status)
+	for _, change := range read.Changes {
+		status.Files = append(status.Files, GitStatusEntry{Path: change.Path, OldPath: change.From, Status: change.Code})
 	}
-	for _, code := range codes {
+	for _, change := range read.Unnamed {
+		status.Unnamed = append(status.Unnamed, change.Code)
+	}
+	for _, code := range read.Codes() {
 		if code[0] != ' ' && code[0] != '?' {
 			status.StagedCount++
 		}
@@ -102,18 +102,18 @@ func (m *gitDiffStatusManager) StatusIgnored(ctx context.Context, projectDir str
 	for _, p := range paths {
 		args = append(args, filepath.ToSlash(p))
 	}
-	var p porcelainParser
-	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
+	var reader gitstate.StatusReader
+	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), reader.Record); err != nil {
 		return nil, err
 	}
-	read, err := p.finish()
+	read, err := reader.Finish()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]GitStatusEntry, 0, len(read.entries))
-	for _, e := range read.entries {
-		if strings.HasPrefix(e.status, "!") {
-			out = append(out, GitStatusEntry{Path: e.path, Status: e.status})
+	out := make([]GitStatusEntry, 0, len(read.Changes))
+	for _, change := range read.Changes {
+		if strings.HasPrefix(change.Code, "!") {
+			out = append(out, GitStatusEntry{Path: change.Path, Status: change.Code})
 		}
 	}
 	return out, nil
@@ -159,9 +159,9 @@ func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir stri
 		return nil, 0, err
 	}
 	seen := map[string]struct{}{}
-	for _, entry := range read.entries {
+	for _, change := range read.Changes {
 		// A rename changes its source too; a copy leaves the source in place.
-		for _, path := range []string{entry.path, renameSource(entry)} {
+		for _, path := range []string{change.Path, renameSource(change)} {
 			if _, ok := seen[path]; ok || path == "" {
 				continue
 			}
@@ -169,7 +169,7 @@ func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir stri
 			paths = append(paths, path)
 		}
 	}
-	return paths, len(read.unnamed), nil
+	return paths, len(read.Unnamed), nil
 }
 
 // Diff returns git diff output for optional paths (worktree vs index, staged
@@ -243,7 +243,7 @@ func (m *gitDiffStatusManager) UntrackedPaths(ctx context.Context, projectDir st
 	}
 	var out []string
 	err = gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
-		rel, err := parseRepoPath(raw)
+		rel, err := gitstate.ParsePath(raw)
 		if err != nil {
 			return err
 		}
@@ -596,22 +596,22 @@ func notifyRepoChange(ctx context.Context, projectDir string, kind repochange.Ki
 }
 
 // Untracked directories expand to files for staging and invalidation.
-func renameSource(entry porcelainEntry) string {
-	if entry.status[0] == 'R' || entry.status[1] == 'R' {
-		return entry.from
+func renameSource(change gitstate.Change) string {
+	if strings.Contains(change.Code, "R") {
+		return change.From
 	}
 	return ""
 }
 
-func readPorcelainStatus(ctx context.Context, dir string, branch bool) (porcelainStatus, error) {
+func readPorcelainStatus(ctx context.Context, dir string, branch bool) (gitstate.Status, error) {
 	// A status read must not write the index.
 	args := []string{"--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"}
 	if branch {
 		args = append(args, "-b")
 	}
-	var p porcelainParser
-	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), p.record); err != nil {
-		return porcelainStatus{}, err
+	var reader gitstate.StatusReader
+	if err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), reader.Record); err != nil {
+		return gitstate.Status{}, err
 	}
-	return p.finish()
+	return reader.Finish()
 }

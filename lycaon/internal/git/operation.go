@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -370,23 +369,11 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	if err != nil {
 		return state, "", err
 	}
-	var parser porcelainParser
-	for _, record := range bytes.Split(raw, []byte{0}) {
-		if len(record) == 0 {
-			continue
-		}
-		if err := parser.record(record); err != nil {
-			return state, "", err
-		}
-	}
-	read, err := parser.finish()
+	read, err := gitstate.ParseStatus(raw)
 	if err != nil {
 		return state, "", err
 	}
-	codes := slices.Clone(read.unnamed)
-	for _, entry := range read.entries {
-		codes = append(codes, entry.status)
-	}
+	codes := read.Codes()
 	state.Dirty = len(codes) > 0
 	for _, code := range codes {
 		if code[0] == 'U' || code[1] == 'U' || code == "AA" || code == "DD" {
@@ -485,7 +472,7 @@ func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bo
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {
 	paths := []string{}
 	err := gitexec.RunRecords(ctx, dir, args, hermeticOpts(0), func(raw []byte) error {
-		p, err := parseRepoPath(raw)
+		p, err := gitstate.ParsePath(raw)
 		if err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ import (
 
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -93,19 +94,23 @@ func TestChangesStayVisibleBesideANameThatIsNotUTF8(t *testing.T) {
 	if !state.Dirty {
 		t.Error("repository state is clean")
 	}
+
+	// A person can discard it all: the discard addresses no file by name.
+	discarded, err := mgr.Operate(t.Context(), dir, OperationRequest{Kind: "reset", Mode: "hard", IncludeUntracked: true})
+	testutil.FailErr(t, "discard changes", err)
+	if left := runTestGit(t, dir, "status", "--porcelain"); discarded.Status != OperationCompleted || left != "" {
+		t.Errorf("discard = %+v, left %q", discarded, left)
+	}
 }
 
 // A rename needs both names, so one that is not UTF-8 leaves the change counted.
 func TestRenameWithANameThatIsNotUTF8IsOneCountedChange(t *testing.T) {
 	t.Parallel()
 	for _, names := range [][2]string{{"caf\xe9.txt", "old.txt"}, {"new.txt", "caf\xe9.txt"}} {
-		var short porcelainParser
-		for _, record := range []string{"R  " + names[0], names[1], " M kept.txt"} {
-			testutil.FailErr(t, "parse status record", short.record([]byte(record)))
-		}
-		read, err := short.finish()
-		testutil.FailErr(t, "finish status", err)
-		if len(read.entries) != 1 || read.entries[0].path != "kept.txt" || !slices.Equal(read.unnamed, []string{"R "}) {
+		read, err := gitstate.ParseStatus([]byte(strings.Join([]string{"R  " + names[0], names[1], " M kept.txt", ""}, "\x00")))
+		testutil.FailErr(t, "parse status", err)
+		if len(read.Changes) != 1 || read.Changes[0].Path != "kept.txt" ||
+			!slices.Equal(read.Unnamed, []gitstate.Change{{Code: "R ", Path: names[0], From: names[1]}}) {
 			t.Errorf("status of %q = %+v", names, read)
 		}
 		long, err := parseCommitStatus([]byte(strings.Join([]string{"# branch.oid abc",
