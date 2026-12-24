@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -124,21 +125,13 @@ func (v *DatabaseView) walkSources(ctx context.Context, unlisted bool, visit fun
 
 func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 	if v.catalogProven {
-		if !v.settleCatalog(ctx) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			v.catalogProven = false
-		}
-		if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-			return graph.ErrRevoked
+		v.catalogProven = v.settleCatalog(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if v.catalogProven {
 			return nil
 		}
-	}
-	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		return graph.ErrRevoked
 	}
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
@@ -147,26 +140,49 @@ func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// verifyContinuation proves that every prior disk pin, absent path and
-// complete prefix listing on this view still matches the live filesystem when watch
-// delivery is unproven or degraded, preventing silent cross-generation mixing.
-func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
-	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		return graph.ErrRevoked
+// confirmRead refuses to mix states of the project: what earlier statements and
+// this one read must still be on disk. An unmoved change counter spares the
+// comparison where it may be trusted. A moved one says nothing about the files
+// read, because a report can arrive long after its write.
+func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, added map[string]*databaseCapture) error {
+	epoch := repochange.CurrentEpoch(v.Root.Path)
+	if epoch == v.epoch && (initial || v.catalogProven) {
+		return nil
 	}
+	if err := v.verifyRead(ctx, added); err != nil {
+		return err
+	}
+	v.epoch = epoch
+	return nil
+}
+
+// verifyRead compares every file, absent path and complete prefix listing of
+// this view with the disk.
+func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databaseCapture) error {
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
-	for name, prev := range v.files {
-		if _, isDraft := v.draftsAtPin[name]; isDraft {
-			continue
-		}
-		if err := v.verifyPinned(ctx, name, prev); err != nil {
-			return err
+	root, err := v.openVerifiedRoot()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	module := map[string]*databaseCapture{}
+	if v.module.item != nil {
+		module["go.mod"] = v.module.item
+	}
+	for _, pinned := range []map[string]*databaseCapture{v.files, added, module} {
+		for name, prev := range pinned {
+			if _, isDraft := v.draftsAtPin[name]; isDraft {
+				continue
+			}
+			if err := v.verifyPinned(ctx, root, name, prev); err != nil {
+				return err
+			}
 		}
 	}
-	if err := v.verifyAbsentPaths(); err != nil {
+	if err := v.verifyAbsentPaths(root); err != nil {
 		return err
 	}
 	if err := v.verifyListings(ctx); err != nil {
@@ -175,7 +191,15 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned *databaseCapture) error {
+func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name string, pinned *databaseCapture) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if pinned.seen.Known {
+		if info, err := root.Lstat(filepath.FromSlash(name)); err == nil && fspath.ObserveFile(info) == pinned.seen {
+			return nil
+		}
+	}
 	h := v.heldText()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -233,26 +257,13 @@ func (v *DatabaseView) verifyListings(ctx context.Context) error {
 	return nil
 }
 
-func (v *DatabaseView) verifyAbsentPaths() error {
-	var root *os.Root
-	defer func() {
-		if root != nil {
-			_ = root.Close()
-		}
-	}()
+func (v *DatabaseView) verifyAbsentPaths(root *os.Root) error {
 	for name, narrowErr := range v.narrow {
 		if narrowErr != nil {
 			continue
 		}
 		if _, pinned := v.files[name]; pinned {
 			continue
-		}
-		if root == nil {
-			opened, err := v.openVerifiedRoot()
-			if err != nil {
-				return err
-			}
-			root = opened
 		}
 		if err := v.verifyAbsent(root, name); err != nil {
 			return err

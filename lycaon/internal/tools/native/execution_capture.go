@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -312,11 +313,17 @@ func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string
 	}
 }
 
-func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maxBytes, headerBytes int64) (sourceview.InventoryCapture, error) {
+func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maxBytes, headerBytes int64) (captured sourceview.InventoryCapture, err error) {
+	floor := fspath.FileChangeFloor(file)
 	info, err := e.admitOpenedStat(ctx, tc, resolved, file)
 	if err != nil {
 		return sourceview.InventoryCapture{}, err
 	}
+	defer func() {
+		if seen := fspath.ObserveFile(info); err == nil && floor.Settles(seen) {
+			captured.Seen = seen
+		}
+	}()
 	if !resolved.Compressed && maxBytes > 0 && info.Size() > maxBytes {
 		return e.streamOversizedInventory(ctx, file, maxBytes, headerBytes)
 	}

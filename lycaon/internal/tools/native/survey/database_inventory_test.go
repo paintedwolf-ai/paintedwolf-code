@@ -206,7 +206,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					for _, rec := range tr.attempts {
 						ed := slices.Clone(rec.editor)
 						slices.Sort(ed)
-						if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+						if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
 							t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
 						}
 						if rec.discarded {
@@ -329,7 +329,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		for _, rec := range tr.attempts {
 			ed := slices.Clone(rec.editor)
 			slices.Sort(ed)
-			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
 				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
 			}
 		}
@@ -377,7 +377,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 			}
 			ed := slices.Clone(rec.editor)
 			slices.Sort(ed)
-			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
 				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
 			}
 		}

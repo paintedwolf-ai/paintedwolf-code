@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -18,6 +19,8 @@ type databaseCapture struct {
 	text      string
 	header    []byte
 	oversized bool
+	// seen, when known, proves the bytes unchanged for as long as it is equal.
+	seen fspath.FileObservation
 	// work is the working memory that reading the file takes.
 	work int64
 	// blob names the bytes in the repository when they come from a commit.

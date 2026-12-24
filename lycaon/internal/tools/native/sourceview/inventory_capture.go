@@ -1,6 +1,10 @@
 package sourceview
 
-import "context"
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/fspath"
+)
 
 // InventoryCapture holds one authorized source file captured for a graph view.
 // When Oversized is true, Text is empty, Size and Digest cover the full file,
@@ -11,6 +15,8 @@ type InventoryCapture struct {
 	Digest    string
 	Size      int64
 	Oversized bool
+	// Seen, when known, proves the file unchanged for as long as it is equal.
+	Seen fspath.FileObservation
 	// Work is the working memory the read needed.
 	Work  int64
 	Close func()
