@@ -60,13 +60,13 @@ func (u *unit) formSite(i int) bool {
 }
 
 // formTree is a unit as a callform.Tree.
-type formTree struct{ *unit }
+type formTree struct{ unit *unit }
 
-func (u formTree) Kind(i int) string { return u.nodes[i].Kind }
-func (u formTree) Parent(i int) int  { return u.nodes[i].Parent }
-func (u formTree) First(i int) int   { return u.first[i] }
-func (u formTree) Next(i int) int    { return u.next[i] }
-func (u formTree) Text(i int) string { return u.raw(i) }
+func (t formTree) Kind(i int) string { return t.unit.nodes[i].Kind }
+func (t formTree) Parent(i int) int  { return t.unit.nodes[i].Parent }
+func (t formTree) First(i int) int   { return t.unit.first[i] }
+func (t formTree) Next(i int) int    { return t.unit.next[i] }
+func (t formTree) Text(i int) string { return t.unit.raw(i) }
 
 func (u *unit) quoted(i int) bool { return callform.Quoted(formTree{u}, i) }
 

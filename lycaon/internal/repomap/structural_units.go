@@ -70,7 +70,6 @@ func extractStructuralUnits(
 	tree *gotreesitter.Tree,
 	src []byte,
 	defs []DefinitionSpan,
-	region RegionVisitor,
 ) ([]StructuralUnit, embeddedAnalysis) {
 	if tree == nil || lang == nil || tree.RootNode() == nil {
 		return nil, embeddedAnalysis{}
@@ -164,7 +163,7 @@ func extractStructuralUnits(
 
 	walk(root, "")
 	if embedded.failure == nil {
-		embedded = analyzeEmbedded(ctx, langName, tree, src, region)
+		embedded = analyzeEmbedded(ctx, langName, tree, src)
 	}
 	if embedded.failure != nil {
 		return nil, embedded
