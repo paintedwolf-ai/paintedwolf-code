@@ -11,9 +11,10 @@ import (
 const maxDatabaseReadBytes = 8 << 10
 
 // EncodeDatabaseReads returns the stored form, dropping and counting the last
-// statements when all of them would not fit. No statements encode as empty.
+// statements when all of them would not fit. Empty text means not recorded, which
+// is not the same as an execution without a completed statement.
 func EncodeDatabaseReads(reads *api.CommandDatabaseReads) (string, error) {
-	if reads == nil || len(reads.Statements) == 0 {
+	if reads == nil {
 		return "", nil
 	}
 	for kept := len(reads.Statements); ; kept /= 2 {
@@ -30,7 +31,7 @@ func EncodeDatabaseReads(reads *api.CommandDatabaseReads) (string, error) {
 	}
 }
 
-// DecodeDatabaseReads reads the stored form; empty is nil.
+// DecodeDatabaseReads reads the stored form; nil means not recorded.
 func DecodeDatabaseReads(encoded string) (*api.CommandDatabaseReads, error) {
 	if encoded == "" {
 		return nil, nil

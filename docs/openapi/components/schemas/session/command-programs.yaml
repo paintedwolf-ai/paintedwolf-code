@@ -148,7 +148,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: What each completed statement of a sqlite3 execution read. Absent when none completed.
+      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
       required: [statements]
       properties:
         statements:

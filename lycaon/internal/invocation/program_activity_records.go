@@ -135,7 +135,9 @@ func presentRecordRead(ctx context.Context, tx *sql.Tx, program string, receipt 
 		return err
 	}
 	g.input.reader = recordReader(statements)
-	if g.input.reader != "" && g.counts.total == 1 {
+	// An execution that stopped after a statement completed has not answered.
+	whole := receipt.Complete && receipt.StatusCode != nil && *receipt.StatusCode == 0
+	if g.input.reader != "" && g.counts.total == 1 && whole {
 		g.input.found = recordsFound(statements)
 	}
 	return nil

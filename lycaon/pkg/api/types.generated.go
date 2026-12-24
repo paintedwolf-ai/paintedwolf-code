@@ -2198,7 +2198,7 @@ type CommandCreditedRange struct {
 	EvidenceRef string `json:"evidence_ref"`
 }
 
-// CommandDatabaseReads What each completed statement of a sqlite3 execution read. Absent when none completed.
+// CommandDatabaseReads What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
 type CommandDatabaseReads struct {
 	Statements []CommandDatabaseStatement `json:"statements"`
 	// Later statements left out at the receipt's size ceiling.

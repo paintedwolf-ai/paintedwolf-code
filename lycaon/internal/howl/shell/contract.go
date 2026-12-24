@@ -141,12 +141,9 @@ func (r Result) PrefixNarrows() bool {
 // later failure can follow partial evidence, committed data or clipped rows.
 func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
 
-// Reads is what the completed statements read, or nil when none completed.
+// Reads is what the completed statements read; it is empty when none completed.
 func (r Result) Reads() *api.CommandDatabaseReads {
-	if len(r.Statements) == 0 {
-		return nil
-	}
-	out := &api.CommandDatabaseReads{}
+	out := &api.CommandDatabaseReads{Statements: []api.CommandDatabaseStatement{}}
 	for _, stmt := range r.Statements {
 		out.Statements = append(out.Statements, stmt.Read)
 	}

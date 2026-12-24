@@ -42,11 +42,8 @@ func onlyActivity(t *testing.T, f programReceiptFixture) wire.CommandActivity {
 }
 
 func databaseResult(certainty toolcontract.EffectCertainty, statements ...wire.CommandDatabaseStatement) toolcontract.ProducerResult {
-	result := toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty}
-	if len(statements) > 0 {
-		result.DatabaseReads = &wire.CommandDatabaseReads{Statements: statements}
-	}
-	return result
+	reads := &wire.CommandDatabaseReads{Statements: append([]wire.CommandDatabaseStatement{}, statements...)}
+	return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty, DatabaseReads: reads}
 }
 
 // A settled record read has its reader's card. Everything else a database
@@ -56,6 +53,8 @@ func TestDatabaseReadCardFollowsItsStatements(t *testing.T) {
 	partial, joined := read, read
 	partial.Missing = []wire.CommandRelationGap{{Relation: "observations", Reason: "shallow_history"}}
 	joined.OtherTables = true
+	stopped := databaseResult(toolcontract.EffectNone, read)
+	stopped.Status = 1
 	recall := toolpresentation.Label("recall")
 	for _, tc := range []struct {
 		name   string
@@ -64,10 +63,12 @@ func TestDatabaseReadCardFollowsItsStatements(t *testing.T) {
 		found  int
 	}{
 		{"complete read", databaseResult(toolcontract.EffectNone, read), recall, 3},
+		{"stopped after a complete statement", stopped, recall, -1},
 		{"partial read", databaseResult(toolcontract.EffectNone, partial), recall, -1},
 		{"joined with another table", databaseResult(toolcontract.EffectNone, joined), "Run command", -1},
 		{"read that also wrote", databaseResult(toolcontract.EffectCompleted, read), "Run command", -1},
 		{"nothing completed", databaseResult(toolcontract.EffectNone), "Run command", -1},
+		{"not recorded", toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, "Run command", -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProgramReceiptFixture(t)

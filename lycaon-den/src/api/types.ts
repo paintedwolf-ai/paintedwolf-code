@@ -14402,7 +14402,7 @@ export interface components {
                 [key: string]: number;
             };
         };
-        /** @description What each completed statement of a sqlite3 execution read. Absent when none completed. */
+        /** @description What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed. */
         CommandDatabaseReads: {
             statements: components["schemas"]["CommandDatabaseStatement"][];
             /** @description Later statements left out at the receipt's size ceiling. */

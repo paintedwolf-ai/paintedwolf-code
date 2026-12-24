@@ -23,7 +23,7 @@ func statementReads(t *testing.T, readers *recordrelations.Readers, args ...stri
 	})
 	testutil.FailErr(t, "run statements", err)
 	reads := res.Reads()
-	if reads == nil {
+	if len(reads.Statements) == 0 {
 		t.Fatalf("no statement was recorded: %+v", res)
 	}
 	return reads.Statements
