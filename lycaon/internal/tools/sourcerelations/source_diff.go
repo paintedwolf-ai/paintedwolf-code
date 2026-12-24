@@ -57,14 +57,7 @@ func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) 
 		return nil, nil, err
 	}
 
-	var comp sourceledger.Comparison
-	if baseVID != "" && headVID != "" {
-		comp, err = b.cfg.History.Comparison.CompareVersionPair(ctx, b.cfg.ProjectID, baseVID, headVID)
-	} else if headVID != "" {
-		comp, err = b.cfg.History.Comparison.CompareVersions(ctx, b.cfg.ProjectID, headVID)
-	} else {
-		return b.workerTreeDiffRows(ctx, relPath)
-	}
+	comp, err := b.cfg.History.Comparison.CompareVersionPair(ctx, b.cfg.ProjectID, baseVID, headVID)
 	if err != nil {
 		if isHistoryMissing(err) {
 			return b.workerTreeDiffRows(ctx, relPath)
@@ -77,8 +70,12 @@ func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) 
 	if comp.Before.RootID != "" && comp.Before.RootID != b.cfg.Root.ID {
 		return nil, nil, nil
 	}
-	if (comp.After.Path != "" && comp.After.Path != relPath) || (comp.Before.Path != "" && comp.Before.Path != relPath) {
+	// The baseline of a file moved this session has the file's old path.
+	if (comp.After.Path != "" && comp.After.Path != relPath) || (comp.Before.Path != "" && !readable(comp.Before.Path)) {
 		return nil, nil, nil
+	}
+	if !hasComparableText(comp.Before) || !hasComparableText(comp.After) {
+		return nil, []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: relPath, Count: 1}}, nil
 	}
 
 	lineActors, err := b.lineActorMap(ctx, relPath)
@@ -88,14 +85,25 @@ func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) 
 	return buildAttributedDiffRows(comp.Before.Content, comp.After.Content, lineActors), nil, nil
 }
 
+// hasComparableText is false for a side whose bytes are binary or not kept,
+// which would otherwise compare as an empty file.
+func hasComparableText(side sourceledger.ComparisonSide) bool {
+	switch side.Availability {
+	case api.SourceContentAvailabilityAvailable, api.SourceContentAvailabilityAbsent, api.SourceContentAvailabilityDirectory:
+		return true
+	case api.SourceContentAvailabilityUnavailable, api.SourceContentAvailabilityNotCaptured,
+		api.SourceContentAvailabilityBinary, api.SourceContentAvailabilityUnresolved:
+	}
+	return false
+}
+
+// resolveDiffSelector names the version one side of a diff compares. It is
+// empty for a side on which the file did not exist.
 func (b *rootBinder) resolveDiffSelector(ctx context.Context, relPath, sel string) (string, error) {
 	switch sel {
 	case "", VersionSelectorHead, "current":
-		head, err := b.cfg.History.Files.ResolveHead(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
-		if err != nil {
-			return "", err
-		}
-		return head.VersionID, nil
+		current, err := resolveRecordedFile(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
+		return current.versionID, err
 	case VersionSelectorBaseline:
 		floor, known, err := b.sessionFloor(ctx)
 		if err != nil {
@@ -104,18 +112,7 @@ func (b *rootBinder) resolveDiffSelector(ctx context.Context, relPath, sel strin
 		if !known {
 			return "", sourceledger.ErrHistoryNotFound
 		}
-		bounds, found, err := b.cfg.History.Files.OldestPathEffectAfterOnBranch(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, floor)
-		if err != nil {
-			return "", err
-		}
-		if found && bounds.BeforeVersionID != "" {
-			return bounds.BeforeVersionID, nil
-		}
-		head, err := b.cfg.History.Files.ResolveHead(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath)
-		if err != nil {
-			return "", err
-		}
-		return head.VersionID, nil
+		return sessionBaselineVersion(ctx, b.cfg.History.Files, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID, relPath, floor)
 	default:
 		ver, err := b.cfg.History.Files.ReadRestorableVersion(ctx, b.cfg.ProjectID, sel)
 		if err != nil {
