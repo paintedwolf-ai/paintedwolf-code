@@ -11,12 +11,13 @@ from orchestration_evidence import (
 )
 from preparation import validate_baselines
 from test_episode_evidence import EvidenceCase
+from capture_storage import outcomes_directory
 
 
 class LedgerCase(EvidenceCase):
     def setUp(self):
         super().setUp()
-        (self.root/'worker-scripts/outcomes').mkdir(parents=True)
+        outcomes_directory(self.root).mkdir(parents=True)
 
     def job(self,id_,child,mode,paths,status='complete',merge='merged',created='2026-09-09T10:00:00Z',call=None,outcome=None):
         self.facts['workers'].append({'id':id_,'child_session_id':child,'parent_session_id':'root','status':status,
@@ -24,7 +25,7 @@ class LedgerCase(EvidenceCase):
             'source_tool_call_id':call or 'call-'+id_, 'agent_type':'implementer'})
         self.facts['sessions'].append({'id':child,'parent_id':'root','messages':[],'invocations':[],'checkpoints':[]})
         if outcome:
-            (self.root/'worker-scripts/outcomes'/ (id_+'.json')).write_text(json.dumps([{'job_id':id_,**outcome}]))
+            (outcomes_directory(self.root)/(id_+'.json')).write_text(json.dumps([{'job_id':id_,**outcome}]))
         self.save()
 
     def message(self,ord_,calls):
@@ -217,13 +218,13 @@ class PlannedDispatchTests(LedgerCase):
         self.spec['setup']['dispatches'][0]['stages'] = [{'kind':'failed','code':'FIXTURE_LEG_FAILED'}]
         self.assertEqual(planned_outcome(self.spec['setup']['dispatches'][0]),{'status':'failed','code':'FIXTURE_LEG_FAILED'})
         self.job_by_id('first').update(status='failed',merge_status='')
-        path = self.root/'worker-scripts/outcomes/first.json'
+        path = outcomes_directory(self.root)/'first.json'
         for code, expected in [('OTHER',False),('FIXTURE_LEG_FAILED',True)]:
             path.write_text(json.dumps([{'kind':'failed','code':code}]))
             self.assertEqual(self.checks()['planned-leg-settled-First'],expected)
 
     def test_failed_verification_is_not_an_off_plan_dispatch(self):
-        path = self.root/'worker-scripts/outcomes/first.json'
+        path = outcomes_directory(self.root)/'first.json'
         path.write_text(json.dumps([{'kind':'failed','code':'HARNESS_DELIVERY_VERIFICATION_FAILED'}]))
         self.job_by_id('first').update(status='failed',merge_status='')
         checks = self.checks()

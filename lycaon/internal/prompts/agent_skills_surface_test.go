@@ -48,15 +48,6 @@ func TestNamedSkillReferencesRequireExactRosterMembership(t *testing.T) {
 			name: "research-current-information",
 		},
 		{
-			ref: "units/secure-by-default.md",
-			vars: map[string]any{
-				"profile_has_write_tools": true,
-				"agent_skills":            listedSkills("unrelated-skill"),
-			},
-			name:      "use-secrets-without-reading-them",
-			available: "verify the service rejects missing and incorrect credentials",
-		},
-		{
 			ref: "units/visual-show-the-design.md",
 			vars: map[string]any{
 				"agent_skills":          listedSkills("verify-visual-change"),

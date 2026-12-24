@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -94,12 +95,7 @@ func (s *Handler) directSearchReady() bool {
 		return false
 	}
 	settings := webresearch.DefaultSettings(s.Runtime.Creds, s.Runtime.Config, s.Runtime.Catalog)
-	for _, id := range settings.EnabledProviders {
-		if id == "direct" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(settings.EnabledProviders, string(wire.WebSearchProviderDirect))
 }
 
 func (s *Handler) publishWebResearchEvent(ctx context.Context, action, id string) {

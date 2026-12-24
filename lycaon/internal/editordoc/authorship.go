@@ -42,14 +42,6 @@ type authorshipContext struct {
 	turn                                   int
 }
 
-// Text actor kinds mirror editor_replica_updates.actor_kind.
-const (
-	actorUser     = "user"
-	actorAgent    = "agent"
-	actorExternal = "external"
-	actorRestore  = "restore"
-)
-
 // textActor records the person and client responsible for a text transition.
 type textActor struct {
 	kind     string

@@ -6,7 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/preflight"
+	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -17,8 +19,8 @@ const noticesDir = "lycaon/config/packs/painted-wolf/platform/host/user-notices"
 // preflightProbeCodes are the codes the readiness probes raise.
 var preflightProbeCodes = []string{
 	preflight.CodeOSBelowFloor, preflight.CodeConfigDirUnwritable, preflight.CodeHostFileLimitReached,
-	preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, preflight.CodeGitEngineUnavailable,
-	preflight.CodeScannerEngineUnavailable, preflight.CodeBrowserEngineUnavailable, preflight.CodeDecisionEngineUnavailable,
+	preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, policycode.GitEngineUnavailable.String(),
+	preflight.CodeScannerEngineUnavailable, policycode.BrowserEngineUnavailable.String(), preflight.CodeDecisionEngineUnavailable,
 	preflight.CodeOCREngineUnavailable, preflight.CodeNoProviderConfigured, preflight.CodeLiteUnavailable,
 }
 
@@ -85,6 +87,18 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "worker_failure", errorCodeInventory(r).workerFailures, noticeSurfaceCodes(notices(r), "worker_failure"), func(string) bool { return false })
 	},
 }, {
+	// Every settlement stop notice has visible copy, and every closeout notice
+	// is one a settlement raises.
+	Name:    "user-notice-closeout-blocked-closure",
+	Anchors: []invariants.Anchor{invariants.Func("internal/session/turnsettlement", "NoticeCodes")},
+	Check: func(r *invariants.Run) {
+		raised := map[string]bool{}
+		for _, code := range turnsettlement.NoticeCodes() {
+			raised[code] = true
+		}
+		surfaceClosure(r, "closeout_blocked", raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
+	},
+}, {
 	// HTTP notices are raised by handlers or handed to them as typed values;
 	// a few are raised outside writeError by design.
 	Name:    "user-notice-http-closure",
@@ -119,6 +133,9 @@ var noticeClosure = []invariants.Invariant{{
 			if _, ok := cfg.UserNotices[string(code)]; !ok {
 				r.Report("the ledger declares %s, which has no user notice", code)
 			}
+		}
+		for _, code := range turnsettlement.NoticeCodes() {
+			declared[code] = true
 		}
 		for code := range cfg.UserNotices {
 			if !declared[code] && !r.Exempt(code) {
@@ -195,7 +212,7 @@ var noticeClosure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
 	Check: func(r *invariants.Run) {
 		all := manifests(r)
-		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.0", "options@1.0.0", "implement@1.0.0"} {
+		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.1", "bugbash@1.1.0", "options@1.0.1", "options@1.0.0", "implement@1.0.0"} {
 			if _, ok := all[key]; !ok {
 				r.Report("the bundled catalog has no %s", key)
 			}

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -58,7 +59,7 @@ func toolContext(agent, sessionID, dir string) tools.ToolContext {
 			ActiveRootID: "r1"}}
 }
 
-func TestPersistToolReviewsTheWorkflowFileBeforeItAppears(t *testing.T) {
+func TestPersistToolSavesOnlyWhatItsReviewAdmits(t *testing.T) {
 	manifest := `id: hotfix
 version: 1.0.0
 extends: plan@1.0.0
@@ -81,35 +82,61 @@ phases:
       - evidence_passed:verify
 `
 	refusal := errors.New("refused by review")
-	for _, answer := range []error{refusal, nil} {
-		p, store := testPersister(t, "sess-1")
-		reg := tools.NewDefaultRegistry()
-		testutil.FailErr(t, "register persist tool", RegisterPersistTool(reg, p))
-		testutil.FailErr(t, "store draft", store.Upsert(t.Context(), "sess-1", []byte(manifest), workflowdrafts.Coordinator, nil))
-		dir := t.TempDir()
-		target := filepath.Join(dir, settingsoverlay.DirName(), "workflows", "hotfix", "workflow.yaml")
-		tctx := toolContext(orchestration.ProfileCoordinator, "sess-1", dir)
-		var reviewed []tools.FileChange
-		tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
-			reviewed = append(reviewed, changes...)
-			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
-				t.Errorf("project changed before review: %v, %v", entries, err)
+	for _, tc := range []struct {
+		name   string
+		answer error
+		// moved is what another writer saves while the first review waits.
+		moved string
+		// before lists the file each expected review replaces.
+		before []string
+	}{
+		{name: "refused", answer: refusal, before: []string{""}},
+		{name: "admitted", before: []string{""}},
+		{name: "moved during the review", moved: "someone else's workflow\n", before: []string{"", "someone else's workflow\n"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, store := testPersister(t, "sess-1")
+			reg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "register persist tool", RegisterPersistTool(reg, p))
+			testutil.FailErr(t, "store draft", store.Upsert(t.Context(), "sess-1", []byte(manifest), workflowdrafts.Coordinator, nil))
+			dir := t.TempDir()
+			target := filepath.Join(dir, settingsoverlay.DirName(), "workflows", "hotfix", "workflow.yaml")
+			tctx := toolContext(orchestration.ProfileCoordinator, "sess-1", dir)
+			var before []string
+			var after string
+			tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+				if len(changes) != 1 || changes[0].Path != target {
+					t.Fatalf("reviewed = %+v, want %s", changes, target)
+				}
+				if len(before) == 0 {
+					if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+						t.Errorf("project changed before review: %v, %v", entries, err)
+					}
+					if tc.moved != "" {
+						testutil.FailErr(t, "create workflow folder", os.MkdirAll(filepath.Dir(target), 0o750))
+						testutil.FailErr(t, "save other workflow", os.WriteFile(target, []byte(tc.moved), 0o600))
+					}
+				}
+				before, after = append(before, changes[0].Preview.Before), changes[0].Preview.After
+				return tc.answer
 			}
-			return answer
-		}
-		_, err := reg.Run(t.Context(), "workflow_persist", map[string]any{"workflow_id": "hotfix", "version": "1.0.0", "confirm": true}, tctx)
-		if !errors.Is(err, answer) {
-			t.Fatalf("persist err = %v, want %v", err, answer)
-		}
-		if len(reviewed) != 1 || reviewed[0].Path != target || reviewed[0].Preview.After == "" {
-			t.Fatalf("reviewed = %+v, want %s once", reviewed, target)
-		}
-		data, readErr := os.ReadFile(target)
-		if answer != nil && !errors.Is(readErr, fs.ErrNotExist) {
-			t.Fatalf("refused workflow was saved: %v", readErr)
-		}
-		if answer == nil && string(data) != reviewed[0].Preview.After {
-			t.Fatalf("saved = %q, reviewed %q, %v", data, reviewed[0].Preview.After, readErr)
-		}
+			_, err := reg.Run(t.Context(), "workflow_persist", map[string]any{"workflow_id": "hotfix", "version": "1.0.0", "confirm": true}, tctx)
+			if !errors.Is(err, tc.answer) {
+				t.Fatalf("persist err = %v, want %v", err, tc.answer)
+			}
+			if !slices.Equal(before, tc.before) {
+				t.Fatalf("reviewed over %q, want %q", before, tc.before)
+			}
+			data, readErr := os.ReadFile(target)
+			if tc.answer != nil {
+				if !errors.Is(readErr, fs.ErrNotExist) {
+					t.Fatalf("refused workflow was saved: %v", readErr)
+				}
+				return
+			}
+			if readErr != nil || after == "" || string(data) != after {
+				t.Fatalf("saved = %q, reviewed %q, %v", data, after, readErr)
+			}
+		})
 	}
 }

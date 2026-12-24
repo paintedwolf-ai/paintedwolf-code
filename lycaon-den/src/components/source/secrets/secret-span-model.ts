@@ -1,5 +1,6 @@
 import type { Text } from "@codemirror/state";
 import type { SecretScreen, SecretSpanState } from "../../../api/types.ts";
+import { SECRET_SPAN_STATE } from "../../../api/vocab.generated.ts";
 
 export type SecretSpanMark = {
   from: number;
@@ -86,8 +87,8 @@ export function secretScreenSummary(
   let retired = 0;
   let detected = 0;
   for (const span of screen.spans ?? []) {
-    if (span.state === "tracked") tracked += 1;
-    else if (span.state === "retired") retired += 1;
+    if (span.state === SECRET_SPAN_STATE.TRACKED) tracked += 1;
+    else if (span.state === SECRET_SPAN_STATE.RETIRED) retired += 1;
     else detected += 1;
   }
   return {

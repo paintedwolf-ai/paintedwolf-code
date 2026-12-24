@@ -1,6 +1,7 @@
 package approvals
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -59,5 +60,27 @@ func TestKnownActionsUseTheirCatalogEntry(t *testing.T) {
 	}
 	if got.Copy.What != "destructive-what command" || got.Copy.IfWrong != "destructive-if-wrong" {
 		t.Fatalf("destructive command copy = %+v, want the catalog entry", got.Copy)
+	}
+}
+
+var templateVar = regexp.MustCompile(`{{\s*([a-z_]+)\s*}}`)
+
+// Every variable a stock explanation names renders from the same-named
+// invocation argument, except the host's own keys, which no argument replaces.
+func TestExplanationVariablesRenderFromArguments(t *testing.T) {
+	cfg, err := LoadConfigStock()
+	testutil.FailErr(t, "load explanation catalog", err)
+	host := ActionTemplateVars(hitl.ProposedAction{})
+	for key, entry := range cfg.Explanations {
+		text := entry.WhatChanges + entry.WhoAffected + entry.IfWrong + entry.AllowLine
+		for _, m := range templateVar.FindAllStringSubmatch(text, -1) {
+			name := m[1]
+			probe := "probe-" + name
+			vars := ActionTemplateVars(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Args: map[string]any{name: probe}}})
+			_, hostKey := host[name]
+			if hostKey == (vars[name] == probe) && name != "command" {
+				t.Fatalf("%s: %s from argument = %v, host key %v", key, name, vars[name], hostKey)
+			}
+		}
 	}
 }

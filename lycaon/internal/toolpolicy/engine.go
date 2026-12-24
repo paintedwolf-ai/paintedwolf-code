@@ -1,17 +1,18 @@
 package toolpolicy
 
 import (
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -48,6 +49,7 @@ type EngineDeps struct {
 	ProjectRootCount func(context.Context, *api.Session) int
 	ProjectChat      func(context.Context, *api.Session) bool
 	OverlayRootPaths func(context.Context, *api.Session) []string
+	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
 type engine struct {
@@ -142,27 +144,24 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	}
 	eval := facts.forTool(sess, tool, args)
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
-	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(tool, args) {
+	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
 		return eval, outcome, nil
 	}
 	return eval, outcome, err
 }
 
-// isOverlayRemediationWrite admits a content write to the overlay files an
-// invalid format marker blocks, so the agent can repair them.
-func isOverlayRemediationWrite(tool string, args map[string]any) bool {
-	if !toolcontract.MutatesContent(tool) {
-		return false
+// A turn can pin a different tool profile from the session's agent.
+func refusalProfile(ctx context.Context, sess *api.Session) string {
+	occurrence := curationctx.SessionFrom(ctx)
+	if sess.ID != "" && occurrence.SessionID == sess.ID && occurrence.ProjectID == sess.ProjectID && occurrence.ParentSessionID == sess.ParentSessionID {
+		if profile := strings.TrimSpace(occurrence.Agent); profile != "" {
+			return profile
+		}
 	}
-	rawPath, _ := args["path"].(string)
-	rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rawPath)))
-	if rel == "" {
-		return false
+	if agent := strings.TrimSpace(sess.AgentType); agent != "" || sess.IsWorkerChild() {
+		return agent
 	}
-	formatRel := settingsoverlay.Rel(settingsoverlay.FormatFileName)
-	ignoresRel := settingsoverlay.Rel(settingsoverlay.BasenameIgnores)
-	return rel == formatRel || strings.HasSuffix(rel, "/"+formatRel) ||
-		rel == ignoresRel || strings.HasSuffix(rel, "/"+ignoresRel)
+	return toolcontract.CoordinatorProfileID
 }
 
 // Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
@@ -178,10 +177,7 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		"progress":                eval.PlanProgress.ProgressChecklist,
 		"workflow_allowed_agents": append([]string{}, eval.AllowedAgents...),
 	}}
-	profile := sess.AgentType
-	if profile == "" {
-		profile = "coordinator"
-	}
+	profile := refusalProfile(ctx, sess)
 	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
 	if err == nil {
 		err = toolrejection.RenderReject(tr, nil)
@@ -200,11 +196,11 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 
 // rejectCodeFor is the code this refusal raises: the explicit reject code when
 // the rule declared one, else the rule's own code.
-func rejectCodeFor(outcome rules.RuleOutcome) string {
-	if code := strings.TrimSpace(outcome.RejectCode); code != "" {
+func rejectCodeFor(outcome rules.RuleOutcome) policycode.Code {
+	if code := outcome.RejectCode; !code.IsZero() {
 		return code
 	}
-	return strings.TrimSpace(outcome.Code)
+	return outcome.Code
 }
 
 func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -216,7 +212,7 @@ func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolN
 
 type rejectOutcomeView rules.RuleOutcome
 
-func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode) }
+func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode.String()) }
 func (v rejectOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.PhaseRequired) }
 func (v rejectOutcomeView) GetPhaseRequiredName() string {
 	return strings.TrimSpace(v.PhaseRequiredName)

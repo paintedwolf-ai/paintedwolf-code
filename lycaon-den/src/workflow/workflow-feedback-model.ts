@@ -1,4 +1,5 @@
 import type { Message, PendingFeedback, WorkflowFeedbackMeta, WorkflowRun } from "../api/types.ts";
+import { WORKFLOW_RUN_STATUS } from "../api/vocab.generated.ts";
 
 /**
  * A workflow phase awaits an open-ended answer via `request_user_feedback` / ask_user.
@@ -7,7 +8,7 @@ import type { Message, PendingFeedback, WorkflowFeedbackMeta, WorkflowRun } from
 export function pendingWorkflowFeedback(
   run: WorkflowRun | null | undefined,
 ): PendingFeedback | undefined {
-  if (!run || run.status !== "running") return undefined;
+  if (!run || run.status !== WORKFLOW_RUN_STATUS.RUNNING) return undefined;
   const feedback = run.ui?.pending_feedback;
   if (!feedback?.prompt?.trim()) return undefined;
   return feedback;
@@ -109,14 +110,17 @@ export function retainAskDockMeta(
 export function askUserDockMeta(
   pending: PendingFeedback,
   entryMeta?: WorkflowFeedbackMeta,
-): WorkflowFeedbackMeta {
+): WorkflowFeedbackMeta | undefined {
   if (entryMeta && entryMeta.phase_id === pending.phase_id) {
     return entryMeta;
+  }
+  if (!pending.response_type) {
+    return undefined;
   }
   return {
     phase_id: pending.phase_id,
     prompt: pending.prompt,
-    response_type: pending.response_type ?? "text",
+    response_type: pending.response_type,
     options: pending.options,
     allow_other: pending.allow_other,
     artifact_id: pending.artifact_id,

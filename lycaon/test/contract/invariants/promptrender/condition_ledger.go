@@ -35,10 +35,10 @@ func renderRecipient(scope map[string]any) string {
 // occurrenceRecipient names an OAR occurrence's recipient by the session role
 // its producer sets.
 func occurrenceRecipient(gc *oar.GuardContext) string {
-	if gc == nil || gc.Session.Role == "" {
+	if gc == nil || gc.SessionRole() == "" {
 		return unscopedRecipient
 	}
-	return gc.Session.Role
+	return gc.SessionRole()
 }
 
 // conditionConstraints are the production invariants that hold guard atoms

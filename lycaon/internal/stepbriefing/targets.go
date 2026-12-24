@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/briefing"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,14 +57,14 @@ func Targets(page wire.SourceWalkResponse) map[string]wire.SourceStepBriefingTar
 			}
 		}
 		steps = append(steps, railStep{key: effect.ID, ordinal: effect.Ordinal, effect: &effect, target: wire.SourceStepBriefingTarget{
-			Kind: "effect", TargetKey: effect.ID, ScopeFingerprint: fingerprint(effect.ID, effect.AfterVersionID),
-			Scope: wire.SourceStepBriefingScope{Kind: "file", RootIds: []string{effect.RootID}, FileID: effect.FileID},
+			Kind: string(briefing.TargetEffect), TargetKey: effect.ID, ScopeFingerprint: fingerprint(effect.ID, effect.AfterVersionID),
+			Scope: wire.SourceStepBriefingScope{Kind: wire.SourceStepBriefingScopeKindFile, RootIds: []string{effect.RootID}, FileID: effect.FileID},
 		}})
 	}
 	for id, change := range knownGit {
 		key := "git:" + id
 		effects := byGit[id]
-		steps = append(steps, railStep{key: key, ordinal: change.Ordinal, target: groupTarget("git", key, append([]string{change.RootID}, roots(effects)...), effects)})
+		steps = append(steps, railStep{key: key, ordinal: change.Ordinal, target: groupTarget(briefing.TargetGit, key, append([]string{change.RootID}, roots(effects)...), effects)})
 	}
 	for id, command := range knownCommands {
 		effects, ok := byCommand[id]
@@ -71,7 +72,7 @@ func Targets(page wire.SourceWalkResponse) map[string]wire.SourceStepBriefingTar
 			continue
 		}
 		key := "command:" + id
-		steps = append(steps, railStep{key: key, ordinal: command.Ordinal, target: groupTarget("command", key, roots(effects), effects)})
+		steps = append(steps, railStep{key: key, ordinal: command.Ordinal, target: groupTarget(briefing.TargetCommand, key, roots(effects), effects)})
 	}
 	slices.SortFunc(steps, func(a, b railStep) int {
 		if a.ordinal != b.ordinal {
@@ -106,10 +107,11 @@ func pageEffects(page wire.SourceWalkResponse) []wire.SourceWalkEffect {
 	return effects
 }
 
-func groupTarget(kind, key string, rootIDs []string, effects []wire.SourceWalkEffect) wire.SourceStepBriefingTarget {
+// groupTarget scopes a target to the same command, git change or outside run it names.
+func groupTarget(kind briefing.TargetKind, key string, rootIDs []string, effects []wire.SourceWalkEffect) wire.SourceStepBriefingTarget {
 	ids := effectIDs(effects)
-	return wire.SourceStepBriefingTarget{Kind: kind, TargetKey: key, ScopeFingerprint: fingerprint(append([]string{key}, ids...)...),
-		Scope: wire.SourceStepBriefingScope{Kind: kind, RootIds: unique(rootIDs)}}
+	return wire.SourceStepBriefingTarget{Kind: string(kind), TargetKey: key, ScopeFingerprint: fingerprint(append([]string{key}, ids...)...),
+		Scope: wire.SourceStepBriefingScope{Kind: wire.SourceStepBriefingScopeKind(kind), RootIds: unique(rootIDs)}}
 }
 
 // collapseOutside groups consecutive effects nobody in a session made; a
@@ -127,7 +129,7 @@ func collapseOutside(steps []railStep) []railStep {
 				effects[i] = *s.effect
 			}
 			key := "outside:" + run[0].effect.ID
-			target := groupTarget("outside", key, roots(effects), effects)
+			target := groupTarget(briefing.TargetOutside, key, roots(effects), effects)
 			target.EffectIds = effectIDs(effects)
 			out = append(out, railStep{key: key, ordinal: run[0].ordinal, target: target})
 		}
@@ -147,7 +149,7 @@ func collapseOutside(steps []railStep) []railStep {
 
 func outsideOnly(effect wire.SourceWalkEffect) bool {
 	for _, author := range effect.Contributors {
-		if author.Origin != "external" || author.SessionID != "" {
+		if author.Origin != wire.SourceChangeOriginExternal || author.SessionID != "" {
 			return false
 		}
 	}

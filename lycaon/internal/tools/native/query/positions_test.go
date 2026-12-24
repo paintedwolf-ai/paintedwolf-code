@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -29,7 +30,7 @@ func TestQueryInputBoundaryWithSmallLimit(t *testing.T) {
 			if !ok || value != true || in.stop != nil {
 				t.Fatalf("at-limit query value=%v accepted=%t refusal=%v", value, ok, in.stop)
 			}
-		} else if reject := toolrejection.AsToolReject(in.stop); ok || reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "stream_throughput_bytes" || reject.Data["maximum"] != int64(5) || reject.Data["observed"] != int64(len(text)) {
+		} else if reject := toolrejection.AsToolReject(in.stop); ok || reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "stream_throughput_bytes" || reject.Data["maximum"] != int64(5) || reject.Data["observed"] != int64(len(text)) {
 			t.Fatalf("over-limit query value=%v accepted=%t refusal=%v", value, ok, in.stop)
 		}
 		in.close()
@@ -48,7 +49,7 @@ func TestQueryReadRefusalCannotBecomeSuccessfulBufferedValue(t *testing.T) {
 	h := newHarness(t, nil)
 	in := &inputs{inv: &invocation{ctx: context.Background(), owners: h.owners}, limit: 1024, label: "input"}
 	defer in.close()
-	refused := &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED"}
+	refused := &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded}
 	in.stream = nativejq.NewBoundedValueStream(t.Context(), queryInputReader{input: &queryBytesWithFailure{err: refused}, owner: in}, nativejq.DecodeLimits{MaximumDepth: 128, MaximumScalarBytes: 1024}, nil, 1<<20)
 	if _, ok := in.nextValue(); ok || !errors.Is(in.stop, refused) {
 		t.Fatalf("buffered value escaped refusal: ok %v stop %v", ok, in.stop)

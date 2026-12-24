@@ -2,11 +2,15 @@
 
 package linuxsandbox
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/lycaon/lycaon/internal/helperprocess"
+)
 
 // PerformerFlag, as a binary's first argument, starts the Linux sandbox's
 // performer, which exists only there.
-const PerformerFlag = "--create-performer"
+const PerformerFlag = helperprocess.CreatePerformer
 
 // ServePerformer refuses: only the Linux sandbox has a performer.
 func ServePerformer() error {

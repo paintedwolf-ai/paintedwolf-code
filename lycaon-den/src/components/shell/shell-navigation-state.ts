@@ -1,13 +1,14 @@
+import { navigateFromActivity } from "../../platform/navigation/activity-navigation.ts";
 import { DEFAULT_HOME_SECTION, type HomeSection } from "../../home/home-model.ts";
 import { createEffect, createSignal, createStore, onCleanup } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
-import { DEFAULT_PROJECT_CONTEXT_SECTION, DEFAULT_SETTINGS_SECTION, type AdvancedSettingsTab, type GeneralSettingsTab, type ProjectContextSection, type SettingsSection } from "../../settings/settings-nav-model.ts";
+import { DEFAULT_PROJECT_CONTEXT_SECTION, DEFAULT_SETTINGS_SECTION, type AdvancedSettingsTab, type GeneralSettingsTab, type ProjectContextSection } from "../../settings/settings-nav-model.ts";
 import { navDockTray, type NavDockTray } from "../../shell/nav-dock-tray.ts";
 import { routedReturnFor, type RoutedReturn } from "../../shell/routed-return.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { createPresentationIntent } from "../../ui/presentation.ts";
 import { isPresented } from "../../ui/presented.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId, type SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 // Full-stage navigation has one foreground value.
 export type ShellNav =
@@ -16,6 +17,22 @@ export type ShellNav =
   | "context"
   | "chats";
 export type Nav = ShellNav | ContextNavItemId;
+
+/** Exhaustive table of full-stage navigation surfaces left by sidebar nav and Escape. */
+const FULL_STAGE_NAV = {
+  projects: false,
+  chats: false,
+  search: false,
+  running: false,
+  settings: true,
+  context: true,
+  files: true,
+  security: true,
+  cost: true,
+  artifacts: true,
+  blueprints: true,
+  extensions: true,
+} as const satisfies Record<Nav, boolean>;
 
 /** A one-shot tab request for the Settings section being opened. */
 export type SettingsTabRequest = { general?: GeneralSettingsTab; advanced?: AdvancedSettingsTab };
@@ -49,7 +66,10 @@ export function createShellNavigationState(
     });
   };
 
-  const setNav = (next: Nav) => {
+  const visitStage = (next: Nav, open: () => void, project = activeProjectId()) =>
+    navigateFromActivity(open, next === CONTEXT_NAV_ITEM_ID.RUNNING ? project ?? undefined : undefined);
+
+  const setNav = (next: Nav) => visitStage(next, () => {
     navigationIntent.cancel();
     if (next !== "projects") revealContext();
     if ((next === "settings" || next === "context") && nav() !== "settings" && nav() !== "context") {
@@ -59,8 +79,7 @@ export function createShellNavigationState(
         : null;
     }
     updateNavigation(next === "settings" ? { foreground: next, layoutRaised: false } : { foreground: next });
-    return next;
-  };
+  });
 
   // Routed visits retain a return target until navigation leaves the stage.
   const [routedReturn, setRoutedReturn] = createSignal<RoutedReturn<Nav> | null>(null);
@@ -107,15 +126,7 @@ export function createShellNavigationState(
     else openLayoutTray();
   };
   // Sidebar navigation and Escape leave full-stage surfaces.
-  const isSettingsNav = () =>
-    nav() === "settings" ||
-    nav() === "context" ||
-    nav() === "files" ||
-    nav() === "security" ||
-    nav() === "cost" ||
-    nav() === "artifacts" ||
-    nav() === "blueprints" ||
-    nav() === "extensions";
+  const isSettingsNav = () => FULL_STAGE_NAV[nav()];
 
   const closeSettingsNav = () => {
     const returnFocus = settingsReturnFocus;
@@ -136,7 +147,7 @@ export function createShellNavigationState(
 
   return {
     homeSection, setHomeSection,
-    nav, setNav, navigationIntent, dockTray, closeLayoutTray,
+    nav, setNav, visitStage, navigationIntent, dockTray, closeLayoutTray,
     toggleLayoutTray, isSettingsNav, closeSettingsNav, routedReturn, routeToStage,
     settingsSection, generalInitialTab, advancedInitialTab, contextSection,
     selectSettingsSection, openSettings, openContextSection,

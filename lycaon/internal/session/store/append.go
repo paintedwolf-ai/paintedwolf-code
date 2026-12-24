@@ -119,6 +119,34 @@ func (s *sqlTranscript) PatchLiveProjection(ctx context.Context, sessionID, mess
 	if n == 0 {
 		return fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
 	}
+	// Advance messages.seq transactionally when patching a settled or non-tail
+	// row so durable prefix-revision checks observe the mutation atomically across
+	// any store instance on the same DB, while preserving live tail streaming
+	// draft semantics (draft_status='live' at max ord does not advance seq).
+	patchedMeta, err := qtx.GetMessageOrdAndDraftStatus(ctx, db.GetMessageOrdAndDraftStatusParams{
+		SessionID: sessionID,
+		ID:        messageID,
+	})
+	if err != nil {
+		return err
+	}
+	tailOrd, err := qtx.GetSessionTailMessageOrd(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if patchedMeta.DraftStatus != string(api.DraftStatusLive) || patchedMeta.Ord < tailOrd {
+		seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
+		if err != nil {
+			return err
+		}
+		if err := qtx.SetMessageSeq(ctx, db.SetMessageSeqParams{
+			Seq:       seq,
+			SessionID: sessionID,
+			ID:        messageID,
+		}); err != nil {
+			return err
+		}
+	}
 	if err := qtx.InvalidateMessageCompactionView(ctx, db.InvalidateMessageCompactionViewParams{
 		SessionID: sessionID, MessageID: messageID,
 	}); err != nil {

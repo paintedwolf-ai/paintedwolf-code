@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -31,7 +32,7 @@ func declinedRootReject(tctx tools.ToolContext, modelPath string, cause error) e
 			return tools.RootNotAttachedReject(tctx, modelPath, retired)
 		}
 		if errors.Is(cause, projectroot.ErrUnknownRootLabel) {
-			return &toolrejection.ToolReject{Code: "UNKNOWN_ROOT_LABEL", Data: map[string]any{
+			return &toolrejection.ToolReject{Code: policycode.UnknownRootLabel, Data: map[string]any{
 				"path": modelPath, "root_label": label, "reason": cause.Error(), "attached_folders": tools.AttachedFolders(tctx),
 			}}
 		}
@@ -68,7 +69,7 @@ func markCommandAddressReject(err error) error {
 		return nil
 	}
 	var reject *toolrejection.ToolReject
-	if errors.As(err, &reject) && reject.Code == tools.RootNotAttachedCode {
+	if errors.As(err, &reject) && reject.Code == policycode.RootNotAttached {
 		if reject.Data == nil {
 			reject.Data = map[string]any{}
 		}

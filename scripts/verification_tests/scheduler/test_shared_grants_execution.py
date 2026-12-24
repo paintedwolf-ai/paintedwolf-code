@@ -1,5 +1,6 @@
 """Flexible profiles borrow no capacity from active work or an earlier waiter."""
 
+import os
 import unittest
 
 from verification_lifecycle.grants import grant, limited_git
@@ -92,6 +93,12 @@ class GrantTests(unittest.TestCase):
             with patch.object(resources, "dedicated_host", return_value=True):
                 self.assertNotIn("floor", resources.stage_profile(queue, digest, catalog, 12, {}, ["pkg"]))
 
+            fixed = {**digest, "flags": ["-race"]}
+            for stages in ([digest, fixed, digest], [fixed, digest, fixed]):
+                admissions = batch.request_admissions(queue, {"stages": stages}, 12)
+                self.assertCountEqual([entry.get("floor") for entry in admissions],
+                                      [None, catalog["resources"]["go"]["floor"]])
+
             for name, spec in catalog["resources"].items():
                 if "floor" not in spec:
                     continue
@@ -99,7 +106,7 @@ class GrantTests(unittest.TestCase):
                 admission, = batch.request_admissions(queue, {"stages": [stage]}, 12)
                 self.assertEqual(admission["floor"], spec["floor"])
                 self.assertEqual(admission["workers"], 6)
-                with resources.Reservation(queue, queue.lock_file, "batch", "busy", {"locks": [], "workers": 7},
+                with resources.Reservation(queue, queue.lock_file, "other-batch", "busy", {"locks": [], "workers": 7},
                                            12) as busy, \
                         resources.Reservation(queue, queue.lock_file, "batch", name, spec, 12, flexible=True) as held:
                     self.assertTrue(busy.try_acquire())
@@ -107,6 +114,15 @@ class GrantTests(unittest.TestCase):
                     self.assertEqual(held.entry["workers"], 5)
                     self.assertEqual(held.entry["admitted_workers"], 5)
                     self.assertEqual(held.entry["locks"], spec["locks"])
+                    parent = {"ticket": held.entry["batch"], "admission": admission}
+                    with patch.dict(os.environ, PW_TEST_RESOURCE_FD=str(held.file.fileno())):
+                        grant_by_fd = queue.inherited_admission(parent)
+                    with patch.dict(os.environ, PW_TEST_RESOURCE_FD=""):
+                        self.assertEqual(queue.inherited_admission(parent), grant_by_fd)
+                    self.assertEqual(grant_by_fd["workers"], 5)
+                    self.assertEqual(grant_by_fd["locks"], spec["locks"])
+                    self.assertEqual(grant_by_fd["shared_locks"], spec.get("shared_locks", []))
+                    self.assertNotIn("floor", grant_by_fd)
                     env = resources.bounded_environment({}, held.entry["workers"])
                     self.assertLessEqual(int(env["GO_TEST_P"]) * int(env["GOMAXPROCS"]), 5)
                 with resources.Reservation(queue, queue.lock_file, "batch", name, spec, 12) as fixed:

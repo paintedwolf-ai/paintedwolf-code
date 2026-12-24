@@ -103,29 +103,6 @@ func (r Reversibility) String() string {
 	}
 }
 
-// EvidencePolicy names the proof retained by a settled invocation.
-type EvidencePolicy string
-
-const (
-	EvidenceResult  EvidencePolicy = "result"
-	EvidenceCommit  EvidencePolicy = "commit"
-	EvidenceJournal EvidencePolicy = "journal"
-	EvidenceJob     EvidencePolicy = "job"
-	EvidenceAttempt EvidencePolicy = "attempt"
-	EvidenceControl EvidencePolicy = "control"
-)
-
-// RecoveryPolicy names how unfinished work is reconciled after restart.
-type RecoveryPolicy string
-
-const (
-	RecoveryNone    RecoveryPolicy = "none"
-	RecoveryOwner   RecoveryPolicy = "owner"
-	RecoveryJournal RecoveryPolicy = "journal"
-	RecoveryResume  RecoveryPolicy = "resume"
-	RecoveryAbandon RecoveryPolicy = "abandon"
-)
-
 // Capability is a generated execution surface.
 type Capability uint32
 
@@ -146,36 +123,89 @@ const (
 	CapabilityHostExecution
 )
 
-// capabilityRequestFieldTable defines the ordered request keys and their owners.
-var capabilityRequestFieldTable = [...]struct {
-	field      string
-	capability Capability
-}{
-	{"host_resources", CapabilityHostResource},
-	{"socket_paths", CapabilitySocket},
-	{"process_control", CapabilityProcessControl},
-	{"credential_store", CapabilityCredentialStore},
-	{"host_execution", CapabilityHostExecution},
-	{"direct_ip", CapabilityDirectIP},
-	{"local_listen", CapabilityLocalListen},
-	{"loopback_connect", CapabilityLoopbackConnect},
-	{"write_root", CapabilityWriteRoot},
-	{"read_path", CapabilityReadPath},
+// CapabilityRequestParser parses capability_request field values. Refusal is
+// the caller's refusal type: a parse step returns nil when it recorded its
+// field's capability, or the refusal. Every field table entry names its method,
+// so a field cannot be declared without a parse step.
+type CapabilityRequestParser[Refusal any] interface {
+	HostResources(raw any) Refusal
+	SocketPaths(raw any) Refusal
+	ProcessControl(raw any) Refusal
+	CredentialStore(raw any) Refusal
+	HostExecution(raw any) Refusal
+	DirectIP(raw any) Refusal
+	LocalListen(raw any) Refusal
+	LoopbackConnect(raw any) Refusal
+	WriteRoot(raw any) Refusal
+	ReadPath(raw any) Refusal
+}
+
+// CapabilityRequestField is one capability_request key, the capability it
+// requests and its parse step.
+type CapabilityRequestField[Refusal any] struct {
+	Field      string
+	Capability Capability
+	Name       string
+	Parse      func(CapabilityRequestParser[Refusal], any) Refusal
+}
+
+// CapabilityRequestFieldTable defines the ordered capability_request keys;
+// every other list of request fields derives from it.
+func CapabilityRequestFieldTable[Refusal any]() []CapabilityRequestField[Refusal] {
+	return []CapabilityRequestField[Refusal]{
+		{"host_resources", CapabilityHostResource, "host_resource", CapabilityRequestParser[Refusal].HostResources},
+		{"socket_paths", CapabilitySocket, "socket", CapabilityRequestParser[Refusal].SocketPaths},
+		{"process_control", CapabilityProcessControl, "process_control", CapabilityRequestParser[Refusal].ProcessControl},
+		{"credential_store", CapabilityCredentialStore, "credential_store", CapabilityRequestParser[Refusal].CredentialStore},
+		{"host_execution", CapabilityHostExecution, "host_execution", CapabilityRequestParser[Refusal].HostExecution},
+		{"direct_ip", CapabilityDirectIP, "direct_ip", CapabilityRequestParser[Refusal].DirectIP},
+		{"local_listen", CapabilityLocalListen, "local_listen", CapabilityRequestParser[Refusal].LocalListen},
+		{"loopback_connect", CapabilityLoopbackConnect, "loopback_connect", CapabilityRequestParser[Refusal].LoopbackConnect},
+		{"write_root", CapabilityWriteRoot, "write_root", CapabilityRequestParser[Refusal].WriteRoot},
+		{"read_path", CapabilityReadPath, "read_path", CapabilityRequestParser[Refusal].ReadPath},
+	}
+}
+
+// capabilityRequestFieldIndex serves name and capability lookups.
+var capabilityRequestFieldIndex = CapabilityRequestFieldTable[any]()
+
+// Name returns the declared capability name for a single capability bit.
+func (c Capability) Name() string {
+	for _, entry := range capabilityRequestFieldIndex {
+		if entry.Capability == c {
+			return entry.Name
+		}
+	}
+	if c == CapabilityTerminalCapture {
+		return "terminal_capture"
+	}
+	return ""
 }
 
 // CapabilityRequestFields returns the structured capability_request keys.
 func CapabilityRequestFields() []string {
-	fields := make([]string, 0, len(capabilityRequestFieldTable))
-	for _, entry := range capabilityRequestFieldTable {
-		fields = append(fields, entry.field)
+	fields := make([]string, 0, len(capabilityRequestFieldIndex))
+	for _, entry := range capabilityRequestFieldIndex {
+		fields = append(fields, entry.Field)
 	}
 	return fields
 }
 
+// CapabilityForRequestField returns the capability a capability_request key
+// requests.
+func CapabilityForRequestField(name string) (Capability, bool) {
+	for _, entry := range capabilityRequestFieldIndex {
+		if entry.Field == name {
+			return entry.Capability, true
+		}
+	}
+	return 0, false
+}
+
 // IsCapabilityRequestField reports whether name is a capability_request key.
 func IsCapabilityRequestField(name string) bool {
-	for _, entry := range capabilityRequestFieldTable {
-		if entry.field == name {
+	for _, entry := range capabilityRequestFieldIndex {
+		if entry.Field == name {
 			return true
 		}
 	}
@@ -194,9 +224,9 @@ type Contract struct {
 	Lifecycle             Lifecycle
 	AskAllowed            bool
 	Capabilities          Capability
-	// ChangesFiles marks tools whose every call changes files under an approval of
-	// the call itself. CapabilityFileChange covers tools reviewed change by change.
-	ChangesFiles bool
+	// LandsWorkerFiles marks tools that land changes reviewed where a worker made
+	// them. CapabilityFileChange covers tools whose own changes are reviewed.
+	LandsWorkerFiles bool
 	// FileChangeWhenArg names the destination argument whose presence makes a
 	// call change files. Empty on tools that never or always do.
 	FileChangeWhenArg string
@@ -219,6 +249,14 @@ type Contract struct {
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface
 	// is SecretSurfaceFile. Empty resolves across the entire argument tree.
 	SecretReferenceArgs []string
+	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
+	PaginatedArguments []string
+	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
+	KeystrokeArg string
+	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
+	DisplayOnlyArgs []string
+	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
+	ProgramResultVersion int
 }
 
 // SessionScope restricts tool availability within profiles shared across session types.
@@ -228,20 +266,22 @@ const (
 	// SessionScopeAny admits either shape.
 	SessionScopeAny SessionScope = ""
 	// SessionScopeWorkerChild requires a spawned worker session.
-	SessionScopeWorkerChild SessionScope = "worker_child"
+	SessionScopeWorkerChild SessionScope = nativemanifest.SessionScopeWorkerChild
 	// SessionScopeAddressed requires a user-addressed session.
-	SessionScopeAddressed SessionScope = "addressed_session"
+	SessionScopeAddressed SessionScope = nativemanifest.SessionScopeAddressed
 )
 
 // AdmitsSession reports whether this contract runs in a session of the given shape.
 func (c Contract) AdmitsSession(workerChild bool) bool {
 	switch c.SessionScope {
+	case SessionScopeAny:
+		return true
 	case SessionScopeWorkerChild:
 		return workerChild
 	case SessionScopeAddressed:
 		return !workerChild
 	default:
-		return true
+		return false
 	}
 }
 
@@ -260,7 +300,7 @@ func (c Contract) Supports(capability Capability) bool {
 // WritesFiles reports whether this call changes files, from the declared effect.
 func (c Contract) WritesFiles(args map[string]any) bool {
 	_, destination := c.FileDestination(args)
-	return destination || c.ChangesFiles || c.Supports(CapabilityFileChange)
+	return destination || c.LandsWorkerFiles || c.Supports(CapabilityFileChange)
 }
 
 // FileDestination returns where this call puts files, when the contract declares
@@ -277,9 +317,9 @@ func (c Contract) FileDestination(args map[string]any) (string, bool) {
 // CapabilityRequestFields returns only the request fields this execution contract supports.
 func (c Contract) CapabilityRequestFields() []string {
 	var fields []string
-	for _, entry := range capabilityRequestFieldTable {
-		if c.Supports(entry.capability) {
-			fields = append(fields, entry.field)
+	for _, entry := range capabilityRequestFieldIndex {
+		if c.Supports(entry.Capability) {
+			fields = append(fields, entry.Field)
 		}
 	}
 	return fields
@@ -290,8 +330,10 @@ func (c Contract) MutatesWorld() bool {
 	switch c.Lifecycle {
 	case LifecycleDBTransaction, LifecycleJournaledMutation, LifecycleDurableJob, LifecycleEffectAttempt:
 		return true
-	default:
+	case LifecycleReadOnly, LifecycleEphemeralControl:
 		return false
+	default:
+		return true
 	}
 }
 
@@ -339,8 +381,10 @@ func (c Contract) Evidence() EvidencePolicy {
 		return EvidenceAttempt
 	case LifecycleEphemeralControl:
 		return EvidenceControl
-	default:
+	case LifecycleReadOnly:
 		return EvidenceResult
+	default:
+		return EvidenceAttempt
 	}
 }
 
@@ -357,8 +401,10 @@ func (c Contract) Recovery() RecoveryPolicy {
 		return RecoveryAbandon
 	case LifecycleEphemeralControl:
 		return RecoveryAbandon
-	default:
+	case LifecycleReadOnly:
 		return RecoveryNone
+	default:
+		return RecoveryAbandon
 	}
 }
 
@@ -374,8 +420,8 @@ func (c Contract) Digest() string {
 		strconv.FormatUint(uint64(c.Capabilities), 10),
 		strconv.FormatBool(c.DetachAfterBudget),
 	}
-	if c.ChangesFiles {
-		fields = append(fields, "changes_files:true")
+	if c.LandsWorkerFiles {
+		fields = append(fields, "lands_worker_files:true")
 	}
 	if c.FileChangeWhenArg != "" {
 		fields = append(fields, "file_change_when_arg:"+c.FileChangeWhenArg)

@@ -1,0 +1,21 @@
+# SourceOperationState — lifecycle of one durable source file request.
+name: SourceOperationState
+description: Lifecycle of one durable source file request.
+go_const_prefix: SourceOperationState
+groups:
+  terminal: No further transition is valid.
+  recoverable: Startup recovery revisits the request.
+  stopped: The request ended without its own response, so the caller receives the operation status.
+values:
+  - id: queued
+    groups: [recoverable]
+  - id: running
+    groups: [recoverable]
+  - id: completed
+    groups: [terminal]
+  - id: failed
+    groups: [terminal, recoverable]
+  - id: canceled
+    groups: [terminal, stopped]
+  - id: interrupted
+    groups: [terminal, recoverable, stopped]

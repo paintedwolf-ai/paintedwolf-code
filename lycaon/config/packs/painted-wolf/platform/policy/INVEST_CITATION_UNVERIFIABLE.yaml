@@ -3,11 +3,12 @@ id: INVEST_CITATION_UNVERIFIABLE
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.can_recall, paintedwolf.citation_unverifiable, paintedwolf.next_steps, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.path, paintedwolf.surface]
-when: paintedwolf.surface == "implement_investigate" && paintedwolf.citation_unverifiable
+requires_facts: [paintedwolf.citation_unverifiable, paintedwolf.next_steps, paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.path, paintedwolf.surface_execution_mode]
+when: paintedwolf.surface_execution_mode == "investigate" && paintedwolf.citation_unverifiable
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate
+x-paintedwolf-families: [citation_repair]
 message: 'Investigate citation location or excerpt did not match recorded evidence'
 what: 'Investigate supplied {{ paintedwolf.offender_count }} citation(s) whose location or excerpt does not match the recorded evidence.'
 cause: 'The citation does not resolve to the claimed recorded passage.'

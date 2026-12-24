@@ -46,7 +46,7 @@ func TestLoopSkipScheduledWhenBatchClosed(t *testing.T) {
 	}
 	deps.DropPendingKicksForBatchSeq = func(string, int) {}
 	engine.SetDeps(deps)
-	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost)
+	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	engine.Nudges.Nudge(context.Background(), "s1", anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
 	engine.Turns.WaitForAsyncTurns(t.Context())
 	if prompts.Load() != 0 {
@@ -297,7 +297,7 @@ func TestDisarmTimerBackstopRemovesTimerTrigger(t *testing.T) {
 	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(time.Hour), "test", []WaitTrigger{
 		WaitTriggerTimer,
 		WaitTriggerAllWorkersIdle,
-	}, nil, SleepMoverHost)
+	}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	engine.Waits.DisarmTimerBackstop(t.Context(), "s1")
 	triggers := waitSubscriptionForTest(engine.Subscriptions, "s1")
 	for _, tr := range triggers {
@@ -327,7 +327,7 @@ func TestLoopScheduledRunsWhenObligationsOpenOnClosedBatch(t *testing.T) {
 		return &promptresult.Result{}, nil
 	}
 	engine.SetDeps(deps)
-	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost)
+	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	engine.Nudges.Nudge(context.Background(), "s1", anchor.WaitTimerFired, anchor.WaitTimerFired, "", anchor.Envelope{})
 	engine.Turns.WaitForAsyncTurns(t.Context())
 	if prompts.Load() != 1 {

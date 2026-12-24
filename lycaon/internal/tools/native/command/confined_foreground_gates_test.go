@@ -5,7 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,7 +44,7 @@ func TestBrokerDenialSurvivesSilentCommandExit(t *testing.T) {
 		appendBoundaryNotes("verify", "sess", RunOutcome{
 			Boundary: confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
 		}, result)
-		if result.BoundaryRefusal != string(confine.AttributionSubject) || len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0] != isolation.CodeBoundaryRefused {
+		if result.BoundaryRefusal != string(confine.AttributionSubject) || len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0].String() != policycode.SandboxBoundaryRefused.String() {
 			t.Fatalf("exit %d lost broker denial: %+v", exitCode, result)
 		}
 		if outcome, reason := VerdictFor(result); outcome != api.SourceVerdictUnverifiable || reason != "boundary_refused" {

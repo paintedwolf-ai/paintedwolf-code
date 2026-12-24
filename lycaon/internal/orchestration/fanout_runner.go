@@ -99,7 +99,10 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 		orderedOutputs[i] = output
 	}
 
-	finalOutput := aggregateFanOutResults(effectiveFanOutAggregation(fanSpec), orderedOutputs)
+	finalOutput, err := aggregateFanOutResults(effectiveFanOutAggregation(fanSpec), orderedOutputs)
+	if err != nil {
+		return nil, err
+	}
 	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageFanOut, finalOutput, req.Topology.Criterion); err != nil {
 		return nil, err
 	}

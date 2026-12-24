@@ -1,4 +1,4 @@
-import type { DisplayTranscriptItem } from "../projection/transcript-item-model.ts";
+import { TRANSCRIPT_ITEM_KIND_META, type DisplayTranscriptItem } from "../projection/transcript-item-model.ts";
 import type { TranscriptSeam } from "./transcript-spacing.ts";
 
 type Row = Pick<DisplayTranscriptItem, "kind" | "key">;
@@ -8,8 +8,7 @@ type SeamContext = {
 };
 
 function isMessage(row: Row | undefined): boolean {
-  return row?.kind === "user" || row?.kind === "pending_user" ||
-    row?.kind === "assistant" || row?.kind === "fallback";
+  return row !== undefined && TRANSCRIPT_ITEM_KIND_META[row.kind].message;
 }
 
 function boundary(above: Row | undefined, below: Row | undefined, context: SeamContext): TranscriptSeam | undefined {
@@ -29,7 +28,7 @@ export function transcriptRowSeams(rows: readonly Row[], context: SeamContext = 
   let above: Row | undefined;
   let firstMarker: string | undefined;
   for (const row of rows) {
-    if (row.kind === "time_marker" || row.kind === "unread_marker") {
+    if (TRANSCRIPT_ITEM_KIND_META[row.kind].marker) {
       if (firstMarker === undefined) firstMarker = row.key;
       else seams.set(row.key, "item");
       continue;

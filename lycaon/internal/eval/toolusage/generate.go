@@ -121,7 +121,12 @@ func RunGenerate(ctx context.Context, opts GenerateOptions) error {
 
 func (c *liveClient) generateOne(ctx context.Context, projectID string, task GenerateTask, opts GenerateOptions) (ManifestEntry, error) {
 	started := time.Now()
-	sess, err := c.createSession(ctx, wire.CreateSessionRequest{ProjectID: projectID, Posture: task.Posture, ProviderID: task.ProviderID, Model: task.Model})
+	request := evaluationSession(projectID)
+	if task.Posture != "" {
+		request.Posture = task.Posture
+	}
+	request.ProviderID, request.Model = task.ProviderID, task.Model
+	sess, err := c.createSession(ctx, request)
 	if err != nil {
 		return ManifestEntry{}, fmt.Errorf("create session: %w", err)
 	}

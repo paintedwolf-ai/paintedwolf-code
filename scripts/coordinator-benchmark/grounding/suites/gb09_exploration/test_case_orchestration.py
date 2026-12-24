@@ -101,7 +101,9 @@ def make_store(path, provider=PROVIDER_ID):
         db.executescript("""
             CREATE TABLE messages (
                 id TEXT, session_id TEXT, role TEXT, ord INTEGER, tool_result_json TEXT,
-                grounding_json TEXT, evidence_handles_json TEXT, trust_tier TEXT, content TEXT DEFAULT ''
+                grounding_json TEXT, evidence_handles_json TEXT, trust_tier TEXT, content TEXT DEFAULT '',
+                tool_calls_json TEXT DEFAULT '', content_parts_json TEXT DEFAULT '',
+                workflow_feedback_json TEXT DEFAULT '', host_signal_id TEXT DEFAULT '', kind TEXT DEFAULT ''
             );
             CREATE TABLE worker_jobs (
                 id TEXT, parent_session_id TEXT, child_session_id TEXT, leg_id TEXT,

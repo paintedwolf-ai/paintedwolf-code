@@ -1,6 +1,8 @@
 package commandmode
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -8,40 +10,73 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-func TestEveryMultiModeCatalogCommandHasExplicitModeAndUnrecognizedFailsClosed(t *testing.T) {
+// conditionFacts are the fewest facts that satisfy one declared condition.
+func conditionFacts(c toolcontract.ModeCondition) toolcontract.ModeFacts {
+	operands := make([]string, c.MinOperands)
+	for i := range operands {
+		operands[i] = "a=1"
+	}
+	if len(c.FirstOperand) > 0 {
+		if len(operands) == 0 {
+			operands = append(operands, "")
+		}
+		operands[0] = c.FirstOperand[0]
+	}
+	if c.NonAssignmentOperand {
+		operands = append(operands, "cmd")
+	}
+	option := ""
+	if len(c.AnyOption) > 0 {
+		option = c.AnyOption[0]
+	}
+	return toolcontract.ModeFacts{
+		Option:            func(key string) bool { return key == option },
+		Operands:          operands,
+		Pathspec:          c.Pathspec,
+		ReadOnlyAuthority: c.ReadOnlyAuthority,
+	}
+}
+
+// Every multi-mode command without a host selector selects its default from
+// no facts, and each declared condition selects its mode or a mode declared
+// before it.
+func TestEveryDeclaredModeConditionSelectsItsMode(t *testing.T) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	testutil.FailErr(t, "ReadOnlyLanguageV1", err)
 	for _, spec := range catalog.Commands {
-		if len(spec.Effects) < 2 {
+		if len(spec.Effects) < 2 || spec.ModeSelector != "" {
 			continue
 		}
-		if spec.Name == "sed" {
-			got, ok := Resolve(t.Context(), []string{"sed", "p", "file.txt"})
-			if !ok || got.Mode != "stream-script" {
-				t.Fatalf("sed p = %+v, %v", got, ok)
-			}
-			gotW, okW := Resolve(t.Context(), []string{"sed", "w out", "file.txt"})
-			if !okW || gotW.Mode != "w-command" {
-				t.Fatalf("sed 'w out' = %+v, %v", gotW, okW)
-			}
-			continue
-		}
-		bound := commandprogram.BoundArgv{Command: spec.Name}
-		mode, ok := SelectMultiMode(spec, bound)
+		mode, ok := spec.SelectMode(toolcontract.ModeFacts{})
 		if !ok || !KnownMode(spec.Name, mode) {
-			t.Fatalf("multi-mode command %q lacked explicit mode selector (%q, %v)", spec.Name, mode, ok)
+			t.Errorf("%s selects (%q, %t) from no facts", spec.Name, mode, ok)
+		}
+		for i, effect := range spec.Effects {
+			for _, condition := range effect.When {
+				got, ok := spec.SelectMode(conditionFacts(condition))
+				earlier := slices.IndexFunc(spec.Effects[:i+1], func(e toolcontract.EffectRequirement) bool { return e.Mode == got })
+				if !ok || earlier < 0 || (got != effect.Mode && len(spec.Effects[earlier].When) == 0) {
+					t.Errorf("%s condition %+v selected (%q, %t), want %q", spec.Name, condition, got, ok, effect.Mode)
+				}
+			}
 		}
 	}
+}
 
-	unrecognized := toolcontract.CommandSpecification{
-		Name: "unrecognized-multi-mode",
-		Effects: []toolcontract.EffectRequirement{
-			{Mode: "read-mode", Requires: []string{"read"}},
-			{Mode: "write-mode", Requires: []string{"read", "write"}},
-		},
-	}
-	if mode, ok := SelectMultiMode(unrecognized, commandprogram.BoundArgv{Command: unrecognized.Name}); ok || mode != "" {
-		t.Fatalf("unrecognized multi-mode command fell back to (%q, %v); must fail closed", mode, ok)
+// A host selector's command resolves through its selector, never a default.
+func TestHostSelectedModesResolve(t *testing.T) {
+	for _, tc := range []struct {
+		words []string
+		mode  string
+	}{
+		{[]string{"sed", "p", "file.txt"}, "stream-script"},
+		{[]string{"sed", "w out", "file.txt"}, "w-command"},
+		{[]string{"curl", "https://example.test"}, "request"},
+		{[]string{"curl", "-o", "page.html", "https://example.test"}, "-o--D--c-to-file"},
+	} {
+		if got, ok := Resolve(t.Context(), tc.words); !ok || got.Mode != tc.mode {
+			t.Errorf("Resolve(%v) = (%+v, %t), want mode %q", tc.words, got, ok, tc.mode)
+		}
 	}
 	if KnownMode("sed", "unknown-mode") || KnownMode("unknown-cmd", "always") {
 		t.Fatal("KnownMode admitted undeclared mode")
@@ -111,16 +146,43 @@ func TestPythonEffectModeUsesDeclaredAuthority(t *testing.T) {
 	}
 
 	spec := loadCatalogLookup().specs["pytest"]
-	if mode, ok := SelectPythonMode(spec, false); !ok || mode != "default" {
+	if mode, ok := SelectAuthorityMode(spec, false); !ok || mode != "default" {
 		t.Errorf("pytest write-capable authority selected (%q, %t), want default", mode, ok)
 	}
-	if mode, ok := SelectPythonMode(spec, true); !ok || mode != "read-only" {
+	if mode, ok := SelectAuthorityMode(spec, true); !ok || mode != "read-only" {
 		t.Errorf("pytest read-only authority selected (%q, %t), want read-only", mode, ok)
 	}
-	spec.Effects = []toolcontract.EffectRequirement{{Mode: "unexpected"}}
-	for _, readOnly := range []bool{false, true} {
-		if mode, ok := SelectPythonMode(spec, readOnly); ok || mode != "" {
-			t.Errorf("pytest readOnly=%t accepted undeclared mode (%q, %t)", readOnly, mode, ok)
+}
+
+// A backticked invocation is flagged exactly when the words select a mutating
+// mode: each option a mode condition names, beside the bare form.
+func TestMutatingMixedModeInvocationsFollowDeclaredModes(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "ReadOnlyLanguageV1", err)
+	checked := 0
+	for _, spec := range catalog.Commands {
+		if len(spec.Effects) < 2 || spec.ModeSelector != "" || strings.Contains(spec.Name, " ") {
+			continue
 		}
+		for _, effect := range spec.Effects {
+			for _, condition := range effect.When {
+				for _, option := range condition.AnyOption {
+					words := []string{spec.Name, option, "file.txt"}
+					inv, ok := Resolve(t.Context(), words)
+					if !ok {
+						continue
+					}
+					selected, _ := spec.Effect(inv.Mode)
+					flagged := len(MutatingMixedModeInvocationsIn("`"+strings.Join(words, " ")+"`")) > 0
+					if selected.Mutates() != flagged {
+						t.Errorf("%v selects %q (mutates %t) but flagged %t", words, inv.Mode, selected.Mutates(), flagged)
+					}
+					checked++
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no declared mode option resolved")
 	}
 }

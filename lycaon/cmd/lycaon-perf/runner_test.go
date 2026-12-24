@@ -20,9 +20,9 @@ import (
 
 func healthyReport() report {
 	metrics := map[string]metricSummary{}
-	for _, name := range measuredScenarios {
-		if name != "restart.ready" {
-			metrics[name] = metricSummary{Count: 1, P95MS: 10}
+	for _, scenario := range measuredScenarios {
+		if !scenario.soakOnly {
+			metrics[scenario.name] = metricSummary{Count: 1, P95MS: 10}
 		}
 	}
 	return report{

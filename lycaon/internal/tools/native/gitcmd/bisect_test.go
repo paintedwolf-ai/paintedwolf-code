@@ -57,7 +57,7 @@ func (c *checkNested) RunNested(_ context.Context, _ commandprogram.OperationReq
 	c.calls++
 	c.commands = append(c.commands, strings.Join(argv.Values(), " "))
 	if c.calls == c.stopAt {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, context.Canceled
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, context.Canceled
 	}
 	state, err := os.ReadFile(filepath.Join(c.root, "state"))
 	if err != nil {
@@ -73,7 +73,7 @@ func (c *checkNested) RunNested(_ context.Context, _ commandprogram.OperationReq
 	} else if strings.TrimSpace(string(state)) == "good" {
 		status = 0
 	}
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func (h *harness) bisectFile(name string) (string, bool) {

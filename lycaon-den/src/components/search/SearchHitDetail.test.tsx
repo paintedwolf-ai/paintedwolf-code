@@ -21,7 +21,8 @@ vi.mock("../../platform/connection/app-connection.ts", async (importOriginal) =>
   getLycaonClient: () => ({}),
 }));
 
-vi.mock("../../platform/navigation/open-source.ts", () => ({
+vi.mock("../../platform/navigation/open-source.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../platform/navigation/open-source.ts")>(),
   openSourceLocation,
 }));
 

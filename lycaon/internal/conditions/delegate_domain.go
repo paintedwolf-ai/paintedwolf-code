@@ -1,6 +1,7 @@
 package conditions
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -78,7 +79,7 @@ func workerCycleReady(deps RegistryDeps) ConditionFunc {
 			if !BoolVar(ec.Vars, "fanout_settled") {
 				return false, nil
 			}
-		} else if !api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(stringVar(wc, "summary_status"))) {
+		} else if !api.WorkerSummaryStatus(stringVar(wc, "summary_status")).IsSucceeded() {
 			return false, nil
 		}
 		if deps.WorkerCycleIdle != nil {
@@ -103,12 +104,15 @@ func childRunComplete(deps RegistryDeps) ConditionFunc {
 
 func childRunFailed(deps RegistryDeps) ConditionFunc {
 	return func(ec EvalContext) (bool, error) {
-		status := childRunStatusFromContext(ec, deps)
+		status := api.WorkflowRunStatus(childRunStatusFromContext(ec, deps))
 		switch status {
-		case "failed", string(api.WorkflowRunStatusCanceled):
+		case "", api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild,
+			api.WorkflowRunStatusComplete, api.WorkflowRunStatusInterrupted:
+			return false, nil
+		case api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled:
 			return true, nil
 		default:
-			return false, nil
+			return false, fmt.Errorf("child run has undeclared status %q", status)
 		}
 	}
 }

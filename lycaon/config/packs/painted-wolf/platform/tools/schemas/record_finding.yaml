@@ -1,4 +1,5 @@
 description: Publish shared interfaces, observations, and corrections for peers. Cite an observed path or evidence handle; put exact contracts in body.
+path_arguments: []
 schema:
   type: object
   properties:

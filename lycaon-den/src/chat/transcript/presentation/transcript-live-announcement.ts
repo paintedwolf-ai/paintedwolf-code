@@ -1,6 +1,7 @@
 import type { Message } from "../../../api/types.ts";
 import { isCoordinatorDraftWire } from "../projection/draft-model.ts";
 import { isDenTranscriptMessage } from "../projection/message-transcript.ts";
+import { MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 export type TranscriptAnnouncementState = {
   sessionId: string;
@@ -29,13 +30,13 @@ let nextBaselineRevision = 0;
  * as an uncommitted draft, which arrives hidden and becomes visible on commit.
  */
 function isPendingAssistant(message: Message): boolean {
-  return message.status === "streaming" || isCoordinatorDraftWire(message);
+  return message.status === MESSAGE_LIVE_STATUS.STREAMING || isCoordinatorDraftWire(message);
 }
 
 /** Whether a message is a visible, settled assistant reply. */
 export function isCommittedAssistantReply(message: Message): boolean {
   return (
-    message.role === "assistant" &&
+    message.role === MESSAGE_ROLE.ASSISTANT &&
     isDenTranscriptMessage(message) &&
     !isPendingAssistant(message) &&
     Boolean(message.content.trim())
@@ -49,7 +50,7 @@ function captureState(
 ): TranscriptAnnouncementState {
   const assistantPending = new Map<string, boolean>();
   for (const message of messages) {
-    if (message.role === "assistant") {
+    if (message.role === MESSAGE_ROLE.ASSISTANT) {
       assistantPending.set(message.id, isPendingAssistant(message));
     }
   }

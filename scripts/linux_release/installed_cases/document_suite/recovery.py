@@ -7,6 +7,7 @@ import struct
 import uuid
 import zlib
 
+from scripts.harness.tool_outcomes import failed_tool_outcome
 from .formats import FORMATS, document_script
 from .turn import submit
 
@@ -38,7 +39,7 @@ def python_case(turn, provider, label, code, tag, *, marker=None, stop=None):
 
 def expect_png_rejection(turn, provider, name, code):
     facts, _ = submit(turn, provider, "view_image", {"path": name})
-    return dict(facts, label=name, passed=facts["idle"] and facts["outcome"] in ("error", "rejected")
+    return dict(facts, label=name, passed=facts["idle"] and failed_tool_outcome(facts["outcome"])
                 and code in facts["codes"])
 
 

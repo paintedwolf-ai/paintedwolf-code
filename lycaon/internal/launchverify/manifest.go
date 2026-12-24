@@ -16,25 +16,29 @@ const (
 	RoleDesktopApp = "painted-wolf-code"
 )
 
+// roleBinDir holds each role's executable, named for its role, under an
+// install root.
+const roleBinDir = "bin"
+
 // Installed paths the package manifest lists for each role under the default root.
 const (
-	EnginePath     = "/opt/painted-wolf-code/bin/pw"
-	DesktopAppPath = "/opt/painted-wolf-code/bin/painted-wolf-code"
+	EnginePath     = DefaultInstallRoot + "/" + roleBinDir + "/" + RoleEngine
+	DesktopAppPath = DefaultInstallRoot + "/" + roleBinDir + "/" + RoleDesktopApp
 )
 
-func roleRelativePath(role string) string {
+// RoleRelativePath is a role's executable relative to an install root, or ""
+// for an undeclared role.
+func RoleRelativePath(role string) string {
 	switch role {
-	case RoleEngine:
-		return "bin/pw"
-	case RoleDesktopApp:
-		return "bin/painted-wolf-code"
+	case RoleEngine, RoleDesktopApp:
+		return roleBinDir + "/" + role
 	default:
 		return ""
 	}
 }
 
 func rolePath(manifest *pkgmanifest.Manifest, role string) string {
-	rel := roleRelativePath(role)
+	rel := RoleRelativePath(role)
 	if rel == "" {
 		return ""
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -53,7 +54,7 @@ phases:
 	} {
 		testutil.FailErr(t, "write rule", os.WriteFile(rule, []byte("rules:\n  - when: tool_is_write\n    code: PROJECT_DENY_WRITE\n    message: blocked\n"), 0o644))
 		err := policy.EvaluateInvoke(f.ctx, f.sess, change.tool, change.args)
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "PROJECT_DENY_WRITE" {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ApprovalRuleDenied {
 			t.Fatalf("%s under the rule = %v", change.tool, err)
 		}
 		f.wantPrimary(change.path, change.before)

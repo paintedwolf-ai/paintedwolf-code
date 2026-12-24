@@ -38,21 +38,6 @@ const (
 	SessionEventActionDeleted SessionEventAction = "deleted"
 )
 
-// SessionIdleDisposition is why a session went idle.
-type SessionIdleDisposition string
-
-const (
-	// SessionIdleDispositionCompleted is a normal turn end.
-	SessionIdleDispositionCompleted SessionIdleDisposition = "completed"
-	// SessionIdleDispositionUserStopped is the user pressing Stop.
-	SessionIdleDispositionUserStopped SessionIdleDisposition = "user_stopped"
-	// SessionIdleDispositionTurnError is a caught turn failure reaching idle.
-	SessionIdleDispositionTurnError SessionIdleDisposition = "turn_error"
-	// SessionIdleDispositionInterrupted is the engine stopping under a live
-	// turn. Nothing about the turn failed, so it must not read as an error.
-	SessionIdleDispositionInterrupted SessionIdleDisposition = "interrupted"
-)
-
 // NoticeCode identifies host-rendered notice copy.
 type NoticeCode string
 
@@ -121,7 +106,6 @@ type LLMRetryReason string
 const (
 	LLMRetryReasonStatus   LLMRetryReason = "status"
 	LLMRetryReasonCapacity LLMRetryReason = "capacity"
-	LLMRetryReasonHold     LLMRetryReason = "hold"
 	LLMRetryReasonCooldown LLMRetryReason = "cooldown"
 	// LLMRetryReasonUnreachable is a request that never reached the provider.
 	LLMRetryReasonUnreachable LLMRetryReason = "unreachable"
@@ -129,6 +113,8 @@ const (
 	LLMRetryReasonSilent LLMRetryReason = "silent"
 	// LLMRetryReasonEmptyCompletion is a completed response with no assistant payload.
 	LLMRetryReasonEmptyCompletion LLMRetryReason = "empty_completion"
+	// LLMRetryReasonInterrupted is a response that failed after headers arrived.
+	LLMRetryReasonInterrupted LLMRetryReason = "interrupted"
 )
 
 // PreviewEventOp names a live preview stream message.

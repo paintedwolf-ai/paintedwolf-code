@@ -26,7 +26,7 @@ func ProjectMessageText(projectID, sessionID string, msg api.Message) []IndexRow
 	if projectID == "" {
 		return nil
 	}
-	if msg.Role != api.MessageRoleUser && msg.Role != api.MessageRoleAssistant {
+	if !msg.Role.IsConversational() {
 		return nil
 	}
 	if api.IsWorkflowBoundaryMessage(msg) ||

@@ -5,17 +5,16 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 )
 
 // Roster exclusion codes match dispatch rejection codes.
 const (
-	RosterExcludeNotAWorker   = "NOT_A_WORKER"
-	RosterExcludeLane         = "AGENT_LANE_MISMATCH"
-	RosterExcludeNoWorkspace  = "NO_WORKSPACE_ROOTS"
-	RosterExcludeRepoEmpty    = "REPO_EMPTY_READ_ONLY_WORKER"
-	RosterExcludeWebSearchOff = "WEB_SEARCH_DISABLED"
+	RosterExcludeNotAWorker  = "NOT_A_WORKER"
+	RosterExcludeLane        = "AGENT_LANE_MISMATCH"
+	RosterExcludeNoWorkspace = "NO_WORKSPACE_ROOTS"
 )
 
 // ExcludedAgent records one unavailable declared agent and why. The roster
@@ -87,11 +86,11 @@ func excludeAgent(name string, facts RosterFacts) (ExcludedAgent, bool) {
 			"no workspace root is open and the agent reads or writes the project tree")
 	}
 	if facts.RepoKnownEmpty && !prompts.KeepSpawnAgentOnEmptyRepo(name) {
-		return exclude(RosterExcludeRepoEmpty,
+		return exclude(policycode.RepoEmptyReadOnlyWorker.String(),
 			"the workspace is measured empty and the agent only surveys the tree")
 	}
 	if !facts.WebSearchEnabled && agentdef.DeclaresAny(name, agentdef.CapabilityExternal) {
-		return exclude(RosterExcludeWebSearchOff,
+		return exclude(policycode.WebSearchDisabled.String(),
 			"web search is off and the agent works from external sources")
 	}
 	return ExcludedAgent{}, false

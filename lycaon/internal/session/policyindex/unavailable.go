@@ -32,8 +32,8 @@ func (m *Service) unavailable(ctx context.Context, sess *api.Session, cause erro
 		return Delivery{}, err
 	}
 	parts := []api.MessageContentPart{
-		{Content: instructions, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: "agent_policy_status"},
-		{Content: string(diagnostic), Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "agent_policy_diagnostic"},
+		{Content: instructions, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceAgentPolicyStatus},
+		{Content: string(diagnostic), Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceAgentPolicyDiagnostic},
 	}
 	return Delivery{Status: StatusUnavailable, Messages: []api.Message{{
 		Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem,

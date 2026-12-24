@@ -196,21 +196,50 @@ def count_attributed_friction_hits(
     return total
 
 
-BREAKER_ADVISORY_CODES: frozenset[str] = frozenset(
-    {
-        "COORDINATOR_GROUNDING_ESCALATED",
-        "AMBIENT_GROUNDING_ESCALATED",
-        "COORDINATOR_UNGROUNDED_CLAIM",
-        "AMBIENT_UNGROUNDED_COMPLETION",
-    }
+import sys as _sys
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[2])
+if _SCRIPTS_DIR not in _sys.path:
+    _sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog as _vocab_catalog
+
+BREAKER_ADVISORY_CODES: frozenset[str] = _vocab_catalog.require_live_policy_codes(
+    frozenset(
+        {
+            "COORDINATOR_GROUNDING_ESCALATED",
+            "AMBIENT_GROUNDING_ESCALATED",
+            "COORDINATOR_UNGROUNDED_CLAIM",
+            "AMBIENT_UNGROUNDED_COMPLETION",
+        }
+    )
 )
 
-_WORKER_GROUNDING_CODE_PREFIXES: tuple[str, ...] = (
+_WORKER_GROUNDING_CODES: frozenset[str] = _vocab_catalog.guidance_codes_with_prefix(
     "WORKER_",
     "GROUNDING_",
     "CITATION_",
 )
-_STRUCTURED_CODE_LINE_RE = re.compile(r"^Code:\s*([A-Z][A-Z0-9_]+)\s*$", re.MULTILINE)
+
+_REFUSAL_REQUIRED_MESSAGE_COLS = (
+    "id",
+    "session_id",
+    "role",
+    "ord",
+    "tool_calls_json",
+    "tool_result_json",
+    "content_parts_json",
+    "workflow_feedback_json",
+    "grounding_json",
+)
+_STORE_REQUIRED_MESSAGE_COLS = (
+    "id",
+    "session_id",
+    "grounding_json",
+    "workflow_feedback_json",
+    "host_signal_id",
+    "kind",
+)
+_STORE_REQUIRED_OUTBOX_COLS = ("event_id", "session_id", "data_json")
 
 
 @dataclass(frozen=True)
@@ -259,19 +288,14 @@ def probe_worker_report_refusals(
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         if "messages" not in tables:
             return WorkerReportRefusalSummary(session_id, 0, (), False, 0)
-        cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
-        select_cols = ["id", "role"]
-        for opt in ("tool_calls_json", "tool_result_json", "content_parts_json", "workflow_feedback_json", "grounding_json", "content"):
-            if opt in cols:
-                select_cols.append(opt)
-        order_col = "ord, id" if "ord" in cols else "rowid"
+        _vocab_catalog.require_sqlite_columns(conn, "messages", _REFUSAL_REQUIRED_MESSAGE_COLS)
         rows = conn.execute(
-            f"SELECT {', '.join(select_cols)} FROM messages WHERE session_id = ? ORDER BY {order_col}",
+            f"SELECT {', '.join(_REFUSAL_REQUIRED_MESSAGE_COLS)} FROM messages WHERE session_id = ? ORDER BY ord, id",
             (session_id,),
         ).fetchall()
 
         for row in rows:
-            tc_raw = row["tool_calls_json"] if "tool_calls_json" in cols else ""
+            tc_raw = row["tool_calls_json"]
             if tc_raw:
                 try:
                     tcs = json.loads(tc_raw)
@@ -285,7 +309,7 @@ def probe_worker_report_refusals(
                                 complete_leg_call_ids.add(cid)
 
         for row in rows:
-            tr_raw = row["tool_result_json"] if "tool_result_json" in cols else ""
+            tr_raw = row["tool_result_json"]
             if not tr_raw:
                 continue
             try:
@@ -295,7 +319,7 @@ def probe_worker_report_refusals(
             if not isinstance(tr, Mapping):
                 continue
             call_id = str(tr.get("tool_call_id") or "")
-            tool_name = str(tr.get("tool_name") or tr.get("tool") or "")
+            tool_name = str(tr.get("tool_name") or "")
             if tool_name != "complete_leg" and call_id not in complete_leg_call_ids:
                 continue
 
@@ -308,29 +332,19 @@ def probe_worker_report_refusals(
             # Extract typed rejection Code from structured fields only (never prose)
             codes = {code for code in (tr.get("codes") or ()) if isinstance(code, str)}
             codes |= _extract_codes_from_json(tr_raw)
-            if "workflow_feedback_json" in cols:
-                codes |= _extract_codes_from_json(row["workflow_feedback_json"])
-            if "grounding_json" in cols:
-                codes |= _extract_codes_from_json(row["grounding_json"])
-            if "content_parts_json" in cols and row["content_parts_json"]:
+            codes |= _extract_codes_from_json(row["workflow_feedback_json"])
+            codes |= _extract_codes_from_json(row["grounding_json"])
+            if row["content_parts_json"]:
                 try:
                     parts = json.loads(row["content_parts_json"])
                 except (TypeError, ValueError):
                     parts = []
                 if isinstance(parts, list):
                     for part in parts:
-                        if isinstance(part, Mapping):
-                            pcontent = str(part.get("content") or "")
-                            if part.get("source") == "policy_feedback":
-                                codes |= _extract_codes_from_json(pcontent)
-                            if include_legacy_text:
-                                for m in _STRUCTURED_CODE_LINE_RE.finditer(pcontent):
-                                    codes.add(m.group(1))
-            if include_legacy_text and "content" in cols and row["content"]:
-                for m in _STRUCTURED_CODE_LINE_RE.finditer(str(row["content"])):
-                    codes.add(m.group(1))
+                        if isinstance(part, Mapping) and part.get("source") == "policy_feedback":
+                            codes |= _extract_codes_from_json(str(part.get("content") or ""))
 
-            typed = sorted(c for c in codes if c.startswith(_WORKER_GROUNDING_CODE_PREFIXES))
+            typed = sorted(c for c in codes if c in _WORKER_GROUNDING_CODES)
             if typed:
                 refusal_codes.append(typed[0])
 
@@ -485,18 +499,11 @@ def probe_store_db(
         }
 
         if "messages" in tables:
-            cols = {
-                row[1]
-                for row in conn.execute("PRAGMA table_info(messages)").fetchall()
-            }
-            select_cols = ["id"]
-            for opt in ("grounding_json", "workflow_feedback_json", "host_signal_id", "kind", "content"):
-                if opt in cols:
-                    select_cols.append(opt)
-            query = f"SELECT {', '.join(select_cols)} FROM messages WHERE session_id = ?"
+            _vocab_catalog.require_sqlite_columns(conn, "messages", _STORE_REQUIRED_MESSAGE_COLS)
+            query = f"SELECT {', '.join(_STORE_REQUIRED_MESSAGE_COLS)} FROM messages WHERE session_id = ?"
             for row in conn.execute(query, (session_id,)).fetchall():
                 msg_id = str(row["id"])
-                g_raw = row["grounding_json"] if "grounding_json" in cols else ""
+                g_raw = row["grounding_json"]
                 if g_raw:
                     try:
                         g_obj = json.loads(g_raw)
@@ -510,17 +517,10 @@ def probe_store_db(
                             host_assembled += 1
 
                 codes = set()
-                if "grounding_json" in cols:
-                    codes |= _extract_codes_from_json(row["grounding_json"])
-                if "workflow_feedback_json" in cols:
-                    codes |= _extract_codes_from_json(row["workflow_feedback_json"])
-                if "host_signal_id" in cols and row["host_signal_id"]:
+                codes |= _extract_codes_from_json(row["grounding_json"])
+                codes |= _extract_codes_from_json(row["workflow_feedback_json"])
+                if row["host_signal_id"]:
                     codes.add(str(row["host_signal_id"]).strip())
-                if include_legacy_text and "content" in cols and row["content"]:
-                    c_text = str(row["content"])
-                    for known_code in VALID_MID_TURN_NOTE_CODES | BREAKER_ADVISORY_CODES:
-                        if known_code in c_text:
-                            codes.add(known_code)
 
                 for code in codes:
                     if code in VALID_MID_TURN_NOTE_CODES:
@@ -529,25 +529,18 @@ def probe_store_db(
                         breaker_keys.add(f"msg:{msg_id}:{code}")
 
         if "event_outbox" in tables:
-            cols = {
-                row[1]
-                for row in conn.execute("PRAGMA table_info(event_outbox)").fetchall()
-            }
-            payload_col = next((c for c in ("data_json", "payload_json", "payload", "data") if c in cols), None)
-            id_col = "event_id" if "event_id" in cols else ("id" if "id" in cols else "rowid")
-            has_sess_col = "session_id" in cols
-            if payload_col:
-                sel = f"SELECT {id_col} AS eid, {payload_col} AS payload" + (", session_id AS sid" if has_sess_col else "") + " FROM event_outbox"
-                for row in conn.execute(sel).fetchall():
-                    payload = str(row["payload"] or "")
-                    row_sid = str(row["sid"] or "") if has_sess_col else ""
-                    if session_id and row_sid != session_id and session_id not in payload:
-                        continue
-                    for code in _extract_codes_from_json(payload):
-                        if code in VALID_MID_TURN_NOTE_CODES:
-                            withheld_keys.add(f"event:{row['eid']}:{code}")
-                        if code in BREAKER_ADVISORY_CODES:
-                            breaker_keys.add(f"event:{row['eid']}:{code}")
+            _vocab_catalog.require_sqlite_columns(conn, "event_outbox", _STORE_REQUIRED_OUTBOX_COLS)
+            sel = "SELECT event_id AS eid, data_json AS payload, session_id AS sid FROM event_outbox"
+            for row in conn.execute(sel).fetchall():
+                payload = str(row["payload"] or "")
+                row_sid = str(row["sid"] or "")
+                if session_id and row_sid != session_id:
+                    continue
+                for code in _extract_codes_from_json(payload):
+                    if code in VALID_MID_TURN_NOTE_CODES:
+                        withheld_keys.add(f"event:{row['eid']}:{code}")
+                    if code in BREAKER_ADVISORY_CODES:
+                        breaker_keys.add(f"event:{row['eid']}:{code}")
 
     for idx, ev in enumerate(sse_events):
         data_obj = ev.get("data") if isinstance(ev.get("data"), Mapping) else {}

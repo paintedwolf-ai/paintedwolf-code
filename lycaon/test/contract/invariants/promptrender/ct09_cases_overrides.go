@@ -176,7 +176,7 @@ func zeroRootSeeds() ([]hoststate.CustomizationSeed, error) {
 func synthesisSeeds() []hoststate.CustomizationSeed {
 	var out []hoststate.CustomizationSeed
 	for _, mode := range api.AllSessionModeValues() {
-		for _, p := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+		for _, p := range api.AllSessionPostureValues() {
 			for _, roots := range []hoststate.RootTopology{hoststate.RootsNone, hoststate.RootsSingleGit, hoststate.RootsDualNonGitFirst} {
 				for _, ld := range []hoststate.LoadingMode{hoststate.LoadingFloorOnly, hoststate.LoadingPartlyLoaded, hoststate.LoadingAllLoaded} {
 					out = append(out, hoststate.CustomizationSeed{

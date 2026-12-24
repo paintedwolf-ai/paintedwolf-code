@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { isTauriRuntime, tauriPlatform } from "../../platform/runtime.ts";
@@ -14,7 +15,7 @@ const OPEN_OUTSIDE_FAILED = {
 
 export function outsideFilePickerAvailable(): boolean {
   const platform = tauriPlatform();
-  return isTauriRuntime() && (platform === "macos" || platform === "linux");
+  return isTauriRuntime() && (platform === TAURI_PLATFORM.MACOS || platform === TAURI_PLATFORM.LINUX);
 }
 
 export async function openOutsideFile(client: LycaonClient | null | undefined, projectId: string, chatId: string | undefined): Promise<void> {

@@ -158,14 +158,14 @@ func assertHostEgressEnforcement(t *testing.T, egressCmd confine.EgressCommand, 
 //
 //nolint:funlen // One revocation checked across every projection it must clear.
 func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
-	for _, category := range []string{
+	for _, category := range []hitl.ApprovalGrantCategory{
 		hitl.ApprovalGrantCategoryPath,
 		hitl.ApprovalGrantCategoryLocalPort,
 		hitl.ApprovalGrantCategorySocketPath,
 		hitl.ApprovalGrantCategoryDirectIP,
 		hitl.ApprovalGrantCategoryHost,
 	} {
-		t.Run(category, func(t *testing.T) {
+		t.Run(string(category), func(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create approval store", err)
 			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
@@ -263,6 +263,8 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 					Host: &hs,
 				}
 				wireHostEgressEnforcement(t, gate)
+			default:
+				t.Fatalf("no revocation fixture for %s", category)
 			}
 
 			option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
@@ -297,6 +299,8 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				assertDirectIPEnforcement(t, directIPRT, "chat-a", projectDir, lease, true)
 			case hitl.ApprovalGrantCategoryHost:
 				assertHostEgressEnforcement(t, egressCmd, "api.example.test", true)
+			default:
+				t.Fatalf("no revocation fixture for %s", category)
 			}
 
 			// Revoke via HTTP handler.
@@ -332,6 +336,8 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				afterCmd := egressCmd
 				afterCmd.ToolCallID = "egress-i8-after"
 				assertHostEgressEnforcement(t, afterCmd, "api.example.test", false)
+			default:
+				t.Fatalf("no revocation fixture for %s", category)
 			}
 		})
 	}

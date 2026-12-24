@@ -33,6 +33,11 @@ func (f NameFolding) key(name string) string {
 	return name
 }
 
+// RelKey folds every component of a root-relative path according to f.
+func (f NameFolding) RelKey(rel string) string {
+	return f.relKey(rel)
+}
+
 // relKey folds every component of a root-relative path.
 func (f NameFolding) relKey(rel string) string {
 	if !f.Folds() || rel == "." {

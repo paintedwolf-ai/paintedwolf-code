@@ -173,36 +173,11 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	if len(issues) > 0 {
 		return nil, &ComposeValidationFailed{Errors: issues}
 	}
-	overlayDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir)
-	location := fseffect.Location{Root: projectDir, Rel: path}
-	before, exists, err := readPublished(location)
-	if err != nil {
-		return nil, err
+	target := fseffect.Location{
+		Root: filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir),
+		Rel:  config.WorkflowManifestName,
 	}
-	if req.Review != nil {
-		if err := req.Review(ctx, PersistFile{Rel: path, Before: before, Exists: exists, After: []byte(yamlOut)}); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.MkdirAll(overlayDir, 0o750); err != nil {
-		return nil, err
-	}
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: overlayDir, Rel: config.WorkflowManifestName},
-		Source:   strings.NewReader(yamlOut),
-		Mode:     0o600,
-		DirMode:  0o750,
-		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
-			current, stillExists, err := readPublished(location)
-			if err != nil {
-				return err
-			}
-			if stillExists != exists || !bytes.Equal(current, before) {
-				return fmt.Errorf("%s changed while the workflow was being reviewed", path)
-			}
-			return nil
-		},
-	}); err != nil {
+	if err := publishManifest(ctx, target, PersistFile{Rel: path, After: []byte(yamlOut)}, req.Review); err != nil {
 		return nil, err
 	}
 	if err := p.SessionStore.DeletePublished(ctx, *rec); err != nil {
@@ -216,8 +191,48 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	}, nil
 }
 
-func readPublished(location fseffect.Location) ([]byte, bool, error) {
-	file, err := fseffect.OpenRead(location)
+var errManifestMoved = errors.New("the project workflow changed during its review")
+
+// publishManifest replaces target with file.After once review admits it over the
+// current file. A file that moves while a person decides is reviewed again.
+func publishManifest(ctx context.Context, target fseffect.Location, file PersistFile, review func(context.Context, PersistFile) error) error {
+	if review == nil {
+		return replaceManifest(target, file.After, nil)
+	}
+	for {
+		var err error
+		if file.Before, file.Exists, err = readManifest(target); err != nil {
+			return err
+		}
+		if err := review(ctx, file); err != nil {
+			return err
+		}
+		err = replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
+			current, exists, err := readManifest(target)
+			if err == nil && (exists != file.Exists || !bytes.Equal(current, file.Before)) {
+				return errManifestMoved
+			}
+			return err
+		})
+		if !errors.Is(err, errManifestMoved) {
+			return err
+		}
+	}
+}
+
+func replaceManifest(target fseffect.Location, content []byte, unmoved func(fseffect.Target, fseffect.Result) error) error {
+	if err := os.MkdirAll(target.Root, 0o750); err != nil {
+		return err
+	}
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: target, Source: bytes.NewReader(content),
+		Mode: 0o600, DirMode: 0o750, BeforeCommit: unmoved,
+	})
+	return err
+}
+
+func readManifest(target fseffect.Location) ([]byte, bool, error) {
+	file, err := fseffect.OpenRead(target)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}

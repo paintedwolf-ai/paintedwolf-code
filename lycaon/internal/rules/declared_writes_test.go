@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,8 +22,8 @@ func TestProjectWriteRuleCoversDeclaredWrites(t *testing.T) {
 	dir := t.TempDir()
 	rulesDir := rules.ProjectRulesDir(dir)
 	testutil.FailErr(t, "create rules folder", os.MkdirAll(rulesDir, 0o755))
-	testutil.FailErr(t, "write rule", os.WriteFile(filepath.Join(rulesDir, "custom.yaml"), []byte("rules:\n  - when: tool_is_write\n    code: PROJECT_DENY_WRITE\n    message: project blocks write\n"), 0o644))
-	overlay := rules.NewProjectRulesOverlay(reg)
+	testutil.FailErr(t, "write rule", os.WriteFile(filepath.Join(rulesDir, "custom.yaml"), []byte("rules:\n  - when: tool_is_write\n    code: "+projectDeclaredCode+"\n    message: project blocks write\n"), 0o644))
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	testutil.FailErr(t, "warm overlay", overlay.WarmOverlays([]string{dir}))
 	engine.Overlay = overlay
 	settingsApply := true
@@ -44,9 +45,9 @@ func TestProjectWriteRuleCoversDeclaredWrites(t *testing.T) {
 				SessionPosture: api.SessionPostureBuild, ToolName: call.tool, ToolArgs: call.args, ProjectDir: dir, ProjectID: "p1",
 			}})
 			testutil.FailErr(t, "evaluate "+call.tool, err)
-			refused := !outcome.Allowed && outcome.Code == "PROJECT_DENY_WRITE"
+			refused := !outcome.Allowed && outcome.Code == policycode.ApprovalRuleDenied
 			if refused != (call.writes && settingsApply) {
-				t.Errorf("%s %v with the rule applied=%t: refused = %t (%q)", call.tool, call.args, settingsApply, refused, outcome.Code)
+				t.Errorf("%s %v with the rule applied=%t: refused = %t (%v)", call.tool, call.args, settingsApply, refused, outcome.Code)
 			}
 		}
 	}

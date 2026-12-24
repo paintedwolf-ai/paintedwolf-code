@@ -3,16 +3,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+#[path = "host_wire_mirrors/catalog.rs"]
+mod catalog;
+#[path = "host_wire_mirrors/local.rs"]
+mod local;
+#[path = "host_wire_mirrors/source.rs"]
+mod source;
+
+use source::{manifest_dir, parse_items, production_source, rust_sources, Item, Kind, Source};
 
 use serde_json::Value;
 
 const FIXTURES: &str = "tests/host_wire_fixtures.json";
 const GO_FIXTURE_TEST: &str = "lycaon/test/contract/wire/rust_host_wire_fixtures_contract_test.go";
-
-/// A source file is host-facing when it talks to the engine or lives in the
-/// sidecar module that reads the engine's files and startup stream.
-const HOST_FACING_MARKERS: &[&str] = &["api_token", "/v1/", "SidecarInfo", "SidecarState"];
 
 enum Binding {
     /// Reads one host JSON object.
@@ -44,473 +47,6 @@ struct Entry {
     file: &'static str,
     rust_type: &'static str,
     binding: Binding,
-}
-
-const HOST_WIRE_MIRRORS: &[Entry] = &[
-    Entry {
-        file: "src/app_exit/confirmation.rs",
-        rust_type: "WorkFacts",
-        binding: Binding::Mirror {
-            fixture: "power_settings_response",
-            ignored: &[
-                ("keep_awake_while_working", "Quit reads active work independently of the sleep preference"),
-                ("supported", "active work exists even when the OS inhibitor is unavailable"),
-                ("inhibiting", "the native sleep lease is not the work lifetime"),
-                ("last_error", "inhibitor diagnostics do not determine active work"),
-                ("background_processes.ended_at", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("background_processes.exit_code", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("background_processes.root_id", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("background_processes.running", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("background_processes.session_archived", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("background_processes.started_at", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("background_processes.termination_reason", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("background_processes.working_dir", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-            ],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/app_exit/confirmation.rs",
-        rust_type: "BackgroundCommandFact",
-        binding: Binding::Mirror {
-            fixture: "project_background_process",
-            ignored: &[
-                ("ended_at", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("exit_code", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("root_id", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("running", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("session_archived", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("started_at", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("termination_reason", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-                ("working_dir", "the quit prompt names a running command; lifecycle detail belongs to Running"),
-            ],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/app_exit/confirmation.rs",
-        rust_type: "QuitPreferences",
-        binding: Binding::NotHostWire {
-            reason: "the shell's own saved quit preference, never engine output",
-        },
-    },
-    Entry {
-        file: "src/http_transport/linux_proxy.rs",
-        rust_type: "Reply",
-        binding: Binding::Mirror {
-            fixture: "native_proxy_response",
-            ignored: &[],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/sidecar/manifest.rs",
-        rust_type: "Manifest",
-        binding: Binding::NotHostWire {
-            reason: "reads the package manager's on-disk manifest for installation verification, never engine output",
-        },
-    },
-    Entry {
-        file: "src/sidecar/manifest.rs",
-        rust_type: "Executable",
-        binding: Binding::NotHostWire {
-            reason: "reads an executable entry from the package manager's on-disk manifest, never engine output",
-        },
-    },
-    Entry {
-        file: "src/sidecar/manifest.rs",
-        rust_type: "PayloadEntry",
-        binding: Binding::NotHostWire {
-            reason: "reads a payload seal entry from the package manager's on-disk manifest, never engine output",
-        },
-    },
-    Entry {
-        file: "src/presence.rs",
-        rust_type: "HostError",
-        binding: Binding::Mirror {
-            fixture: "error_response",
-            ignored: &[
-                ("details", "presence notices render from host copy, not structured context"),
-                ("retryable", "a confirmation is always a fresh user action"),
-                ("tier", "HTTP error bodies are always non_catastrophic"),
-            ],
-            forward: Some(Forward {
-                rust_type: "PresenceCommandError",
-                renames: &[],
-                ts_file: "../src/platform/presence.ts",
-                ts_type: "NativeFailure",
-            }),
-        },
-    },
-    Entry {
-        file: "src/presence.rs",
-        rust_type: "Challenge",
-        binding: Binding::Mirror {
-            fixture: "presence_challenge",
-            ignored: &[("expires_at", "the host enforces expiry when the challenge completes")],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/presence.rs",
-        rust_type: "SignedPayload",
-        binding: Binding::NotHostWire {
-            reason: "decoded from the opaque proof payload only to refuse signing a purpose or subject the command did not ask for",
-        },
-    },
-    Entry {
-        file: "src/presence.rs",
-        rust_type: "ManagedSecretReveal",
-        binding: Binding::Mirror {
-            fixture: "managed_secret_reveal_response",
-            ignored: &[],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/files/external_attachment_import.rs",
-        rust_type: "ImportedAttachmentReceipt",
-        binding: Binding::Mirror {
-            fixture: "attachment_upload_response",
-            ignored: &[],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/files/external_attachment_import.rs",
-        rust_type: "ImportedVideoFacts",
-        binding: Binding::Mirror {
-            fixture: "attachment_video_facts",
-            ignored: &[],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/files/external_attachment_import.rs",
-        rust_type: "SidecarErrorBody",
-        binding: Binding::Mirror {
-            fixture: "error_response",
-            ignored: &[
-                ("title", "import failures map to the shell's closed attachment codes"),
-                ("details", "import failures map to the shell's closed attachment codes"),
-                ("retryable", "import failures map to the shell's closed attachment codes"),
-                ("suggested_action", "import failures map to the shell's closed attachment codes"),
-                ("actions", "import failures map to the shell's closed attachment codes"),
-                ("tier", "import failures map to the shell's closed attachment codes"),
-                ("scope", "import failures map to the shell's closed attachment codes"),
-                ("resolution", "import failures map to the shell's closed attachment codes"),
-            ],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/sidecar.rs",
-        rust_type: "SidecarInfo",
-        binding: Binding::NotHostWire {
-            reason: "the shell builds it from daemon.json and api.token for the frontend",
-        },
-    },
-    Entry {
-        file: "src/sidecar/daemon.rs",
-        rust_type: "DaemonManifest",
-        binding: Binding::Mirror {
-            fixture: "daemon_manifest",
-            ignored: &[("started_at", "the shell checks the live pid, not the manifest age")],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/sidecar/startup.rs",
-        rust_type: "StartupRecord",
-        binding: Binding::Mirror {
-            fixture: "startup_record",
-            ignored: &[],
-            forward: None,
-        },
-    },
-    Entry {
-        file: "src/sidecar/startup.rs",
-        rust_type: "StartupPhase",
-        binding: Binding::Vocabulary {
-            vocabulary: "startup_phase",
-        },
-    },
-    Entry {
-        file: "src/sidecar/custody.rs",
-        rust_type: "CustodyReport",
-        binding: Binding::Mirror {
-            fixture: "vault_custody_report",
-            ignored: &[],
-            forward: Some(Forward {
-                rust_type: "CustodyReport",
-                renames: &[],
-                ts_file: "../src/platform/connection/vault-custody.ts",
-                ts_type: "VaultCustody",
-            }),
-        },
-    },
-    Entry {
-        file: "src/sidecar/startup.rs",
-        rust_type: "StartupKind",
-        binding: Binding::ObservedValues {
-            fixture: "startup_record",
-            field: "kind",
-        },
-    },
-];
-
-#[derive(Debug, Clone, PartialEq)]
-enum Kind {
-    Struct,
-    Enum,
-}
-
-#[derive(Debug, Clone)]
-struct Field {
-    rust_name: String,
-    ty: String,
-    attrs: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-struct Item {
-    name: String,
-    kind: Kind,
-    attrs: Vec<String>,
-    members: Vec<Field>,
-}
-
-impl Item {
-    fn derives(&self, name: &str) -> bool {
-        self.attrs
-            .iter()
-            .any(|attr| attr.starts_with("#[derive(") && attr.contains(name))
-    }
-
-    fn serde_attr(&self, key: &str) -> Option<String> {
-        serde_value(&self.attrs, key)
-    }
-
-    fn wire_name(&self, member: &Field) -> String {
-        if let Some(rename) = serde_value(&member.attrs, "rename") {
-            return rename;
-        }
-        match self.serde_attr("rename_all").as_deref() {
-            None => member.rust_name.clone(),
-            Some("snake_case") => snake_case(&member.rust_name),
-            Some("lowercase") => member.rust_name.to_lowercase(),
-            Some(other) => panic!(
-                "{}: rename_all = {other:?} is not modeled by host_wire_mirrors.rs; teach wire_name it",
-                self.name
-            ),
-        }
-    }
-
-    /// Keys serde reads (`de`) or writes (`!de`).
-    fn wire_names(&self, de: bool) -> BTreeMap<String, Field> {
-        let mut names = BTreeMap::new();
-        for member in &self.members {
-            if has_serde_flag(&member.attrs, "flatten") {
-                panic!(
-                    "{}.{}: #[serde(flatten)] is not modeled by host_wire_mirrors.rs; mirror the host keys explicitly",
-                    self.name, member.rust_name
-                );
-            }
-            let skip = if de { "skip_deserializing" } else { "skip_serializing" };
-            if has_serde_flag(&member.attrs, "skip") || has_serde_flag(&member.attrs, skip) {
-                continue;
-            }
-            names.insert(self.wire_name(member), member.clone());
-        }
-        names
-    }
-}
-
-fn serde_value(attrs: &[String], key: &str) -> Option<String> {
-    let needle = format!("{key} = \"");
-    attrs
-        .iter()
-        .filter(|attr| attr.starts_with("#[serde("))
-        .find_map(|attr| {
-            let start = attr.find(&needle)? + needle.len();
-            let end = attr[start..].find('"')? + start;
-            Some(attr[start..end].to_string())
-        })
-}
-
-fn has_serde_flag(attrs: &[String], flag: &str) -> bool {
-    attrs.iter().filter(|attr| attr.starts_with("#[serde(")).any(|attr| {
-        attr["#[serde(".len()..attr.len() - 2]
-            .split(',')
-            .any(|part| part.trim() == flag)
-    })
-}
-
-fn snake_case(value: &str) -> String {
-    let mut out = String::new();
-    for (i, ch) in value.chars().enumerate() {
-        if ch.is_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.extend(ch.to_lowercase());
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn manifest_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<_> = fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
-        .map(|entry| entry.expect("dir entry").path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            rust_sources(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            out.push(path);
-        }
-    }
-}
-
-/// Production source: unit-test modules and test-only files are not mirrors.
-fn production_source(path: &Path) -> Option<String> {
-    if path.file_name().is_some_and(|name| name == "tests.rs") {
-        return None;
-    }
-    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    Some(match raw.find("#[cfg(test)]\nmod tests {") {
-        Some(end) => raw[..end].to_string(),
-        None => raw,
-    })
-}
-
-fn is_host_facing(relative: &str, source: &str) -> bool {
-    relative.starts_with("src/sidecar/")
-        || relative == "src/http_transport/linux_proxy.rs"
-        || HOST_FACING_MARKERS.iter().any(|marker| source.contains(marker))
-}
-
-fn item_header(line: &str) -> Option<(Kind, String)> {
-    let mut words = line.split_whitespace().peekable();
-    while let Some(word) = words.next() {
-        let kind = match word {
-            "struct" => Kind::Struct,
-            "enum" => Kind::Enum,
-            w if w == "pub" || w.starts_with("pub(") => continue,
-            _ => return None,
-        };
-        let name: String = words
-            .next()?
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        return Some((kind, name));
-    }
-    None
-}
-
-fn parse_items(source: &str) -> Vec<Item> {
-    let lines: Vec<&str> = source.lines().collect();
-    let mut items = Vec::new();
-    let mut attrs: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i].trim();
-        i += 1;
-        if line.starts_with("#[") {
-            attrs.push(collect_attr(line, &lines, &mut i));
-            continue;
-        }
-        if line.starts_with("//") || line.is_empty() {
-            continue;
-        }
-        let Some((kind, name)) = item_header(line) else {
-            attrs.clear();
-            continue;
-        };
-        let mut members = Vec::new();
-        if line.ends_with('{') {
-            members = parse_body(&kind, &lines, &mut i);
-        }
-        items.push(Item {
-            name,
-            kind,
-            attrs: std::mem::take(&mut attrs),
-            members,
-        });
-    }
-    items
-}
-
-fn collect_attr(first: &str, lines: &[&str], i: &mut usize) -> String {
-    let mut attr = first.to_string();
-    while attr.matches('[').count() > attr.matches(']').count() && *i < lines.len() {
-        attr.push(' ');
-        attr.push_str(lines[*i].trim());
-        *i += 1;
-    }
-    attr
-}
-
-fn parse_body(kind: &Kind, lines: &[&str], i: &mut usize) -> Vec<Field> {
-    let mut members = Vec::new();
-    let mut attrs = Vec::new();
-    let mut depth = 1usize;
-    while *i < lines.len() && depth > 0 {
-        let line = lines[*i].trim();
-        *i += 1;
-        let at_top = depth == 1;
-        depth += line.matches('{').count();
-        depth = depth.saturating_sub(line.matches('}').count());
-        if !at_top || line.starts_with("//") || line.is_empty() || line == "}" {
-            continue;
-        }
-        if line.starts_with("#[") {
-            attrs.push(collect_attr(line, lines, i));
-            continue;
-        }
-        let declaration = line
-            .trim_start_matches("pub(crate) ")
-            .trim_start_matches("pub(super) ")
-            .trim_start_matches("pub ");
-        let (name, ty) = match kind {
-            Kind::Struct => match declaration.split_once(':') {
-                Some((name, ty)) => (name.trim(), ty.trim().trim_end_matches(',')),
-                None => continue,
-            },
-            Kind::Enum => {
-                let name = declaration
-                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                    .next()
-                    .unwrap_or_default();
-                (name, "")
-            }
-        };
-        members.push(Field {
-            rust_name: name.to_string(),
-            ty: ty.to_string(),
-            attrs: std::mem::take(&mut attrs),
-        });
-    }
-    members
-}
-
-struct Source {
-    items: Vec<Item>,
-}
-
-impl Source {
-    fn item(&self, name: &str) -> Option<&Item> {
-        self.items.iter().find(|item| item.name == name)
-    }
 }
 
 fn load_fixtures() -> Value {
@@ -614,7 +150,7 @@ impl MirrorCheck<'_> {
                 if ignored_here.contains_key(key.as_str()) {
                     self.violations.push(format!(
                         "{}: {} lists `{path}{key}` as ignored but reads it.\n    \
-                         Fix: remove it from `ignored` in tests/host_wire_mirrors.rs.",
+                         Fix: remove it from `ignored` in tests/host_wire_mirrors/.",
                         self.file, item.name
                     ));
                 }
@@ -634,7 +170,7 @@ impl MirrorCheck<'_> {
             if !host.contains(*key) {
                 self.violations.push(format!(
                     "{}: {} ignores `{path}{key}`, which the host type {} no longer sends.\n    \
-                     Fix: remove the stale entry from `ignored` in tests/host_wire_mirrors.rs.",
+                     Fix: remove the stale entry from `ignored` in tests/host_wire_mirrors/.",
                     self.file, item.name, self.go_type
                 ));
             }
@@ -645,7 +181,7 @@ impl MirrorCheck<'_> {
 fn check_forward(file: &str, source: &Source, mirror: &Item, forward: &Forward, violations: &mut Vec<String>) {
     let Some(target) = source.item(forward.rust_type) else {
         violations.push(format!(
-            "{file}: forward target {} not found.\n    Fix: update the entry for {} in tests/host_wire_mirrors.rs.",
+            "{file}: forward target {} not found.\n    Fix: update the entry for {} in tests/host_wire_mirrors/.",
             forward.rust_type, mirror.name
         ));
         return;
@@ -716,21 +252,22 @@ fn host_wire_mirrors_match_the_go_host_types() {
 
     let mut sources: BTreeMap<String, Source> = BTreeMap::new();
     let mut violations = Vec::new();
+    let mut entries = BTreeMap::new();
+    for entry in catalog::MIRRORS.iter().chain(local::LOCAL_TYPES) {
+        if entries.insert((entry.file, entry.rust_type), entry).is_some() {
+            violations.push(format!("{}: duplicate binding for {}", entry.file, entry.rust_type));
+        }
+    }
     for path in paths {
         let relative = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
         let Some(text) = production_source(&path) else { continue };
-        if !is_host_facing(&relative, &text) {
-            continue;
-        }
         let source = Source { items: parse_items(&text) };
         for item in source.items.iter().filter(|item| item.derives("Deserialize")) {
-            let registered = HOST_WIRE_MIRRORS
-                .iter()
-                .any(|entry| entry.file == relative && entry.rust_type == item.name);
+            let registered = entries.contains_key(&(relative.as_str(), item.name.as_str()));
             if !registered {
                 violations.push(format!(
-                    "{relative}: {} derives Deserialize in a host-facing file but has no entry in \
-                     HOST_WIRE_MIRRORS (tests/host_wire_mirrors.rs). Every type the shell reads from the \
+                    "{relative}: {} derives Deserialize but has no entry in \
+                     tests/host_wire_mirrors/. Every type the shell reads from the \
                      engine must be checked against the Go type the host writes.\n    \
                      Fix: add the Go type to {GO_FIXTURE_TEST}, refresh with \
                      UPDATE_RUST_HOST_WIRE_FIXTURES=1 ./task test:contract -- ./test/contract/wire/..., and bind \
@@ -742,11 +279,11 @@ fn host_wire_mirrors_match_the_go_host_types() {
         sources.insert(relative, source);
     }
 
-    for entry in HOST_WIRE_MIRRORS {
+    for entry in entries.into_values() {
         let Some(item) = sources.get(entry.file).and_then(|source| source.item(entry.rust_type)) else {
             violations.push(format!(
-                "{}: {} is registered in HOST_WIRE_MIRRORS but no longer found in a host-facing file.\n    \
-                 Fix: update or remove its entry in tests/host_wire_mirrors.rs.",
+                "{}: {} is registered in the mirror catalog but no longer found.\n    \
+                 Fix: update or remove its entry in tests/host_wire_mirrors/.",
                 entry.file, entry.rust_type
             ));
             continue;
@@ -814,28 +351,5 @@ fn host_wire_mirrors_match_the_go_host_types() {
          deserializes as empty and drops host data without an error.\n\n{} violation(s):\n  - {}",
         violations.len(),
         violations.join("\n  - ")
-    );
-}
-
-#[test]
-fn source_parser_reads_serde_names() {
-    let items = parse_items(
-        "#[derive(Debug, Deserialize)]\n#[serde(rename_all = \"snake_case\")]\npub(super) struct Probe {\n    \
-         /// Doc.\n    #[serde(rename = \"error\")]\n    message: String,\n    #[serde(default)]\n    \
-         actions: Vec<String>,\n    #[serde(skip)]\n    local: u8,\n}\n\n#[derive(Deserialize)]\nenum Phase {\n    \
-         UpgradeSnapshot,\n    Ready,\n}\n",
-    );
-    let probe = &items[0];
-    assert!(probe.derives("Deserialize"));
-    assert_eq!(
-        probe.wire_names(true).into_keys().collect::<Vec<_>>(),
-        vec!["actions".to_string(), "error".to_string()]
-    );
-    assert_eq!(
-        enum_values(&Item {
-            attrs: vec!["#[serde(rename_all = \"snake_case\")]".into()],
-            ..items[1].clone()
-        }),
-        BTreeSet::from(["upgrade_snapshot".to_string(), "ready".to_string()])
     );
 }

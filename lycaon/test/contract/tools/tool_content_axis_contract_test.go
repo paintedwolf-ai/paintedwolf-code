@@ -91,7 +91,7 @@ func TestPathMutatingToolsDeclareTheirWrites(t *testing.T) {
 	contractcheck.FailErr(t, "load native manifest", err)
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	contractcheck.FailErr(t, "build conditions registry", err)
-	for _, tool := range append(cfg.PathMutatingTools(), cfg.ChangesFiles...) {
+	for _, tool := range append(cfg.PathMutatingTools(), cfg.LandsWorkerFiles...) {
 		if _, retired := toolcontract.Retired(tool); retired {
 			continue
 		}

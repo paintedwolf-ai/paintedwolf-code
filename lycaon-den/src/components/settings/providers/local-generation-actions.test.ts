@@ -11,7 +11,7 @@ describe("local model recovery", () => {
     const client = {
       loadLocalGeneration: vi.fn().mockReturnValue(pending),
       repairLocalGeneration: vi.fn(),
-      listProviders: vi.fn().mockResolvedValue([provider]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
     };
     const publish = vi.fn();
     const actions = createLocalGenerationActions(() => client, publish);
@@ -31,7 +31,7 @@ describe("local model recovery", () => {
       finish();
       await first;
       expect(client.loadLocalGeneration).toHaveBeenCalledExactlyOnceWith(provider.id);
-      expect(publish).toHaveBeenCalledWith([provider]);
+      expect(publish).toHaveBeenCalledWith({ providers: [provider] });
       expect(actions.busy(provider.id)).toBe(false);
       expect(actions.error(provider.id)).toBeUndefined();
       flush();
@@ -46,13 +46,13 @@ describe("local model recovery", () => {
     const client = {
       loadLocalGeneration: vi.fn(),
       repairLocalGeneration: vi.fn().mockResolvedValue({ ok: false, status: { ...provider.local_runtime, detail: "Invalid bundle signature" } }),
-      listProviders: vi.fn().mockResolvedValue([provider]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
     };
     const publish = vi.fn();
     const actions = createLocalGenerationActions(() => client, publish);
     await actions.recover(provider, "repair");
     expect(actions.error(provider.id)).toBe("Invalid bundle signature");
-    expect(publish).toHaveBeenCalledWith([provider]);
+    expect(publish).toHaveBeenCalledWith({ providers: [provider] });
     expect(actions.busy(provider.id)).toBe(false);
   });
 
@@ -61,7 +61,7 @@ describe("local model recovery", () => {
     const client = {
       loadLocalGeneration: vi.fn().mockRejectedValueOnce(new Error("Connection lost")).mockResolvedValue(undefined),
       repairLocalGeneration: vi.fn(),
-      listProviders: vi.fn().mockRejectedValueOnce(new Error("Still disconnected")).mockResolvedValue([provider]),
+      listProviders: vi.fn().mockRejectedValueOnce(new Error("Still disconnected")).mockResolvedValue({ providers: [provider] }),
     };
     const publish = vi.fn();
     const actions = createLocalGenerationActions(() => client, publish);
@@ -71,6 +71,6 @@ describe("local model recovery", () => {
     expect(publish).not.toHaveBeenCalled();
     await actions.recover(provider, "retry");
     expect(actions.error(provider.id)).toBeUndefined();
-    expect(publish).toHaveBeenCalledWith([provider]);
+    expect(publish).toHaveBeenCalledWith({ providers: [provider] });
   });
 });

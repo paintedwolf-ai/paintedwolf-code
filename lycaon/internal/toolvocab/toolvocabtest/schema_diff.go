@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/wireschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -198,7 +199,7 @@ func walkSchemaPathsAndEnums(schema map[string]any, prefix string, paths map[str
 			walkSchemaPathsAndEnums(child, p, paths, enums, depth+1)
 		}
 	}
-	for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, comb := range wireschema.Combinators() {
 		branches, _ := schema[comb].([]any)
 		for _, item := range branches {
 			if br, ok := item.(map[string]any); ok {
@@ -369,7 +370,7 @@ func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegi
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata, ProjectRootCount: func(context.Context, *api.Session) int { return 1 }})
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect state"}}
 	var snaps []ProjectedSchemaSnapshot
-	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {
+	for _, mode := range api.AllSessionModeValues() {
 		for _, surfID := range surfaces.SurfaceIDs() {
 			row, err := surfaces.Surface(surfID)
 			if err != nil || (mode == api.SessionModeAsk && row.RequiresAgent) {
@@ -508,7 +509,7 @@ func schemaNodesAtPath(schema map[string]any, normPath string) []map[string]any 
 		} else if apSchema, ok := additionalPropSchema(node); ok {
 			walk(apSchema, tail, depth+1)
 		}
-		for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+		for _, comb := range wireschema.Combinators() {
 			branches, _ := node[comb].([]any)
 			for _, item := range branches {
 				if br, ok := item.(map[string]any); ok {
@@ -561,7 +562,7 @@ func nodeAcceptsType(n map[string]any, want string, depth int) bool {
 			}
 		}
 	}
-	for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, comb := range wireschema.Combinators() {
 		branches, _ := n[comb].([]any)
 		for _, item := range branches {
 			if br, ok := item.(map[string]any); ok && nodeAcceptsType(br, want, depth+1) {
@@ -602,7 +603,7 @@ func collectEnumsFromNodes(nodes []map[string]any) []string {
 		for _, lit := range extractStringEnumSlice(n["enum"]) {
 			seen[lit] = true
 		}
-		for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+		for _, comb := range wireschema.Combinators() {
 			branches, _ := n[comb].([]any)
 			for _, item := range branches {
 				if br, ok := item.(map[string]any); ok {

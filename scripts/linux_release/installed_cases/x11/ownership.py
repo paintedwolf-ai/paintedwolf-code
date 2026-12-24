@@ -239,6 +239,26 @@ def find_x11_window_ids(
     return candidate_wids, pinned_wids, owned_pids
 
 
+def window_rectangle(result, window_id: str | None = None) -> tuple[int, int, int, int]:
+    """Parse xdotool shell output without accepting ambiguous coordinates."""
+    fields: dict[str, int] = {}
+    required = {'X', 'Y', 'WIDTH', 'HEIGHT'}
+    for line in decode_stdout(result).splitlines():
+        key, sep, value = line.partition('=')
+        if not sep:
+            continue
+        key = key.strip().upper()
+        if key == 'WINDOW' and window_id is not None and value.strip() != window_id:
+            raise ValueError('unexpected window')
+        if key in required:
+            if key in fields:
+                raise ValueError('duplicate window coordinate')
+            fields[key] = int(value.strip())
+    if fields.keys() != required:
+        raise ValueError('incomplete window coordinates')
+    return fields['X'], fields['Y'], fields['WIDTH'], fields['HEIGHT']
+
+
 def x11_point_in_window(
     env: dict[str, str],
     xdotool_bin: str,
@@ -258,19 +278,9 @@ def x11_point_in_window(
         return False
     if res.returncode != 0:
         return False
-    geom: dict[str, str] = {}
-    for line in decode_stdout(res).splitlines():
-        key, sep, val = line.partition('=')
-        if sep:
-            geom[key.strip()] = val.strip()
-    if 'WINDOW' in geom and geom['WINDOW'] != window_id:
-        return False
     try:
-        wx = int(geom['X'])
-        wy = int(geom['Y'])
-        ww = int(geom['WIDTH'])
-        wh = int(geom['HEIGHT'])
-    except (KeyError, ValueError):
+        wx, wy, ww, wh = window_rectangle(res, window_id)
+    except ValueError:
         return False
     return ww > 0 and wh > 0 and wx <= x < wx + ww and wy <= y < wy + wh
 

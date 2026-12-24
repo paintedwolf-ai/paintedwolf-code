@@ -104,6 +104,12 @@ type Publisher struct {
 	closed            atomic.Bool
 	activitiesMu      sync.Mutex
 	activities        map[string]map[string]api.ActivityEvent
+	closedActivities  closedIDs
+	// order sequences activity and model-call edges alike.
+	order          publishOrder
+	llmCallsMu     sync.Mutex
+	llmCalls       map[string]api.LLMCallEvent
+	closedLLMCalls closedIDs
 
 	messagePatchesMu sync.Mutex
 	messagePatches   *messagePatchCoalescer
@@ -173,7 +179,7 @@ func (p *Publisher) sessionEventFields(ctx context.Context, ev *api.SessionEvent
 // PublishSession emits a session event. A caller that did not just commit the
 // status under the session lock passes an empty status, read after the revision.
 func (p *Publisher) PublishSession(ctx context.Context, projectIDOrDir, sessionID string, status api.SessionStatus, lastMessage string) {
-	p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, Status: status, LastMessage: lastMessage})
+	_ = p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, Status: status, LastMessage: lastMessage})
 }
 
 // PublishSessionIdle emits a typed idle transition.
@@ -182,15 +188,15 @@ func (p *Publisher) PublishSessionIdle(
 	projectIDOrDir, sessionID, lastMessage string,
 	disposition api.SessionIdleDisposition,
 ) {
-	p.publishSession(ctx, projectIDOrDir, api.SessionEvent{
+	_ = p.publishSession(ctx, projectIDOrDir, api.SessionEvent{
 		ID: sessionID, Status: api.SessionStatusIdle, LastMessage: lastMessage, IdleDisposition: disposition,
 	})
 }
 
 // publishSession completes and publishes ev, which names the session and its edge.
-func (p *Publisher) publishSession(ctx context.Context, projectIDOrDir string, ev api.SessionEvent) {
+func (p *Publisher) publishSession(ctx context.Context, projectIDOrDir string, ev api.SessionEvent) error {
 	if p == nil || p.Hub == nil {
-		return
+		return nil
 	}
 	sessionID := ev.ID
 	if ev.Status != api.SessionStatusBusy {
@@ -208,13 +214,21 @@ func (p *Publisher) publishSession(ctx context.Context, projectIDOrDir string, e
 	if p.SessionObserver != nil {
 		p.SessionObserver.ObserveSession(ctx, ev)
 	}
-	logPublishFailure(ctx, "publishSession", api.EventTopicSession, p.Hub.Publish(ctx, api.EventTopicSession, key, ev))
+	err := p.Hub.Publish(ctx, api.EventTopicSession, key, ev)
+	logPublishFailure(ctx, "publishSession", api.EventTopicSession, err)
 	p.PublishAttention(ctx)
+	return err
 }
 
 // PublishSessionHostError emits a structured host failure with the session's current state.
 func (p *Publisher) PublishSessionHostError(ctx context.Context, projectIDOrDir, sessionID string, hostErr api.SessionHostError) {
-	p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, HostError: &hostErr})
+	_ = p.PublishSessionHostErrorErr(ctx, projectIDOrDir, sessionID, hostErr)
+}
+
+// PublishSessionHostErrorErr emits a structured host failure and returns any
+// scope-validation or hub delivery error.
+func (p *Publisher) PublishSessionHostErrorErr(ctx context.Context, projectIDOrDir, sessionID string, hostErr api.SessionHostError) error {
+	return p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, HostError: &hostErr})
 }
 
 // SessionLister names the sessions of a project that present its board.
@@ -285,14 +299,18 @@ func (p *Publisher) PublishBoard(ctx context.Context, projectIDOrDir, sessionID 
 
 // PublishLLM emits a session-scoped provider-call lifecycle event.
 func (p *Publisher) PublishLLM(ctx context.Context, projectIDOrDir, sessionID string, ev api.LLMCallEvent) {
-	if p == nil || p.Hub == nil {
+	if p == nil {
 		return
 	}
 	if ev.CallID == "" {
 		ev.CallID = uuid.NewString()
 	}
-	ev.SessionID = sessionID
-	key := PublishKeyFor(ctx, p.Lookup, projectIDOrDir, sessionID)
+	ev.SessionID = strings.TrimSpace(sessionID)
+	ev, accepted := p.observeLLMCall(ev)
+	if !accepted || p.Hub == nil {
+		return
+	}
+	key := PublishKeyFor(ctx, p.Lookup, projectIDOrDir, ev.SessionID)
 	logPublishFailure(ctx, "PublishLLM", api.EventTopicLLM, p.Hub.Publish(ctx, api.EventTopicLLM, key, ev))
 }
 
@@ -303,15 +321,22 @@ func (p *Publisher) PublishActivity(ctx context.Context, projectIDOrDir, session
 	}
 	ev.SessionID = strings.TrimSpace(sessionID)
 	ev = describeActivityProgram(ev)
-	p.observeActivity(ev)
-	if p.ActivityObserver != nil {
-		p.ActivityObserver.ObserveActivity(ev)
-	}
-	if p.Hub == nil {
+	edges := p.observeActivity(ev)
+	if len(edges) == 0 {
 		return
 	}
-	key := PublishKeyFor(ctx, p.Lookup, projectIDOrDir, ev.SessionID)
-	logPublishFailure(ctx, "PublishActivity", api.EventTopicActivity, p.Hub.Publish(ctx, api.EventTopicActivity, key, ev))
+	var key PublishKey
+	if p.Hub != nil {
+		key = PublishKeyFor(ctx, p.Lookup, projectIDOrDir, ev.SessionID)
+	}
+	for _, edge := range edges {
+		if p.ActivityObserver != nil {
+			p.ActivityObserver.ObserveActivity(edge)
+		}
+		if p.Hub != nil {
+			logPublishFailure(ctx, "PublishActivity", api.EventTopicActivity, p.Hub.Publish(ctx, api.EventTopicActivity, key, edge))
+		}
+	}
 }
 
 // PublishOAR emits an on_fire event.

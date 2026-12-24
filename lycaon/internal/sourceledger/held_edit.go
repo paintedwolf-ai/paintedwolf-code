@@ -105,7 +105,7 @@ func (p *preparedHeldEdit) CommitTx(ctx context.Context, tx *sql.Tx) (string, er
 	return s.insertVersion(ctx, q, versionSpec{
 		FileID: in.FileID, ProjectID: in.ProjectID, BranchID: in.BranchID,
 		ParentVersionID: parentVersionID, OperationID: operationID,
-		RootID: in.RootID, Path: in.Path, EntryKind: EntryKindFile, State: "content",
+		RootID: in.RootID, Path: in.Path, EntryKind: EntryKindFile, State: api.SourceVersionStateContent,
 		SHA256: in.SHA256, Object: p.object, Size: in.Size,
 		CaptureQuality: "exact", Landing: LandingEditorDocument, TS: in.TS,
 	}, nil)

@@ -3,8 +3,8 @@ id: JQ_PARSE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.admitted_raw_read_forms, paintedwolf.command_loader_call, paintedwolf.detail, paintedwolf.format, paintedwolf.operation, paintedwolf.path, paintedwolf.raw_read_forms_loadable_without_schema, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["jq", "jq_edit"] && paintedwolf.rejection_code == "JQ_PARSE"
+requires_facts: [paintedwolf.admitted_raw_read_forms, paintedwolf.command_loader_call, paintedwolf.detail, paintedwolf.format, paintedwolf.path, paintedwolf.raw_read_forms_loadable_without_schema, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "JQ_PARSE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq
