@@ -125,7 +125,7 @@ func TestBurstFoldingToTheRootSurveys(t *testing.T) {
 }
 
 func TestFoldKeepsTheLatestSequencePerDirectory(t *testing.T) {
-	tracker := newDeltaTracker()
+	tracker := newDeltaTracker(processWatcher())
 	tracker.pathLimit = 2
 	root := t.TempDir()
 	for _, rel := range []string{"a/x/1.go", "a/x/2.go", "a/y/3.go", "b/4.go"} {
@@ -144,7 +144,7 @@ func TestFoldKeepsTheLatestSequencePerDirectory(t *testing.T) {
 }
 
 func TestOverflowDropsPathsAndPreservesLaterInvalidation(t *testing.T) {
-	tracker := newDeltaTracker()
+	tracker := newDeltaTracker(processWatcher())
 	tracker.pathLimit = 2
 	root := t.TempDir()
 	observe := func(paths ...string) {
