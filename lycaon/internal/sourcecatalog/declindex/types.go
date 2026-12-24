@@ -209,6 +209,7 @@ type Query struct {
 	Limit            int
 	RowBudget        func(rowBytes int64) error
 	BackgroundWarm   bool
+	readFacts        func(FactSnapshot) error
 }
 
 // metaRecord holds one row from decl_meta.

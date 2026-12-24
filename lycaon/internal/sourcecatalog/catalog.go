@@ -561,6 +561,23 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
 }
 
+// ReadFacts gives read one current state of the stored facts of req's files.
+// What read learned holds only when ReadFacts returns no error.
+func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, read func(declindex.FactSnapshot) error) (declindex.DeclarationResult, error) {
+	if err := ctx.Err(); err != nil {
+		return declindex.DeclarationResult{}, err
+	}
+	if c == nil {
+		return declindex.DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
+	}
+	cleaned, err := cleanRoots([]Root{req.Root})
+	if err != nil {
+		return declindex.DeclarationResult{}, err
+	}
+	root := cleaned[0]
+	return c.declManager().ReadFacts(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), read)
+}
+
 // QueryWarmDeclarationsWithSummary serves a single-snapshot warm declaration
 // aggregate summary and matching prefix rows when the root is already warm and clean.
 func (c *TreeStores) QueryWarmDeclarationsWithSummary(

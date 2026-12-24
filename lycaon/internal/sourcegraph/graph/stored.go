@@ -303,11 +303,24 @@ func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
 
 // Rows answers for the relations that stored facts hold.
 func (s *Stored) Rows(tables []string) (map[string][][]any, error) {
+	all := rows{}
+	for table := range closure(tables) {
+		all[table] = nil
+	}
+	err := s.Each(tables, func(part map[string][][]any) error {
+		for table, found := range part {
+			all[table] = append(all[table], found...)
+		}
+		return nil
+	})
+	return all, err
+}
+
+// Each gives visit the rows of one file after the other, so that an answer
+// never has to be held whole.
+func (s *Stored) Each(tables []string, visit func(map[string][][]any) error) error {
 	want := closure(tables)
 	a := newAnalysis(rows{}, want)
-	for table := range want {
-		a.rows[table] = nil
-	}
 	listed := make([]File, len(s.files))
 	for i, file := range s.files {
 		listed[i] = file.File
@@ -315,21 +328,26 @@ func (s *Stored) Rows(tables []string) (map[string][][]any, error) {
 	a.files(listed, s.partial)
 	a.leftOut = s.leftOut
 	a.leftOut.emitted = map[namespace]bool{}
+	// What is left out anywhere is known before the first call is bound.
+	a.omissions = slices.Clone(s.omitted)
 	for _, file := range s.files {
 		s.cover(a, file)
-	}
-	if want["imports"] {
-		for _, file := range s.files {
+		if want["imports"] {
 			s.imports(a, file)
 		}
-	}
-	if want.calls() {
-		for _, file := range s.files {
+		if want.calls() {
 			s.calls(a, file, "")
 		}
+		if s.err != nil {
+			return s.err
+		}
+		if err := visit(a.rows); err != nil {
+			return err
+		}
+		clear(a.rows)
 	}
 	a.finish()
-	return a.rows, s.err
+	return visit(a.rows)
 }
 
 // CallsTo answers which calls run a declaration called name. It binds only the

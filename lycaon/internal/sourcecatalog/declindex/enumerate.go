@@ -574,10 +574,23 @@ func finalizeResult(
 		declFilesReused.Add(store.rootID, int64(result.FilesReused))
 	}
 
-	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, func(relPath string) bool {
+	keep := func(relPath string) bool {
 		_, shadowed := draftPaths[relPath]
 		return !shadowed && PathInSubtree(relPath, subtree) && admit.file(relPath)
-	})
+	}
+	if req.readFacts != nil {
+		admitted := map[string][]byte{}
+		for path, text := range drafts {
+			if PathInSubtree(path, subtree) && admit.file(path) {
+				admitted[path] = text
+			}
+		}
+		return result, readFacts(ctx, db, req, extractor, admitted, discoveryIncomplete || len(discoveryErrors) > 0, func(relPath string) bool {
+			_, listed := admittedSet[relPath]
+			return (admittedSet == nil || listed) && keep(relPath)
+		})
+	}
+	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, keep)
 	if err != nil {
 		return result, err
 	}
