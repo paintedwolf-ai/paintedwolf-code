@@ -44,8 +44,8 @@ const (
 	// running workflow asks a person to review. It asks at every posture and also
 	// while approval questions are turned off.
 	GateContentReview ApprovalGate = "content_review"
-	// GateReviewUnread fires on a change to a file while the review rules or the
-	// workflow that may cover it cannot be read. It asks as content_review does.
+	// GateReviewUnread fires on a change to a whole folder that cannot be read
+	// through while review rules are in force. It asks as content_review does.
 	GateReviewUnread ApprovalGate = "review_unread"
 	// GateOutsideRootsWrite fires on a filesystem write or mutation outside the
 	// attached roots.

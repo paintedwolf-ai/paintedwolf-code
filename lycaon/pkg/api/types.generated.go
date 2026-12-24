@@ -2841,8 +2841,6 @@ type ContentApplyPayload struct {
 	After      string  `json:"after"`
 	// Name of the workflow whose content review asks. Absent when a review rule asks.
 	Workflow string `json:"workflow,omitempty"`
-	// The review asks because the review settings that may cover the file, or the workflow's, cannot be read.
-	PolicyUnread bool `json:"policy_unread,omitempty"`
 	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
 	Hunks []ContentApplyHunk `json:"hunks"`
 }
@@ -8362,7 +8360,7 @@ type ReviewSettingsResponse struct {
 	// Files a person left out of review from an edit's card. Empty on global scope.
 	Skips      []ContentReviewSkip `json:"skips"`
 	MergedFrom []string            `json:"merged_from"`
-	// Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then.
+	// Present on project scope when the project's review.yaml could not be applied. No edit lands until it is fixed, and the project's review settings cannot be saved until then.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
 

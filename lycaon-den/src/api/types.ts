@@ -7797,8 +7797,6 @@ export interface components {
             after: string;
             /** @description Name of the workflow whose content review asks. Absent when a review rule asks. */
             workflow?: string;
-            /** @description The review asks because the review settings that may cover the file, or the workflow's, cannot be read. */
-            policy_unread?: boolean;
             /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. */
             hunks: components["schemas"]["ContentApplyHunk"][];
         };
@@ -7811,8 +7809,6 @@ export interface components {
             decision: components["schemas"]["ContentApplyDecision"];
             /** @description Host-authored ids from content_apply.hunks. Required only with approve_partial; the host composes final bytes from the stored plan. */
             approved_hunks?: string[];
-            /** @description Leaves the file of this checkpoint out of later reviews. Only valid with decision approve. */
-            skip_review?: components["schemas"]["ContentReviewSkipDuration"];
             /** @description Explicit human direction from the composer describing what the agent should do instead. Only valid with decision reject. This does not authorize an alternative edit; it is returned to the agent with the denial. */
             guidance?: string;
             /** @description Managed secrets explicitly attached to rejecting guidance. */
@@ -10793,7 +10789,7 @@ export interface components {
             /** @description Files a person left out of review from an edit's card. Empty on global scope. */
             skips: components["schemas"]["ContentReviewSkip"][];
             merged_from: string[];
-            /** @description Present on project scope when the project's review.yaml could not be applied. Every edit asks for review until it is fixed, and the project's review settings cannot be saved until then. */
+            /** @description Present on project scope when the project's review.yaml could not be applied. No edit lands until it is fixed, and the project's review settings cannot be saved until then. */
             rejected?: components["schemas"]["ProjectSettingsRejectedRow"][];
         };
         UpdateReviewSettingsRequest: {

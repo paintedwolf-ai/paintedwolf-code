@@ -18,7 +18,7 @@ export const GATE_LABELS = {
   secret_exposed_outbound: "This chat has read a credential, and this sends content out",
   user_rule: "A rule you wrote asks about this",
   content_review: "Changes to this file need your review",
-  review_unread: "The review settings for this file can't be read",
+  review_unread: "Part of this folder can't be read, so it may hold files that need your review",
   outside_roots_write: "This writes outside your attached folders",
   outside_roots_read: "This reads outside your attached folders",
   unobserved_channel: "This runs where the app cannot observe it",

@@ -2410,6 +2410,11 @@
       "emit": "guard:task",
       "summary": "That result changed nothing, so there is nothing to review."
     },
+    "REVIEW_SETTINGS_UNREADABLE": {
+      "branch_instruction": "Branch on Code REVIEW_SETTINGS_UNREADABLE. Every other way to write this file is refused for the same reason, so do not look for a way around it.",
+      "category": "recoverable",
+      "summary": "The change to `{{ paintedwolf.path }}` was not written, because the project's review settings could not be read."
+    },
     "REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT": {
       "branch_instruction": "If the required review cannot be completed, report the specific blocker through the available decision channel rather than fabricating a terminal verdict.",
       "category": "recoverable",

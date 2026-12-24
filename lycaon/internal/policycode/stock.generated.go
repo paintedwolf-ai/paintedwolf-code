@@ -444,6 +444,7 @@ var stock = map[string]Code{
 	"RESULT_HANDLE_UNKNOWN":                            {"RESULT_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"REVIEW_OF_NOT_ADMITTED":                           {"REVIEW_OF_NOT_ADMITTED", api.ToolResultUiVisibilityBenign},
 	"REVIEW_OF_NO_CHANGES":                             {"REVIEW_OF_NO_CHANGES", api.ToolResultUiVisibilityBenign},
+	"REVIEW_SETTINGS_UNREADABLE":                       {"REVIEW_SETTINGS_UNREADABLE", api.ToolResultUiVisibilityNormal},
 	"REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT":           {"REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign},
 	"ROOT_NOT_ATTACHED":                                {"ROOT_NOT_ATTACHED", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_APPROVAL_UNAVAILABLE":                     {"SANDBOX_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
