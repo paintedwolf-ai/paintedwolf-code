@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -144,6 +146,88 @@ func TestDetachHeedsEveryUnsettledWorker(t *testing.T) {
 			}
 			requireStatus(wire.WorkerStatusCanceled)
 		})
+	}
+}
+
+// A folder stays until the changes finished workers made to it have landed or
+// been given up, with other folders in the project or without. A forced detach
+// gives up the ones no merge holds.
+func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+	jobs := worker.NewSQLStore(h.Store.DB())
+	detach := func(t *testing.T, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.Server.ServeHTTP(w, AuthedRequest(t, http.MethodDelete, path, nil))
+		return w
+	}
+
+	for _, merge := range wire.AllWorkerMergeStatusValues() {
+		for _, folders := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/%d", merge, folders), func(t *testing.T) {
+				dir := t.TempDir()
+				project := CreateAPIProjectAtPath(t, httpSrv.URL, dir)
+				for range folders - 1 {
+					req := AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/roots",
+						strings.NewReader(`{"path":`+strconvQuote(t.TempDir())+`,"label":"other"}`))
+					req.Header.Set("Content-Type", "application/json")
+					w := httptest.NewRecorder()
+					h.Server.ServeHTTP(w, req)
+					if w.Code != http.StatusCreated {
+						t.Fatalf("attach status = %d body = %s", w.Code, w.Body.String())
+					}
+				}
+				rootPath := "/v1/projects/" + project.ID + "/roots/" + project.Roots[0].ID
+				sess := OpenAPIPostJSON[wire.Session](t, httpSrv.URL, "/v1/sessions", nil,
+					`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
+				jobID := fmt.Sprintf("job-%s-%d", merge, folders)
+				_, err := h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
+					Prompt:          "fixture",
+					Brief:           "fixture",
+					ID:              jobID,
+					ParentSessionID: sess.ID,
+					ProjectID:       project.ID,
+					WorkspaceRootID: project.Roots[0].ID,
+					WorkspacePath:   dir,
+					WorkspaceRoot:   t.TempDir(),
+					AgentType:       "implementer",
+					Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"note.txt"}},
+					Status:          wire.WorkerStatusComplete,
+				})
+				testutil.FailErr(t, "enqueue", err)
+				testutil.FailErr(t, "set merge status", jobs.SetMergeStatus(t.Context(), jobID, merge))
+
+				guarded := detach(t, rootPath)
+				if !merge.IsInFlight() {
+					if guarded.Code != http.StatusNoContent {
+						t.Fatalf("status = %d body = %s; want the folder detached", guarded.Code, guarded.Body.String())
+					}
+					return
+				}
+				var body struct {
+					Code    string `json:"code"`
+					Details struct {
+						Overlays []struct {
+							JobID string `json:"job_id"`
+						} `json:"overlays"`
+					} `json:"details"`
+				}
+				if guarded.Code == http.StatusConflict {
+					testutil.FailErr(t, "decode body", json.Unmarshal(guarded.Body.Bytes(), &body))
+				}
+				if body.Code != "root_busy" || len(body.Details.Overlays) != 1 || body.Details.Overlays[0].JobID != jobID {
+					t.Errorf("status = %d body = %s; want root_busy that names the change", guarded.Code, guarded.Body.String())
+				}
+				if forced := detach(t, rootPath+"?force=true"); forced.Code != http.StatusNoContent {
+					t.Fatalf("forced status = %d body = %s", forced.Code, forced.Body.String())
+				}
+				got, ok := h.Workers.Queue.Get(jobID)
+				if want := wire.WorkerMergeStatusRejected; merge.IsUnclaimed() && (!ok || got.MergeStatus != want) {
+					t.Errorf("change after a forced detach = %q, found %v; want %q", got.MergeStatus, ok, want)
+				}
+			})
+		}
 	}
 }
 
