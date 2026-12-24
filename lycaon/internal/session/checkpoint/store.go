@@ -444,6 +444,9 @@ func ReconcileSessions(stateRoot string, removedSessions func(ids []string) (map
 	}
 	var trees, ids []string
 	for _, sourceRoot := range sourceRoots {
+		if !sourceRoot.IsDir() {
+			continue
+		}
 		anchors := filepath.Join(root, sourceRoot.Name(), checkpointAnchorsDirName)
 		sessions, err := readDirIfPresent(anchors)
 		if err != nil {
