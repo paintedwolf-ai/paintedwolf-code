@@ -97,7 +97,13 @@ func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 	if r.Workspace == nil {
 		return nil
 	}
-	return r.Workspace.SettleForRemoval
+	return func(ctx context.Context, jobID, root string) error {
+		task, _, err := r.Queue.ReadTask(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		return r.Workspace.SettleForRemoval(ctx, jobID, root, worker.UnsealedBaselineOf(task))
+	}
 }
 
 // RegisterPlanTools registers coordinator blueprint planning tools.

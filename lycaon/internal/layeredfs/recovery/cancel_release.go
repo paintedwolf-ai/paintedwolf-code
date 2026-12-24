@@ -166,7 +166,9 @@ func captureOrPreserveBeforeRelease(
 			"unsealed working data preserved on cancellation",
 		)
 		if qErr != nil {
-			return nil, nil, qErr
+			return nil, nil, &RuntimeBlockedError{Report: WorkerRuntimeReport{
+				WorkerID: req.WorkerID, ViewID: viewID, Disposition: RuntimeUnresolved, Reason: ReasonSalvageFailed, Err: qErr,
+			}}
 		}
 		return nil, rec, nil
 	}

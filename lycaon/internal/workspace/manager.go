@@ -138,6 +138,15 @@ type Binding struct {
 	View        *adapter.PreparedView
 	Adapter     adapter.Adapter
 	Preparation Preparation
+	// Unsealed is set on removal, for a tree whose changes no overlay holds.
+	Unsealed *UnsealedBaseline
+}
+
+// UnsealedBaseline names the base of a tree of an earlier format, which records none of its own.
+type UnsealedBaseline struct {
+	Path string
+	// Primary qualifies changed paths when the branch recorded no layout.
+	Primary projectroot.RootRef
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is

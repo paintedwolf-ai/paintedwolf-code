@@ -61,19 +61,25 @@ func (w *keptWorker) start() {
 	w.t.Helper()
 	w.boot()
 	engine := w.engine
+	engine.LaneRoots = engine.Records.OpenLaneRoots
+	w.useLanes()
+	testutil.FailErr(w.t, "recover views", engine.RecoverWorkerViews(w.t.Context()))
+	if _, err := engine.ReconcileWorkerSandboxes(w.t.Context(), []string{w.project}); err != nil {
+		w.t.Logf("reconcile: %v", err)
+	}
+}
+
+// useLanes gives the engine's queue the worker's lanes, as the product does.
+func (w *keptWorker) useLanes() {
+	engine := w.engine
 	lanes := &worker.WorkerLanes{
 		Lanes: workerlane.New(engine.Workspace, engine.Records), Records: engine.Records,
 		State: workerlane.NewM14State(engine.Queue), Checkpoints: engine.Recovery,
 	}
-	engine.LaneRoots = engine.Records.OpenLaneRoots
 	engine.Queue.Branches.SetWorkerLanes(lanes)
 	w.merge = &worker.MergeService{
 		Queue: engine.Queue, Branches: engine.Queue.Branches, Store: engine.Promotions,
 		Workspace: engine.Workspace, DataDir: w.dataRoot, Lanes: lanes,
-	}
-	testutil.FailErr(w.t, "recover views", engine.RecoverWorkerViews(w.t.Context()))
-	if _, err := engine.ReconcileWorkerSandboxes(w.t.Context(), []string{w.project}); err != nil {
-		w.t.Logf("reconcile: %v", err)
 	}
 }
 
@@ -165,11 +171,13 @@ func (w *keptWorker) step(op byte) {
 		}
 		reopen()
 		testutil.FailErr(w.t, "end "+task.ID, err)
+		w.assertEnded(task.ID)
 	case 'U': // A round fails and leaves a file nothing can read, so nothing can be published either.
 		task := w.startRound()
 		testutil.FailErr(w.t, "close the file", os.Chmod(filepath.Join(task.WorkspaceRoot, task.ID+".txt"), 0))
 		_, err := queue.Fail(ctx, task, errors.New("provider failed"))
 		testutil.FailErr(w.t, "end "+task.ID, err)
+		w.assertEnded(task.ID)
 	case 'L':
 		job := w.results[len(w.results)-1]
 		out, err := w.merge.PromoteOverlay(ctx, "coord", job, api.PromoteOverlayInput{})
@@ -195,6 +203,13 @@ func (w *keptWorker) step(op byte) {
 		}
 	default:
 		w.t.Fatalf("unknown step %q", op)
+	}
+}
+
+func (w *keptWorker) assertEnded(job string) {
+	w.t.Helper()
+	if got, ok := w.engine.Queue.Get(job); !ok || !got.Status.IsTerminal() {
+		w.t.Fatalf("round %s did not end: %+v", job, got)
 	}
 }
 
@@ -261,43 +276,5 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 				})
 			}
 		}
-	}
-}
-
-// What a stopped round left is kept apart from its worker's workspace, where the next round goes on.
-func TestAKeptCopyDoesNotChangeWithTheWorkspace(t *testing.T) {
-	for name, mode := range map[string]os.FileMode{"readable": 0o640, "closed": 0} {
-		t.Run(name, func(t *testing.T) {
-			w := newKeptWorker(t)
-			task := w.startRound()
-			live := filepath.Join(task.WorkspaceRoot, task.ID+".txt")
-			testutil.FailErr(t, "set mode", os.Chmod(live, mode))
-			reopen := w.closeStore()
-			err := w.engine.Queue.Cancel(t.Context(), task.ID, nil)
-			reopen()
-			testutil.FailErr(t, "stop", err)
-			records, err := w.engine.Recovery.ListInterruptedRecords(task.ID)
-			if err != nil || len(records) != 1 {
-				t.Fatalf("records %+v err=%v", records, err)
-			}
-			info, err := os.Lstat(live)
-			testutil.FailErr(t, "the workspace stays", err)
-			if info.Mode().Perm() != mode {
-				t.Fatalf("keeping a copy changed the file's mode to %v", info.Mode())
-			}
-
-			testutil.FailErr(t, "open the live file", os.Chmod(live, 0o600))
-			testutil.FailErr(t, "write in place", os.WriteFile(live, []byte("next round\n"), 0o600))
-			kept := filepath.Join(records[0].QuarantineDir, "changed", fixtureRootID, task.ID+".txt")
-			if records[0].UnknownScope {
-				kept = filepath.Join(records[0].QuarantineDir, "tree", task.ID+".txt")
-			}
-			testutil.FailErr(t, "open the kept file", os.Chmod(kept, 0o600))
-			raw, err := os.ReadFile(kept)
-			testutil.FailErr(t, "read the kept file", err)
-			if string(raw) != w.written[task.ID+".txt"] {
-				t.Fatalf("the kept copy now holds %q", raw)
-			}
-		})
 	}
 }

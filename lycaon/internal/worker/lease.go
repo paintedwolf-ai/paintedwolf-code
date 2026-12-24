@@ -34,17 +34,20 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 	var recovered []api.WorkerTask
 	var errs []error
 	for _, id := range ids {
-		task, ok := queue.Get(id)
-		if !ok || task.Status != api.WorkerStatusRunning || isJobCancellationRequested(ctx, queue, id) || task.LeaseExpiresAt == nil || task.LeaseExpiresAt.After(time.Now()) {
+		task, ok, err := queue.ReadTask(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read worker %s to recover its claim: %w", id, err))
 			continue
 		}
-		var won bool
-		var err error
-		if task.Attempt < maxWorkerExecutionAttempts {
-			won, err = queue.Retry(ctx, task, errors.New(workerClaimExpiredError))
-		} else {
-			won, err = queue.Fail(ctx, task, errors.New(workerClaimExpiredError))
+		canceled, err := isJobCancellationRequested(ctx, queue, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read worker %s cancellation: %w", id, err))
+			continue
 		}
+		if !ok || task.Status != api.WorkerStatusRunning || canceled || task.LeaseExpiresAt == nil || task.LeaseExpiresAt.After(time.Now()) {
+			continue
+		}
+		won, _, err := settleFailedClaim(ctx, queue, task, errors.New(workerClaimExpiredError))
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
 			if err == nil && won {
@@ -115,27 +118,31 @@ func queueHasActiveExecution(queue WorkerQueue, jobID string) bool {
 	return fn != nil && fn(jobID)
 }
 
-func isJobCancellationRequested(ctx context.Context, queue WorkerQueue, jobID string) bool {
+// isJobCancellationRequested reports a recorded stop. An error leaves it unknown whether there is one.
+func isJobCancellationRequested(ctx context.Context, queue WorkerQueue, jobID string) (bool, error) {
 	switch q := queue.(type) {
 	case *SQLQueue:
 		if q == nil || q.store == nil {
-			return false
+			return false, nil
 		}
 		fenceCtx, cancelFence := cancellationFenceContext(ctx)
 		defer cancelFence()
 		queryCtx, cancel := context.WithTimeout(fenceCtx, sqlQueueGetTimeout)
 		defer cancel()
 		row, err := q.store.queries.GetWorkerJob(queryCtx, jobID)
-		if err != nil {
-			return false
+		if db.IsNoRows(err) {
+			return false, nil
 		}
-		return row.CancelRequestedAt.Valid || row.Status == string(api.WorkerStatusCanceled)
+		if err != nil {
+			return false, err
+		}
+		return row.CancelRequestedAt.Valid || row.Status == string(api.WorkerStatusCanceled), nil
 	default:
 		if queue == nil {
-			return false
+			return false, nil
 		}
-		cur, ok := queue.Get(jobID)
-		return ok && cur != nil && cur.Status == api.WorkerStatusCanceled
+		cur, ok, err := queue.ReadTask(ctx, jobID)
+		return ok && cur.Status == api.WorkerStatusCanceled, err
 	}
 }
 

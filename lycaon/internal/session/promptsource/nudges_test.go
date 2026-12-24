@@ -87,6 +87,11 @@ func (s stubCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	return task, ok
 }
 
+func (s stubCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := s.Get(id)
+	return task, ok, nil
+}
+
 type stubRoundUsage struct {
 	usage cost.SessionUsage
 	err   error

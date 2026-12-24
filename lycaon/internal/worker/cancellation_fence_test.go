@@ -269,10 +269,10 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			}
 		})
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, lifecycle.ErrStopping) {
+	if executionErrorRetryable(lifecycle.ErrStopping) {
 		t.Fatal("session stop is retryable")
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
+	if executionErrorRetryable(&failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
 		t.Fatal("exhausted response budget is retryable")
 	}
 }
@@ -336,6 +336,13 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 		t.Fatalf("released runtime recovery=%+v", recovered)
 	}
 
+}
+
+func stopRequested(t *testing.T, q *SQLQueue, id string) bool {
+	t.Helper()
+	requested, err := isJobCancellationRequested(t.Context(), q, id)
+	testutil.FailErr(t, "read stop request", err)
+	return requested
 }
 
 func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {

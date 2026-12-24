@@ -168,8 +168,8 @@ func removeBranchLocks(branchRoot string) {
 
 // BranchTreePresent reports whether the branch tree is on disk and, when it
 // carries an eviction record, that the record says the snapshot is complete.
-// A tree with no record was never evicted and reads as present. An error means
-// that it is not known, so a caller must not go on as if the tree were gone.
+// A tree with no record was never evicted and reads as present. An error
+// leaves it unknown whether the tree is there.
 func BranchTreePresent(branchRoot string) (bool, error) {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
@@ -180,9 +180,9 @@ func BranchTreePresent(branchRoot string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read worker branch: %w", err)
+		return false, err
 	}
-	if !info.IsDir() {
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return false, nil
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
@@ -190,7 +190,7 @@ func BranchTreePresent(branchRoot string) (bool, error) {
 		return true, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read worker branch record: %w", err)
+		return false, err
 	}
 	return meta.SnapshotComplete, nil
 }

@@ -24,7 +24,7 @@ func (m *Manager) CreateWorkerWorkspace(ctx context.Context, primaryDir, jobID s
 	return binding, err
 }
 
-// DestroyWorkerWorkspace keeps what only a branch's tree holds, releases its views, proves no mount
+// DestroyWorkerWorkspace releases a branch's views, keeps what only its tree holds, proves no mount
 // remains in it, drops its retention, deletes it and forgets its placement. Any failure keeps the branch
 // and its metadata: the view is still in custody, and recursive removal through a live mount would delete
 // the worker's result. A branch on an absent volume keeps its record until the volume returns.
@@ -37,7 +37,13 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	jobID := jobIDForBranch(root)
-	if err := m.keepUnheldWork(ctx, jobID, root); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if !isMaterializedBranch(root) {
+		// Settling a mounted view keeps the work that only its storage has.
+		if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
+			return err
+		}
+	}
+	if err := m.keepUnheldWork(ctx, jobID, root, binding.Unsealed); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
 	}
 	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.

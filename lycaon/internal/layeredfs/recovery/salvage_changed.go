@@ -14,6 +14,8 @@ const (
 	changedFilesDirName = "changed"
 	// wholeTreeDirName holds a whole tree whose changes could not be listed.
 	wholeTreeDirName = "tree"
+	// treeRemovalOp says in a record that its work comes from a tree about to be removed.
+	treeRemovalOp = "remove_workspace"
 )
 
 // ChangedWorkingFile is one changed path of a materialized tree. An empty Source means the
@@ -23,27 +25,17 @@ type ChangedWorkingFile struct {
 	Source string
 }
 
-// TreeAfter says what becomes of a worker's tree after its work was kept.
-type TreeAfter bool
-
-const (
-	// TreeRemoved lets the kept copy share its files with the tree, because the tree goes next.
-	TreeRemoved TreeAfter = false
-	// TreeStays keeps a copy that a later write into the tree cannot change.
-	TreeStays TreeAfter = true
-)
-
 // PreserveChangedWorkingFiles retains the changed paths of a materialized worker's tree in
 // its view's quarantine, under the same record and inventory as interrupted mounted work.
 // Nothing else holds a materialized worker's unpromoted bytes once its tree is deleted.
-func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string, changed []ChangedWorkingFile, after TreeAfter) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string, changed []ChangedWorkingFile) (*InterruptedWorkingRecord, error) {
 	if len(changed) == 0 {
 		return nil, nil
 	}
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
-		work := salvagedWork{op: "cancel", paths: make([]layeredfs.QualifiedPath, 0, len(changed)), removedNext: after == TreeRemoved}
+		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed)), removedNext: true}
 		for _, file := range changed {
 			rel := filepath.Join(file.Path.RootID, filepath.FromSlash(file.Path.Rel))
 			if file.Path.RootID == "" || file.Path.Rel == "" || !filepath.IsLocal(rel) {
@@ -68,11 +60,11 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 // PreserveWholeWorkingTree retains a tree whose changes cannot be listed, so nothing
 // can say which paths matter. The record says the scope is unknown. Linking costs no file data
 // even though every entry is kept.
-func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string, after TreeAfter) (*InterruptedWorkingRecord, error) {
+func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: workerID, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		entries, err := listTree(tree, wholeTreeDirName)
-		return salvagedWork{op: "cancel", unknownScope: true, entries: entries, removedNext: after == TreeRemoved}, err
+		return salvagedWork{op: treeRemovalOp, unknownScope: true, entries: entries, removedNext: true}, err
 	})
 }

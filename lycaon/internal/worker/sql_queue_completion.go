@@ -79,27 +79,45 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure := q.executionFailure(claimed, runErr, false)
+	// An attempt that lost its claim shares its workspace with the one that replaced it, so it must not
+	// publish from it. Renewing asks and holds the claim until the failure commits.
+	var current bool
+	err := q.Branches.retryOnFullDisk(func() (err error) {
+		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
+		return err
+	})
+	if err != nil || !current {
+		return false, err
+	}
+	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
+		loaded, ok, err := q.store.readTask(ctx, claimed.ID)
+		if err != nil {
+			return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
+		}
+		if ok {
 			loaded.ClaimToken = claimed.ClaimToken
 			task = loaded
 		}
 	}
-	kept := q.Branches.keepChanges(ctx, task)
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
-	if err := q.Branches.retainFailedChanges(ctx, task, kept); err != nil {
-		return false, err
+	kept, err := q.Branches.keepChanges(ctx, task)
+	if err != nil {
+		return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
 	}
-	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept.checkpointID, criteriaJSON)
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
+	var won bool
+	err = q.Branches.retryOnFullDisk(func() (err error) {
+		won, err = q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
 	if !won {
 		return false, nil
 	}
-	if task != nil && kept.checkpointID == "" {
+	if task != nil && kept == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
@@ -118,7 +136,14 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure := q.executionFailure(claimed, runErr, true)
+	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
+	if outage {
+		spent, _, err := q.AttemptsSpent(ctx, claimed.ID)
+		if err != nil {
+			return false, err
+		}
+		failure.RetryNotBeforeMs = q.store.now().Add(outagePause(claimed, spent, runErr)).UnixMilli()
+	}
 	won, err := q.store.RetryJob(ctx, claimed, msg, failure)
 	if err != nil || !won {
 		return won, err
@@ -126,6 +151,15 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	q.changes.byID(ctx, claimed.ID)
 	q.NotifyRunnable()
 	return true, nil
+}
+
+func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
+	report, acceptedAt, err := latestAcceptedReport(ctx, q.store.queries, jobID)
+	if err != nil {
+		return 0, false, err
+	}
+	spent, err := q.store.queries.CountWorkerAttemptsAfter(ctx, db.CountWorkerAttemptsAfterParams{WorkerJobID: jobID, After: acceptedAt})
+	return int(spent), report != nil, err
 }
 
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
