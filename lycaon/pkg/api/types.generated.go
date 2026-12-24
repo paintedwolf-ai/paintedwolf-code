@@ -3742,16 +3742,16 @@ type DatabaseImpact struct {
 
 // DatabasePlan
 type DatabasePlan struct {
-	ProposalID     string               `json:"proposal_id"`
-	Digest         string               `json:"digest"`
-	Operation      string               `json:"operation"`
-	State          string               `json:"state"`
-	Files          int                  `json:"files"`
-	Reason         string               `json:"reason"`
-	Generation     int64                `json:"generation"`
-	ParameterCount int                  `json:"parameter_count"`
-	Impacts        []DatabaseImpact     `json:"impacts"`
-	Review         DatabaseStagedReview `json:"review,omitempty"`
+	ProposalID     string                `json:"proposal_id"`
+	Digest         string                `json:"digest"`
+	Operation      string                `json:"operation"`
+	State          string                `json:"state"`
+	Files          int                   `json:"files"`
+	Reason         string                `json:"reason"`
+	Generation     int64                 `json:"generation"`
+	ParameterCount int                   `json:"parameter_count"`
+	Impacts        []DatabaseImpact      `json:"impacts"`
+	Review         *DatabaseStagedReview `json:"review,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
