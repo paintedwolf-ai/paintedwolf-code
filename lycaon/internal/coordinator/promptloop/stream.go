@@ -71,7 +71,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 	clearStream := func() {
 		clearActive.Do(func() {
 			if l.Projection.Deps.Streams != nil {
-				l.Projection.Deps.Streams.Finish(ctx, sessionID)
+				l.Projection.Deps.Streams.Finish(sessionID)
 			}
 		})
 	}

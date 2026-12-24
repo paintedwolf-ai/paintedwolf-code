@@ -873,8 +873,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 
 	// Hold the session's dispatch lane so AmbientWakeEligible succeeds while the session is idle,
 	// then mark the session busy before the async goroutine can acquire LockDispatch and admit.
-	dispatchLock := subs.DispatchLock(sess.ID)
-	dispatchLock.Lock()
+	_, releaseDispatch := subs.LockDispatch(ctx, sess.ID)
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 	if permanent {
@@ -883,7 +882,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 	} else {
 		testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
 	}
-	dispatchLock.Unlock()
+	releaseDispatch()
 	wg.Wait()
 
 	mu.Lock()
@@ -1042,12 +1041,11 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
-	dispatchLock := subs.DispatchLock(sess.ID)
-	dispatchLock.Lock()
+	_, releaseDispatch := subs.LockDispatch(ctx, sess.ID)
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 	testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-	dispatchLock.Unlock()
+	releaseDispatch()
 	// No subsequent idle event is sent after wg.Wait(); the scoped wake after requeue must retry the exact same run_id.
 	wg.Wait()
 

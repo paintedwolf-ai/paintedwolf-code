@@ -312,16 +312,15 @@ func startForegroundOptionalHolds(
 
 	if h := activeHolds["global_policy_listing"]; h != nil {
 		hold := foregroundListIndex(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
-			if err := h.block(ctx); err != nil {
+			err := h.block(ctx)
+			h.done <- err
+			if err != nil {
 				return nil, err
 			}
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}, {Path: "sub/AGENTS.md"}}, nil
 		})
 		shared.listIndex.Store(&hold)
-		go func() {
-			shared.polSvc.Warm(t.Context(), sess)
-			h.done <- nil
-		}()
+		_ = shared.polSvc.Index(t.Context(), sess, true)
 	}
 	if h := activeHolds["source_inventory_gen0"]; h != nil {
 		releaseScopes := shared.catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})

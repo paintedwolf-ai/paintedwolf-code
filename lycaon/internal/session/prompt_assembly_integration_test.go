@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -61,7 +62,7 @@ func TestRunContextInjectsEveryIteration(t *testing.T) {
 	testutil.FailErr(t, "create project", err)
 	mgr.SetProjectRegistry(projects)
 	// Reserve one iteration for prose closeout.
-	mgr.Limits.SetMaxIterations(3)
+	mgr.Limits.SetProvider(limitstest.Iterations(3))
 	wirePromptTestManager(t, mgr)
 	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	mgr.SetCoordinatorTurnFrameSource(&phaseStubCoordinator{

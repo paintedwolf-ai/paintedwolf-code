@@ -81,8 +81,8 @@ func TestWorkflowRetiredRefusal_AdvanceRefusesMissingVersion(t *testing.T) {
 	if !errors.As(err, &unavailErr) {
 		t.Fatalf("expected WorkflowVersionUnavailableError, got %T: %v", err, err)
 	}
-	if unavailErr.RejectionCode() != "WORKFLOW_VERSION_UNAVAILABLE" {
-		t.Fatalf("expected code WORKFLOW_VERSION_UNAVAILABLE, got %q", unavailErr.RejectionCode())
+	if unavailErr.NoticeCode() != api.NoticeCodeWorkflowVersionUnavailable {
+		t.Fatalf("expected code %q, got %q", api.NoticeCodeWorkflowVersionUnavailable, unavailErr.NoticeCode())
 	}
 }
 
@@ -121,8 +121,8 @@ func TestWorkflowRetiredRefusal_ResumeRefusesMissingVersion(t *testing.T) {
 	if !errors.As(err, &unavailErr) {
 		t.Fatalf("expected WorkflowVersionUnavailableError, got %T: %v", err, err)
 	}
-	if unavailErr.RejectionCode() != "WORKFLOW_VERSION_UNAVAILABLE" {
-		t.Fatalf("expected code WORKFLOW_VERSION_UNAVAILABLE, got %q", unavailErr.RejectionCode())
+	if unavailErr.NoticeCode() != api.NoticeCodeWorkflowVersionUnavailable {
+		t.Fatalf("expected code %q, got %q", api.NoticeCodeWorkflowVersionUnavailable, unavailErr.NoticeCode())
 	}
 
 	persisted, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
@@ -208,8 +208,8 @@ func TestWorkflowRetiredRefusal_AutoAdvanceRefusesMissingVersion(t *testing.T) {
 	if !errors.As(err, &unavailErr) {
 		t.Fatalf("expected WorkflowVersionUnavailableError for TryAutoAdvance, got %T: %v", err, err)
 	}
-	if unavailErr.RejectionCode() != "WORKFLOW_VERSION_UNAVAILABLE" {
-		t.Fatalf("expected code WORKFLOW_VERSION_UNAVAILABLE, got %q", unavailErr.RejectionCode())
+	if unavailErr.NoticeCode() != api.NoticeCodeWorkflowVersionUnavailable {
+		t.Fatalf("expected code %q, got %q", api.NoticeCodeWorkflowVersionUnavailable, unavailErr.NoticeCode())
 	}
 }
 

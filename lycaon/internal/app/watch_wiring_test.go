@@ -146,7 +146,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 			return nil
 		},
 	})
-	ws.Heap().Upsert(watch.KindWakeRetry, owner.SessionID, ws.Clock().Now())
+	ws.OfferAmbientWake(owner.SessionID)
 	schedCtx, cancel := context.WithCancel(t.Context())
 	doneCh := make(chan error, 1)
 	go func() {

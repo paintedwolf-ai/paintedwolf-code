@@ -113,7 +113,7 @@ func TestWorkflowCompletionSettlesAfterExecutionDrains(t *testing.T) {
 			}
 			testutil.FailErr(t, "replay completed notification", mgr.Runner.Settlement.CompleteWorkflow(ctx, sess.ID, "finished-run"))
 			assertNoSessionIdleEvent(t, eventCh)
-			if mgr.Runner.Settlement.PendingWorkflow(sess.ID) {
+			if mgr.Runner.Settlement.Pending(sess.ID) {
 				t.Fatal("completed notification retained after settlement")
 			}
 		})
@@ -136,7 +136,7 @@ func TestWorkflowCompletionDoesNotSettleAnotherActiveRun(t *testing.T) {
 	if current.Status != api.SessionStatusBusy {
 		t.Fatal("old workflow settled the active run")
 	}
-	if mgr.Runner.Settlement.PendingWorkflow(sess.ID) {
+	if mgr.Runner.Settlement.Pending(sess.ID) {
 		t.Fatal("stale notification retained")
 	}
 }

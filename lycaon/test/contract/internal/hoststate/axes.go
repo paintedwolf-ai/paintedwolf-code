@@ -52,7 +52,14 @@ func Postures(_ *extpacks.EffectiveCatalog) ([]sessionprofiles.PostureSpec, erro
 	if err != nil {
 		return nil, fmt.Errorf("load posture registry: %w", err)
 	}
-	list := reg.List()
+	var list []sessionprofiles.PostureSpec
+	for _, id := range api.AllSessionPostureValues() {
+		spec, err := reg.Get(id)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, spec)
+	}
 	slices.SortFunc(list, func(a, b sessionprofiles.PostureSpec) int {
 		return strings.Compare(string(a.ID), string(b.ID))
 	})

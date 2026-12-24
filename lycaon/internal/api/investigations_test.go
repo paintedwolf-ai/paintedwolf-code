@@ -56,7 +56,9 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 	folders.BindNames(e.store.Sessions)
 	profiles := []sandbox.ToolProfile{}
 	for _, sid := range []string{e.sessionID, e.childID} {
-		profile, err := host.Profiles.ResolvePromptToolProfile(ctx, sid)
+		sess, err := e.store.Sessions.Get(ctx, sid)
+		testutil.FailErr(t, "session", err)
+		profile, err := host.Profiles.PromptToolProfile(ctx, sess)
 		testutil.FailErr(t, "profile", err)
 		if len(profiles) == 0 || profiles[0].ID != profile {
 			profiles = append(profiles, sandbox.ToolProfile{ID: profile, Tools: map[string]bool{"command": true, "python": true}, ReadGlobs: []string{"{self}/**", "{job}/**"}, CommandEffects: toolcontract.AllCommandEffects()})

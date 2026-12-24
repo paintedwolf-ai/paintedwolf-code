@@ -2,11 +2,12 @@ package orchestration_test
 
 import (
 	"context"
+	"strings"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
-	"strings"
-	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/blueprint"
@@ -56,7 +57,7 @@ func (s *spyWorkflowRuns) AssertWorkerTask(ctx context.Context, task *api.Worker
 	return s.inner.Fanout.AssertWorkerTask(ctx, task)
 }
 
-func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkflowRuns) (*orchestration.OrchestratorImpl, *workflow.RunManager, *session.Host, *workerrecords.Store, db.Handle, string) {
+func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkflowRuns) (*orchestration.OrchestratorImpl, *workflow.RunManager, *session.Host, *workerrecords.Store, *db.Store, string) {
 	t.Helper()
 	mockCfg, err := llm.LoadMockConfig()
 	testutil.FailErr(t, "llm.LoadMockConfig failed", err)
@@ -114,7 +115,7 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	return orch, wfMgr, sessMgr, records, sqlDB, projectDir
 }
 
-func createOrchestrateSession(t *testing.T, sqlDB db.Handle, dir string) *api.Session {
+func createOrchestrateSession(t *testing.T, sqlDB *db.Store, dir string) *api.Session {
 	t.Helper()
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
 	sess, err := store.NewSQL(sqlDB).Sessions.Create(context.Background(), api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)

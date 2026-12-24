@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -90,7 +91,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
 	progress.TurnStarted(sid)
 
-	m.Resources.Dispose(t.Context(), sid)
+	testutil.FailErr(t, "dispose the chat", m.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope(sid)))
 
 	m.Chats.Captures.Capture.RecordPath(t.Context(), checkpoints, sid, "", "after.go")
 	manifest, err := checkpoints.Load(t.Context(), sid, "anchor")
@@ -168,7 +169,7 @@ func TestStopKeepsTheChatsApprovedSandboxGrants(t *testing.T) {
 		t.Fatalf("Stop ran release %v and disposal %v, want release only", released, disposed)
 	}
 
-	m.Resources.Dispose(t.Context(), sid)
+	testutil.FailErr(t, "dispose the chat", m.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope(sid)))
 	if roots := writeRootRuntime.SessionWriteRoots(sid, ""); len(roots) != 0 {
 		t.Fatalf("roots after delete = %v", roots)
 	}

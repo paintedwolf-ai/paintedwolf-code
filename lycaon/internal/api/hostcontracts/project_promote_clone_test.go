@@ -16,6 +16,7 @@ import (
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -164,8 +165,10 @@ func TestPromotionRecoveryConfinesEachStopToItsProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx := t.Context()
 	var store db.Handle
+	var sessions *sessionstore.Repositories
 	srv, reg := contractfixture.NewProjectOverlayTestServer(t, func(deps *hostapi.Dependencies) {
-		store = deps.Core.Store.DB()
+		sessions = deps.Core.Store
+		store = sessions.DB()
 	})
 	promotion := srv.Admin.Project.Promotion
 	requireSaved := func(id string) {

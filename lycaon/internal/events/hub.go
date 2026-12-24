@@ -24,8 +24,6 @@ const (
 	DebounceLLM     = 80 * time.Millisecond
 	// DebounceMessagePatch coalesces `message` topic patches for a settled row.
 	DebounceMessagePatch = 48 * time.Millisecond
-	// DebounceLiveProjection controls the independent live-draft flush.
-	DebounceLiveProjection = 48 * time.Millisecond
 	// DebounceSourceChanged coalesces equivalent path facets.
 	DebounceSourceChanged = 150 * time.Millisecond
 	DebounceImmediate     = 0

@@ -92,14 +92,12 @@ func TestWorkflowCoordinatorProfileOverridesPostureE2E(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	h.RegisterManifest(readonly)
 	srv := h.Server
-	mgr := h.Sessions.Manager
 
 	projectDir := t.TempDir()
 	sess := createSessionWithPostureHTTP(t, srv, projectDir, wire.SessionPostureSpec)
 	ctx := t.Context()
 
-	got, err := mgr.Profiles.ResolvePromptToolProfile(ctx, sess.ID)
-	testutil.FailErr(t, "mgr.Profiles.ResolvePromptToolProfile failed", err)
+	got := promptToolProfile(t, h, sess.ID)
 	if got != "coordinator" {
 		t.Fatalf("before workflow profile = %q want coordinator", got)
 	}
@@ -110,9 +108,18 @@ func TestWorkflowCoordinatorProfileOverridesPostureE2E(t *testing.T) {
 		testutil.FailErr(t, "h.Workflows.Manager.Starts.StartHuman failed", err)
 	}
 
-	got, err = mgr.Profiles.ResolvePromptToolProfile(ctx, sess.ID)
-	testutil.FailErr(t, "mgr.Profiles.ResolvePromptToolProfile failed", err)
+	got = promptToolProfile(t, h, sess.ID)
 	if got != "worker_readonly" {
 		t.Fatalf("with manifest coordinator_profile profile = %q want worker_readonly", got)
 	}
+}
+
+// promptToolProfile is the tool profile the chat's next prompt runs under.
+func promptToolProfile(t *testing.T, h *wiring.Harness, sessionID string) string {
+	t.Helper()
+	sess, err := h.Store.Sessions.Get(t.Context(), sessionID)
+	testutil.FailErr(t, "read the chat", err)
+	profile, err := h.Sessions.Manager.Profiles.PromptToolProfile(t.Context(), sess)
+	testutil.FailErr(t, "resolve the tool profile", err)
+	return profile
 }

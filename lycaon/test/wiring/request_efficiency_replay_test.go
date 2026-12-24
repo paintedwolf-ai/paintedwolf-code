@@ -357,9 +357,8 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if !bytes.Contains(ser4.FullJSON, []byte(nestedPolicyNeedle)) {
 		t.Fatal("expected nested sub/AGENTS.md in request 3 after touching sub/work.txt")
 	}
-	manifest4 := h.Sessions.Manager.Coordinator.PolicyIndex.ManifestFor(reqsTurn1[3].Messages)
-	if len(manifest4.Files) != 2 {
-		t.Fatalf("policy manifest files on sub-scope request = %d, want 2 (root + sub)", len(manifest4.Files))
+	if blocks := deliveredPolicyBlocks(h, reqsTurn1[3].Messages); blocks != 2 {
+		t.Fatalf("policy blocks on sub-scope request = %d, want 2 (root + sub)", blocks)
 	}
 
 	// Verify idle BuildKnownPrefix matches BuildCompletionMessages with root policy enabled.
@@ -733,9 +732,8 @@ waitPark:
 	if !bytes.Contains(serResumed.FullJSON, []byte(nestedPolicyNeedle)) {
 		t.Fatal("resumed request missing sub/AGENTS.md after command read sub/work.txt")
 	}
-	resumedManifest := h.Sessions.Manager.Coordinator.PolicyIndex.ManifestFor(resumedReq.Messages)
-	if len(resumedManifest.Files) != 2 {
-		t.Fatalf("resumed request policy manifest files = %d, want 2", len(resumedManifest.Files))
+	if blocks := deliveredPolicyBlocks(h, resumedReq.Messages); blocks != 2 {
+		t.Fatalf("resumed request policy blocks = %d, want 2", blocks)
 	}
 
 	var joinedResumed strings.Builder
@@ -861,4 +859,15 @@ waitPark:
 
 	t.Logf("RE04_CANDIDATE_METRICS dispatches=%d intermediate_wait_dispatches=0 system_bytes=%d full_req2_bytes=%d full_req3_bytes=%d common_prefix_bytes=%d root_policy_span=[%d..%d] standing_bp_byte=%d req2_history_bp_byte=%d req3_history_bp_byte=%d breakpoints_req2=%+v breakpoints_req3=%+v resumed_bytes=%d continuation_tokens=%d generic_continuation_rewrites=0 enrichment_publications=%d synth_calls_initial=%d summary_through_ord=%d",
 		len(reqsAfterResume), len(ser2.SystemJSON), len(ser2.FullJSON), len(ser3.FullJSON), sharedPrefixBytes, rootStart, rootEnd, ser2.StandingMarkerByte, ser2.HistoryMarkerByte, ser3.HistoryMarkerByte, ser2.Breakpoints, ser3.Breakpoints, len(serResumed.FullJSON), continuationTokens, enrichmentPublishes, synthCountAfterEnrich, view1.Continuation.SummaryThroughOrd)
+}
+
+// deliveredPolicyBlocks counts the distinct policy files the request still carries as delivered.
+func deliveredPolicyBlocks(h *Harness, messages []wire.Message) int {
+	blocks := map[string]bool{}
+	for _, group := range h.Sessions.Manager.Coordinator.PolicyIndex.PolicyMessageGroups(messages) {
+		for _, message := range group {
+			blocks[message.ID] = true
+		}
+	}
+	return len(blocks)
 }

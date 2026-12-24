@@ -7,13 +7,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
-	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestSpendSoftStopResolvesOARHintAndRejectsUnregisteredBareCode(t *testing.T) {
+func TestSpendSoftStopDeliversItsHintOrNothing(t *testing.T) {
 	setupanchor.Install()
 	s := New(turnload.NewLedger(), nil)
 	sess := &api.Session{ID: "spend-sess"}
@@ -34,44 +36,24 @@ func TestSpendSoftStopResolvesOARHintAndRejectsUnregisteredBareCode(t *testing.T
 		t.Fatalf("content missing wind-down instructions: %q", nudge.Content)
 	}
 
-	// When the bound registry has no registered hint for COORDINATOR_SPEND_WIND_DOWN,
-	// OAR-HINT-4 produces the bare code, which SpendSoftStop must refuse so the loop
-	// enters safe prose closeout instead of granting a tool round without instructions.
-	emptyHintsReg := &anchor.Registry{}
-	emptyHintsReg.SetRules(oar.NewRuleSet(nil))
-	emptyHintsReg.IndexBinding(&anchor.Binding{
-		On:       anchor.TurnSpendSoftStop,
-		Selector: anchor.Selector{Surface: "coordinator"},
-		Effect:   "inform",
-		Render:   "coordinator-spend-soft-stop",
-		HintCode: "COORDINATOR_SPEND_WIND_DOWN",
-		Tier:     "builtin",
-	})
-	release := anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return emptyHintsReg })
-	t.Cleanup(release)
-
-	missing := s.SpendSoftStop(t.Context(), sess, reader)
-	if !missing.Empty() {
-		t.Fatalf("SpendSoftStop with unregistered hint returned %+v, want empty nudge for safe prose closeout", missing)
-	}
-
-	// Non-required rendering still follows OAR-HINT-4 bare code rendering.
-	bare := s.RenderWithReader(t.Context(), sess, reader, anchor.TurnSpendSoftStop, nil)
-	if bare.Content != "COORDINATOR_SPEND_WIND_DOWN" {
-		t.Fatalf("Render(unregistered hint) = %q, want bare code", bare.Content)
+	// Without a binding there are no wind-down instructions, so the loop
+	// must go to its prose closeout instead of granting a tool round.
+	t.Cleanup(anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return &anchor.Registry{} }))
+	if missing := s.SpendSoftStop(t.Context(), sess, reader); !missing.Empty() {
+		t.Fatalf("SpendSoftStop without a binding returned %+v, want an empty nudge", missing)
 	}
 }
 
 func useSpendSoftStopTemplate(t *testing.T) {
 	t.Helper()
-	tplReg := &anchor.Registry{}
-	tplReg.IndexBinding(&anchor.Binding{
-		On:       anchor.TurnSpendSoftStop,
-		Selector: anchor.Selector{Surface: "coordinator"},
-		Effect:   "inform",
-		Render:   "coordinator-spend-soft-stop",
-		Tier:     "builtin",
-	})
+	tplReg, err := anchor.LoadRegistryFromConfigRootWithCatalog(extpackstest.WithUnit(&extpacks.EffectiveCatalog{}, "host/bindings/spend-soft-stop", `
+on: turn.spend.soft_stop
+selector: {surface: coordinator}
+effect: inform
+render: coordinator-spend-soft-stop
+tier: builtin
+`))
+	testutil.FailErr(t, "load the template binding", err)
 	release := anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return tplReg })
 	t.Cleanup(release)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -168,7 +169,7 @@ func TestMaxIterationCap(t *testing.T) {
 	if hintCfg, err := guidance.LoadHintConfig(extpacks.Bundled(config.PlatformPolicy)); err == nil {
 		mgr.SetWorkflowHints(hintCfg, nil)
 	}
-	mgr.Limits.SetMaxIterations(3)
+	mgr.Limits.SetProvider(limitstest.Iterations(3))
 	ctx := context.Background()
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{

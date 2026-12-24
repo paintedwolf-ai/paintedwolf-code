@@ -274,7 +274,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testdbseed.BindSessionWorkspace(t, sqlDB, sess.ID, dir)
-	testutil.FailErr(t, "SetAgentType", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *api.Session) { s.AgentType = orchestration.ProfileCoordinator }))
+	testutil.FailErr(t, "SetAgentType", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) { s.AgentType = orchestration.ProfileCoordinator }))
 	sess.AgentType = orchestration.ProfileCoordinator
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
 	return fittedSessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client, jobs: newSettledRounds(mgr)}

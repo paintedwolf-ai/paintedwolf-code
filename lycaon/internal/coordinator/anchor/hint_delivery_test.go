@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -102,17 +103,21 @@ func TestStockLifecycleHintMappingsAndDelivery(t *testing.T) {
 }
 
 func TestWorkflowTemplateOverrideWithSameStemPreservesTemplateRendering(t *testing.T) {
-	reg := loadTestRegistry(t)
-	wf := "custom-wf"
-	override, err := anchor.NewWorkflowBinding(anchor.WorkflowInject{
-		On:       string(anchor.ComposeDone),
-		Selector: anchor.Selector{Surface: "coordinator", Workflow: &wf},
-		Effect:   "inform",
-		Render:   "coordinator-compose-done", // Same render stem as stock hint binding.
-		Tier:     "workflow",
-	}, wf, "1.0.0")
-	testutil.FailErr(t, "new workflow override", err)
-	reg.IndexBinding(override)
+	// The workflow renders a template under the stock hint binding's own stem.
+	const wf = "custom-wf"
+	reg, err := anchor.LoadRegistryFromConfigRootWithCatalog(extpackstest.WithUnit(extpackstest.StockCatalog(t), "workflows/"+wf, `
+id: custom-wf
+version: 1.0.0
+injects:
+  - on: compose.done
+    selector: {surface: coordinator}
+    effect: inform
+    render: coordinator-compose-done
+    tier: workflow
+`))
+	testutil.FailErr(t, "load the workflow's bindings", err)
+	anchor.SetDefaultRegistry(reg)
+	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
 
 	tpl := &stubTemplateEngine{templates: map[string]string{
 		"coordinator-compose-done": "Custom workflow v1.0.0 template copy.",
@@ -165,36 +170,21 @@ func TestWorkflowTemplateOverrideWithSameStemPreservesTemplateRendering(t *testi
 	kicks.AckPendingNudge("sess-stock", stockLease)
 }
 
-func TestUnregisteredHintCodeRendersBareCodeInQueuedKick(t *testing.T) {
-	reg := loadTestRegistry(t)
-	wf := "missing-hint-wf"
-	override, err := anchor.NewWorkflowBinding(anchor.WorkflowInject{
-		On:       string(anchor.ComposeDone),
-		Selector: anchor.Selector{Surface: "coordinator", Workflow: &wf},
-		Effect:   "inform",
-		Render:   "coordinator-compose-done",
-		HintCode: "UNREGISTERED_WORKFLOW_HINT",
-		Tier:     "workflow",
-	}, wf, "1.0.0")
-	testutil.FailErr(t, "new workflow hint binding", err)
-	reg.IndexBinding(override)
-
-	kicks := &kick.KickEngine{}
-	bus := anchor.NewBus(kicks)
-	bus.SetRegistry(reg)
-
-	bus.EmitMatch(t.Context(), "sess-bare", anchor.ComposeDone, anchor.Envelope{}, anchor.MatchContext{
-		Surface:         "coordinator",
-		Workflow:        wf,
-		WorkflowVersion: "1.0.0",
-	})
-	_ = kicks.TakePendingKickIDUnless("sess-bare", nil)
-	text, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "sess-bare", kick.CoordinatorKickRenderContext{})
-	testutil.FailErr(t, "render unregistered hint", err)
-	if !ok || text != "UNREGISTERED_WORKFLOW_HINT" {
-		t.Fatalf("unregistered hint = (%q, %v), want bare code", text, ok)
+func TestAWorkflowWithAnUnregisteredHintIsRefused(t *testing.T) {
+	_, err := anchor.LoadRegistryFromConfigRootWithCatalog(extpackstest.WithUnit(extpackstest.StockCatalog(t), "workflows/missing-hint-wf", `
+id: missing-hint-wf
+version: 1.0.0
+injects:
+  - on: compose.done
+    selector: {surface: coordinator}
+    effect: inform
+    render: coordinator-compose-done
+    hint_code: UNREGISTERED_WORKFLOW_HINT
+    tier: workflow
+`))
+	if err == nil {
+		t.Fatal("a binding without its hint loaded")
 	}
-	kicks.AckPendingNudge("sess-bare", lease)
 }
 
 func TestFeedbackPendingSuppressionPreservedBesideHint(t *testing.T) {

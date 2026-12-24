@@ -2,28 +2,19 @@ package stream
 
 import (
 	"container/list"
-	"context"
-	"log/slog"
 	"sync"
-
-	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type ProjectionStore interface {
-	PatchLiveProjection(context.Context, string, string, string, []api.ToolCall) error
-}
 
 // State holds transient streams; the session command store settles durable output.
 type State struct {
-	store        ProjectionStore
 	streamMu     sync.Mutex
 	streamReplay *streamReplayCache
 	activeStream activeStreamState
 	hub          *liveStreamHub
 }
 
-func New(store ProjectionStore) *State {
-	return &State{store: store, streamReplay: newStreamReplayCache(streamReplayCacheEntries), hub: newLiveStreamHub()}
+func New() *State {
+	return &State{streamReplay: newStreamReplayCache(streamReplayCacheEntries), hub: newLiveStreamHub()}
 }
 
 func (m *State) Content(messageID string) (string, bool) {
@@ -111,23 +102,4 @@ func (m *State) CacheReplay(messageID, content string, tokens []string) {
 	m.streamMu.Lock()
 	defer m.streamMu.Unlock()
 	m.streamReplay.put(messageID, entry)
-}
-
-func (m *State) persistLiveProjection(ctx context.Context, sessionID string, msg api.Message) error {
-	if m == nil || m.store == nil || msg.ID == "" {
-		return nil
-	}
-	if err := m.store.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, livePersistToolCalls(msg.ToolCalls)); err != nil {
-		slog.DebugContext(ctx, "live projection persist", "session_id", sessionID, "message_id", msg.ID, "err", err)
-		return err
-	}
-	return nil
-}
-
-// livePersistToolCalls maps an empty batch to nil so COALESCE leaves the column.
-func livePersistToolCalls(calls []api.ToolCall) []api.ToolCall {
-	if len(calls) == 0 {
-		return nil
-	}
-	return calls
 }

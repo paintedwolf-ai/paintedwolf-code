@@ -227,7 +227,7 @@ func TestSettleDeferredUserTurnDefersWhileSessionLaneOccupied(t *testing.T) {
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "mark visible turn busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-	mgr.Runner.Settlement.Defer(sess.ID, api.SessionIdleDispositionCompleted)
+	testutil.FailErr(t, "end a failed turn", mgr.Runner.Settlement.Finish(ctx, sess.ID, true, false, ""))
 
 	lane := mgr.Runner.Execution.Prompt.Acquire(sess.ID)
 	lane.Lock()
@@ -253,7 +253,7 @@ func TestSettleDeferredUserTurnDropsSettlementDuringStop(t *testing.T) {
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	mgr.Runner.Settlement.Defer(sess.ID, api.SessionIdleDispositionCompleted)
+	testutil.FailErr(t, "end a failed turn", mgr.Runner.Settlement.Finish(ctx, sess.ID, true, false, ""))
 
 	flight, leader := mgr.Chats.Gate.Begin(sess.ID)
 	if !leader {

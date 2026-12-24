@@ -37,11 +37,18 @@ func prepareJournalFixture(t *testing.T) (*Rewinds, *sessioncheckpoint.Journal, 
 	return mgr, journal, path
 }
 
+func journalPath(t *testing.T, mgr *Rewinds, journal *sessioncheckpoint.Journal) string {
+	t.Helper()
+	rel, err := sessioncheckpoint.JournalRelPath(journal.ProjectDir, journal.ID)
+	testutil.FailErr(t, "locate journal", err)
+	return filepath.Join(mgr.captures.dataDir, rel)
+}
+
 func TestRewindJournalRollsBackAnInterruptedApply(t *testing.T) {
 	mgr, journal, path := prepareJournalFixture(t)
 	_, err := journal.Apply()
 	testutil.FailErr(t, "apply source journal", err)
-	reloaded, err := sessioncheckpoint.LoadJournal(journal.Path())
+	reloaded, err := sessioncheckpoint.LoadJournal(journalPath(t, mgr, journal))
 	testutil.FailErr(t, "reload journal", err)
 	testutil.FailErr(t, "bind source recovery", mgr.bindSourceRewindJournal(t.Context(), reloaded))
 	testutil.FailErr(t, "rollback", reloaded.Rollback())
@@ -74,7 +81,7 @@ func TestRewindRecoveryFinishesWithoutReplacingLaterHumanBytes(t *testing.T) {
 	_, err := journal.Apply()
 	testutil.FailErr(t, "apply before interruption", err)
 	testutil.FailErr(t, "later human edit", os.WriteFile(path, []byte("human after rewind"), 0o644))
-	reloaded, err := sessioncheckpoint.LoadJournal(journal.Path())
+	reloaded, err := sessioncheckpoint.LoadJournal(journalPath(t, mgr, journal))
 	testutil.FailErr(t, "load completed source journal", err)
 	testutil.FailErr(t, "bind completed journal", mgr.bindSourceRewindJournal(t.Context(), reloaded))
 	_, err = reloaded.Apply()

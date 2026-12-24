@@ -21,8 +21,7 @@ import (
 type testMessageStreams struct {
 	cachelive   func(string, string, string, []string, int)
 	cachereplay func(string, string, []string)
-	project     func(context.Context, string, api.Message) error
-	finish      func(context.Context, string)
+	finish      func(string)
 }
 
 func (s *testMessageStreams) CacheComposing(string, string, int) {}
@@ -37,15 +36,9 @@ func (s *testMessageStreams) CacheReplay(messageID, content string, tokens []str
 		s.cachereplay(messageID, content, tokens)
 	}
 }
-func (s *testMessageStreams) Project(ctx context.Context, sessionID string, message api.Message) error {
-	if s.project != nil {
-		return s.project(ctx, sessionID, message)
-	}
-	return nil
-}
-func (s *testMessageStreams) Finish(ctx context.Context, sessionID string) {
+func (s *testMessageStreams) Finish(sessionID string) {
 	if s.finish != nil {
-		s.finish(ctx, sessionID)
+		s.finish(sessionID)
 	}
 }
 
@@ -72,11 +65,7 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 				_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
 				return err
 			},
-			Streams: &testMessageStreams{
-				project: func(ctx context.Context, sessionID string, msg api.Message) error {
-					return st.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
-				},
-			},
+			Streams:                     &testMessageStreams{},
 			AppendDraftVersion:          st.Transcript.AppendDraftVersion,
 			CountDraftVersions:          st.Transcript.CountDraftVersions,
 			SettledModelOutputIteration: st.Turns.SettledModelOutputIteration,

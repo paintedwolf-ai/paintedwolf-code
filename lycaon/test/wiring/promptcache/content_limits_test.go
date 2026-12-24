@@ -599,7 +599,6 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	testutil.FailErr(t, "eagerly register utf8 anthropic provider", client.Register())
 	lim := settings.DefaultSessionLimits()
 	lim.MaxToolResultBytes = capBytes
-	h.Sessions.Manager.Limits.SetDefaults(lim)
 	h.Sessions.Manager.Limits.SetProvider(stubSettingsProvider{lim: lim})
 
 	workspaceDir := t.TempDir()
@@ -702,7 +701,6 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		const tightCap = 1024
 		limTight := settings.DefaultSessionLimits()
 		limTight.MaxToolResultBytes = tightCap
-		h.Sessions.Manager.Limits.SetDefaults(limTight)
 		h.Sessions.Manager.Limits.SetProvider(stubSettingsProvider{lim: limTight})
 
 		mu.Lock()

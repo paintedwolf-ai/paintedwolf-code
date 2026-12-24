@@ -3,15 +3,17 @@ package sessioncontracts
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/session/promptinput"
-	"github.com/lycaon/lycaon/internal/session/turnkind"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/google/uuid"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
@@ -230,7 +232,7 @@ func TestPromptConcurrentHTTP(t *testing.T) {
 
 func TestPromptMaxIterationHTTP(t *testing.T) {
 	srv := contractfixture.NewTestServer(t)
-	srv.Admin.SessionAdmin.Lifecycle.Sessions.Limits.SetMaxIterations(3)
+	srv.Admin.SessionAdmin.Lifecycle.Sessions.Limits.SetProvider(limitstest.Iterations(3))
 	baseURL := contractfixture.StartTestHTTPServer(t, srv)
 	dir := t.TempDir()
 	sess := contractfixture.CreateTestSession(t, baseURL, dir)

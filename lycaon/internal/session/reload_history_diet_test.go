@@ -303,7 +303,7 @@ func TestRewindApplyPanicRollsBackInPlace(t *testing.T) {
 	recordRewindTestEffect(t, mgr, repositories, sessionID, "b.txt", []byte("before-b"), []byte("after-b"), api.SourceChangeOpWrite)
 
 	// Apply a.txt before injecting a panic on b.txt.
-	originalSource := mgr.Chats.Rewinds.SourceRewinds()
+	originalSource := checkpointSourceRewinds(mgr, repositories.DB())
 	faultSource := &sourcerewind.Service{Planner: originalSource.Planner, Mutations: &rewindFaultJournal{Journal: originalSource.Mutations, before: func(entryIndex int) {
 		if entryIndex == 1 {
 			panic("boom: injected rewind apply panic")
