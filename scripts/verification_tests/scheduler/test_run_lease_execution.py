@@ -140,12 +140,13 @@ class TestRunPruneExecution(unittest.TestCase):
         self.without_mounts()
         stuck = self.run_dir("go-test.lease.stuck")
         other = self.run_dir("go-test.lease.other")
+        failing = os.lstat(stuck / "tmp" / "mounts" / "primary")
         real_chmod = os.chmod
 
-        def chmod(path, mode):
-            if Path(path).name == "primary" and stuck in Path(path).parents:
+        def chmod(path, mode, **arguments):
+            if os.path.samestat(os.lstat(path, **arguments), failing):
                 raise TimeoutError(60, "Operation timed out", str(path))
-            real_chmod(path, mode)
+            real_chmod(path, mode, **arguments)
 
         with mock.patch.object(self.lease.os, "chmod", chmod):
             report = self.prune()
@@ -194,11 +195,14 @@ class TestRunPruneExecution(unittest.TestCase):
         run = self.run_dir("go-test.lease.dead")
         other = self.run_dir("go-test.lease.other")
         mount = str(run / "tmp" / "mounts" / "primary")
+        mounted = os.lstat(mount)
         real_chmod = os.chmod
 
-        def chmod(path, mode):
-            self.assertNotEqual(str(path), mount, "must not touch a mount it could not detach")
-            real_chmod(path, mode)
+        def chmod(path, mode, **arguments):
+            self.assertFalse(
+                os.path.samestat(os.lstat(path, **arguments), mounted), "must not touch a mount it could not detach"
+            )
+            real_chmod(path, mode, **arguments)
 
         with mock.patch.object(self.lease, "mount_points", return_value=[mount]), mock.patch.object(
             self.lease, "force_unmount"
