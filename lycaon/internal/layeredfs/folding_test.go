@@ -69,7 +69,7 @@ func TestFoldingRootSeesOnePrivateNameUnderEverySpelling(t *testing.T) {
 	if _, err := c.Stat(primary("new.TXT")); err != nil {
 		t.Fatalf("a new file is missing under another spelling: %v", err)
 	}
-	if _, _, err := c.CreateFile(primary("NEW.txt"), 0o644, true); !errors.Is(err, fs.ErrExist) {
+	if _, _, err := c.Open(primary("NEW.txt"), OpenReadWrite|OpenCreate|OpenExclusive, 0o644); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("an exclusive create under another spelling = %v, want exists", err)
 	}
 

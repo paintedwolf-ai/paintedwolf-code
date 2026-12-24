@@ -73,7 +73,6 @@ const (
 	ReasonCopyPassedBudget    ReasonCode = "copy_passed_budget"
 	ReasonUnauthorizedRoot    ReasonCode = "unauthorized_root"
 	ReasonInvalidSelection    ReasonCode = "invalid_selection"
-	ReasonActiveViewMutated   ReasonCode = "active_view_mutated"
 	ReasonViewNotFound        ReasonCode = "view_not_found"
 	ReasonContextCanceled     ReasonCode = "context_canceled"
 )

@@ -24,7 +24,6 @@ const (
 type durableRepoStatus string
 
 const (
-	repoStatusUnknown      durableRepoStatus = ""
 	repoStatusNoSourceRepo durableRepoStatus = "no_source_repo"
 	repoStatusEstablished  durableRepoStatus = "established"
 	repoStatusFailed       durableRepoStatus = "failed"

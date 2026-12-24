@@ -1,8 +1,6 @@
 package observation
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"sync"
@@ -46,12 +44,11 @@ type obsState struct {
 }
 
 type coherenceState struct {
-	trunkState         map[layeredfs.QualifiedPath]recordedTrunkState
-	staleObsIDs        map[string]string
-	pendingNotice      map[layeredfs.QualifiedPath]struct{}
-	pendingObsRefs     map[string]struct{}
-	lastConsumedNotice *TrunkChangedNotice
-	overflowByRoot     map[string][]string
+	trunkState     map[layeredfs.QualifiedPath]recordedTrunkState
+	staleObsIDs    map[string]string
+	pendingNotice  map[layeredfs.QualifiedPath]struct{}
+	pendingObsRefs map[string]struct{}
+	overflowByRoot map[string][]string
 }
 
 // DescriptorTracker provides open-descriptor observation methods on a Tracker.
@@ -160,7 +157,7 @@ func (t *Tracker) SetVisibilityFacts(facts VisibilityFacts) error {
 	for i := range t.store.observations {
 		obs := &t.store.observations[i]
 		if obs.Layer == layeredfs.LayerTrunk {
-			obs.Completeness = effectiveObservationCompleteness(facts.AttributionCompleteness, obs.SHA256 != "", obs.Provenance, obs.Uncertain)
+			obs.Completeness = effectiveObservationCompleteness(facts.AttributionCompleteness, obs.SHA256 != "", obs.Uncertain)
 		}
 	}
 	return nil
@@ -188,23 +185,6 @@ func (t *Tracker) RegisterInvalidationSink(sink InvalidationSink) {
 	t.invalidationSinks = append(t.invalidationSinks, sink)
 }
 
-// CurrentSourceGeneration returns the monotonic source generation across the tracker.
-func (t *Tracker) CurrentSourceGeneration() uint64 {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.store.sourceGen
-}
-
-// RootSourceGeneration returns the current source generation for a specific root ID.
-func (t *Tracker) RootSourceGeneration(rootID string) uint64 {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	if gen, ok := t.store.rootGens[rootID]; ok {
-		return gen
-	}
-	return t.store.sourceGen
-}
-
 // RecordObservation implements layeredfs.ObservationSink for server/core filesystem requests.
 func (t *Tracker) RecordObservation(ev layeredfs.ObservationEvent) {
 	_ = t.RecordServerFSObservation(ev)
@@ -217,51 +197,7 @@ func (t *Tracker) RecordServerFSObservation(ev layeredfs.ObservationEvent) Sourc
 	defer t.mu.Unlock()
 
 	delete(t.store.negativeLookups, qpath)
-	obs := buildBaseObservationLocked(t, qpath, ev, ProvenanceServerFSRequest, t.facts.AttributionCompleteness)
-	return appendObservationLocked(t, obs)
-}
-
-// RecordExactNativeObservation records a complete, exact native content observation with SHA256 digest.
-func (t *Tracker) RecordExactNativeObservation(
-	qpath layeredfs.QualifiedPath,
-	data []byte,
-	attr layeredfs.EntryAttr,
-) SourceObservation {
-	qpath = normalizeQPath(qpath)
-	sum := sha256.Sum256(data)
-	digest := hex.EncodeToString(sum[:])
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	delete(t.store.negativeLookups, qpath)
-	ev := layeredfs.ObservationEvent{
-		ViewID:     t.viewID,
-		Path:       qpath,
-		Layer:      attr.Layer,
-		NodeID:     attr.NodeID,
-		Generation: attr.Generation,
-		Kind:       layeredfs.ObserveRead,
-		Size:       int64(len(data)),
-		ModTimeNS:  attr.ModTime.UnixNano(),
-		SHA256:     digest,
-	}
-	obs := buildBaseObservationLocked(t, qpath, ev, ProvenanceExactNativeRead, t.facts.AttributionCompleteness)
-	obs.SHA256 = digest
-	obs.Size = int64(len(data))
-	return appendObservationLocked(t, obs)
-}
-
-// RecordIndexDerivedObservation records an index-derived inventory observation.
-func (t *Tracker) RecordIndexDerivedObservation(qpath layeredfs.QualifiedPath, sha256Hex string, size, modTimeNS int64) SourceObservation {
-	qpath = normalizeQPath(qpath)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	ev := layeredfs.ObservationEvent{
-		ViewID: t.viewID, Path: qpath, Layer: layeredfs.LayerTrunk,
-		Kind: layeredfs.ObserveStat, Size: size, ModTimeNS: modTimeNS, SHA256: sha256Hex,
-	}
-	obs := buildBaseObservationLocked(t, qpath, ev, ProvenanceIndexDerived, CompletenessPartialKernelCached)
+	obs := buildBaseObservationLocked(t, qpath, ev)
 	return appendObservationLocked(t, obs)
 }
 
@@ -291,28 +227,6 @@ func (t *Tracker) ObserveLookupResult(qpath layeredfs.QualifiedPath, attr layere
 		Size:       attr.Size,
 		ModTimeNS:  attr.ModTime.UnixNano(),
 	})
-}
-
-// Observations returns a snapshot of all recorded observations in chronological order.
-func (t *Tracker) Observations() []SourceObservation {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	out := make([]SourceObservation, len(t.store.observations))
-	copy(out, t.store.observations)
-	return out
-}
-
-// ObservationsForPath returns all recorded observations for qpath in chronological order.
-func (t *Tracker) ObservationsForPath(qpath layeredfs.QualifiedPath) []SourceObservation {
-	qpath = normalizeQPath(qpath)
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	indices := t.store.obsByPath[qpath]
-	out := make([]SourceObservation, 0, len(indices))
-	for _, idx := range indices {
-		out = append(out, t.store.observations[idx])
-	}
-	return out
 }
 
 // LatestObservationForPath returns the most recent observation for qpath, if any.

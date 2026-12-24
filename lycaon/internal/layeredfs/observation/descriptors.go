@@ -80,7 +80,7 @@ func (d *DescriptorTracker) RecordHeldDescriptorOpen(
 		Ino:        openedIno,
 		Dev:        openedDev,
 	}
-	obs := buildBaseObservationLocked(t, qpath, ev, ProvenanceServerFSRequest, t.facts.AttributionCompleteness)
+	obs := buildBaseObservationLocked(t, qpath, ev)
 	obs.SHA256 = openedDigest
 	obs.Ino = openedIno
 	obs = appendObservationLocked(t, obs)
@@ -196,8 +196,6 @@ func buildBaseObservationLocked(
 	t *Tracker,
 	qpath layeredfs.QualifiedPath,
 	ev layeredfs.ObservationEvent,
-	prov ObservationProvenance,
-	completeness AttributionCompleteness,
 ) SourceObservation {
 	t.store.nextObsSeq++
 	obsID := fmt.Sprintf("obs-%s-%06d", t.viewID, t.store.nextObsSeq)
@@ -205,16 +203,13 @@ func buildBaseObservationLocked(
 	if layer == "" {
 		layer = layeredfs.LayerTrunk
 	}
-	if completeness == "" {
-		completeness = t.facts.AttributionCompleteness
-	}
 	obs := SourceObservation{
 		ObservationID:    obsID,
 		Path:             qpath,
 		Layer:            layer,
 		Kind:             ev.Kind,
-		Provenance:       prov,
-		Completeness:     completeness,
+		Provenance:       ProvenanceServerFSRequest,
+		Completeness:     t.facts.AttributionCompleteness,
 		SHA256:           ev.SHA256,
 		Size:             ev.Size,
 		ModTimeNS:        ev.ModTimeNS,
@@ -227,13 +222,13 @@ func buildBaseObservationLocked(
 	if obs.Kind == layeredfs.ObserveRead && obs.SHA256 == "" {
 		obs.Uncertain = true
 	}
-	if reasons := t.coherence.overflowByRoot[qpath.RootID]; len(reasons) > 0 && layer == layeredfs.LayerTrunk && prov != ProvenanceExactNativeRead {
+	if reasons := t.coherence.overflowByRoot[qpath.RootID]; len(reasons) > 0 && layer == layeredfs.LayerTrunk {
 		obs.Uncertain = true
 		obs.Provenance = ProvenanceUncertainOverflow
 	}
 	if layer == layeredfs.LayerTrunk {
 		hasDigest := obs.Kind != layeredfs.ObserveRead || obs.SHA256 != ""
-		obs.Completeness = effectiveObservationCompleteness(completeness, hasDigest, obs.Provenance, obs.Uncertain)
+		obs.Completeness = effectiveObservationCompleteness(t.facts.AttributionCompleteness, hasDigest, obs.Uncertain)
 	} else if obs.Completeness == "" {
 		obs.Completeness = t.facts.AttributionCompleteness
 	}
@@ -243,12 +238,8 @@ func buildBaseObservationLocked(
 func effectiveObservationCompleteness(
 	adapterCompleteness AttributionCompleteness,
 	hasDigest bool,
-	prov ObservationProvenance,
 	uncertain bool,
 ) AttributionCompleteness {
-	if prov == ProvenanceIndexDerived {
-		return CompletenessPartialKernelCached
-	}
 	if adapterCompleteness == "" {
 		adapterCompleteness = CompletenessUnknown
 	}

@@ -8,11 +8,12 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 )
 
 func prepareView(request adapter.PrepareRequest) (*nfsdarwin.Adapter, *adapter.PreparedView, func(*adapter.PreparedView), error) {
-	request.QuiesceHook, request.FlushClientHook = nfsdarwin.NoopQuiesceHook, nfsdarwin.NoWritableMappingsFlushHook
+	request.QuiesceHook, request.FlushClientHook = nfsdarwin.adaptertest.NoHook, nfsdarwin.adaptertest.NoHook
 	adp := nfsdarwin.New(nfsdarwin.Config{})
 	view, err := adp.Prepare(context.Background(), request)
 	return adp, view, keepThreadsInOwnMount, err

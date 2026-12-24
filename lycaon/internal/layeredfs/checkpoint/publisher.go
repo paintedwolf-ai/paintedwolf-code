@@ -14,26 +14,15 @@ import (
 type FaultStage string
 
 const (
-	FaultNone               FaultStage = ""
 	FaultAfterBarrier       FaultStage = "after_barrier"
-	FaultOnFlush            FaultStage = "on_flush"
 	FaultAfterBlobWrite     FaultStage = "after_blob_write"
 	FaultBeforeManifestSync FaultStage = "before_manifest_sync"
 	FaultOnRetentionCommit  FaultStage = "on_retention_commit"
 )
 
-// MappedRegion represents an active writable memory mapping held by a worker process or adapter.
-type MappedRegion struct {
-	Path  layeredfs.QualifiedPath
-	Flush func() error
-}
-
 // BarrierCallbacks hooks adapter/process quiescing, dirty-page flushing, retention, and fault injection.
 type BarrierCallbacks struct {
 	AcquireAdapterBarrier func(ctx context.Context) (layeredfs.BarrierToken, func() error, error)
-	QuiesceWorkers        func(ctx context.Context) error
-	FlushClientDirtyData  func(ctx context.Context) error
-	ResumeWorkers         func(ctx context.Context, publishErr error)
 	CommitRetention       func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
 	FaultInjector         func(stage FaultStage) error
 }
@@ -83,12 +72,11 @@ type publishOutcome struct {
 
 // Publisher executes the 6-step checkpoint publication transaction with request coalescing.
 type Publisher struct {
-	cfg      PublisherConfig
-	seq      atomic.Uint64
-	mu       sync.Mutex
-	active   bool
-	queue    []*pendingPublish
-	mappings []*MappedRegion
+	cfg    PublisherConfig
+	seq    atomic.Uint64
+	mu     sync.Mutex
+	active bool
+	queue  []*pendingPublish
 }
 
 // NewPublisher creates a checkpoint Publisher bound to a layeredfs.Core and Store.
@@ -100,13 +88,6 @@ func NewPublisher(cfg PublisherConfig) (*Publisher, error) {
 		return nil, fmt.Errorf("checkpoint: WorkerID and ProjectID are required")
 	}
 	return &Publisher{cfg: cfg}, nil
-}
-
-// RegisterMappedRegion registers a writable memory mapping so dirty pages are flushed at Step 2.
-func (p *Publisher) RegisterMappedRegion(reg *MappedRegion) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.mappings = append(p.mappings, reg)
 }
 
 // Publish executes or coalesces a durable 6-step checkpoint publication transaction.
@@ -174,23 +155,7 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 		return nil
 	}
 
-	// Step 1: Stop admission of new mutations and acquire adapter/process-supervision barrier.
-	if cb.QuiesceWorkers != nil {
-		if err := cb.QuiesceWorkers(ctx); err != nil {
-			return PublishResult{}, err
-		}
-	}
-	quiesced := true
-	defer func() {
-		if quiesced && cb.ResumeWorkers != nil {
-			cb.ResumeWorkers(ctx, retErr)
-		}
-	}()
-
-	if err := p.flushRegisteredMappings(); err != nil {
-		return PublishResult{}, fmt.Errorf("%w: %w", ErrFlushFailed, err)
-	}
-
+	// Step 1: Stop admission of new mutations and flush client data through the adapter barrier.
 	var (
 		token      layeredfs.BarrierToken
 		releaseBar func() error
@@ -208,7 +173,7 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 		}
 		releaseBar = func() error { return p.cfg.Core.EndCheckpointBarrier(token) }
 	}
-	// Step 6: Release the barrier on EVERY path.
+	// Step 4: Release the barrier on EVERY path.
 	defer func() {
 		_ = releaseBar()
 	}()
@@ -217,49 +182,18 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 		return PublishResult{}, err
 	}
 
-	// Step 2: Flush client dirty data, including writable mappings, through the adapter.
-	if err := p.flushClients(ctx, inject); err != nil {
-		return PublishResult{}, fmt.Errorf("%w: %w", ErrFlushFailed, err)
-	}
-
-	// Step 3 & 4: Enumerate journaled logical changes, persist blobs, enforce limits, stage manifest.
+	// Step 2: Enumerate journaled logical changes, persist blobs, enforce limits, stage manifest.
 	manifest, retainedBlobs, err := p.captureAndStageManifest(merged, batch, inject)
 	if err != nil {
 		return PublishResult{}, err
 	}
 
-	// Step 5: Atomically publish retention references and the checkpoint manifest.
+	// Step 3: Atomically publish retention references and the checkpoint manifest.
 	if err := p.commitRetentionAndPublish(ctx, manifest, retainedBlobs, inject); err != nil {
 		return PublishResult{}, err
 	}
 
 	return PublishResult{Manifest: manifest, CoalescedCount: len(batch)}, nil
-}
-
-func (p *Publisher) flushRegisteredMappings() error {
-	p.mu.Lock()
-	mappings := append([]*MappedRegion(nil), p.mappings...)
-	p.mu.Unlock()
-	for _, m := range mappings {
-		if m != nil && m.Flush != nil {
-			if err := m.Flush(); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (p *Publisher) flushClients(ctx context.Context, inject func(FaultStage) error) error {
-	if err := inject(FaultOnFlush); err != nil {
-		return err
-	}
-	if p.cfg.Callbacks.FlushClientDirtyData != nil {
-		if err := p.cfg.Callbacks.FlushClientDirtyData(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (p *Publisher) commitRetentionAndPublish(

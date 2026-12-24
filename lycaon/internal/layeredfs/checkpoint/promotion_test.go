@@ -49,7 +49,7 @@ func TestExactBaseScenariosAndThreeWayPromotion(t *testing.T) {
 	testutil.FailErr(t, "concurrent source edit append.txt", os.WriteFile(filepath.Join(trunk, "append.txt"), []byte("header-source-updated\nshared-middle\nfooter-orig\n"), 0o644))
 
 	// 2. Truncate.
-	_, err = core.Truncate(qp("trunc.txt"), 4)
+	_, err = core.SetAttr(qp("trunc.txt"), layeredfs.SetAttrRequest{Size: new(int64(4))})
 	testutil.FailErr(t, "truncate trunc.txt", err)
 
 	// 3. Rename-over (sed -i style).
@@ -300,15 +300,4 @@ func TestAmbiguousCandidateBasesStaleTargetAndRetryIdempotency(t *testing.T) {
 		t.Fatalf("idempotent retry changed target: %q", after)
 	}
 
-	// Rejected checkpoints remain available in the store.
-	rejRec, err := promoter.Reject(context.Background(), "chk-ambig", "superseded by manual review")
-	testutil.FailErr(t, "Reject checkpoint", err)
-	if rejRec.State != PromotionStateRejected {
-		t.Fatalf("expected rejected state, got %+v", rejRec)
-	}
-	gotStored, err := store.ReadEntryContent("chk-ambig", qp)
-	testutil.FailErr(t, "ReadEntryContent after rejection", err)
-	if !bytes.Equal(gotStored, workerContent) {
-		t.Fatalf("expected rejected checkpoint content to remain readable, got %q", string(gotStored))
-	}
 }
