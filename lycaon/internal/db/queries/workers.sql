@@ -294,7 +294,8 @@ SELECT project_id, COALESCE(parent_session_id, '') AS parent_session_id FROM ses
 SELECT session_id FROM workflow_runs WHERE id = ?;
 
 -- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
+SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
+       COALESCE(workflow_run_id, '') AS workflow_run_id
 FROM worker_jobs WHERE id = ?;
 
 -- name: GetLandedChangeJobID :one

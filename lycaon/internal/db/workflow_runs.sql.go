@@ -443,6 +443,17 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (WorkflowRuns, 
 	return i, err
 }
 
+const getWorkflowRunStatus = `-- name: GetWorkflowRunStatus :one
+SELECT status FROM workflow_runs WHERE id = ?
+`
+
+func (q *Queries) GetWorkflowRunStatus(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkflowRunStatus, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const getWorkflowStartOperation = `-- name: GetWorkflowStartOperation :one
 SELECT session_id, input_digest, workflow_run_id, response_json
 FROM workflow_start_operations

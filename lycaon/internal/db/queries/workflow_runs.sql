@@ -17,6 +17,9 @@ SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy,
 FROM workflow_runs
 WHERE id = ?;
 
+-- name: GetWorkflowRunStatus :one
+SELECT status FROM workflow_runs WHERE id = ?;
+
 -- name: UpdateWorkflowRun :execrows
 UPDATE workflow_runs
 SET status = ?, current_phase = ?, pause_reason = ?, failure_json = ?, updated_at = ?, paused_at = ?, completed_at = ?, revision = revision + 1
