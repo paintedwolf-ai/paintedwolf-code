@@ -19,11 +19,13 @@ import (
 // finishes first. A line starting with def declares a function other files see.
 type finishOrderParser struct {
 	countedParser
-	delay func(File) time.Duration
+	before func(File)
 }
 
 func (p *finishOrderParser) Parse(ctx context.Context, f File, b []byte) (Syntax, error) {
-	time.Sleep(p.delay(f))
+	if p.before != nil {
+		p.before(f)
+	}
 	s, err := p.countedParser.Parse(ctx, f, b)
 	line, start := 0, 0
 	for text := range strings.Lines(string(b)) {
@@ -41,12 +43,11 @@ func (p *finishOrderParser) Parse(ctx context.Context, f File, b []byte) (Syntax
 // startOrderView lets a test choose when each file's read may begin.
 type startOrderView struct {
 	*lease
-	begin time.Time
-	start func(File) time.Duration
+	before func(File)
 }
 
 func (v *startOrderView) ValidateCapture(ctx context.Context, f File) error {
-	time.Sleep(time.Until(v.begin.Add(v.start(f))))
+	v.before(f)
 	return v.Validate(ctx)
 }
 
@@ -128,8 +129,9 @@ func TestSummaryAdmissionIgnoresFinishOrder(t *testing.T) {
 			b := map[string]*tightBudget{"statement": statement, "cache": retained}[c.tight]
 			b.limit = limit
 			cache := NewCacheWithBudget(retained)
-			parser := &finishOrderParser{delay: o.parse}
-			view := &startOrderView{fixture(c.files), time.Now(), o.start}
+			begin := time.Now()
+			parser := &finishOrderParser{before: func(f File) { time.Sleep(o.parse(f)) }}
+			view := &startOrderView{fixture(c.files), func(f File) { time.Sleep(time.Until(begin.Add(o.start(f)))) }}
 			if o.warm {
 				earlier := NewSourceWithBudget(cache, view, parser, &tightBudget{limit: 1 << 40})
 				_, err := c.demand(t.Context(), earlier)
@@ -265,7 +267,7 @@ func TestAnswersIgnoreEarlierQueries(t *testing.T) {
 		cache := NewCacheWithBudget(nil)
 		defer cache.Close()
 		view := &historyLease{&cappedPrefixLease{cappedPathLease: &cappedPathLease{lease: now}}, before}
-		src := NewSourceWithBudget(cache, view, &finishOrderParser{delay: func(File) time.Duration { return 0 }}, account)
+		src := NewSourceWithBudget(cache, view, &finishOrderParser{}, account)
 		var handed []relation.Snapshot
 		var read []string
 		for _, first := range earlier {
