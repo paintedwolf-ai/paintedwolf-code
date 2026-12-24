@@ -310,7 +310,7 @@ SELECT watch_id, handle, invocation_id, schedule_class,
        position_json, complete, armed, multiset_json, keyed_json, result_digest,
        occurrence_epoch, examined_through, delivered_through, pending_occ_json,
        consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id,
-       pinned_count, retention_counts_json, presentation_reserved_id, presentation_committed_id
+       pinned_count, retention_counts_json, presentation_reserved_id, presentation_committed_id, saved_objects_json
 FROM watch_query_subscriptions
 WHERE state != 'terminal'
    OR (terminal_reason = 'completed' AND EXISTS (
@@ -388,7 +388,7 @@ SELECT s.watch_id, s.handle, s.invocation_id, s.schedule_class,
        s.position_json, s.complete, s.armed, s.multiset_json, s.keyed_json, s.result_digest,
        s.occurrence_epoch, s.examined_through, s.delivered_through, s.pending_occ_json,
        s.consecutive_sql_failures, s.contention_retry_idx, s.anchor_time, s.last_eval_id, s.last_boot_id,
-       s.pinned_count, s.retention_counts_json, s.presentation_reserved_id, s.presentation_committed_id,
+       s.pinned_count, s.retention_counts_json, s.presentation_reserved_id, s.presentation_committed_id, s.saved_objects_json,
        p.envelope_json
 FROM watch_query_deliveries p
 JOIN watch_query_subscriptions s ON s.watch_id = p.watch_id
@@ -451,7 +451,7 @@ INSERT INTO watch_query_subscriptions (
     position_json, complete, armed, multiset_json, keyed_json, result_digest,
     occurrence_epoch, examined_through, delivered_through, pending_occ_json,
     consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id,
-    pinned_count, retention_counts_json, presentation_reserved_id, presentation_committed_id, updated_at
+    pinned_count, retention_counts_json, presentation_reserved_id, presentation_committed_id, updated_at, saved_objects_json
 ) VALUES (
     ?1, ?2, ?3, ?4,
     ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
@@ -460,7 +460,7 @@ INSERT INTO watch_query_subscriptions (
     ?29, ?30, ?31, ?32, ?33, ?34,
     ?35, ?36, ?37, ?38,
     ?39, ?40, ?41, ?42, ?43,
-    ?44, ?45, ?46, ?47, ?48
+    ?44, ?45, ?46, ?47, ?48, ?49
 )`,
 		sub.WatchID, sub.Handle, sub.InvocationID, string(sub.Class),
 		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.WorkspaceID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion,
@@ -469,7 +469,7 @@ INSERT INTO watch_query_subscriptions (
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
 		sub.OccurrenceEpoch, sub.ExaminedThrough, sub.DeliveredThrough, f.pendingJSON,
 		sub.ConsecutiveSQLFailures, sub.ContentionRetryIdx, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID,
-		sub.PinnedCount, f.countsJSON, sub.PresentationReservedID, sub.PresentationCommittedID, f.now,
+		sub.PinnedCount, f.countsJSON, sub.PresentationReservedID, sub.PresentationCommittedID, f.now, f.savedJSON,
 	)
 	return err
 }

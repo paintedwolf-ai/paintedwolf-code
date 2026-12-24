@@ -3,10 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,6 +33,33 @@ type watchQueryPump struct {
 	hub       events.ReplayHub
 	wake      chan struct{}
 	sequence  int64
+
+	mu      sync.Mutex
+	commits []workspace.Commit
+}
+
+// Committed notes a commit to a managed database. It never waits, because the
+// writer is still running.
+func (p *watchQueryPump) Committed(commit workspace.Commit) {
+	p.mu.Lock()
+	if !slices.Contains(p.commits, commit) {
+		p.commits = append(p.commits, commit)
+	}
+	p.mu.Unlock()
+	p.signal()
+}
+
+func (p *watchQueryPump) signalCommits() {
+	p.mu.Lock()
+	commits := p.commits
+	p.commits = nil
+	p.mu.Unlock()
+	for _, commit := range commits {
+		p.engine.SignalAdvance(queryengine.AdvanceEvent{
+			Kind: queryengine.AdvanceData, SessionID: commit.Session,
+			Store: queryengine.StoreKey{Database: commit.Database, Store: sqlshape.UserDataStore},
+		})
+	}
 }
 
 func (p *watchQueryPump) signal() {
@@ -95,6 +126,7 @@ func (p *watchQueryPump) step(ctx context.Context) {
 }
 
 func (p *watchQueryPump) drainAndStep(ctx context.Context) error {
+	p.signalCommits()
 	for {
 		rows, err := p.store.DrainWakeWork(ctx, watchQueryWakeBatch)
 		if err != nil {

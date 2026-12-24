@@ -53,10 +53,11 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		if errors.Is(aErr, ErrAuthorityOutage) {
 			return restoredCount, aErr
 		}
-		if aErr != nil || !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+		lost, ended := definitionsLost(auth)
+		if aErr != nil || !auth.Compiled || len(auth.Withheld) > 0 || ended {
 			term := TerminalAuthorityLost
-			if len(auth.Removed) > 0 {
-				term = TerminalRelationRemoved
+			if ended {
+				term = lost
 			}
 			if sub.State != StateTerminal {
 				notice := e.buildOwedTerminalNotice(sub, term)

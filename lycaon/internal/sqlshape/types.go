@@ -325,6 +325,37 @@ type AuthorizerFacts struct {
 	Schemas      []string
 	Withheld     []string
 	Removed      []string
+	// Redefined names saved views whose definition differs from the one the
+	// statement was admitted with.
+	Redefined []string
+	// Saved are the recipient's own tables and views among Reads.
+	Saved []SavedObject
+}
+
+// UserDataStore is the store of a root database's saved tables and views. One
+// commit advances the revision of the whole database.
+const UserDataStore = "user_data"
+
+// SavedObject is one of the recipient's own tables or views in a root database.
+type SavedObject struct {
+	Schema   string `json:"schema"`
+	Name     string `json:"name"`
+	Database string `json:"database"` // the entry name of the database that holds it
+	View     bool   `json:"view,omitempty"`
+	// Digest identifies a view's definition. It is empty for a table.
+	Digest string     `json:"digest,omitempty"`
+	Keys   [][]string `json:"-"` // column sets that identify one row
+}
+
+func (o SavedObject) spec() RelationSpec {
+	spec := RelationSpec{
+		Name: o.Name, DatabaseClass: "root", Watchable: true, Kind: RelationState, RevisionScope: ScopeSession,
+		RevisionInputs: []RevisionInput{{Database: o.Database, Store: UserDataStore, Contract: ContractTransactional}},
+	}
+	for _, columns := range o.Keys {
+		spec.Keys = append(spec.Keys, KeySpec{Columns: columns, Stability: KeyStable, Disclosure: KeyDisclosureRetained})
+	}
+	return spec
 }
 
 // AuthorizerRead is one (schema, relation, column) reported by SQLITE_READ.
@@ -359,6 +390,8 @@ type AnalyzeRequest struct {
 	HorizonDays    int
 	ReAdmission    bool
 	ExpectedParams int // if > 0, overrides placeholder count check when already counted
+	// Saved are the saved objects a registered statement was admitted with.
+	Saved []SavedObject
 }
 
 // Analysis is the typed result of an admitted subscription statement.

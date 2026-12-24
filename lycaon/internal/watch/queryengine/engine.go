@@ -429,6 +429,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	if refusal != nil {
 		return RegisterResult{}, refusal, nil
 	}
+	req.Saved = auth.Saved
 
 	deliveryMode := in.DeliveryMode
 	if deliveryMode == "" {
@@ -654,6 +655,10 @@ func (e *Engine) markAdvanced(ev AdvanceEvent) bool {
 		}
 		matched = true
 		sub.PendingEval = true
+		if !sub.Contended && sub.ConsecutiveSQLFailures == 0 {
+			// Only an unavailable source delayed this; it may be back now.
+			sub.RetryAt = time.Time{}
+		}
 		if ev.Kind == AdvanceVisibility {
 			sub.PendingVisReason = ev.VisibilityReason
 			sub.PendingNewRoute = ev.NewRoute
@@ -690,11 +695,13 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 		}
 		return true
 	}
+	if ev.SessionID != "" && ev.SessionID != sub.Route.SessionID {
+		return false
+	}
 	if ev.Kind == AdvanceObserved {
-		return (ev.SessionID == "" || ev.SessionID == sub.Route.SessionID) &&
-			slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
-				return input.Contract == sqlshape.ContractObserved && input.Store == ev.Store.Store
-			})
+		return slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
+			return input.Contract == sqlshape.ContractObserved && input.Store == ev.Store.Store
+		})
 	}
 	for k := range sub.Position.Entries {
 		if storeKeyMatchesAdvance(k, ev.Store) {
@@ -983,7 +990,12 @@ func (e *Engine) AuthorizeHandle(ctx context.Context, caller RouteContext, handl
 		}
 		return nil, ErrAuthorityRevoked
 	}
-	if !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
+	if _, ended := definitionsLost(auth); ended {
+		// The owner may learn that the watch ended. Rows are authorized again
+		// before they are shown.
+		return sub, nil
+	}
+	if !auth.Compiled || len(auth.Withheld) > 0 {
 		return nil, ErrAuthorityRevoked
 	}
 	if _, ref := sqlshape.Analyze(req, e.catalog, auth); ref != nil {

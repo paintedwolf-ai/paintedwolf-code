@@ -26,10 +26,18 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// A scan committed in the built application reaches a subscription on the
-// root's own database and one that attaches it, with the rows an ordinary
-// query returns.
-func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
+// watchApp is the built application with one project root and one session that
+// runs command programs.
+type watchApp struct {
+	*ServeApp
+	dir     string
+	session *wire.Session
+	context tools.ToolContext
+	calls   int
+}
+
+func newWatchApp(t *testing.T) *watchApp {
+	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	ctx := t.Context()
@@ -48,36 +56,143 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
 	tc.Turn.TurnSurfaceID = "implement_investigate"
-	calls := 0
-	run := func(program string) string {
-		t.Helper()
-		calls++
-		callID, args := fmt.Sprintf("call-%d", calls), map[string]any{"command": program}
-		contract, ok := toolcontract.Lookup("command")
-		if !ok {
-			t.Fatal("command has no contract")
-		}
-		receipt, err := app.Sessions.Invocations.Begin(ctx, invocation.Start{
-			ProjectID: proj.ID, SessionID: sess.ID, ToolCallID: callID, ToolName: "command", Args: args, Contract: contract,
-		})
-		testutil.FailErr(t, "begin "+program, err)
-		tc.Identity.ToolCallID = callID
-		tc.Invocation = tools.Invocation{
-			ID: receipt.ID, ProjectID: proj.ID, SessionID: sess.ID, ToolCallID: callID, ToolName: "command",
-			ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
-		}
-		raw, err := app.ToolRegistry.Run(ctx, "command", args, tc)
-		testutil.FailErr(t, program, err)
-		var result struct {
-			Stdout string `json:"stdout"`
-		}
-		testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(raw), &result))
-		return strings.TrimSpace(result.Stdout)
+	return &watchApp{ServeApp: app, dir: dir, session: sess, context: tc}
+}
+
+// run executes one command program and returns its standard output.
+func (a *watchApp) run(t *testing.T, program string) string {
+	t.Helper()
+	a.calls++
+	callID, args := fmt.Sprintf("call-%d", a.calls), map[string]any{"command": program}
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("command has no contract")
 	}
+	receipt, err := a.Sessions.Invocations.Begin(t.Context(), invocation.Start{
+		ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: "command", Args: args, Contract: contract,
+	})
+	testutil.FailErr(t, "begin "+program, err)
+	tc := a.context
+	tc.Identity.ToolCallID = callID
+	tc.Invocation = tools.Invocation{
+		ID: receipt.ID, ProjectID: a.session.ProjectID, SessionID: a.session.ID, ToolCallID: callID, ToolName: "command",
+		ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
+	}
+	raw, err := a.ToolRegistry.Run(t.Context(), "command", args, tc)
+	testutil.FailErr(t, program, err)
+	var result struct {
+		Status int    `json:"status"`
+		Stdout string `json:"stdout"`
+		Stderr string `json:"stderr"`
+	}
+	testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(raw), &result))
+	if result.Status != 0 {
+		t.Fatalf("%s: status %d: %s", program, result.Status, result.Stderr)
+	}
+	return strings.TrimSpace(result.Stdout)
+}
+
+func (a *watchApp) subscribe(t *testing.T, arguments string) string {
+	t.Helper()
+	handle, _, _ := strings.Cut(a.run(t, "subscribe --deliver collect "+arguments), "\n")
+	return handle
+}
+
+func (a *watchApp) wait(t *testing.T, handle string) queryengine.DeliveryEnvelope {
+	t.Helper()
+	output := a.run(t, "wait "+handle)
+	var delivery queryengine.DeliveryEnvelope
+	testutil.FailErr(t, "decode delivery "+output, json.Unmarshal([]byte(output), &delivery))
+	return delivery
+}
+
+// A subscription on the session's own tables, directly or through a view,
+// wakes on the commit that satisfies it and returns what a query returns.
+func TestSavedTableCommitsWakeTheirSubscriptions(t *testing.T) {
+	a := newWatchApp(t)
+	a.run(t, `sqlite3 "$db/watched.db" "CREATE TABLE tasks(id INTEGER PRIMARY KEY, done INTEGER NOT NULL); INSERT INTO tasks VALUES(1,0),(2,0); CREATE VIEW open_tasks AS SELECT id FROM tasks WHERE done=0; CREATE VIEW open_count AS SELECT count(*) AS n FROM open_tasks"`)
+	handles := map[string]string{}
+	for name, arguments := range map[string]string{
+		"table":    `"$db/watched.db" "SELECT id FROM tasks WHERE id=2 AND done=1"`,
+		"view":     `"$db/watched.db" "SELECT 2 FROM open_count WHERE n=0"`,
+		"exists":   `"$db/watched.db" "WITH done AS (SELECT 1) SELECT 2 FROM done WHERE NOT EXISTS (SELECT 1 FROM open_tasks)"`,
+		"attached": `--attach own="$db/watched.db" "$db/records.db" "SELECT id FROM own.tasks WHERE id=2 AND done=1"`,
+		"keyed":    `--change --key id --on updated "$db/watched.db" "SELECT id, done FROM tasks"`,
+	} {
+		handles[name] = a.subscribe(t, arguments)
+	}
+	a.run(t, `sqlite3 "$db/watched.db" "UPDATE tasks SET done=1"`)
+	for name, handle := range handles {
+		delivery := a.wait(t, handle)
+		if name == "keyed" {
+			if delivery.Reason != queryengine.DeliveryChanged || delivery.TotalCount != 2 {
+				t.Errorf("%s delivery = %+v", name, delivery)
+			}
+			continue
+		}
+		if !delivery.Complete || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Int64 != 2 {
+			t.Errorf("%s delivery = %+v", name, delivery)
+		}
+	}
+}
+
+// A subscription ends, and says why, when a saved object it reads is dropped
+// or a view it reads means something else.
+func TestLostDefinitionsEndTheirSubscriptions(t *testing.T) {
+	a := newWatchApp(t)
+	a.run(t, `sqlite3 "$db/watched.db" "CREATE TABLE kept(id INTEGER); CREATE TABLE dropped(id INTEGER); CREATE VIEW inner_view AS SELECT id FROM kept; CREATE VIEW outer_view AS SELECT id FROM inner_view"`)
+	dropped := a.subscribe(t, `"$db/watched.db" "SELECT id FROM dropped"`)
+	redefined := a.subscribe(t, `"$db/watched.db" "SELECT id FROM outer_view"`)
+	unchanged := a.subscribe(t, `"$db/watched.db" "SELECT id FROM kept"`)
+	a.run(t, `sqlite3 "$db/watched.db" "DROP TABLE dropped; DROP VIEW inner_view; CREATE VIEW inner_view AS SELECT id+1 AS id FROM kept"`)
+	// The drop and the new definition are separate commits, so either may be
+	// the one the subscription sees.
+	for handle, reasons := range map[string][]queryengine.TerminalReason{
+		dropped:   {queryengine.TerminalRelationRemoved},
+		redefined: {queryengine.TerminalDefinitionChanged, queryengine.TerminalRelationRemoved},
+	} {
+		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliveryTerminal || !slices.Contains(reasons, delivery.TerminalReason) {
+			t.Errorf("delivery = %+v, want an end with one of %v", delivery, reasons)
+		}
+	}
+	a.run(t, `sqlite3 "$db/watched.db" "INSERT INTO kept VALUES(7)"`)
+	if delivery := a.wait(t, unchanged); delivery.Reason != queryengine.DeliverySatisfied {
+		t.Errorf("unrelated subscription ended with %+v", delivery)
+	}
+}
+
+// Subscriptions never make the session's own commits fail, and the last state
+// is always seen.
+func TestSubscriptionsGiveWayToCommits(t *testing.T) {
+	a := newWatchApp(t)
+	a.run(t, `sqlite3 "$db/watched.db" "CREATE TABLE steps(n INTEGER)"`)
+	const commits = 60
+	var handles []string
+	for range 4 {
+		handles = append(handles, a.subscribe(t, fmt.Sprintf(`"$db/watched.db" "SELECT count(*) FROM steps HAVING count(*)=%d"`, commits)))
+	}
+	statement := strings.Repeat("INSERT INTO steps VALUES(1);", commits/2)
+	for range 2 {
+		a.run(t, `sqlite3 "$db/watched.db" "`+statement+`"`)
+	}
+	for _, handle := range handles {
+		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied {
+			t.Errorf("delivery = %+v", delivery)
+		}
+	}
+}
+
+// A scan committed in the built application reaches a subscription on the
+// root's own database and one that attaches it, with the rows an ordinary
+// query returns.
+func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
+	a := newWatchApp(t)
+	ctx, app := t.Context(), a.ServeApp
+	run := func(program string) string { t.Helper(); return a.run(t, program) }
 
 	scans := scan.NewSQLStore(app.DB)
 	testutil.FailErr(t, "request scan", scans.Runs.Insert(ctx, wire.CodeScan{
-		ID: "watched-scan", SessionID: sess.ID, CanonicalPath: dir, ScannerID: "lycaon-sast",
+		ID: "watched-scan", SessionID: a.session.ID, CanonicalPath: a.dir, ScannerID: "lycaon-sast",
 		Categories: []wire.ScanCategory{wire.ScanCategorySecurity}, Status: wire.CodeScanStatusPending,
 		CreatedAt: time.Now().UTC(), Trigger: wire.ScanTriggerManual,
 	}, nil, ""))
