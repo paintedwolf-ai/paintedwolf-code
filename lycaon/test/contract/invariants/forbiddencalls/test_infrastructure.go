@@ -17,8 +17,8 @@ import (
 var testDirs = []string{"internal", "cmd", "pkg", "test"}
 
 // canName reports whether f imports or belongs to one of pkgs, so its syntax can
-// name their declarations. Syntax trees stay in memory once read, and those of
-// all test files take as much as the typed program.
+// name their declarations. A syntax tree stays in memory once read, so rules over
+// every test file ask this first.
 func canName(f *invariants.GoFile, pkgs ...string) bool {
 	return slices.ContainsFunc(pkgs, func(pkg string) bool { return f.Pkg == pkg || f.Imports(pkg) })
 }
