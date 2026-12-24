@@ -28957,12 +28957,10 @@ components:
       type: string
       description: |
         Language-agnostic conflict classification on preview_overlay /
-        promote_overlay path_status and conflict_digest. line_shift — high
-        hunk_count from offset drift after siblings landed. overlapping_edit —
-        few hunks with distinct primary vs branch bodies. artifact — binary or
-        opaque bytes; host proposes drop.
+        promote_overlay path_status and conflict_digest. overlapping_edit —
+        both sides changed the same lines. artifact — binary or opaque bytes;
+        host proposes drop.
       enum:
-        - line_shift
         - overlapping_edit
         - artifact
     WorkerPromoteResolutionAction:
@@ -29008,14 +29006,6 @@ components:
           $ref: '#/components/schemas/WorkerPromoteConflictTier'
         action:
           $ref: '#/components/schemas/WorkerPromoteResolutionAction'
-        proposed_content:
-          type: string
-        proposed_reconciled:
-          type: boolean
-        suggested_hunks:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromoteHunkResolution'
         needs_review:
           type: boolean
         advisory:

@@ -20,7 +20,7 @@ schema:
           action:
             type: string
             enum: [keep_both, keep_theirs, keep_ours, drop]
-            description: keep_both=union · keep_theirs=worker · keep_ours=primary · drop=leave project path as-is
+            description: keep_both=your merged content or hunks · keep_theirs=worker · keep_ours=primary · drop=leave project path as-is
           content:
             type: string
             description: Optional — your own merged file (overrides action)
