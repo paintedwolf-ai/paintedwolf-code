@@ -108,8 +108,11 @@ func TestEarlyWorkerCloseoutExecutesCompleteLeg(t *testing.T) {
 
 	completeCalls := 0
 	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register complete_leg", reg.Register("complete_leg", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register complete_leg", reg.Register("complete_leg", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 		completeCalls++
+		tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+			out.WorkerReport = &api.WorkerReportAcceptance{WorkerID: "job"}
+		})
 		return `{"recorded":true}`, nil
 	}))
 	client := llm.NewMockProvider(&llm.MockConfig{

@@ -59,6 +59,19 @@ func (f *workerFlow) toolResults(name string) []*api.ToolResult {
 	return out
 }
 
+// workFor is what a round of the agent does before it may report the status: a
+// complete result needs work that shows in the round.
+func workFor(agent, status string) []api.ToolCall {
+	switch {
+	case status != "complete":
+		return nil
+	case agent == "implementer":
+		return []api.ToolCall{writes("main.go", "package main\n\nfunc main() {}\n")}
+	default:
+		return []api.ToolCall{reads("main.go")}
+	}
+}
+
 // A row delivers the result that the complete_leg tool delivers from the same
 // values, and ends the round with its command.
 func TestADeliveredRowIsTheToolsResult(t *testing.T) {
@@ -69,10 +82,11 @@ func TestADeliveredRowIsTheToolsResult(t *testing.T) {
 			t.Run(agent+"/"+status, func(t *testing.T) {
 				f.t = t
 				tool, row := agent+"-"+status+"-tool", agent+"-"+status+"-row"
-				f.scripts.Push(agent, delivers(status, "Read main"), delivers(status, "Too late"))
+				work := workFor(agent, status)
+				f.scripts.Push(agent, append(workFor(agent, status), delivers(status, "Read main"), delivers(status, "Too late"))...)
 				f.start(tool, agent, "Read main")
 				f.drain()
-				f.scripts.Push(agent, runsOnRecords(deliveryInsert(status, "Read main")), delivers(status, "Too late"))
+				f.scripts.Push(agent, append(workFor(agent, status), runsOnRecords(deliveryInsert(status, "Read main")), delivers(status, "Too late"))...)
 				f.start(row, agent, "Read main")
 				f.drain()
 
@@ -88,8 +102,8 @@ func TestADeliveredRowIsTheToolsResult(t *testing.T) {
 						t.Errorf("%s delivered unnamed source %q in %q", name, revision, root)
 					}
 				}
-				if got := f.toolResults(row); len(got) != 1 {
-					t.Errorf("the round made %d calls, want the delivery alone", len(got))
+				if got := f.toolResults(row); len(got) != len(work)+1 {
+					t.Errorf("the round made %d calls, want %d that end with the delivery", len(got), len(work)+1)
 				}
 			})
 		}
@@ -110,15 +124,15 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
 			worker := strings.ReplaceAll(name, " ", "-")
-			f.scripts.Push("path-explorer", commandCall(uuid.NewString(), c.program), delivers("partial", "Too late"))
+			f.scripts.Push("path-explorer", reads("main.go"), commandCall(uuid.NewString(), c.program), delivers("partial", "Too late"))
 			f.start(worker, "path-explorer", "Read main")
 			f.drain()
 			if got := f.settledReport(worker); got.CompletionReport == nil || got.CompletionReport.Brief != "First" {
 				t.Errorf("the round delivered %+v", got.CompletionReport)
 			}
 			results := f.toolResults(worker)
-			if len(results) != 1 || !strings.Contains(results[0].Content, c.code) {
-				t.Errorf("the round made %d calls: %+v", len(results), results)
+			if len(results) != 2 || !strings.Contains(results[1].Content, c.code) {
+				t.Errorf("the round made %d calls, the last with %s", len(results), results[len(results)-1].Content)
 			}
 		})
 	}
@@ -128,7 +142,7 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 func TestARefusedDeliveryLeavesTheRoundOpen(t *testing.T) {
 	f := newWorkerFlow(t, "refused-delivery")
 	f.seed("main.go", "package main\n")
-	f.scripts.Push("path-explorer",
+	f.scripts.Push("path-explorer", reads("main.go"),
 		runsOnRecords(`INSERT INTO deliveries(summary) VALUES ('No status');`),
 		runsOnRecords(`INSERT INTO deliveries(leg_status, summary, findings) VALUES ('complete', 'Not JSON', 'text');`),
 		runsOnRecords(deliveryInsert("complete", "Accepted")))
@@ -138,9 +152,10 @@ func TestARefusedDeliveryLeavesTheRoundOpen(t *testing.T) {
 		t.Errorf("the round delivered %+v", got.CompletionReport)
 	}
 	results := f.toolResults("retry")
-	if len(results) != 3 {
+	if len(results) != 4 {
 		t.Fatalf("the round made %d calls", len(results))
 	}
+	results = results[1:]
 	for i, code := range []string{policycode.CompleteLegStatusRequired.String(), policycode.ToolArgsInvalid.String()} {
 		if !strings.Contains(results[i].Content, code) {
 			t.Errorf("refusal %d does not carry %s: %s", i+1, code, results[i].Content)

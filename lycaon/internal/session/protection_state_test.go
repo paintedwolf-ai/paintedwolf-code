@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -348,6 +349,12 @@ func (r failedFinalizationLedger) LoadLedger(context.Context, string) (evidence.
 	return evidence.Ledger{}, r.err
 }
 
+type failedFinalizationDelivery struct{ err error }
+
+func (r failedFinalizationDelivery) Get(context.Context, string) (workerdeliveries.Delivery, bool, error) {
+	return workerdeliveries.Delivery{}, false, r.err
+}
+
 type failedFinalizationTranscript struct {
 	*stubSummaryResolver
 	err error
@@ -358,12 +365,12 @@ func (r failedFinalizationTranscript) GetWorkerJobMessages(context.Context, stri
 }
 
 func TestWorkerFinalizationStorageFailureDoesNotBecomeCompletion(t *testing.T) {
-	// A stopped round without an accepted report never reads the ledger, so
-	// only its transcript read can fail.
+	// A stopped round without a delivery reads neither the ledger nor the
+	// transcript, so only the read of its delivery can fail.
 	for _, tc := range []struct {
 		failureAt string
 		canceled  bool
-	}{{"ledger", false}, {"transcript", false}, {"transcript", true}} {
+	}{{"ledger", false}, {"transcript", false}, {"delivery", false}, {"delivery", true}} {
 		failureAt, canceled := tc.failureAt, tc.canceled
 		t.Run(failureAt+map[bool]string{false: "/normal", true: "/canceled"}[canceled], func(t *testing.T) {
 			failure := errors.New("worker storage read failed")
@@ -373,10 +380,13 @@ func TestWorkerFinalizationStorageFailureDoesNotBecomeCompletion(t *testing.T) {
 			base.msgs[0].ToolResult.WorkerReport = nil
 			opts := finalizeOpts(base, "child", workercloseout.WorkerSummaryFinalizeOpts{})
 			var resolver workercloseout.WorkerSummaryResolver = base
-			if failureAt == "ledger" {
+			switch failureAt {
+			case "ledger":
 				opts.Ledger = failedFinalizationLedger{err: failure}
-			} else {
+			case "transcript":
 				resolver = failedFinalizationTranscript{stubSummaryResolver: base, err: failure}
+			case "delivery":
+				opts.Deliveries = failedFinalizationDelivery{err: failure}
 			}
 			var result workercloseout.WorkerSummaryOutcome
 			var err error
