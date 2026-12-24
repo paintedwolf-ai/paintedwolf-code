@@ -432,7 +432,7 @@ func TestTransactionStagingIsInvisibleToObservers(t *testing.T) {
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
 	change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, MergedBytes: []byte("a\n")}
-	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change, true))
+	testutil.FailErr(t, "write", txn.targets.writeTargetRegular(root, change, fseffect.Noted{}))
 	if seen != 1 {
 		t.Fatalf("staged %d times", seen)
 	}
@@ -453,7 +453,37 @@ func TestLandingANewEntryKeepsWhatIsSavedMeanwhile(t *testing.T) {
 				save()
 			}
 			change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: action, MergedBytes: []byte("ours"), LinkTarget: "ours"}
-			if err := txn.targets.applyPlannedChange(change, true); !errors.Is(err, ErrStalePreviewTargetChanged) {
+			if err := txn.targets.applyPlannedChange(change, fseffect.Noted{}); !errors.Is(err, ErrStalePreviewTargetChanged) {
+				t.Fatalf("landing = %v", err)
+			}
+			if body, err := os.ReadFile(target); err != nil || string(body) != "theirs" {
+				t.Fatalf("file = %q, %v", body, err)
+			}
+			if entries, err := os.ReadDir(primary); err != nil || len(entries) != 1 {
+				t.Fatalf("project holds %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+// A landing over a file, a removal and a new link keep what another program saves after the target was
+// verified.
+func TestLandingOverAFileKeepsWhatIsSavedMeanwhile(t *testing.T) {
+	for _, action := range []PlannedActionKind{ActionWriteRegular, ActionDelete, ActionSymlink, ActionReplaceWithDirectory} {
+		t.Run(string(action), func(t *testing.T) {
+			primary := t.TempDir()
+			target := filepath.Join(primary, "a.txt")
+			testutil.FailErr(t, "write target", os.WriteFile(target, []byte("before"), 0o600))
+			txn, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "race"})
+			testutil.FailErr(t, "begin", err)
+			testutil.FailErr(t, "add roots", txn.addRoots(map[string]string{"primary": primary}))
+			change := PlannedChange{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: action, MergedBytes: []byte("ours"), LinkTarget: "ours"}
+			testutil.FailErr(t, "add targets", txn.addTargets([]PlannedChange{change}))
+			noted, err := txn.verifyRecorded(change)
+			testutil.FailErr(t, "verify target", err)
+			testutil.FailErr(t, "save the other file", os.WriteFile(target+".other", []byte("theirs"), 0o600))
+			testutil.FailErr(t, "publish the other file", os.Rename(target+".other", target))
+			if err := txn.targets.applyPlannedChange(change, noted); !errors.Is(err, ErrStalePreviewTargetChanged) {
 				t.Fatalf("landing = %v", err)
 			}
 			if body, err := os.ReadFile(target); err != nil || string(body) != "theirs" {

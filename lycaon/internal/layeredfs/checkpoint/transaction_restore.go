@@ -174,7 +174,7 @@ func (txn *Transaction) targetMatchesBeforeInode(target targetUndo, current targ
 
 func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 	before := target.Before
-	current, err := txn.captureTarget(target.Path)
+	current, noted, err := txn.captureNoted(target.Path)
 	if err != nil {
 		return err
 	}
@@ -237,7 +237,7 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			MergedBytes: original,
 			Xattrs:      before.Xattrs,
 		}
-		if err := txn.targets.writeTargetRegular(root, change, current.Kind == layeredfs.EntryAbsent); err != nil {
+		if err := txn.targets.writeTargetRegular(root, change, noted); err != nil {
 			return err
 		}
 		return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)

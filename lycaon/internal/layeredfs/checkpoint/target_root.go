@@ -121,20 +121,28 @@ func (r *targetRoot) Remove(name string) error {
 	return r.root.Remove(name)
 }
 
-func (r *targetRoot) RemoveAll(name string) error {
-	r.ops.add("remove")
-	return r.root.RemoveAll(name)
-}
-
-func (r *targetRoot) Rename(oldname, newname string) error {
-	r.ops.add("rename")
-	return r.root.Rename(oldname, newname)
-}
-
 // RenameToFree refuses a name that is taken.
 func (r *targetRoot) RenameToFree(oldname, newname string) error {
 	r.ops.add("rename")
 	return fseffect.RenameToFree(r.root, oldname, newname)
+}
+
+// ReplaceNoted keeps what another program saved since the entry was noted.
+func (r *targetRoot) ReplaceNoted(staged, name string, noted fseffect.Noted) error {
+	r.ops.add("rename")
+	return fseffect.ReplaceNoted(r.root, staged, name, noted)
+}
+
+// RemoveNoted removes the noted entry, with its tree if it is a directory.
+func (r *targetRoot) RemoveNoted(name string, noted fseffect.Noted) error {
+	r.ops.add("remove")
+	switch {
+	case noted.Directory():
+		return r.root.RemoveAll(name)
+	case noted.Present():
+		return fseffect.RemoveNoted(r.root, name, noted)
+	}
+	return nil
 }
 
 func (r *targetRoot) Link(oldname, newname string) error {

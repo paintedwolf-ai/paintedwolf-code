@@ -13,45 +13,45 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 )
 
-// applyPlannedChange publishes one change. An absent target is created and never replaces an entry
-// that another program put there since it was looked at.
-func (tree *promotionTargets) applyPlannedChange(ch PlannedChange, absent bool) error {
+// applyPlannedChange publishes one change to a target that is still what was noted. What another
+// program saved there since then stays.
+func (tree *promotionTargets) applyPlannedChange(ch PlannedChange, noted fseffect.Noted) error {
 	root, err := tree.openTargetRoot(ch.Path.RootID)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	return withWritableParent(root, ch.Path.Rel, func() error {
-		err := tree.applyPlannedChangeInRoot(root, ch, absent)
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(ch.Path))
+		err := tree.applyPlannedChangeInRoot(root, ch, noted)
+		if errors.Is(err, os.ErrExist) || errors.Is(err, fseffect.ErrPredicateChanged) {
+			return fmt.Errorf("%w: path %s changed during promotion: %w", ErrStalePreviewTargetChanged, pathKey(ch.Path), err)
 		}
 		return err
 	})
 }
 
-func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch PlannedChange, absent bool) error {
+func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch PlannedChange, noted fseffect.Noted) error {
 	switch ch.Action {
 	case ActionNoop:
 		return nil
 	case ActionDelete:
-		if err := root.RemoveAll(ch.Path.Rel); err != nil && !errors.Is(err, syscall.ENOTDIR) {
+		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil && !errors.Is(err, syscall.ENOTDIR) {
 			return err
 		}
 		return syncTargetParent(root, ch.Path.Rel)
 	case ActionWriteRegular, ActionMkdir, ActionSymlink, ActionHardLink:
 		// These actions retain the current namespace until publication below.
 	case ActionReplaceWithDirectory, ActionReplaceDirWithRegular:
-		if err := root.RemoveAll(ch.Path.Rel); err != nil {
+		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil {
 			return err
 		}
-		absent = true
+		noted = fseffect.Noted{}
 	}
 	switch ch.Action {
 	case ActionMkdir, ActionReplaceWithDirectory:
 		return tree.makeTargetDirectory(root, ch.Path, pickMode(ch.Mode, 0755).Perm(), ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
-		return tree.writeTargetRegular(root, ch, absent)
+		return tree.writeTargetRegular(root, ch, noted)
 	case ActionSymlink, ActionHardLink:
 		if err := tree.ensureTargetParents(root, ch.Path); err != nil {
 			return err
@@ -72,21 +72,13 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 				return err
 			}
 		}
-		if !absent {
-			if err := root.RemoveAll(ch.Path.Rel); err != nil {
-				return err
-			}
-		}
-		if ch.Action == ActionSymlink {
-			return root.Symlink(ch.LinkTarget, ch.Path.Rel)
-		}
-		return root.Link(ch.HardLinkSource.Rel, ch.Path.Rel)
+		return linkTarget(root, ch, noted)
 	default:
 		return fmt.Errorf("checkpoint: unsupported action %q", ch.Action)
 	}
 }
 
-func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange, absent bool) error {
+func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange, noted fseffect.Noted) error {
 	data := ch.MergedBytes
 	if data == nil && ch.MergedSHA256 != "" {
 		var err error
@@ -151,11 +143,7 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	if !os.SameFile(identity, current) {
 		return ErrStalePreviewTargetChanged
 	}
-	publish := root.Rename
-	if absent {
-		publish = root.RenameToFree
-	}
-	if err := publish(temp, ch.Path.Rel); err != nil {
+	if err := root.ReplaceNoted(temp, ch.Path.Rel, noted); err != nil {
 		return err
 	}
 	published = true
@@ -181,4 +169,33 @@ func syncTargetParent(root *targetRoot, rel string) error {
 		return nil
 	}
 	return fssync.File(dir)
+}
+
+// linkTarget puts a symbolic or hard link at the target.
+func linkTarget(root *targetRoot, ch PlannedChange, noted fseffect.Noted) error {
+	if noted.Directory() {
+		if err := root.RemoveNoted(ch.Path.Rel, noted); err != nil {
+			return err
+		}
+		noted = fseffect.Noted{}
+	}
+	name, parent := ch.Path.Rel, filepath.Dir(ch.Path.Rel)
+	if noted.Present() {
+		var random [16]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return err
+		}
+		name = filepath.Join(parent, ".checkpoint-"+hex.EncodeToString(random[:]))
+		defer fseffect.HoldStagingBeside(filepath.Join(root.Name(), parent), filepath.Base(name))()
+	}
+	var err error
+	if ch.Action == ActionSymlink {
+		err = root.Symlink(ch.LinkTarget, name)
+	} else {
+		err = root.Link(ch.HardLinkSource.Rel, name)
+	}
+	if err != nil || !noted.Present() {
+		return err
+	}
+	return root.ReplaceNoted(name, ch.Path.Rel, noted)
 }

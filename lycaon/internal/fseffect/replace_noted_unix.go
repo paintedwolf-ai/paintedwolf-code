@@ -3,8 +3,11 @@
 package fseffect
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
@@ -35,8 +38,8 @@ func (n entryNote) unchanged(now entryNote) bool {
 // replaceNoted puts the staged entry at the parent's name if what was noted
 // there is what it replaces. The names are exchanged and the entry that came
 // out is compared, so a save by another program in between is found and put
-// back, with ErrPredicateChanged. keep reports that the staged name holds an
-// entry which must not be removed.
+// back, with ErrPredicateChanged. keep reports that the staged name holds
+// nothing, or an entry which must not be removed.
 func replaceNoted(parent *openedParent, staged string, noted entryNote, inject func(stage) error) (state PublicationState, keep bool, err error) {
 	ours, err := noteEntry(parent.fd, staged)
 	if err != nil {
@@ -89,7 +92,7 @@ func putBack(parent *openedParent, staged string, put, held entryNote, inject fu
 				continue
 			}
 			if err == nil {
-				return PublicationNotCommitted, false, ErrPredicateChanged
+				return PublicationNotCommitted, true, ErrPredicateChanged
 			}
 		}
 		var came entryNote
@@ -108,4 +111,93 @@ func putBack(parent *openedParent, staged string, put, held entryNote, inject fu
 
 func heldAside(parent *openedParent, staged string, err error) error {
 	return fmt.Errorf("%w: the file that stood there is kept as %s: %w", ErrPredicateChanged, filepath.Join(parent.rootPath, parent.rel, staged), err)
+}
+
+// Noted is what stood at a name when a caller began to compare it.
+type Noted struct{ entry entryNote }
+
+// Present reports whether there was an entry.
+func (n Noted) Present() bool { return n.entry.present }
+
+// Directory reports whether the entry was a directory.
+func (n Noted) Directory() bool {
+	return n.entry.present && n.entry.stat.Mode&unix.S_IFMT == unix.S_IFDIR
+}
+
+// Note looks at a name beneath root. Take it before the comparison it belongs to.
+func Note(root *os.Root, rel string) (Noted, error) {
+	parent, err := parentIn(root, rel)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
+		return Noted{}, nil
+	}
+	if err != nil {
+		return Noted{}, err
+	}
+	defer func() { _ = parent.held.Close() }()
+	entry, err := noteEntry(parent.fd, parent.name)
+	return Noted{entry: entry}, err
+}
+
+// ReplaceNoted publishes a staged file or link at a name in the same folder if
+// what was noted still stands there. Otherwise the name keeps what another
+// program saved and the error is ErrPredicateChanged; the staged entry is gone
+// unless the error names it. The caller synchronizes the folder.
+func ReplaceNoted(root *os.Root, staged, rel string, noted Noted) error {
+	if !noted.Present() {
+		return RenameToFree(root, staged, rel)
+	}
+	parent, err := parentIn(root, rel)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.held.Close() }()
+	name := filepath.Base(staged)
+	_, keep, err := replaceNoted(&parent.openedParent, name, noted.entry, nil)
+	if err != nil && !keep {
+		_ = unix.Unlinkat(parent.fd, name, 0)
+	}
+	return err
+}
+
+// RemoveNoted removes a file or link if it is still what was noted. It is set
+// aside first and put back if it is something else.
+func RemoveNoted(root *os.Root, rel string, noted Noted) error {
+	parent, err := parentIn(root, rel)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.held.Close() }()
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	aside := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".remove"
+	defer HoldStagingBeside(filepath.Join(parent.rootPath, parent.rel), aside)()
+	if err := unix.Renameat(parent.fd, parent.name, parent.fd, aside); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return ErrPredicateChanged
+		}
+		return err
+	}
+	came, err := noteEntry(parent.fd, aside)
+	if err == nil && came.unchanged(noted.entry) {
+		return unix.Unlinkat(parent.fd, aside, 0)
+	}
+	if backErr := renameNoReplace(parent.fd, aside, parent.fd, parent.name); backErr != nil {
+		return heldAside(&parent.openedParent, aside, errors.Join(err, backErr))
+	}
+	return errors.Join(ErrPredicateChanged, err)
+}
+
+type rootParent struct {
+	openedParent
+	held *os.File
+}
+
+func parentIn(root *os.Root, rel string) (rootParent, error) {
+	folder, err := root.Open(filepath.Dir(rel))
+	if err != nil {
+		return rootParent{}, err
+	}
+	return rootParent{openedParent: openedParent{fd: int(folder.Fd()), name: filepath.Base(rel), rootPath: root.Name(), rel: filepath.Dir(rel)}, held: folder}, nil
 }

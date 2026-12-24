@@ -260,11 +260,11 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 		if err := context.Cause(ctx); err != nil {
 			return err
 		}
-		absent, err := txn.verifyRecorded(change)
+		noted, err := txn.verifyRecorded(change)
 		if err != nil {
 			return err
 		}
-		if err := txn.targets.applyPlannedChange(change, absent); err != nil {
+		if err := txn.targets.applyPlannedChange(change, noted); err != nil {
 			return err
 		}
 		if err := txn.reach(StepTargetMutated, pathKey(change.Path)); err != nil {
@@ -279,25 +279,25 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 	return context.Cause(ctx)
 }
 
-// verifyRecorded refuses a target another program changed after it was recorded, and reports whether
-// the target is absent. A directory an earlier change made implicitly has no meaningful recorded
+// verifyRecorded refuses a target another program changed after it was recorded, and returns
+// what it saw there. A directory an earlier change made implicitly has no meaningful recorded
 // state until its own change runs.
-func (txn *Transaction) verifyRecorded(change PlannedChange) (absent bool, err error) {
+func (txn *Transaction) verifyRecorded(change PlannedChange) (fseffect.Noted, error) {
 	if change.Action == ActionNoop || change.Action == ActionMkdir {
-		return false, nil
+		return fseffect.Noted{}, nil
 	}
-	current, err := txn.captureTarget(change.Path)
+	current, noted, err := txn.captureNoted(change.Path)
 	if err != nil {
-		return false, err
+		return noted, err
 	}
 	idx, known := txn.index[change.Path]
 	if !known {
-		return false, fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
+		return noted, fmt.Errorf("checkpoint: unrecorded target %s", pathKey(change.Path))
 	}
 	if !txn.journal.Targets[idx].holds(current) {
-		return false, fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(change.Path))
+		return noted, fmt.Errorf("%w: path %s changed during promotion", ErrStalePreviewTargetChanged, pathKey(change.Path))
 	}
-	return current.Kind == layeredfs.EntryAbsent, nil
+	return noted, nil
 }
 
 func (target targetUndo) holds(current targetImage) bool {
