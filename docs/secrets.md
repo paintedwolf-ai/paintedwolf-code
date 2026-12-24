@@ -26,7 +26,7 @@ Every credential family shares one encrypted document, `{configdir}/credential-v
 The design question is who holds the identity, because whoever holds it can read every credential:
 
 - **macOS:** a random identity in the data-protection Keychain, this device only, never synchronized, readable only by the signed engine helper's private access group. There is no file fallback.
-- **Linux:** a random identity held by the `pw-vault-identity` system service, whose state belongs to no login user. It releases an identity only to a verified engine of the requesting user whose parent is the installed desktop, both running inside the [protected launch](security.md#protected-linux-launch) and matching the root-owned manifest of an active package generation. The NixOS module installs the same service, the protected launcher and the desktop entry that uses it,, trusting exactly the generations its configuration selects.
+- **Linux:** a random identity held by the `pw-vault-identity` system service, whose state belongs to no login user. It releases an identity only to a verified engine of the requesting user whose parent is the installed desktop, both running inside the [protected launch](security.md#protected-linux-launch) and matching the root-owned manifest of an active package generation. The NixOS module installs the same service, the protected launcher and the desktop entry that uses it, trusting the generations its configuration selects.
 - **Development and tests:** a plain identity under the development config root. Shipped builds never select it.
 
 There is no app password, password-wrapped identity or custody transfer, because each would move the key back within reach of same-user programs. A missing or unreachable custodian preserves the encrypted vault and refuses credential operations with a structured code; only an explicit, confirmed reset removes saved credentials, and it never touches projects or history.
@@ -62,7 +62,7 @@ Custody says who supplied a value's current bytes, and so what releasing them re
 
 ## Value, metadata, and reference
 
-Protected bytes live only in the vault. The database holds value-free identity, scope, version, lifecycle and use metadata; ordinary API reads and agent tools never return a value, fragment, hash or derived length.
+A managed secret's bytes live only in the vault. The database holds its value-free identity, scope, version, lifecycle and use metadata; ordinary API reads and agent tools never return a value, fragment, hash or derived length.
 
 Every managed secret other than a jar has a variable name, unique in its scope. In `command` and `verify` it is an unexported shell variable holding the reference; in Python it is in `os.environ`. A variable is opaque: it may flow into a declared credential position (a header, credential flag, body value or an explicitly exported environment value), and computing on it (length, slicing, comparison) is refused with `SECRET_VALUE_OPAQUE`. The value is substituted only at those declared positions, for the services shown on the card.
 
@@ -124,15 +124,17 @@ A person may trust one configured AI provider with credentials. It suppresses th
 
 ### Requests the host composed
 
-Requests the host makes for itself (compaction, titles, summaries) never need a credential, so a detected value is stripped without a card. A held send is never retried at another destination or replaced by a truncated stand-in.
+Requests the host makes for itself (compaction, titles, summaries) never need a credential, so a detected value is stripped without a card. A held send is never retried elsewhere or truncated.
 
 ## Durable and display redaction
 
-Outbound rewriting acts on the provider-bound copy; durable redaction is the commit rule for every stored copy, card or not. Redaction precedes truncation, so a cap cannot cut a value into an unrecognized fragment. Den renders masks only from host metadata, never from marker text. Captures are screened by their owners before publication: terminal grids and browser pixels are masked in place without changing geometry, and a projection that cannot complete suppresses output rather than claiming redaction it did not perform.
+Outbound rewriting acts on the provider-bound copy; durable redaction is the commit rule for every stored copy, card or not. Redaction precedes truncation, so a cap cannot cut a value into an unrecognized fragment. Den renders masks only from host metadata, never from marker text. Captures are screened by their owners before publication: terminal grids and browser pixels are masked in place without changing geometry, and a projection that cannot complete suppresses output.
 
 When a value becomes known after text holding it was stored, a sweep screens every copy of the chat and its workers again. `lycaon/internal/storedtext/stores.yaml` says for each text column how it is rewritten or why not. One matcher screens all copies, so `recall` shows what the transcript shows. Masks keep line breaks, and in output files their length, so citations and byte ranges still hold. Work still open, such as a pending approval or a watch, is screened by the write that ends it.
 
-A chat is recorded as owed before its sweep. The next sweep or start finishes a failed or interrupted one; a chat with a running turn is swept again when that turn ends.
+A chat is recorded as owed before its text changes. The next pass or start finishes a failed or interrupted sweep, and opening the chat finishes it first; a chat with a running turn is swept again when that turn ends.
+
+A value that was only found, not kept as a managed secret, stays with its unfinished sweep: encrypted under a vault key in the owed chat's row, deleted by the write that finishes the last text. Only the sweep reads it. Backups and pre-upgrade copies may hold the ciphertext, never the key. Without the vault nothing is kept, and the sweep still runs.
 
 Not screened again: the user's own files and history, text a person approved or the host will run, permission records and backups.
 
@@ -144,11 +146,11 @@ A capability is active, past its agent-use deadline (agent use stops, human reve
 
 Presence is the only authority over a person-held value's plaintext. A challenge names its purpose (`reveal` or `unlock`) and exact subject; the desktop shell confirms the person through the operating system's presence prompt (Touch ID or the device password on macOS, the polkit authentication agent on Linux) and signs it. The bearer can begin a challenge but never complete one.
 
-**Approval and unlock are separate.** Approval answers where a value may go; the unlock answers whether the vault may hand the person's values out now, for one chat and its workers. A held send needs both, so the person confirms once per sitting rather than once per recipient. An unlock ends after an idle period, after a fixed ceiling, from the composer lock, or when the person steps away; where the platform cannot observe stepping away, presence is unavailable rather than an unlock nothing would end. Unlocks live only in engine memory, so a restart locks every chat.
+**Approval and unlock are separate.** Approval answers where a value may go; the unlock answers whether the vault may hand the person's values out now, for one chat and its workers. A held send needs both, so the person confirms once per sitting rather than once per recipient. An unlock ends after an idle period, after a fixed ceiling, from the composer lock, or when the person steps away; where the platform cannot observe that, presence is unavailable. Unlocks live only in engine memory, so a restart locks every chat.
 
 ## Scanner findings and protection
 
-A secret-scanner finding never becomes a managed secret automatically, because the vault would keep false positives and imply authority the scanner lacks. A secret scanner's own failure output is withheld, since it is a credential inventory by construction.
+A secret-scanner finding never becomes a managed secret automatically; it may be a false positive. A secret scanner's own failure output is withheld, since it is a credential inventory by construction.
 
 ## Credential argument advisories
 

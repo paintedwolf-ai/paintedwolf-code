@@ -19,7 +19,6 @@ import (
 
 type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
-	SessionTreeIDs(ctx context.Context, rootSessionID string) ([]string, error)
 }
 
 type Transcript interface {
@@ -46,9 +45,10 @@ type Transcript interface {
 // StoredText screens the copies a session keeps.
 type StoredText interface {
 	Bind(name string, owner storedtext.Owner)
-	Sweep(ctx context.Context, sessionID string, generation uint64) (int, error)
+	Sweep(ctx context.Context, chat storedtext.Chat) (int, error)
 	OwedNow(ctx context.Context, sessionID string) (string, bool, error)
-	Owed(ctx context.Context) ([]string, error)
+	Unscreened(ctx context.Context, projectID string) ([]string, error)
+	Reopen(ctx context.Context) error
 	SetScreener(ctx context.Context, screen storedtext.Screener) error
 }
 
@@ -136,9 +136,6 @@ func (m *Service) SetStoredText(stored StoredText) {
 func (m *Service) SetScreener(ctx context.Context, screen storedtext.Screener) error {
 	return m.storedText.SetScreener(ctx, screen)
 }
-
-// OwedSweeps lists the chats whose last sweep did not finish.
-func (m *Service) OwedSweeps(ctx context.Context) ([]string, error) { return m.storedText.Owed(ctx) }
 
 // SetSweepEvidence supplies current capability references scoped to the session tree.
 func (m *Service) SetSweepEvidence(evidence func(context.Context, string, string) ([]secretmatch.Remembered, error)) {

@@ -57,6 +57,7 @@ var serveRunners = []serveRunner{
 	{name: "store-integrity-audit"},
 	{name: "managed-secret-maintenance"},
 	{name: "vault-unlock-sweep"},
+	{name: "stored-text-screening"},
 	{name: "watch-scheduler"},
 	{name: "worker-poller"},
 	{name: "scan-runner"},

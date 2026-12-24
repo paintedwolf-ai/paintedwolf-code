@@ -2355,7 +2355,8 @@ type StoreMeta struct {
 type StoredTextScreenings struct {
 	SessionID string `json:"session_id"`
 	Screened  string `json:"screened"`
-	Owed      int64  `json:"owed"`
+	Rewriting int64  `json:"rewriting"`
+	Found     []byte `json:"found"`
 }
 
 type TurnAttemptCloseouts struct {

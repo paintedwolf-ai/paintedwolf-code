@@ -3569,16 +3569,20 @@ CREATE TABLE IF NOT EXISTS fts_maintenance (
     last_optimized_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
--- What was screened again when a secret became known. An owed session has text
--- that no pass has finished with; screened is a digest of the evidence.
+-- What each session's stored text was last screened against, as a digest of the
+-- evidence that a restart restores; empty while a pass is owed. rewriting is set
+-- while a pass is at the session and opens settled worker text to it. The chat's
+-- root keeps in found the secrets that only memory knows, sealed with a key from
+-- the credential vault, until no text is left that needs them.
 CREATE TABLE IF NOT EXISTS stored_text_screenings (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     screened TEXT NOT NULL,
-    owed INTEGER NOT NULL CHECK (owed IN (0, 1))
+    rewriting INTEGER NOT NULL CHECK (rewriting IN (0, 1)),
+    found BLOB
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_stored_text_screenings_owed
-    ON stored_text_screenings(session_id) WHERE owed = 1;
+CREATE INDEX IF NOT EXISTS idx_stored_text_screenings_found
+    ON stored_text_screenings(session_id) WHERE found IS NOT NULL;
 
 -- Per-session prompt compaction projection.
 CREATE TABLE IF NOT EXISTS compaction_views (
@@ -5703,7 +5707,7 @@ BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 -- Only a sweep for newly known secrets rewrites settled text.
 CREATE TRIGGER worker_rounds_text_settled BEFORE UPDATE OF brief, review_subject_json ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.owed = 1)
+        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.rewriting = 1)
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
 -- Messages are immutable; a correction is another message. Sender and
@@ -5736,7 +5740,7 @@ BEGIN SELECT RAISE(ABORT, 'worker messages are immutable'); END;
 -- Only a sweep for newly known secrets rewrites the text.
 CREATE TRIGGER worker_messages_text_immutable BEFORE UPDATE OF body ON worker_messages
 WHEN NOT EXISTS (
-        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.owed = 1)
+        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.rewriting = 1)
 BEGIN SELECT RAISE(ABORT, 'worker messages are immutable'); END;
 
 -- What each recipient session has been shown, per session generation. A page
@@ -5804,7 +5808,7 @@ WHEN NEW.result_id IS NOT OLD.result_id OR NEW.worker_id IS NOT OLD.worker_id
     OR (OLD.change_state != '' AND NEW.change_state = '')
     -- Only a sweep for newly known secrets rewrites the text of an outcome.
     OR (OLD.criteria_outcomes_json != '[]' AND NEW.criteria_outcomes_json IS NOT OLD.criteria_outcomes_json AND NOT EXISTS (
-        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.owed = 1))
+        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.rewriting = 1))
     OR (OLD.criteria_outcomes_json != '[]' AND
         (SELECT json_group_array(json_extract(value, '$.passed')) FROM json_each(NEW.criteria_outcomes_json)) IS NOT
         (SELECT json_group_array(json_extract(value, '$.passed')) FROM json_each(OLD.criteria_outcomes_json)))
@@ -5872,7 +5876,7 @@ ON worker_operations
 BEGIN SELECT RAISE(ABORT, 'operation receipts are immutable'); END;
 -- Only a sweep for newly known secrets rewrites the text.
 CREATE TRIGGER worker_operations_text_immutable BEFORE UPDATE OF receipt_json ON worker_operations
-WHEN NOT EXISTS (SELECT 1 FROM stored_text_screenings s WHERE s.session_id = OLD.session_id AND s.owed = 1)
+WHEN NOT EXISTS (SELECT 1 FROM stored_text_screenings s WHERE s.session_id = OLD.session_id AND s.rewriting = 1)
 BEGIN SELECT RAISE(ABORT, 'operation receipts are immutable'); END;
 
 -- Durable monotonic worker generation triggers on sessions.worker_generation.

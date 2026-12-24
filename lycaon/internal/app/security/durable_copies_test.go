@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -55,18 +54,32 @@ func (r *recordedResults) assertGone(texts ...string) {
 	}
 }
 
-func TestSweepScreensEveryCopyATurnLeaves(t *testing.T) {
-	r := newRecordedResults(t)
-	ctx := t.Context()
-	const (
-		token  = "orchard-copied-token-61fa"
-		first  = "orchard-copied-key-one-5d2c"
-		second = "orchard-copied-key-two-b90e"
-	)
+const (
+	copiedToken  = "orchard-copied-token-61fa"
+	copiedFirst  = "orchard-copied-key-one-5d2c"
+	copiedSecond = "orchard-copied-key-two-b90e"
+)
+
+// turnCopies is what a turn left in every kind of store that keeps its text.
+type turnCopies struct {
+	files map[string]string
+	// structured is the file that holds JSON.
+	structured  string
+	output      sessionstore.ModelOutput
+	workers     *workerrecords.Store
+	coordinator workerrecords.Actor
+	workerID    string
+	messageID   string
+}
+
+func (r *recordedResults) leaveCopies() turnCopies {
+	r.t.Helper()
+	t, ctx := r.t, r.t.Context()
+	const token, first, second = copiedToken, copiedFirst, copiedSecond
 	long := strings.Repeat("public line\n", 20) + "token=" + token + "\n" + first + "\n" + second + "\npublic last line"
 	file := r.retainOutputFile("long-output", long)
 	structured := r.retainOutputFile("long-json", jsonText(t, map[string]any{"stdout": long, "exit_code": 0}))
-	before := map[string]string{file: r.outputFile(file), structured: r.outputFile(structured)}
+	files := map[string]string{file: r.outputFile(file), structured: r.outputFile(structured)}
 
 	turn := r.startTurn()
 	reasoning := jsonText(t, wire.ModelReasoning{Text: "use " + token, Details: []json.RawMessage{json.RawMessage(`{"signature":"signed","text":"use ` + token + `"}`)}})
@@ -113,14 +126,21 @@ func TestSweepScreensEveryCopyATurnLeaves(t *testing.T) {
 	testutil.FailErr(t, "admit a round", err)
 	message, err := workers.AppendMessage(ctx, coordinator, workerrecords.Op{ID: "instruct"}, worker.WorkerID, workerrecords.MessageSpec{Body: "The token is " + token})
 	testutil.FailErr(t, "instruct the worker", err)
+	return turnCopies{files: files, structured: structured, output: output, workers: workers, coordinator: coordinator, workerID: worker.WorkerID, messageID: message.MessageID}
+}
 
+func TestSweepScreensEveryCopyATurnLeaves(t *testing.T) {
+	r := newRecordedResults(t)
+	ctx := t.Context()
+	const token, first, second = copiedToken, copiedFirst, copiedSecond
+	left := r.leaveCopies()
 	r.learn("Copied token", token)
 	r.learn("Copied key", first+"\n"+second)
 	r.service.SweepSessionTree(ctx, "root-1", 1)
 	r.reclaim()
 
 	r.assertGone(token, first, second)
-	for path, was := range before {
+	for path, was := range left.files {
 		now := r.outputFile(path)
 		if len(now) != len(was) {
 			t.Errorf("the output file is %d bytes long, was %d", len(now), len(was))
@@ -137,18 +157,18 @@ func TestSweepScreensEveryCopyATurnLeaves(t *testing.T) {
 		}
 	}
 	var raw json.RawMessage
-	testutil.FailErr(t, "decode the retained JSON", json.Unmarshal([]byte(r.outputFile(structured)), &raw))
+	testutil.FailErr(t, "decode the retained JSON", json.Unmarshal([]byte(r.outputFile(left.structured)), &raw))
 	outputs, err := sessionstore.ReadModelOutputs(ctx, db.New(r.store.DB()), r.dataDir, "root-1")
 	testutil.FailErr(t, "read the model output", err)
-	if len(outputs) != 1 || outputs[0].ID != output.ID || outputs[0].ReasoningJSON != "" || !strings.HasPrefix(outputs[0].Content, "The token is ") {
+	if len(outputs) != 1 || outputs[0].ID != left.output.ID || outputs[0].ReasoningJSON != "" || !strings.HasPrefix(outputs[0].Content, "The token is ") {
 		t.Errorf("the model output became %+v", outputs)
 	}
 	if _, found, err := r.store.Compaction.GetCompactionView(ctx, "root-1"); err != nil || !found {
 		t.Errorf("the compacted view is lost: %v", err)
 	}
-	history, err := workers.History(ctx, coordinator, worker.WorkerID, 0, 10)
+	history, err := left.workers.History(ctx, left.coordinator, left.workerID, 0, 10)
 	testutil.FailErr(t, "read the worker's messages", err)
-	if len(history) != 1 || history[0].ID != message.MessageID || !strings.HasPrefix(history[0].Body, "The token is ") {
+	if len(history) != 1 || history[0].ID != left.messageID || !strings.HasPrefix(history[0].Body, "The token is ") {
 		t.Errorf("the worker's messages became %+v", history)
 	}
 }
@@ -171,63 +191,9 @@ func TestSweepRunsAgainOnceTheTurnHasSettled(t *testing.T) {
 	r.finishTurn(turn)
 	r.service.SweepSettled(ctx, "root-1")
 	r.assertGone(token)
-	if owed, err := r.service.OwedSweeps(ctx); err != nil || len(owed) != 0 {
+	if owed, err := r.store.StoredText.Unscreened(ctx, testdbseed.DefaultProjectID); err != nil || len(owed) != 0 {
 		t.Fatalf("chats %q are still owed a sweep: %v", owed, err)
 	}
-}
-
-func TestAnUnfinishedSweepIsOwedAcrossARestart(t *testing.T) {
-	r := newRecordedResults(t)
-	ctx := t.Context()
-	const token = "orchard-owed-token-c417"
-	handle := r.deliver("root-1", "command", map[string]any{"command": "show token"}, jsonText(t, map[string]any{"exit_code": 0, "stdout": token}))
-	r.learn("Owed token", token)
-	_, err := r.store.DB().ExecContext(ctx, `CREATE TRIGGER refuse_rewrite BEFORE UPDATE ON evidence_records BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-	testutil.FailErr(t, "refuse rewrites", err)
-	r.service.SweepSessionTree(ctx, "root-1", 1)
-	_, err = r.store.DB().ExecContext(ctx, `DROP TRIGGER refuse_rewrite`)
-	testutil.FailErr(t, "allow rewrites", err)
-
-	owed, err := sessionstore.NewSQL(r.store.DB().(db.ReadHandle)).StoredText.Owed(ctx)
-	testutil.FailErr(t, "read owed sweeps", err)
-	if len(owed) != 1 || owed[0] != "root-1" {
-		t.Fatalf("after a restart %q are owed a sweep, want root-1", owed)
-	}
-	if !strings.Contains(strings.Join(r.record("root-1", handle).Body, ""), token) {
-		t.Fatal("fixture did not refuse the rewrite")
-	}
-	r.service.SweepSessionTree(ctx, "root-1", 1)
-	r.reclaim()
-	r.assertGone(token)
-}
-
-// A value from the chat alone is forgotten at a restart. Text stored until it
-// is found again was not screened against it.
-func TestARediscoveredSecretIsScreenedAgain(t *testing.T) {
-	r := newRecordedResults(t)
-	ctx := t.Context()
-	const token = "orchard-found-again-token-90b3"
-	testutil.FailErr(t, "open the chat", r.store.Transcript.AppendMessages(ctx, "root-1", wire.Message{ID: "question", Role: wire.MessageRoleUser, Content: "Hello"}))
-	remember := func() {
-		r.runtime.Harvest.Remember("root-1", secretmatch.Remembered{Name: "found", Secret: token, RuleID: "harvest", Title: "Found value"})
-	}
-	remember()
-	r.service.SweepSessionTree(ctx, "root-1", 1)
-
-	r.runtime.Harvest.Forget("root-1")
-	restarted := sessionstore.NewSQL(r.store.DB().(db.ReadHandle))
-	restarted.SetDataDir(r.dataDir)
-	restarted.StoredText.Bind("messages", noCopies)
-	restarted.StoredText.Bind("command outputs", noCopies)
-	testutil.FailErr(t, "install the screening", restarted.StoredText.SetScreener(ctx, r.runtime.storedTextScreening(r.matcher)))
-	screened := secretmatch.WithAskAttribution(ctx, secretmatch.AskAttribution{RootSessionID: "root-1", SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID})
-	_, err := restarted.StoredText.Sweep(screened, "root-1", 1)
-	testutil.FailErr(t, "sweep without the value", err)
-	testutil.FailErr(t, "store a summary", restarted.Compaction.PutChunkProjection(ctx, "root-1", "question", messageview.ChunkProjection{Revision: "one", Content: "It used " + token}))
-	remember()
-	_, err = restarted.StoredText.Sweep(screened, "root-1", 1)
-	testutil.FailErr(t, "sweep with the value", err)
-	r.assertGone(token)
 }
 
 // The numbers a file-reading tool puts before each line part the bytes of a

@@ -38,8 +38,8 @@ func TestCopiesAreReadOncePerEvidence(t *testing.T) {
 		}
 	}
 	err = sweeper.SetScreener(t.Context(), Screener{
-		Evidence: func(context.Context, string, string) (string, string) { return lasting, passing },
-		Redact:   redact, Blank: redact,
+		Evidence: func(context.Context, string, string) Evidence { return Evidence{Lasting: lasting, Found: passing} },
+		Findings: noFindings{}, Redact: redact, Blank: redact,
 	})
 	testutil.FailErr(t, "install the screening", err)
 	for _, step := range []struct {
@@ -55,7 +55,7 @@ func TestCopiesAreReadOncePerEvidence(t *testing.T) {
 	} {
 		secret, failing, reads = step.secret, step.failing, 0
 		lasting, passing = step.lasting, step.passing
-		if _, err := sweeper.Sweep(t.Context(), "root-1", 1); (err != nil) != step.fails {
+		if _, err := sweeper.Sweep(t.Context(), Chat{RootSessionID: "root-1", Generation: 1, Attribute: same}); (err != nil) != step.fails {
 			t.Fatalf("%s: %v", step.name, err)
 		}
 		if (reads > 0) != step.reads {
@@ -64,13 +64,19 @@ func TestCopiesAreReadOncePerEvidence(t *testing.T) {
 		if got := texts(t, database, `SELECT title FROM sessions WHERE id = 'root-1'`); !slices.Equal(got, []string{step.title}) {
 			t.Errorf("%s: title is %q", step.name, got)
 		}
-		owed, err := sweeper.Owed(t.Context())
-		testutil.FailErr(t, "read owed", err)
+		owed := texts(t, database, `SELECT session_id FROM stored_text_screenings WHERE screened = ''`)
 		if (len(owed) > 0) != step.fails {
 			t.Errorf("%s: owed %q", step.name, owed)
 		}
 	}
 }
+
+func same(ctx context.Context, _ string) context.Context { return ctx }
+
+type noFindings struct{}
+
+func (noFindings) Seal(context.Context, string, string) ([]byte, string, error) { return nil, "", nil }
+func (noFindings) Open(context.Context, string, []byte) error                   { return nil }
 
 func TestScreenJSONKeepsEverythingElse(t *testing.T) {
 	raw := `{"b":1.50, "a\"k":["x","say \"alpha\" & go"],"n":12345678901234567890}`
@@ -146,12 +152,30 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 					exec("empty "+table, `DELETE FROM "`+table+`"`)
 					insert(table, texted())
 				}
+				holdFindings := func() {
+					exec("keep findings", `INSERT INTO stored_text_screenings (session_id, screened, rewriting, found) VALUES ('root-1', 'all', 0, x'01') ON CONFLICT DO UPDATE SET found = x'01'`)
+				}
+				findingsKept := func(when string, want bool) {
+					t.Helper()
+					if kept := len(texts(t, database, `SELECT session_id FROM stored_text_screenings WHERE found IS NOT NULL`)) > 0; kept != want {
+						t.Errorf("%s: findings are kept: %t %s", table, kept, when)
+					}
+				}
+				holdFindings()
+				insert(table, texted())
+				exec("remove one open "+table, `DELETE FROM "`+table+`" WHERE rowid = (SELECT max(rowid) FROM "`+table+`")`)
+				findingsKept("while a row is open", true)
 				before := prepared
 				exec("end "+table, `UPDATE "`+table+`" SET "`+settled+`" = ?`, now)
 				assert("after "+settled, false)
 				if prepared != before+1 {
 					t.Errorf("%s prepared the redactor %d times for one row", table, prepared-before)
 				}
+				findingsKept("after the last open row ended", false)
+				holdFindings()
+				insert(table, texted())
+				exec("remove the open "+table, `DELETE FROM "`+table+`" WHERE "`+settled+`" IS NULL`)
+				findingsKept("after the last open row went", false)
 				set, args := []string{}, []any{}
 				for column, value := range texted() {
 					if column == rows.Session {

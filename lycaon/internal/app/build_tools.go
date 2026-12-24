@@ -456,6 +456,12 @@ func (b *serveBuilder) wireMCP() error {
 		if err := b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript); err != nil {
 			return err
 		}
+		if err := b.registerRecovery(bootrecovery.Entry{
+			Name: "stored-text-screening", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			Run: b.security.ResumeSweeps,
+		}); err != nil {
+			return err
+		}
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))
 			if capabilities != nil {

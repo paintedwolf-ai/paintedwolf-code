@@ -109,7 +109,7 @@ BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 -- Only a sweep for newly known secrets rewrites settled text.
 CREATE TRIGGER worker_rounds_text_settled BEFORE UPDATE OF brief, review_subject_json ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.owed = 1)
+        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.rewriting = 1)
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
 -- Messages are immutable; a correction is another message. Sender and
@@ -142,7 +142,7 @@ BEGIN SELECT RAISE(ABORT, 'worker messages are immutable'); END;
 -- Only a sweep for newly known secrets rewrites the text.
 CREATE TRIGGER worker_messages_text_immutable BEFORE UPDATE OF body ON worker_messages
 WHEN NOT EXISTS (
-        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.owed = 1)
+        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.rewriting = 1)
 BEGIN SELECT RAISE(ABORT, 'worker messages are immutable'); END;
 
 -- What each recipient session has been shown, per session generation. A page
@@ -202,7 +202,7 @@ WHEN NEW.result_id IS NOT OLD.result_id OR NEW.worker_id IS NOT OLD.worker_id
     OR (OLD.change_state != '' AND NEW.change_state = '')
     -- Only a sweep for newly known secrets rewrites the text of an outcome.
     OR (OLD.criteria_outcomes_json != '[]' AND NEW.criteria_outcomes_json IS NOT OLD.criteria_outcomes_json AND NOT EXISTS (
-        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.owed = 1))
+        SELECT 1 FROM stored_text_screenings s JOIN workers w ON w.session_id = s.session_id WHERE w.id = OLD.worker_id AND s.rewriting = 1))
     OR (OLD.criteria_outcomes_json != '[]' AND
         (SELECT json_group_array(json_extract(value, '$.passed')) FROM json_each(NEW.criteria_outcomes_json)) IS NOT
         (SELECT json_group_array(json_extract(value, '$.passed')) FROM json_each(OLD.criteria_outcomes_json)))
@@ -270,5 +270,5 @@ ON worker_operations
 BEGIN SELECT RAISE(ABORT, 'operation receipts are immutable'); END;
 -- Only a sweep for newly known secrets rewrites the text.
 CREATE TRIGGER worker_operations_text_immutable BEFORE UPDATE OF receipt_json ON worker_operations
-WHEN NOT EXISTS (SELECT 1 FROM stored_text_screenings s WHERE s.session_id = OLD.session_id AND s.owed = 1)
+WHEN NOT EXISTS (SELECT 1 FROM stored_text_screenings s WHERE s.session_id = OLD.session_id AND s.rewriting = 1)
 BEGIN SELECT RAISE(ABORT, 'operation receipts are immutable'); END;

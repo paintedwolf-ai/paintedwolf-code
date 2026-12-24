@@ -161,6 +161,7 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 	}
 	store := newStore(writer, reader)
 	store.settled = opts.settled
+	store.settled.truncate = store.RequestWALTruncation
 	if err := bindStoreHealth(store, dbPath); err != nil {
 		_ = reader.Close()
 		_ = writer.Close()

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -34,41 +35,51 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 	if err := service.SetScreener(b.ctx, b.storedTextScreening(matcher)); err != nil {
 		return err
 	}
-	capabilities := b.Capabilities()
-	if capabilities != nil {
-		service.SetSweepEvidence(capabilities.ScreeningValues)
-	}
 	b.transcript.Store(service)
-	if capabilities != nil {
+	b.Harvest.OnFilesChanged(b.sweepProject)
+	if capabilities := b.Capabilities(); capabilities != nil {
+		service.SetSweepEvidence(capabilities.ScreeningValues)
+		// Scheduling runs after writer release and completes within the request drain.
 		capabilities.AddScreeningInvalidationObserver(func(_ context.Context, projectID string) {
-			// Scheduling runs after writer release and completes within the request drain.
-			b.sweepManagedSecretTrees(b.ctx, projectID) //nolint:contextcheck // Committed protection survives request cancellation.
+			b.sweepProject(projectID)
 		})
-		b.sweepManagedSecretTrees(b.ctx, "")
 	}
 	return nil
 }
 
-func (b *Runtime) sweepManagedSecretTrees(ctx context.Context, projectID string) {
-	rows, err := db.New(b.database).ListSessions(ctx)
+// ResumeSweeps announces, before text is served, the sweep of every chat that
+// was not screened to the end against what is known now.
+func (b *Runtime) ResumeSweeps(ctx context.Context) error {
+	service := b.transcript.Load()
+	if err := service.ReopenFindings(ctx); err != nil {
+		return err
+	}
+	projects, err := db.New(b.database).ListScreenedProjects(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "could not refresh managed secret transcript screening", "error", err)
+		return err
+	}
+	for _, projectID := range projects {
+		if err := service.AnnounceSweeps(ctx, projectID, b.Harvest.Advance); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RunSweeps does the announced sweeps.
+func (b *Runtime) RunSweeps(ctx context.Context) error {
+	return b.transcript.Load().SweepAnnounced(ctx)
+}
+
+// sweepProject sweeps a project's chats after a change to its evidence, which
+// outlives the request that made it.
+func (b *Runtime) sweepProject(projectID string) {
+	service := b.transcript.Load()
+	if err := service.AnnounceSweeps(b.ctx, projectID, b.Harvest.Advance); err != nil {
+		slog.WarnContext(b.ctx, "could not find the chats to screen again", "error", err)
 		return
 	}
-	var owed []string
-	if service := b.transcript.Load(); service != nil && projectID == "" {
-		if owed, err = service.OwedSweeps(ctx); err != nil {
-			slog.WarnContext(ctx, "could not read owed secret sweeps", "error", err)
-		}
-	}
-	for _, row := range rows {
-		if row.ParentSessionID.Valid || (projectID != "" && row.ProjectID != projectID) {
-			continue
-		}
-		if slices.Contains(owed, row.ID) || len(b.Capabilities().DurableScreeningValues(row.ProjectID)) > 0 {
-			b.Harvest.Invalidate(row.ID)
-		}
-	}
+	go func() { _ = service.SweepAnnounced(b.ctx) }()
 }
 
 func storedTextRedactor(matcher *secretmatch.Matcher) sessionstore.TextRedactor {
@@ -79,9 +90,10 @@ func storedTextRedactor(matcher *secretmatch.Matcher) sessionstore.TextRedactor 
 // and names that evidence, so a later pass can tell what was already done.
 func (b *Runtime) storedTextScreening(matcher *secretmatch.Matcher) storedtext.Screener {
 	return storedtext.Screener{
-		Evidence: func(ctx context.Context, projectID, sessionID string) (lasting, passing string) {
-			return b.namedEvidence(attributed(ctx, projectID, sessionID), matcher, projectID)
+		Evidence: func(ctx context.Context, projectID, rootSessionID string) storedtext.Evidence {
+			return b.nameEvidence(ctx, matcher, projectID, rootSessionID)
 		},
+		Findings: findings{b},
 		Redact: func(ctx context.Context, projectID, sessionID string) func(string) string {
 			return llm.StorageTextRedactor(attributed(ctx, projectID, sessionID), matcher)
 		},
@@ -97,35 +109,34 @@ func attributed(ctx context.Context, projectID, sessionID string) context.Contex
 	return secretmatch.WithAskAttribution(ctx, attribution)
 }
 
-// namedEvidence digests the evidence that a restart restores apart from the
-// values only this process has seen. Text stored while a value was forgotten
-// was not screened against it.
-func (b *Runtime) namedEvidence(ctx context.Context, matcher *secretmatch.Matcher, projectID string) (lasting, passing string) {
-	kept := map[secretmatch.SecretFingerprint]bool{}
+// nameEvidence digests device-keyed fingerprints, so that no value can be
+// guessed from the name. What only this process has found is named apart: after
+// a restart it would make every chat look unscreened.
+func (b *Runtime) nameEvidence(ctx context.Context, matcher *secretmatch.Matcher, projectID, rootSessionID string) storedtext.Evidence {
+	ignored := maps.Keys(matcher.ClassificationSnapshot(attributed(ctx, projectID, "")))
+	restored := maps.Keys(b.restoredValues(projectID))
+	return storedtext.Evidence{
+		Lasting: nameOf(matcher.CatalogVersion(), slices.Sorted(ignored), slices.Sorted(restored)),
+		Found:   nameFound(b.foundValues(projectID, rootSessionID)),
+	}
+}
+
+func nameOf(parts ...any) string {
+	digest := sha256.New()
+	_, _ = fmt.Fprintf(digest, "%q", parts)
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// restoredValues are the values that a restart brings back by itself.
+func (b *Runtime) restoredValues(projectID string) map[secretmatch.SecretFingerprint]bool {
+	restored := map[secretmatch.SecretFingerprint]bool{}
 	if capabilities := b.Capabilities(); capabilities != nil {
 		for _, value := range capabilities.DurableScreeningValues(projectID) {
-			kept[b.Fingerprinter.Fingerprint(value.Secret)] = true
+			restored[b.Fingerprinter.Fingerprint(value.Secret)] = true
 		}
 	}
 	for _, value := range b.Harvest.FileValues(projectID) {
-		kept[value.Fingerprint] = true
+		restored[value.Fingerprint] = true
 	}
-	known, ignored := matcher.Evidence(ctx)
-	rules := matcher.CatalogVersion()
-	all := sha256.New()
-	_, _ = fmt.Fprintln(all, rules, ignored)
-	seen := 0
-	for _, fingerprint := range known {
-		if kept[fingerprint] {
-			_, _ = fmt.Fprintln(all, fingerprint)
-			continue
-		}
-		seen++
-	}
-	lasting = hex.EncodeToString(all.Sum(nil))
-	if seen == 0 {
-		return lasting, ""
-	}
-	_, _ = fmt.Fprintln(all, known)
-	return lasting, hex.EncodeToString(all.Sum(nil))
+	return restored
 }

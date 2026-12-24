@@ -45,6 +45,7 @@ type recordedResults struct {
 	service *transcript.Service
 	matcher *secretmatch.Matcher
 	dataDir string
+	path    string
 	guard   *hostlock.Claim
 }
 
@@ -55,15 +56,45 @@ func newRecordedResults(t *testing.T) *recordedResults {
 	store.SetDataDir(dataDir)
 	var path string
 	testutil.FailErr(t, "locate database", store.DB().QueryRowContext(t.Context(), `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path))
-	mgr := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-	service := mgr.Runner.Transcript
-	service.SetRedactor(func(ctx context.Context, message wire.Message) (wire.Message, bool) {
-		return llm.RedactMessageForStorage(ctx, matcher, message)
+	r := &recordedResults{t: t, runtime: b, matcher: matcher, dataDir: dataDir, path: path, guard: testdbfixture.ClaimStore(t, path)}
+	r.host(store)
+	return r
+}
+
+func (r *recordedResults) host(store *sessionstore.Repositories) {
+	r.t.Helper()
+	r.store = store
+	r.service = session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry()).Runner.Transcript
+	r.service.SetRedactor(func(ctx context.Context, message wire.Message) (wire.Message, bool) {
+		return llm.RedactMessageForStorage(ctx, r.matcher, message)
 	})
-	service.SetSweepEvidence(b.Capabilities().ScreeningValues)
-	testutil.FailErr(t, "install the screening", service.SetScreener(t.Context(), b.storedTextScreening(matcher)))
+	r.service.SetSweepEvidence(r.runtime.Capabilities().ScreeningValues)
+	testutil.FailErr(r.t, "install the screening", r.service.SetScreener(r.t.Context(), r.runtime.storedTextScreening(r.matcher)))
 	store.StoredText.Bind("command outputs", noCopies)
-	return &recordedResults{t: t, runtime: b, store: store, service: service, matcher: matcher, dataDir: dataDir, guard: testdbfixture.ClaimStore(t, path)}
+}
+
+// restart loses what only memory knew and starts a host on the same store.
+func (r *recordedResults) restart() {
+	r.t.Helper()
+	r.runtime.Harvest.Forget("root-1")
+	store := sessionstore.NewSQL(r.store.DB().(db.ReadHandle))
+	store.SetDataDir(r.dataDir)
+	r.host(store)
+	r.runtime.transcript.Store(r.service)
+}
+
+// resume does what the start of the app does about unfinished sweeps.
+func (r *recordedResults) resume() {
+	r.t.Helper()
+	testutil.FailErr(r.t, "resume the sweeps", r.runtime.ResumeSweeps(r.t.Context()))
+	testutil.FailErr(r.t, "run the sweeps", r.runtime.RunSweeps(r.t.Context()))
+}
+
+// find is a discovery in the chat, which only memory keeps.
+func (r *recordedResults) find(values ...string) {
+	for _, value := range values {
+		r.runtime.Harvest.Remember("root-1", secretmatch.Remembered{Name: "found", Secret: value, RuleID: "harvest", Title: "Found value"})
+	}
 }
 
 func noCopies(context.Context, storedtext.Pass) (int, error) { return 0, nil }

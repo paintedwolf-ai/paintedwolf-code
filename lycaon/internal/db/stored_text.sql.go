@@ -9,13 +9,41 @@ import (
 	"context"
 )
 
-const getSettledOwedStoredTextScreening = `-- name: GetSettledOwedStoredTextScreening :one
+const dropSweepFindings = `-- name: DropSweepFindings :execrows
+UPDATE stored_text_screenings SET found = NULL
+WHERE session_id = ?1 AND found IS NOT NULL
+`
+
+func (q *Queries) DropSweepFindings(ctx context.Context, rootSessionID string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, dropSweepFindings, rootSessionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const endStoredTextScreening = `-- name: EndStoredTextScreening :exec
+UPDATE stored_text_screenings SET screened = ?1, rewriting = 0
+WHERE session_id = ?2
+`
+
+type EndStoredTextScreeningParams struct {
+	Screened  string `json:"screened"`
+	SessionID string `json:"session_id"`
+}
+
+func (q *Queries) EndStoredTextScreening(ctx context.Context, arg EndStoredTextScreeningParams) error {
+	_, err := q.db.ExecContext(ctx, endStoredTextScreening, arg.Screened, arg.SessionID)
+	return err
+}
+
+const getSettledOwedChat = `-- name: GetSettledOwedChat :one
 SELECT s.root_session_id
 FROM sessions s
 WHERE s.id = ?
   AND EXISTS (
     SELECT 1 FROM stored_text_screenings t JOIN sessions member ON member.id = t.session_id
-    WHERE t.owed = 1 AND member.root_session_id = s.root_session_id
+    WHERE t.screened = '' AND member.root_session_id = s.root_session_id
   )
   AND NOT EXISTS (
     SELECT 1 FROM turns JOIN sessions member ON member.id = turns.session_id
@@ -23,61 +51,77 @@ WHERE s.id = ?
   )
 `
 
-func (q *Queries) GetSettledOwedStoredTextScreening(ctx context.Context, id string) (string, error) {
-	row := q.db.QueryRowContext(ctx, getSettledOwedStoredTextScreening, id)
+func (q *Queries) GetSettledOwedChat(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getSettledOwedChat, id)
 	var root_session_id string
 	err := row.Scan(&root_session_id)
 	return root_session_id, err
 }
 
-const getStoredTextScreening = `-- name: GetStoredTextScreening :one
-SELECT s.project_id, CAST(COALESCE(t.screened, '') AS TEXT) AS screened, CAST(COALESCE(t.owed, 0) AS INTEGER) AS owed,
-    CAST(EXISTS (
-        SELECT 1 FROM turns JOIN sessions member ON member.id = turns.session_id
-        WHERE member.root_session_id = s.root_session_id AND turns.status IN ('running', 'recovering')
-    ) AS INTEGER) AS writing
-FROM sessions s LEFT JOIN stored_text_screenings t ON t.session_id = s.id
-WHERE s.id = ?
+const getSweepFindings = `-- name: GetSweepFindings :one
+SELECT found FROM stored_text_screenings WHERE session_id = ?1 AND found IS NOT NULL
 `
 
-type GetStoredTextScreeningRow struct {
+func (q *Queries) GetSweepFindings(ctx context.Context, rootSessionID string) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, getSweepFindings, rootSessionID)
+	var found []byte
+	err := row.Scan(&found)
+	return found, err
+}
+
+const listChatScreenings = `-- name: ListChatScreenings :many
+SELECT s.id, s.project_id, CAST(COALESCE(t.screened, '') AS TEXT) AS screened
+FROM sessions s LEFT JOIN stored_text_screenings t ON t.session_id = s.id
+WHERE s.root_session_id = ?1
+ORDER BY s.id
+`
+
+type ListChatScreeningsRow struct {
+	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
 	Screened  string `json:"screened"`
-	Owed      int64  `json:"owed"`
-	Writing   int64  `json:"writing"`
 }
 
-func (q *Queries) GetStoredTextScreening(ctx context.Context, id string) (GetStoredTextScreeningRow, error) {
-	row := q.db.QueryRowContext(ctx, getStoredTextScreening, id)
-	var i GetStoredTextScreeningRow
-	err := row.Scan(
-		&i.ProjectID,
-		&i.Screened,
-		&i.Owed,
-		&i.Writing,
-	)
-	return i, err
+func (q *Queries) ListChatScreenings(ctx context.Context, rootSessionID string) ([]ListChatScreeningsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatScreenings, rootSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatScreeningsRow
+	for rows.Next() {
+		var i ListChatScreeningsRow
+		if err := rows.Scan(&i.ID, &i.ProjectID, &i.Screened); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const listOwedStoredTextScreenings = `-- name: ListOwedStoredTextScreenings :many
-SELECT DISTINCT s.root_session_id
-FROM stored_text_screenings t JOIN sessions s ON s.id = t.session_id
-WHERE t.owed = 1
+const listScreenedProjects = `-- name: ListScreenedProjects :many
+SELECT DISTINCT project_id FROM sessions ORDER BY project_id
 `
 
-func (q *Queries) ListOwedStoredTextScreenings(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listOwedStoredTextScreenings)
+func (q *Queries) ListScreenedProjects(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listScreenedProjects)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var items []string
 	for rows.Next() {
-		var root_session_id string
-		if err := rows.Scan(&root_session_id); err != nil {
+		var project_id string
+		if err := rows.Scan(&project_id); err != nil {
 			return nil, err
 		}
-		items = append(items, root_session_id)
+		items = append(items, project_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -125,20 +169,97 @@ func (q *Queries) ListSessionOutputFiles(ctx context.Context, sessionID string) 
 	return items, nil
 }
 
-const putStoredTextScreening = `-- name: PutStoredTextScreening :exec
-INSERT INTO stored_text_screenings (session_id, screened, owed)
-SELECT id, ?1, ?2 FROM sessions WHERE id = ?3
-ON CONFLICT(session_id) DO UPDATE SET screened = excluded.screened, owed = excluded.owed
+const listSweepFindings = `-- name: ListSweepFindings :many
+SELECT session_id, found FROM stored_text_screenings WHERE found IS NOT NULL ORDER BY session_id
 `
 
-type PutStoredTextScreeningParams struct {
-	Screened  string `json:"screened"`
-	Owed      int64  `json:"owed"`
+type ListSweepFindingsRow struct {
 	SessionID string `json:"session_id"`
+	Found     []byte `json:"found"`
 }
 
-func (q *Queries) PutStoredTextScreening(ctx context.Context, arg PutStoredTextScreeningParams) error {
-	_, err := q.db.ExecContext(ctx, putStoredTextScreening, arg.Screened, arg.Owed, arg.SessionID)
+func (q *Queries) ListSweepFindings(ctx context.Context) ([]ListSweepFindingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSweepFindings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSweepFindingsRow
+	for rows.Next() {
+		var i ListSweepFindingsRow
+		if err := rows.Scan(&i.SessionID, &i.Found); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnscreenedChats = `-- name: ListUnscreenedChats :many
+SELECT DISTINCT s.root_session_id
+FROM sessions s LEFT JOIN stored_text_screenings t ON t.session_id = s.id
+WHERE s.project_id = ?1 AND (t.session_id IS NULL OR t.screened <> ?2)
+ORDER BY s.root_session_id
+`
+
+type ListUnscreenedChatsParams struct {
+	ProjectID string `json:"project_id"`
+	Screened  string `json:"screened"`
+}
+
+func (q *Queries) ListUnscreenedChats(ctx context.Context, arg ListUnscreenedChatsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUnscreenedChats, arg.ProjectID, arg.Screened)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var root_session_id string
+		if err := rows.Scan(&root_session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, root_session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const oweStoredTextScreening = `-- name: OweStoredTextScreening :exec
+INSERT INTO stored_text_screenings (session_id, screened, rewriting)
+SELECT id, '', 0 FROM sessions WHERE id = ?1
+ON CONFLICT(session_id) DO UPDATE SET screened = ''
+`
+
+func (q *Queries) OweStoredTextScreening(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, oweStoredTextScreening, sessionID)
+	return err
+}
+
+const putSweepFindings = `-- name: PutSweepFindings :exec
+INSERT INTO stored_text_screenings (session_id, screened, rewriting, found)
+SELECT id, '', 0, ?1 FROM sessions WHERE id = ?2
+ON CONFLICT(session_id) DO UPDATE SET found = excluded.found
+`
+
+type PutSweepFindingsParams struct {
+	Found         []byte `json:"found"`
+	RootSessionID string `json:"root_session_id"`
+}
+
+func (q *Queries) PutSweepFindings(ctx context.Context, arg PutSweepFindingsParams) error {
+	_, err := q.db.ExecContext(ctx, putSweepFindings, arg.Found, arg.RootSessionID)
 	return err
 }
 
@@ -197,4 +318,22 @@ func (q *Queries) ReplacePendingCompactionViewText(ctx context.Context, arg Repl
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const startStoredTextScreening = `-- name: StartStoredTextScreening :one
+UPDATE stored_text_screenings SET rewriting = 1 WHERE stored_text_screenings.session_id = ?1
+RETURNING CAST(EXISTS (
+    SELECT 1 FROM sessions swept
+    JOIN sessions member ON member.root_session_id = swept.root_session_id
+    JOIN turns ON turns.session_id = member.id
+    WHERE swept.id = stored_text_screenings.session_id
+      AND turns.status IN ('running', 'recovering')
+) AS INTEGER) AS writing
+`
+
+func (q *Queries) StartStoredTextScreening(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, startStoredTextScreening, sessionID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

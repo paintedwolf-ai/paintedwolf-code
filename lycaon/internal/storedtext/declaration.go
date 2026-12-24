@@ -70,6 +70,11 @@ func (r Rows) settling(table string) db.SettledText {
 	return db.SettledText{Table: table, Session: r.Session, Settled: r.Settled, Open: r.Open, Text: r.Text, JSON: r.JSON}
 }
 
+// open selects the rows that the write which ends them will screen.
+func (r Rows) open() string {
+	return `"` + r.Session + `" = ?1 AND NOT (` + r.settling("").Ended("") + `)`
+}
+
 // Columns lists every column the table declares, repeats included.
 func (t Table) Columns() []string {
 	left := t.Unscreened

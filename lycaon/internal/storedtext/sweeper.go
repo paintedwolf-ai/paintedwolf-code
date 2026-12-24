@@ -15,14 +15,43 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
+// Evidence names, without holding a value, what text is screened against.
+type Evidence struct {
+	// Lasting covers the rules and the values that a restart restores.
+	Lasting string
+	// Found covers the values that only memory knows; empty without any.
+	Found string
+}
+
 // Screener is the policy and the evidence that apply to one session now.
 type Screener struct {
-	// Evidence digests the rules with the evidence that a restart keeps, and
-	// with all of it when some is lost then. Only a sweep needs to name it.
-	Evidence func(ctx context.Context, projectID, sessionID string) (lasting, passing string)
+	// Evidence is the same for every session of a chat. Without a chat it has
+	// nothing found.
+	Evidence func(ctx context.Context, projectID, rootSessionID string) Evidence
+	Findings Findings
 	// Redact masks every known secret and keeps the line breaks. Blank masks
 	// them at their own length, so no line or byte moves.
 	Redact, Blank func(ctx context.Context, projectID, sessionID string) func(string) string
+}
+
+// Findings keeps the values that only memory knows while a sweep needs them.
+type Findings interface {
+	// Seal encrypts those of a chat and names them as Evidence.Found does.
+	Seal(ctx context.Context, projectID, rootSessionID string) (sealed []byte, found string, err error)
+	// Open returns sealed ones to memory. ErrUnreadable means no key opens them.
+	Open(ctx context.Context, rootSessionID string, sealed []byte) error
+}
+
+// ErrUnreadable reports findings that the present key does not open.
+var ErrUnreadable = errors.New("the findings were sealed with another key")
+
+// Chat is a session tree to sweep.
+type Chat struct {
+	RootSessionID string
+	// Generation orders the evidence of passes over the tree.
+	Generation uint64
+	// Attribute adds the evidence scoped to one of its sessions.
+	Attribute func(ctx context.Context, sessionID string) context.Context
 }
 
 // Pass is one screening of the copies one session holds.
@@ -43,13 +72,14 @@ type Sweeper struct {
 	screen   Screener
 	owners   map[string]Owner
 	keys     map[string][]string
-	// passing is the evidence each session was last screened against that a
-	// restart loses, so it is not stored.
-	passing map[string]string
+	// found is what each session was last screened against that only memory
+	// knows. opened are the chats whose kept findings are in memory.
+	found  map[string]string
+	opened map[string]bool
 }
 
 func New(database db.ReadHandle) *Sweeper {
-	return &Sweeper{database: database, owners: map[string]Owner{}, keys: map[string][]string{}, passing: map[string]string{}}
+	return &Sweeper{database: database, owners: map[string]Owner{}, keys: map[string][]string{}, found: map[string]string{}, opened: map[string]bool{}}
 }
 
 // SetScreener installs the policy for sweeps and for the writes that settle a
@@ -96,15 +126,9 @@ func (s *Sweeper) Unbound() []string {
 	return slices.DeleteFunc(Declared().Owners(), func(name string) bool { return s.owners[name] != nil })
 }
 
-// Sweep screens every copy the session holds and returns how many it rewrote.
-// A failed or stopped pass stays recorded as owed. Recording that takes the
-// writer, so a row that ended without this evidence is there to be read.
-func (s *Sweeper) Sweep(ctx context.Context, sessionID string, generation uint64) (int, error) {
-	began, err := s.begin(ctx, sessionID)
-	if err != nil || began.current {
-		return 0, err
-	}
-	pass := Pass{SessionID: sessionID, Generation: generation, Redact: began.redact, Blank: began.blank}
+// screenCopies screens every copy the session holds and returns how many it
+// rewrote.
+func (s *Sweeper) screenCopies(ctx context.Context, pass Pass) (int, error) {
 	rewritten := 0
 	var failed error
 	note := func(name string, n int, err error) {
@@ -133,13 +157,17 @@ func (s *Sweeper) Sweep(ctx context.Context, sessionID string, generation uint64
 		n, err := owner(ctx, pass)
 		note(name, n, err)
 	}
-	if database, ok := s.database.(*db.Store); ok && rewritten > 0 {
+	if rewritten > 0 {
+		s.dropOldPages()
+	}
+	return rewritten, errors.Join(failed, ctx.Err())
+}
+
+// dropOldPages retires the page images that still hold replaced text.
+func (s *Sweeper) dropOldPages() {
+	if database, ok := s.database.(*db.Store); ok {
 		database.RequestWALTruncation()
 	}
-	if err := errors.Join(failed, ctx.Err()); err != nil {
-		return rewritten, err
-	}
-	return rewritten, s.finish(ctx, sessionID, began)
 }
 
 // sweepRows finds the rows to change in a read snapshot, so that only those
@@ -150,7 +178,7 @@ func (s *Sweeper) sweepRows(ctx context.Context, table string, rows Rows, pass P
 		return 0, err
 	}
 	columns := rows.columns()
-	found, err := s.hits(ctx, table, keys, columns, rows, pass)
+	found, err := s.hits(ctx, table, keys, columns, rows, rows.where(), pass)
 	if err != nil {
 		return 0, err
 	}
@@ -171,13 +199,13 @@ func (s *Sweeper) sweepRows(ctx context.Context, table string, rows Rows, pass P
 	return rewritten, failed
 }
 
-func (s *Sweeper) hits(ctx context.Context, table string, keys, columns []string, rows Rows, pass Pass) ([][]any, error) {
+func (s *Sweeper) hits(ctx context.Context, table string, keys, columns []string, rows Rows, where string, pass Pass) ([][]any, error) {
 	tx, err := s.database.BeginReadTx(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	result, err := tx.QueryContext(ctx, `SELECT `+quoted(append(slices.Clone(keys), columns...))+` FROM "`+table+`" WHERE `+rows.where(), pass.SessionID) //nolint:gosec // Only declared identifiers form the statement.
+	result, err := tx.QueryContext(ctx, `SELECT `+quoted(append(slices.Clone(keys), columns...))+` FROM "`+table+`" WHERE `+where, pass.SessionID) //nolint:gosec // Only declared identifiers form the statement.
 	if err != nil {
 		return nil, err
 	}

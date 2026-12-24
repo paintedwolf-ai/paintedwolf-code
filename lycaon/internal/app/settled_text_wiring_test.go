@@ -16,6 +16,7 @@ import (
 // The write that ends a row asks the whole matcher while it holds the only
 // writer, here with changes of its own already made.
 func TestBuildScreensRowsInTheWriteThatEndsThem(t *testing.T) {
+	testutil.SkipIfShort(t, "assembles the full app graph")
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 	root, err := filepath.EvalSymlinks(t.TempDir())

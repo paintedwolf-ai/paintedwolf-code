@@ -560,6 +560,7 @@ tables:
       last_started_at]
   stored_text_screenings:
     record: [screened]
+    sealed: [found]
   store_meta:
     record: [key, value]
   turn_attempt_closeouts:
