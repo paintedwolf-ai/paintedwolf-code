@@ -2,8 +2,10 @@ package packageexec
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -41,6 +43,10 @@ type manager struct {
 	RegistryFiles []registryFile `yaml:"registry_files"`
 	// ScopeEnvironment names the variable for the registry of one name scope.
 	ScopeEnvironment string `yaml:"scope_environment"`
+	// RegistryEnvironment are variables, in lower case, that name registries.
+	RegistryEnvironment []string `yaml:"registry_environment"`
+	// SettingsFlags name another settings file.
+	SettingsFlags []string `yaml:"settings_flags"`
 	// registryHosts is resolved from Registry at load.
 	registryHosts []string
 }
@@ -174,23 +180,25 @@ func (c *catalog) classify(stages []exec.Stage) (*Execution, bool) {
 	if c == nil {
 		return nil, false
 	}
-	matches := c.classifyStages(stages, 0)
+	matches := c.classifyStages(stages, nil, 0)
 	if len(matches) == 0 {
 		return nil, false
 	}
 	return executionFromMatches(matches)
 }
 
-func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
+func (c *catalog) classifyStages(stages []exec.Stage, variables []string, depth int) []classified {
 	if depth > 4 {
 		return nil
 	}
 	var matches []classified
 	for _, stage := range stages {
 		executable := filepath.Base(strings.TrimSpace(stage.Name))
+		variables := slices.AppendSeq(slices.Clone(variables), maps.Keys(stage.Env))
 		matched := false
 		for _, candidate := range c.byExecutable[executable] {
 			if found, ok := classifyRule(candidate, stage.Args); ok {
+				found.unreadSource = found.manager.unreadRegistrySource(variables, stage.Args)
 				matches = append(matches, found)
 				matched = true
 				break
@@ -200,7 +208,14 @@ func (c *catalog) classifyStages(stages []exec.Stage, depth int) []classified {
 			continue
 		}
 		if inner, ok := unwrapStage(c.wrappers[executable], stage.Args); ok {
-			matches = append(matches, c.classifyStages(inner, depth+1)...)
+			if c.wrappers[executable].Mode == "command_after_options_and_assignments" {
+				for _, arg := range stage.Args {
+					if key, _, assigned := strings.Cut(arg, "="); assigned {
+						variables = append(variables, key)
+					}
+				}
+			}
+			matches = append(matches, c.classifyStages(inner, variables, depth+1)...)
 		}
 	}
 	return matches
@@ -304,6 +319,8 @@ type classified struct {
 	registryAddresses []string
 	// replacesDefault reports that one of them replaces the default registry.
 	replacesDefault bool
+	// unreadSource is a variable or flag that may name a registry unseen.
+	unreadSource string
 }
 
 func classifyRule(candidate compiledRule, args []string) (classified, bool) {
@@ -349,9 +366,16 @@ func classifyRule(candidate compiledRule, args []string) (classified, bool) {
 				i++
 				value = rest[i]
 			}
-			if host := registryHost(value); host != "" {
-				registryHosts = append(registryHosts, host)
-				registryAddresses = append(registryAddresses, strings.TrimSpace(value))
+			if value = strings.TrimSpace(value); value != "" {
+				if host := registryHost(value); host != "" {
+					registryHosts = append(registryHosts, host)
+				}
+				address, err := pkgregistry.Address(value)
+				if err != nil {
+					// A folder or a configured name: not public, and shown by its flag.
+					address = "named with " + key
+				}
+				registryAddresses = append(registryAddresses, address)
 				if _, added := addedRegistryFlags[key]; !added {
 					replacesDefault = true
 				}

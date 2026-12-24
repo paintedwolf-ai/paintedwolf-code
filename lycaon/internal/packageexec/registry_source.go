@@ -159,6 +159,9 @@ func (m classified) settleRegistries(settings registrySettings, unknown *Registr
 			fallback = address
 		}
 	}
+	if m.unreadSource != "" {
+		unknown = &RegistryRefusal{Reason: RegistryUnreadable, Manager: m.manager.ID, File: m.unreadSource, Flag: m.rule.registryFlag(false)}
+	}
 	if unknown != nil {
 		// The command settles the default registry. A scope may still have its own.
 		if !m.replacesDefault {
@@ -210,6 +213,27 @@ func (m classified) settleRegistries(settings registrySettings, unknown *Registr
 		}
 	}
 	return registries, environment, nil
+}
+
+// unreadRegistrySource returns the variable or flag with which a command may
+// name a registry the host does not read.
+func (m manager) unreadRegistrySource(variables, args []string) string {
+	for _, variable := range variables {
+		lower := strings.ToLower(variable)
+		scoped := strings.HasPrefix(lower, "npm_config_@") && m.ScopeEnvironment != ""
+		if scoped || slices.Contains(m.RegistryEnvironment, lower) {
+			return variable
+		}
+	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if key, _, _ := strings.Cut(arg, "="); slices.Contains(m.SettingsFlags, key) {
+			return key
+		}
+	}
+	return ""
 }
 
 // registryFlag is the first flag with which the command names a registry:

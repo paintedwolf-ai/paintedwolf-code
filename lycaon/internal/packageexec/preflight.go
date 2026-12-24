@@ -5,6 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -73,7 +74,20 @@ func (s *Service) classifyArgs(args map[string]any) (*Execution, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return s.catalog.classify(plan.Stages)
+	stages := slices.Clone(plan.Stages)
+	if env, ok := args["env"].(map[string]any); ok {
+		for i := range stages {
+			merged := maps.Clone(stages[i].Env)
+			if merged == nil {
+				merged = map[string]string{}
+			}
+			for name, value := range env {
+				merged[name], _ = value.(string)
+			}
+			stages[i].Env = merged
+		}
+	}
+	return s.catalog.classify(stages)
 }
 
 // ClassifyTerminalInput identifies package execution in PTY input.

@@ -56,6 +56,8 @@ token_files:
 # project. Reader `none` refuses the run while the file exists. An
 # `added_registry_flags` entry searches beside the default registry.
 # `scope_environment` is the variable that names the registry of one name scope.
+# `registry_environment` (any letter case) and `settings_flags` name registries or
+# settings files the host does not read, so the command has to name the registry.
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package
 # action's boundary allows them.
@@ -70,6 +72,8 @@ managers:
     registry_files:
       - {path: "~/.npmrc", reader: npmrc}
       - {path: .npmrc, reader: npmrc}
+    registry_environment: [npm_config_registry, npm_config_userconfig, npm_config_globalconfig]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: npx
         operation: remote_execute
@@ -110,6 +114,8 @@ managers:
     registry_files:
       - {path: "~/.npmrc", reader: npmrc}
       - {path: .npmrc, reader: npmrc}
+    registry_environment: [npm_config_registry, npm_config_userconfig, npm_config_globalconfig]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: pnpx
         operation: remote_execute
@@ -146,6 +152,8 @@ managers:
       - {path: .npmrc, reader: npmrc}
       - {path: "~/.yarnrc.yml", reader: yarnrc}
       - {path: .yarnrc.yml, reader: yarnrc}
+    registry_environment: [npm_config_registry, npm_config_userconfig, npm_config_globalconfig, yarn_registry, yarn_npm_registry_server, yarn_rc_filename]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: yarn
         verbs: [dlx]
@@ -170,6 +178,8 @@ managers:
       - {path: .npmrc, reader: npmrc}
       - {path: "~/.bunfig.toml", reader: bunfig}
       - {path: bunfig.toml, reader: bunfig}
+    registry_environment: [npm_config_registry, npm_config_userconfig, npm_config_globalconfig, bun_config_registry]
+    settings_flags: [--userconfig, --globalconfig]
     commands:
       - executable: bunx
         operation: remote_execute
@@ -203,6 +213,7 @@ managers:
       - {path: "~/.config/pip/pip.conf", reader: pip}
       - {path: "~/.pip/pip.conf", reader: pip}
       - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
+    registry_environment: [pip_index_url, pip_extra_index_url, pip_find_links, pip_config_file]
     commands:
       - executable: pip
         verbs: [install]
@@ -317,6 +328,7 @@ managers:
       - {path: "~/.config/pip/pip.conf", reader: pip}
       - {path: "~/.pip/pip.conf", reader: pip}
       - {path: "~/Library/Application Support/pip/pip.conf", reader: pip}
+    registry_environment: [pip_index_url, pip_extra_index_url, pip_find_links, pip_config_file]
     commands:
       - executable: pipx
         verbs: [run]
@@ -330,6 +342,8 @@ managers:
     system: PYPI
     spec_syntax: double_equals
     registry: pypi
+    registry_environment: [uv_index_url, uv_extra_index_url, uv_default_index, uv_index, uv_config_file]
+    settings_flags: [--config-file]
     commands:
       - executable: uvx
         operation: remote_execute

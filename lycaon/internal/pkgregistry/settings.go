@@ -41,7 +41,7 @@ func ParseNpmrc(raw []byte) (Settings, error) {
 			}
 			continue
 		}
-		address, err := registryAddress(value)
+		address, err := Address(value)
 		if err != nil {
 			return Settings{}, err
 		}
@@ -85,14 +85,14 @@ func ParsePipConfig(raw []byte) (Settings, error) {
 			if value == "" {
 				continue
 			}
-			address, err := registryAddress(value)
+			address, err := Address(value)
 			if err != nil || (out.Default != "" && out.Default != address) {
 				return Settings{}, ErrUnreadableSettings
 			}
 			out.Default = address
 		case "extra-index-url", "find-links":
 			for _, item := range strings.Fields(value) {
-				address, err := registryAddress(item)
+				address, err := Address(item)
 				if err != nil {
 					return Settings{}, err
 				}
@@ -122,8 +122,8 @@ func unquoted(value string) string {
 	return value
 }
 
-// registryAddress accepts a plain web address and drops a sign-in from it.
-func registryAddress(raw string) (string, error) {
+// Address reads a registry address and drops a sign-in from it.
+func Address(raw string) (string, error) {
 	if strings.Contains(raw, "${") {
 		return "", ErrUnreadableSettings
 	}
@@ -189,7 +189,7 @@ func settingsFrom(fallback string, scopes map[string]string) (Settings, error) {
 	out := Settings{Scopes: map[string]string{}}
 	var err error
 	if fallback != "" {
-		if out.Default, err = registryAddress(fallback); err != nil {
+		if out.Default, err = Address(fallback); err != nil {
 			return Settings{}, err
 		}
 	}
@@ -197,7 +197,7 @@ func settingsFrom(fallback string, scopes map[string]string) (Settings, error) {
 		if named == "" {
 			continue
 		}
-		if out.Scopes[scope], err = registryAddress(named); err != nil {
+		if out.Scopes[scope], err = Address(named); err != nil {
 			return Settings{}, err
 		}
 	}
