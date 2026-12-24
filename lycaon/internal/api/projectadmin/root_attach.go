@@ -137,7 +137,11 @@ func (s *Roots) afterRootAttached(ctx context.Context, projectID, workspacePath 
 		}
 	}
 	s.Sessions.Catalog.InvalidateEffectiveCatalog(projectID)
-	if s.ProjectRules != nil && len(overlayPaths) > 0 && requestscope.ProjectSurfaceApplies(s.Settings, p, projectcontrib.SurfaceProjectSettings) {
+	rulesApply, err := requestscope.ProjectSurfaceApplies(s.Settings, p, projectcontrib.SurfaceProjectSettings)
+	if err != nil {
+		slog.WarnContext(ctx, "read project trust on root attach", "paths", overlayPaths, "err", err)
+	}
+	if s.ProjectRules != nil && len(overlayPaths) > 0 && rulesApply {
 		if err := s.ProjectRules.WarmOverlays(overlayPaths); err != nil {
 			slog.WarnContext(ctx, "warm project rules overlay on root attach", "paths", overlayPaths, "err", err)
 		}

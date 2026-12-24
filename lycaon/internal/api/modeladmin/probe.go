@@ -14,6 +14,9 @@ import (
 )
 
 func (s *Handler) TestProvider(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	id := chi.URLParam(r, "provider_id")
 	entry, exists := s.service.Catalog.Get(id)
 	if !exists {
@@ -72,6 +75,9 @@ func classifyProviderProbeError(err error, requiresAPIKey bool) (wire.ApiErrorCo
 }
 
 func (s *Handler) RefreshModels(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	id := strings.TrimSpace(chi.URLParam(r, "provider_id"))
 	entry, ok := s.service.Catalog.Get(id)
 	if !ok {

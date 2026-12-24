@@ -57,8 +57,14 @@ func (s *Projects) HandleGetProjectAgentContext(w http.ResponseWriter, r *http.R
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	result.InstructionsEnabled = s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceAgentsMD, *p)
-	result.SkillsEnabled = s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceSkills, *p)
+	if result.InstructionsEnabled, err = s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceAgentsMD, *p); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if result.SkillsEnabled, err = s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceSkills, *p); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	if result.InstructionsEnabled {
 		for _, item := range chain {
 			result.Instructions = append(result.Instructions, wire.AgentContextInstruction{Path: item.Path})

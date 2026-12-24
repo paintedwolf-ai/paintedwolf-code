@@ -26,7 +26,7 @@ type EventPublisher interface {
 }
 
 type Enablement interface {
-	Enabled() bool
+	Enabled() (bool, error)
 	PutEnabled(bool) error
 }
 
@@ -85,8 +85,6 @@ func NewService(ctx context.Context, deps Dependencies) *Service {
 		events: deps.Events, settings: deps.Settings, logger: logger, jobs: fileJobs{scheduler: scheduler, dedicated: dedicated}, ctx: ctx, cancel: cancel}
 }
 
-func (s *Service) Enabled() bool { return s.settings == nil || s.settings.Enabled() }
-
 func (s *Service) TargetKey(target Target) string {
 	descriptor, err := json.Marshal(struct {
 		Version                                  int
@@ -102,10 +100,14 @@ func (s *Service) admissionError() error {
 	if s.stopped || s.ctx.Err() != nil {
 		return ErrStopped
 	}
-	if !s.Enabled() {
-		return ErrDisabled
+	if s.settings == nil {
+		return nil
 	}
-	return nil
+	enabled, err := s.settings.Enabled()
+	if err == nil && !enabled {
+		err = ErrDisabled
+	}
+	return err
 }
 
 func (s *Service) Request(ctx context.Context, target Target, trigger string) (Briefing, error) {

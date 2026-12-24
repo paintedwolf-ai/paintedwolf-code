@@ -69,10 +69,10 @@ func TestProviderPromptAgainstStubBackend(t *testing.T) {
 	testutil.FailErr(t, "llm.NewRegistry failed", err)
 	policy, err := llm.NewPolicyStoreAt(filepath.Join(tmp, "model-policy.yaml"))
 	testutil.FailErr(t, "llm.NewPolicyStoreAt failed", err)
-	policy.PutGlobal(llm.ModelPolicy{
+	policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "test-openai", Model: "gpt-test"},
 		Lite:        llm.ModelRef{ProviderID: "test-openai", Model: "gpt-test"},
-	})
+	}))
 
 	svc := &llm.Service{
 		Catalog:     catalog,

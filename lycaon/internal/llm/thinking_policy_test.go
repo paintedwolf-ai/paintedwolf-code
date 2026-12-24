@@ -14,11 +14,11 @@ func TestThinkingPolicyLayersAndRemoval(t *testing.T) {
 	testutil.FailErr(t, "create policy", err)
 	global := modelcall.ThinkingOverride{ProviderID: "one", Model: "shared", Mode: "fixed", Effort: "high"}
 	other := modelcall.ThinkingOverride{ProviderID: "two", Model: "shared", Mode: "fixed", Effort: "low"}
-	testutil.FailErr(t, "save device", store.PutGlobal(ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{global, other}}))
+	testutil.FailErr(t, "save device", store.Update(SettingsScopeGlobal, "", testutil.SetTo(ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{global, other}})))
 	primary, active := t.TempDir(), t.TempDir()
 	project := global
 	project.Mode, project.Effort = "application", ""
-	testutil.FailErr(t, "save thinking-only project", store.PutProject(primary, ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{project}}))
+	testutil.FailErr(t, "save thinking-only project", store.Update(SettingsScopeProject, primary, testutil.SetTo(ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{project}})))
 	got, err := store.GetForProjectRoots([]string{primary, active})
 	testutil.FailErr(t, "resolve roots", err)
 	if !reflect.DeepEqual(got.ThinkingOverrides, []modelcall.ThinkingOverride{project, other}) {
@@ -26,7 +26,7 @@ func TestThinkingPolicyLayersAndRemoval(t *testing.T) {
 	}
 	activeOverride := global
 	activeOverride.Effort = "max"
-	testutil.FailErr(t, "save active project", store.PutProject(active, ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{activeOverride}}))
+	testutil.FailErr(t, "save active project", store.Update(SettingsScopeProject, active, testutil.SetTo(ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{activeOverride}})))
 	got, err = store.GetForProjectRoots([]string{primary, active})
 	testutil.FailErr(t, "resolve active", err)
 	if got.ThinkingOverrides[0].Effort != "max" {
@@ -35,7 +35,7 @@ func TestThinkingPolicyLayersAndRemoval(t *testing.T) {
 	empty := []modelcall.ThinkingOverride{}
 	current, err := store.Overlay(SettingsScopeProject, active)
 	testutil.FailErr(t, "read active overlay", err)
-	testutil.FailErr(t, "remove active override", store.PutProject(active, applyPolicyPatch(current, ModelPolicyPatch{ThinkingOverrides: &empty})))
+	testutil.FailErr(t, "remove active override", store.Update(SettingsScopeProject, active, testutil.SetTo(applyPolicyPatch(current, ModelPolicyPatch{ThinkingOverrides: &empty}))))
 	got = mustPolicy(t, store, SettingsScopeProject, active)
 	if got.ThinkingOverrides[0].Effort != "high" {
 		t.Fatalf("removal did not inherit device: %+v", got)
@@ -107,7 +107,7 @@ func TestThinkingPolicyCanRemoveStaleEntriesIndividually(t *testing.T) {
 	second := modelcall.ThinkingOverride{ProviderID: "gone-two", Model: "m", Mode: "fixed", Effort: "high"}
 	store, err := NewPolicyStoreAt(filepath.Join(t.TempDir(), "model-policy.yaml"))
 	testutil.FailErr(t, "create editable policy", err)
-	testutil.FailErr(t, "save stale overrides", store.PutGlobal(ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{first, second}}))
+	testutil.FailErr(t, "save stale overrides", store.Update(SettingsScopeGlobal, "", testutil.SetTo(ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{first, second}})))
 	service := &Service{Policy: store}
 	remaining := []modelcall.ThinkingOverride{second}
 	testutil.FailErr(t, "remove one unavailable override", service.ApplyModelPolicy(t.Context(), SettingsScopeGlobal, "", ModelPolicyPatch{ThinkingOverrides: &remaining}))

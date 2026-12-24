@@ -18,7 +18,13 @@ func wireFileBriefings(b *serveBuilder, deps *api.Dependencies) error {
 		return fmt.Errorf("file briefing config: %w", err)
 	}
 	fileBriefingStore := filebriefing.NewSQL(b.storage.Database)
-	if b.settings.Service != nil && b.settings.Service.FileSummaries != nil && !b.settings.Service.FileSummaries.Enabled() {
+	enabled := true
+	if b.settings.Service != nil && b.settings.Service.FileSummaries != nil {
+		if enabled, err = b.settings.Service.FileSummaries.Enabled(); err != nil {
+			return err
+		}
+	}
+	if !enabled {
 		if err := fileBriefingStore.Clear(b.startup.ctx); err != nil {
 			return fmt.Errorf("clear disabled file briefings: %w", err)
 		}

@@ -22,7 +22,16 @@ func (s *Suggestions) HandleGetExtensionSuggestions(w http.ResponseWriter, r *ht
 		return
 	}
 	p, err := s.Projects.Get(r.Context(), projectID)
-	if err == nil && p != nil && !s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, *p) {
+	if err != nil {
+		s.responses.ProjectRegistryError(w, r, err)
+		return
+	}
+	applies, err := s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, *p)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if !applies {
 		httpio.WriteJSON(w, http.StatusOK, wire.ExtensionSuggestionsResponse{
 			ProjectID:          projectID,
 			SuggestionRevision: extpacks.SuggestionRevision(extpacks.EmptySuggestion()),
@@ -69,7 +78,12 @@ func (s *Suggestions) HandleAcceptExtensionSuggestions(w http.ResponseWriter, r 
 		s.responses.ProjectRegistryError(w, r, err)
 		return
 	}
-	if !requestscope.ProjectSurfaceApplies(s.Settings, p, projectcontrib.SurfaceExtensionSuggestions) {
+	applies, err := requestscope.ProjectSurfaceApplies(s.Settings, p, projectcontrib.SurfaceExtensionSuggestions)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if !applies {
 		s.responses.Fail(w, wire.ApiErrorCodeTrustSurfaceOff,
 			"suggested extensions are off — open Trust and turn them on")
 		return

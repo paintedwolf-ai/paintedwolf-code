@@ -8,10 +8,17 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Handler) HandleGetFileSummariesSettings(w http.ResponseWriter, _ *http.Request) {
-	httpio.WriteJSON(w, http.StatusOK, wire.FileSummariesSettingsResponse{
-		Enabled: s.Service.FileSummaries.Enabled(),
-	})
+func (s *Handler) HandleGetFileSummariesSettings(w http.ResponseWriter, r *http.Request) {
+	s.writeFileSummaries(w, r)
+}
+
+func (s *Handler) writeFileSummaries(w http.ResponseWriter, r *http.Request) {
+	enabled, err := s.Service.FileSummaries.Enabled()
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, wire.FileSummariesSettingsResponse{Enabled: enabled})
 }
 
 func (s *Handler) HandleUpdateFileSummariesSettings(w http.ResponseWriter, r *http.Request) {
@@ -21,13 +28,8 @@ func (s *Handler) HandleUpdateFileSummariesSettings(w http.ResponseWriter, r *ht
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	enabled := s.Service.FileSummaries.Enabled()
 	if _, ok := raw["enabled"]; ok {
-		if raw["enabled"] == nil {
-			enabled = true
-		} else {
-			enabled = req.Enabled
-		}
+		enabled := raw["enabled"] == nil || req.Enabled
 		if err := s.Sources.Briefings.FileBriefings.SetEnabled(r.Context(), enabled); err != nil {
 			s.responses.InternalError(w, r, err)
 			return
@@ -40,5 +42,5 @@ func (s *Handler) HandleUpdateFileSummariesSettings(w http.ResponseWriter, r *ht
 		}
 		projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaFileSummaries, "global", "", "updated")
 	}
-	httpio.WriteJSON(w, http.StatusOK, wire.FileSummariesSettingsResponse{Enabled: enabled})
+	s.writeFileSummaries(w, r)
 }

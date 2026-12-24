@@ -218,7 +218,7 @@ func sigmaGateWithDetection(
 	configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: string(data)})
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	_ = store.PutGlobal(settings.ApprovalConfig{Posture: posture})
+	_ = store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: posture}))
 	return settings.NewRuleApprovalGate(store, settings.Sources{Detections: func() settings.DetectionSource { return src }})
 }
 

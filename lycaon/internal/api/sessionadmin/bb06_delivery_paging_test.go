@@ -44,7 +44,7 @@ var bb06GuidanceOnce sync.Once
 
 type bb06Switchable struct{ enabled bool }
 
-func (s *bb06Switchable) Enabled() bool                 { return s.enabled }
+func (s *bb06Switchable) Enabled() (bool, error)        { return s.enabled, nil }
 func (s *bb06Switchable) PutEnabled(enabled bool) error { s.enabled = enabled; return nil }
 
 type bb06Generator struct{}

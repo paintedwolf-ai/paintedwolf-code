@@ -46,9 +46,9 @@ func TestReviewPauseSurvivesProjectRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "NewReviewStoreAt", err)
 	projectDir := t.TempDir()
 	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	testutil.FailErr(t, "PutProject", store.PutProject(projectDir, ReviewConfig{
+	testutil.FailErr(t, "PutProject", store.UpdateProject(projectDir, testutil.SetTo(ReviewConfig{
 		ReviewPaths: []ContentReviewRule{{Path: "src/**", DisabledUntil: &until}},
-	}))
+	})))
 
 	// A fresh store reads the persisted overlay from disk — no warm cache.
 	reread, err := NewReviewStoreAt(filepath.Join(tmp, "global-review.yaml"))

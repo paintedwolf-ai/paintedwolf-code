@@ -55,7 +55,7 @@ const catalog: ProviderMeta[] = [
 const policy: ModelPolicy = {
   coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
   lite: { provider_id: "openai", model: "gpt-4o-mini" },
-  agent_pool: {
+  lists_version: "v1", agent_pool: {
     selection: "round_robin",
     models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
   },
@@ -115,7 +115,7 @@ describe("ModelsEditor", () => {
     const emptyPolicy: ModelPolicy = {
       coordinator: { provider_id: "", model: "" },
       lite: { provider_id: "", model: "" },
-      agent_pool: { selection: "first", models: [] },
+      lists_version: "v1", agent_pool: { selection: "first", models: [] },
     };
     const settingsStore = createSettingsStore({
       providers: catalog,
@@ -142,13 +142,13 @@ describe("ModelsEditor", () => {
   });
 
   it("edits only the selected project role even when device roles are unavailable", async () => {
-    const empty: ModelPolicy = { agent_pool: { selection: "round_robin", models: [] } };
+    const empty: ModelPolicy = { lists_version: "v1", agent_pool: { selection: "round_robin", models: [] } };
     const stale = { provider_id: "removed", model: "missing" };
     const settingsStore = createSettingsStore({ providers: catalog, modelPolicy: empty });
     const save = saveAssignments(settingsStore);
     const client = mockClient({
       getModelPolicySettings: vi.fn().mockResolvedValue({
-        coordinator: stale, lite: stale, agent_pool: { selection: "random", models: [stale] },
+        coordinator: stale, lite: stale, lists_version: "v1", agent_pool: { selection: "random", models: [stale] },
       }),
       updateModelPolicySettings: save,
     });
@@ -164,7 +164,7 @@ describe("ModelsEditor", () => {
     fireEvent.click(await screen.findByTestId("coordinator-model-picker-option-ollama-llama3.1"));
     const coordinator = { provider_id: "ollama", model: "llama3.1" };
     await waitFor(() => expect(settingsStore.state.modelPolicy?.coordinator).toEqual(coordinator));
-    expect(save.mock.calls.map(([patch]) => patch)).toEqual([{ coordinator }]);
+    expect(save.mock.calls.map(([patch]) => patch)).toEqual([{ coordinator, lists_version: "v1" }]);
     fireEvent.click(getByTestId("project-override-toggle"));
     await waitFor(() => expect(queryByTestId("coordinator-model-picker")).toBeNull());
     expect(settingsStore.state.modelPolicy?.coordinator).toBeUndefined();
@@ -283,7 +283,7 @@ describe("ModelsEditor", () => {
       modelPolicy: {
         coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
         lite: { provider_id: "openai", model: "gpt-4o-mini" },
-        agent_pool: {
+        lists_version: "v1", agent_pool: {
           selection: "round_robin",
           models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
         },

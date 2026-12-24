@@ -104,13 +104,16 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 		return out
 	})
 	ignores := &projectignore.SecretService{
-		Trusted: func(ctx context.Context, projectID string) bool {
+		Trusted: func(ctx context.Context, projectID string) (bool, error) {
 			trust := b.trust.Load()
 			if b.projects == nil || trust == nil {
-				return false
+				return false, nil
 			}
 			p, err := b.projects.Get(ctx, projectID)
-			return err == nil && trust.Applies(protectedpath.SurfaceScanConfig, *p)
+			if err != nil {
+				return false, err
+			}
+			return trust.Applies(protectedpath.SurfaceScanConfig, *p)
 		},
 		Roots: func(ctx context.Context, projectID string) ([]projectignore.Root, error) {
 			if b.projects == nil {

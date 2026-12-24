@@ -3,6 +3,7 @@ package configuration
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/hostpower"
 	"github.com/lycaon/lycaon/internal/hostresources"
@@ -59,11 +60,18 @@ func (b *Runtime) ProjectSurfaceGate(surface string, projects settings.ProjectLo
 }
 
 func (b *Runtime) BuildHostPower(resources ResourceLifetime) {
-	keepAwake := true
-	if b.Service != nil && b.Service.Power != nil {
-		keepAwake = b.Service.Power.KeepAwakeWhileWorking()
+	keepAwake := func() bool {
+		if b.Service == nil || b.Service.Power == nil {
+			return true
+		}
+		on, err := b.Service.Power.KeepAwakeWhileWorking()
+		if err != nil {
+			slog.Warn("keep-awake preference unavailable", "error", err)
+		}
+		return err == nil && on
 	}
-	b.Power = hostpower.New(keepAwake)
+	b.Power = hostpower.New(keepAwake())
+	b.Power.Follow(keepAwake)
 	controller := b.Power
 	resources.Track("host-power", 25, func(context.Context) error { return controller.Close() })
 }

@@ -9,23 +9,27 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TrustSettingsToDTO(s *TrustSurfacesStore) wire.TrustSettingsResponse {
+func TrustSettingsToDTO(s *TrustSurfacesStore) (wire.TrustSettingsResponse, error) {
 	if s == nil {
-		return wire.TrustSettingsResponse{}
+		return wire.TrustSettingsResponse{}, nil
 	}
 	rows := projectcontrib.Registry()
 	out := wire.TrustSettingsResponse{
 		Surfaces: make([]wire.TrustSurfaceSetting, 0, len(rows)),
 	}
 	for _, row := range rows {
+		on, err := s.DeviceEnabled(row.ID)
+		if err != nil {
+			return wire.TrustSettingsResponse{}, err
+		}
 		out.Surfaces = append(out.Surfaces, wire.TrustSurfaceSetting{
 			ID:      wire.TrustSurfaceId(row.ID),
 			Label:   row.Label,
 			Group:   wire.TrustSurfaceGroup(row.Group),
-			Enabled: s.DeviceEnabled(row.ID),
+			Enabled: on,
 		})
 	}
-	return out
+	return out, nil
 }
 
 // ProjectTrustToDTO joins scanned content with project trust state.
@@ -33,9 +37,9 @@ func ProjectTrustToDTO(
 	s *TrustSurfacesStore,
 	p project.Project,
 	scan projectcontrib.Manifest,
-) wire.ProjectTrust {
+) (wire.ProjectTrust, error) {
 	if s == nil {
-		return wire.ProjectTrust{}
+		return wire.ProjectTrust{}, nil
 	}
 	rows := projectcontrib.Registry()
 	rootIDs := make(map[string]string, len(p.Roots))
@@ -53,7 +57,10 @@ func ProjectTrustToDTO(
 	for _, row := range rows {
 		found, _ := scan.Surface(row.ID)
 		count := found.Count
-		deviceOn := s.DeviceEnabled(row.ID)
+		deviceOn, err := s.DeviceEnabled(row.ID)
+		if err != nil {
+			return wire.ProjectTrust{}, err
+		}
 		projectOn := project.TrustEnabled(p, row.ID)
 		seen := project.SurfaceSeen(p, row.ID, read[row.ID].Stamp)
 
@@ -70,7 +77,7 @@ func ProjectTrustToDTO(
 		}
 		out.Surfaces = append(out.Surfaces, surface)
 	}
-	return out
+	return out, nil
 }
 
 func toTrustItems(in []projectcontrib.Item, rootIDs map[string]string) []wire.TrustSurfaceItem {

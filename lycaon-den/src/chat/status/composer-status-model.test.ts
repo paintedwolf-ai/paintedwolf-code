@@ -9,7 +9,7 @@ import {
 const policy: ModelPolicy = {
   coordinator: { provider_id: "fireworks", model: "kimi-k2" },
   lite: { provider_id: "fireworks", model: "small-1" },
-  agent_pool: { selection: "round_robin", models: [] },
+  lists_version: "v1", agent_pool: { selection: "round_robin", models: [] },
 };
 
 function session(overrides: Partial<Session> = {}): Session {

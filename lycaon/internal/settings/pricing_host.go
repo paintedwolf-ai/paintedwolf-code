@@ -223,12 +223,12 @@ func (h *PricingHost) chainFromStoreLocked(eff PricingEffective) cost.Pricer {
 	return cost.NewChainPricer(h.Live, h.Kinds, nil)
 }
 
-// ApplySettings persists the overlay and resyncs the pricer.
-func (h *PricingHost) ApplySettings(ctx context.Context, overlay PricingUserOverlay) error {
+// ApplySettings saves the change and resyncs the pricer.
+func (h *PricingHost) ApplySettings(ctx context.Context, change func(*PricingUserOverlay) error) error {
 	if h.Store == nil {
 		return fmt.Errorf("pricing store not configured")
 	}
-	if err := h.Store.PutGlobal(overlay); err != nil {
+	if err := h.Store.UpdateGlobal(change); err != nil {
 		return err
 	}
 	return h.SyncFromStore(ctx)
@@ -279,11 +279,14 @@ func (h *PricingHost) availableSourcesLocked() []wire.PricingSourceMeta {
 	return out
 }
 
-// Response returns effective settings and source status.
-func (h *PricingHost) Response() wire.SettingsPricingResponse {
+// Response returns the settings in the file and their source status.
+func (h *PricingHost) Response() (wire.SettingsPricingResponse, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	eff := h.Store.Effective()
+	eff, err := h.Store.Read()
+	if err != nil {
+		return wire.SettingsPricingResponse{}, err
+	}
 	sources := make([]wire.SettingsPricingSource, 0, len(eff.Sources))
 	for _, s := range eff.Sources {
 		sources = append(sources, wire.SettingsPricingSource{ID: s.ID, Enabled: s.Enabled})
@@ -293,7 +296,7 @@ func (h *PricingHost) Response() wire.SettingsPricingResponse {
 		CostTrackingSinceAt: eff.CostTrackingSince,
 		Sources:             sources,
 		AvailableSources:    h.availableSourcesLocked(),
-	}
+	}, nil
 }
 
 // RefreshSource fetches one feed outside the host lock when tracking is on.

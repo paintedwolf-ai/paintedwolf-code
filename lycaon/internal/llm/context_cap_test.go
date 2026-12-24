@@ -109,7 +109,7 @@ func TestFeedOnlyWindowReachesLiveBudgetAndSummaryBudget(t *testing.T) {
 	}
 	store, err := NewPolicyStoreAt(filepath.Join(t.TempDir(), "policy.yaml"))
 	testutil.FailErr(t, "policy store", err)
-	testutil.FailErr(t, "put policy", store.PutGlobal(policy))
+	testutil.FailErr(t, "put policy", store.Update(SettingsScopeGlobal, "", testutil.SetTo(policy)))
 	summarizer := &RegistrySummarizer{Registry: reg, Policy: store}
 	got := summarizer.SummaryBudget(t.Context())
 	if want := (compaction.SummaryBudget{Input: 22016, Output: 1536}); got != want {

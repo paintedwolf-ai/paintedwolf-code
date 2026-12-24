@@ -68,11 +68,11 @@ func TestRuleApprovalGateProjectDeny(t *testing.T) {
 	}
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	if err := store.PutProject(projectDir, settings.ApprovalConfig{Rules: []settings.ApprovalRule{{
+	if err := store.UpdateProject(projectDir, testutil.SetTo(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{
 		Category: settings.ApprovalCategoryTool,
 		Pattern:  "write",
 		Effect:   settings.ApprovalEffectDeny,
-	}}}); err != nil {
+	}}})); err != nil {
 		testutil.FailErr(t, "store.PutProject failed", err)
 	}
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())

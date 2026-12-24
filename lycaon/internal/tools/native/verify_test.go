@@ -22,7 +22,7 @@ import (
 
 func TestVerifyRunsSelectedBashProgramWithOwnReceipt(t *testing.T) {
 	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
-	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) string { return "value=$(printf checked); printf '%s' \"$value\"" }}
+	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) (string, error) { return "value=$(printf checked); printf '%s' \"$value\"", nil }}
 	out := &tools.ToolInvocationOut{}
 	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = out }
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
@@ -48,7 +48,7 @@ func TestVerifyRunsSelectedBashProgramWithOwnReceipt(t *testing.T) {
 
 func TestVerifyRejectsSubstituteBeforeProgramStarts(t *testing.T) {
 	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
-	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) string { return "true" }}
+	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) (string, error) { return "true", nil }}
 	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "false"}, tool.Run)
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.VerifyDeclaredCommandOverride || len(f.Programs(t)) != 0 {
@@ -67,7 +67,7 @@ func TestVerifyWithoutSelectedCheckNeedsSource(t *testing.T) {
 func TestVerifyExplicitSelectedBashSource(t *testing.T) {
 	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
 	source := "value=$(printf checked); printf '%s' \"$value\""
-	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) string { return source }}
+	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) (string, error) { return source, nil }}
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": source}, tool.Run)
 	testutil.FailErr(t, "selected Bash source", err)
 	var result command.ProgramOutcome
@@ -142,7 +142,7 @@ func TestVerifySchemaRefusesSeparatePipelineBeforeExecution(t *testing.T) {
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load tool schemas", err)
 	f.Runtime.Executor.Metadata.SetToolSchemas(schemas)
-	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) string { return "true" }}
+	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) (string, error) { return "true", nil }}
 	testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", tool.Run))
 	f.Runtime.Executor.SetProgramEntry("verify", nil)
 	_, err = f.Invoke(t, t.Context(), "verify", map[string]any{"pipeline": []any{"true"}}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {

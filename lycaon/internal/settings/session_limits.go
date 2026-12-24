@@ -13,21 +13,21 @@ import (
 )
 
 type SessionLimits struct {
-	MaxIterations                 int     `yaml:"max_iterations" json:"max_iterations"`
-	MaxToolResultBytes            int     `yaml:"max_tool_result_bytes" json:"max_tool_result_bytes"`
-	MaxToolSpillBytes             int     `yaml:"max_tool_spill_bytes" json:"max_tool_spill_bytes"`
-	SessionSpendCeilingUSD        float64 `yaml:"session_spend_ceiling_usd" json:"session_spend_ceiling_usd"`
-	SpendWarningRatio             float64 `yaml:"spend_warning_ratio" json:"spend_warning_ratio"`
-	SpendCeilingEnabled           bool    `yaml:"spend_ceiling_enabled" json:"spend_ceiling_enabled"`
-	SpendSoftStop                 *bool   `yaml:"spend_soft_stop" json:"spend_soft_stop,omitempty"`
-	CoordinatorLoop               *bool   `yaml:"coordinator_loop" json:"coordinator_loop,omitempty"`
-	MaxCoordinatorLoopCycles      int     `yaml:"max_coordinator_loop_cycles" json:"max_coordinator_loop_cycles,omitempty"`
-	OverlayPromoteMaxIterations   int     `yaml:"overlay_promote_max_iterations" json:"overlay_promote_max_iterations,omitempty"`
-	LLMTurnTimeoutSec             int     `yaml:"llm_turn_timeout_sec" json:"llm_turn_timeout_sec"`
-	LLMStreamStallTimeoutSec      int     `yaml:"llm_stream_stall_timeout_sec" json:"llm_stream_stall_timeout_sec"`
-	CoordinatorHostTurnTimeoutSec int     `yaml:"coordinator_host_turn_timeout_sec" json:"coordinator_host_turn_timeout_sec"`
-	CoordinatorMaxSleepSec        int     `yaml:"coordinator_max_sleep_sec" json:"coordinator_max_sleep_sec"`
-	AwaitParentWorkersTimeoutSec  int     `yaml:"await_parent_workers_timeout_sec" json:"await_parent_workers_timeout_sec"`
+	MaxIterations                 int     `yaml:"max_iterations,omitempty" json:"max_iterations"`
+	MaxToolResultBytes            int     `yaml:"max_tool_result_bytes,omitempty" json:"max_tool_result_bytes"`
+	MaxToolSpillBytes             int     `yaml:"max_tool_spill_bytes,omitempty" json:"max_tool_spill_bytes"`
+	SessionSpendCeilingUSD        float64 `yaml:"session_spend_ceiling_usd,omitempty" json:"session_spend_ceiling_usd"`
+	SpendWarningRatio             float64 `yaml:"spend_warning_ratio,omitempty" json:"spend_warning_ratio"`
+	SpendCeilingEnabled           bool    `yaml:"spend_ceiling_enabled,omitempty" json:"spend_ceiling_enabled"`
+	SpendSoftStop                 *bool   `yaml:"spend_soft_stop,omitempty" json:"spend_soft_stop,omitempty"`
+	CoordinatorLoop               *bool   `yaml:"coordinator_loop,omitempty" json:"coordinator_loop,omitempty"`
+	MaxCoordinatorLoopCycles      int     `yaml:"max_coordinator_loop_cycles,omitempty" json:"max_coordinator_loop_cycles,omitempty"`
+	OverlayPromoteMaxIterations   int     `yaml:"overlay_promote_max_iterations,omitempty" json:"overlay_promote_max_iterations,omitempty"`
+	LLMTurnTimeoutSec             int     `yaml:"llm_turn_timeout_sec,omitempty" json:"llm_turn_timeout_sec"`
+	LLMStreamStallTimeoutSec      int     `yaml:"llm_stream_stall_timeout_sec,omitempty" json:"llm_stream_stall_timeout_sec"`
+	CoordinatorHostTurnTimeoutSec int     `yaml:"coordinator_host_turn_timeout_sec,omitempty" json:"coordinator_host_turn_timeout_sec"`
+	CoordinatorMaxSleepSec        int     `yaml:"coordinator_max_sleep_sec,omitempty" json:"coordinator_max_sleep_sec"`
+	AwaitParentWorkersTimeoutSec  int     `yaml:"await_parent_workers_timeout_sec,omitempty" json:"await_parent_workers_timeout_sec"`
 }
 
 var (

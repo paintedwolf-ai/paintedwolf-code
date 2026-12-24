@@ -31,7 +31,7 @@ func TestApprovalPostureResolvesForEachRecipient(t *testing.T) {
 	dir := h.ProjectDir(t, "approval-posture")
 	// A project setting can only tighten the device posture.
 	approvals := h.Server.Admin.Settings.Service.Approvals
-	testutil.FailErr(t, "set device posture", approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureLight}))
+	testutil.FailErr(t, "set device posture", approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureLight})))
 	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create coordinator session", err)
 	child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "survey"})
@@ -39,7 +39,7 @@ func TestApprovalPostureResolvesForEachRecipient(t *testing.T) {
 
 	reviews := map[gate.Posture]map[bool]bool{}
 	for _, posture := range gate.AllPostures() {
-		testutil.FailErr(t, "set project posture", approvals.PutProject(dir, settings.ApprovalConfig{Posture: posture}))
+		testutil.FailErr(t, "set project posture", approvals.UpdateProject(dir, testutil.SetTo(settings.ApprovalConfig{Posture: posture})))
 		reviews[posture] = map[bool]bool{}
 		for _, sess := range []*api.Session{parent, child} {
 			resolved := h.Sessions.Manager.Profiles.ProjectApprovalPosture(ctx, sess)

@@ -26,6 +26,8 @@ type ContentApplyPlan struct {
 	Before     *string                `json:"before,omitempty"`
 	After      string                 `json:"after"`
 	Hunks      []ContentApplyPlanHunk `json:"hunks"`
+	// Target is the file a skip covers; plans stored without it cannot skip.
+	Target ContentReviewTarget `json:"target,omitzero"`
 }
 
 // ContentApplyPlanHunk is one host-authored selectable edit. Start and End are
@@ -55,7 +57,7 @@ func CompileContentApplyPlan(payload ContentApplyPayload) (*ContentApplyPlan, er
 		Version: contentApplyPlanVersion,
 		Tool:    payload.Tool, ToolCallID: payload.ToolCallID, Path: payload.Path,
 		Before: cloneStringPointer(payload.Before), After: payload.After,
-		Hunks: hunks,
+		Hunks: hunks, Target: payload.Target,
 	}
 	id, err := plan.canonicalID()
 	if err != nil {

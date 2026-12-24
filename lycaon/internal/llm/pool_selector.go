@@ -11,34 +11,22 @@ import (
 // PoolSelector picks models from agent_pool.
 type PoolSelector struct {
 	mu     sync.Mutex
-	policy ModelPolicy
 	cursor int
 }
 
-// NewPoolSelector constructs a selector for the given policy snapshot.
-func NewPoolSelector(policy ModelPolicy) *PoolSelector {
-	return &PoolSelector{policy: normalizePolicy(policy)}
-}
-
-// UpdatePolicy replaces the active policy.
-func (s *PoolSelector) UpdatePolicy(policy ModelPolicy) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.policy = normalizePolicy(policy)
-}
-
 // SelectOne picks one model for single-agent dispatch.
-func (s *PoolSelector) SelectOne(ctx context.Context) (*ModelSelection, error) {
+func (s *PoolSelector) SelectOne(ctx context.Context, policy ModelPolicy) (*ModelSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pool := s.policy.AgentPool.Models
+	policy = normalizePolicy(policy)
+	pool := policy.AgentPool.Models
 	if len(pool) == 0 {
-		return selectionFromRef(s.policy.Coordinator, ModelRoleCoordinator, false), nil
+		return selectionFromRef(policy.Coordinator, ModelRoleCoordinator, false), nil
 	}
-	switch s.policy.AgentPool.Selection {
+	switch policy.AgentPool.Selection {
 	case PoolSelectionFirst:
 		return selectionFromRef(pool[0], ModelRolePool, false), nil
 	case PoolSelectionRandom:

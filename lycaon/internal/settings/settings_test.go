@@ -43,31 +43,31 @@ func TestApprovalStorePostureAndMerge(t *testing.T) {
 	}
 
 	// Posture is authoritative + persisted; Strict derives egress "ask", Light derives "observe".
-	if err := store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}); err != nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal strict failed", err)
 	}
 	if store.Posture() != gate.PostureStrict {
 		t.Fatalf("posture after PutGlobal = %q, want strict", store.Posture())
 	}
-	if store.EgressPosture() != confine.PostureAsk {
-		t.Fatalf("strict egress = %v, want ask", store.EgressPosture())
+	if settings.EgressPostureFor(store.Posture()) != confine.PostureAsk {
+		t.Fatalf("strict egress = %v, want ask", settings.EgressPostureFor(store.Posture()))
 	}
-	if err := store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureLight}); err != nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureLight})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal light failed", err)
 	}
-	if store.EgressPosture() != confine.PostureObserve {
-		t.Fatalf("light egress = %v, want observe", store.EgressPosture())
+	if settings.EgressPostureFor(store.Posture()) != confine.PostureObserve {
+		t.Fatalf("light egress = %v, want observe", settings.EgressPostureFor(store.Posture()))
 	}
 
 	// Policy rules persist and layer under the posture.
-	if err := store.PutGlobal(settings.ApprovalConfig{
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture: gate.PostureBalanced,
 		Rules: []settings.ApprovalRule{{
 			Category: settings.ApprovalCategoryTool,
 			Pattern:  "custom_tool",
 			Effect:   settings.ApprovalEffectAsk,
 		}},
-	}); err != nil {
+	})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal policy failed", err)
 	}
 	withCustom := store.Get(llm.SettingsScopeGlobal, settings.ProjectRef{})
@@ -81,11 +81,11 @@ func TestApprovalStorePostureAndMerge(t *testing.T) {
 		t.Fatal("expected preserved custom grant")
 	}
 
-	if err := store.PutProject(projectDir, settings.ApprovalConfig{Rules: []settings.ApprovalRule{{
+	if err := store.UpdateProject(projectDir, testutil.SetTo(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{
 		Category: settings.ApprovalCategoryTool,
 		Pattern:  "write",
 		Effect:   settings.ApprovalEffectDeny,
-	}}}); err != nil {
+	}}})); err != nil {
 		testutil.FailErr(t, "store.PutProject failed", err)
 	}
 	projectEffective := store.Get(llm.SettingsScopeProject, settings.ProjectRef{Dir: projectDir})
@@ -100,11 +100,11 @@ func TestApprovalFileMode0600(t *testing.T) {
 	global, _, _ := testSettingsPaths(t)
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	if err := store.PutGlobal(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Rules: []settings.ApprovalRule{{
 		Category: settings.ApprovalCategoryTool,
 		Pattern:  "command",
 		Effect:   settings.ApprovalEffectAsk,
-	}}}); err != nil {
+	}}})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal failed", err)
 	}
 	info, err := os.Stat(global)
@@ -118,7 +118,7 @@ func TestApprovalStorePosturePersists(t *testing.T) {
 	global, _, _ := testSettingsPaths(t)
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	if err := store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureLight}); err != nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureLight})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal failed", err)
 	}
 	// A fresh store reading the same file sees the persisted posture.
@@ -133,7 +133,7 @@ func TestApprovalStoreProjectPostureOverride(t *testing.T) {
 	global, _, projectDir := testSettingsPaths(t)
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	if err := store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}); err != nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureBalanced})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal failed", err)
 	}
 	globalCfg := store.Get(llm.SettingsScopeGlobal, settings.ProjectRef{})
@@ -146,10 +146,10 @@ func TestApprovalStoreProjectPostureOverride(t *testing.T) {
 		t.Fatalf("inherited project posture = %q, want balanced", inherited.Posture)
 	}
 	aiOff := false
-	if err := store.PutProject(projectDir, settings.ApprovalConfig{
+	if err := store.UpdateProject(projectDir, testutil.SetTo(settings.ApprovalConfig{
 		Posture:     gate.PostureStrict,
 		AIRationale: &aiOff,
-	}); err != nil {
+	})); err != nil {
 		testutil.FailErr(t, "store.PutProject failed", err)
 	}
 	projectCfg := store.Get(llm.SettingsScopeProject, settings.ProjectRef{Dir: projectDir})
@@ -183,14 +183,14 @@ func TestLimitsStoreMerge(t *testing.T) {
 	if base.MaxIterations != 500 {
 		t.Fatalf("bundled max_iterations = %d", base.MaxIterations)
 	}
-	if err := store.PutGlobal(settings.SessionLimits{MaxToolResultBytes: 12345}); err != nil {
+	if err := store.UpdateGlobal(testutil.SetTo(settings.SessionLimits{MaxToolResultBytes: 12345})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal failed", err)
 	}
 	global := store.Get(llm.SettingsScopeGlobal, "")
 	if global.MaxToolResultBytes != 12345 {
 		t.Fatalf("global max_tool_result_bytes = %v", global.MaxToolResultBytes)
 	}
-	if err := store.PutProject(projectDir, settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3}); err != nil {
+	if err := store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3})); err != nil {
 		testutil.FailErr(t, "store.PutProject failed", err)
 	}
 	project := store.Get(llm.SettingsScopeProject, projectDir)
@@ -203,8 +203,8 @@ func TestLimitsStoreClearsEmptyProjectOverlay(t *testing.T) {
 	_, globalLimits, projectDir := testSettingsPaths(t)
 	store, err := settings.NewLimitsStoreAt(globalLimits)
 	testutil.FailErr(t, "settings.NewLimitsStoreAt", err)
-	testutil.FailErr(t, "store.PutProject", store.PutProject(projectDir, settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3}))
-	testutil.FailErr(t, "store.PutProject clear", store.PutProject(projectDir, settings.SessionLimits{}))
+	testutil.FailErr(t, "store.PutProject", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3})))
+	testutil.FailErr(t, "store.PutProject clear", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{})))
 
 	if got := store.Get(llm.SettingsScopeProject, projectDir); got.SpendCeilingEnabled {
 		t.Fatalf("project ceiling after clear = %+v want none", got)
@@ -220,16 +220,16 @@ func TestLimitsStoreProjectResetIsIdempotent(t *testing.T) {
 			_, globalLimits, projectDir := testSettingsPaths(t)
 			store, err := settings.NewLimitsStoreAt(globalLimits)
 			testutil.FailErr(t, "open limits store", err)
-			testutil.FailErr(t, "set device ceiling", store.PutGlobal(settings.SessionLimits{
+			testutil.FailErr(t, "set device ceiling", store.UpdateGlobal(testutil.SetTo(settings.SessionLimits{
 				SpendCeilingEnabled: true, SessionSpendCeilingUSD: 11,
-			}))
+			})))
 			if existing {
-				testutil.FailErr(t, "set project ceiling", store.PutProject(projectDir, settings.SessionLimits{
+				testutil.FailErr(t, "set project ceiling", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{
 					SpendCeilingEnabled: true, SessionSpendCeilingUSD: 3,
-				}))
+				})))
 			}
 			for range 2 {
-				testutil.FailErr(t, "reset project ceiling", store.PutProject(projectDir, settings.SessionLimits{}))
+				testutil.FailErr(t, "reset project ceiling", store.UpdateProject(projectDir, testutil.SetTo(settings.SessionLimits{})))
 				if got := store.Get(llm.SettingsScopeProject, projectDir).SessionSpendCeilingUSD; got != 11 {
 					t.Fatalf("effective ceiling = %v, want device ceiling 11", got)
 				}

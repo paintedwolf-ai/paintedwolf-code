@@ -56,7 +56,13 @@ func (m *Service) BeforeTool(
 	guardDeps := m.WorkerAdmission()
 	declaredVerify := ""
 	if tool == "verify" {
-		declaredVerify = m.Verification.SourceVerifyCommand(ctx, m.Workspace.SettingsPath(ctx, sess))
+		settingsDir, err := m.Workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return "", false, err
+		}
+		if declaredVerify, err = m.Verification.SourceVerifyCommand(ctx, settingsDir); err != nil {
+			return "", false, err
+		}
 		guard.PrepareVerifyCall(tool, declaredVerify, args)
 	}
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {

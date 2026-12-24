@@ -18,7 +18,7 @@ import { mockProjectsStore } from "../../test/projects-fixture.ts";
 const emptyPolicy: ModelPolicy = {
   coordinator: { provider_id: "", model: "" },
   lite: { provider_id: "", model: "" },
-  agent_pool: { selection: "round_robin", models: [] },
+  lists_version: "v1", agent_pool: { selection: "round_robin", models: [] },
 };
 
 const mockClient = stubClient({

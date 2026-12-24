@@ -27,7 +27,7 @@ func Dependencies(t *testing.T, deps api.Dependencies) api.Dependencies {
 		MCP: deps.External.MCP, ExtensionViews: deps.Extensions.ExtensionViews,
 		ContributionReceipts: deps.Extensions.Contributions.Receipts, ContributionAuthority: deps.Extensions.Contributions.Authority,
 		LLM: deps.Providers.LLM, CostTracker: deps.Providers.CostTracker, Events: deps.Host.Events, EventPublisher: deps.Host.EventPublisher,
-		HostIdentity: deps.Host.HostIdentity, Checkpoints: deps.Approvals.Checkpoints, ProgressStore: deps.Source.ProgressStore,
+		HostIdentity: deps.Host.HostIdentity, Checkpoints: deps.Approvals.Checkpoints, ReviewSkips: deps.Approvals.ReviewSkips, ProgressStore: deps.Source.ProgressStore,
 		VisualStore: deps.Source.VisualStore, HistoryStorage: deps.External.HistoryStorage, HostResources: deps.Host.HostResources,
 		HostPower: deps.Host.HostPower, Pricing: deps.Host.Pricing, AgentPresence: deps.Source.AgentPresence, Workers: deps.Workflow.Workers, Branches: deps.Workflow.Branches,
 		WorkerCancel: deps.Workflow.WorkerCancel, Board: deps.Workflow.Board,
@@ -50,6 +50,7 @@ func Dependencies(t *testing.T, deps api.Dependencies) api.Dependencies {
 	deps.External.MCP, deps.Extensions.ExtensionViews = fill.MCP, fill.ExtensionViews
 	deps.Extensions.Contributions.Receipts, deps.Extensions.Contributions.Authority = fill.ContributionReceipts, fill.ContributionAuthority
 	deps.Providers.LLM, deps.Providers.CostTracker, deps.Host.Events, deps.Host.EventPublisher = fill.LLM, fill.CostTracker, fill.Events, fill.EventPublisher
+	deps.Approvals.ReviewSkips = fill.ReviewSkips
 	deps.Host.HostIdentity, deps.Approvals.Checkpoints, deps.Source.ProgressStore = fill.HostIdentity, fill.Checkpoints, fill.ProgressStore
 	deps.Source.VisualStore, deps.External.HistoryStorage, deps.Host.HostResources = fill.VisualStore, fill.HistoryStorage, fill.HostResources
 	deps.Host.HostPower, deps.Host.Pricing, deps.Source.AgentPresence = fill.HostPower, fill.Pricing, fill.AgentPresence

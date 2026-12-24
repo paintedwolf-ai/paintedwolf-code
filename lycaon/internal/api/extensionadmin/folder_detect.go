@@ -45,7 +45,7 @@ func (s *Suggestions) folderExtensionSuggestions(
 	if subject == nil {
 		subject = &project.Project{Roots: []project.Root{{Path: folder}}}
 	}
-	if !s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, *subject) {
+	if applies, err := s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionSuggestions, *subject); err != nil || !applies {
 		return nil
 	}
 	manifest, err := extpacks.LoadSuggestionFile(extpacks.ProjectDesiredPath(folder))

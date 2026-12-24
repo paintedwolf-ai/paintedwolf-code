@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -36,10 +37,10 @@ type ProgressReconciliationReader interface {
 
 type VerificationFacts interface {
 	WorkflowGateState(context.Context, *api.Session, []api.Message) (bool, bool, bool, bool)
-	SourceVerifyCommand(context.Context, string) string
+	SourceVerifyCommand(context.Context, string) (string, error)
 }
 type WorkspacePath interface {
-	SettingsPath(context.Context, *api.Session) string
+	SettingsPath(context.Context, *api.Session) (string, error)
 }
 
 type StateSessions interface {
@@ -602,7 +603,11 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			state.WrapupGatesLoaded = true
 			state.VerifyUnverified = verifyUnverified
 			if m.verification != nil && m.workspace != nil {
-				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, m.workspace.SettingsPath(ctx, sess)))
+				if dir, err := m.workspace.SettingsPath(ctx, sess); err == nil {
+					if state.VerifyCommand, err = m.verification.SourceVerifyCommand(ctx, dir); err != nil {
+						slog.WarnContext(ctx, "project check command unavailable", "session_id", sess.ID, "error", err)
+					}
+				}
 			}
 			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
 			state.OpenRepairSinceUserIntent = OpenRepairSinceUserIntent(msgs, verifyRepair)

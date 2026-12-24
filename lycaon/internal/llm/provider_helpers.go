@@ -99,23 +99,36 @@ func policyReferencesProvider(policy ModelPolicy, providerID string) bool {
 	return false
 }
 
-// ProviderReferenceScopes returns known policy layers using an instance.
-func (s *PolicyStore) ProviderReferenceScopes(providerID string) []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+// ProviderReferenceScopes returns the policy layers that use an instance. An
+// error means a layer cannot be read and may use it.
+func (s *PolicyStore) ProviderReferenceScopes(providerID string, projectDirs []string) ([]string, error) {
 	var scopes []string
 	if policyReferencesProvider(s.bundled, providerID) {
 		scopes = append(scopes, "bundled policy")
 	}
-	if s.global != nil && policyReferencesProvider(*s.global, providerID) {
+	global, err := s.file.Read()
+	if err != nil {
+		return nil, err
+	}
+	if policyReferencesProvider(global.Value, providerID) {
 		scopes = append(scopes, "global policy")
 	}
-	for projectDir, policy := range s.projectCache {
-		if policyReferencesProvider(policy, providerID) {
-			scopes = append(scopes, "project "+projectDir)
+	seen := make(map[string]bool, len(projectDirs))
+	for _, projectDir := range projectDirs {
+		key := policyProjectKey(projectDir)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		project, err := projectPolicy(key).Read()
+		if err != nil {
+			return nil, err
+		}
+		if policyReferencesProvider(project.Value, providerID) {
+			scopes = append(scopes, "project "+key)
 		}
 	}
-	return scopes
+	return scopes, nil
 }
 
 // hostProductPlatform is the host's declared platform token, the token

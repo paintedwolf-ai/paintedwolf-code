@@ -9,34 +9,34 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestVerifyStoreProjectOverlay(t *testing.T) {
 	dir := t.TempDir()
-	s := &VerifyStore{projectCache: map[string]VerifyConfig{}}
+	s := &VerifyStore{}
 
-	if got := s.VerifyTestCommand(dir); got != "" {
+	if got, err := s.VerifyTestCommand(dir); err != nil || got != "" {
 		t.Fatalf("undeclared = %q want empty", got)
 	}
 
-	if err := s.PutProject(dir, VerifyConfig{Test: "  ./task check  "}); err != nil {
+	if err := s.UpdateProject(dir, testutil.SetTo(VerifyConfig{Test: "  ./task check  "})); err != nil {
 		t.Fatalf("PutProject: %v", err)
 	}
-	if got := s.VerifyTestCommand(dir); got != "./task check" {
+	if got, err := s.VerifyTestCommand(dir); err != nil || got != "./task check" {
 		t.Fatalf("declared = %q want normalized ./task check", got)
 	}
 	// A fresh store reloads the persisted overlay.
 	if _, err := os.Stat(filepath.Join(dir, settingsoverlay.DirName(), "verify.yaml")); err != nil {
 		t.Fatalf("verify.yaml not written: %v", err)
 	}
-	fresh := &VerifyStore{projectCache: map[string]VerifyConfig{}}
-	if got := fresh.Get(llm.SettingsScopeProject, dir).Test; got != "./task check" {
+	fresh := &VerifyStore{}
+	if got, err := fresh.VerifyTestCommand(dir); err != nil || got != "./task check" {
 		t.Fatalf("reload = %q want ./task check", got)
 	}
 }

@@ -29,7 +29,7 @@ func TestInitialRolesAreSavedIndependently(t *testing.T) {
 	if patch.Lite != nil {
 		t.Fatal("subsequent coordinator edit changed the summarizer")
 	}
-	testutil.FailErr(t, "change coordinator", store.PutGlobal(applyPolicyPatch(policy, patch)))
+	testutil.FailErr(t, "change coordinator", store.Update(SettingsScopeGlobal, "", testutil.SetTo(applyPolicyPatch(policy, patch))))
 	testutil.FailErr(t, "switch local tier", svc.initializeLocalRoles("gemma4-26b-paintedwolf"))
 	after := mustPolicyOverlay(t, store, SettingsScopeGlobal, "")
 	if after.Coordinator != remote || after.Lite.Model != "gemma4-26b-paintedwolf" {

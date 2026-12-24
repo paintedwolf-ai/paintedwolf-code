@@ -77,7 +77,7 @@ const client = stubClient({
   getModelPolicySettings: vi.fn(async () => ({
     coordinator: { provider_id: "openai", model: "gpt-4o" },
     lite: { provider_id: "openai", model: "gpt-4o" },
-    agent_pool: { selection: "first", models: [] },
+    lists_version: "v1", agent_pool: { selection: "first", models: [] },
   })),
   getApprovalsSettings: vi.fn(async () => ({
     scope: "global",

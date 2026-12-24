@@ -403,9 +403,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
 	off := false
-	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(
-		settings.SecurityScannersUserOverlay{Enabled: &off},
-	))
+	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &off})))
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, "worker-rounds")
 	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)

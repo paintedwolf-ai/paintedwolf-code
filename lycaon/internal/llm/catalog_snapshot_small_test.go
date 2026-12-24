@@ -174,11 +174,11 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	service.Policy = store
 	unavailableLite := ref
 	candidate := ModelRef{ProviderID: "cloud", Model: "candidate"}
-	testutil.FailErr(t, "seed unavailable summarizer", store.PutGlobal(ModelPolicy{
+	testutil.FailErr(t, "seed unavailable summarizer", store.Update(SettingsScopeGlobal, "", testutil.SetTo(ModelPolicy{
 		Coordinator: candidate,
 		Lite:        unavailableLite,
 		AgentPool:   AgentPool{Selection: PoolSelectionRandom, Models: []ModelRef{unavailableLite}},
-	}))
+	})))
 	project := t.TempDir()
 	testutil.FailErr(t, "change a project default while the inherited summarizer is unavailable",
 		service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Coordinator: &candidate}))
@@ -198,7 +198,7 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	if restored.Coordinator != candidate || restored.AgentPool.Selection != PoolSelectionRandom || len(restored.AgentPool.Models) != 1 || restored.AgentPool.Models[0] != unavailableLite {
 		t.Fatalf("worker reset changed other roles or lost selection: %+v", restored)
 	}
-	testutil.FailErr(t, "seed unavailable project summarizer", store.PutProject(project, ModelPolicy{Coordinator: candidate, Lite: unavailableLite}))
+	testutil.FailErr(t, "seed unavailable project summarizer", store.Update(SettingsScopeProject, project, testutil.SetTo(ModelPolicy{Coordinator: candidate, Lite: unavailableLite})))
 	// A full-form save can repeat an unchanged unavailable assignment.
 	testutil.FailErr(t, "save unchanged unavailable summarizer", service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{Lite: &unavailableLite, Coordinator: &candidate}))
 	newlyUnavailable := ModelRef{ProviderID: ref.ProviderID, Model: "also-absent-from-feed"}

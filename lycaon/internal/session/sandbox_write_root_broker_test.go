@@ -924,7 +924,7 @@ func (c *captureApproveCheckpoints) SessionApprovalDenied(_ context.Context, _ s
 func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	testutil.FailErr(t, "PutGlobal strict", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "PutGlobal strict", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 
 	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	writeRT := approvalstate.NewSandboxPathGrantRuntime()

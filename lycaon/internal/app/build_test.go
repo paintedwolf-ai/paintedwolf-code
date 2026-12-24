@@ -1438,12 +1438,12 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	testutil.FailErr(t, "register anthropic-coord", svc.Registry.Register(ap))
 	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
 	thinkOff := false
-	testutil.FailErr(t, "put global policy", svc.Policy.PutGlobal(llm.ModelPolicy{
+	testutil.FailErr(t, "put global policy", svc.Policy.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6"},
 		ThinkingOverrides: []modelcall.ThinkingOverride{{
 			ProviderID: "anthropic-coord", Model: "claude-sonnet-4-6", Mode: "fixed", Enabled: &thinkOff,
 		}},
-	}))
+	})))
 
 	tracker := cost.NewSQLTracker(database, fixedTestPricer{})
 	lim := settings.DefaultSessionLimits()

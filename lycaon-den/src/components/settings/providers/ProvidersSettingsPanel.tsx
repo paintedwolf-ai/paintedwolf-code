@@ -20,6 +20,8 @@ import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { SettingsEditorTitle, ProvidersIcon } from "../SettingsEditorTitle.tsx";
 import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
+import { refreshModelPolicy } from "../../../settings/settings-actions.ts";
+import { settingsChangedMeanwhile } from "../../../settings/settings-changed.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 
 type Props = {
@@ -61,9 +63,15 @@ export function ProvidersSettingsPanel(props: Props) {
     setSavingPolicy(true);
     props.settingsStore.actions.setError(undefined);
     try {
-      const updated = await props.client.updateModelPolicySettings(next);
+      const updated = await props.client.updateModelPolicySettings({
+        ...next,
+        lists_version: policy()?.lists_version,
+      });
       props.settingsStore.actions.setModelPolicy(updated);
     } catch (err) {
+      if (settingsChangedMeanwhile(err)) {
+        await refreshModelPolicy(props.settingsStore, props.client, [], () => true).catch(() => undefined);
+      }
       if (propagateError) throw err;
       props.settingsStore.actions.setError(
         err instanceof Error ? err.message : String(err),

@@ -211,13 +211,13 @@ func registerHost48Route(
 	}
 	testutil.FailErr(t, "register stable Anthropic loopback provider "+routeID, reg.Register(wrapped))
 	if policyStore := h.Sessions.Manager.Coordinator.Model.LLMService.Policy; policyStore != nil {
-		testutil.FailErr(t, "bind global model policy to Anthropic loopback route", policyStore.PutGlobal(llm.ModelPolicy{
+		testutil.FailErr(t, "bind global model policy to Anthropic loopback route", policyStore.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{
 			Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
 			AgentPool: llm.AgentPool{
 				Selection: llm.PoolSelectionFirst,
 				Models:    []llm.ModelRef{{ProviderID: routeID, Model: modelID}},
 			},
-		}))
+		})))
 	}
 	compCfg := compaction.DefaultCompactionConfig()
 	compCfg.WindowSource = winSpec.WindowSource

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -21,32 +22,31 @@ type ProjectSurfaceGate struct {
 	Projects ProjectLookup
 }
 
-// Applies reports whether projectID's tree settings may be merged.
-func (g *ProjectSurfaceGate) Applies(ctx context.Context, projectID string) bool {
+// Applies reports whether projectID's tree settings may be merged. An error
+// means that is unknown, so the caller must not act as if there were none.
+func (g *ProjectSurfaceGate) Applies(ctx context.Context, projectID string) (bool, error) {
 	if g == nil || g.Surfaces == nil || g.Projects == nil || g.Surface == "" {
-		return false
+		return false, nil
 	}
-	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return false
-	}
-	p, err := g.Projects.Get(ctx, projectID)
-	if err != nil || p == nil {
-		return false
+	p, found, err := project.Read(ctx, g.Projects, projectID)
+	if err != nil || !found {
+		return false, err
 	}
 	return g.Surfaces.Applies(g.Surface, *p)
 }
 
 // Dir returns projectDir when the project's tree settings apply, "" otherwise.
 // Stores keyed by directory take this in place of a raw workspace path.
-func (g *ProjectSurfaceGate) Dir(ctx context.Context, projectID, projectDir string) string {
-	if !g.Applies(ctx, projectID) {
-		return ""
+func (g *ProjectSurfaceGate) Dir(ctx context.Context, projectID, projectDir string) (string, error) {
+	applies, err := g.Applies(ctx, projectID)
+	if err != nil || !applies {
+		return "", err
 	}
-	return projectDir
+	return projectDir, nil
 }
 
-// AppliesPath resolves a path through its most specific project root.
+// AppliesPath resolves a path through its most specific project root. What a
+// project brings is withheld while trust in it cannot be read.
 func (g *ProjectSurfaceGate) AppliesPath(ctx context.Context, rootPath string) bool {
 	if g == nil || g.Surfaces == nil || g.Projects == nil || g.Surface == "" {
 		return false
@@ -61,13 +61,18 @@ func (g *ProjectSurfaceGate) AppliesPath(ctx context.Context, rootPath string) b
 	}
 	projects, err := g.Projects.List(ctx)
 	if err != nil {
+		slog.WarnContext(ctx, "project settings withheld", "surface", g.Surface, "error", err)
 		return false
 	}
 	containingProject, ok := projectForPath(projects, target)
 	if !ok {
 		return false
 	}
-	return g.Surfaces.Applies(g.Surface, containingProject)
+	applies, err := g.Surfaces.Applies(g.Surface, containingProject)
+	if err != nil {
+		slog.WarnContext(ctx, "project settings withheld", "surface", g.Surface, "error", err)
+	}
+	return applies
 }
 
 // projectForPath returns the project with the most specific containing root.

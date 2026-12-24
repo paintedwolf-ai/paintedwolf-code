@@ -12,6 +12,9 @@ import (
 )
 
 func (s *Handler) SetCredential(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	id := chi.URLParam(r, "provider_id")
 	var req wire.SetProviderCredentialRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
@@ -36,6 +39,9 @@ func (s *Handler) SetCredential(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Handler) DeleteCredential(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	id := chi.URLParam(r, "provider_id")
 	if err := s.service.DeleteProviderCredential(r.Context(), id); err != nil {
 		var notFound *llm.ProviderNotFoundError

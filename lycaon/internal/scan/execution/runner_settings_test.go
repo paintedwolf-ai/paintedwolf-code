@@ -23,7 +23,7 @@ func disabledScannerSettings(t *testing.T) *settings.SecurityScannersStore {
 	store, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "security.yaml"))
 	testutil.FailErr(t, "NewSecurityScannersStoreAt", err)
 	off := false
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
+	testutil.FailErr(t, "PutGlobal", store.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &off})))
 	return store
 }
 
@@ -55,7 +55,7 @@ func TestRunnerMainOffCancelsPendingScans(t *testing.T) {
 		t.Fatalf("pending scan after main off = %#v", got)
 	}
 	on := true
-	testutil.FailErr(t, "PutGlobal on", runner.Settings.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &on}))
+	testutil.FailErr(t, "PutGlobal on", runner.Settings.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &on})))
 	runner.MaxRunning = 0
 	testutil.FailErr(t, "service scan work", runner.serviceWork(t.Context()))
 	got, err = store.Reads.Get(t.Context(), rec.ID)
@@ -157,7 +157,7 @@ func TestRunnerMainOffCancelsRunningScannerContext(t *testing.T) {
 		t.Fatal("scanner did not start")
 	}
 	off := false
-	testutil.FailErr(t, "PutGlobal", settingsStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
+	testutil.FailErr(t, "PutGlobal", settingsStore.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &off})))
 	select {
 	case <-probe.stopped:
 	case <-t.Context().Done():

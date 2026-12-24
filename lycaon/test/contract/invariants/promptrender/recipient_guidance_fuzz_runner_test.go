@@ -645,7 +645,9 @@ func newMutableCoordFuzzEngine(bundle fuzzOverlayBundle, st hoststate.Coordinato
 			promoted, err := hoststate.FreezeTurnAuthorityWithResources(ctx, st, toolcontract.ResourcePresence{CommandJobs: true})
 			return promoted.Reader, err
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		SessionView: func(context.Context, *api.Session) *catalogview.View {
 			m.mu.Lock()
 			cur := m.st

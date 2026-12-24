@@ -60,7 +60,7 @@ func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
 	stageBundledApprovals(t, nil)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open approvals", err)
-	testutil.FailErr(t, "use balanced posture", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
+	testutil.FailErr(t, "use balanced posture", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureBalanced})))
 	locations, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load locations", err)
 	sources := settingstest.EmptySources()

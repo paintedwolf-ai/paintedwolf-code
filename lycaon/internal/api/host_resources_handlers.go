@@ -94,7 +94,10 @@ func (s *Activity) hostResourceSnapshot(r *http.Request, refresh bool) (hostreso
 		if err != nil {
 			return hostresources.Snapshot{}, err
 		}
-		projectDir := requestscope.GatedProjectDir(s.settingsSvc, p, dir, projectcontrib.SurfaceScanConfig)
+		projectDir, err := requestscope.GatedProjectDir(s.settingsSvc, p, dir, projectcontrib.SurfaceScanConfig)
+		if err != nil {
+			return hostresources.Snapshot{}, err
+		}
 		project := hostresources.ProjectContext{ID: projectID, Dir: projectDir}
 		return s.hostResources.SnapshotFor(r.Context(), refresh, project, nil), nil
 	}

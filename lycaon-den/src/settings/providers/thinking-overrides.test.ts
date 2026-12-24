@@ -5,7 +5,7 @@ import { replaceThinkingOverride, thinkingModelRefs, thinkingOptions, thinkingOv
 const ref = { provider_id: "one", model: "shared" };
 const fixed: ThinkingOverride = { ...ref, mode: "fixed", effort: "high" };
 const policy: ModelPolicy = {
-  coordinator: ref, lite: ref, agent_pool: { selection: "first", models: [ref] },
+  coordinator: ref, lite: ref, lists_version: "v1", agent_pool: { selection: "first", models: [ref] },
   thinking_overrides: [fixed, { ...fixed, provider_id: "two", effort: "low" }],
 };
 

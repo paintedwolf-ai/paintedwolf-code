@@ -12288,6 +12288,45 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/settings/review/skips/{skip_id}:
+    delete:
+      tags:
+        - settings
+      operationId: deleteReviewSkip
+      x-person-action: record
+      summary: Let edits of a skipped file ask for review again
+      parameters:
+        - name: skip_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: project_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Edit review settings without the skip
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewSettingsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/settings/file-summaries:
     get:
       tags:
@@ -21009,6 +21048,12 @@ components:
         - rejected
         - expired
         - canceled
+    ContentReviewSkipDuration:
+      type: string
+      description: How long the file on an edit card is left out of the edit review settings.
+      enum:
+        - day
+        - always
     ContentApplyDecision:
       type: string
       enum:
@@ -21091,6 +21136,10 @@ components:
           items:
             type: string
             pattern: ^[A-Za-z0-9_.:-]+$
+        skip_review:
+          description: |
+            Leaves the file of this checkpoint out of later reviews. Only valid with decision approve.
+          $ref: '#/components/schemas/ContentReviewSkipDuration'
         guidance:
           type: string
           description: |
@@ -27004,6 +27053,7 @@ components:
       description: An absent coordinator or lite assigns no model at this layer.
       required:
         - agent_pool
+        - lists_version
       additionalProperties: false
       properties:
         coordinator:
@@ -27020,6 +27070,9 @@ components:
           items:
             $ref: '#/components/schemas/ThinkingOverride'
           description: Overrides keyed by provider and model; omitted pairs inherit.
+        lists_version:
+          type: string
+          description: Names agent_pool and thinking_overrides as they were read. A patch that replaces one of them sends it back.
     ModelPolicyPatch:
       x-go-generate: true
       type: object
@@ -27045,6 +27098,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ThinkingOverride'
+        lists_version:
+          type: string
+          description: The version of agent_pool and thinking_overrides that this patch replaces. When they are no longer those, nothing is saved and the request answers 409 settings_changed.
     ModelRef:
       type: object
       required:
@@ -27786,14 +27842,14 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Settings patch for approvals. Omit rules to preserve the global overlay. When rules is present, only deny/ask entries are accepted (any effect:allow → 400); overlay allow grants are kept. Durable allows mutate only via checkpoint resolve + POST …/grants/revoke.
+        Settings patch for approvals. Every field left out stays as the scope's own file has it. Rules only deny or ask (any effect:allow → 400); durable allows mutate only via checkpoint resolve + POST …/grants/revoke.
       properties:
         rules:
           type: array
           items:
             $ref: '#/components/schemas/ApprovalRule'
           description: |
-            Optional. Omit to preserve overlay rules. Present = replace overlay deny/ask only (allows rejected).
+            Rules to set in this scope. Each replaces the scope's own rule for the same category and pattern; every other rule stays.
         approval_posture:
           x-go-type: '*string'
           oneOf:
@@ -28028,13 +28084,48 @@ components:
           x-go-pointer: true
           type: string
           format: date-time
-          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+          description: Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
+    InheritedContentReviewRule:
+      x-go-generate: true
+      type: object
+      required:
+        - rule
+        - origin
+      additionalProperties: false
+      properties:
+        rule:
+          $ref: '#/components/schemas/ContentReviewRule'
+        origin:
+          type: string
+          enum:
+            - bundled
+            - global
+          description: The settings layer that holds the rule.
+        file:
+          type: string
+          description: Host path of the file that holds a global rule.
+    ContentReviewSkip:
+      x-go-generate: true
+      type: object
+      required:
+        - id
+        - path
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        path:
+          type: string
     ReviewSettingsResponse:
       x-go-generate: true
       type: object
       required:
         - scope
         - review_paths
+        - review_paths_version
+        - inherited_review_paths
+        - skips
         - merged_from
       additionalProperties: false
       properties:
@@ -28042,8 +28133,24 @@ components:
           $ref: '#/components/schemas/SettingsScope'
         review_paths:
           type: array
+          description: |
+            The rules this scope holds itself, which an update replaces.
           items:
             $ref: '#/components/schemas/ContentReviewRule'
+        review_paths_version:
+          type: string
+          description: Names review_paths as they were read. An update sends it back.
+        inherited_review_paths:
+          type: array
+          description: Rules of the layers below, which also apply.
+          items:
+            $ref: '#/components/schemas/InheritedContentReviewRule'
+        skips:
+          type: array
+          description: |
+            Files a person left out of review from an edit's card. Empty on global scope.
+          items:
+            $ref: '#/components/schemas/ContentReviewSkip'
         merged_from:
           type: array
           items:
@@ -28063,6 +28170,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContentReviewRule'
+        review_paths_version:
+          type: string
+          description: The version of the rules that review_paths replaces. When the rules are no longer those, nothing is saved and the request answers 409 settings_changed.
     VerifySettingsResponse:
       x-go-generate: true
       type: object
@@ -31493,6 +31603,9 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - settings_changed
+        - settings_file_unreadable
+        - project_settings_unreadable
         - project_limits_device_only
         - project_spend_looser
         - project_spend_ceiling_required
@@ -32356,6 +32469,7 @@ components:
         - host_fault
         - model_refused
         - project_mutation_in_progress
+        - project_settings_unreadable
         - prompt_failed
         - prompt_file_limit
         - provider_context_too_small
@@ -32372,6 +32486,7 @@ components:
         - provider_unreachable
         - session_preparation_failed
         - session_spend_ceiling_reached
+        - settings_file_unreadable
         - thinking_override_unavailable
         - turn_closeout_tool_call
         - turn_settlement_pending

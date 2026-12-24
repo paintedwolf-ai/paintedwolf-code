@@ -195,6 +195,18 @@ func (r *registryCatalog) Reload(ctx context.Context) error {
 	return r.reload(ctx)
 }
 
+// Follow reloads the providers when their file is no longer the one in use. An
+// error means they are not known, so no earlier provider may stand in.
+func (r *registryCatalog) Follow(ctx context.Context) error {
+	if r.catalog == nil {
+		return nil
+	}
+	if changed, err := r.catalog.Changed(); err != nil || !changed {
+		return err
+	}
+	return r.reload(ctx)
+}
+
 // ReloadProviderMutation rebuilds and invalidates one authentication observation.
 func (r *registryCatalog) ReloadProviderMutation(ctx context.Context, providerID string) error {
 	return r.reload(ctx, providerID)

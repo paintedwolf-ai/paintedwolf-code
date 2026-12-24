@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -110,7 +111,11 @@ func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (in
 	if l.Context.Deps.Limits == nil {
 		return 0, 0
 	}
-	limits := l.Context.Deps.Limits(ctx, sess)
+	limits, err := l.Context.Deps.Limits(ctx, sess)
+	if err != nil {
+		// A settled result still has to be stored, at the shipped size.
+		limits = settings.DefaultSessionLimits()
+	}
 	return limits.MaxToolResultBytes, limits.MaxToolSpillBytes
 }
 

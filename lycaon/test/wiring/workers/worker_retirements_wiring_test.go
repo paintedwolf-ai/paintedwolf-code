@@ -107,7 +107,7 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 	scripts := wiring.NewQueuedWorkerScripts()
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
 	off := false
-	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
+	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &off})))
 	ctx := h.OwnerCtx(t, t.Context())
 	dir := h.ProjectDir(t, "retirements-replacements")
 	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)

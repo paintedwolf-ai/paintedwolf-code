@@ -32,7 +32,7 @@ func TestRegisteredMCPGrantScopeBoundaries(t *testing.T) {
 	for _, scope := range []hitl.ApprovalGrantScope{hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantScopeProject} {
 		t.Run(string(scope), func(t *testing.T) {
 			approvals := ladderGate(t)
-			testutil.FailErr(t, "set strict posture", approvals.store.PutGlobal(ApprovalConfig{Posture: gate.PostureStrict}))
+			testutil.FailErr(t, "set strict posture", approvals.store.UpdateGlobal(testutil.SetTo(ApprovalConfig{Posture: gate.PostureStrict})))
 			action := registeredMCPAction()
 			first, err := approvals.Evaluate(t.Context(), action)
 			testutil.FailErr(t, "evaluate unapproved MCP action", err)
@@ -79,7 +79,7 @@ func assertMCPDenyOverridesGrant(t *testing.T, approvals *RuleApprovalGate, acti
 	t.Helper()
 	config := approvals.effectiveConfig(action)
 	config.Rules = []ApprovalRule{{Category: ApprovalCategoryMCP, Pattern: action.Resources.ApprovalSubject, Effect: ApprovalEffectDeny}}
-	testutil.FailErr(t, "install canonical MCP deny rule", approvals.store.PutGlobal(config))
+	testutil.FailErr(t, "install canonical MCP deny rule", approvals.store.UpdateGlobal(testutil.SetTo(config)))
 	result, err := approvals.Evaluate(t.Context(), action)
 	testutil.FailErr(t, "evaluate denied leased MCP action", err)
 	if !result.Denied || result.AutoApproved() {

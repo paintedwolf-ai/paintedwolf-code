@@ -85,7 +85,7 @@ func (f *preparationFixture) RecordSourceRunEvidence(ctx context.Context, id str
 func (f *preparationFixture) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
 	return f.receipts, nil
 }
-func (f *preparationFixture) SourceVerifyCommand(context.Context, string) string { return "" }
+func (f *preparationFixture) SourceVerifyCommand(context.Context, string) (string, error) { return "", nil }
 func (f *preparationFixture) WorkerRevision(context.Context, *api.WorkerTask) workercompletion.SourceRevision {
 	return workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
 }

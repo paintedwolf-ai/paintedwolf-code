@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -78,24 +79,39 @@ func (s *Service) ApplyModelPolicy(ctx context.Context, scope SettingsScope, pro
 	if s.Policy == nil {
 		return errors.New("model policy store is not configured")
 	}
-	overlay, err := s.Policy.Overlay(scope, projectDir)
+	err := s.Policy.Update(scope, projectDir, func(overlay *ModelPolicy) error {
+		return s.assignPolicy(ctx, scope, overlay, patch)
+	})
 	if err != nil {
 		return err
 	}
-	if scope == SettingsScopeGlobal {
-		patch = initialCoordinatorPatch(overlay, patch)
+	s.ResetPlanes()
+	return nil
+}
+
+// assignPolicy applies a patch to a layer as it is stored now.
+func (s *Service) assignPolicy(ctx context.Context, scope SettingsScope, overlay *ModelPolicy, patch ModelPolicyPatch) error {
+	if patch.AgentPool != nil || patch.ThinkingOverrides != nil {
+		if lists, err := overlay.ListsVersion(); err != nil {
+			return err
+		} else if lists != patch.Lists {
+			return settingsfile.ErrChanged
+		}
 	}
-	previous := overlay
-	overlay = applyPolicyPatch(overlay, patch)
+	if scope == SettingsScopeGlobal {
+		patch = initialCoordinatorPatch(*overlay, patch)
+	}
+	previous := *overlay
+	next := applyPolicyPatch(previous, patch)
 	// Clearing project workers restores the entire device pool, including selection.
 	if scope == SettingsScopeProject && patch.AgentPool != nil && len(patch.AgentPool.Models) == 0 {
-		overlay.AgentPool = AgentPool{}
+		next.AgentPool = AgentPool{}
 	}
-	if err := validatePolicyShape(overlay); err != nil {
+	if err := validatePolicyShape(next); err != nil {
 		return &PolicyValidationError{Err: err}
 	}
 	if patch.Coordinator != nil || patch.Lite != nil || patch.AgentPool != nil {
-		if err := s.validateNewAssignments(ctx, previous, overlay); err != nil {
+		if err := s.validateNewAssignments(ctx, previous, next); err != nil {
 			return &PolicyValidationError{Err: err}
 		}
 	}
@@ -104,17 +120,7 @@ func (s *Service) ApplyModelPolicy(ctx context.Context, scope SettingsScope, pro
 			return &PolicyValidationError{Err: err}
 		}
 	}
-	if scope == SettingsScopeProject {
-		if err := s.Policy.PutProject(projectDir, overlay); err != nil {
-			return err
-		}
-		s.ResetPlanes()
-		return nil
-	}
-	if err := s.Policy.PutGlobal(overlay); err != nil {
-		return err
-	}
-	s.ResetPlanes()
+	*overlay = next
 	return nil
 }
 
@@ -166,6 +172,9 @@ func (s *Service) PutProvider(ctx context.Context, entry ProviderEntry) error {
 // operation; a person's Settings choice passes none. It reports false when
 // the provider resolves elsewhere or is already trusted.
 func (s *Service) TrustProviderForSecrets(ctx context.Context, providerID, destination, operationID string) (bool, error) {
+	if err := s.Registry.Follow(ctx); err != nil {
+		return false, err
+	}
 	existing, err := s.providerForTrust(providerID, destination)
 	if err != nil || existing == nil || existing.SecretScreenTrust == destination {
 		return false, err
@@ -183,6 +192,9 @@ func (s *Service) TrustProviderForSecrets(ctx context.Context, providerID, desti
 // A non-empty operationID withdraws only trust that operation installed, so a
 // person's Settings choice survives an approval's rollback.
 func (s *Service) WithdrawProviderSecretTrust(ctx context.Context, providerID, destination, operationID string) (bool, error) {
+	if err := s.Registry.Follow(ctx); err != nil {
+		return false, err
+	}
 	existing, err := s.providerForTrust(providerID, destination)
 	if err != nil || existing == nil || existing.SecretScreenTrust == "" {
 		return false, err
@@ -236,15 +248,20 @@ func providerEntryOf(e CatalogEntry) ProviderEntry {
 	return entry
 }
 
-// DeleteProvider removes unreferenced provider state atomically.
-func (s *Service) DeleteProvider(ctx context.Context, id string) (bool, error) {
+// DeleteProvider removes unreferenced provider state atomically. projectDirs
+// are the folders whose own model policy may use it.
+func (s *Service) DeleteProvider(ctx context.Context, id string, projectDirs []string) (bool, error) {
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
 	previous, existed := s.Catalog.Get(id)
 	if !existed {
 		return false, nil
 	}
-	if scopes := s.Policy.ProviderReferenceScopes(id); len(scopes) != 0 {
+	scopes, err := s.Policy.ProviderReferenceScopes(id, projectDirs)
+	if err != nil {
+		return false, err
+	}
+	if len(scopes) != 0 {
 		return false, &ProviderInUseError{ProviderID: id, Scopes: scopes}
 	}
 	credential, hadCredential := s.Credentials.Get(id)
@@ -372,7 +389,11 @@ func (s serviceCallLifecycle) PublishCall(ctx context.Context, ev api.LLMCallEve
 }
 
 // ModelPolicyToDTO emits a concrete pool selection.
-func ModelPolicyToDTO(p ModelPolicy) api.ModelPolicy {
+func ModelPolicyToDTO(p ModelPolicy) (api.ModelPolicy, error) {
+	lists, err := p.ListsVersion()
+	if err != nil {
+		return api.ModelPolicy{}, err
+	}
 	models := make([]api.ModelRefDTO, 0, len(p.AgentPool.Models))
 	for _, m := range p.AgentPool.Models {
 		models = append(models, api.ModelRefDTO{ProviderID: m.ProviderID, Model: m.Model})
@@ -382,6 +403,7 @@ func ModelPolicyToDTO(p ModelPolicy) api.ModelPolicy {
 		selection = PoolSelectionRoundRobin
 	}
 	return api.ModelPolicy{
+		ListsVersion:      string(lists),
 		ThinkingOverrides: thinkingOverridesToDTO(p.ThinkingOverrides),
 		Coordinator:       modelRefToDTO(p.Coordinator),
 		Lite:              modelRefToDTO(p.Lite),
@@ -389,7 +411,7 @@ func ModelPolicyToDTO(p ModelPolicy) api.ModelPolicy {
 			Selection: string(selection),
 			Models:    models,
 		},
-	}
+	}, nil
 }
 
 // modelRefToDTO omits a slot this layer does not assign.
@@ -402,7 +424,7 @@ func modelRefToDTO(ref ModelRef) *api.ModelRefDTO {
 
 // ModelPolicyPatchFromDTO preserves omitted fields as nil assignments.
 func ModelPolicyPatchFromDTO(d api.ModelPolicyPatch) ModelPolicyPatch {
-	patch := ModelPolicyPatch{}
+	patch := ModelPolicyPatch{Lists: settingsfile.Version(d.ListsVersion)}
 	if d.ThinkingOverrides != nil {
 		overrides := thinkingOverridesFromDTO(*d.ThinkingOverrides)
 		patch.ThinkingOverrides = &overrides

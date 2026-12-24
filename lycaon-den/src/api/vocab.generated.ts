@@ -71,6 +71,7 @@ import type {
   ConsequenceCode,
   ContentApplyDecision,
   ContentAuthority,
+  ContentReviewSkipDuration,
   ContentTrustTier,
   ContinuationAction,
   ContinuationReason,
@@ -571,6 +572,9 @@ export const API_ERROR_CODE = {
   OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
   PROJECT_SETTINGS_NEED_REPAIR: "project_settings_need_repair",
+  SETTINGS_CHANGED: "settings_changed",
+  SETTINGS_FILE_UNREADABLE: "settings_file_unreadable",
+  PROJECT_SETTINGS_UNREADABLE: "project_settings_unreadable",
   PROJECT_LIMITS_DEVICE_ONLY: "project_limits_device_only",
   PROJECT_SPEND_LOOSER: "project_spend_looser",
   PROJECT_SPEND_CEILING_REQUIRED: "project_spend_ceiling_required",
@@ -1281,6 +1285,11 @@ export const CONTENT_AUTHORITY = {
   NONE: "none",
   UNKNOWN: "unknown",
 } as const satisfies Record<string, ContentAuthority>;
+
+export const CONTENT_REVIEW_SKIP_DURATION = {
+  DAY: "day",
+  ALWAYS: "always",
+} as const satisfies Record<string, ContentReviewSkipDuration>;
 
 export const CONTENT_TRUST_TIER = {
   TRUSTED: "trusted",
@@ -2145,6 +2154,7 @@ export const NOTICE_CODE = {
   HOST_FAULT: "host_fault",
   MODEL_REFUSED: "model_refused",
   PROJECT_MUTATION_IN_PROGRESS: "project_mutation_in_progress",
+  PROJECT_SETTINGS_UNREADABLE: "project_settings_unreadable",
   PROMPT_FAILED: "prompt_failed",
   PROMPT_FILE_LIMIT: "prompt_file_limit",
   PROVIDER_CONTEXT_TOO_SMALL: "provider_context_too_small",
@@ -2161,6 +2171,7 @@ export const NOTICE_CODE = {
   PROVIDER_UNREACHABLE: "provider_unreachable",
   SESSION_PREPARATION_FAILED: "session_preparation_failed",
   SESSION_SPEND_CEILING_REACHED: "session_spend_ceiling_reached",
+  SETTINGS_FILE_UNREADABLE: "settings_file_unreadable",
   THINKING_OVERRIDE_UNAVAILABLE: "thinking_override_unavailable",
   TURN_CLOSEOUT_TOOL_CALL: "turn_closeout_tool_call",
   TURN_SETTLEMENT_PENDING: "turn_settlement_pending",

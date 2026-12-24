@@ -607,6 +607,21 @@ values:
       the project's .paintedwolf/limits.yaml, verify.yaml, or review.yaml has
       content the host did not apply; saving would replace it, so the file must
       be fixed first
+  - id: settings_changed
+    status: 409
+    comment: >-
+      a list in these settings is no longer the one the save started from, so
+      saving would replace a newer change
+  - id: settings_file_unreadable
+    status: 409
+    comment: >-
+      a device settings file cannot be read, so its settings are not known and
+      it is not saved over
+  - id: project_settings_unreadable
+    status: 503
+    comment: >-
+      the project's record could not be read, so whether its rules, limits and
+      postures apply is unknown; nothing ran without them
   - id: project_limits_device_only
     status: 400
     comment: >-

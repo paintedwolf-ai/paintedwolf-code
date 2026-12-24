@@ -74,7 +74,17 @@ func (m *Service) effectiveCatalogForWorkspace(ctx context.Context, p *project.P
 		return nil, err
 	}
 	projectDirs := overlay.Paths
-	key := m.catalogCacheKey(*p, projectDirs)
+	// Only trusted project disables affect the runtime catalog.
+	applies := false
+	if m.trustSurfaces != nil {
+		if applies, err = m.trustSurfaces.Applies(projectcontrib.SurfaceExtensionConfig, *p); err != nil {
+			return nil, err
+		}
+	}
+	key := fmt.Sprintf("%d:%t:%s", p.RootsGeneration, applies, extpacks.DesiredStamp(projectDirs))
+	if !applies {
+		projectDirs = nil
+	}
 	cacheID := p.ID
 	if workspaceRootID = strings.TrimSpace(workspaceRootID); workspaceRootID != "" {
 		cacheID += "\x00" + workspaceRootID
@@ -99,7 +109,7 @@ func (m *Service) effectiveCatalogForWorkspace(ctx context.Context, p *project.P
 			return ent.catalog, nil
 		}
 		m.catalogMu.RUnlock()
-		catalog, resolveErr := m.resolveEffectiveCatalogForRoots(resolveCtx, *p, projectDirs)
+		catalog, resolveErr := m.resolveEffectiveCatalogForRoots(resolveCtx, projectDirs)
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
@@ -125,31 +135,18 @@ func (m *Service) effectiveCatalogForWorkspace(ctx context.Context, p *project.P
 	return catalog, nil
 }
 
-func (m *Service) catalogCacheKey(p project.Project, projectDirs []string) string {
-	return fmt.Sprintf("%d:%t:%s",
-		p.RootsGeneration,
-		project.TrustEnabled(p, projectcontrib.SurfaceExtensionConfig),
-		extpacks.DesiredStamp(projectDirs))
-}
-
-func (m *Service) resolveEffectiveCatalogForRoots(ctx context.Context, p project.Project, projectDirs []string) (*extpacks.EffectiveCatalog, error) {
+func (m *Service) resolveEffectiveCatalogForRoots(ctx context.Context, projectDirs []string) (*extpacks.EffectiveCatalog, error) {
 	root := m.catalogModuleRoot
 	if root == "" {
 		return m.DeviceCatalog(ctx), nil
 	}
 	m.refreshActiveIfStale(ctx)
-	// Only trusted project disables affect the runtime catalog.
-	resolveDirs := []string(nil)
-	if m.trustSurfaces != nil &&
-		m.trustSurfaces.Applies(projectcontrib.SurfaceExtensionConfig, p) {
-		resolveDirs = append(resolveDirs, projectDirs...)
-	}
 	homeDir, err := configdir.UserConfigDir()
 	if err != nil {
 		return nil, err
 	}
 	scanners := scan.RequirementChecker{ModuleRoot: root, HomeDir: homeDir}
-	eff, err := extpacks.ResolveCatalog(ctx, resolveDirs, scanners)
+	eff, err := extpacks.ResolveCatalog(ctx, projectDirs, scanners)
 	if err != nil {
 		return nil, err
 	}

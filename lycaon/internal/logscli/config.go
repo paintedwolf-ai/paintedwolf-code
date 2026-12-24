@@ -52,23 +52,20 @@ func runConfig(prog string, f flags, cfg logview.Config) error {
 		if len(args) < 3 {
 			return fmt.Errorf("usage: %s config set KEY VALUE", prog)
 		}
-		if err := cfg.SetField(args[1], args[2]); err != nil {
-			return err
-		}
-		if err := cfg.Save(); err != nil {
+		if err := logview.SaveField(args[1], args[2]); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(os.Stdout, "set %s = %s\n", args[1], args[2])
 		return nil
 	case "edit":
-		return editConfig(cfg)
+		return editConfig()
 	default:
 		return fmt.Errorf("unknown config command %q\n\n%s", args[0], configUsage(prog))
 	}
 }
 
-func editConfig(cfg logview.Config) error {
-	if err := cfg.Save(); err != nil {
+func editConfig() error {
+	if err := logview.WriteDefaults(); err != nil {
 		return err
 	}
 	path, err := logview.ConfigPath()

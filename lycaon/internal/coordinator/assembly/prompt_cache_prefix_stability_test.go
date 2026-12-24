@@ -29,7 +29,9 @@ func prefixStabilityEngine(t *testing.T) *AssemblyEngine {
 	deps := AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: prefixStabilityCoordCtx{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",

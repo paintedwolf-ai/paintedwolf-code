@@ -35,7 +35,7 @@ type Tools interface {
 type Verification interface {
 	RecordSourceRunEvidence(context.Context, string, *api.Session, string, tools.SourceRunCapture)
 	WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
-	SourceVerifyCommand(context.Context, string) string
+	SourceVerifyCommand(context.Context, string) (string, error)
 	WorkerRevision(context.Context, *api.WorkerTask) workercompletion.SourceRevision
 }
 type SourceProof func(context.Context, *api.WorkerTask, []workercompletion.WorkerInvocationReceipt, string, workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error)

@@ -117,34 +117,21 @@ func (r *Registry) CancelLocalModelTransfer(ctx context.Context) error {
 func (s *Service) initializeLocalRoles(model string) error {
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
-	overlay, err := s.Policy.Overlay(SettingsScopeGlobal, "")
-	if err != nil {
-		return err
-	}
-	effective, err := s.Policy.Get(SettingsScopeGlobal, "")
-	if err != nil {
-		return err
-	}
-	initial := !modelRefSet(overlay.Coordinator)
-	coordinator := selectedLocalRef(effective.Coordinator, model)
-	if !modelRefSet(coordinator) {
-		coordinator = ModelRef{ProviderID: IncludedProviderID, Model: model}
-	}
-	lite := selectedLocalRef(overlay.Lite, model)
-	if initial && !modelRefSet(effective.Lite) {
-		lite = coordinator
-	}
-	changed := overlay.Coordinator != coordinator || overlay.Lite != lite
-	overlay.Coordinator, overlay.Lite = coordinator, lite
-	for i, ref := range overlay.AgentPool.Models {
-		updated := selectedLocalRef(ref, model)
-		if updated != ref {
-			overlay.AgentPool.Models[i] = updated
-			changed = true
+	return s.Policy.Update(SettingsScopeGlobal, "", func(overlay *ModelPolicy) error {
+		effective := mergePolicy(s.Policy.bundled, *overlay)
+		initial := !modelRefSet(overlay.Coordinator)
+		coordinator := selectedLocalRef(effective.Coordinator, model)
+		if !modelRefSet(coordinator) {
+			coordinator = ModelRef{ProviderID: IncludedProviderID, Model: model}
 		}
-	}
-	if !changed {
+		lite := selectedLocalRef(overlay.Lite, model)
+		if initial && !modelRefSet(effective.Lite) {
+			lite = coordinator
+		}
+		overlay.Coordinator, overlay.Lite = coordinator, lite
+		for i, ref := range overlay.AgentPool.Models {
+			overlay.AgentPool.Models[i] = selectedLocalRef(ref, model)
+		}
 		return nil
-	}
-	return s.Policy.PutGlobal(overlay)
+	})
 }

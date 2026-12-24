@@ -407,7 +407,7 @@ agent_pool:
 		t.Fatalf("kimi derived limits = bytes %d cycles %d", got.MaxToolResultBytes, got.MaxCoordinatorLoopCycles)
 	}
 
-	testutil.FailErr(t, "PutGlobal overlay", limStore.PutGlobal(settings.SessionLimits{MaxToolResultBytes: 99999}))
+	testutil.FailErr(t, "PutGlobal overlay", limStore.UpdateGlobal(testutil.SetTo(settings.SessionLimits{MaxToolResultBytes: 99999})))
 	got = mgr.Limits.Effective(t.Context(), sess)
 	if got.MaxToolResultBytes != 99999 {
 		t.Fatalf("overlay MaxToolResultBytes = %d want 99999", got.MaxToolResultBytes)

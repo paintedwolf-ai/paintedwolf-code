@@ -273,7 +273,11 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 	}
 	configured := ""
 	if m.verifyConfig != nil && m.workspace != nil {
-		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
+		if dir, err := m.workspace.SettingsPath(ctx, sess); err == nil {
+			if configured, err = m.SourceVerifyCommand(ctx, dir); err != nil {
+				slog.WarnContext(ctx, "project check command unavailable", "error", err)
+			}
+		}
 	}
 	var rev, rootDigest string
 	if readRevision != nil {

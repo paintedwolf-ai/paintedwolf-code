@@ -29,9 +29,8 @@ func (r *StaticModelRouter) WithLocalDefault(localAvailable func(context.Context
 
 // NewStaticModelRouter constructs a router bound to the policy store.
 func NewStaticModelRouter(policy *PolicyStore) *StaticModelRouter {
-	p, _ := policy.Get(SettingsScopeGlobal, "")
 	pools := scopedstore.New[*PoolSelector](scopedstore.DefaultEntries)
-	pool := NewPoolSelector(p)
+	pool := &PoolSelector{}
 	pools.Store(string(SettingsScopeGlobal)+"\x00", pool)
 	return &StaticModelRouter{
 		policy: policy,
@@ -56,8 +55,7 @@ func (r *StaticModelRouter) WithOverlayRoots(projectDirs []string) *StaticModelR
 	cp.scope = SettingsScopeProject
 	cp.projectDirs = clean
 	cp.projectDir = clean[len(clean)-1]
-	p, _ := r.policy.GetForProjectRoots(clean)
-	cp.pool = cp.scopedPool(p)
+	cp.pool = cp.scopedPool()
 	return &cp
 }
 
@@ -71,14 +69,13 @@ func (r *StaticModelRouter) WithScope(scope SettingsScope, projectDir string) *S
 	} else {
 		cp.projectDirs = nil
 	}
-	p, _ := r.policy.Get(scope, projectDir)
-	cp.pool = cp.scopedPool(p)
+	cp.pool = cp.scopedPool()
 	return &cp
 }
 
 // Request rebinding shares the project scheduling cursor.
 // Eviction resets inactive scopes; workers retain their assigned picks.
-func (r *StaticModelRouter) scopedPool(policy ModelPolicy) *PoolSelector {
+func (r *StaticModelRouter) scopedPool() *PoolSelector {
 	roots := make([]string, 0, len(r.projectDirs))
 	seen := make(map[string]bool, len(r.projectDirs))
 	for _, root := range r.projectDirs {
@@ -89,7 +86,7 @@ func (r *StaticModelRouter) scopedPool(policy ModelPolicy) *PoolSelector {
 		}
 	}
 	key := string(r.scope) + "\x00" + strings.Join(roots, "\x00")
-	pool, _ := r.pools.LoadOrStore(key, NewPoolSelector(policy))
+	pool, _ := r.pools.LoadOrStore(key, &PoolSelector{})
 	return pool
 }
 
@@ -146,8 +143,7 @@ func (r *StaticModelRouter) Select(ctx context.Context) (*ModelSelection, error)
 	if err != nil {
 		return nil, err
 	}
-	r.pool.UpdatePolicy(p)
-	return r.pool.SelectOne(ctx)
+	return r.pool.SelectOne(ctx, p)
 }
 
 // ResolveSession returns session override, pool model for worker children, or coordinator default.
@@ -166,8 +162,7 @@ func (r *StaticModelRouter) ResolveSession(ctx context.Context, sess *api.Sessio
 		if err != nil {
 			return nil, err
 		}
-		r.pool.UpdatePolicy(p)
-		return r.pool.SelectOne(ctx)
+		return r.pool.SelectOne(ctx, p)
 	}
 	return r.Coordinator(ctx)
 }

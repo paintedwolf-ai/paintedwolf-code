@@ -61,7 +61,7 @@ func TestTaskCapabilityPreservesLivePolicyAndScope(t *testing.T) {
 				{name: "original-task-still-covered", session: "task"},
 			} {
 				t.Run(phase.name, func(t *testing.T) {
-					testutil.FailErr(t, "change live project policy", store.PutProject(root, settings.ApprovalConfig{Rules: phase.rule}))
+					testutil.FailErr(t, "change live project policy", store.UpdateProject(root, testutil.SetTo(settings.ApprovalConfig{Rules: phase.rule})))
 					action.SessionID = phase.session
 					decision, err := engine.Evaluate(t.Context(), action)
 					testutil.FailErr(t, "evaluate granted capability with live policy", err)

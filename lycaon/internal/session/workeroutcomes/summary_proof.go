@@ -3,7 +3,6 @@ package workeroutcomes
 import (
 	"context"
 	"log/slog"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/verification"
@@ -41,7 +40,12 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 		changeErr = summaryErr
 		observation.Err = summaryErr
 	}
-	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
+	command, commandErr := m.verification.SourceVerifyCommand(ctx, projectDir)
+	if commandErr != nil {
+		slog.WarnContext(ctx, "project check command unavailable", "error", commandErr)
+		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "The project's check command could not be read."}
+		return proof, observation
+	}
 	proof.DeclaredCommand = &command
 	if changeErr != nil {
 		slog.WarnContext(ctx, "worker baseline unavailable", "error", changeErr)

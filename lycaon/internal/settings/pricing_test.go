@@ -34,26 +34,26 @@ func TestPricingStoreStampSince(t *testing.T) {
 	fixed := time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC)
 	store.SetClock(func() time.Time { return fixed })
 
-	err := store.PutGlobal(settings.PricingUserOverlay{
+	err := store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: boolPtr(true),
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: true},
 			{ID: "litellm", Enabled: false},
 			{ID: "ai-pricing-fyi", Enabled: false},
 		},
-	})
+	}))
 	testutil.FailErr(t, "PutGlobal on", err)
 	eff := store.Effective()
 	if !eff.CostTrackingEnabled || eff.CostTrackingSince == nil || !eff.CostTrackingSince.Equal(fixed) {
 		t.Fatalf("eff = %+v", eff)
 	}
 
-	err = store.PutGlobal(settings.PricingUserOverlay{
+	err = store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: boolPtr(false),
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: true},
 		},
-	})
+	}))
 	testutil.FailErr(t, "PutGlobal off", err)
 	eff = store.Effective()
 	if eff.CostTrackingEnabled || eff.CostTrackingSince != nil {
@@ -63,12 +63,12 @@ func TestPricingStoreStampSince(t *testing.T) {
 
 func TestPricingStoreRejectNoSource(t *testing.T) {
 	store := newTestPricingStore(t)
-	err := store.PutGlobal(settings.PricingUserOverlay{
+	err := store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: boolPtr(true),
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: false},
 		},
-	})
+	}))
 	if !errors.Is(err, settings.ErrPricingNoSource) {
 		t.Fatalf("want ErrPricingNoSource, got %v", err)
 	}
@@ -76,14 +76,14 @@ func TestPricingStoreRejectNoSource(t *testing.T) {
 
 func TestPricingStoreAllowsNoSourceWhenTrackingIsOff(t *testing.T) {
 	store := newTestPricingStore(t)
-	err := store.PutGlobal(settings.PricingUserOverlay{
+	err := store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: boolPtr(false),
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: false},
 			{ID: "litellm", Enabled: false},
 			{ID: "ai-pricing-fyi", Enabled: false},
 		},
-	})
+	}))
 	testutil.FailErr(t, "PutGlobal off without source", err)
 	if eff := store.Effective(); eff.CostTrackingEnabled {
 		t.Fatalf("effective = %+v, want tracking off", eff)
@@ -92,13 +92,13 @@ func TestPricingStoreAllowsNoSourceWhenTrackingIsOff(t *testing.T) {
 
 func TestPricingStoreRejectsMultipleSelectedSources(t *testing.T) {
 	store := newTestPricingStore(t)
-	err := store.PutGlobal(settings.PricingUserOverlay{
+	err := store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: boolPtr(true),
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: true},
 			{ID: "litellm", Enabled: true},
 		},
-	})
+	}))
 	if !errors.Is(err, settings.ErrPricingMultipleSources) {
 		t.Fatalf("want ErrPricingMultipleSources, got %v", err)
 	}

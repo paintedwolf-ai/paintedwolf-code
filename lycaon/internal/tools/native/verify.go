@@ -31,7 +31,11 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 	}
 	declared := ""
 	if t.DeclaredCommand != nil {
-		declared = strings.TrimSpace(t.DeclaredCommand(tc.ActiveRootPath()))
+		command, err := t.DeclaredCommand(tc.ActiveRootPath())
+		if err != nil {
+			return "", err
+		}
+		declared = strings.TrimSpace(command)
 	}
 	requested := tc.Effects.RequestedArgs
 	if requested == nil {

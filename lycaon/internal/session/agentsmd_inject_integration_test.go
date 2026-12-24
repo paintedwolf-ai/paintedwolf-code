@@ -172,7 +172,7 @@ func TestManagerEffectiveLimitsUsesProjectOverlay(t *testing.T) {
 	device.MaxIterations = 99
 	device.SpendCeilingEnabled = true
 	device.SessionSpendCeilingUSD = 10
-	testutil.FailErr(t, "set device limits", limitsStore.PutGlobal(device))
+	testutil.FailErr(t, "set device limits", limitsStore.UpdateGlobal(testutil.SetTo(device)))
 
 	persistence := storetest.New(t)
 	mgr := session.NewHost(persistence, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{

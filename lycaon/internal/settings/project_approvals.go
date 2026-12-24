@@ -3,15 +3,12 @@ package settings
 import (
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -58,26 +55,32 @@ func projectApprovalsRel() string {
 	return settingsoverlay.Rel(settingsoverlay.BasenameApprovals)
 }
 
-// readProjectApprovals reads the file on every call, so an outside edit
-// applies to the next decision. Repository policy can only tighten, so what
-// cannot be applied fails closed: an unreadable file or posture reads as
-// Strict with approvals on. Every refusal is reported.
-func readProjectApprovals(projectDir string) ProjectApprovals {
-	data, err := os.ReadFile(projectApprovalsPath(projectDir)) // #nosec G304 -- project overlay under the caller's project dir
-	if errors.Is(err, fs.ErrNotExist) {
-		return ProjectApprovals{}
-	}
+// projectApprovals is a repository approvals.yaml.
+func projectApprovals(projectDir string) settingsfile.File[ProjectApprovals] {
+	return settingsfile.File[ProjectApprovals]{Path: projectApprovalsPath(projectDir), Decode: decodeProjectApprovals}
+}
+
+func decodeProjectApprovals(data []byte) (ProjectApprovals, error) {
+	file, err := settingsfile.Strict[projectApprovalsFile](data)
 	if err != nil {
-		return unreadableProjectApprovals(fmt.Sprintf("could not read %s: %v", projectApprovalsRel(), err))
+		return ProjectApprovals{}, err
 	}
-	var file projectApprovalsFile
-	if err := config.DecodeYAML(data, &file); err != nil {
-		if errors.Is(err, io.EOF) {
-			return ProjectApprovals{}
-		}
-		return unreadableProjectApprovals(fmt.Sprintf("could not parse %s: %v", projectApprovalsRel(), err))
+	return applyProjectApprovalsFile(file), nil
+}
+
+// MarshalYAML writes only the policy, never the refusals.
+func (p ProjectApprovals) MarshalYAML() (any, error) { return p.Config, nil }
+
+// readProjectApprovals returns the repository policy as it applies. Repository
+// policy can only tighten, so what cannot be applied fails closed: an
+// unreadable file or posture reads as Strict with approvals on. Every refusal
+// is reported.
+func readProjectApprovals(projectDir string) ProjectApprovals {
+	present, err := projectApprovals(projectDir).Read()
+	if err != nil {
+		return unreadableProjectApprovals(fmt.Sprintf("could not read %s: %v", projectApprovalsRel(), errors.Unwrap(err)))
 	}
-	return applyProjectApprovalsFile(file)
+	return present.Value
 }
 
 func unreadableProjectApprovals(detail string) ProjectApprovals {

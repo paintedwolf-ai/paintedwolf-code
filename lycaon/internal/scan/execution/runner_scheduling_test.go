@@ -88,7 +88,7 @@ func TestDisabledRunnerSleepsAndSettingsWakeIt(t *testing.T) {
 	scantest.AssertQuiet(t, database)
 	before := database.Reads.Load()
 	on := true
-	testutil.FailErr(t, "enable scanners", runner.Settings.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &on}))
+	testutil.FailErr(t, "enable scanners", runner.Settings.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &on})))
 	testutil.WaitFor(t, "the runner reads again", func() bool { return database.Reads.Load() > before })
 	testutil.FailErr(t, "wait for enabled idle", waitRunnerIdle(t.Context(), runner))
 	scantest.AssertQuiet(t, database)

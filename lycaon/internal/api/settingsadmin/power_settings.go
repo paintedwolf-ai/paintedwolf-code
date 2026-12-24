@@ -11,6 +11,12 @@ import (
 )
 
 func (s *Handler) HandleGetPowerSettings(w http.ResponseWriter, r *http.Request) {
+	enabled, err := s.Service.Power.KeepAwakeWhileWorking()
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	s.Power.SetEnabled(enabled)
 	httpio.WriteJSON(w, http.StatusOK, s.powerSettingsResponse(r.Context(), s.Power.Snapshot()))
 }
 

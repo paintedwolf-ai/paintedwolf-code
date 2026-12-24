@@ -26,6 +26,9 @@ func (s *Handler) LoadLocalGeneration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Handler) RepairLocalGeneration(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	id := chi.URLParam(r, "provider_id")
 	if _, exists := s.service.Catalog.Get(id); !exists {
 		s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")

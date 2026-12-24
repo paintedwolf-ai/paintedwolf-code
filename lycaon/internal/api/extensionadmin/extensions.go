@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -75,18 +76,19 @@ func (s *Mutations) extensionsScopeProjectDir(r *http.Request, scope wire.Extens
 }
 
 // gatedExtensionsProjectDir applies the project Trust switch.
-func (s *Mutations) gatedExtensionsProjectDir(r *http.Request, projectID, projectDir string) (dir string, withheld bool) {
+func (s *Mutations) gatedExtensionsProjectDir(r *http.Request, projectID, projectDir string) (dir string, withheld bool, err error) {
 	if projectID == "" {
-		return "", true
+		return "", true, nil
 	}
-	p, err := s.Projects.Get(r.Context(), projectID)
-	if err != nil || p == nil {
-		return "", true
+	p, found, err := project.Read(r.Context(), s.Projects, projectID)
+	if err != nil || !found {
+		return "", true, err
 	}
-	if !s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionConfig, *p) {
-		return "", true
+	applies, err := s.Settings.TrustSurfaces.Applies(projectcontrib.SurfaceExtensionConfig, *p)
+	if err != nil || !applies {
+		return "", true, err
 	}
-	return projectDir, false
+	return projectDir, false, nil
 }
 
 // resolveExtensionsCatalog only reads: journal recovery runs at boot and ahead
@@ -102,8 +104,11 @@ func (s *Mutations) resolveExtensionsCatalog(r *http.Request) (*extpacks.Effecti
 	}
 	projectDir, withheld := requestedDir, false
 	if requestedDir != "" {
-		projectDir, withheld = s.gatedExtensionsProjectDir(
+		projectDir, withheld, err = s.gatedExtensionsProjectDir(
 			r, strings.TrimSpace(r.URL.Query().Get("project_id")), requestedDir)
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	homeDir, err := configdir.UserConfigDir()
 	if err != nil {

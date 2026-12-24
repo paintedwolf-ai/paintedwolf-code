@@ -49,7 +49,9 @@ type stubSettingsProvider struct {
 	lim settings.SessionLimits
 }
 
-func (s stubSettingsProvider) SessionLimits(string) settings.SessionLimits { return s.lim }
+func (s stubSettingsProvider) SessionLimits(string) (settings.SessionLimits, error) {
+	return s.lim, nil
+}
 
 // anthropicLoopbackClient registers ONE stable per-cell direct-Anthropic
 // provider on the host llm.Registry once per boot with the cell's declared

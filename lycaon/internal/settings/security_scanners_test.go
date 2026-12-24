@@ -25,7 +25,7 @@ func TestSecurityScannersStoreGlobalOverlay(t *testing.T) {
 		Enabled:           boolPtr(false),
 		LandedChangeScope: &scope,
 	}
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(overlay))
+	testutil.FailErr(t, "PutGlobal", store.UpdateGlobal(testutil.SetTo(overlay)))
 	if store.Effective().Enabled {
 		t.Fatal("expected global disabled")
 	}

@@ -25,7 +25,7 @@ type stubVerifyConfig struct{ cmd string }
 
 var exitZero = 0
 
-func (s stubVerifyConfig) VerifyTestCommand(string) string { return s.cmd }
+func (s stubVerifyConfig) VerifyTestCommand(string) (string, error) { return s.cmd, nil }
 
 // verifyGateHarness creates a session with persistent evidence.
 func verifyGateHarness(t *testing.T, declared string) (*Host, *api.Session, []api.Message, *sessionstore.Repositories) {

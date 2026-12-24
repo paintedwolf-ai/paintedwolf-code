@@ -44,29 +44,32 @@ func (e *promptSurface) agentsForSession(ctx context.Context, sess *api.Session)
 	}
 	return e.deps.Agents
 }
-func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) prompts.PromptTemplateEngine {
+func (e *promptSurface) projectPrompts(ctx context.Context, sess *api.Session) (prompts.PromptTemplateEngine, error) {
 	pe := e.deps.Prompts
 	fe, ok := pe.(*prompts.FileTemplateEngine)
 	if !ok || fe == nil || sess == nil {
-		return pe
+		return pe, nil
 	}
 	if archive := e.deps.WorkflowArchive; archive != nil {
 		fe = fe.WithWorkflowArchive(archive(ctx, sess.ID))
 	}
 	// Empty trusted roots disable project prompt layers.
 	if resolve := e.deps.ProjectOverlayRootPaths; resolve != nil {
-		paths := resolve(ctx, sess)
-		if len(paths) == 0 {
-			return e.attachSessionCatalog(ctx, sess, fe)
+		paths, err := resolve(ctx, sess)
+		if err != nil {
+			return nil, err
 		}
-		return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlays(paths))
+		if len(paths) == 0 {
+			return e.attachSessionCatalog(ctx, sess, fe), nil
+		}
+		return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlays(paths)), nil
 	}
-	return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlay(sess.WorkspacePath))
+	return e.attachSessionCatalog(ctx, sess, fe.WithProjectOverlay(sess.WorkspacePath)), nil
 }
 func (e *promptSurface) projectPromptsSnapshot(ctx context.Context, sess *api.Session) (prompts.PromptTemplateEngine, string, error) {
-	pe := e.projectPrompts(ctx, sess)
-	if pe == nil {
-		return nil, "", nil
+	pe, err := e.projectPrompts(ctx, sess)
+	if err != nil || pe == nil {
+		return nil, "", err
 	}
 	fe, ok := pe.(*prompts.FileTemplateEngine)
 	if !ok {

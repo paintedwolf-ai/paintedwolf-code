@@ -88,16 +88,17 @@ func ProjectsByRootPath(registry project.Registry, ctx context.Context, resolved
 }
 
 // GatedProjectDir returns projectDir when its trust surface applies.
-func GatedProjectDir(settingsService *settings.Service, p *project.Project, projectDir, surface string) string {
-	if !ProjectSurfaceApplies(settingsService, p, surface) {
-		return ""
+func GatedProjectDir(settingsService *settings.Service, p *project.Project, projectDir, surface string) (string, error) {
+	applies, err := ProjectSurfaceApplies(settingsService, p, surface)
+	if err != nil || !applies {
+		return "", err
 	}
-	return projectDir
+	return projectDir, nil
 }
 
-func ProjectSurfaceApplies(settingsService *settings.Service, p *project.Project, surface string) bool {
+func ProjectSurfaceApplies(settingsService *settings.Service, p *project.Project, surface string) (bool, error) {
 	if p == nil || settingsService == nil || settingsService.TrustSurfaces == nil {
-		return false
+		return false, nil
 	}
 	return settingsService.TrustSurfaces.Applies(surface, *p)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,9 +20,9 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 	ctx := h.OwnerCtx(t, context.Background())
 	projectDir := t.TempDir()
 	review := mustReviewStore(t, h.ConfigRoot)
-	testutil.FailErr(t, "enable review policy", review.PutProject(projectDir, settings.ReviewConfig{
+	testutil.FailErr(t, "enable review policy", review.UpdateProject(projectDir, testutil.SetTo(settings.ReviewConfig{
 		ReviewPaths: []settings.ContentReviewRule{{Path: "**"}},
-	}))
+	})))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)
 	testutil.FailErr(t, "create test session", err)
 	gate := &toolhost.ContentApplyService{Mgr: h.Sessions.Checkpoints, Review: review}
@@ -32,7 +33,7 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 	}
 	done := make(chan gateResult, 1)
 	go func() {
-		content, gateErr := gate.GateApply(ctx, "edit", "notes.txt", &before, "ONE\nkeep a\nkeep b\nTHREE\n", tools.ToolContext{
+		content, gateErr := gate.GateApply(ctx, "edit", projectpaths.Resolved{DisplayPath: "notes.txt"}, &before, "ONE\nkeep a\nkeep b\nTHREE\n", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,

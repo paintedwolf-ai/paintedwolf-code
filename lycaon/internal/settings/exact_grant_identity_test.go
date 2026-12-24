@@ -154,9 +154,9 @@ func TestPathGrantsUsePhysicalInvocationTargets(t *testing.T) {
 
 func TestWorkerWriteGrantCoversReadAtTheSamePhysicalTarget(t *testing.T) {
 	approvals := ladderGate(t)
-	testutil.FailErr(t, "configure path approval", approvals.store.PutGlobal(ApprovalConfig{Rules: []ApprovalRule{
+	testutil.FailErr(t, "configure path approval", approvals.store.UpdateGlobal(testutil.SetTo(ApprovalConfig{Rules: []ApprovalRule{
 		{Category: ApprovalCategoryPath, Pattern: "**", Effect: ApprovalEffectAsk},
-	}}))
+	}})))
 	branch, project := t.TempDir(), t.TempDir()
 	path := filepath.Join(branch, "literal[ab].txt")
 	action := hitl.ProposedAction{

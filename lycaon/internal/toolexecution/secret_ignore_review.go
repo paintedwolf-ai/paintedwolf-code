@@ -18,8 +18,10 @@ func (e *Secrets) offerSecretIgnoreReview(ctx context.Context, finding secretmat
 	if !e.secretMatcher.ReviewMatches(ctx, finding.ReviewValue, finding.Fingerprints[0]) {
 		return unavailable
 	}
-	if e.secretIgnores.Trusted != nil && !e.secretIgnores.Trusted(ctx, finding.ProjectID) {
-		return unavailable
+	if e.secretIgnores.Trusted != nil {
+		if trusted, err := e.secretIgnores.Trusted(ctx, finding.ProjectID); err != nil || !trusted {
+			return unavailable
+		}
 	}
 	roots, err := e.secretIgnores.Roots(ctx, finding.ProjectID)
 	if err != nil || len(roots) == 0 {

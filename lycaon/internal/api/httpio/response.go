@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,6 +32,9 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 	if s.ConfinementError(w, r, err) {
 		return
 	}
+	if s.settingsFileError(w, r, err) {
+		return
+	}
 	attrs := []any{
 		"error", err,
 		"path", r.URL.Path,
@@ -41,6 +45,22 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 	}
 	s.Logger.ErrorContext(r.Context(), "internal error", attrs...)
 	s.Fail(w, wire.ApiErrorCodeInternalError, "internal server error")
+}
+
+// settingsFileError answers for a settings file the host cannot read, or that
+// no longer has what the request started from. Reports whether it handled err.
+func (s *Responder) settingsFileError(w http.ResponseWriter, r *http.Request, err error) bool {
+	var unreadable *settingsfile.UnreadableError
+	switch {
+	case errors.Is(err, settingsfile.ErrChanged):
+		s.Fail(w, wire.ApiErrorCodeSettingsChanged, "these settings changed since they were read")
+	case errors.As(err, &unreadable):
+		s.Logger.WarnContext(r.Context(), "settings file unreadable", "path", unreadable.Path, "error", unreadable.Err)
+		s.FailDetails(w, wire.ApiErrorCodeSettingsFileUnreadable, map[string]any{"path": unreadable.Path, "reason": unreadable.Err.Error()}, unreadable.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 func (s *Responder) DecodeError(w http.ResponseWriter, r *http.Request, err error) {

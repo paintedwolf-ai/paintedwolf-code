@@ -60,7 +60,7 @@ func TestElevatedAccessDisabledPolicyPreservesSavedAuthority(t *testing.T) {
 		t.Fatalf("enabled summary = %+v", got)
 	}
 	off := true
-	testutil.FailErr(t, "disable approvals", s.Access.Settings.Approvals.PutGlobal(settings.ApprovalConfig{NeverAsk: &off}))
+	testutil.FailErr(t, "disable approvals", s.Access.Settings.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{NeverAsk: &off})))
 	summary := elevatedSummary(t, s, chat)
 	if summary.ApprovalsEnabled || summary.Total != 0 || len(summary.Records) != 0 {
 		t.Fatalf("disabled summary = %+v", summary)
@@ -70,7 +70,7 @@ func TestElevatedAccessDisabledPolicyPreservesSavedAuthority(t *testing.T) {
 		t.Fatal("disabled revoke changed saved authority")
 	}
 	off = false
-	testutil.FailErr(t, "enable approvals", s.Access.Settings.Approvals.PutGlobal(settings.ApprovalConfig{NeverAsk: &off}))
+	testutil.FailErr(t, "enable approvals", s.Access.Settings.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{NeverAsk: &off})))
 	if got := elevatedSummary(t, s, chat); !got.ApprovalsEnabled || got.Total != 1 {
 		t.Fatalf("restored summary = %+v", got)
 	}
@@ -199,13 +199,13 @@ func TestElevatedAccessProjectRestoresApprovals(t *testing.T) {
 	s, chat, _ := elevatedTestHandler(t)
 	addElevatedGrant(t, s, chat, "grant_host")
 	off := true
-	testutil.FailErr(t, "disable device approvals", s.Access.Settings.Approvals.PutGlobal(settings.ApprovalConfig{NeverAsk: &off}))
+	testutil.FailErr(t, "disable device approvals", s.Access.Settings.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{NeverAsk: &off})))
 	p, err := s.Access.Projects.Get(t.Context(), chat.ProjectID)
 	testutil.FailErr(t, "read project", err)
 	overlay, err := project.ResolveProjectOverlay(p, "")
 	testutil.FailErr(t, "resolve overlay", err)
 	off = false
-	testutil.FailErr(t, "restore project approvals", s.Access.Settings.Approvals.PutProject(overlay.Primary.Path, settings.ApprovalConfig{NeverAsk: &off}))
+	testutil.FailErr(t, "restore project approvals", s.Access.Settings.Approvals.UpdateProject(overlay.Primary.Path, testutil.SetTo(settings.ApprovalConfig{NeverAsk: &off})))
 	if got := elevatedSummary(t, s, chat); !got.ApprovalsEnabled || got.Total != 1 {
 		t.Fatalf("project restoration = %+v", got)
 	}
@@ -266,11 +266,11 @@ func TestElevatedAccessWorkerResolvesRoot(t *testing.T) {
 func TestElevatedAccessUsesChatsActiveOverlay(t *testing.T) {
 	s, primaryChat, sessions := elevatedTestHandler(t)
 	off := true
-	testutil.FailErr(t, "disable device approvals", s.Access.Settings.Approvals.PutGlobal(settings.ApprovalConfig{NeverAsk: &off}))
+	testutil.FailErr(t, "disable device approvals", s.Access.Settings.Approvals.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{NeverAsk: &off})))
 	root, err := s.Access.Projects.AttachRoot(t.Context(), primaryChat.ProjectID, project.AttachRootParams{Path: t.TempDir()})
 	testutil.FailErr(t, "attach secondary root", err)
 	on := false
-	testutil.FailErr(t, "restore secondary-root approvals", s.Access.Settings.Approvals.PutProject(root.Added.Path, settings.ApprovalConfig{NeverAsk: &on}))
+	testutil.FailErr(t, "restore secondary-root approvals", s.Access.Settings.Approvals.UpdateProject(root.Added.Path, testutil.SetTo(settings.ApprovalConfig{NeverAsk: &on})))
 	secondaryChat, err := sessions.Create(t.Context(), wire.CreateSessionRequest{WorkspaceRootID: root.Added.ID}, primaryChat.ProjectID)
 	testutil.FailErr(t, "create secondary-root chat", err)
 	addElevatedGrant(t, s, secondaryChat, "grant_secondary")

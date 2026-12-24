@@ -1,25 +1,17 @@
 package settings
 
-import (
-	"fmt"
-	"os"
-	"sync"
-
-	"gopkg.in/yaml.v3"
-)
+import "github.com/lycaon/lycaon/internal/settingsfile"
 
 // FileSummariesStore stores the device-wide File summaries switch.
 type FileSummariesStore struct {
-	mu      sync.RWMutex
-	path    string
-	enabled bool
+	file settingsfile.File[fileSummariesConfig]
 }
 
 type fileSummariesConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty"`
 }
 
-// NewFileSummariesStore loads the device setting. File summaries default on.
+// NewFileSummariesStore opens the device setting. File summaries default on.
 func NewFileSummariesStore() (*FileSummariesStore, error) {
 	path, err := userFileSummariesPath()
 	if err != nil {
@@ -28,50 +20,27 @@ func NewFileSummariesStore() (*FileSummariesStore, error) {
 	return NewFileSummariesStoreAt(path)
 }
 
-// NewFileSummariesStoreAt loads the setting at path.
+// NewFileSummariesStoreAt opens the setting at path.
 func NewFileSummariesStoreAt(path string) (*FileSummariesStore, error) {
-	store := &FileSummariesStore{path: path, enabled: true}
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return store, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var cfg fileSummariesConfig
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parse File summaries settings: %w", err)
-	}
-	if cfg.Enabled != nil {
-		store.enabled = *cfg.Enabled
-	}
-	return store, nil
+	store := &FileSummariesStore{file: settingsfile.File[fileSummariesConfig]{Path: path, Decode: settingsfile.Lenient[fileSummariesConfig]}}
+	return store, store.file.Check()
 }
 
-// Enabled reports whether briefing endpoints may do work.
-func (s *FileSummariesStore) Enabled() bool {
-	if s == nil {
-		return true
+// Enabled reports whether briefing endpoints may do work. An error is not
+// "off": turning summaries off deletes the ones that exist.
+func (s *FileSummariesStore) Enabled() (bool, error) {
+	cfg, err := s.file.Read()
+	if err != nil {
+		return false, err
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.enabled
+	return cfg.Value.Enabled == nil || *cfg.Value.Enabled, nil
 }
 
 // PutEnabled persists the device switch.
 func (s *FileSummariesStore) PutEnabled(enabled bool) error {
-	if s == nil {
-		return fmt.Errorf("file summaries settings are not configured")
-	}
-	data, err := yaml.Marshal(fileSummariesConfig{Enabled: &enabled})
-	if err != nil {
-		return err
-	}
-	if err := writeSettingsFile(s.path, data); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.enabled = enabled
-	s.mu.Unlock()
-	return nil
+	_, err := s.file.Update(func(present settingsfile.Content[fileSummariesConfig]) (*fileSummariesConfig, error) {
+		present.Value.Enabled = &enabled
+		return &present.Value, nil
+	})
+	return err
 }

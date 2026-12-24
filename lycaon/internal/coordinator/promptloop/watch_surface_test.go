@@ -67,14 +67,14 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 
 	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       metaSvc,
-		ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 		ProjectChat:      func(context.Context, *api.Session) bool { return projectBelongs },
 	})
 
 	loop := NewPromptLoop(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy:           policyEngine,
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 			LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 				return toolcontract.ResourcePresence{Watches: activeWatches > 0}
 			},
@@ -191,7 +191,7 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 	var activeWatches bool
 	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       metaSvc,
-		ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		ProjectChat:      func(context.Context, *api.Session) bool { return true },
 	})
 	loop := NewPromptLoop(PromptLoopDeps{

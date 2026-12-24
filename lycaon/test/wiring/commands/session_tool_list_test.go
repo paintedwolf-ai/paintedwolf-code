@@ -182,7 +182,7 @@ func (f *listingFixture) compareProjectRules(t *testing.T, sess *api.Session, di
 			if tc.effect != "" {
 				cfg.Rules = []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: tool, Effect: tc.effect}}
 			}
-			testutil.FailErr(t, "set project approval rule", f.host.h.Server.Admin.Settings.Service.Approvals.PutProject(dir, cfg))
+			testutil.FailErr(t, "set project approval rule", f.host.h.Server.Admin.Settings.Service.Approvals.UpdateProject(dir, testutil.SetTo(cfg)))
 			before, err := f.policy.Evaluate(invokeCtx, eval)
 			testutil.FailErr(t, "evaluate tool before list", err)
 			f.boundary.checks = map[string]int{}

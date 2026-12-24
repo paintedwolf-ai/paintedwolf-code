@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 )
 
 // DeclaredVerifyCommand resolves the project's verification command.
-type DeclaredVerifyCommand func(projectDir string) string
+type DeclaredVerifyCommand func(projectDir string) (string, error)
 
 // CommandTool executes commands within the invocation's confinement boundary.
 type CommandTool struct {
@@ -58,7 +59,10 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 	}
 	tctx.Execution.VerificationCheck = VerificationRequested(args)
 	if t.DeclaredCommand != nil {
-		declared := t.DeclaredCommand(tctx.ActiveRootPath())
+		declared, err := t.DeclaredCommand(tctx.ActiveRootPath())
+		if err != nil {
+			slog.WarnContext(ctx, "project check command unavailable", "error", err)
+		}
 		tctx.Execution.VerificationCheck = tctx.Execution.VerificationCheck || (strings.TrimSpace(declared) != "" && commandsurface.SameCommandLine(CanonicalCommandKey(tctx, args), declared))
 	}
 	if t.Runner == nil {

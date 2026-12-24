@@ -212,12 +212,12 @@ func testPolicy() ModelPolicy {
 }
 
 func TestPoolSelectorRoundRobin(t *testing.T) {
-	s := NewPoolSelector(testPolicy())
+	s := &PoolSelector{}
 	ctx := context.Background()
 
-	first, err := s.SelectOne(ctx)
+	first, err := s.SelectOne(ctx, testPolicy())
 	testutil.FailErr(t, "s.SelectOne failed", err)
-	second, err := s.SelectOne(ctx)
+	second, err := s.SelectOne(ctx, testPolicy())
 	testutil.FailErr(t, "s.SelectOne failed", err)
 	if first.Model == second.Model {
 		t.Fatalf("round_robin should advance: %q then %q", first.Model, second.Model)
@@ -227,9 +227,9 @@ func TestPoolSelectorRoundRobin(t *testing.T) {
 func TestPoolSelectorFirst(t *testing.T) {
 	p := testPolicy()
 	p.AgentPool.Selection = PoolSelectionFirst
-	s := NewPoolSelector(p)
+	s := &PoolSelector{}
 
-	sel, err := s.SelectOne(context.Background())
+	sel, err := s.SelectOne(context.Background(), p)
 	testutil.FailErr(t, "s.SelectOne failed", err)
 	if sel.Model != "gpt-4o-mini" {
 		t.Fatalf("first = %q", sel.Model)
@@ -239,9 +239,9 @@ func TestPoolSelectorFirst(t *testing.T) {
 func TestSelectOneEmptyPoolFallsBackToCoordinator(t *testing.T) {
 	p := testPolicy()
 	p.AgentPool.Models = nil
-	s := NewPoolSelector(p)
+	s := &PoolSelector{}
 
-	selected, err := s.SelectOne(t.Context())
+	selected, err := s.SelectOne(t.Context(), p)
 	testutil.FailErr(t, "select worker model", err)
 	if selected.ProviderID != p.Coordinator.ProviderID || selected.Model != p.Coordinator.Model || selected.Role != ModelRoleCoordinator {
 		t.Fatalf("selection = %+v, want coordinator %+v", selected, p.Coordinator)

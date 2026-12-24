@@ -48,13 +48,13 @@ func TestPolicyStoreGetForProjectRootsUsesPrimaryThenActive(t *testing.T) {
 	testutil.FailErr(t, "create policy store", err)
 	primary := t.TempDir()
 	active := t.TempDir()
-	testutil.FailErr(t, "set primary policy", store.PutProject(primary, ModelPolicy{
+	testutil.FailErr(t, "set primary policy", store.Update(SettingsScopeProject, primary, testutil.SetTo(ModelPolicy{
 		Coordinator: ModelRef{ProviderID: "primary", Model: "coordinator"},
 		Lite:        ModelRef{ProviderID: "primary", Model: "lite"},
-	}))
-	testutil.FailErr(t, "set active policy", store.PutProject(active, ModelPolicy{
+	})))
+	testutil.FailErr(t, "set active policy", store.Update(SettingsScopeProject, active, testutil.SetTo(ModelPolicy{
 		Coordinator: ModelRef{ProviderID: "active", Model: "coordinator"},
-	}))
+	})))
 
 	got, err := store.GetForProjectRoots([]string{primary, active})
 	testutil.FailErr(t, "resolve project roots", err)
@@ -103,10 +103,10 @@ func TestPolicyWritesRejectInvalidSelection(t *testing.T) {
 	testutil.FailErr(t, "create policy store", err)
 	invalid := ModelPolicy{AgentPool: AgentPool{Selection: "newest"}}
 
-	if err := store.PutGlobal(invalid); err == nil {
+	if err := store.Update(SettingsScopeGlobal, "", testutil.SetTo(invalid)); err == nil {
 		t.Fatal("global write accepted invalid selection")
 	}
-	if err := store.PutProject(t.TempDir(), invalid); err == nil {
+	if err := store.Update(SettingsScopeProject, t.TempDir(), testutil.SetTo(invalid)); err == nil {
 		t.Fatal("project write accepted invalid selection")
 	}
 }
@@ -233,7 +233,7 @@ agent_pool:
 			Models:    []ModelRef{{ProviderID: "openai", Model: "gpt-4o"}},
 		},
 	}
-	if err := store.PutGlobal(want); err != nil {
+	if err := store.Update(SettingsScopeGlobal, "", testutil.SetTo(want)); err != nil {
 		t.Fatalf("PutGlobal: %v", err)
 	}
 	got := mustPolicy(t, store, SettingsScopeGlobal, "")
@@ -254,14 +254,14 @@ func TestPolicyPatchLeavesOmittedLite(t *testing.T) {
 	configtest.Overlay(t, map[config.Rel]string{config.ModelPolicy: emptyModelPolicyYAML})
 	store, err := NewPolicyStoreAt(global)
 	testutil.FailErr(t, "create policy store", err)
-	testutil.FailErr(t, "seed policy", store.PutGlobal(ModelPolicy{
+	testutil.FailErr(t, "seed policy", store.Update(SettingsScopeGlobal, "", testutil.SetTo(ModelPolicy{
 		Coordinator: ModelRef{ProviderID: "fireworks-1", Model: "glm"},
 		Lite:        ModelRef{ProviderID: "ollama-1", Model: "gemma4:e2b"},
 		AgentPool: AgentPool{
 			Selection: PoolSelectionFirst,
 			Models:    []ModelRef{{ProviderID: "fireworks-1", Model: "glm"}},
 		},
-	}))
+	})))
 
 	coord := ModelRef{ProviderID: "fireworks-1", Model: "kimi"}
 	pool := AgentPool{
@@ -270,10 +270,10 @@ func TestPolicyPatchLeavesOmittedLite(t *testing.T) {
 	}
 	current, err := store.Overlay(SettingsScopeGlobal, "")
 	testutil.FailErr(t, "read global overlay", err)
-	testutil.FailErr(t, "apply coordinator patch", store.PutGlobal(applyPolicyPatch(current, ModelPolicyPatch{
+	testutil.FailErr(t, "apply coordinator patch", store.Update(SettingsScopeGlobal, "", testutil.SetTo(applyPolicyPatch(current, ModelPolicyPatch{
 		Coordinator: &coord,
 		AgentPool:   &pool,
-	})))
+	}))))
 
 	got := mustPolicy(t, store, SettingsScopeGlobal, "")
 	if got.Coordinator != coord {
@@ -303,7 +303,7 @@ func TestProjectOverlayInheritsAndTracksGlobal(t *testing.T) {
 			Models:    []ModelRef{{ProviderID: "openai", Model: "gpt-4o"}},
 		},
 	}
-	if err := store.PutGlobal(v1); err != nil {
+	if err := store.Update(SettingsScopeGlobal, "", testutil.SetTo(v1)); err != nil {
 		t.Fatalf("PutGlobal v1: %v", err)
 	}
 	overlay := mustPolicyOverlay(t, store, SettingsScopeProject, projectDir)
@@ -318,7 +318,7 @@ func TestProjectOverlayInheritsAndTracksGlobal(t *testing.T) {
 	v2 := v1
 	v2.Coordinator = ModelRef{ProviderID: "openai", Model: "gpt-4o-mini"}
 	v2.AgentPool.Models = []ModelRef{v2.Coordinator}
-	if err := store.PutGlobal(v2); err != nil {
+	if err := store.Update(SettingsScopeGlobal, "", testutil.SetTo(v2)); err != nil {
 		t.Fatalf("PutGlobal v2: %v", err)
 	}
 	tracked := mustPolicy(t, store, SettingsScopeProject, projectDir)
@@ -329,7 +329,7 @@ func TestProjectOverlayInheritsAndTracksGlobal(t *testing.T) {
 	override := ModelPolicy{
 		Coordinator: ModelRef{ProviderID: "anthropic", Model: "claude"},
 	}
-	if err := store.PutProject(projectDir, override); err != nil {
+	if err := store.Update(SettingsScopeProject, projectDir, testutil.SetTo(override)); err != nil {
 		t.Fatalf("PutProject: %v", err)
 	}
 	gotOverlay := mustPolicyOverlay(t, store, SettingsScopeProject, projectDir)
@@ -347,7 +347,7 @@ func TestProjectOverlayInheritsAndTracksGlobal(t *testing.T) {
 		t.Fatalf("empty project lite must still track global: %+v", gotEffective.Lite)
 	}
 
-	if err := store.PutProject(projectDir, ModelPolicy{}); err != nil {
+	if err := store.Update(SettingsScopeProject, projectDir, testutil.SetTo(ModelPolicy{})); err != nil {
 		t.Fatalf("PutProject clear: %v", err)
 	}
 	if _, err := os.Stat(projectModelPolicyPath(projectDir)); !os.IsNotExist(err) {
@@ -372,14 +372,14 @@ func TestPolicyStoreCanonicalizesProjectCacheKeys(t *testing.T) {
 	store, err := NewPolicyStoreAt(filepath.Join(t.TempDir(), "model-policy.yaml"))
 	testutil.FailErr(t, "create policy store", err)
 	global := ModelPolicy{Coordinator: ModelRef{ProviderID: "global", Model: "default"}}
-	testutil.FailErr(t, "put global policy", store.PutGlobal(global))
+	testutil.FailErr(t, "put global policy", store.Update(SettingsScopeGlobal, "", testutil.SetTo(global)))
 	override := ModelPolicy{Coordinator: ModelRef{ProviderID: "project", Model: "override"}}
-	testutil.FailErr(t, "put project policy through alias", store.PutProject(aliasProject, override))
+	testutil.FailErr(t, "put project policy through alias", store.Update(SettingsScopeProject, aliasProject, testutil.SetTo(override)))
 
 	if got := mustPolicy(t, store, SettingsScopeProject, realProject).Coordinator; got != override.Coordinator {
 		t.Fatalf("canonical project effective coordinator = %+v want %+v", got, override.Coordinator)
 	}
-	testutil.FailErr(t, "clear project policy through canonical path", store.PutProject(realProject, ModelPolicy{}))
+	testutil.FailErr(t, "clear project policy through canonical path", store.Update(SettingsScopeProject, realProject, testutil.SetTo(ModelPolicy{})))
 	if got := mustPolicy(t, store, SettingsScopeProject, aliasProject).Coordinator; got != global.Coordinator {
 		t.Fatalf("alias effective coordinator after clear = %+v want %+v", got, global.Coordinator)
 	}
@@ -409,7 +409,8 @@ func TestProjectOverlayLoadedFromDiskIsIndexedForProviderDeletion(t *testing.T) 
 	canonicalProjectDir, err := filepath.EvalSymlinks(projectDir)
 	testutil.FailErr(t, "canonicalize project path", err)
 	wantScope := "project " + canonicalProjectDir
-	scopes := store.ProviderReferenceScopes("project-provider")
+	scopes, err := store.ProviderReferenceScopes("project-provider", []string{projectDir})
+	testutil.FailErr(t, "read provider references", err)
 	if len(scopes) != 1 || scopes[0] != wantScope {
 		t.Fatalf("reference scopes = %v, want [%q]", scopes, wantScope)
 	}
@@ -446,7 +447,7 @@ func TestProjectPolicyReloadsDiskChanges(t *testing.T) {
 	if policyHasContent(mustPolicyOverlay(t, store, SettingsScopeProject, projectDir)) {
 		t.Fatal("removed project policy remained cached")
 	}
-	if scopes := store.ProviderReferenceScopes("second"); len(scopes) != 0 {
+	if scopes, err := store.ProviderReferenceScopes("second", []string{projectDir}); err != nil || len(scopes) != 0 {
 		t.Fatalf("removed project references = %v", scopes)
 	}
 }
@@ -502,12 +503,12 @@ func TestRouterOverlayRootsUsesProjectPolicy(t *testing.T) {
 	configtest.Overlay(t, map[config.Rel]string{config.ModelPolicy: emptyModelPolicyYAML})
 	store, err := NewPolicyStoreAt(global)
 	testutil.FailErr(t, "NewPolicyStoreAt", err)
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(ModelPolicy{
+	testutil.FailErr(t, "PutGlobal", store.Update(SettingsScopeGlobal, "", testutil.SetTo(ModelPolicy{
 		Coordinator: ModelRef{ProviderID: "openai", Model: "gpt-global"},
-	}))
-	testutil.FailErr(t, "PutProject", store.PutProject(projectDir, ModelPolicy{
+	})))
+	testutil.FailErr(t, "PutProject", store.Update(SettingsScopeProject, projectDir, testutil.SetTo(ModelPolicy{
 		Coordinator: ModelRef{ProviderID: "openai", Model: "gpt-project"},
-	}))
+	})))
 	router := NewStaticModelRouter(store)
 	globalSel, err := router.WithOverlayRoots(nil).Coordinator(t.Context())
 	testutil.FailErr(t, "global coordinator", err)

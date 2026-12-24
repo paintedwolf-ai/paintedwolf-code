@@ -48,10 +48,6 @@ func projectApprovalsPath(projectDir string) string {
 	return settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameApprovals)
 }
 
-func projectLimitsPath(projectDir string) string {
-	return settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameLimits)
-}
-
 // writeSettingsFile atomically replaces a private settings file.
 func writeSettingsFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

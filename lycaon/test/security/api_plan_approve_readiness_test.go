@@ -218,11 +218,11 @@ func TestApprovePlanHTTPPersistsBeforeAdvanceAndWakesCoordinator(t *testing.T) {
 // start the model, otherwise a mock turn races those writes and consumes wakes.
 type approvalWakeLimits struct{ enabled atomic.Bool }
 
-func (l *approvalWakeLimits) SessionLimits(string) settings.SessionLimits {
+func (l *approvalWakeLimits) SessionLimits(string) (settings.SessionLimits, error) {
 	limits := settings.DefaultSessionLimits()
 	enabled := l.enabled.Load()
 	limits.CoordinatorLoop = &enabled
-	return limits
+	return limits, nil
 }
 
 func blueprintApprovalJSON(t *testing.T, run wire.WorkflowRun, content string) string {

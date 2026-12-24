@@ -73,14 +73,14 @@ func TestPricingHostKillSwitchQuiet(t *testing.T) {
 	}
 
 	off := false
-	testutil.FailErr(t, "PutGlobal off", store.PutGlobal(settings.PricingUserOverlay{
+	testutil.FailErr(t, "PutGlobal off", store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: &off,
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: true},
 			{ID: "litellm", Enabled: false},
 			{ID: "ai-pricing-fyi", Enabled: false},
 		},
-	}))
+	})))
 	testutil.FailErr(t, "SyncFromStore off", host.SyncFromStore(context.Background()))
 	if fetcher.n.Load() != 0 {
 		t.Fatalf("tracking off must not fetch; got %d", fetcher.n.Load())
@@ -96,14 +96,14 @@ func TestPricingHostKillSwitchQuiet(t *testing.T) {
 	}
 
 	on := true
-	testutil.FailErr(t, "PutGlobal on", store.PutGlobal(settings.PricingUserOverlay{
+	testutil.FailErr(t, "PutGlobal on", store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: &on,
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: true},
 			{ID: "litellm", Enabled: false},
 			{ID: "ai-pricing-fyi", Enabled: false},
 		},
-	}))
+	})))
 	testutil.FailErr(t, "SyncFromStore on", host.SyncFromStore(context.Background()))
 	waitPricingSettled(t, host)
 	if fetcher.n.Load() != 0 {
@@ -125,14 +125,14 @@ func TestPricingHostRejectsRefreshForDisabledSourceWithoutFetching(t *testing.T)
 	cfg, err := pricing.LoadSourcesConfig()
 	testutil.FailErr(t, "LoadSourcesConfig", err)
 	on := true
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.PricingUserOverlay{
+	testutil.FailErr(t, "PutGlobal", store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: &on,
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: true},
 			{ID: "litellm", Enabled: false},
 			{ID: "ai-pricing-fyi", Enabled: false},
 		},
-	}))
+	})))
 	fetcher := &countingFetcher{}
 	host := &settings.PricingHost{
 		Store: store, Catalog: cfg, CacheDir: t.TempDir(),
@@ -154,10 +154,10 @@ func TestPricingHostRefreshErrorsStayStructured(t *testing.T) {
 	cfg, err := pricing.LoadSourcesConfig()
 	testutil.FailErr(t, "LoadSourcesConfig", err)
 	off := false
-	testutil.FailErr(t, "PutGlobal", store.PutGlobal(settings.PricingUserOverlay{
+	testutil.FailErr(t, "PutGlobal", store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: &off,
 		Sources:             []settings.PricingSourcePref{{ID: "models-dev", Enabled: true}},
-	}))
+	})))
 	host := &settings.PricingHost{Store: store, Catalog: cfg, Tracker: costtest.NewTracker(t, cost.NoopPricer{})}
 
 	_, err = host.RefreshSource(t.Context(), "models-dev")
@@ -197,14 +197,14 @@ func TestPricingHostAutoRefreshRetriesFailedSource(t *testing.T) {
 	}
 
 	on := true
-	testutil.FailErr(t, "PutGlobal on", store.PutGlobal(settings.PricingUserOverlay{
+	testutil.FailErr(t, "PutGlobal on", store.UpdateGlobal(testutil.SetTo(settings.PricingUserOverlay{
 		CostTrackingEnabled: &on,
 		Sources: []settings.PricingSourcePref{
 			{ID: "models-dev", Enabled: false},
 			{ID: "litellm", Enabled: true},
 			{ID: "ai-pricing-fyi", Enabled: false},
 		},
-	}))
+	})))
 	testutil.FailErr(t, "SyncFromStore", host.SyncFromStore(context.Background()))
 	waitPricingSettled(t, host)
 	if status := pricingSourceStatus(host, "litellm"); status != string(pricing.StatusError) {

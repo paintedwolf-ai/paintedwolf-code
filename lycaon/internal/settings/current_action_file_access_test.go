@@ -17,7 +17,7 @@ func TestApprovalFreezesExactFileAccess(t *testing.T) {
 	stageBundledApprovals(t, nil)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
-	testutil.FailErr(t, "PutGlobal strict", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
+	testutil.FailErr(t, "PutGlobal strict", store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureStrict})))
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	project := t.TempDir()
 	outside := filepath.Join(filepath.VolumeName(project)+string(filepath.Separator), "unattached", t.Name())

@@ -105,6 +105,7 @@ type Controller struct {
 	mu          sync.Mutex
 	inhibitor   Inhibitor
 	enabled     bool
+	preference  func() bool
 	active      map[string]struct{}
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -138,6 +139,13 @@ func NewWithInhibitor(enabled bool, inhibitor Inhibitor) *Controller {
 	}
 }
 
+// Follow reads the device preference each time work begins.
+func (c *Controller) Follow(preference func() bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.preference = preference
+}
+
 // SetEnabled applies the device preference immediately.
 func (c *Controller) SetEnabled(enabled bool) {
 	if c == nil {
@@ -168,6 +176,9 @@ func (c *Controller) SetActive(key string, active bool) {
 		c.active[key] = struct{}{}
 	} else {
 		delete(c.active, key)
+	}
+	if !wasActive && len(c.active) > 0 && c.preference != nil {
+		c.enabled = c.preference()
 	}
 	if c.enabled && wasActive != (len(c.active) > 0) {
 		c.requestLocked(!wasActive)

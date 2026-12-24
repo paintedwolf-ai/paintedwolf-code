@@ -64,9 +64,9 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 
 	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
-	testutil.FailErr(t, "configure strict egress posture", approvalStore.PutGlobal(settings.ApprovalConfig{
+	testutil.FailErr(t, "configure strict egress posture", approvalStore.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture: gate.PostureStrict,
-	}))
+	})))
 	t.Cleanup(func() {
 		confine.SetEgressRuleEvaluator(nil)
 		confine.SetEgressPostureResolver(nil)

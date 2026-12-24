@@ -288,9 +288,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
 		Workspaces:     b.sessions.Manager.Workers.Workspaces,
 		SourceRevision: b.sessions.Manager.Verification.WorkerRevision,
-		DeclaredCommand: func(ctx context.Context, task *wire.WorkerTask) string {
+		DeclaredCommand: func(ctx context.Context, task *wire.WorkerTask) (string, error) {
 			if task == nil {
-				return ""
+				return "", nil
 			}
 			return b.sessions.Manager.Verification.SourceVerifyCommand(ctx, task.WorkspacePath)
 		},

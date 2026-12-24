@@ -3,15 +3,12 @@ package settings
 import (
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,29 +23,34 @@ type ProjectRejection struct {
 	Detail string
 }
 
-// readProjectFile loads one project settings file. A missing file is absent;
-// a file that cannot be read or decoded is rejected, never silently skipped.
-func readProjectFile[T any](projectDir, basename string, load func(path string) (T, error)) (T, bool, *ProjectRejection) {
-	value, err := load(settingsoverlay.ProjectOverlayPath(projectDir, basename))
-	switch {
-	case err == nil:
-		return value, true, nil
-	case errors.Is(err, fs.ErrNotExist):
-		var zero T
-		return zero, false, nil
-	default:
-		var zero T
-		return zero, false, &ProjectRejection{Code: wire.ProjectSettingsRejectProjectUnreadable, Detail: fmt.Sprintf("%s: %v", settingsoverlay.Rel(basename), err)}
-	}
+// projectFile is one settings file of a project's overlay.
+func projectFile[T any](projectDir, basename string, decode func([]byte) (T, error)) settingsfile.File[T] {
+	return settingsfile.File[T]{Path: settingsoverlay.ProjectOverlayPath(projectDir, basename), Decode: decode}
 }
 
-// decodeProjectFile decodes strictly, so a misspelled key is refused rather
-// than ignored. An empty file sets nothing.
-func decodeProjectFile[T any](data []byte, target *T) error {
-	if err := config.DecodeYAML(data, target); err != nil && !errors.Is(err, io.EOF) {
-		return err
+// unreadableProjectFile reports a project file whose settings are not known.
+func unreadableProjectFile(basename string, err error) *ProjectRejection {
+	if err == nil {
+		return nil
 	}
-	return nil
+	return &ProjectRejection{Code: wire.ProjectSettingsRejectProjectUnreadable, Detail: fmt.Sprintf("%s: %v", settingsoverlay.Rel(basename), errors.Unwrap(err))}
+}
+
+// updateProjectFile changes a project's own settings. Content the host did not
+// apply is never replaced.
+func updateProjectFile[T any](file settingsfile.File[T], change func(present *T) (keep bool, err error)) error {
+	_, err := file.Update(func(present settingsfile.Content[T]) (*T, error) {
+		keep, err := change(&present.Value)
+		if err != nil || !keep {
+			return nil, err
+		}
+		return &present.Value, nil
+	})
+	var unreadable *settingsfile.UnreadableError
+	if errors.As(err, &unreadable) {
+		return ErrProjectSettingsNeedRepair
+	}
+	return err
 }
 
 func rejections(r *ProjectRejection) []ProjectRejection {
@@ -150,6 +152,13 @@ type ProjectSpendRefusal struct {
 	Field  string
 }
 
+func (r *ProjectSpendRefusal) Error() string {
+	if r.Looser {
+		return "a project can only tighten the device's spend guardrail"
+	}
+	return "a project's spend settings apply only with a spend ceiling turned on for it"
+}
+
 // Code is the API error the refusal answers with.
 func (r *ProjectSpendRefusal) Code() wire.ApiErrorCode {
 	if r.Looser {
@@ -201,13 +210,12 @@ type projectLimitsFile struct {
 	ignored []string
 }
 
-func loadProjectLimitsFile(path string) (projectLimitsFile, error) {
-	data, err := os.ReadFile(path)
+// MarshalYAML writes only the limits a project may hold.
+func (f projectLimitsFile) MarshalYAML() (any, error) { return f.layer, nil }
+
+func decodeProjectLimits(data []byte) (projectLimitsFile, error) {
+	lim, err := settingsfile.Strict[SessionLimits](data)
 	if err != nil {
-		return projectLimitsFile{}, err
-	}
-	var lim SessionLimits
-	if err := decodeProjectFile(data, &lim); err != nil {
 		return projectLimitsFile{}, err
 	}
 	file := projectLimitsFile{layer: projectLayer(lim)}

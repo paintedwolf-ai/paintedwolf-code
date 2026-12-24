@@ -194,8 +194,8 @@ func newLimitsFixture(t *testing.T) limitsFixture {
 	projectModel := llm.ModelRef{ProviderID: "project-provider", Model: "project-model"}
 	policies, err := llm.NewPolicyStoreAt(filepath.Join(t.TempDir(), "model-policy.yaml"))
 	testutil.FailErr(t, "model policy store", err)
-	testutil.FailErr(t, "global model policy", policies.PutGlobal(llm.ModelPolicy{Coordinator: globalModel}))
-	testutil.FailErr(t, "project model policy", policies.PutProject(proj.Roots[0].Path, llm.ModelPolicy{Coordinator: projectModel}))
+	testutil.FailErr(t, "global model policy", policies.Update(llm.SettingsScopeGlobal, "", testutil.SetTo(llm.ModelPolicy{Coordinator: globalModel})))
+	testutil.FailErr(t, "project model policy", policies.Update(llm.SettingsScopeProject, proj.Roots[0].Path, testutil.SetTo(llm.ModelPolicy{Coordinator: projectModel})))
 	trust, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
 	testutil.FailErr(t, "trust surfaces", err)
 	deps.Sessions.Workspace.SetTrust(trust)

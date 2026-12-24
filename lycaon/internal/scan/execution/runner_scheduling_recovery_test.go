@@ -69,7 +69,7 @@ func TestSettingsDisableCancelsClaimBeforeEngineAdmission(t *testing.T) {
 		return err == nil && count == 1
 	})
 	off := false
-	testutil.FailErr(t, "disable scanners", configuration.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
+	testutil.FailErr(t, "disable scanners", configuration.UpdateGlobal(testutil.SetTo(settings.SecurityScannersUserOverlay{Enabled: &off})))
 	select {
 	case scan := <-terminal:
 		if scan.Status != api.CodeScanStatusCanceled || scan.FailureCode != "SCAN_CANCELED" {

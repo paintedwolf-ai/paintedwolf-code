@@ -34,7 +34,7 @@ describe("composer-vision", () => {
   const policy: ModelPolicy = {
     coordinator: { provider_id: "openai", model: "gpt-4o" },
     lite: { provider_id: "openai", model: "gpt-4o-mini" },
-    agent_pool: { selection: "first", models: [] },
+    lists_version: "v1", agent_pool: { selection: "first", models: [] },
   };
 
   it("reports vision from the coordinator model entry", () => {

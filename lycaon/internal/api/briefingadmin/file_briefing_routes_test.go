@@ -38,7 +38,7 @@ type briefingRoutes struct {
 // switchable answers the file summaries setting the service consults.
 type switchable struct{ enabled bool }
 
-func (s *switchable) Enabled() bool                 { return s.enabled }
+func (s *switchable) Enabled() (bool, error)        { return s.enabled, nil }
 func (s *switchable) PutEnabled(enabled bool) error { s.enabled = enabled; return nil }
 
 func newBriefingRoutes(t *testing.T, setting *switchable) briefingRoutes {

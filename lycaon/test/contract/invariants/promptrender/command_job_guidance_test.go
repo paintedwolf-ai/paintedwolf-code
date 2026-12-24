@@ -99,9 +99,11 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 			promoted, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cs, toolcontract.ResourcePresence{CommandJobs: true})
 			return promoted.Reader, err
 		},
-		SessionView:      func(context.Context, *api.Session) *catalogview.View { return view },
-		Selection:        staticSelection{loaded: cs.Loaded},
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		SessionView: func(context.Context, *api.Session) *catalogview.View { return view },
+		Selection:   staticSelection{loaded: cs.Loaded},
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: staticCoordFrame{ctx: runCtx},
 		ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 			return cs.ImplementState

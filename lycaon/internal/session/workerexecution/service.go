@@ -35,7 +35,7 @@ type Evidence interface {
 	SessionUntrustedContentResult(ctx context.Context, sessionID string) (bool, error)
 }
 type Workspace interface {
-	SettingsRoots(context.Context, *api.Session) []string
+	SettingsRoots(context.Context, *api.Session) ([]string, error)
 }
 type Admission interface {
 	WithSessionTreeAdmission(context.Context, string, func() error) error

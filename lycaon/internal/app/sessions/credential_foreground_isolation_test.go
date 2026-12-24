@@ -530,8 +530,10 @@ func runForegroundOptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateE
 
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  toolstest.NewRegistry(),
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -628,8 +630,10 @@ func buildForegroundRequiredChildDeps(
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	return promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  toolstest.NewRegistry(),
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -842,8 +846,10 @@ func TestCredentialWarmReuseAndLeakageRejection(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -934,8 +940,10 @@ func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Tools:  reg,
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},

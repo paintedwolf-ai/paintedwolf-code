@@ -113,7 +113,9 @@ func buildRecipientEngine(
 		TurnReader: func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 			return auth.Reader, nil
 		},
-		Limits:           func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: staticCoordFrame{ctx: runCtx},
 		Selection:        staticSelection{loaded: loadedSetFromOffered(auth.Offered)},
 		WebSearchEnabled: func() bool { return true },

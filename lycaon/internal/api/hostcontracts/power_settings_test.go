@@ -46,7 +46,9 @@ func TestPowerSettingsDefaultOnAndApplyImmediately(t *testing.T) {
 	if Put.Code != http.StatusOK {
 		t.Fatalf("PATCH status = %d body=%s", Put.Code, Put.Body.String())
 	}
-	if controller.Snapshot().Enabled || srv.Admin.Project.Trust.Settings.Power.KeepAwakeWhileWorking() {
+	stored, err := srv.Admin.Project.Trust.Settings.Power.KeepAwakeWhileWorking()
+	testutil.FailErr(t, "read stored preference", err)
+	if controller.Snapshot().Enabled || stored {
 		t.Fatal("disabled preference was not applied to persistence and runtime")
 	}
 }

@@ -36,14 +36,14 @@ func TestEgressUsesEffectiveProjectApprovalConfig(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 	neverAsk := true
-	err = store.PutGlobal(settings.ApprovalConfig{
+	err = store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{
 		Posture:  gate.PostureBalanced,
 		NeverAsk: &neverAsk,
-	})
+	}))
 	testutil.FailErr(t, "store.PutGlobal failed", err)
 	projectDir := t.TempDir()
 	restoreAsks := false
-	err = store.PutProject(projectDir, settings.ApprovalConfig{
+	err = store.UpdateProject(projectDir, testutil.SetTo(settings.ApprovalConfig{
 		Posture:  gate.PostureStrict,
 		NeverAsk: &restoreAsks,
 		Rules: []settings.ApprovalRule{{
@@ -51,7 +51,7 @@ func TestEgressUsesEffectiveProjectApprovalConfig(t *testing.T) {
 			Pattern:  "blocked.project.test",
 			Effect:   settings.ApprovalEffectDeny,
 		}},
-	})
+	}))
 	testutil.FailErr(t, "store.PutProject failed", err)
 
 	runtime, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: root, Approvals: store, Catalog: extpackstest.StockCatalog(t)})

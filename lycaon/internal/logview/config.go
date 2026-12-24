@@ -1,16 +1,14 @@
 package logview
 
 import (
-	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/settingsfile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -56,46 +54,69 @@ func ConfigPath() (string, error) {
 	return filepath.Join(dir, "logview.yaml"), nil
 }
 
-// LoadConfig reads the config file, falling back to defaults for a missing file and
-// merging any present keys over the defaults.
+// LoadConfig reads the config file; what it does not set keeps its default.
 func LoadConfig() (Config, error) {
-	cfg := DefaultConfig()
 	path, err := ConfigPath()
 	if err != nil {
-		return cfg, err
+		return DefaultConfig(), err
 	}
-	data, err := os.ReadFile(path) // #nosec G304 -- fixed path under the user config dir
-	if os.IsNotExist(err) {
-		return cfg, nil
+	present, err := settingsfile.File[Config]{Path: path, Decode: decodeConfig}.Read()
+	if err != nil || !present.Exists() {
+		return DefaultConfig(), err
 	}
-	if err != nil {
-		return cfg, err
-	}
+	return present.Value, nil
+}
+
+func decodeConfig(data []byte) (Config, error) {
+	cfg := DefaultConfig()
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("parse %s: %w", path, err)
+		return cfg, err
 	}
 	return cfg, cfg.validate()
 }
 
-// Save writes the config to its user path with 0600 perms.
-func (c Config) Save() error {
-	if err := c.validate(); err != nil {
+// SaveField stores one setting and leaves the others as the file has them.
+func SaveField(key, value string) error {
+	cfg := DefaultConfig()
+	if err := cfg.SetField(key, value); err != nil {
 		return err
 	}
+	return updateConfigFile(cfg, func(stored, fields map[string]any) { stored[key] = fields[key] })
+}
+
+// WriteDefaults adds every setting the file leaves out, so a person editing it
+// sees them all.
+func WriteDefaults() error {
+	return updateConfigFile(DefaultConfig(), func(stored, fields map[string]any) {
+		for key, value := range fields {
+			if _, set := stored[key]; !set {
+				stored[key] = value
+			}
+		}
+	})
+}
+
+func updateConfigFile(cfg Config, change func(stored, fields map[string]any)) error {
 	path, err := ConfigPath()
 	if err != nil {
 		return err
 	}
-	data, err := yaml.Marshal(c)
+	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(data),
-		Mode:     0o600,
-		DirMode:  0o700,
-	})
+	fields, err := settingsfile.Lenient[map[string]any](data)
+	if err != nil {
+		return err
+	}
+	_, err = settingsfile.File[map[string]any]{Path: path, Decode: settingsfile.Lenient[map[string]any]}.Update(
+		func(present settingsfile.Content[map[string]any]) (*map[string]any, error) {
+			if present.Value == nil {
+				present.Value = map[string]any{}
+			}
+			change(present.Value, fields)
+			return &present.Value, nil
+		})
 	return err
 }
 

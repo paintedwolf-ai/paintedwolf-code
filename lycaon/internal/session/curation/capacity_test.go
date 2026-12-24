@@ -12,7 +12,7 @@ import (
 
 type capacityRoots struct{}
 
-func (capacityRoots) SettingsRoots(context.Context, *wire.Session) []string { return nil }
+func (capacityRoots) SettingsRoots(context.Context, *wire.Session) ([]string, error) { return nil, nil }
 
 func TestCurationSharesAliasedRuntime(t *testing.T) {
 	runtime := nativegen.NewRuntime(nativegen.RuntimeConfig{})

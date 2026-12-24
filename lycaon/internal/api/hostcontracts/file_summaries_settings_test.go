@@ -87,7 +87,7 @@ func TestFileSummariesSettingsDisableKeepsSettingOnWhenPurgeFails(t *testing.T) 
 	if Put.Code != http.StatusInternalServerError {
 		t.Fatalf("PUT status = %d body=%s", Put.Code, Put.Body.String())
 	}
-	if !srv.Admin.Project.Trust.Settings.FileSummaries.Enabled() {
+	if enabled, err := srv.Admin.Project.Trust.Settings.FileSummaries.Enabled(); err != nil || !enabled {
 		t.Fatal("File summaries setting changed after purge failed")
 	}
 }

@@ -46,11 +46,11 @@ import (
 
 type coordinatorLoopEnabledLimits struct{}
 
-func (coordinatorLoopEnabledLimits) SessionLimits(string) settings.SessionLimits {
+func (coordinatorLoopEnabledLimits) SessionLimits(string) (settings.SessionLimits, error) {
 	limits := settings.DefaultSessionLimits()
 	enabled := true
 	limits.CoordinatorLoop = &enabled
-	return limits
+	return limits, nil
 }
 
 type continuedTransportClient struct {
