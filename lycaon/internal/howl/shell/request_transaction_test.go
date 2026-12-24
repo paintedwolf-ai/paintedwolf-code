@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
@@ -422,7 +423,9 @@ func TestRecordsTransactionExplicitNullIsNotTheDefault(t *testing.T) {
 	if len(bodies) != 2 || bodies["omitted"] != "default" || bodies["null"] != nil {
 		t.Fatalf("bodies %v", bodies)
 	}
-	if _, _, err := h.run("required", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('no kind', NULL)"); err == nil || h.bench.Records("required") != 0 {
+	_, _, err = h.run("required", relations, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('no kind', NULL)")
+	refused, ok := RecordsCodedReject(err)
+	if !ok || refused.RejectCode() != policycode.ToolArgsInvalid || refused.RejectData()["field"] != "kind" || h.bench.Records("required") != 0 {
 		t.Fatalf("NULL in a required column: %v with %d records", err, h.bench.Records("required"))
 	}
 }
