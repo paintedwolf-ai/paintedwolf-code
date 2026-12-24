@@ -46,7 +46,7 @@ func (p packed) Scan(v any) error {
 }
 
 const (
-	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps"
+	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps, open"
 	declSelect  = `SELECT d.file, d.slot, d.idx, d.parent, d.start, d.stop, d.line, d.col, t.name, d.scope, n.name, q.name, k.name, d.flags, d.shape FROM fact_decls d
  JOIN fact_names t ON t.id=d.node JOIN fact_names n ON n.id=d.name JOIN fact_names q ON q.id=d.qualified JOIN fact_names k ON k.id=d.kind`
 	siteSelect = `SELECT s.file, s.ord, s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, w.name, s.word_line, l.name, u.name, s.target, s.flags,
@@ -60,7 +60,7 @@ const (
 func scanFile(row interface{ Scan(...any) error }) (Head, error) {
 	var f Head
 	var flags int
-	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}); err != nil {
+	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}, packed{&f.Open}); err != nil {
 		return f, err
 	}
 	f.DirectImports = flags&fileDirectImports != 0
@@ -85,10 +85,14 @@ func scanSite(rows *sql.Rows) (file int64, s Site, err error) {
 		s.Returned = &returned
 	}
 	if flags&siteRefers != 0 {
-		ref.Kind, ref.Module.From, ref.Relative = uint8(flags&(siteAnchor-1)), uint8(flags>>siteKindBits&7), flags&siteRelative != 0
+		ref.setFlags(flags)
 		s.Reference = &ref
 	}
 	return file, s, err
+}
+
+func (r *Reference) setFlags(flags int) {
+	r.Kind, r.Module.From, r.Relative = uint8(flags&(siteAnchor-1)), uint8(flags>>siteKindBits&7), flags&siteRelative != 0
 }
 
 func scanImport(rows *sql.Rows) (file int64, m Import, err error) {
@@ -320,6 +324,21 @@ func (r *Reader) sites(which string, args ...any) (out []Site, err error) {
 	return out, err
 }
 
+// Groups are what the calls of one file refer to in other files.
+func (r *Reader) Groups(file int64) (out []Group, err error) {
+	err = r.each(func(rows *sql.Rows) error {
+		var g Group
+		var flags int
+		err := rows.Scan(&g.Count, &g.Word, &flags, &g.Runs, &g.Module.Name, &g.Module.Own, &g.Name, &g.Package, packed{&g.Arguments})
+		g.setFlags(flags)
+		out = append(out, g)
+		return err
+	}, `SELECT g.count, w.name, g.flags, x.name, m.name, g.own, n.name, p.name, g.arguments FROM fact_groups g JOIN fact_names w ON w.id=g.word
+ JOIN fact_names x ON x.id=g.runs JOIN fact_names m ON m.id=g.module JOIN fact_names n ON n.id=g.name JOIN fact_names p ON p.id=g.package
+ WHERE g.file=? ORDER BY g.ord`, file)
+	return out, err
+}
+
 // Imports are the imports of one file in the order they are written.
 func (r *Reader) Imports(file int64) (out []Import, err error) {
 	err = r.each(func(rows *sql.Rows) error {
@@ -350,11 +369,11 @@ func (r *Reader) Spellings(name string) ([]string, error) {
 	return names, nil
 }
 
-// Mentions are the calls of each file, by position, that can run a declaration
-// by one of its spellings.
-func (r *Reader) Mentions(spellings []string) (map[int64][]int, error) {
+// Mentions are the calls of each file, by position, that are written with one of
+// the words, or refer to something under one.
+func (r *Reader) Mentions(words map[string]bool) (map[int64][]int, error) {
 	files := map[int64][]int{}
-	for _, name := range spellings {
+	for name := range words {
 		for _, column := range []string{"want", "word"} {
 			query := "SELECT file, ord FROM fact_sites WHERE " + column + "=" + nameID
 			if column == "word" {

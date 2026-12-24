@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
@@ -12,7 +13,7 @@ import (
 )
 
 // factExtractor gives every file one fact that follows from its bytes, and
-// reports files that hold "broken" as unparsed.
+// reports files that hold "broken" as unparsed. It fails on "unreadable".
 type factExtractor struct{ version string }
 
 func (e factExtractor) ParserVersion() string { return e.version }
@@ -21,6 +22,9 @@ func (factExtractor) Provides(context.Context, string, []byte) bool { return tru
 
 func (e factExtractor) ExtractDeclarations(_ context.Context, path string, content []byte) DeclarationExtraction {
 	text := string(content)
+	if text == "unreadable" {
+		return DeclarationExtraction{Supported: true, Err: os.ErrDeadlineExceeded}
+	}
 	facts := &filefacts.File{Path: path, Lang: "go", Size: int64(len(content)), Decls: []filefacts.Decl{{Name: text}}}
 	if text == "broken" {
 		return DeclarationExtraction{Supported: true, SyntaxError: true, Err: os.ErrInvalid, Facts: facts}
@@ -73,4 +77,36 @@ func TestFactsFollowTheContentOfEachFile(t *testing.T) {
 	testutil.FailErr(t, "remove", os.Remove(filepath.Join(dir, "b.go")))
 	check("change", "1", nil, map[string]string{"a.go": "other", "c.go": "mended"})
 	check("new version", "2", nil, map[string]string{"a.go": "other", "c.go": "mended"})
+}
+
+// Unsaved text is in the state that the same text has once it is saved.
+func TestUnsavedTextIsNoMoreCertainThanSavedText(t *testing.T) {
+	mgr, dir := newTestManager(t), t.TempDir()
+	texts := map[string]string{"whole.go": "one", "broken.go": "broken", "unreadable.go": "unreadable"}
+	states := func(drafts map[string][]byte) map[string]DeclarationState {
+		got := map[string]DeclarationState{}
+		_, err := mgr.ReadFacts(t.Context(), "p|r", Query{ProjectID: "p", RootID: "r", RootPath: dir, Extractor: factExtractor{"1"}}, FactQuery{Drafts: drafts}, func(s FactSnapshot) error {
+			heads, err := s.Reader.Heads()
+			for _, f := range s.Files {
+				got[f.Path] = f.State
+				if known := slices.ContainsFunc(heads, func(h filefacts.Head) bool { return h.Path == f.Path }); known == (f.State == DeclarationStateError) {
+					t.Errorf("%s has facts=%t in state %s", f.Path, known, f.State)
+				}
+			}
+			return err
+		})
+		testutil.FailErr(t, "read facts", err)
+		return got
+	}
+	drafts := map[string][]byte{}
+	for path, text := range texts {
+		drafts[path] = []byte(text)
+	}
+	unsaved := states(drafts)
+	for path, text := range texts {
+		testutil.FailErr(t, "write "+path, os.WriteFile(filepath.Join(dir, path), []byte(text), 0o644))
+	}
+	if saved := states(nil); len(saved) != len(texts) || !maps.Equal(saved, unsaved) {
+		t.Errorf("unsaved text is %v, saved text %v", unsaved, saved)
+	}
 }

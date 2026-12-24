@@ -162,6 +162,7 @@ func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File
 			file.Lang, file.Size = head.Lang, head.Size
 		case head == nil && f.State == declindex.DeclarationStateError:
 			file.Lang = filekind.LanguageForPath(f.Path)
+			partial = partial || file.Lang == ""
 		}
 		if file.Lang == "" {
 			continue

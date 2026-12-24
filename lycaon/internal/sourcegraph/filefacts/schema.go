@@ -4,12 +4,13 @@ package filefacts
 // record of its content in the same database, so they need no digest of their own.
 //
 // want is the name a call can bind to and word the one it is written with; the
-// two differ only under an alias, which keeps the second index small.
+// two differ only under an alias, which keeps the second index small. fact_groups
+// says what the sites refer to without naming each one.
 const Schema = `
 CREATE TABLE IF NOT EXISTS fact_names(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS fact_files(
 	id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, lang TEXT NOT NULL, size INTEGER NOT NULL, problem TEXT NOT NULL,
-	nodes INTEGER NOT NULL, sites INTEGER NOT NULL, python INTEGER NOT NULL, flags INTEGER NOT NULL, header TEXT NOT NULL, lost TEXT, gaps TEXT);
+	nodes INTEGER NOT NULL, sites INTEGER NOT NULL, python INTEGER NOT NULL, flags INTEGER NOT NULL, header TEXT NOT NULL, lost TEXT, gaps TEXT, open TEXT);
 CREATE TABLE IF NOT EXISTS fact_decls(
 	file INTEGER NOT NULL, slot INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, scope INTEGER NOT NULL, name INTEGER NOT NULL, qualified INTEGER NOT NULL,
@@ -24,6 +25,9 @@ CREATE TABLE IF NOT EXISTS fact_sites(
 	PRIMARY KEY(file, ord)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fact_sites_want ON fact_sites(want);
 CREATE INDEX IF NOT EXISTS fact_sites_word ON fact_sites(word) WHERE word<>want;
+CREATE TABLE IF NOT EXISTS fact_groups(
+	file INTEGER NOT NULL, ord INTEGER NOT NULL, count INTEGER NOT NULL, word INTEGER NOT NULL, flags INTEGER NOT NULL, runs INTEGER NOT NULL,
+	module INTEGER NOT NULL, own INTEGER NOT NULL, name INTEGER NOT NULL, package INTEGER NOT NULL, arguments TEXT, PRIMARY KEY(file, ord)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS fact_imports(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, module INTEGER NOT NULL, anchor INTEGER NOT NULL, own INTEGER NOT NULL,
@@ -44,7 +48,7 @@ CREATE TABLE IF NOT EXISTS fact_changed_modules(
 `
 
 // parts are the tables that hold rows of a file.
-var parts = []string{"fact_decls", "fact_sites", "fact_imports", "fact_forwards", "fact_packages", "fact_go_functions", "fact_changed_modules"}
+var parts = []string{"fact_decls", "fact_sites", "fact_groups", "fact_imports", "fact_forwards", "fact_packages", "fact_go_functions", "fact_changed_modules"}
 
 const (
 	fileBroken = 1 << iota

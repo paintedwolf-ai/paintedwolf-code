@@ -3,6 +3,8 @@
 // files decide is stored as the file writes it, and is bound when it is asked for.
 package filefacts
 
+import "strings"
+
 // File is everything a file says about its declarations, calls and imports.
 type File struct {
 	Path, Lang string
@@ -24,8 +26,10 @@ type File struct {
 	LostImports bool
 	Gaps        []Gap
 	// Decls starts with the module that the file is.
-	Decls       []Decl
-	Sites       []Site
+	Decls []Decl
+	Sites []Site
+	// Open counts, by reason, the sites that the file itself leaves open.
+	Open        map[string]int
 	Imports     []Import
 	Forwards    []Forward
 	Packages    []Package
@@ -82,7 +86,7 @@ type Site struct {
 	Node
 	// Owner is the position in Decls of the declaration the call is in.
 	Owner int
-	// Word is the last name of the callee, on line WordLine. A computed callee has none.
+	// Word is what Word gives for the callee, on line WordLine. A computed callee has none.
 	Word     string
 	WordLine int
 	// Spelling is the callee as far as it can be written as a name.
@@ -107,15 +111,31 @@ type Reference struct {
 	Arguments           Shape
 }
 
+// Group is every site of a file that is written with one word and refers to the
+// same thing elsewhere.
+type Group struct {
+	Word string
+	Reference
+	Count int
+}
+
 // wanted is the name that the declaration a call runs is found by.
 func (s Site) wanted(decls []Decl) string {
 	if s.Target >= 0 && s.Target < len(decls) {
-		return decls[s.Target].Name
+		return Word(decls[s.Target].Name)
 	}
-	if s.Reference != nil && s.Reference.Name != "" {
-		return lastPart(s.Reference.Name)
+	if s.Reference != nil {
+		return s.Reference.Wanted(s.Word)
 	}
 	return s.Word
+}
+
+// Wanted is the word of what a call written with word refers to.
+func (r Reference) Wanted(word string) string {
+	if r.Name != "" {
+		return Word(r.Name)
+	}
+	return word
 }
 
 // Import is a name that a file takes from a module. Name is empty for the
@@ -150,11 +170,12 @@ type GoFunction struct {
 	Decl          int
 }
 
-func lastPart(name string) string {
-	for i := len(name) - 1; i >= 0; i-- {
-		if name[i] == '.' {
-			return name[i+1:]
-		}
+// Word is the part of a name that every way to write it has in common. It is
+// without what qualifies the name, and in lower case, because some languages
+// call a function in any case.
+func Word(name string) string {
+	if at := strings.LastIndexAny(name, `.:/\`); at+1 < len(name) {
+		name = name[at+1:]
 	}
-	return name
+	return strings.ToLower(name)
 }

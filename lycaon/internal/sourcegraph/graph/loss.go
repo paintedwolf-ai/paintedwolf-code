@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -32,6 +33,18 @@ func (l *loss) read(text string) {
 		l.words[strings.Clone(word)] = true
 		l.imports = l.imports || has(importWords, strings.ToLower(strings.TrimLeft(word, "@")))
 	}
+}
+
+// record gives the stored form of a loss.
+func (l *loss) record() ([]string, bool) { return slices.Sorted(maps.Keys(l.words)), l.imports }
+
+// recordedLoss is the loss that record gave.
+func recordedLoss(words []string, imports bool) *loss {
+	l := &loss{imports: imports, words: make(map[string]bool, len(words))}
+	for _, word := range words {
+		l.words[word] = true
+	}
+	return l
 }
 
 func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }

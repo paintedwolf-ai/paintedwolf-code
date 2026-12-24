@@ -100,8 +100,21 @@ func assertStoredRows(t *testing.T, files workspace) {
 		}
 	}
 	// A question by name binds fewer calls and gives the same answer, as does
-	// one about a file.
+	// one about a file. It leaves the same open: any call that nothing is proven
+	// for can run the asked declaration.
 	calls, defs := schemaCols(t, "calls"), schemaCols(t, "definitions")
+	gaps := schemaCols(t, "diagnostics")
+	missing := func(rows [][]any) []string {
+		out := []string{}
+		for _, row := range rows {
+			if row[gaps["relation"]] == "calls" && row[gaps["reason"]] != "unknown_result_use" {
+				out = append(out, fmt.Sprint(row[gaps["reason"]], row[gaps["stage"]], row[gaps["path"]], row[gaps["detail"]]))
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	open := missing(want["diagnostics"])
 	names, byName := map[string]string{}, map[string][][]any{}
 	for _, row := range want["definitions"] {
 		name := reqString(t, row, defs, "qualified_name")
@@ -112,9 +125,12 @@ func assertStoredRows(t *testing.T, files workspace) {
 		byName[name] = append(byName[name], row)
 	}
 	for name, rows := range byName {
-		found := answer(t, stored, relation.Question{Callee: name}, "calls")["calls"]
-		if a, b := lines(rows), lines(found); !slices.Equal(a, b) {
+		found := answer(t, stored, relation.Question{Callee: name}, "calls")
+		if a, b := lines(rows), lines(found["calls"]); !slices.Equal(a, b) {
 			t.Errorf("calls to %s:\n%s\nwant\n%s", name, strings.Join(b, "\n"), strings.Join(a, "\n"))
+		}
+		if left := missing(found["diagnostics"]); !slices.Equal(left, open) {
+			t.Errorf("calls to %s leave open:\n%s\nwant\n%s", name, strings.Join(left, "\n"), strings.Join(open, "\n"))
 		}
 	}
 	for path := range files {
@@ -130,12 +146,46 @@ func assertStoredRows(t *testing.T, files workspace) {
 	}
 }
 
+// callProjects has, for each language and each way it writes a callee, a file
+// with such calls beside a copy of itself.
+func callProjects() map[string]workspace {
+	paths, out := map[string]string{}, map[string]workspace{}
+	add := func(kind, lang, path, text string) { out[kind+"/"+lang] = workspace{path: text, "again/" + path: text} }
+	for _, s := range grammar.Samples {
+		paths[s.Lang] = s.Path
+	}
+	for lang, text := range grammar.Calls {
+		add("calls", lang, paths[lang], text)
+	}
+	for lang, s := range grammar.Computed {
+		add("computed", lang, s.Path, s.Text)
+	}
+	for lang, s := range grammar.Punctuated {
+		add("punctuated", lang, s.Path, s.Text)
+	}
+	for lang, s := range grammar.Receivers {
+		add("receiver", lang, s.Path, s.Text)
+	}
+	return out
+}
+
 func TestStoredFactsAnswerAsTheAnalysisDoes(t *testing.T) {
 	t.Parallel()
 	for _, s := range grammar.Samples {
 		t.Run("sample/"+s.Lang, func(t *testing.T) {
 			t.Parallel()
 			assertStoredRows(t, workspace{s.Path: s.Text})
+		})
+	}
+	for name, files := range callProjects() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertStoredRows(t, files)
+			for path, text := range files {
+				broken := maps.Clone(files)
+				broken[path] = text + "\n)(\n" + text
+				assertStoredRows(t, broken)
+			}
 		})
 	}
 	for _, fx := range originRouteFixtures {
@@ -159,6 +209,9 @@ func TestStoredFactsAnswerAsTheAnalysisDoes(t *testing.T) {
 	for name, files := range map[string]workspace{
 		"python_layout":  {"src/pkg/__init__.py": "", "src/pkg/a.py": "def f(): pass\n", "src/pkg/b.py": "from .a import f\nfrom . import a\nf()\na.f()\n", "app.py": "import pkg.a\npkg.a.f()\n"},
 		"rust_crate":     {"x/src/lib.rs": "mod a;\nmod b;\n", "x/src/a.rs": "pub fn f() {}\n", "x/src/b.rs": "use crate::a;\nuse crate::a::f;\nfn g() { a::f(); f(); }\n"},
+		"rust_module":    {"src/lib.rs": "mod a;\nmod user;\n", "src/a.rs": "pub mod b;\n", "src/a/b.rs": "pub fn f() {}\n", "src/user.rs": "use crate::a::b;\nfn g() { b::f(); }\n"},
+		"rust_ambiguous": {"src/lib.rs": "mod a;\nmod user;\n", "src/a.rs": "pub mod b;\n", "src/a/b.rs": "pub fn f() {}\n", "src/a/b/mod.rs": "pub fn f() {}\n", "src/user.rs": "use crate::a::b;\nfn g() { b::f(); b(); }\n"},
+		"rust_broken":    {"src/lib.rs": "mod a;\nmod user;\n", "src/a.rs": "pub mod b;\n", "src/a/b.rs": "pub fn f() {}\nuse crate::) ] = } ;\n", "src/user.rs": "use crate::a::b;\nfn g() { b::f(); }\n"},
 		"proto_import":   {"a.proto": "syntax = \"proto3\";\nimport \"b.proto\";\nimport \"gone.proto\";\nmessage A {}\n", "b.proto": "syntax = \"proto3\";\nmessage B {}\n"},
 		"web_forward":    {"a.ts": "export function f() {}\n", "b.ts": "export { f as g } from './a'\n", "c.ts": "import { g } from './b'\ng()\n"},
 		"unread_grammar": {"a.go": "package a\nfunc f() { f() }\n", "b.unknown": "text\n"},
@@ -219,6 +272,9 @@ func TestAnswersWithoutGapsMissNothing(t *testing.T) {
 				})
 			}
 		}
+	}
+	for name, files := range callProjects() {
+		t.Run(name, func(t *testing.T) { check(t, files) })
 	}
 	for _, fx := range originRouteFixtures {
 		for form, files := range map[string]workspace{"files": fx.files, "alias": fx.aliasFiles, "member": fx.memberFiles} {

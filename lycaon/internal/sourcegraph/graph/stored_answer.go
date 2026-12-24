@@ -20,27 +20,15 @@ type storedQuestion struct {
 	files []*storedFile
 	// sites is set when every open call is wanted, not only how many there are.
 	sites bool
-	// spellings are the names that the asked declaration can be called by, and
-	// mentions are the calls of each file that say one of them or no name.
+	// spellings are the names that the asked declaration can be called by, words
+	// are theirs and the one of a callee without a name, and mentions are the
+	// calls of each file that are written with one of them.
 	spellings map[string]bool
+	words     map[string]bool
 	mentions  map[int64][]int
 }
 
 func (q *storedQuestion) named() bool { return q.Callee != "" }
-
-// loses reports whether the text that the parser lost in a file can hold a
-// part of the answer.
-func (q *storedQuestion) loses(file *storedFile) bool {
-	if !q.named() || file.loss == nil || file.loss.imports {
-		return true
-	}
-	for name := range q.spellings {
-		if file.loss.words[name] {
-			return true
-		}
-	}
-	return false
-}
 
 // takes reports whether a call that says a spelling, or no name, belongs to the
 // answer or can belong to it when nothing proves what it runs.
@@ -51,6 +39,9 @@ func (q *storedQuestion) takes(options []decl, found bool) bool {
 // sitesOf reads the calls of a file that have to be bound.
 func (q *storedQuestion) sitesOf(facts *filefacts.Reader, file *storedFile) ([]filefacts.Site, error) {
 	if q.named() {
+		if len(q.mentions[file.id]) == 0 {
+			return nil, nil
+		}
 		return facts.SitesAt(file.id, q.mentions[file.id])
 	}
 	return facts.Sites(file.id)
@@ -65,14 +56,22 @@ func (s *Stored) question(asked relation.Question, tables []string) (*storedQues
 		}
 		q.files = append(q.files, file)
 	}
+	if q.sites {
+		// Every open call is a row of the answer, whatever it says.
+		q.Callee = ""
+	}
 	if !q.named() {
 		return q, nil
 	}
 	if err := s.spell(q); err != nil {
 		return nil, err
 	}
+	q.words = map[string]bool{"": true}
+	for name := range q.spellings {
+		q.words[filefacts.Word(name)] = true
+	}
 	var err error
-	q.mentions, err = s.facts.Mentions(append(slices.Collect(maps.Keys(q.spellings)), ""))
+	q.mentions, err = s.facts.Mentions(q.words)
 	return q, err
 }
 
@@ -119,15 +118,16 @@ func (q *storedQuestion) calls(file *storedFile) int {
 // a file with the same reason, repeated once for each call.
 type openCalls map[relation.UnresolvedCallReason][]any
 
-func (o openCalls) add(a *analysis, file File, reason relation.UnresolvedCallReason) {
-	row := o[reason]
-	if row == nil {
+func (o openCalls) add(a *analysis, file File, reason relation.UnresolvedCallReason, count int) {
+	for range count {
+		if row := o[reason]; row != nil {
+			a.rows["diagnostics"] = append(a.rows["diagnostics"], row)
+			continue
+		}
 		a.gap(file, "calls", string(reason), "resolution", nil, nil, nil)
 		found := a.rows["diagnostics"]
 		o[reason] = found[len(found)-1]
-		return
 	}
-	a.rows["diagnostics"] = append(a.rows["diagnostics"], row)
 }
 
 // Answer gives visit the rows of one file after the other, so that nobody has
@@ -147,6 +147,7 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 			return err
 		}
 	}
+	s.bound = map[boundKey]boundReference{}
 	s.narrower = q.within(q.total() / 2)
 	a := newAnalysis(rows{}, want)
 	listed := make([]File, len(q.files))
@@ -159,7 +160,7 @@ func (s *Stored) Answer(asked relation.Question, tables []string, visit func(map
 	// What is left out anywhere is known before the first call is bound.
 	a.omissions = slices.Clone(s.omitted)
 	for _, file := range q.files {
-		s.cover(a, file, q)
+		s.cover(a, file)
 		if want["imports"] {
 			s.imports(a, file)
 		}

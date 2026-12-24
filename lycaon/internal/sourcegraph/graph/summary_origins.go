@@ -85,6 +85,10 @@ func (u *unit) argShape(i int, args []int) argShape {
 	return shape
 }
 
+// narrowedByArguments lists the languages in which the arguments of a call
+// choose between declarations of one name.
+const narrowedByArguments = "cpp elixir ql swift"
+
 func narrowDecls(lang string, options []decl, args argShape) []decl {
 	if len(options) == 0 || len(options) > MaxCandidates {
 		return options

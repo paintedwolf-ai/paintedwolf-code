@@ -3,6 +3,8 @@ package graph
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"path"
 	"slices"
 
@@ -29,6 +31,8 @@ type Stored struct {
 	forwards map[memberKey]*filefacts.Forward
 	packages map[string][]decl
 	goFuncs  map[string][]storedFunction
+	// bound holds what references of the current question were found to mean.
+	bound map[boundKey]boundReference
 	// narrower is a directory that holds at most half of the last question.
 	narrower string
 	err      error
@@ -129,10 +133,7 @@ func (s *Stored) place(file *storedFile) {
 		s.modules[key] = append(s.modules[key], file)
 	}
 	if file.head.Broken {
-		file.loss = &loss{imports: file.head.LostImports, words: make(map[string]bool, len(file.head.Lost))}
-		for _, word := range file.head.Lost {
-			file.loss.words[word] = true
-		}
+		file.loss = recordedLoss(file.head.Lost, file.head.LostImports)
 	}
 	file.head.Lost = nil
 }
@@ -305,7 +306,7 @@ func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
 }
 
 // cover states what is known of a file as a whole and lists its declarations.
-func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
+func (s *Stored) cover(a *analysis, file *storedFile) {
 	if file.problem != "" {
 		a.omit(file.File, file.problem)
 		return
@@ -315,7 +316,7 @@ func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 			a.counts[scope{file.Path, rel}] = tally{count: int64(file.head.Nodes)}
 		}
 	}
-	if file.head.Broken && q.loses(file) {
+	if file.head.Broken {
 		a.omit(file.File, "parse_recovery")
 	}
 	var gaps []SyntaxGap
@@ -345,21 +346,26 @@ func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 	}
 }
 
-// calls binds the calls of a file that belong to the question.
+// calls binds the calls of a file that belong to the question. Any other call
+// that nothing is proven for can run the asked declaration under another name,
+// so it is counted.
 func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
-	if file.problem != "" || q.named() && len(q.mentions[file.id]) == 0 {
+	if file.problem != "" {
 		return
 	}
 	sites, err := q.sitesOf(s.facts, file)
 	if err != nil {
 		s.fail(err)
 	}
+	open := openCalls{}
+	if q.named() {
+		s.unsaid(a, file, q, sites, open)
+	}
 	if len(sites) == 0 {
 		return
 	}
 	decls := s.decls(s.facts.Decls(file.id))
 	remaining := max(file.head.Nodes, MaxCandidates)
-	open := openCalls{}
 	for _, site := range sites {
 		if s.err != nil {
 			return
@@ -370,7 +376,7 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 			continue
 		}
 		if !found && !q.sites {
-			open.add(a, file.File, classifyUnresolved(len(options), basis))
+			open.add(a, file.File, classifyUnresolved(len(options), basis), 1)
 			continue
 		}
 		n := Node{Kind: site.Kind, Parent: site.Parent, Start: site.Start, End: site.End, Line: site.Line, Column: site.Column}
@@ -393,13 +399,80 @@ func (s *Stored) options(a *analysis, file *storedFile, site filefacts.Site, dec
 	case site.Target >= 0:
 		return decls[site.Target : site.Target+1], ""
 	case site.Reference != nil:
-		return bindDeferred(s, a.noteLeftOut, file.module, s.layout.placed(file.File, file.deferred(site.Reference)))
+		return s.bind(a, file, *site.Reference)
 	}
 	options := make([]decl, len(site.Options))
 	for i, slot := range site.Options {
 		options[i] = decls[slot]
 	}
 	return options, relation.UnresolvedCallReason(site.Reason)
+}
+
+// unsaid counts the open calls of a file apart from those that are written with
+// a word of the asked declaration.
+func (s *Stored) unsaid(a *analysis, file *storedFile, q *storedQuestion, said []filefacts.Site, open openCalls) {
+	left := maps.Clone(file.head.Open)
+	for _, site := range said {
+		if site.Target < 0 && site.Reference == nil {
+			left[openReason(site)]--
+		}
+	}
+	groups, err := s.facts.Groups(file.id)
+	if err != nil {
+		s.fail(err)
+	}
+	for _, g := range groups {
+		if q.words[g.Word] || q.words[g.Wanted(g.Word)] {
+			continue
+		}
+		if options, basis := s.bind(a, file, g.Reference); !proven(options, basis) {
+			if left == nil {
+				left = map[string]int{}
+			}
+			left[string(classifyUnresolved(len(options), basis))] += g.Count
+		}
+	}
+	for _, reason := range slices.Sorted(maps.Keys(left)) {
+		open.add(a, file.File, relation.UnresolvedCallReason(reason), left[reason])
+	}
+}
+
+// boundKey is everything that decides what a reference means.
+type boundKey struct {
+	kind                                             deferredKind
+	relative                                         bool
+	runs, lang, module, name, dir, pkg, args, caller string
+}
+
+type boundReference struct {
+	options []decl
+	basis   relation.UnresolvedCallReason
+}
+
+// maxBound limits the references that a question remembers.
+const maxBound = 1 << 16
+
+func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference) ([]decl, relation.UnresolvedCallReason) {
+	ref := s.layout.placed(file.File, file.deferred(&stored))
+	key := boundKey{kind: ref.kind, relative: ref.relative, runs: ref.runs, lang: ref.lang, module: ref.module.name, name: ref.name, pkg: ref.pkg}
+	switch ref.kind {
+	case deferGoPackage:
+		key.dir = ref.dir
+	case deferPythonChild:
+		key.caller = file.module
+	}
+	if has(narrowedByArguments, ref.lang) {
+		key.args = fmt.Sprintf("%#v", stored.Arguments)
+	}
+	found, ok := s.bound[key]
+	if !ok {
+		found.options, found.basis = bindDeferred(s, a.noteLeftOut, file.module, ref)
+		if len(s.bound) >= maxBound {
+			clear(s.bound)
+		}
+		s.bound[key] = found
+	}
+	return found.options, found.basis
 }
 
 func (s *Stored) imports(a *analysis, file *storedFile) {

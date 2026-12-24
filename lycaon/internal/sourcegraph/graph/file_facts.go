@@ -3,10 +3,10 @@ package graph
 import (
 	"cmp"
 	"context"
-	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
@@ -36,7 +36,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		Nodes: m.sites.nodes, Python: uint8(m.exports.py), Broken: m.exports.recovered, HasText: m.exports.hasText, DirectProof: m.exports.directProof, DirectImports: d.directImports,
 	}
 	if m.exports.recovered && m.exports.loss != nil {
-		out.Lost, out.LostImports = slices.Sorted(maps.Keys(m.exports.loss.words)), m.exports.loss.imports
+		out.Lost, out.LostImports = m.exports.loss.record()
 		out.Header, _ = HeaderPackage(f.Lang, src, syn)
 	}
 	for _, gap := range m.exports.gaps {
@@ -55,9 +55,9 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		site := d.siteFacts(call.index, d.readReference(call.index).target)
 		site.Target = call.target
 		if ref := call.deferred; ref.kind != deferNone {
-			site.Reference = &filefacts.Reference{
-				Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: ref.module.facts(), Relative: ref.relative,
-				Arguments: shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact}),
+			site.Reference = &filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: ref.module.facts(), Relative: ref.relative}
+			if has(narrowedByArguments, f.Lang) {
+				site.Reference.Arguments = shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact})
 			}
 		}
 		out.Sites = append(out.Sites, site)
@@ -69,6 +69,14 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		site.Owner = slots[d.owner[site.Index]]
 		for k, index := range site.Options {
 			site.Options[k] = slots[index]
+		}
+	}
+	for _, site := range out.Sites {
+		if site.Target < 0 && site.Reference == nil {
+			if out.Open == nil {
+				out.Open = map[string]int{}
+			}
+			out.Open[openReason(site)]++
 		}
 	}
 	for _, imp := range d.bound {
@@ -93,6 +101,11 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	}
 	slices.SortFunc(out.Changed, func(a, b filefacts.Module) int { return cmp.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// openReason is why nothing is proven for a site that its file leaves open.
+func openReason(site filefacts.Site) string {
+	return string(classifyUnresolved(len(site.Options), relation.UnresolvedCallReason(site.Reason)))
 }
 
 func nodeFacts(i int, n Node) filefacts.Node {
@@ -120,11 +133,7 @@ func (d *document) siteFacts(i int, target string) filefacts.Site {
 	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: target, WordLine: u.nodes[i].Line}
 	if word := u.calledNode(i); word != i {
 		site.WordLine = u.nodes[word].Line
-		site.Word = u.name(word)
-		// The dots, colons and slashes of a command are part of its one name.
-		if !has("bash powershell", u.file.Lang) {
-			site.Word = lastSegment(site.Word)
-		}
+		site.Word = filefacts.Word(u.name(word))
 	}
 	returned, use := d.result(i)
 	site.Use = use
