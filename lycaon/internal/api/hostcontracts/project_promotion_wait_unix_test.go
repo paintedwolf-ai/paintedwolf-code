@@ -315,16 +315,32 @@ func TestSaveThatCannotReadItsProjectSaysSo(t *testing.T) {
 	}
 }
 
+// engineEndRegistry calls end with the context of the save before it is stored
+// as installed.
+type engineEndRegistry struct {
+	project.Registry
+	end func(ctx context.Context)
+}
+
+func (r engineEndRegistry) AdvancePromotion(ctx context.Context, id string, from, to project.PromotionPhase, source, manifest string, code project.PromotionRecoveryCode) (*project.Promotion, error) {
+	if to == project.PromotionInstalled {
+		r.end(ctx)
+	}
+	return r.Registry.AdvancePromotion(ctx, id, from, to, source, manifest, code)
+}
+
 // The end of the engine reaches a running save, and the next start goes on with it.
 func TestEndOfTheEngineStopsARunningSave(t *testing.T) {
 	b := newBusyProject(t)
 	promotion := b.srv.Admin.Project.Promotion
 	reg := promotion.Registry
-	promotion.Registry = writeHookRegistry{Registry: reg, before: func(at string) error {
-		if at == string(project.PromotionInstalled) {
-			b.srv.StopBackground(context.WithoutCancel(t.Context()))
+	promotion.Registry = engineEndRegistry{Registry: reg, end: func(ctx context.Context) {
+		if ctx.Done() == nil {
+			t.Error("nothing can stop the save")
+			return
 		}
-		return nil
+		b.srv.StopBackground(context.WithoutCancel(t.Context()))
+		<-ctx.Done()
 	}}
 	requestPromotion(t.Context(), b.srv, b.project.ID, b.destination)
 	promotion.Registry = reg
