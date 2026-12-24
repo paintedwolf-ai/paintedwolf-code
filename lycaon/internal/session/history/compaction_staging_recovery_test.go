@@ -157,7 +157,7 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 			api.Message{
 				ID:        fmt.Sprintf("vf06-asst-%03d", i),
 				Role:      api.MessageRoleAssistant,
-				Content:   fmt.Sprintf("Step %03d observation: %s", i, strings.Repeat("module boundary detail ", 150)),
+				Content:   fmt.Sprintf("Step %03d observation: %s", i, strings.Repeat("module boundary detail ", 55)),
 				ToolCalls: []api.ToolCall{{ID: callID, Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod_%03d.go", i)}}},
 			},
 			api.Message{
@@ -168,7 +168,7 @@ func seedMultiPassCompactionSession(t *testing.T, h *durableHistoryHarness, pair
 					ToolCallID:     callID,
 					Tool:           "command",
 					Outcome:        api.ToolResultOutcomeCompleted,
-					Content:        fmt.Sprintf("Tool %03d output: %s", i, strings.Repeat("verified line ", 200)),
+					Content:        fmt.Sprintf("Tool %03d output: %s", i, strings.Repeat("verified line ", 70)),
 					Invocation:     &api.InvocationReceipt{ID: fmt.Sprintf("vf06-rcpt-%03d", i), ToolCallID: callID, Tool: "command", Invoked: true, Status: "completed", SourceVerdict: "passed"},
 					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("vf06-prog-%03d", i), ParentReceiptID: fmt.Sprintf("vf06-rcpt-%03d", i), State: "completed", StatusCode: &exitZero},
 				},
@@ -324,7 +324,7 @@ func (f *failOnceStageCompaction) StagePendingCompactionEnrichment(ctx context.C
 func TestCompactionStagingRecoveryAcrossInterruptsAndReopen(t *testing.T) {
 	// Keep call and source limits unchanged from bundled defaults.
 	cfg := compaction.DefaultCompactionConfig()
-	const pairCount = 60
+	const pairCount = 100
 
 	// 1. Uninterrupted baseline run on real temporary SQLite storage.
 	baseDir := t.TempDir()

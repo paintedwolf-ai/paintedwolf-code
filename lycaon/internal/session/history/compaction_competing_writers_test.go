@@ -355,11 +355,12 @@ func TestCompactionInvalidPendingDataCannotReplaceOrBlockRecovery(t *testing.T) 
 		t.Fatalf("corrupt pending row not discarded on cold open: exists=%v err=%v", stillExists, err)
 	}
 
-	// 2. Seed corrupt pending row again and verify background continueSynthesis
-	// ignores it, synthesizes cleanly from active view, and replaces it.
+	// 2. Seed corrupt pending row again (valid JSON with invalid continuation
+	// format, matching the SQLite json_valid check) and verify background
+	// continueSynthesis ignores it, synthesizes cleanly from active view, and replaces it.
 	_, err = h.sqlDB.ExecContext(t.Context(), `INSERT INTO pending_compaction_enrichments
 		(session_id, source_generation, episode_id, chunk_revision, covered_through_ord, covered_through_message_id, source_seq, view_json, tokens_before, tokens_after, created_at)
-		VALUES (?, 1, 'ep:1:corrupt2', 99, ?, ?, ?, '{malformed-json', 100, 50, '2026-01-01T00:00:00Z')`,
+		VALUES (?, 1, 'ep:1:corrupt2', 99, ?, ?, ?, '{"format":1,"continuation":{"format":99},"messages":[]}', 100, 50, '2026-01-01T00:00:00Z')`,
 		sess.ID, last.Ord, last.ID, last.Seq)
 	testutil.FailErr(t, "insert second corrupt pending row", err)
 
