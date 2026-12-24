@@ -3,8 +3,10 @@ package questionledgers_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -421,4 +423,71 @@ func TestTaskSettlesAfterItsStartingEventsArePruned(t *testing.T) {
 	_, err = questionledgers.CleanupOrphanedEventsTx(ctx, tx)
 	testutil.FailErr(t, "drop unread events", err)
 	testutil.FailErr(t, "settle task", questionledgers.RecordTaskSettledTx(ctx, tx, "worker", "job-1"))
+}
+
+// A key of a kept event belongs to its session and holds one content for good,
+// whatever epoch the ledger is in.
+func TestAKeptEventHoldsOneContent(t *testing.T) {
+	ctx := t.Context()
+	store := openLedgerTestDB(t)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "coord-2", "")
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+	first := questionledgers.EventInput{
+		Kind: "objective_decided", SessionID: "coord-1", SourceRecordID: "1/1", TaskID: "run-1", RequirementID: "check-1",
+		RequirementState: string(questionledgers.ReqMet), Reason: "verified", PayloadJSON: `{"check":1}`,
+	}
+	recorded, err := questionledgers.AppendEventTx(ctx, tx, first)
+	testutil.FailErr(t, "record event", err)
+	other := first
+	other.SessionID = "coord-2"
+	_, err = questionledgers.AppendEventTx(ctx, tx, other)
+	testutil.FailErr(t, "record the same key in another session", err)
+	_, err = tx.ExecContext(ctx, `UPDATE event_log_state SET epoch = 'another'`)
+	testutil.FailErr(t, "start another epoch", err)
+
+	again, err := questionledgers.AppendEventTx(ctx, tx, first)
+	testutil.FailErr(t, "repeat event", err)
+	if again.GlobalSeq != recorded.GlobalSeq {
+		t.Errorf("repeat recorded event %d, want %d", again.GlobalSeq, recorded.GlobalSeq)
+	}
+	for name, change := range map[string]func(*questionledgers.EventInput){
+		"task":        func(in *questionledgers.EventInput) { in.TaskID = "run-2" },
+		"requirement": func(in *questionledgers.EventInput) { in.RequirementID = "check-2" },
+		"round":       func(in *questionledgers.EventInput) { in.Round = 2 },
+		"state":       func(in *questionledgers.EventInput) { in.RequirementState = string(questionledgers.ReqBlocked) },
+		"reason":      func(in *questionledgers.EventInput) { in.Reason = "failed" },
+		"payload":     func(in *questionledgers.EventInput) { in.PayloadJSON = `{"check":2}` },
+	} {
+		changed := first
+		change(&changed)
+		if _, err := questionledgers.AppendEventTx(ctx, tx, changed); !errors.Is(err, questionledgers.ErrEventConflict) {
+			t.Errorf("repeat with another %s: err = %v, want a conflict", name, err)
+		}
+	}
+	explained := &explainedQuery{tx: tx}
+	events, err := questionledgers.SessionEvents(ctx, explained, "coord-1")
+	testutil.FailErr(t, "read session events", err)
+	if len(events) != 1 || events[0].PayloadJSON != first.PayloadJSON {
+		t.Errorf("events = %+v, want the first one", events)
+	}
+	if !strings.Contains(explained.plan, "idx_event_log_session") {
+		t.Errorf("session events are read by %q, not by their session", explained.plan)
+	}
+}
+
+// explainedQuery runs a query and keeps how SQLite finds its rows.
+type explainedQuery struct {
+	tx   *sql.Tx
+	plan string
+}
+
+func (q *explainedQuery) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	var id, parent, unused int
+	if err := q.tx.QueryRowContext(ctx, "EXPLAIN QUERY PLAN "+query, args...).Scan(&id, &parent, &unused, &q.plan); err != nil {
+		return nil, err
+	}
+	return q.tx.QueryContext(ctx, query, args...)
 }
