@@ -147,7 +147,7 @@ Destination, filesystem and tool authority are separate. One grant store holds e
 
 ### Public package registries
 
-[`package-registries.yaml`](../lycaon/config/packs/painted-wolf/security/host/package-registries.yaml) lists hosts anyone may read and only publishers may write; general-purpose sites never belong. A launch reaches one without a question only as a [package action](#newly-downloaded-package-code) or, below Strict, as listed work that restores what the project already names, such as `npm ci`. That ends when credential-class content enters the chat, because a tunnel's payload is not screened. Any other launch asks at every posture, however it was written. Allowing it does not close the project's secret files to the packages. A cached package starts without a contact and so without this question.
+[`package-registries.yaml`](../lycaon/config/packs/painted-wolf/security/host/package-registries.yaml) lists hosts anyone may read and only publishers may write; general-purpose sites never belong. A launch reaches one without a question only as a [package action](#newly-downloaded-package-code) or, below Strict, as listed work that restores what the project already names, such as `npm ci`. That ends when credential-class content enters the chat, because a tunnel's payload is not screened. Any other launch asks at every posture, however it was written. Allowing it does not close the project's secret files to the packages.
 
 <a id="loopback-connect-grant"></a>
 
