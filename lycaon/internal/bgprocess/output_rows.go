@@ -58,7 +58,7 @@ type OutputTask struct {
 	// Unfinished counts the bytes after End that begin a character. They get
 	// their number with the rest of it.
 	Unfinished int64
-	// Ended means no row will follow.
+	// Ended means the job writes nothing more.
 	Ended bool
 }
 

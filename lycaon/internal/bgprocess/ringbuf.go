@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"cmp"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -64,7 +65,8 @@ func (b *RingBuffer) Append(stream string, p []byte) int64 {
 }
 
 // AppendWithOrigin records output tagged with whether the host generated it. A
-// character the write leaves incomplete is held for the writer's next write.
+// character the write leaves incomplete is held for the writer's next write. A
+// closed buffer takes nothing more.
 func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) int64 {
 	if len(p) == 0 {
 		return b.NextCursor()
@@ -72,6 +74,14 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 	writer := outputWriter{stream: stream, hostOrigin: hostOrigin}
 	b.sequence.mu.Lock()
 	b.mu.Lock()
+	if b.closed {
+		// Rows already read as the whole output cannot grow.
+		end := b.nextCursor
+		b.mu.Unlock()
+		b.sequence.mu.Unlock()
+		slog.Error("process output after its writers ended", "stream", stream, "bytes", len(p))
+		return end
+	}
 	text := b.partial[writer] + string(p)
 	whole := len(text) - incompleteRune(text)
 	b.partial[writer] = text[whole:]
@@ -86,7 +96,7 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 }
 
 // Close records the characters still held once the writers have ended, and
-// reports whether there were any. Nothing is written after it.
+// reports whether there were any. The buffer takes nothing after it.
 func (b *RingBuffer) Close() bool {
 	b.sequence.mu.Lock()
 	defer b.sequence.mu.Unlock()

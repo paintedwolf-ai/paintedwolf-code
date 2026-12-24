@@ -33,6 +33,8 @@ const (
 	lastSecret    = "private-last-line-value-4182"
 	lastLines     = "first\nprivate-last-line"
 	printScript   = "printf 'first\\nprivate-last-line'"
+	// unfinishedScript ends inside a character.
+	unfinishedScript = "printf 'up\\346\\274'"
 )
 
 // runLedger records what a registry commits and what was visible at that moment.
@@ -146,6 +148,9 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 				switch script {
 				case printScript:
 					_, err := io.WriteString(stdout, lastLines)
+					return bgprocess.ProgramJobResult{}, err
+				case unfinishedScript:
+					_, err := io.WriteString(stdout, "up\346\274")
 					return bgprocess.ProgramJobResult{}, err
 				case "exit 0":
 					return bgprocess.ProgramJobResult{}, nil
@@ -295,6 +300,40 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 				if !slices.Contains(ledger.notices, source) {
 					t.Errorf("no %s after the end in %v", source, ledger.notices)
 				}
+			}
+		})
+	}
+}
+
+// A stop that arrives once a job has exited, while its last output is released
+// or its end is recorded, does not become the reason it ended.
+func TestAStopAfterTheExitIsNotItsReason(t *testing.T) {
+	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
+		t.Run(launch, func(t *testing.T) {
+			ledger, registry := newRunLedger(t)
+			stop := func(handle string) {
+				_, err := registry.Lifecycle.Stop(runSession, handle, bgprocess.TerminationStoppedByAgent)
+				if err != nil {
+					t.Errorf("stop job: %v", err)
+				}
+			}
+			registry.Output.SetWatchOutputHook(t.Context(), func(_ context.Context, _, handle string) {
+				read, err := registry.Output.ReadRawOutput(runSession, handle, 0)
+				// The bytes of a character that stays incomplete count only once
+				// the writers have ended.
+				if err == nil && read.Output.Next == 4 {
+					stop(handle)
+				}
+			})
+			ledger.onEnd = func(start processruns.Start) { stop(start.Handle) }
+			handle, err := startRun(t, registry, launch, unfinishedScript, nil)
+			testutil.FailErr(t, "start job", err)
+			_, stopped, err := registry.Lifecycle.Wait(t.Context(), runSession, handle)
+			testutil.FailErr(t, "await job", err)
+			ledger.mu.Lock()
+			defer ledger.mu.Unlock()
+			if stopped || len(ledger.ends) != 1 || ledger.ends[0].Outcome != processruns.Exited(true).Outcome || ledger.ends[0].Reason != "" {
+				t.Fatalf("stopped = %t, ends = %+v, want an ordinary end", stopped, ledger.ends)
 			}
 		})
 	}
