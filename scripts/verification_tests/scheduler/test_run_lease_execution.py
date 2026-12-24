@@ -319,12 +319,12 @@ class PruneExecution(unittest.TestCase):
         return errors.getvalue()
 
     def chmod_times_out(self, failing: Path):
-        chmod = os.chmod
+        chmod, held = os.chmod, os.lstat(failing)
 
-        def fake(path, mode):
-            if Path(path) == failing:
-                raise TimeoutError(errno.ETIMEDOUT, "Operation timed out", str(path))
-            chmod(path, mode)
+        def fake(path, mode, **arguments):
+            if os.path.samestat(os.lstat(path, **arguments), held):
+                raise TimeoutError(errno.ETIMEDOUT, "Operation timed out", str(failing))
+            chmod(path, mode, **arguments)
 
         return mock.patch.object(self.helper.os, "chmod", fake)
 
@@ -376,7 +376,7 @@ class PruneExecution(unittest.TestCase):
         os.mkdir("closed/content", dir_fd=held)
         os.chmod("closed", 0o600, dir_fd=held)
         os.close(held)
-        run_lease.prune(self.root)
+        self.assertEqual(self.prune(), "")
         self.assertFalse(run.exists())
 
     def test_mount_inside_a_stale_run_is_never_changed_or_crossed(self):
@@ -385,11 +385,11 @@ class PruneExecution(unittest.TestCase):
         mount = mounted_run / "tmp" / "runtime" / "dead"
         mount.chmod(0o500)
         self.addCleanup(mount.chmod, 0o700)
-        lstat = os.lstat
+        lstat, held = os.lstat, os.lstat(mount)
 
         def fake(path, **arguments):
             status = lstat(path, **arguments)
-            if Path(path) != mount:
+            if not os.path.samestat(status, held):
                 return status
             fields = list(status)
             fields[stat.ST_DEV] = status.st_dev + 1

@@ -206,7 +206,7 @@ def remove_tree(candidate: Path) -> None:
     # Each folder is reached from the one above it, as its whole path may be too long for the kernel.
     for directory, children, _, held in os.fwalk(candidate):
         for name in children:
-            status = os.stat(name, dir_fd=held, follow_symlinks=False)
+            status = os.lstat(name, dir_fd=held)
             if not stat.S_ISDIR(status.st_mode):
                 continue
             # A mount that would not detach may have a dead server, or a live one whose
