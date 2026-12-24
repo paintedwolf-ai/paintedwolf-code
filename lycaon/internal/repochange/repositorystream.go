@@ -18,9 +18,10 @@ func (r *repositoryRefs) openStream() {
 	r.lost = err != nil
 	previous := r.releaseLocked()
 	var stop chan struct{}
+	var drains chan chan struct{}
 	if err == nil && !r.closed {
-		stop = make(chan struct{})
-		r.stream, r.stop = stream, stop
+		stop, drains = make(chan struct{}), make(chan chan struct{})
+		r.stream, r.stop, r.drains = stream, stop, drains
 		stream = nil
 	}
 	current := r.stream
@@ -42,7 +43,7 @@ func (r *repositoryRefs) openStream() {
 	}
 	go func() {
 		defer finish()
-		r.loop(ctx, current, stop)
+		r.loop(ctx, current, stop, drains)
 	}()
 }
 
@@ -52,7 +53,7 @@ func (r *repositoryRefs) releaseLocked() PlatformWatcher {
 	if r.stop != nil {
 		close(r.stop)
 	}
-	r.stream, r.stop = nil, nil
+	r.stream, r.stop, r.drains = nil, nil, nil
 	for _, cost := range r.folders {
 		r.watches.budget.Give(cost)
 	}
@@ -61,12 +62,12 @@ func (r *repositoryRefs) releaseLocked() PlatformWatcher {
 	return stream
 }
 
-func (r *repositoryRefs) loop(ctx context.Context, stream PlatformWatcher, stop <-chan struct{}) {
+func (r *repositoryRefs) loop(ctx context.Context, stream PlatformWatcher, stop <-chan struct{}, drains <-chan chan struct{}) {
 	for {
 		select {
 		case <-stop:
 			return
-		case drained := <-r.drains:
+		case drained := <-drains:
 			open := r.drain(ctx, stream)
 			close(drained)
 			if !open {
@@ -131,7 +132,7 @@ func (r *repositoryRefs) failed(ctx context.Context, err error) {
 // nonrecursive platform share.
 func (r *repositoryRefs) settle(ctx context.Context) {
 	r.mu.Lock()
-	stream, stop := r.stream, r.stop
+	stream, stop, drains := r.stream, r.stop, r.drains
 	r.mu.Unlock()
 	if stream == nil {
 		return
@@ -141,16 +142,24 @@ func (r *repositoryRefs) settle(ctx context.Context) {
 	}
 	drained := make(chan struct{})
 	select {
-	case r.drains <- drained:
+	case drains <- drained:
+		select {
+		case <-drained:
+		case <-ctx.Done():
+			return
+		}
 	case <-stop:
-		return
 	case <-ctx.Done():
 		return
 	}
-	select {
-	case <-drained:
-	case <-ctx.Done():
-	}
+	r.awaitComparison()
+}
+
+// awaitComparison returns once the comparison in progress has ended. A stream
+// that replaces another one is running before the repository was compared.
+func (r *repositoryRefs) awaitComparison() {
+	r.ops.Lock()
+	defer r.ops.Unlock()
 }
 
 // followOwn registers the folders of a checkout's index and logs; the caller

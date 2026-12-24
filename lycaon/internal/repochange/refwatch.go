@@ -26,6 +26,8 @@ type refObserver struct {
 	mu         sync.Mutex
 	surfaces   refSurfaces
 	repository *repositoryRefs
+	// armed is false until the repository that holds the root is followed.
+	armed bool
 	// moving is the kind the running timer will report.
 	moving   Kind
 	timer    *time.Timer
@@ -37,10 +39,32 @@ type refObserver struct {
 
 // arm follows the repository that holds the root. A root without one arms again
 // when a .git entry appears.
-func (w *refObserver) arm() {
+func (w *refObserver) arm() { deliver(context.Background(), w.follow()) }
+
+// follow arms and returns the changes it found. The caller delivers them while
+// it holds no lock, because observers may ask for the watch.
+func (w *refObserver) follow() []refChange {
+	repository, joined := w.attach()
+	var changes []refChange
+	switch {
+	case repository == nil:
+	case joined:
+		changes = repository.reopenLost()
+	default:
+		changes = repository.join(w)
+	}
+	w.mu.Lock()
+	w.armed = true
+	w.mu.Unlock()
+	return changes
+}
+
+// attach acquires the watch of the repository that holds the root and reports
+// whether the root had joined it before.
+func (w *refObserver) attach() (repository *repositoryRefs, joined bool) {
 	repo, ok := gitrepo.Discover(w.root)
 	if !ok || repo.GitDir == "" || repo.CommonDir == "" || w.repositories == nil {
-		return
+		return nil, false
 	}
 	// One spelling for each folder lets checkouts of a repository share its watch.
 	surfaces := refSurfaces{gitDir: gitrepo.CanonicalDir(repo.GitDir), commonDir: gitrepo.CanonicalDir(repo.CommonDir)}
@@ -48,15 +72,14 @@ func (w *refObserver) arm() {
 	previous := w.repository
 	if previous != nil && w.surfaces == surfaces {
 		w.mu.Unlock()
-		previous.reopenLost(context.Background())
-		return
+		return previous, true
 	}
-	w.repository = nil
+	w.repository, w.armed = nil, false
 	w.mu.Unlock()
 	if previous != nil {
 		w.repositories.leave(previous, w)
 	}
-	repository := w.repositories.acquire(surfaces.commonDir)
+	repository = w.repositories.acquire(surfaces.commonDir)
 	w.mu.Lock()
 	closed := w.closed
 	if !closed {
@@ -65,9 +88,9 @@ func (w *refObserver) arm() {
 	w.mu.Unlock()
 	if closed {
 		w.repositories.leave(repository, w)
-		return
+		return nil, false
 	}
-	repository.join(w)
+	return repository, false
 }
 
 // ownFiles lists the checkout's own files that exist now.
@@ -95,8 +118,10 @@ func (w *refObserver) watched() (*repositoryRefs, bool) {
 
 // complete reports whether every change of the root's Git state raises an event.
 func (w *refObserver) complete() bool {
-	repository, ok := w.watched()
-	return !ok || repository.complete()
+	w.mu.Lock()
+	repository, armed, closed := w.repository, w.armed, w.closed
+	w.mu.Unlock()
+	return closed || armed && (repository == nil || repository.complete())
 }
 
 // tell reports one change of the repository or of the checkout's own files.

@@ -48,7 +48,6 @@ func (r *repositoryWatches) acquire(commonDir string) *repositoryRefs {
 			readers:  map[*refObserver]struct{}{},
 			folders:  map[string]int{},
 			refused:  map[string]struct{}{},
-			drains:   make(chan chan struct{}),
 		}
 		r.byFolder[commonDir] = repository
 	}
@@ -86,12 +85,11 @@ type repositoryRefs struct {
 	baseline bool
 	readers  map[*refObserver]struct{}
 
-	// drains asks the loop to handle every event it already holds.
-	drains chan chan struct{}
-
 	mu     sync.Mutex
 	stream PlatformWatcher
 	stop   chan struct{}
+	// drains asks the stream's loop to handle every event it already holds.
+	drains chan chan struct{}
 	// folders maps each registered folder to its descriptor cost.
 	folders map[string]int
 	// refused holds the folders that exist and have no watch.
@@ -114,9 +112,15 @@ func deliver(ctx context.Context, changes []refChange) {
 	}
 }
 
-// join adds a checkout. What its files hold now is its starting point.
-func (r *repositoryRefs) join(reader *refObserver) {
+// join adds a checkout and returns what it found changed for the others. What
+// the checkout's files hold now is its starting point.
+func (r *repositoryRefs) join(reader *refObserver) []refChange {
 	r.ops.Lock()
+	// A checkout that closed since it acquired the watch was dropped already.
+	if current, open := reader.watched(); !open || current != r {
+		r.ops.Unlock()
+		return nil
+	}
 	changes := r.reopenLocked()
 	r.followOwn(reader)
 	reader.states = map[string]refFileState{}
@@ -126,7 +130,7 @@ func (r *repositoryRefs) join(reader *refObserver) {
 	r.readers[reader] = struct{}{}
 	r.ops.Unlock()
 	r.report()
-	deliver(context.Background(), changes)
+	return changes
 }
 
 func (r *repositoryRefs) drop(reader *refObserver) {
@@ -143,11 +147,10 @@ func (r *repositoryRefs) drop(reader *refObserver) {
 }
 
 // reopenLost replaces a stream that failed or whose folder was replaced.
-func (r *repositoryRefs) reopenLost(ctx context.Context) {
+func (r *repositoryRefs) reopenLost() []refChange {
 	r.ops.Lock()
-	changes := r.reopenLocked()
-	r.ops.Unlock()
-	deliver(ctx, changes)
+	defer r.ops.Unlock()
+	return r.reopenLocked()
 }
 
 func (r *repositoryRefs) reopenLocked() []refChange {
@@ -210,6 +213,11 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 		if created || removed && !known {
 			// Files inside may have come or gone without a notice of their own.
 			changes = append(changes, r.compare(path)...)
+			for reader := range r.readers {
+				if pathWithin(path, reader.surfaces.gitDir) {
+					changes = append(changes, r.compareOwn(reader)...)
+				}
+			}
 		} else if r.surfaces.decides(path) != 0 {
 			changes = append(changes, r.everyone(r.changed(path))...)
 		}
@@ -301,8 +309,8 @@ func (r *repositoryRefs) compare(path string) []refChange {
 	for _, file := range r.surfaces.below(path, r.follow) {
 		paths[file] = struct{}{}
 	}
-	if path == r.surfaces.commonDir {
-		for reader := range r.readers {
+	for reader := range r.readers {
+		if pathWithin(path, reader.surfaces.gitDir) {
 			r.followOwn(reader)
 		}
 	}

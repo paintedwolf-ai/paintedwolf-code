@@ -306,6 +306,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	w.loopContext = loopCtx
 	r.byDir[key] = w
 	r.mu.Unlock()
+	// Observers ask the registry about the watch, and callers may hold locks that
+	// observers take, so the root's loop delivers what joining found.
+	changes := w.refs.follow()
 	// Reserve the exact opening epoch before returning so concurrent callers
 	// never sample a later CurrentEpoch or take a cut before the opening cut.
 	initial, reserved := w.debounce.NotifyOpeningResync(loopCtx, key, w.incarnation)
@@ -331,13 +334,12 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch bound",
 		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
-	if initial == nil {
-		finish()
-		return
-	}
 	go func() {
 		defer finish()
-		w.loop(loopCtx, initial)
+		deliver(loopCtx, changes)
+		if initial != nil {
+			w.loop(loopCtx, initial)
+		}
 	}()
 }
 
@@ -462,16 +464,17 @@ func (r *watcherRegistry) CloseAll() {
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.closed = true
 	r.work.Seal()
 	for k, fence := range r.replacing {
 		fence.retired = true
 		delete(r.replacing, k)
 	}
-	for k, w := range r.byDir {
+	open := r.byDir
+	r.byDir = map[string]*worktreeWatcher{}
+	r.mu.Unlock()
+	for _, w := range open {
 		w.close()
-		delete(r.byDir, k)
 	}
 }
 

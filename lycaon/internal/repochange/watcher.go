@@ -103,7 +103,6 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
 	}
-	w.refs.arm()
 	return w, nil
 }
 

@@ -1,8 +1,10 @@
 package repochange
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +59,18 @@ func (s *folderStream) Add(folder string) error {
 		return errors.New("registration refused")
 	}
 	return nil
+}
+
+// indexReports collects the roots whose index was reported as changed.
+func indexReports(t *testing.T) <-chan string {
+	t.Helper()
+	reported := make(chan string, 16)
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.Kind == IndexChanged {
+			reported <- ev.ProjectDir
+		}
+	}))
+	return reported
 }
 
 func newRepositoryFixture(t *testing.T) *repositoryFixture {
@@ -336,6 +350,127 @@ func TestANoticeAboutLogsKeepsTheWatchOfTheGitFolder(t *testing.T) {
 		}
 		if f.added[gitDir] != before {
 			t.Errorf("a notice about logs renewed the watch of %s", gitDir)
+		}
+	}
+}
+
+// Opening a checkout may find a change of another one. Observers ask for the
+// watch and take locks that a caller of Ensure holds, so neither may be locked.
+func TestOpeningACheckoutReportsAnotherOnesChangeOutsideEveryLock(t *testing.T) {
+	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
+	main, linked := newRepositoryFixture(t).repository(t, 1, 1)
+	r := newWatcherRegistry()
+	t.Cleanup(r.CloseAll)
+	r.repositories = newRepositoryWatches(r.maxDirs, r.budget, &r.work)
+	opened := 0
+	r.repositories.open = func(folder string) (PlatformWatcher, error) {
+		if opened++; opened == 1 {
+			return nil, errors.New("stream refused")
+		}
+		return openPlatformWatcher(folder)
+	}
+	r.Ensure(t.Context(), main)
+	if coverage := r.Coverage(main); !coverage.Watching || coverage.GitComplete {
+		t.Fatalf("coverage without a stream for the repository: %+v", coverage)
+	}
+	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(main, ".git", "index"), []byte("staged"), 0o600))
+	var held sync.Mutex
+	answers := make(chan WatchCoverage, 1)
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.Kind == IndexChanged && ev.ProjectDir == main {
+			held.Lock()
+			defer held.Unlock()
+			answers <- r.Coverage(main)
+		}
+	}))
+	held.Lock()
+	r.Ensure(t.Context(), linked[0])
+	held.Unlock()
+	if coverage := testutil.Receive(t, "the changed index is reported", answers); !coverage.GitComplete {
+		t.Errorf("the observer saw %+v, want the repository watched", coverage)
+	}
+}
+
+// A checkout that closes, or is replaced, after it acquired the watch and
+// before it joined leaves nothing behind.
+func TestACheckoutThatClosesBeforeItJoinsLeavesNoMember(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		f := newRepositoryFixture(t)
+		const budget = 64
+		f.watches.budget = descriptors.NewWatchRegistrations(budget)
+		main, linked := f.repository(t, 1, 1)
+		first := f.checkout(main)
+		spent := f.watches.spentForTest()
+
+		late := &refObserver{root: linked[0], repositories: f.watches, work: &f.work}
+		repository, _ := late.attach()
+		late.close()
+		members := map[*refObserver]struct{}{first: {}}
+		if replaced {
+			members[f.checkout(linked[0])] = struct{}{}
+			spent = f.watches.spentForTest()
+		}
+		if changes := repository.join(late); len(changes) != 0 {
+			t.Errorf("replaced %t: a closed checkout reported %d changes", replaced, len(changes))
+		}
+		if !maps.Equal(repository.readers, members) || f.watches.spentForTest() != spent {
+			t.Errorf("replaced %t: %d members and %d registrations, want %d and %d",
+				replaced, len(repository.readers), f.watches.spentForTest(), len(members), spent)
+		}
+		for member := range members {
+			member.close()
+		}
+		if len(f.watches.byFolder) != 0 {
+			t.Errorf("replaced %t: the watch outlived its last checkout", replaced)
+		}
+		assertAvailableWatchBudget(t, f.watches.budget, budget)
+	}
+}
+
+// The folder of an open linked checkout may be replaced before the notice about
+// it is handled. Its index and logs are followed again.
+func TestAReplacedLinkedCheckoutIsFollowedAgain(t *testing.T) {
+	f := newRepositoryFixture(t)
+	_, linked := f.repository(t, 1, 1)
+	refs := f.checkout(linked[0])
+	reported := indexReports(t)
+	admin, logs := refs.surfaces.gitDir, refs.surfaces.logs()
+	before := f.added[logs]
+	aside := filepath.Join(filepath.Dir(linked[0]), "aside")
+	testutil.FailErr(t, "move checkout folder", os.Rename(admin, aside))
+	testutil.FailErr(t, "restore checkout folder", os.Rename(aside, admin))
+	testutil.FailErr(t, "write index", os.WriteFile(refs.surfaces.index(), []byte("staged"), 0o600))
+	refs.repository.observe(t.Context(), fsnotify.Event{Name: admin, Op: fsnotify.Remove})
+	if got := testutil.Receive(t, "the index written in between is reported", reported); got != linked[0] {
+		t.Errorf("reported the index of %s", got)
+	}
+	if f.added[logs] == before {
+		t.Error("the logs of the new folder have no watch")
+	}
+}
+
+// Only the loop of the current stream answers settle, also while the loop of
+// the stream before it still runs.
+func TestSettleWaitsForTheCurrentStream(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 1, 0)
+	refs := f.checkout(main)
+	repository := refs.repository
+	repository.mu.Lock()
+	previous, drains := repository.stream, repository.drains
+	repository.lost = true
+	repository.mu.Unlock()
+	repository.compareUnwatched(t.Context())
+	stop, ended := make(chan struct{}), make(chan struct{})
+	go func() { defer close(ended); repository.loop(t.Context(), previous, stop, drains) }()
+	t.Cleanup(func() { close(stop); <-ended })
+	head := filepath.Join(main, ".git", "HEAD")
+	for i := range 100 {
+		testutil.FailErr(t, "switch branch", os.WriteFile(head, fmt.Appendf(nil, "ref: refs/heads/%d\n", i), 0o600))
+		f.stream.events <- fsnotify.Event{Name: head, Op: fsnotify.Write}
+		repository.settle(t.Context())
+		if takeChange(refs) != HeadMoved {
+			t.Fatalf("settle %d returned before the switched branch was compared", i)
 		}
 	}
 }

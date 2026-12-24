@@ -209,8 +209,7 @@ func TestRefWatchReportsAFirstFetchAndANewTag(t *testing.T) {
 	}
 }
 
-// Deleting .git and cloning again in the same place keeps the watch, however
-// the notices of both fall together.
+// Deleting .git and cloning again in the same place keeps the watch.
 func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
 	t.Cleanup(func() { repochange.ResetDebouncerForTest(context.Background()) })
 	repochangetest.Acquire(t)
@@ -218,20 +217,21 @@ func TestRefWatchFollowsARepositoryThatWasReplaced(t *testing.T) {
 	seedBareGitLayout(t, dir)
 	root := canonicalTestDir(t, dir)
 	ensureLiveRoot(t, dir)
-	// A moved head that is still to be reported includes the changed tag.
-	var changed atomic.Int32
-	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.ProjectDir == root && (ev.Kind == repochange.RefsChanged || ev.Kind == repochange.HeadMoved) {
-			changed.Add(1)
-		}
-	}))
 	testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(dir, ".git")))
 	seedBareGitLayout(t, dir)
 	tags := filepath.Join(dir, ".git", "refs", "tags")
 	testutil.FailErr(t, "make tag folder", os.MkdirAll(tags, 0o755))
-	for _, tag := range []string{"v1", "v2", "v3"} {
-		before := changed.Load()
-		testutil.FailErr(t, "write tag", os.WriteFile(filepath.Join(tags, tag), []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
-		testutil.WaitFor(t, tag+" of the new repository is reported", func() bool { return changed.Load() > before })
+	// A moved head includes a changed tag, so the replacement is reported first.
+	if status := repochange.SettleRootStatus(t.Context(), root, time.Minute); status == repochange.SettleUnsettled {
+		t.Fatal("the replacement did not settle")
 	}
+	testutil.WaitFor(t, "the replacement is reported", func() bool { return !repochange.RefReportPendingForTest(root) })
+	tagged := make(chan struct{}, 16)
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.ProjectDir == root && ev.Kind == repochange.RefsChanged {
+			tagged <- struct{}{}
+		}
+	}))
+	testutil.FailErr(t, "write tag", os.WriteFile(filepath.Join(tags, "v1"), []byte("cccccccccccccccccccccccccccccccccccccccc\n"), 0o644))
+	testutil.Receive(t, "the tag of the new repository is reported", tagged)
 }
