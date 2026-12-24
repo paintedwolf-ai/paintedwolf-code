@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
@@ -453,7 +455,8 @@ func RemoveProjectCheckpoints(stateRoot, projectDir string) error {
 }
 
 // ReconcileRoots removes checkpoint trees for source roots that are
-// no longer attached to any durable project.
+// no longer attached to any durable project. While a root cannot be resolved,
+// any tree may be its own, and all stay.
 func ReconcileRoots(stateRoot string, liveProjectDirs []string) (int, error) {
 	if strings.TrimSpace(stateRoot) == "" {
 		return 0, fmt.Errorf("checkpoint reconciliation requires state root")
@@ -468,9 +471,15 @@ func ReconcileRoots(stateRoot string, liveProjectDirs []string) (int, error) {
 	}
 	live := make(map[string]struct{}, len(liveProjectDirs))
 	for _, dir := range liveProjectDirs {
-		if strings.TrimSpace(dir) != "" {
-			live[enginepaths.ProjectKey(dir)] = struct{}{}
+		if strings.TrimSpace(dir) == "" {
+			continue
 		}
+		folder, resolved := fspath.CanonicalPathOrMissing(dir)
+		if !resolved {
+			slog.Warn("orphan checkpoints kept: a project root cannot be resolved", "path", dir)
+			return 0, nil
+		}
+		live[enginepaths.ProjectKey(folder)] = struct{}{}
 	}
 	var removed int
 	var errs []error
