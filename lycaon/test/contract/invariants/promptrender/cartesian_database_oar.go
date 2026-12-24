@@ -158,9 +158,6 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			}
 		}
 	}
-	if err := runScanRefusals(ctx, s, h, cells, sum); err != nil {
-		return err
-	}
 	return runDatabaseRedirects(ctx, s, h, cells, sum)
 }
 

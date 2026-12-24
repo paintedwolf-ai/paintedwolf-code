@@ -2,6 +2,7 @@ package promptrender
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 
@@ -57,9 +58,11 @@ func namesScanRelation(text string) bool {
 }
 
 // runScanRefusals delivers each code by every way that raises it. The refusal
-// speaks of the way that was used, never of the other one.
+// speaks of the way that was used, never of the other one. The error names the
+// first fault of each code and way.
 func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
 	reached := map[string]bool{}
+	var faults []error
 	for _, refusal := range scanRefusals() {
 		for _, tool := range append([]string{"command"}, refusal.tools...) {
 			queried := tool == "command"
@@ -76,10 +79,12 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 				obs := h.ObserveRejectedTool(ctx, cell, tool, nil, rejection)
 				label := fmt.Sprintf("scan/%s/%s/%s", refusal.code, tool, cell.Label)
 				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != refusal.code.String() || obs.Historical == "" {
-					return fmt.Errorf("%s: the refusal lost its text: %+v", label, obs)
+					faults = append(faults, fmt.Errorf("%s: the refusal lost its text: %+v", label, obs))
+					break
 				}
 				if queried && scanToolNames.MatchString(obs.Body) || !queried && namesScanRelation(obs.Body) {
-					return fmt.Errorf("%s: the refusal speaks of the other way: %s", label, obs.Body)
+					faults = append(faults, fmt.Errorf("%s: the refusal speaks of the other way: %s", label, obs.Body))
+					break
 				}
 				sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 			}
@@ -87,8 +92,8 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 	}
 	for _, tool := range []string{"command", "scan_compare", "scan_query", "scan_summary"} {
 		if !reached[tool] {
-			return fmt.Errorf("no cell can call %s", tool)
+			faults = append(faults, fmt.Errorf("no cell can call %s", tool))
 		}
 	}
-	return nil
+	return errors.Join(faults...)
 }
