@@ -70,7 +70,7 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 		"`unknown_snake_protocol_token`",
 		"`camelCaseProtocolToken`",
 		"`capability_request.nonexistent_port`",
-		"`message_parts.handle_id`",
+		"`message_parts.nonexistent_column`",
 		"`BOGUS_REJECTION_CODE`",
 		"`Code: FAKE_POLICY_CODE`",
 		"`[bogus_kind#3]`",
