@@ -41,7 +41,7 @@ func (f *workerToolsFixture) changeStates(t *testing.T) map[string]workerrecords
 // still runs, the rejection is refused.
 func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	merge := &MergeService{Queue: f.queue, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir()}
+	merge := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir()}
 	f.deliverWith(t, "job-1", "checkpoint-1")
 	f.deliverWith(t, "job-2", "checkpoint-2")
 	f.deliverWith(t, "job-3", "")
@@ -74,7 +74,7 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 			t.Fatalf("%s = %+v", id, states[id])
 		}
 	}
-	if task, ok := f.queue.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
+	if task, ok := f.queue.reads.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
 		t.Fatalf("job-2 = %+v", task)
 	}
 }
@@ -126,7 +126,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
 	testutil.FailErr(t, "mark job-1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
-	if task, ok := f.queue.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed round = %+v", task)
 	}
 	var resultID string
@@ -145,7 +145,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if len(rounds) != 2 || rounds[0].CheckpointID != "checkpoint-1" || rounds[1].CheckpointID != "checkpoint-2" {
 		t.Fatalf("rounds = %+v", rounds)
 	}
-	if task, ok := f.queue.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("stopped round = %+v", task)
 	}
 
@@ -154,7 +154,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}
-	if task, ok := f.queue.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
+	if task, ok := f.queue.reads.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
 		t.Fatalf("round without changes = %+v", task)
 	}
 }
@@ -487,7 +487,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				t.Fatalf("seed %d r%d no-op round merge_status = %s, want aborted", seed, r+1, noopDone.MergeStatus)
 			}
 			if lastPending != nil {
-				if prev, ok := f.queue.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
+				if prev, ok := f.queue.reads.Get(lastPending.ID); !ok || prev.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("seed %d r%d earlier result %s changed after no-op round: %+v", seed, r+1, lastPending.ID, prev)
 				}
 			}
@@ -800,18 +800,18 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 	}
 
 	for _, id := range []string{"job-a1", "job-a2"} {
-		if task, ok := f.queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
+		if task, ok := f.queue.reads.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
 			t.Fatalf("%s merge_status = %v, want rejected", id, task.MergeStatus)
 		}
 	}
 	for _, id := range wantOrphaned {
-		if task, ok := f.queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
+		if task, ok := f.queue.reads.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
 			t.Fatalf("%s merge_status = %v, want orphaned", id, task.MergeStatus)
 		}
 	}
 	// Independent Worker D and refreshed job-e2 must remain pending!
 	for _, id := range []string{"job-d1", "job-e2"} {
-		if task, ok := f.queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+		if task, ok := f.queue.reads.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 			t.Fatalf("%s merge_status = %v, want pending", id, task.MergeStatus)
 		}
 	}
@@ -822,7 +822,7 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 	if !comp.Committed {
 		t.Fatal("expected job-c1 completion to commit")
 	}
-	if task, ok := f.queue.Get("job-c1"); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
+	if task, ok := f.queue.reads.Get("job-c1"); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
 		t.Fatalf("completed orphaned job-c1 merge_status = %v, want orphaned", task.MergeStatus)
 	}
 	if _, err := merge.PromoteOverlay(t.Context(), "coord", "job-c1", api.PromoteOverlayInput{}); err == nil {
@@ -1144,7 +1144,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 		if !slices.Contains(out.Orphaned, "job-b2") {
 			t.Fatalf("unsealed later round job-b2 escaped rejection: orphaned=%v", out.Orphaned)
 		}
-		if task, ok := f.queue.Get("job-b2"); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
+		if task, ok := f.queue.reads.Get("job-b2"); !ok || task.MergeStatus != api.WorkerMergeStatusOrphaned {
 			t.Fatalf("job-b2 merge_status = %v, want orphaned", task.MergeStatus)
 		}
 	})

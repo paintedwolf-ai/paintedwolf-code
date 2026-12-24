@@ -65,6 +65,15 @@ type WorkerQueue interface {
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
+	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
+	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
+	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
+	MarkOutcomeDelivered(ctx context.Context, jobID string) error
+}
+
+// WorkerTasks reads persisted worker jobs; it changes none of them.
+type WorkerTasks interface {
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
@@ -74,13 +83,10 @@ type WorkerQueue interface {
 	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
-	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
-	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
-	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
-	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
-	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
+
+var _ WorkerTasks = (*TaskReads)(nil)
 
 // admitWorkerTransition holds session admission until the claim transition commits.
 func admitWorkerTransition(ctx context.Context, admission TaskAdmission, claimed *api.WorkerTask, transition func() (bool, error)) (bool, error) {

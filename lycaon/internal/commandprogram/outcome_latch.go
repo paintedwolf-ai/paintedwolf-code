@@ -29,8 +29,29 @@ type HostStop struct {
 // OutcomeLatch guards further admission, independently of conditionals, negation
 // or explicit exit. Existing operations still settle through their own domains.
 type OutcomeLatch struct {
-	mu   sync.Mutex
-	stop *HostStop
+	mu        sync.Mutex
+	stop      *HostStop
+	parent    *OutcomeLatch
+	abandoned bool
+}
+
+// Stream returns the latch of a <(list) producer evaluated under l. Its stops
+// latch l as well, except an interruption after the consumer abandoned the
+// stream: that cancellation ends only the producer.
+func (l *OutcomeLatch) Stream() *OutcomeLatch { return &OutcomeLatch{parent: l} }
+
+// Abandon records that the stream's consumer closed it.
+func (l *OutcomeLatch) Abandon() {
+	l.mu.Lock()
+	l.abandoned = true
+	l.mu.Unlock()
+}
+
+// Contained reports a stop that ended only this abandoned stream.
+func (l *OutcomeLatch) Contained() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.abandoned && l.stop != nil && l.stop.Kind == StopInterrupted
 }
 
 func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerResult, requiredInputComplete bool) error {
@@ -56,18 +77,26 @@ func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerRe
 		if l.stop == nil {
 			l.stop = &HostStop{Kind: kind, ExecutionID: executionID, Result: result}
 		}
+		forward := l.parent != nil && !(l.abandoned && kind == StopInterrupted)
 		l.mu.Unlock()
+		if forward {
+			_ = l.parent.Record(executionID, result, requiredInputComplete)
+		}
 	}
 	return err
 }
 
 func (l *OutcomeLatch) Stop() (HostStop, bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.stop == nil {
-		return HostStop{}, false
+	stop, parent := l.stop, l.parent
+	l.mu.Unlock()
+	if stop != nil {
+		return *stop, true
 	}
-	return *l.stop, true
+	if parent != nil {
+		return parent.Stop()
+	}
+	return HostStop{}, false
 }
 
 func (l *OutcomeLatch) AdmitNext() error {

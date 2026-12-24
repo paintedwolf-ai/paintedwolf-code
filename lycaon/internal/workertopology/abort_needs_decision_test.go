@@ -92,16 +92,14 @@ func TestAbortIsNotDecidedFromAFailedRead(t *testing.T) {
 		f.settle(0, "complete")
 		f.settleNeedsDecision(1)
 		reads := 0
-		f.queue.set(func(q *interceptQueue) {
-			q.onRead = func() error {
-				if reads++; reads == failing {
-					return unreadable
-				}
-				return nil
+		f.tasks.onRead = func() error {
+			if reads++; reads == failing {
+				return unreadable
 			}
-		})
+			return nil
+		}
 		err := f.rt.AbortBatch(ctx, f.batch.ID, abortReason)
-		f.queue.set(func(q *interceptQueue) { q.onRead = nil })
+		f.tasks.onRead = nil
 		if reached = reads >= failing; !reached && failing == 1 {
 			t.Fatal("the abort read no job")
 		}

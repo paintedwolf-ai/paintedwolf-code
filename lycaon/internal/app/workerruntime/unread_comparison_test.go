@@ -93,7 +93,7 @@ func TestARoundEndsAndItsFilesStayHeldWhateverCannotBeRead(t *testing.T) {
 							t.Logf("first call: %v", err)
 						}
 					})
-					if got, ok := w.engine.Queue.Get(task.ID); !ok || !got.Status.IsTerminal() {
+					if got, ok := w.engine.Tasks.Get(task.ID); !ok || !got.Status.IsTerminal() {
 						testutil.FailErr(t, "end the round again", end())
 					}
 					w.assertEnded(task.ID)

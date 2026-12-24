@@ -77,8 +77,9 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveGitStage checks staging scope without applying content-write policy or recording file edits.
-func ResolveGitStage(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+// ResolveReview resolves a path inside the attached roots that the caller may
+// both read and write. It records no edit.
+func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {
 		return Resolved{}, err
@@ -98,6 +99,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 	}
 	resolved, err := resolve(ctx, b, tctx, modelPath, sandbox.PathOpWrite)
 	if err != nil {
+		return Resolved{}, err
+	}
+	if err := checkResolvedLink(ctx, tctx, resolved); err != nil {
 		return Resolved{}, err
 	}
 	// Resolution can expose repository metadata hidden by its input spelling.
@@ -419,6 +423,9 @@ func FolderVariables(tctx tools.ToolContext) map[string]string {
 	}
 	if output := strings.TrimSpace(tctx.Host.SessionOutputDir); output != "" {
 		vars[projectroot.VirtualOutputLabel] = filepath.Clean(output)
+	}
+	if f := tctx.Host.Databases; f != nil {
+		vars[f.Namespace()] = DatabaseDir(tctx)
 	}
 	return vars
 }

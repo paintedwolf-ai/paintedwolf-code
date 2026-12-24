@@ -62,6 +62,28 @@ var baseContractCases = []contractCase{
 		Stdout: "FIRST\nSECOND\n",
 		Files:  map[string]string{"sub/a.txt": "FIRST\nSECOND\n"},
 	},
+	// The root's protected operand is a native session resource. The stock
+	// SQLite corpus owns stream parity, these cases own full catalog dispatch.
+	{
+		Case: commandconformance.Case{
+			ID:          "query-sqlite-list",
+			Description: "A bound read-only request accepts stdin and handles header, delimiter and null rendering together.",
+			Commands:    []string{"printf", "sqlite3"},
+			Forms:       []string{"sqlite3:-batch", "sqlite3:-bail", "sqlite3:-readonly", "sqlite3:-header", "sqlite3:-list", "sqlite3:-separator", "sqlite3:-nullvalue"},
+			Program:     `printf 'SELECT 42 AS value, NULL AS blank;\n' | sqlite3 -batch -bail -readonly -list -header -separator : -nullvalue NA "$db"/*.db`,
+		},
+		Stdout: "value:blank\n42:NA\n",
+	},
+	{
+		Case: commandconformance.Case{
+			ID:          "query-sqlite-formats",
+			Description: "Successive protected reads select independent output formats without inheriting flags.",
+			Commands:    []string{"sqlite3"},
+			Forms:       []string{"sqlite3:-csv", "sqlite3:-noheader", "sqlite3:-json", "sqlite3:-line", "sqlite3:-column"},
+			Program:     `sqlite3 -csv -noheader "$db"/*.db "SELECT 'a,b',2" && sqlite3 -json "$db"/*.db "SELECT 3 AS n" && sqlite3 -line "$db"/*.db "SELECT 4 AS n" && sqlite3 -column -noheader "$db"/*.db "SELECT 5,6"`,
+		},
+		Stdout: "\"a,b\",2\r\n[{\"n\":3}]\nn: 4\n5  6\n",
+	},
 	{
 		Case: commandconformance.Case{
 			ID:          "query-jq-same-file-transform",

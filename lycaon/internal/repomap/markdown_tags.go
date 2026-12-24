@@ -60,12 +60,17 @@ func markdownTags(src []byte) tagParseResult {
 			out.failure = &tsparse.Failure{Reason: "source_range", Language: "markdown", SourceBytes: len(src), Detail: "heading range lies outside the source"}
 			return ast.WalkStop, nil
 		}
-		out.tags = append(out.tags, gotreesitter.Tag{
+		out.facts.Tags = append(out.facts.Tags, gotreesitter.Tag{
 			Kind: "definition.section", Name: name,
 			Range: span, NameRange: nameRange,
 		})
 		return ast.WalkSkipChildren, nil
 	})
+	if out.failure != nil {
+		return tagParseResult{failure: out.failure}
+	}
+	out.facts.Definitions = definitionSpans(out.facts.Tags)
+	out.facts.HasTagger = true
 	return out
 }
 

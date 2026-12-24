@@ -170,10 +170,11 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		t.Fatalf("explicit files mismatch: %v", enqueued.Files)
 	}
 
-	q := worker.NewSQLServices(sqlDB, 1).Queue
+	services := worker.NewSQLServices(sqlDB, 1)
+	q := services.Queue
 	q.SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: q},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    q.ReleaseAdmitted,
@@ -201,6 +202,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(wReg, worker.WorkerToolDeps{
 		Ops:   ops,
 		Queue: q,
+		Tasks: services.Tasks,
 		Plan:  planSvc,
 		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
 			if task != nil && task.Prompt != "" {
@@ -268,11 +270,11 @@ func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
 	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
 		t.Fatalf("task err = %v, want the closed worker's refusal", err)
 	}
-	job, ok := queue.Get(queued)
+	job, ok := queue.reads.Get(queued)
 	if !ok || job.Status != api.WorkerStatusCanceled {
 		t.Fatalf("queued job = %+v, want it ended", job)
 	}
-	pending, err := queue.ListPendingOutcomes(t.Context())
+	pending, err := queue.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "pending outcomes", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes = %+v, want none", pending)

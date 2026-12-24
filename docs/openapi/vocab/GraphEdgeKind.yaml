@@ -1,0 +1,25 @@
+# GraphEdgeKind: stored in the workspace graph's edges.kind.
+name: GraphEdgeKind
+go_package: lycaon/internal/sourcegraph/relation
+go_untyped: true
+go_const_prefix: Edge
+description: How one graph node relates to another.
+groups:
+  dependency: Edges that carry a value or decide whether it is produced.
+values:
+  - id: value
+    groups: [dependency]
+  - id: argument
+    groups: [dependency]
+  - id: result
+    groups: [dependency]
+  - id: control
+    groups: [dependency]
+  - id: effect
+    groups: [dependency]
+  - id: member
+  - id: contains
+  - id: resolves
+  - id: invokes
+  - id: imports
+  - id: selector_input

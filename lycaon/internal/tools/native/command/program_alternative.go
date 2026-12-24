@@ -184,7 +184,7 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
 		}
 	}
-	bound, err := toolcontract.BindOperation(operationDef, candidateReq.Invocation, spec.Name, mode, frameDispatch.childEffectSet(ctx, spec, mode, candidateReq))
+	bound, err := toolcontract.BindOperation(operationDef, candidateReq.Invocation, spec.Name, mode, frameDispatch.effects.effectSet(ctx, spec, mode, candidateReq))
 	if err != nil {
 		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
 	}

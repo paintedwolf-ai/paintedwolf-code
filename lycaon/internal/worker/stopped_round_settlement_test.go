@@ -441,7 +441,7 @@ func TestAStopEndsItsJobAndNotWhatWasAskedAfterIt(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				f := newSettlementFixture(t, 4)
 				f.startReadRound(t)
-				task, ok := f.q.Get("job-1")
+				task, ok := f.q.reads.Get("job-1")
 				if !ok {
 					t.Fatal("round 1 has no job")
 				}
@@ -461,7 +461,7 @@ func TestAStopEndsItsJobAndNotWhatWasAskedAfterIt(t *testing.T) {
 				if ending == endsRestart {
 					during()
 				} else {
-					poller := NewLocalWorkerPoller(f.q, &historyExecutor{during: during, ending: ending}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+					poller := NewLocalWorkerPoller(f.q, f.q.reads, &historyExecutor{during: during, ending: ending}, DefaultWorkersConfig(), discardOutcomeRecorder{})
 					poller.execute(t.Context(), task)
 				}
 				// A new host knows only what is recorded.

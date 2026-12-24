@@ -36,7 +36,6 @@ type interceptQueue struct {
 	onBeforeRel    func() error
 	onBeforeCancel func(jobID string) error
 	onAfterCancel  func(jobID string, won bool) error
-	onRead         func() error
 	enqueued       []string
 }
 
@@ -100,16 +99,19 @@ func (q *interceptQueue) CancelTransition(ctx context.Context, jobID string, res
 	return won, nil
 }
 
-func (q *interceptQueue) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
-	q.mu.Lock()
-	onRead := q.onRead
-	q.mu.Unlock()
-	if onRead != nil {
-		if err := onRead(); err != nil {
+// interceptTasks lets a test act before a job is read.
+type interceptTasks struct {
+	worker.WorkerTasks
+	onRead func() error
+}
+
+func (r *interceptTasks) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if r.onRead != nil {
+		if err := r.onRead(); err != nil {
 			return nil, false, err
 		}
 	}
-	return q.WorkerQueue.ReadTask(ctx, jobID)
+	return r.WorkerTasks.ReadTask(ctx, jobID)
 }
 
 // recordsHandle calls onBegin once, before the next transaction of the records.
@@ -144,6 +146,7 @@ type topoFixture struct {
 	records *workerrecords.Store
 	sql     *worker.SQLQueue
 	queue   *interceptQueue
+	tasks   *interceptTasks
 	rt      *workertopology.Runtime
 	batch   *orchestration.TopologyBatch
 	units   []orchestration.TopologyUnit
@@ -156,14 +159,15 @@ func newTopoFixture(t *testing.T, unitCount int) *topoFixture {
 	testdbseed.InsertSession(t, sqlDB, topoSession, testdbseed.DefaultProjectID)
 	insertWorkflowRun(t, sqlDB, topoRun, topoSession)
 	handle := &recordsHandle{Handle: sqlDB}
-	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	services := worker.NewSQLServices(sqlDB, 8)
+	sqlQueue := services.Queue
 	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	f := &topoFixture{
 		t: t, sqlDB: sqlDB, handle: handle, records: workerrecords.New(handle), sql: sqlQueue,
-		queue: &interceptQueue{WorkerQueue: sqlQueue},
+		queue: &interceptQueue{WorkerQueue: sqlQueue}, tasks: &interceptTasks{WorkerTasks: services.Tasks},
 		actor: workerrecords.Actor{SessionID: topoSession, Role: workerrecords.RoleCoordinator, PrincipalID: topoSession},
 	}
-	f.rt = workertopology.New(f.records, f.queue)
+	f.rt = workertopology.New(f.records, f.queue, f.tasks)
 	planned := make([]orchestration.TopologyUnit, unitCount)
 	for i := range planned {
 		planned[i] = orchestration.TopologyUnit{WorkID: "probe-" + string(rune('0'+i)), AgentType: "path-explorer", Prompt: "Explore", Phase: "triage"}
@@ -179,7 +183,7 @@ func newTopoFixture(t *testing.T, unitCount int) *topoFixture {
 
 func (f *topoFixture) settle(unit int, status string) {
 	f.t.Helper()
-	_, err := workertopologytest.DispatchAndSettle(f.t.Context(), f.rt, f.sql, f.batch.ID, f.units[unit].ID, api.WorkerResult{Status: status, Summary: "usable"})
+	_, err := workertopologytest.DispatchAndSettle(f.t.Context(), f.rt, f.sql, f.tasks, f.batch.ID, f.units[unit].ID, api.WorkerResult{Status: status, Summary: "usable"})
 	testutil.FailErr(f.t, "settle unit", err)
 }
 
@@ -201,7 +205,7 @@ func (f *topoFixture) abort(ctx context.Context) <-chan error {
 // restart is a host that knows the batch only through its workers.
 func (f *topoFixture) restart() (*workertopology.Runtime, string) {
 	f.t.Helper()
-	rt := workertopology.New(f.records, f.sql)
+	rt := workertopology.New(f.records, f.sql, f.tasks)
 	batchID, found, err := rt.BatchByWorkflowRun(f.t.Context(), topoRun)
 	testutil.FailErr(f.t, "BatchByWorkflowRun", err)
 	if !found {
@@ -228,7 +232,7 @@ func (f *topoFixture) cancelElsewhere(jobID string) error {
 func (f *topoFixture) requireEnded() {
 	f.t.Helper()
 	for _, jobID := range f.queue.jobs() {
-		if task, ok := f.sql.Get(jobID); !ok || !task.Status.IsTerminal() {
+		if task, ok := f.tasks.Get(jobID); !ok || !task.Status.IsTerminal() {
 			f.t.Errorf("job %s = %+v, want ended", jobID, task)
 		}
 	}
@@ -392,7 +396,7 @@ func TestAbortBesideADispatchLeavesNothingRunning(t *testing.T) {
 							}
 							got, err := f.rt.GetBatch(t.Context(), f.batch.ID)
 							testutil.FailErr(t, "GetBatch", err)
-							task, _ := f.sql.Get(f.queue.jobs()[len(f.queue.jobs())-1])
+							task, _ := f.tasks.Get(f.queue.jobs()[len(f.queue.jobs())-1])
 							if got.Status == orchestration.TopologyBatchAborted && !task.Status.IsTerminal() {
 								t.Error("the batch reads as aborted while its job can still run")
 							}
@@ -527,7 +531,7 @@ func TestAbortedBatchLeavesOthersAloneAndIsNotRevived(t *testing.T) {
 		})
 		dispatched := f.dispatch(0)
 		synctest.Wait()
-		_, err = workertopologytest.DispatchAndSettle(ctx, f.rt, f.sql, other.ID, otherUnits[0].ID, api.WorkerResult{Status: "complete", Summary: "done"})
+		_, err = workertopologytest.DispatchAndSettle(ctx, f.rt, f.sql, f.tasks, other.ID, otherUnits[0].ID, api.WorkerResult{Status: "complete", Summary: "done"})
 		testutil.FailErr(t, "settle the other batch beside a held dispatch", err)
 		got, err := f.rt.GetBatch(ctx, other.ID)
 		testutil.FailErr(t, "GetBatch other", err)
@@ -632,7 +636,7 @@ func TestAbortCancelsNothingUntilItsIntentIsRecorded(t *testing.T) {
 		}
 		close(proceed)
 		testutil.FailErr(t, "dispatch beside an unrecorded abort", <-dispatched)
-		if task, ok := f.sql.Get(f.queue.jobs()[0]); !ok || task.Status.IsTerminal() {
+		if task, ok := f.tasks.Get(f.queue.jobs()[0]); !ok || task.Status.IsTerminal() {
 			t.Fatalf("job after an unrecorded abort = %+v, want still queued", task)
 		}
 

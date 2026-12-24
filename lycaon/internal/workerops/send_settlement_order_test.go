@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecords.Store, *workerops.Service, workerrecords.Actor, workerrecords.Actor, string) {
+func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLServices, *workerrecords.Store, *workerops.Service, workerrecords.Actor, workerrecords.Actor, string) {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "send_settlement.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
@@ -28,7 +28,8 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 		testdbseed.DefaultProjectID, ts, ts, ts)
 	testutil.FailErr(t, "insert child", err)
 
-	q := worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	q := services.Queue
 	records := workerrecords.New(sqlDB)
 	worker.SetSettlementContinuation(q, records, nil)
 
@@ -41,13 +42,13 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 	testutil.FailErr(t, "create worker", err)
 
 	svc := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: q, Decisions: decisions{}},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    func(context.Context, string) error { return nil },
 		Cancel:     q.Cancel,
 		Agents:     func(string) (bool, bool) { return false, true },
 	}
-	return sqlDB, q, records, svc, coord, child, w.WorkerID
+	return sqlDB, services, records, svc, coord, child, w.WorkerID
 }
 
 // Invariant I17: across deterministic and concurrent interleavings of a send
@@ -59,7 +60,8 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 	for _, legStatus := range []string{"complete", "partial"} {
 		for iter := range 12 {
 			t.Run(fmt.Sprintf("%s-iter-%d", legStatus, iter), func(t *testing.T) {
-				_, q, records, svc, coord, child, workerID := newOrderedFixture(t)
+				_, services, records, svc, coord, child, workerID := newOrderedFixture(t)
+				q := services.Queue
 
 				_, err := q.Enqueue(t.Context(), api.WorkerTask{
 					ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
@@ -206,7 +208,8 @@ func (r *settlingOnSecondRead) ReadTask(ctx context.Context, jobID string) (*api
 // Instruct's state read and AppendMessage, Instruct observes ErrNoRunningRound,
 // re-reads settled state, and starts round 2 with the receipt naming round 2.
 func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
-	_, q, records, svc, coord, _, workerID := newOrderedFixture(t)
+	_, services, records, svc, coord, _, workerID := newOrderedFixture(t)
+	q := services.Queue
 
 	_, err := q.Enqueue(t.Context(), api.WorkerTask{
 		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",

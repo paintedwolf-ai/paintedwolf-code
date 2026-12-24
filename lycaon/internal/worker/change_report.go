@@ -125,7 +125,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		result := map[string]any{}
 		outcome := api.ActionResultOutcomeCanceled
 		cancel := func(ctx context.Context, jobID string) error {
-			captureWorkerSubject(tctx, deps.Cancel.Queue, jobID)
+			captureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
 			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
 			if err != nil {
 				return err
@@ -176,7 +176,7 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 			return "", ToolRejectFromError("answer_decision", name, "", err)
 		}
 		defer unlock()
-		captureWorkerSubject(tctx, svc.Queue, jobID)
+		captureWorkerSubject(tctx, svc.Tasks, jobID)
 		out, err := svc.AnswerJob(ctx, strings.TrimSpace(tctx.Identity.SessionID), name, jobID, answer, resolvedBy)
 		if err != nil {
 			return "", err

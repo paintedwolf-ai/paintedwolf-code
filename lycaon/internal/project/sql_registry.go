@@ -23,7 +23,9 @@ type SQLRegistry struct {
 	queries              *db.Queries
 	outbox               projectEventOutbox
 	rootsChangedObserver RootsChangedObserver
-	rootVarMu            sync.Mutex
+	folders              folderLocks
+	databases            databaseNames
+	retiredMu            sync.Mutex // guards rootHistory and retiredVars
 	rootHistory          *projectroot.History
 	retiredVars          map[string]map[string]struct{}
 }
@@ -34,18 +36,19 @@ func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
 	if r == nil {
 		return
 	}
-	r.rootVarMu.Lock()
+	r.retiredMu.Lock()
 	r.rootHistory = history
-	r.rootVarMu.Unlock()
+	r.retiredMu.Unlock()
 }
 
-// retiredVariablesLocked returns the union of variables retired by committed
+// retiredVariables returns the union of variables retired by committed
 // registry mutations and any recorded in rootHistory for projectID.
-// Caller must hold r.rootVarMu.
-func (r *SQLRegistry) retiredVariablesLocked(projectID string) map[string]struct{} {
+func (r *SQLRegistry) retiredVariables(projectID string) map[string]struct{} {
 	if r == nil {
 		return nil
 	}
+	r.retiredMu.Lock()
+	defer r.retiredMu.Unlock()
 	var out map[string]struct{}
 	if r.rootHistory != nil {
 		out = r.rootHistory.RetiredVariables(projectID)
@@ -61,13 +64,15 @@ func (r *SQLRegistry) retiredVariablesLocked(projectID string) map[string]struct
 	return out
 }
 
-// recordRetiredVariableLocked records name as retired for projectID after a
+// recordRetiredVariable records name as retired for projectID after a
 // root detach, rename, or promotion transaction has committed.
-// Caller must hold r.rootVarMu.
-func (r *SQLRegistry) recordRetiredVariableLocked(projectID, name string) {
+// Caller must hold the project's folder lock.
+func (r *SQLRegistry) recordRetiredVariable(projectID, name string) {
 	if r == nil || projectID == "" || name == "" {
 		return
 	}
+	r.retiredMu.Lock()
+	defer r.retiredMu.Unlock()
 	if r.retiredVars == nil {
 		r.retiredVars = map[string]map[string]struct{}{}
 	}
@@ -160,7 +165,7 @@ func (r *SQLRegistry) create(
 	}
 	roots := make([]Root, 0, len(params.Roots))
 	for _, rootIn := range params.Roots {
-		root, err := attachRootTx(ctx, q, id, roots, nil, rootIn, RootKindAttached)
+		root, err := attachRootTx(ctx, q, id, roots, nil, nil, rootIn, RootKindAttached)
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +173,7 @@ func (r *SQLRegistry) create(
 	}
 	if params.Draft && len(params.Roots) == 0 {
 		rollbackDraft, err = draftRoot(ctx, id, func(in AttachRootParams) (Root, error) {
-			return attachRootTx(ctx, q, id, nil, nil, in, RootKindDraft)
+			return attachRootTx(ctx, q, id, nil, nil, nil, in, RootKindDraft)
 		})
 		if err != nil {
 			return nil, err

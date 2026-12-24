@@ -210,22 +210,23 @@ type ProgressClosureArm interface {
 // is acknowledged here.
 type OutcomeDelivery struct {
 	queue    WorkerQueue
+	tasks    WorkerTasks
 	recorder OutcomeRecorder
 	parents  promptstate.MutexRegistry
 }
 
 // NewOutcomeDelivery delivers queue's committed outcomes to recorder.
-func NewOutcomeDelivery(queue WorkerQueue, recorder OutcomeRecorder) *OutcomeDelivery {
-	return &OutcomeDelivery{queue: queue, recorder: recorder}
+func NewOutcomeDelivery(queue WorkerQueue, tasks WorkerTasks, recorder OutcomeRecorder) *OutcomeDelivery {
+	return &OutcomeDelivery{queue: queue, tasks: tasks, recorder: recorder}
 }
 
 // DeliverPending delivers every outcome not yet acknowledged. One that fails
 // stays pending and does not hold back the others.
 func (d *OutcomeDelivery) DeliverPending(ctx context.Context) error {
-	if d.queue == nil {
+	if d.queue == nil || d.tasks == nil {
 		return nil
 	}
-	tasks, err := d.queue.ListPendingOutcomes(ctx)
+	tasks, err := d.tasks.ListPendingOutcomes(ctx)
 	if err != nil {
 		return err
 	}
@@ -268,14 +269,14 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 
 // outcomeAlreadyDelivered re-checks under the parent outcome lock whether
 // jobID's outcome was already acknowledged by a concurrent delivery path.
-func outcomeAlreadyDelivered(ctx context.Context, q WorkerQueue, jobID string) (bool, error) {
+func outcomeAlreadyDelivered(ctx context.Context, q WorkerQueue, tasks WorkerTasks, jobID string) (bool, error) {
 	if q == nil {
 		return false, nil
 	}
 	if sq, ok := q.(*SQLQueue); ok && sq != nil && sq.store != nil {
 		return sq.store.HasOutcomeDelivery(ctx, jobID)
 	}
-	pending, err := q.ListPendingOutcomes(ctx)
+	pending, err := tasks.ListPendingOutcomes(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -301,7 +302,7 @@ func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) erro
 	if d.recorder == nil {
 		return errors.New("outcome recorder required")
 	}
-	delivered, err := outcomeAlreadyDelivered(ctx, d.queue, task.ID)
+	delivered, err := outcomeAlreadyDelivered(ctx, d.queue, d.tasks, task.ID)
 	if err != nil {
 		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
 	}

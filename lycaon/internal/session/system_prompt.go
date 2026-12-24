@@ -22,6 +22,7 @@ func (m *Host) SetPromptEngine(engine prompts.PromptTemplateEngine) {
 		m.Coordinator.PolicyIndex.SetRenderer(engine)
 		guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
 		m.Coordinator.Runtime.Kicks().SetPromptEngine(engine)
+		m.Coordinator.Runtime.Kicks().SetRootRows(m.Workspace.RefreshDatabaseRows)
 	}
 }
 

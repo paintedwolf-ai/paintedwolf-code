@@ -113,9 +113,7 @@ func resolveSpec(ctx context.Context, spec toolcontract.CommandSpecification, fi
 		return BoundInvocation{}, false
 	}
 	inv := BoundInvocation{Command: spec.Name, Mode: mode}
-	facts := Facts(bound)
-	facts.ReadOnlyAuthority = true
-	if readOnly, known := spec.SelectMode(facts); known && readOnly != mode {
+	if readOnly, known := SelectModeUnder(spec, bound, true); known && readOnly != mode {
 		inv.ReadOnlyMode = readOnly
 	}
 	return inv, true

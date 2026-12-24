@@ -135,7 +135,7 @@ func TestRunStopSettlesWorkersThroughTheSessionTranscript(t *testing.T) {
 	if projected == nil || projected.WorkerSummary == nil || projected.WorkerSummary.Status != wire.WorkerSummaryStatusCanceled {
 		t.Fatalf("projected dispatch card = %+v, want a canceled worker summary", projected)
 	}
-	task, ok := h.Workers.Queue.Get(jobID)
+	task, ok := h.Workers.Tasks.Get(jobID)
 	if !ok || task.Status != wire.WorkerStatusCanceled {
 		t.Fatalf("queued worker = %+v, want canceled", task)
 	}

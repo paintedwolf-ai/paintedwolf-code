@@ -67,11 +67,11 @@ func TestServedAppCompletesWorkerJob(t *testing.T) {
 	testutil.FailErr(t, "task tool failed", err)
 
 	testutil.WaitFor(t, "the worker job completes and its outcome is delivered", func() bool {
-		jobs, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusComplete)
+		jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusComplete)
 		if err != nil || len(jobs) != 1 {
 			return false
 		}
-		pending, err := h.Workers.Queue.ListPendingOutcomes(ctx)
+		pending, err := h.Workers.Tasks.ListPendingOutcomes(ctx)
 		return err == nil && len(pending) == 0
 	})
 }

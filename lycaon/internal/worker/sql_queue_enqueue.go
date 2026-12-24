@@ -61,7 +61,7 @@ func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*ap
 	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceToolCallID) == "" {
 		return nil, false
 	}
-	current, err := q.TaskReceipt(ctx, task.ParentSessionID, task.SourceToolCallID)
+	current, err := q.reads.TaskReceipt(ctx, task.ParentSessionID, task.SourceToolCallID)
 	return current, err == nil && current != nil
 }
 
@@ -90,7 +90,7 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 	if err := ApplyEnqueueDefaults(task, scope, DefaultWorkersConfig()); err != nil {
 		return err
 	}
-	if err := validatePrerequisites(ctx, *task, q.Get); err != nil {
+	if err := validatePrerequisites(ctx, *task, q.reads.Get); err != nil {
 		return err
 	}
 	if task.WorkflowRunID != "" {
@@ -207,7 +207,7 @@ func (q *SQLQueue) CancelTransition(ctx context.Context, jobID string, result *a
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -224,7 +224,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok = q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok = q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -343,7 +343,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 // finishCanceledTransition settles a stopped round. What it changed is published while its view is
 // held, so the changes stay with its result; then the runtime is released and the result recorded.
 func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult, abort *workerrecords.JobAbort) (bool, error) {
-	task, ok, err := q.ReadTask(ctx, jobID)
+	task, ok, err := q.reads.ReadTask(ctx, jobID)
 	if err != nil {
 		return false, err
 	}
@@ -398,7 +398,7 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 
 // Hold moves a pending job to held without terminating it.
 func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
-	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}

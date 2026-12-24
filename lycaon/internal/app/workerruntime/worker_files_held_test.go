@@ -74,11 +74,11 @@ func (w *keptWorker) useLanes() {
 	engine := w.engine
 	lanes := &worker.WorkerLanes{
 		Lanes: workerlane.New(engine.Workspace, engine.Records), Records: engine.Records,
-		State: workerlane.NewM14State(engine.Queue), Checkpoints: engine.Recovery,
+		State: workerlane.NewM14State(engine.Tasks), Checkpoints: engine.Recovery,
 	}
 	engine.Queue.Branches.SetWorkerLanes(lanes)
 	w.merge = &worker.MergeService{
-		Queue: engine.Queue, Branches: engine.Queue.Branches, Store: engine.Promotions,
+		Queue: engine.Tasks, Branches: engine.Queue.Branches, Store: engine.Promotions,
 		Workspace: engine.Workspace, DataDir: w.dataRoot, Lanes: lanes,
 	}
 }
@@ -129,7 +129,7 @@ func (f *engineFixture) closeStore() (reopen func()) {
 // took notes which result carries what the lane held when the round ended.
 func (w *keptWorker) took(job string) {
 	w.t.Helper()
-	got, ok := w.engine.Queue.Get(job)
+	got, ok := w.engine.Tasks.Get(job)
 	if !ok || got.MergeStatus != api.WorkerMergeStatusPending {
 		return
 	}
@@ -208,7 +208,7 @@ func (w *keptWorker) step(op byte) {
 
 func (w *keptWorker) assertEnded(job string) {
 	w.t.Helper()
-	if got, ok := w.engine.Queue.Get(job); !ok || !got.Status.IsTerminal() {
+	if got, ok := w.engine.Tasks.Get(job); !ok || !got.Status.IsTerminal() {
 		w.t.Fatalf("round %s did not end: %+v", job, got)
 	}
 }

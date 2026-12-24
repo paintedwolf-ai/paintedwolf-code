@@ -27,7 +27,7 @@ func (w *laneWorker) loseRecords() (restore func()) {
 	testutil.FailErr(w.t, "close the records", closed.Close())
 	use := func(records *workerrecords.Store) {
 		w.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-			Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Queue),
+			Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
 		})
 	}
 	use(workerrecords.New(closed))
@@ -86,7 +86,7 @@ func TestAFailedWorkersUnpublishedChangesGoToTheRecoveryFolder(t *testing.T) {
 	if got := retainedFile(t, onlyRecord(t, f.engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
 		t.Fatalf("retained %q", got)
 	}
-	got, _ := f.engine.Queue.Get(task.ID)
+	got, _ := f.engine.Tasks.Get(task.ID)
 	if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.ChangesInRecoveryFolder ||
 		!slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
 		t.Fatalf("result of the failed worker = %+v", got.Result)
@@ -153,7 +153,7 @@ func TestARoundDoesNotFinishWithoutTheChangesItCouldNotCapture(t *testing.T) {
 			won, err := f.engine.Queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete", Summary: "done"})
 			testutil.FailErr(t, "open the record", os.Chmod(record, 0o600))
 			if err == nil {
-				got, _ := f.engine.Queue.Get(task.ID)
+				got, _ := f.engine.Tasks.Get(task.ID)
 				t.Fatalf("the round finished: won=%v status=%s merge=%q", won, got.Status, got.MergeStatus)
 			}
 			if edit := f.keptChange(task, "app.txt"); edit != "unpromoted edit\n" {
@@ -184,7 +184,7 @@ func TestAFailedRoundReportsChangesWhenItsRecordCannotBeRead(t *testing.T) {
 
 	won, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
 	testutil.FailErr(t, "fail the round", err)
-	got, _ := f.engine.Queue.Get(task.ID)
+	got, _ := f.engine.Tasks.Get(task.ID)
 	if !won || got.Status != api.WorkerStatusFailed || got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.WorkspaceDirty {
 		t.Fatalf("the round that published %s ended as won=%v %s with %+v", published, won, got.Status, got.Result)
 	}

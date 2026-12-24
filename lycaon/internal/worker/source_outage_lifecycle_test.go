@@ -59,7 +59,7 @@ func assertWorkerSourceOutageRetry(t *testing.T, service *MergeService, task *ap
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("failed promotion changed checkpoint")
 	}
-	current, ok := service.Queue.Get(task.ID)
+	current, ok := service.Queue.reads.Get(task.ID)
 	if !ok || current == nil {
 		t.Fatal("failed promotion lost worker task")
 	}

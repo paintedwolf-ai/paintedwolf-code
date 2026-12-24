@@ -69,7 +69,7 @@ func (l *deliveryLog) count(outcome string) int {
 func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 	stop := func(t *testing.T, c *observedChain) {
 		t.Helper()
-		_, err := (&worker.CancelService{Queue: c.queue}).CancelJob(t.Context(), "job-1", "wrong file")
+		_, err := (&worker.CancelService{Queue: c.queue, Tasks: c.tasks}).CancelJob(t.Context(), "job-1", "wrong file")
 		testutil.FailErr(t, "stop the round", err)
 	}
 	for name, tc := range map[string]struct {
@@ -100,15 +100,15 @@ func TestEndedRoundLetsTheNextStartWithoutMaintenance(t *testing.T) {
 		}, "job-1 failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			database, q, records, svc, coord, child, workerID := newOrderedFixture(t)
-			c := &observedChain{queue: q, records: records, svc: svc, coord: coord, child: child, worker: workerID}
+			database, services, records, svc, coord, child, workerID := newOrderedFixture(t)
+			c := &observedChain{queue: services.Queue, tasks: services.Tasks, records: records, svc: svc, coord: coord, child: child, worker: workerID}
 			c.admit(t, "job-1")
 			end := tc.before(t, c, sessiondecisions.NewSQL(database))
 
 			cfg := worker.DefaultWorkersConfig()
 			cfg.Poller.MaintenanceIntervalMs = int(time.Hour / time.Millisecond)
 			log := &deliveryLog{}
-			poller := worker.NewLocalWorkerPoller(q, log, cfg, log)
+			poller := worker.NewLocalWorkerPoller(services.Queue, services.Tasks, log, cfg, log)
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- poller.Run(ctx) }()

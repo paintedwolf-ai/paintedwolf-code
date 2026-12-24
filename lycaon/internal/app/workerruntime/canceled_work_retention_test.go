@@ -107,13 +107,13 @@ func TestCancelRetainsAMaterializedWorkersChangedBytesThenDeletesTheTree(t *test
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-	if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel: %+v", got)
 	}
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("tree survives cancellation: %v", err)
 	}
-	if got, _ := f.engine.Queue.Get(task.ID); !got.Result.ChangeReport.ChangesInRecoveryFolder || !slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
+	if got, _ := f.engine.Tasks.Get(task.ID); !got.Result.ChangeReport.ChangesInRecoveryFolder || !slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
 		t.Fatalf("result does not say where the changes went: %+v", got.Result.ChangeReport)
 	}
 	record := onlyRecord(t, f.engine, task.ID)
@@ -194,7 +194,7 @@ func TestCancelRetainsChangesPastTheOverlayBudget(t *testing.T) {
 // still in the workspace, and no record claims to have them.
 func assertStoppedWithItsFiles(t *testing.T, f *engineFixture, task *api.WorkerTask) {
 	t.Helper()
-	if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("the stop did not end: %+v", got)
 	}
 	if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "unpromoted edit\n" {
@@ -233,7 +233,7 @@ func TestAStopEndsWhenItsFilesCannotBeMovedThroughEveryCancelPath(t *testing.T) 
 				const runID = "run-under-stop"
 				_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = ? WHERE id = ?`, runID, task.ID)
 				testutil.FailErr(t, "bind run", err)
-				testutil.FailErr(t, "stop", (&worker.RunStopService{Queue: f.engine.Queue}).CancelWorkersByRunID(t.Context(), runID, "stop"))
+				testutil.FailErr(t, "stop", (&worker.RunStopService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}).CancelWorkersByRunID(t.Context(), runID, "stop"))
 			}
 			assertStoppedWithItsFiles(t, f, task)
 
@@ -268,7 +268,7 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 
 			testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 				t.Fatalf("cancel: %+v", got)
 			}
 			if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {

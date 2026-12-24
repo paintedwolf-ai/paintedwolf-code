@@ -142,6 +142,13 @@ func CompileSymbolFilter(leg *SymbolPlanLeg) (SymbolFilter, error) {
 	return SymbolFilter{matcher: matcher, paths: paths}, nil
 }
 
+// DeclarationScope is the minimum file visibility required for this filter.
+// A positive path or include glob can reach hidden files and literal paths
+// can request an on-demand subtree beyond the ordinary declaration index.
+func (f SymbolFilter) DeclarationScope() sourcecatalog.FileScope {
+	return f.paths.codeScope()
+}
+
 // ForRoot binds hidden dependency admission to the declaration's actual root.
 func (f SymbolFilter) ForRoot(ctx context.Context, catalog *sourcecatalog.Catalog, root string, includeDependencies bool) SymbolFilter {
 	f.paths = f.paths.withDependencies(ctx, catalog, root, includeDependencies)

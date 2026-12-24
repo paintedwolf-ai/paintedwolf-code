@@ -353,7 +353,7 @@ func (r *Runtime) cancelAbortUnit(
 			coord.markAbortCancel()
 			return nil
 		}
-		task, ok, err := r.Queue.ReadTask(ctx, u.JobID)
+		task, ok, err := r.Tasks.ReadTask(ctx, u.JobID)
 		if err != nil {
 			return err
 		}
@@ -507,7 +507,7 @@ func (r *Runtime) projectWorkerUnit(
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
 	if jobID != "" {
-		task, ok, err := r.Queue.ReadTask(ctx, jobID)
+		task, ok, err := r.Tasks.ReadTask(ctx, jobID)
 		if err != nil {
 			return "", "", "", "", "", err
 		}

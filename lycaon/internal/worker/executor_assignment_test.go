@@ -234,7 +234,7 @@ func TestSettlementAdmitsContinuationAtomically(t *testing.T) {
 	}
 
 	// I19: next job copied authority, scope, base_overlay_id, workflow binding.
-	nextTask, ok := f.q.Get(wantNextID)
+	nextTask, ok := f.q.reads.Get(wantNextID)
 	if !ok || nextTask == nil {
 		t.Fatalf("next task %s missing", wantNextID)
 	}
@@ -393,7 +393,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		if !errors.Is(err, storageErr) || comp.Committed {
 			t.Fatalf("storage error: comp=%+v err=%v", comp, err)
 		}
-		job, ok := f.q.Get("job-1")
+		job, ok := f.q.reads.Get("job-1")
 		if !ok || job.Status != api.WorkerStatusRunning {
 			t.Fatalf("job-1 after rollback = %+v, want running", job)
 		}
@@ -423,7 +423,7 @@ func TestSettlementRefusalsRollbackAndClaimRecheck(t *testing.T) {
 		if !errors.Is(err, ErrNoPendingJobs) {
 			t.Fatalf("claim with withdrawn approval = %v, want ErrNoPendingJobs", err)
 		}
-		nextJob, ok := f.q.Get(comp.NextJobID)
+		nextJob, ok := f.q.reads.Get(comp.NextJobID)
 		if !ok || nextJob.Status != api.WorkerStatusFailed {
 			t.Fatalf("refused next job = %+v, want failed", nextJob)
 		}
@@ -918,7 +918,7 @@ func TestEmptyPartialDeliveryAcceptedAndRecordsNoChanges(t *testing.T) {
 			if !committed {
 				t.Fatalf("expected completion to commit")
 			}
-			got, ok := f.q.Get(claimed.ID)
+			got, ok := f.q.reads.Get(claimed.ID)
 			if !ok || got.Result == nil {
 				t.Fatalf("expected stored result, got %+v", got)
 			}
@@ -1031,11 +1031,11 @@ func TestSettlementWriteFaultInjectionAndRetry(t *testing.T) {
 			}
 
 			// Verify one of the four allowed outcomes: fully rolled back to running/unsettled.
-			job1, ok := f.q.Get("job-1")
+			job1, ok := f.q.reads.Get("job-1")
 			if !ok || job1.Status != api.WorkerStatusRunning {
 				t.Fatalf("after fault %s: job-1 = %+v, want running", tc.name, job1)
 			}
-			if nextJob, exists := f.q.Get(wantNextID); exists || nextJob != nil {
+			if nextJob, exists := f.q.reads.Get(wantNextID); exists || nextJob != nil {
 				t.Fatalf("after fault %s: partial next job persisted: %+v", tc.name, nextJob)
 			}
 			rounds, err := f.records.Rounds(t.Context(), f.coord, f.worker.WorkerID)
@@ -1099,7 +1099,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 	t.Run("stop_after_settlement_cancels_admitted_round", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
 		ops := newOpsForFixture(f)
-		cancelSvc := &CancelService{Queue: f.q}
+		cancelSvc := &CancelService{Queue: f.q, Tasks: f.q.reads}
 		claimed := f.seedAndClaim(t, api.WorkerTask{
 			ID:    "job-settle-first",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
@@ -1117,7 +1117,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if stop.JobID != comp.NextJobID {
 			t.Fatalf("stopped job = %q, want newly admitted %q", stop.JobID, comp.NextJobID)
 		}
-		job2, ok := f.q.Get(comp.NextJobID)
+		job2, ok := f.q.reads.Get(comp.NextJobID)
 		if !ok || job2.Status != api.WorkerStatusCanceled {
 			t.Fatalf("round 2 status = %+v, want canceled", job2)
 		}
@@ -1125,12 +1125,12 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 
 	t.Run("den_cancel_job_racing_with_settlement_cancels_continuation", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
-		cancelSvc := &CancelService{Queue: f.q}
+		cancelSvc := &CancelService{Queue: f.q, Tasks: f.q.reads}
 		claimed := f.seedAndClaim(t, api.WorkerTask{
 			ID:    "job-den-race",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		}, nil)
-		runningSnapshot, ok := f.q.Get(claimed.ID)
+		runningSnapshot, ok := f.q.reads.Get(claimed.ID)
 		if !ok || runningSnapshot.Status != api.WorkerStatusRunning {
 			t.Fatalf("expected running snapshot")
 		}
@@ -1144,7 +1144,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if res.JobID != comp.NextJobID || res.Status != api.WorkerStatusCanceled {
 			t.Fatalf("cancel result = %+v, want canceled %s", res, comp.NextJobID)
 		}
-		job2, ok := f.q.Get(comp.NextJobID)
+		job2, ok := f.q.reads.Get(comp.NextJobID)
 		if !ok || job2.Status != api.WorkerStatusCanceled {
 			t.Fatalf("job2 status = %+v, want canceled", job2)
 		}
@@ -1152,7 +1152,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 
 	t.Run("cancel_of_finished_earlier_job_reports_terminal_and_leaves_worker_running", func(t *testing.T) {
 		f := newSettlementFixture(t, 4)
-		cancelSvc := &CancelService{Queue: f.q}
+		cancelSvc := &CancelService{Queue: f.q, Tasks: f.q.reads}
 		claimed := f.seedAndClaim(t, api.WorkerTask{
 			ID:    "job-early-finished",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
@@ -1171,7 +1171,7 @@ func TestStopAndSettlementInEitherOrder(t *testing.T) {
 		if !errors.As(err, &reject) || reject.Code != policycode.WorkerCancelTerminal {
 			t.Fatalf("CancelForSession(finished) err = %v, want %s", err, policycode.WorkerCancelTerminal)
 		}
-		job2, ok := f.q.Get(comp.NextJobID)
+		job2, ok := f.q.reads.Get(comp.NextJobID)
 		if !ok || job2.Status != api.WorkerStatusPending {
 			t.Fatalf("round 2 status = %+v, want pending untouched", job2)
 		}
@@ -1265,7 +1265,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 		JobID: job3.ID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "try once more",
 	})
 	testutil.FailErr(t, "admit round 3", err)
-	cancelSvc := &CancelService{Queue: f.q}
+	cancelSvc := &CancelService{Queue: f.q, Tasks: f.q.reads}
 	_, err = cancelSvc.CancelForSession(t.Context(), "coord", job3.ID, "stop")
 	testutil.FailErr(t, "cancel round 3", err)
 	markJobDelivered(t, f, job3.ID)
@@ -1469,7 +1469,7 @@ func TestSetResultsAheadWithoutSideEffects(t *testing.T) {
 	if receipt.Worker != f.worker.Name || receipt.ResultsAhead != 0 {
 		t.Fatalf("adjust receipt = %+v, want worker=%s results_ahead=0", receipt, f.worker.Name)
 	}
-	stillRunning, ok := f.q.Get(claimed.ID)
+	stillRunning, ok := f.q.reads.Get(claimed.ID)
 	if !ok || stillRunning.Status != api.WorkerStatusRunning {
 		t.Fatalf("running round must not be interrupted, status = %+v", stillRunning)
 	}
@@ -1588,7 +1588,7 @@ func TestSettlementInterleavingsPreserveWorkingStateAndBlockDependents(t *testin
 				if sum.LatestRound == nil {
 					t.Fatalf("%s: missing latest round", at)
 				}
-				job, ok := f.q.Get(sum.LatestRound.JobID)
+				job, ok := f.q.reads.Get(sum.LatestRound.JobID)
 				if !ok || job == nil {
 					t.Fatalf("%s: missing job %s", at, sum.LatestRound.JobID)
 				}
@@ -1744,7 +1744,7 @@ func TestClaimNextBacksOffOnAdmissionCheckErrorAndRunsHealthyJobBehindIt(t *test
 	if got.ID != healthyID {
 		t.Fatalf("claimed %q, want healthy job %q", got.ID, healthyID)
 	}
-	failingTask, ok := f.q.Get(comp.NextJobID)
+	failingTask, ok := f.q.reads.Get(comp.NextJobID)
 	if !ok || failingTask.Status != api.WorkerStatusPending {
 		t.Fatalf("failing continuation task = %+v, want pending", failingTask)
 	}

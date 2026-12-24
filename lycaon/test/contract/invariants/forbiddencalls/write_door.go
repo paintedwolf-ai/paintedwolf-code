@@ -154,6 +154,7 @@ var doorExemptions = []invariants.Exemption{
 
 	// Copies into a staging tree the caller promotes or discards whole.
 	{Key: "internal/backup/stage.go", Reason: "streams into an exclusive staging tree the caller promotes"},
+	{Key: "internal/howl/workspace/saved_copy.go", Reason: "copies damaged chat databases into the staging tree the caller promotes"},
 	{Key: "internal/extpacks/install.go", Reason: "copies a source tree into staging before package_transaction promotes it"},
 	{Key: "internal/workspacebaseline/materialize.go", Reason: "rebuilds an unpublished branch under its provision lock; SnapshotComplete publishes the assembled tree"},
 

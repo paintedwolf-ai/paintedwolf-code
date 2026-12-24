@@ -32,13 +32,13 @@ func TestSessionOutputHasIndependentStorageAndOneCleanupLifetime(t *testing.T) {
 	if string(bytes) != "saved\n" {
 		t.Fatalf("copy=%q", bytes)
 	}
-	present, size, err := folders.Inventory(t.Context())
+	present, size, err := folders.Inventory(t.Context(), scratch.WorkFiles)
 	testutil.FailErr(t, "inventory both areas", err)
 	if !present || size != 6 {
 		t.Fatalf("inventory=%v/%d", present, size)
 	}
 	holds, releases := 0, 0
-	kept, err := folders.Reclaim(t.Context(), func(id string) (func(), bool) {
+	kept, err := folders.Reclaim(t.Context(), scratch.WorkFiles, func(id string) (func(), bool) {
 		holds++
 		if id != "chat" {
 			t.Fatalf("wrong session %q", id)

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -25,10 +26,12 @@ type Projects interface {
 }
 
 type Service struct {
-	DataDir  string
-	store    Store
-	projects Projects
-	trust    *settings.TrustSurfacesStore
+	DataDir       string
+	databases     *scratch.Folders
+	databaseViews databaseViews
+	store         Store
+	projects      Projects
+	trust         *settings.TrustSurfacesStore
 	// history records attachment changes; tool contexts capture its view.
 	history projectroot.History
 }
@@ -56,6 +59,10 @@ func (m *Service) Binding(ctx context.Context, sess *api.Session) (project.Bindi
 	if sess.IsWorkerChild() {
 		bindingSessionID = sessiontree.RootID(ctx, m.store, bindingSessionID)
 	}
+	return m.bindingFor(ctx, bindingSessionID)
+}
+
+func (m *Service) bindingFor(ctx context.Context, bindingSessionID string) (project.Binding, bool, error) {
 	row, ok, err := m.store.GetWorktreeBinding(ctx, bindingSessionID)
 	if err != nil {
 		return project.Binding{}, false, err
