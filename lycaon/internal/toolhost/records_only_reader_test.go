@@ -4,6 +4,8 @@ package toolhost
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,7 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // projectReads are ways a program can learn what its project holds.
@@ -94,8 +98,17 @@ func TestRecordsOnlyReaderCannotReachItsProject(t *testing.T) {
 		refusal        string
 		jobs           int
 	}
-	ask := func(script string) answer {
-		got := callComposedProgram(t, f, strings.NewReplacer("$PROJECT", project, "$SKILL", skill).Replace(script))
+	ask := func(t *testing.T, script string) answer {
+		t.Helper()
+		raw, err := f.Call(t, t.Context(), strings.NewReplacer("$PROJECT", project, "$SKILL", skill).Replace(script))
+		// A program refused as a whole never starts.
+		var reject *toolrejection.ToolReject
+		if errors.As(err, &reject) {
+			return answer{refusal: reject.Code.String()}
+		}
+		testutil.FailErr(t, "run program", err)
+		var got command.ProgramOutcome
+		testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &got))
 		out := answer{status: got.Status, stdout: got.Stdout, stderr: got.Stderr, jobs: len(got.BackgroundJobs)}
 		if got.Refusal != nil {
 			out.refusal = got.Refusal.Code
@@ -121,9 +134,9 @@ func TestRecordsOnlyReaderCannotReachItsProject(t *testing.T) {
 	for i, script := range slices.Concat(projectReads, otherEffects) {
 		t.Run(script, func(t *testing.T) {
 			fill(nil)
-			empty := ask(script)
+			empty := ask(t, script)
 			fill(filled)
-			full := ask(script)
+			full := ask(t, script)
 			if empty != full {
 				t.Errorf("the answer depends on the project:\nempty: %+v\n full: %+v", empty, full)
 			}
@@ -159,7 +172,7 @@ func TestRecordsOnlyReaderCannotReachItsProject(t *testing.T) {
 		`head -n 1 < "$SKILL"`:                "line-one\n",
 		`sed -n 2p "$SKILL"`:                  "line-two\n",
 	} {
-		if got := ask(script); got.status != 0 || got.stdout != want {
+		if got := ask(t, script); got.status != 0 || got.stdout != want {
 			t.Errorf("%s = %+v, want %q", script, got, want)
 		}
 	}
