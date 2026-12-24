@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -374,24 +375,23 @@ func TestSymlinkedWorkspaceRootResolvesRepoRelativeOperands(t *testing.T) {
 func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		name         string
-		status       git.OperationStatus
-		diag         string
-		exitCode     int
-		wantErr      bool
-		wantStatus   int
-		wantEffect   toolcontract.EffectCertainty
-		wantStdout   string
-		wantStderr   string
-		wantPopDrops bool
+		name       string
+		status     git.OperationStatus
+		diag       string
+		exitCode   int
+		wantErr    bool
+		wantStatus int
+		wantEffect toolcontract.EffectCertainty
+		wantStdout string
+		wantStderr string
 	}{
 		{
-			name: "completed_drop_prints_dropped", status: git.OperationCompleted,
-			wantStatus: 0, wantEffect: toolcontract.EffectCompleted, wantStdout: "Dropped stash@{0} (deadbeefcafe)", wantPopDrops: true,
+			name: "completed", status: git.OperationCompleted, diag: "Dropped stash@{0} (deadbeefcafe)",
+			wantStatus: 0, wantEffect: toolcontract.EffectCompleted, wantStdout: "Dropped stash@{0} (deadbeefcafe)",
 		},
 		{
 			name: "no_op", status: git.OperationNoOp, diag: "nothing to drop",
-			wantStatus: 0, wantEffect: toolcontract.EffectNone, wantStdout: "nothing to drop", wantPopDrops: true,
+			wantStatus: 0, wantEffect: toolcontract.EffectNone, wantStdout: "nothing to drop",
 		},
 		{
 			name: "conflicts", status: git.OperationConflicts, diag: "CONFLICT in a.txt", exitCode: 1,
@@ -412,18 +412,15 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			origGit := h.owners.Git
-			var actions []string
 			h.owners.Git = stubOperateBackend{
 				Backend: origGit,
-				fn: func(_ context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
-					actions = append(actions, req.Action)
+				fn: func(context.Context, string, git.OperationRequest) (git.OperationResult, error) {
 					return git.OperationResult{
 						Available:   true,
 						Status:      tc.status,
 						Attempted:   true,
 						ExitCode:    tc.exitCode,
 						Diagnostics: tc.diag,
-						Before:      git.RepositoryState{Stash: "deadbeefcafe"},
 					}, nil
 				},
 			}
@@ -444,16 +441,50 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			if tc.wantStderr != "" && !strings.Contains(drop.stderr, tc.wantStderr) {
 				t.Fatalf("drop stderr = %q, want substring %q", drop.stderr, tc.wantStderr)
 			}
-
-			actions = nil
-			pop := h.exec("git", "stash", "pop")
-			if (pop.err != nil) != tc.wantErr {
-				t.Fatalf("pop err = %v, wantErr=%v", pop.err, tc.wantErr)
-			}
-			dropped := len(actions) == 2 && actions[0] == "apply" && actions[1] == "drop"
-			if dropped != tc.wantPopDrops {
-				t.Fatalf("pop actions = %v, wantPopDrops=%v", actions, tc.wantPopDrops)
-			}
 		})
+	}
+}
+
+func TestStashPopDropsOnlyTheEntryItApplied(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	other := filepath.Join(t.TempDir(), "other")
+	h.git("worktree", "add", "-q", "-b", "other", other)
+	h.git("stash", "push", "-q", "-u", "-m", "popped")
+	popped := strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
+	// Another checkout stashes its own work as soon as an operation has ended.
+	backend, stashed := h.owners.Git, ""
+	h.owners.Git = stubOperateBackend{Backend: backend, fn: func(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error) {
+		res, err := backend.Operate(ctx, dir, req)
+		if stashed == "" {
+			testutil.FailErr(t, "write other work", os.WriteFile(filepath.Join(other, "a.txt"), []byte("work of the other checkout\n"), 0o644))
+			h.git("-C", other, "stash", "push", "-q", "-m", "other")
+			stashed = strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
+		}
+		return res, err
+	}}
+	if pop := h.exec("git", "stash", "pop"); pop.err != nil || pop.result.Status != 0 {
+		t.Fatalf("stash pop: %+v %v %s", pop.result, pop.err, pop.stderr)
+	}
+	left := strings.Fields(h.git("reflog", "show", "--format=%H", "refs/stash"))
+	if !slices.Equal(left, []string{stashed}) {
+		t.Fatalf("stash entries = %v, want only %s of the other checkout, not %s", left, stashed, popped)
+	}
+}
+
+func TestStashPopReportsAnEntryItCouldNotDrop(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.git("stash", "push", "-q", "-u")
+	entry := h.git("rev-parse", "stash@{0}")
+	testutil.FailErr(t, "lock the stash", os.WriteFile(filepath.Join(h.root, ".git", "refs", "stash.lock"), nil, 0o644))
+	pop := h.exec("git", "stash", "pop")
+	if pop.err != nil || pop.result.Status == 0 || pop.result.EffectCertainty != toolcontract.EffectCompleted {
+		t.Fatalf("stash pop with a locked stash: %+v %v %s", pop.result, pop.err, pop.stderr)
+	}
+	_, err := os.Stat(filepath.Join(h.root, "new.txt"))
+	testutil.FailErr(t, "find the applied file", err)
+	if got := h.git("rev-parse", "stash@{0}"); got != entry {
+		t.Fatalf("stash entry = %q, want %q", got, entry)
 	}
 }

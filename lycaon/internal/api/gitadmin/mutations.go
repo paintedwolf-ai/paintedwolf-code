@@ -298,38 +298,23 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not stash the changes.", err)
 			return
 		}
-	case "apply", "drop":
+	case "apply", "drop", "pop":
+		ref := strings.TrimSpace(req.Ref)
+		if ref == "" && action == "pop" {
+			ref = "stash@{0}"
+		}
 		res, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
 			Kind:           "stash",
 			Action:         action,
-			Ref:            strings.TrimSpace(req.Ref),
-			ReinstateIndex: req.ReinstateIndex,
-		})
-		if err != nil || res.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not update the stash.", err)
-			return
-		}
-	case "pop":
-		ref := strings.TrimSpace(req.Ref)
-		if ref == "" {
-			ref = "stash@{0}"
-		}
-		applied, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:           "stash",
-			Action:         "apply",
 			Ref:            ref,
 			ReinstateIndex: req.ReinstateIndex,
 		})
-		if err != nil || applied.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not pop the stash.", err)
-			return
-		}
-		if dropped, dErr := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:   "stash",
-			Action: "drop",
-			Ref:    ref,
-		}); dErr != nil || dropped.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git applied the stash, then could not drop the stash entry.", dErr)
+		if err != nil || res.Status == git.OperationFailed {
+			message := "Git could not update the stash."
+			if res.StashApplied {
+				message = "Git applied the stash, then could not drop the stash entry."
+			}
+			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, message, err)
 			return
 		}
 	default:

@@ -27,27 +27,10 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	mut := p.mutations()
 	quiet := has(p.Argv, "-q")
 	switch sub {
-	case "apply", "drop":
+	case "apply", "drop", "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err == nil && !quiet && sub == "drop" && res.Status == git.OperationCompleted && strings.TrimSpace(res.Diagnostics) == "" {
-			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, res.Before.Stash)
-		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
-	case "pop":
-		id := firstOrDefault(rest, "stash@{0}")
-		applied, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "apply", Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err != nil || !applied.Status.Succeeded() {
-			return settleOperate(ctx, p, applied, out, stderr, quiet, err)
-		}
-		dropped, dropErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "drop", Ref: id})
-		if dropErr != nil {
-			return settleGitError(dropErr, stderr, toolcontract.EffectCompleted)
-		}
-		if !quiet && strings.TrimSpace(dropped.Diagnostics) == "" {
-			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, applied.Before.Stash)
-		}
-		return settleOperate(ctx, p, applied, out, stderr, quiet, nil)
 	default:
 		includeUntracked := has(p.Argv, "-u")
 		rawPaths := append(append([]string{}, rest...), after...)

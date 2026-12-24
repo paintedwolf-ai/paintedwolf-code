@@ -450,3 +450,27 @@ func TestOperationRefusesReplacementHistory(t *testing.T) {
 		t.Fatalf("replacement history accepted: %v", err)
 	}
 }
+
+// Git commands outside the host take no lease, so an entry can move between the
+// two halves of a pop.
+func TestStashPopFindsItsEntryAfterItMoved(t *testing.T) {
+	t.Parallel()
+	dir := operationFixture(t)
+	operationWrite(t, dir, "shared.txt", "popped\n")
+	gittest.Run(t, dir, "stash", "push", "--", "shared.txt")
+	plan, err := planOperation(t.Context(), dir, OperationRequest{Kind: "stash", Action: "pop", Ref: "stash@{0}"})
+	testutil.FailErr(t, "plan pop", err)
+	operationWrite(t, dir, "unrelated.txt", "stashed later\n")
+	gittest.Run(t, dir, "stash", "push", "--", "unrelated.txt")
+	later := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "stash@{0}"))
+	out, code, err := plan.run(t.Context(), dir)
+	testutil.FailErr(t, "pop", err)
+	if code != 0 || !plan.stashApplied {
+		t.Fatalf("pop ended with %d: %s", code, out)
+	}
+	entries, err := NewManager().ListStashes(t.Context(), dir, 0, 20)
+	testutil.FailErr(t, "list", err)
+	if len(entries) != 1 || entries[0].OID != later {
+		t.Fatalf("entries after pop = %+v, want only %s", entries, later)
+	}
+}

@@ -60,6 +60,28 @@ func (p *operationPlan) runStash(ctx context.Context, dir string) ([]byte, int, 
 	return out, code, runErr
 }
 
+// popStash drops the entry it applied, and only when nothing of it is left to
+// do. Git commands outside this host do not wait for the repository's lease, so
+// the entry is found again by its object.
+func (p *operationPlan) popStash(ctx context.Context, dir string) ([]byte, int, error) {
+	p.stashApplied = false
+	out, code, err := p.runStash(ctx, dir)
+	if err != nil || code != 0 {
+		return append(out, "\nThe stash entry is kept.\n"...), code, err
+	}
+	p.stashApplied = true
+	selector, err := stashSelector(ctx, dir, p.stashOID, p.stashEntry)
+	if err == nil {
+		var dropped []byte
+		dropped, code, err = gitexec.Run(ctx, dir, []string{"stash", "drop", "--quiet", selector}, p.opts)
+		out = append(out, dropped...)
+	}
+	if err != nil || code != 0 {
+		return append(out, "\nThe stash was applied, but its entry was not dropped.\n"...), code, err
+	}
+	return fmt.Appendf(out, "Dropped %s (%s)\n", selector, p.stashOID), 0, nil
+}
+
 func (p *operationPlan) stageStashPaths(ctx context.Context, dir string, opts gitexec.Opts, paths []string) error {
 	// An empty scope means no staged entries, not ls-files over the whole index.
 	for start := 0; start < len(paths); start += 32 {

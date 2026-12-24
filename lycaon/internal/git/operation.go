@@ -80,6 +80,9 @@ type OperationResult struct {
 	AfterObserved bool            `json:"after_observed"`
 	Paths         []string        `json:"reviewed_paths"`
 	Diagnostics   string          `json:"diagnostics,omitempty"`
+	// StashApplied says that a stash pop put the files back, also when it could
+	// not drop the entry.
+	StashApplied bool `json:"-"`
 }
 
 // OperationError is a structured precondition, not a classification of Git stderr.
@@ -181,7 +184,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	}()
 	result.Attempted = true
 	out, code, runErr := p.run(ctx, repo.Root)
-	result.ExitCode = code
+	result.ExitCode, result.StashApplied = code, p.stashApplied
 	result.Diagnostics = string(out)
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics

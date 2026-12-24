@@ -20,6 +20,10 @@ type operationPlan struct {
 	refs     map[string]string
 	opts     gitexec.Opts
 	stashOID string
+	// stashEntry is the reflog selector of the entry to drop.
+	stashEntry string
+	// stashApplied says that a pop has put the files of its stash back.
+	stashApplied bool
 }
 
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {
@@ -162,7 +166,7 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 				return operationRefusal("explicit_repository_paths_required", path)
 			}
 		}
-	case "apply", "drop":
+	case "apply", "drop", "pop":
 		if r.Ref == "" {
 			return operationRefusal("stash_ref_required")
 		}
@@ -175,20 +179,22 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 		if _, err = resolveCommit(ctx, dir, oid+"^2"); err != nil {
 			return operationRefusal("invalid_stash")
 		}
-		p.args = []string{"stash", r.Action}
-		if r.Action == "apply" {
+		if r.Action != "drop" {
+			p.args = []string{"stash", "apply"}
 			// Status reflects the live index, including unrelated staging.
 			p.args = append(p.args, "--quiet")
 			if r.ReinstateIndex {
 				p.args = append(p.args, "--index")
 			}
 			p.args = append(p.args, oid)
-		} else {
-			selector, err := stashSelector(ctx, dir, oid, r.Ref)
-			if err != nil {
+		}
+		if r.Action != "apply" {
+			if p.stashEntry, err = stashSelector(ctx, dir, oid, r.Ref); err != nil {
 				return err
 			}
-			p.args = append(p.args, selector)
+		}
+		if r.Action == "drop" {
+			p.args = []string{"stash", "drop", p.stashEntry}
 		}
 	default:
 		return operationRefusal("invalid_stash_action")
@@ -197,8 +203,13 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 }
 
 func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error) {
-	if p.request.Kind == "stash" && p.request.Action != "drop" {
-		return p.runStash(ctx, dir)
+	if p.request.Kind == "stash" {
+		switch p.request.Action {
+		case "save", "apply":
+			return p.runStash(ctx, dir)
+		case "pop":
+			return p.popStash(ctx, dir)
+		}
 	}
 	if len(p.stage) > 0 {
 		args := append([]string{"--literal-pathspecs", "add", "--"}, p.stage...)
@@ -229,9 +240,9 @@ func (p *operationPlan) validateRefs(ctx context.Context, dir string) error {
 			return operationRefusal("repository_changed_during_review")
 		}
 	}
-	if p.request.Kind == "stash" && p.request.Action == "drop" {
+	if p.stashEntry != "" {
 		selector, err := stashSelector(ctx, dir, p.stashOID, p.request.Ref)
-		if err != nil || selector != p.args[len(p.args)-1] {
+		if err != nil || selector != p.stashEntry {
 			return operationRefusal("stash_changed_during_review")
 		}
 	}

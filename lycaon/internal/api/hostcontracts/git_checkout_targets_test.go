@@ -461,3 +461,28 @@ func TestGitWorktreeListCachedStatusUntrackedDiffAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestGitStashPopKeepsTheEntryOfAConflict(t *testing.T) {
+	srv, _, projectID := contractfixture.NewWorktreeTestServer(t)
+	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), projectID)
+	testutil.FailErr(t, "get project", err)
+	root := gitrepo.CanonicalDir(project.PrimaryRootPath(p))
+	readme := filepath.Join(root, "README.md")
+	testutil.FailErr(t, "write stashed text", os.WriteFile(readme, []byte("stashed\n"), 0o644))
+	contractfixture.RunGitIn(t, root, "stash", "push")
+	entry := gittest.Run(t, root, "rev-parse", "stash@{0}")
+	testutil.FailErr(t, "write committed text", os.WriteFile(readme, []byte("committed\n"), 0o644))
+	contractfixture.RunGitIn(t, root, "commit", "-am", "Change the same line")
+
+	repoID := contractfixture.WorktreeRepoID(t, srv, projectID)
+	pop := contractfixture.PostWorktreeJSON(t, srv, contractfixture.GitRepoURL(projectID, repoID, "stash"), map[string]any{"action": "pop"})
+	if pop.Code != http.StatusOK {
+		t.Fatalf("stash pop with a conflict = %d body=%s", pop.Code, pop.Body.String())
+	}
+	if unmerged := gittest.Run(t, root, "ls-files", "--unmerged"); !strings.Contains(unmerged, "README.md") {
+		t.Fatalf("no conflict in the checkout: %q", unmerged)
+	}
+	if got := gittest.Run(t, root, "rev-parse", "stash@{0}"); got != entry {
+		t.Fatalf("stash entry = %q, want %q", got, entry)
+	}
+}
