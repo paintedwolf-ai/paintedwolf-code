@@ -984,7 +984,7 @@ func TestAuthorityMisuseLocalEffect(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ok, facts, _ := authorityMisuse(Facts{
-				Detection:   tc.detection,
+				Detections:  []Match{*tc.detection},
 				Containment: Containment{Egress: tc.egress},
 			})
 			if ok != tc.wantAsk {
