@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -66,6 +67,23 @@ func TestPreparedGitCloneScopesOnlyLocalSourcePaths(t *testing.T) {
 				t.Fatalf("clone scopes = %+v", prepared.Review.PathTargets)
 			}
 		})
+	}
+}
+
+// Git makes a clone, a new repository and a worktree as folders.
+func TestPreparedGitNamesTheFoldersItMakes(t *testing.T) {
+	h := newUninitializedHarness(t)
+	for _, words := range [][]string{
+		{"git", "clone", "https://example.test/repository", "made"},
+		{"git", "clone", "https://example.test/made"},
+		{"git", "init", "made"},
+		{"git", "worktree", "add", "made"},
+	} {
+		prepared := preparePolicyGit(t, h, words...)
+		want := commandprogram.PathTarget{Path: filepath.Join(h.root, "made"), Write: true, Folder: true}
+		if !slices.Contains(prepared.Review.PathTargets, want) {
+			t.Errorf("%v: targets %+v do not name the folder it makes", words, prepared.Review.PathTargets)
+		}
 	}
 }
 

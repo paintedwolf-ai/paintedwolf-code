@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -220,74 +221,63 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 	})
 }
 
-// TestNativePathOfferCreatesNestedParentsAndFile exercises the production
-// GrantedPathOffers -> InstallApprovalOption route for writing A/B/f with A
-// missing: approving creates what the card names (D7). The rung chosen at
-// resolution keeps these creation entries; hitl covers that materialization.
-func TestNativePathOfferCreatesNestedParentsAndFile(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve base", err)
+// Every duration a native file card offers makes the missing parents it names
+// and leaves the entry itself to the command, whatever its kind; the saved
+// approval covers what the command then makes.
+func TestNativePathOffersLeaveTheEntryToTheCommand(t *testing.T) {
+	for _, folder := range []bool{true, false} {
+		for depth := range 3 {
+			for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungChat, hitl.ApprovalRungDay, hitl.ApprovalRungProject, hitl.ApprovalRungDevice} {
+				t.Run(fmt.Sprintf("folder=%t/missing parents=%d/%s", folder, depth, rung), func(t *testing.T) {
+					base, err := filepath.EvalSymlinks(t.TempDir())
+					testutil.FailErr(t, "resolve base", err)
+					parent := base
+					for i := range depth {
+						parent = filepath.Join(parent, fmt.Sprintf("parent%d", i))
+					}
+					entry := filepath.Join(parent, "new")
+					action := hitl.ProposedAction{
+						Invocation: hitl.ActionInvocation{
+							Tool: "command", Files: []string{entry},
+							NativePathTargets: []hitl.NativePathTarget{{Path: entry, Write: true, Folder: folder}},
+						},
+						Scope: hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
+					}
+					offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: entry, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
+					chosen := slices.IndexFunc(offers, func(offer hitl.ApprovalGrantOffer) bool {
+						return offer.Rung == rung && !offer.Disabled && offer.Grant.Predicate.Path != nil && offer.Grant.Predicate.Path.Path == entry
+					})
+					if chosen < 0 {
+						t.Fatalf("no %s offer for the entry", rung)
+					}
+					store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+					testutil.FailErr(t, "approval store", err)
+					inst := &Installation{Gate: settings.NewRuleApprovalGate(store, settingstest.EmptySources()), authorityMu: &sync.Mutex{}}
+					undo, err := inst.InstallApprovalOption(t.Context(), "native", hitl.GrantOption(offers[chosen]))
+					testutil.FailErr(t, "install native offer", err)
 
-	// Measure process umask.
-	probe := filepath.Join(base, "umask-probe")
-	pf, err := os.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	testutil.FailErr(t, "create umask probe", err)
-	testutil.FailErr(t, "close umask probe", pf.Close())
-	probeInfo, err := os.Lstat(probe)
-	testutil.FailErr(t, "stat umask probe", err)
-	wantFileMode := probeInfo.Mode().Perm()
-	testutil.FailErr(t, "remove umask probe", os.Remove(probe))
+					if info, err := os.Lstat(parent); err != nil || !info.IsDir() {
+						t.Fatalf("missing parent was not made: %v", err)
+					}
+					if _, err := os.Lstat(entry); !os.IsNotExist(err) {
+						t.Fatalf("the approval made the command's own entry: %v", err)
+					}
+					grant := offers[chosen].Grant.Predicate.Path
+					if !pathgrant.CoversCanonicalTarget(*grant, entry, pathgrant.AccessWrite) {
+						t.Fatal("the approval does not cover its entry")
+					}
+					if got := pathgrant.CoversCanonicalTarget(*grant, filepath.Join(entry, "child"), pathgrant.AccessWrite); got != folder {
+						t.Fatalf("covers a file inside = %t, want %t", got, folder)
+					}
 
-	sub := filepath.Join(base, "native")
-	testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o755))
-	dirA := filepath.Join(sub, "A")
-	dirB := filepath.Join(dirA, "B")
-	fileF := filepath.Join(dirB, "f")
-
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{fileF}},
-		Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
-	}
-	offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: fileF, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
-	var chosen *hitl.ApprovalGrantOffer
-	for i := range offers {
-		if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Grant.Predicate.Path != nil && offers[i].Grant.Predicate.Path.Path == fileF {
-			chosen = &offers[i]
-			break
+					undo()
+					if depth > 0 {
+						if _, err := os.Lstat(filepath.Join(base, "parent0")); !os.IsNotExist(err) {
+							t.Fatalf("rollback kept a parent it made: %v", err)
+						}
+					}
+				})
+			}
 		}
-	}
-	if chosen == nil {
-		t.Fatalf("missing chat offer for %q: %+v", fileF, offers)
-	}
-
-	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "approval store", err)
-	inst := &Installation{
-		Gate:        settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
-		authorityMu: &sync.Mutex{},
-	}
-	undo, err := inst.InstallApprovalOption(t.Context(), "cp-native", hitl.GrantOption(*chosen))
-	testutil.FailErr(t, "install native offer", err)
-	if grants := inst.Gate.ListGrants("chat"); len(grants) != 1 {
-		t.Fatalf("installed grants = %d, want 1", len(grants))
-	}
-
-	for _, d := range []string{dirA, dirB} {
-		info, err := os.Lstat(d)
-		testutil.FailErr(t, "stat dir "+d, err)
-		if !info.IsDir() {
-			t.Fatalf("%s is not a directory", d)
-		}
-	}
-	info, err := os.Lstat(fileF)
-	testutil.FailErr(t, "stat file "+fileF, err)
-	if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != wantFileMode {
-		t.Fatalf("%s: mode=%v size=%d, want empty regular file mode %o", fileF, info.Mode(), info.Size(), wantFileMode)
-	}
-
-	// Rollback removes all unchanged created entries.
-	undo()
-	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
-		t.Fatalf("dir A still exists after rollback: %v", err)
 	}
 }
