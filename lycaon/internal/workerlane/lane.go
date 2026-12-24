@@ -202,6 +202,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
 		SourceResultID: req.Facts.LastResultID, PreparationRef: binding.Root, BindingGeneration: generation,
+		StartLeftOut: req.Facts.StartLeftOut,
 	}); err != nil {
 		return Binding{}, err
 	}

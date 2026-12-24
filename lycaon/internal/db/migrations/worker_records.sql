@@ -223,6 +223,8 @@ CREATE TABLE worker_workspace_preparations (
     binding_generation INTEGER NOT NULL CHECK (binding_generation >= 0),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
+    -- The workspace lacks the result the worker was started on, because a rejection took it out.
+    start_left_out INTEGER NOT NULL DEFAULT 0 CHECK (start_left_out IN (0, 1)),
     PRIMARY KEY (worker_id, generation)
 ) STRICT, WITHOUT ROWID;
 

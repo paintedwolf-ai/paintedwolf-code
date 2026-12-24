@@ -560,7 +560,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 
 const getLatestWorkerWorkspacePreparation = `-- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, preparation_ref,
-       binding_generation, operation_id, created_at
+       binding_generation, operation_id, created_at, start_left_out
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1
 `
 
@@ -575,6 +575,7 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 		&i.BindingGeneration,
 		&i.OperationID,
 		&i.CreatedAt,
+		&i.StartLeftOut,
 	)
 	return i, err
 }
@@ -1031,28 +1032,20 @@ func (q *Queries) GetWorkerSessionBinding(ctx context.Context, id string) (GetWo
 }
 
 const getWorkerStartBase = `-- name: GetWorkerStartBase :one
-SELECT CAST(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id') AS TEXT) AS job_id,
-       CAST(COALESCE(d.changed_at, '') AS TEXT) AS rejected_at
+SELECT CAST(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id') AS TEXT) AS job_id
 FROM worker_rounds r
 JOIN worker_jobs j ON j.id = r.job_id
-LEFT JOIN worker_results res ON res.worker_job_id = json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id')
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id AND d.change_state = 'rejected'
 WHERE r.worker_id = ?1
   AND COALESCE(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id'), '') != ''
 ORDER BY r.ordinal LIMIT 1
 `
 
-type GetWorkerStartBaseRow struct {
-	JobID      string `json:"job_id"`
-	RejectedAt string `json:"rejected_at"`
-}
-
-// The job whose result a worker was asked to start on, and when it was rejected.
-func (q *Queries) GetWorkerStartBase(ctx context.Context, workerID string) (GetWorkerStartBaseRow, error) {
+// The job whose result a worker was asked to start on.
+func (q *Queries) GetWorkerStartBase(ctx context.Context, workerID string) (string, error) {
 	row := q.db.QueryRowContext(ctx, getWorkerStartBase, workerID)
-	var i GetWorkerStartBaseRow
-	err := row.Scan(&i.JobID, &i.RejectedAt)
-	return i, err
+	var job_id string
+	err := row.Scan(&job_id)
+	return job_id, err
 }
 
 const getWorkerStateSummary = `-- name: GetWorkerStateSummary :one
@@ -1416,8 +1409,8 @@ func (q *Queries) InsertWorkerRoundOpening(ctx context.Context, arg InsertWorker
 const insertWorkerWorkspacePreparation = `-- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
     worker_id, generation, source_result_id, preparation_ref,
-    binding_generation, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
+    binding_generation, operation_id, created_at, start_left_out
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerWorkspacePreparationParams struct {
@@ -1428,6 +1421,7 @@ type InsertWorkerWorkspacePreparationParams struct {
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
+	StartLeftOut      int64          `json:"start_left_out"`
 }
 
 func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg InsertWorkerWorkspacePreparationParams) error {
@@ -1439,6 +1433,7 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 		arg.BindingGeneration,
 		arg.OperationID,
 		arg.CreatedAt,
+		arg.StartLeftOut,
 	)
 	return err
 }

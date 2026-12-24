@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -418,6 +419,12 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 			return nil
 		} else if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
 			return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
+		}
+	}
+	if !slices.Contains(meta.ReplacedCheckpointIDs, meta.LastPublishedCheckpointID) {
+		meta.ReplacedCheckpointIDs = append(meta.ReplacedCheckpointIDs, meta.LastPublishedCheckpointID)
+		if err := WriteJobMeta(metaDir, meta); err != nil {
+			return err
 		}
 	}
 	_, err = PublishBranchCheckpoint(ctx, branchRoot)

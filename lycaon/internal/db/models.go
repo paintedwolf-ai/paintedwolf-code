@@ -2885,6 +2885,7 @@ type WorkerWorkspacePreparations struct {
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
+	StartLeftOut      int64          `json:"start_left_out"`
 }
 
 type Workers struct {

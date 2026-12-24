@@ -195,20 +195,22 @@ func (l *Lineage) Landings(jobID string) ([]string, error) {
 
 // BuildOn returns the newest checkpoint, from jobID's result down, that holds no
 // rejected work. It is empty when the project already holds that point, or there
-// is none. It passes over rejected work only: a result whose changes no checkpoint
-// holds is ErrNotStored, and a checkpoint of no result is ErrUnaccounted.
-func (l *Lineage) BuildOn(jobID string) (string, error) {
+// is none. refused reports that jobID's own result was left out for that reason.
+// A result whose changes no checkpoint holds is ErrNotStored, and a checkpoint of
+// no result is ErrUnaccounted.
+func (l *Lineage) BuildOn(jobID string) (point string, refused bool, err error) {
 	r, err := l.result(jobID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if r.CheckpointID != "" {
-		return l.wanted([]string{r.CheckpointID}, nil)
+		return l.RestartPoint(r.CheckpointID)
 	}
 	if r.Status == "" || r.Status.IsInFlight() {
-		return "", fmt.Errorf("%w: job %s", ErrNotStored, jobID)
+		return "", false, fmt.Errorf("%w: job %s", ErrNotStored, jobID)
 	}
-	return l.wanted(r.StartsFrom, r.Unread)
+	point, err = l.wanted(r.StartsFrom, r.Unread)
+	return point, r.Status.IsRefused(), err
 }
 
 // RestartPoint is BuildOn for a recorded checkpoint. refused reports that

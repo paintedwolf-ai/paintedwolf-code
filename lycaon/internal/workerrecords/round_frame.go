@@ -46,8 +46,8 @@ type RoundFrame struct {
 	// PriorChange is landed, rejected, shelved or open for the latest
 	// earlier round that changed files; empty when none did.
 	PriorChange string
-	// StartRejected reports that the result the worker was started on was
-	// rejected before its workspace was last prepared, which left it out.
+	// StartRejected reports that the workspace was prepared without the result
+	// the worker was started on, because a rejection took it out.
 	StartRejected bool
 	// EarlierResults are the handles of the worker's settled rounds, oldest
 	// first: the results a later report may cite.
@@ -89,7 +89,6 @@ type roundFrameRevKey struct {
 	PriorResultID    string
 	PriorSettledAt   string
 	PriorChange      string
-	StartRejectedAt  string
 	DeliveredResult  string
 	PriorLegStatus   string
 	ResultsAhead     int64
@@ -223,11 +222,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		return RoundFrame{}, false, err
 	}
 	rev.PrepGeneration, rev.PrepCreatedAt = prep.Generation, prep.CreatedAt
-	start, _, err := s.startBase(ctx, w.ID)
-	if err != nil {
-		return RoundFrame{}, false, err
-	}
-	rev.StartRejectedAt = start.RejectedAt
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal,
@@ -269,7 +263,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		PriorLegStatus:   rev.PriorLegStatus,
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
-		StartRejected:    start.RejectedBefore(prep.CreatedAt),
+		StartRejected:    prep.StartLeftOut != 0,
 	}
 	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{
 		WorkerID: w.ID, Round: current.Ordinal,
@@ -323,14 +317,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 // StartBase is the earlier result a worker was asked to start on.
 type StartBase struct {
 	JobID string
-	// RejectedAt is empty while the result is not rejected.
-	RejectedAt string
-}
-
-// RejectedBefore reports that a workspace prepared at preparedAt could not hold
-// the base any more.
-func (b StartBase) RejectedBefore(preparedAt string) bool {
-	return b.RejectedAt != "" && preparedAt >= b.RejectedAt
 }
 
 // StartBase reads the result a worker was asked to start on. ok is false for a
@@ -343,15 +329,11 @@ func (s *Store) StartBase(ctx context.Context, actor Actor, workerID string) (ba
 	if err != nil {
 		return StartBase{}, false, err
 	}
-	return s.startBase(ctx, w.ID)
-}
-
-func (s *Store) startBase(ctx context.Context, workerID string) (StartBase, bool, error) {
-	row, err := s.q.GetWorkerStartBase(ctx, workerID)
+	jobID, err := s.q.GetWorkerStartBase(ctx, w.ID)
 	if db.IsNoRows(err) {
 		return StartBase{}, false, nil
 	}
-	return StartBase{JobID: row.JobID, RejectedAt: row.RejectedAt}, err == nil, err
+	return StartBase{JobID: jobID}, err == nil, err
 }
 
 // frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round

@@ -263,12 +263,12 @@ WHERE res.id = ?;
 -- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
     worker_id, generation, source_result_id, preparation_ref,
-    binding_generation, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?);
+    binding_generation, operation_id, created_at, start_left_out
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, preparation_ref,
-       binding_generation, operation_id, created_at
+       binding_generation, operation_id, created_at, start_left_out
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1;
 
 -- name: InsertWorkerDependency :exec
@@ -479,13 +479,10 @@ WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
 ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: GetWorkerStartBase :one
--- The job whose result a worker was asked to start on, and when it was rejected.
-SELECT CAST(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id') AS TEXT) AS job_id,
-       CAST(COALESCE(d.changed_at, '') AS TEXT) AS rejected_at
+-- The job whose result a worker was asked to start on.
+SELECT CAST(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id') AS TEXT) AS job_id
 FROM worker_rounds r
 JOIN worker_jobs j ON j.id = r.job_id
-LEFT JOIN worker_results res ON res.worker_job_id = json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id')
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id AND d.change_state = 'rejected'
 WHERE r.worker_id = sqlc.arg(worker_id)
   AND COALESCE(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id'), '') != ''
 ORDER BY r.ordinal LIMIT 1;

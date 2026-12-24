@@ -43,7 +43,8 @@ func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.W
 	}
 	result, _ := lineage.Result(baseID)
 	if !result.Status.IsInFlight() || result.CheckpointID != "" {
-		return lineage.BuildOn(baseID)
+		point, _, err := lineage.BuildOn(baseID)
+		return point, err
 	}
 	overlay := strings.TrimSpace(base.WorkspaceOverlayPath)
 	if overlay == "" {

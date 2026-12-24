@@ -42,9 +42,11 @@ type JobMetaLineage struct {
 	JournalPath               string   `json:"journal_path,omitempty"`
 	ParentCheckpointIDs       []string `json:"parent_checkpoint_ids,omitempty"`
 	LastPublishedCheckpointID string   `json:"last_published_checkpoint_id,omitempty"`
-	CheckpointStoreDir        string   `json:"checkpoint_store_dir,omitempty"`
-	SelectedRootIDs           []string `json:"selected_root_ids,omitempty"`
-	FocusPathHints            []string `json:"focus_path_hints,omitempty"`
+	// ReplacedCheckpointIDs were published on this branch and are gone; the tree was published again.
+	ReplacedCheckpointIDs []string `json:"replaced_checkpoint_ids,omitempty"`
+	CheckpointStoreDir    string   `json:"checkpoint_store_dir,omitempty"`
+	SelectedRootIDs       []string `json:"selected_root_ids,omitempty"`
+	FocusPathHints        []string `json:"focus_path_hints,omitempty"`
 }
 
 // JobMeta is durable state for one worker branch.
