@@ -54,7 +54,7 @@ func TestWithheldCapabilityTakesItsExamplesAway(t *testing.T) {
 }
 
 // Names of distributions that other packages' texts use as ordinary words.
-var ordinaryWords = []string{"Markdown", "parse", "dns", "yaml"}
+var ordinaryWords = []string{"markdown", "parse", "dns", "yaml"}
 
 // Neither the short summary, the full help nor any answer to a query names a
 // distribution that the image lacks.
@@ -75,7 +75,7 @@ func TestWithheldDistributionIsNamedInNoHelp(t *testing.T) {
 		})
 		var names []string
 		for _, name := range append([]string{withheld.Name, withheld.NormalizedName}, withheld.Imports...) {
-			if !slices.Contains(ordinaryWords, name) {
+			if !slices.Contains(ordinaryWords, strings.ToLower(name)) {
 				names = append(names, regexp.QuoteMeta(name))
 			}
 		}
