@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/presence"
+	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -42,7 +43,10 @@ func (b *serveBuilder) wireToolRuntime() error {
 	b.startup.resources.Track("egress-approvals", 56, b.execution.Host.Authority.ReleaseEgressApprovals)
 	b.startup.resources.Track("egress-policy", 160, func(context.Context) error { b.execution.Host.Authority.ReleaseEgressPolicy(); return nil })
 	b.providers.BindCurator()
-	b.security.Detections.Load(b.storage.Directory, b.catalog.DeviceView.DetectionPacks(), b.execution.Host.Authority)
+	detectionSettings := b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects)
+	hostContext := b.startup.ctx
+	b.security.Detections.Load(b.storage.Directory, b.catalog.DeviceView.DetectionPacks(),
+		func(projectID string) string { return detectionSettings.PrimaryDir(hostContext, projectID) }, b.execution.Host.Authority)
 	return b.execution.LoadGuidance()
 }
 

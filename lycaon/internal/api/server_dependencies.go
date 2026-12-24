@@ -150,7 +150,7 @@ type ScansDependencies struct {
 	ScannerRegistry   scan.CodeScannerRegistry
 	ScanCadence       *scancadence.Service
 	GateRepeatLedger  *approvalstate.GateRepeatLedger
-	PublishDetections func(*detectionpack.Matcher)
+	PublishDetections func(*detectionpack.Catalog)
 }
 
 type WorkflowDependencies struct {

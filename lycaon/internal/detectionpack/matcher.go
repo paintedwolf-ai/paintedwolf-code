@@ -54,12 +54,12 @@ func NewMatcher(cat *Catalog) *Matcher {
 	return m
 }
 
-// Match uses the device-enabled catalog for tool-execution rules.
+// Match finds the most severe tool-execution rule for ev.
 func (m *Matcher) Match(ev Event) (Match, bool) {
 	return m.match(SourceToolExec, func(r Rule) bool { return r.Matches(ev) })
 }
 
-// Mediated egress has no project directory and uses device rules.
+// MatchEgress finds the most severe rule for one mediated connection.
 func (m *Matcher) MatchEgress(ev EgressEvent) (Match, bool) {
 	return m.match(SourceEgressObserved, func(r Rule) bool { return r.MatchesEgress(ev) })
 }

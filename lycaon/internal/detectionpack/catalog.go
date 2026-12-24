@@ -197,20 +197,12 @@ func LoadCatalog(in Input) (*Catalog, error) {
 		}
 	}
 
-	// The project tier lands after the device state so a repository's answer wins
-	// for work in that tree.
-	if strings.TrimSpace(in.ProjectDir) != "" {
-		rows, rejected := loadProjectPackRows(in.ProjectDir)
-		cat.Rejected = append(cat.Rejected, rejected...)
-		cat.Rejected = append(cat.Rejected, applyProjectEnableOverlay(packs, rows)...)
-	}
-
 	// Contested rule ids resolve in merge order, before the list is sorted for
 	// display: precedence is who arrived first, not whose pack id sorts lower.
 	cat.Warnings = append(cat.Warnings, markDuplicateRuleIDs(packs)...)
 	sort.Slice(packs, func(i, j int) bool { return packs[i].ID < packs[j].ID })
 	cat.Packs = packs
-	return cat, nil
+	return cat.ForProject(in.ProjectDir), nil
 }
 
 // PackFiles is one pack's bytes, already gathered from wherever that pack lives:

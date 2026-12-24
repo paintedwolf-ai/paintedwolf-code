@@ -57,6 +57,29 @@ func TestNonHTTPContractHTTPSocksStillReachPreDialMatch(t *testing.T) {
 	}
 }
 
+// A pack that is off on the device and on in one project raises its card in that
+// project and in no other.
+func TestProjectDetectionPackRaisesItsCard(t *testing.T) {
+	host := newProgramHost(t)
+	for _, enabled := range []bool{true, false} {
+		s := host.program(t, "curl -s --max-time 5 http://"+sigmaWiringEgressHost+"/", "")
+		if enabled {
+			overlay := detectionpack.ProjectPacksPath(s.dir)
+			testutil.FailErr(t, "turn the pack on in the project", os.WriteFile(overlay, []byte("packs:\n  - id: wiring-fixture\n    enabled: true\n"), 0o600))
+		}
+		testutil.FailErr(t, "turn the pack off on the device", detectionpack.WriteDisabledIDs(filepath.Dir(s.h.DatabasePath()), []string{"wiring-fixture"}))
+		sigmaWiringInstallDetections(t, s)
+		cited := false
+		for _, card := range runCommandWithApprovals(t, s, "decline") {
+			detection := card.ToolApproval.Plan.Presentation.Detection
+			cited = cited || detection != nil && detection.RuleID == sigmaWiringEgressRuleID
+		}
+		if cited != enabled {
+			t.Errorf("card cites the pack = %v where the project turned it on = %v", cited, enabled)
+		}
+	}
+}
+
 // Detection resolution and capability grants are separate ledger records.
 func TestNonHTTPContractCapabilityAndDetectionRemainSeparateRecords(t *testing.T) {
 	detected := newProgramHost(t).program(t, "curl -s --max-time 5 http://"+sigmaWiringEgressHost+"/", "")

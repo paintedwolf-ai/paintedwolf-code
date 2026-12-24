@@ -46,6 +46,19 @@ func (g *ProjectSurfaceGate) Dir(ctx context.Context, projectID, projectDir stri
 	return projectDir
 }
 
+// PrimaryDir returns the primary folder of projectID when the project's tree
+// settings apply, "" otherwise.
+func (g *ProjectSurfaceGate) PrimaryDir(ctx context.Context, projectID string) string {
+	if !g.Applies(ctx, projectID) {
+		return ""
+	}
+	p, err := g.Projects.Get(ctx, strings.TrimSpace(projectID))
+	if err != nil {
+		return ""
+	}
+	return project.PrimaryRootPath(p)
+}
+
 // AppliesPath resolves a path through its most specific project root.
 func (g *ProjectSurfaceGate) AppliesPath(ctx context.Context, rootPath string) bool {
 	if g == nil || g.Surfaces == nil || g.Projects == nil || g.Surface == "" {

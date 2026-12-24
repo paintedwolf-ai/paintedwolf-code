@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -117,6 +118,30 @@ func loadProjectPackRows(projectDir string) ([]projectPackRow, []RejectedRow) {
 		}
 	}
 	return rows, rejected
+}
+
+// ForProject returns the catalog as it holds for the project at projectDir: the
+// device's packs, with those on that the project asks for. An empty directory
+// is the device's own catalog.
+func (c *Catalog) ForProject(projectDir string) *Catalog {
+	if strings.TrimSpace(projectDir) == "" {
+		return c
+	}
+	rows, rejected := loadProjectPackRows(projectDir)
+	packs := slices.Clone(c.Packs)
+	rejected = append(rejected, applyProjectEnableOverlay(packs, rows)...)
+	return &Catalog{Packs: packs, Warnings: c.Warnings, Rejected: rejected}
+}
+
+// EnabledIDs returns the ids of the packs that are on, in catalog order.
+func (c *Catalog) EnabledIDs() []string {
+	var ids []string
+	for _, pack := range c.Packs {
+		if pack.Enabled {
+			ids = append(ids, pack.ID)
+		}
+	}
+	return ids
 }
 
 // applyProjectEnableOverlay turns on the packs the project names. An id the

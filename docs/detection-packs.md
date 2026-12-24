@@ -82,7 +82,7 @@ Packs come bundled, from installed extensions, or imported into device configura
 - a rule id claimed twice inside one pack makes every definition inert, because nothing distinguishes the intended definition from the accident;
 - a pack cannot contribute files into another provider's pack.
 
-**A project may turn a pack on, never off.** `.paintedwolf/detection-packs.yaml` may enable a device-admitted pack; it cannot disable one or carry rule content. Enabling can only raise more asks, while disabling would let unread repository content decide which rules a person never sees fire. Only the device turns a pack off, in Settings. See [Project overlay](project-overlay.md#detection-packs--project-enable-only).
+**A project may turn a pack on, never off.** `.paintedwolf/detection-packs.yaml` may enable a device-admitted pack; it cannot disable one or carry rule content. Enabling can only raise more asks, while disabling would let unread repository content decide which rules a person never sees fire. Only the device turns a pack off, in Settings. Commands, tool calls, mediated connections and credential minting are matched with the packs that are on in the project they act for; work without a project uses the device's. See [Project overlay](project-overlay.md#detection-packs--project-enable-only).
 
 Content that is not running stays visible in Settings with its reason: unsupported syntax, a shadowed id, a parse failure, a pack turned off, or a rule disabled after it panicked during evaluation. Otherwise "not running" would be indistinguishable from "ran and found nothing." The same holds for the engine: when packs fail to load, the approval gate treats detection as an unreported fact rather than a clean result.
 
