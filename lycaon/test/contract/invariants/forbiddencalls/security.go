@@ -370,6 +370,16 @@ func overlayFolder(r *invariants.Run, f *invariants.GoFile, arg ast.Expr) bool {
 		called := invariants.CalleeName(call)
 		return called == "DirName" || called == "Dir" && len(call.Args) == 1 && strings.HasPrefix(exprString(call.Fun), "settingsoverlay.")
 	}
+	if sel, ok := arg.(*ast.SelectorExpr); ok {
+		// Only a package holds a constant; a field of a value is no folder name.
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		if _, imported := f.ImportPath(pkg.Name); !imported {
+			return false
+		}
+	}
 	lit, ok := r.ConstString(f, arg)
 	return ok && lit == settingsoverlay.DirName()
 }
