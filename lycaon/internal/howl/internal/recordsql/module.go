@@ -191,7 +191,7 @@ func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
 	delete(m.reach, alias)
 	if m.staging != nil {
-		delete(m.staging.specs, strings.ToLower(alias))
+		delete(m.staging.writable, strings.ToLower(alias))
 	}
 	delete(m.origins, alias)
 	delete(m.boundTables, strings.ToLower(alias))
