@@ -403,14 +403,58 @@ class QueueDispatchTests(unittest.TestCase):
                     self.assertEqual(writes, (['dco.yml'] if dco is None else []) +
                                      (['ci.yml'] if ci in (None, 'diagnostic') else []))
 
+    def test_evidence_arriving_after_inventory_suppresses_only_its_own_recovery(self):
+        from ci_policy import queue_dispatch as q, dispatch_identity as identity
+        ref = q.PREFIX + 'pr-3-base'
+        branch = ref.removeprefix('refs/heads/')
+        active = [{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}, 'enqueuedAt': '2026-01-01T00:00:00Z'}]
+        for dco, ci in product((None, 'status', 'native', 'recovery'), (None, 'merge_group', 'workflow_dispatch')):
+            with self.subTest(dco=dco, ci=ci):
+                writes = []
+                inventoried = False
+
+                def api(path, method='GET', body=None):
+                    if 'matching-refs' in path:
+                        return [{'ref': ref, 'object': {'sha': SHA}}]
+                    if path.endswith('/status'):
+                        status = {'context': 'DCO-owned', 'state': 'pending'}
+                        return {'statuses': [status] if inventoried and dco == 'status' else []}
+                    self.assertEqual(method, 'POST')
+                    writes.append(path.split('/')[-2])
+
+                def runs(repo, name, **filters):
+                    nonlocal inventoried
+                    if name == 'ci.yml':
+                        if not inventoried:
+                            inventoried = True
+                            return []
+                        return [{'head_sha': SHA, 'head_branch': branch, 'event': ci, 'conclusion': 'failure',
+                                 'display_title': identity.CI.format('integration', '', '', SHA)}] if ci else []
+                    if inventoried and dco == 'native':
+                        return [{'head_sha': SHA, 'event': 'merge_group'}]
+                    if inventoried and dco == 'recovery':
+                        return [{'head_branch': 'main', 'event': 'workflow_dispatch', 'conclusion': None,
+                                 'display_title': identity.DCO.format(ref, SHA, '', '-')}]
+                    return []
+
+                with patch.object(q, 'entries', return_value=active), patch.object(q, 'context', return_value=OTHER), \
+                        patch.object(q, 'api', api), patch.object(identity, 'runs', runs):
+                    q.recover('o/r')
+                self.assertEqual(writes, ([] if dco else ['dco.yml']) + ([] if ci else ['ci.yml']))
+
     def test_a_removed_group_or_an_unreadable_inventory_issues_no_dispatch(self):
         from ci_policy import queue_dispatch as q, dispatch_identity as identity
         ref = {'ref': q.PREFIX + 'pr-3-base', 'object': {'sha': SHA}}
         active = [{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}}]
         for failure in ('removed', 'inventory'):
+            def runs(repo, workflow, **filters):
+                if workflow == 'ci.yml' and failure == 'inventory':
+                    raise ValueError('unreadable inventory')
+                return []
+
             with patch.object(q, 'entries', side_effect=[active, []]), \
                     patch.object(q, 'api', side_effect=[[ref], {'statuses': []}, {'object': {'sha': SHA}}]) as api, \
-                    patch.object(identity, 'runs', side_effect=[[], [], ValueError() if failure == 'inventory' else []]):
+                    patch.object(identity, 'runs', runs):
                 with self.assertRaises(ValueError):
                     q.recover('o/r')
                 self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))

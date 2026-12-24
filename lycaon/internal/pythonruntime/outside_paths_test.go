@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -246,69 +244,6 @@ func TestOutsidePathRecorderOverlongWithholdingAndDistinctOmission(t *testing.T)
 	})
 }
 
-func loadRealRuntimesForOutsideTests(t *testing.T) []struct {
-	name string
-	rt   Runtime
-} {
-	t.Helper()
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real-engine outside-path tests")
-	}
-	manifest, err := LoadImageManifest(filepath.Join(imageDir, "image-manifest.json"))
-	testutil.FailErr(t, "load image manifest", err)
-	testutil.FailErr(t, "verify image", VerifyImage(imageDir, manifest))
-	wasmPath, _, _, err := ResolveImagePaths(imageDir, manifest)
-	testutil.FailErr(t, "resolve image paths", err)
-	wasmBytes, err := os.ReadFile(wasmPath)
-	testutil.FailErr(t, "read wasm", err)
-
-	var out []struct {
-		name string
-		rt   Runtime
-	}
-
-	wRT, err := NewWazeroRuntime(context.Background(), RuntimeConfig{
-		Backend:             BackendWazeroCompiler,
-		WasmBytes:           wasmBytes,
-		ImageDir:            imageDir,
-		Manifest:            manifest,
-		EnforceImportAudit:  true,
-		UseTrustedBootstrap: true,
-		ScratchRoot:         t.TempDir(),
-		Clock:               NewSystemClock(),
-		Entropy:             CryptoEntropy{},
-	})
-	testutil.FailErr(t, "create wazero runtime", err)
-	t.Cleanup(func() { _ = wRT.Close(context.Background()) })
-	out = append(out, struct {
-		name string
-		rt   Runtime
-	}{name: "wazero", rt: wRT})
-
-	if engineDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_ENGINE_DIR")); engineDir != "" {
-		nRT, err := NewVerifiedRuntime(context.Background(), RuntimeConfig{
-			Backend:             BackendNativeAOT,
-			EngineDir:           engineDir,
-			WasmBytes:           wasmBytes,
-			ImageDir:            imageDir,
-			Manifest:            manifest,
-			EnforceImportAudit:  true,
-			UseTrustedBootstrap: true,
-			ScratchRoot:         t.TempDir(),
-			Clock:               NewSystemClock(),
-			Entropy:             CryptoEntropy{},
-		})
-		testutil.FailErr(t, "create native AOT runtime", err)
-		t.Cleanup(func() { _ = nRT.Close(context.Background()) })
-		out = append(out, struct {
-			name string
-			rt   Runtime
-		}{name: "native", rt: nRT})
-	}
-	return out
-}
-
 type denyPathObserver struct {
 	denyRel  string
 	stopRel  string
@@ -336,13 +271,11 @@ func (o *denyPathObserver) Admit(_ context.Context, op ReachedOperation) (Operat
 func (o *denyPathObserver) RecordOutcome(_ context.Context, _ string, _ OperationOutcome) {}
 
 func TestRealEnginesOutsidePathObservations(t *testing.T) {
-	runtimes := loadRealRuntimesForOutsideTests(t)
-	ctx := context.Background()
-
-	for _, entry := range runtimes {
-		t.Run(entry.name, func(t *testing.T) {
-			runRealEngineBasicOutsidePathChecks(t, ctx, entry.name, entry.rt)
-			runRealEngineBoundaryOutsidePathChecks(t, ctx, entry.name, entry.rt)
+	for _, backend := range realPathBackends() {
+		t.Run(string(backend), func(t *testing.T) {
+			rt := loadCPythonBackend(t, backend)
+			runRealEngineBasicOutsidePathChecks(t, t.Context(), string(backend), rt)
+			runRealEngineBoundaryOutsidePathChecks(t, t.Context(), string(backend), rt)
 		})
 	}
 }
