@@ -73,7 +73,7 @@ func TestRowsThatStartWorkersAskAsOneTaskApproval(t *testing.T) {
 	p := newProgramHost(t)
 	for _, approve := range []bool{true, false} {
 		t.Run(fmt.Sprintf("approved=%t", approve), func(t *testing.T) {
-			s := p.startsWorkers(t, insertsWorkers("code-explorer", readScope, "one", "two"), wire.CreateSessionRequest{}, askForTask)
+			s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one", "two"), wire.CreateSessionRequest{}, askForTask)
 			checkpoint, done := s.promptUntilApproval(t)
 			if got := s.startedWorkers(t); len(got) != 0 {
 				t.Errorf("started %v before the approval", got)
@@ -115,10 +115,10 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 		want                 []string
 		code                 string
 	}{
-		{name: "allowed", program: insertsWorkers("code-explorer", readScope, "one", "two"), rules: allow, want: []string{"one", "two"}},
-		{name: "denied", program: insertsWorkers("code-explorer", readScope, "one"), rules: "  - category: tool\n    pattern: task\n    effect: deny\n", code: policycode.ApprovalRuleDenied.String()},
-		{name: "past the limit", program: insertsWorkers("code-explorer", readScope, many...), rules: allow, code: policycode.CoordinatorWorkerInFlight.String()},
-		{name: "reader in Ask", program: insertsWorkers("code-explorer", readScope, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, want: []string{"one"}},
+		{name: "allowed", program: insertsWorkers("path-explorer", readScope, "one", "two"), rules: allow, want: []string{"one", "two"}},
+		{name: "denied", program: insertsWorkers("path-explorer", readScope, "one"), rules: "  - category: tool\n    pattern: task\n    effect: deny\n", code: policycode.ApprovalRuleDenied.String()},
+		{name: "past the limit", program: insertsWorkers("path-explorer", readScope, many...), rules: allow, code: policycode.CoordinatorWorkerInFlight.String()},
+		{name: "reader in Ask", program: insertsWorkers("path-explorer", readScope, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, want: []string{"one"}},
 		{name: "writer in Ask", program: insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: policycode.SessionAskModeActive.String()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -140,7 +140,7 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 // Stopping the session while the approval waits starts nothing.
 func TestStopDuringTheApprovalStartsNoWorker(t *testing.T) {
 	p := newProgramHost(t)
-	s := p.startsWorkers(t, insertsWorkers("code-explorer", readScope, "one"), wire.CreateSessionRequest{}, askForTask)
+	s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one"), wire.CreateSessionRequest{}, askForTask)
 	_, done := s.promptUntilApproval(t)
 	testutil.FailErr(t, "stop", s.h.Sessions.Manager.Stops.Abort(s.h.OwnerCtx(t, t.Context()), s.session, "stop"))
 	<-done
