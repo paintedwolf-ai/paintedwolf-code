@@ -75,6 +75,7 @@ export function AssistantProseBody(props: Props) {
     scope: () => [props.source, props.messageContent, props.messageId, props.sessionId],
     navigation: navigation.navigation,
     resolve: navigation.resolve,
+    cancel: navigation.cancel,
   });
   const [menu, setMenu] = createSignal<{
     anchor: ContextMenuAnchor;

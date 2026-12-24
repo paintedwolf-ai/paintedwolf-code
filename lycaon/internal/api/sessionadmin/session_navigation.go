@@ -3,7 +3,7 @@ package sessionadmin
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/workeridentity"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -159,13 +160,16 @@ func (s *Navigation) resolveNavigationJob(
 	if s.Workers == nil {
 		return unavailable("", ""), nil
 	}
-	task, ok := s.Workers.Get(jobID)
+	task, ok, err := s.Workers.ReadTask(ctx, jobID)
+	if err != nil {
+		return refs, fmt.Errorf("read worker %s: %w", jobID, err)
+	}
 	if !ok || task == nil || task.ProjectID != p.ID {
 		return unavailable("", ""), nil
 	}
 	// Reviewer jobs resolve to their subject checkpoint, never to the project.
 	if subjectID := strings.TrimSpace(task.ReviewOf); subjectID != "" {
-		return s.resolveReviewerNavigation(p, subjectID, refs, unavailable), nil
+		return s.resolveReviewerNavigation(ctx, p, subjectID, refs, unavailable)
 	}
 	// Shared-scope workers resolve against the project trunk.
 	if !task.EffectiveScope().IsWrite() {
@@ -237,18 +241,25 @@ func (s *Navigation) resolveNavigationJob(
 }
 
 func (s *Navigation) resolveReviewerNavigation(
+	ctx context.Context,
 	p *project.Project,
 	subjectID string,
 	refs []wire.NavigationReference,
 	unavailable func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference,
-) []wire.NavigationReference {
-	subject, ok := s.Workers.Get(subjectID)
-	if !ok || subject == nil || subject.ProjectID != p.ID {
-		return unavailable("", "")
+) ([]wire.NavigationReference, error) {
+	subject, ok, err := s.Workers.ReadTask(ctx, subjectID)
+	if err != nil {
+		return refs, fmt.Errorf("read worker %s: %w", subjectID, err)
 	}
-	_, cpID, hasCP := workspace.BranchCheckpoint(subject.WorkspaceRoot)
+	if !ok || subject == nil || subject.ProjectID != p.ID {
+		return unavailable("", ""), nil
+	}
+	_, cpID, hasCP, err := workspace.ReadBranchCheckpoint(subject.WorkspaceRoot)
+	if err != nil {
+		return refs, err
+	}
 	if !hasCP || strings.TrimSpace(cpID) == "" {
-		return unavailable("", "")
+		return unavailable("", ""), nil
 	}
 	primaryRootID := ""
 	for _, r := range p.Roots {
@@ -274,7 +285,7 @@ func (s *Navigation) resolveReviewerNavigation(
 			out[i].EntryKind = wire.NavigationEntryKindFile
 		}
 	}
-	return out
+	return out, nil
 }
 
 func navigationProjectFromRootMap(p *project.Project, rootMap []projectroot.RootRef) (*project.Project, error) {

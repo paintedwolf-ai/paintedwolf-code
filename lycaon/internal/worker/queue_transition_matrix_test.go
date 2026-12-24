@@ -85,6 +85,7 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"ListCancellationRequestsByRunID": "read",
 	"ListByWorkspacePath":             "read",
 	"Get":                             "read",
+	"ReadTask":                        "read",
 	"GetLatestByChildSessionID":       "read",
 	"SetChildSessionID":               "binds the child session only",
 	"PublishWorkerProgress":           "progress snapshot only",

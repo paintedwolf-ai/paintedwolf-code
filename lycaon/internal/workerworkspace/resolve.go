@@ -327,7 +327,7 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *res
 // ResolveForJob resolves a specific job's worker workspace if it is a
 // member of the session family. Used by navigation resolution.
 func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
-	key, task, err := s.jobWorkspaceKey(projectID, jobID)
+	key, task, err := s.jobWorkspaceKey(ctx, projectID, jobID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -336,12 +336,15 @@ func (s *Service) ResolveForJob(ctx context.Context, person people.Person, proje
 }
 
 // jobWorkspaceKey names the workspace key of jobID's worker record.
-func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.WorkerTask, error) {
+func (s *Service) jobWorkspaceKey(ctx context.Context, projectID, jobID string) (string, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" || s == nil || s.workers == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	task, ok := s.workers.Get(jobID)
+	task, ok, err := s.workers.ReadTask(ctx, jobID)
+	if err != nil {
+		return "", nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+	}
 	if !ok || task == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
@@ -352,7 +355,7 @@ func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.Worker
 // the session family, from database facts only: no lease and no rebuild. A
 // job without its own workspace (shared scope or review) is FaultNotFound.
 func (s *Service) DescriptorForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (Descriptor, error) {
-	key, _, err := s.jobWorkspaceKey(projectID, jobID)
+	key, _, err := s.jobWorkspaceKey(ctx, projectID, jobID)
 	if err != nil {
 		return Descriptor{}, err
 	}

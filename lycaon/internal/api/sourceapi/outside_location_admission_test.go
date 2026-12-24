@@ -3,10 +3,13 @@
 package sourceapi
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
@@ -751,6 +754,31 @@ func TestOutsideWorkerVsParentSameNameScratchCollisionResolvesAndOpensDistinctBy
 	if got := readAdmitted(resolved[1]); got != "worker-bytes" {
 		t.Fatalf("worker opened bytes = %q, want worker-bytes", got)
 	}
+
+	// A session record that cannot be read does not say whose folder this is.
+	unread := unreadSessionRecords{err: errors.New("session record unread")}
+	for name, fail := range map[string]func(){
+		"folder name":    func() { folders.BindNames(unread) },
+		"session record": func() { folders.BindNames(sessions.Sessions); workspace.SessionQueries = unread },
+	} {
+		fail()
+		out, err := workspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, chatA.ID, workerRefs)
+		if !errors.Is(err, unread.err) || len(out) != 1 || out[0].Status != workerRefs[0].Status {
+			t.Errorf("%s: link became %+v with error %v, want it unchanged and the read error", name, out, err)
+		}
+	}
+}
+
+type unreadSessionRecords struct {
+	requestscope.Sessions
+	scratch.Names
+	err error
+}
+
+func (u unreadSessionRecords) Get(context.Context, string) (*api.Session, error) { return nil, u.err }
+
+func (u unreadSessionRecords) SessionFor(context.Context, string) (string, bool, error) {
+	return "", false, u.err
 }
 
 func TestOutsideVisibilityNoReimportExplicitNoAnchorAndSessionOutputAdmission(t *testing.T) {

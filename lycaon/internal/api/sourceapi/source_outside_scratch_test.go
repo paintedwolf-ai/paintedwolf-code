@@ -97,10 +97,10 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 
 	// Program temp paths recorded in the ledger must never surface as outside locations.
 	tmpDir := enginepaths.ProgramTempUnder(scratch)
-	if !server.Workspace.isProgramTempPath(ctx, tmpDir) || !server.Workspace.isProgramTempPath(ctx, filepath.Join(tmpDir, "junk1")) {
+	if !server.Workspace.isProgramTempPath(tmpDir) || !server.Workspace.isProgramTempPath(filepath.Join(tmpDir, "junk1")) {
 		t.Fatalf("isProgramTempPath missed %s", tmpDir)
 	}
-	if server.Workspace.isProgramTempPath(ctx, scratch) || server.Workspace.isProgramTempPath(ctx, state) {
+	if server.Workspace.isProgramTempPath(scratch) || server.Workspace.isProgramTempPath(state) {
 		t.Fatalf("isProgramTempPath falsely matched non-temp path")
 	}
 	otherTemp := enginepaths.ProgramTempUnder(enginepaths.SessionScratchUnder(state, nameFor(other)))

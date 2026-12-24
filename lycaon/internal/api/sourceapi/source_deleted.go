@@ -173,7 +173,7 @@ func (s *Workspace) resolveOutsideLocationNavigation(ctx context.Context, p *pro
 	if err != nil {
 		return ref, err
 	}
-	if !info.Mode().IsRegular() || s.isOutsideProgramTempPath(ctx, entry.File.Name()) {
+	if !info.Mode().IsRegular() || s.isOutsideProgramTempPath(entry.File.Name()) {
 		ref.Status = wire.NavigationUnavailable
 		return ref, nil
 	}

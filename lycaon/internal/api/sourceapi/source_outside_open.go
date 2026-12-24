@@ -61,9 +61,16 @@ func (s *Workspace) HandleOpenOutsideFile(w http.ResponseWriter, r *http.Request
 		s.responses.InvalidField(w, "path", "is inside a project folder")
 		return
 	}
-	if confine.CurrentControlPlane().Contains(abs) && !s.ownsScratch(r.Context(), sess.ID, abs) {
-		s.responses.InvalidField(w, "path", "is part of Painted Wolf Code's own state")
-		return
+	if confine.CurrentControlPlane().Contains(abs) {
+		owned, err := s.ownsScratch(r.Context(), sess.ID, abs)
+		if err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
+		if !owned {
+			s.responses.InvalidField(w, "path", "is part of Painted Wolf Code's own state")
+			return
+		}
 	}
 	rel, ok := projectroot.OutsideRel(abs)
 	if !ok || p.Outside.ID == "" {
@@ -118,7 +125,10 @@ func (s *Workspace) trackOpenedOutsideFile(w http.ResponseWriter, r *http.Reques
 	}
 	notifyChatLocationChange(r, p)
 	dto := chatLocationDTO(p, *location)
-	s.labelScratch(r.Context(), chatID, &dto)
+	if _, err := s.labelScratch(r.Context(), chatID, &dto); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, wire.OpenedOutsideFile{RootID: p.Outside.ID, Path: rel, FileID: tracked.FileID, Location: dto})
 }
 
@@ -192,7 +202,10 @@ func (s *Workspace) HandleUpdateSourceChatLocation(w http.ResponseWriter, r *htt
 		notifyChatLocationChange(r, p)
 	}
 	dto := chatLocationDTO(p, location)
-	s.labelScratch(r.Context(), location.SessionID, &dto)
+	if _, err := s.labelScratch(r.Context(), location.SessionID, &dto); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, dto)
 }
 

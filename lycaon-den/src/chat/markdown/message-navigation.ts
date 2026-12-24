@@ -46,9 +46,11 @@ export function createMessageNavigation(props: Props, active: () => boolean) {
     return response ? buildProseNavigationIndex(response.references) : props.navigation;
   });
   let clickAbort: AbortController | undefined;
-  onCleanup(() => clickAbort?.abort());
+  /** Ends the read behind a link nobody waits for any more. */
+  const cancel = () => clickAbort?.abort();
+  onCleanup(cancel);
   const resolve = async (referenceId: string, candidateIndex?: number): Promise<NavigationReference | undefined> => {
-    clickAbort?.abort();
+    cancel();
     clickAbort = new AbortController();
     const abort = clickAbort;
     const { client, sessionId, messageId } = props;
@@ -68,5 +70,5 @@ export function createMessageNavigation(props: Props, active: () => boolean) {
     if (abort.signal.aborted || requestScope !== scope() || response.content_sha256 !== hash) return undefined;
     return response.references.find((ref) => ref.id === referenceId);
   };
-  return { navigation, error: query.error, resolve };
+  return { navigation, error: query.error, resolve, cancel };
 }

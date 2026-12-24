@@ -933,3 +933,27 @@ func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {
 		}
 	}
 }
+
+type unreadWorkers struct {
+	worker.WorkerQueue
+	err error
+}
+
+func (u unreadWorkers) ReadTask(context.Context, string) (*wire.WorkerTask, bool, error) {
+	return nil, false, u.err
+}
+
+// A worker record that cannot be read does not say its workspace is gone.
+func TestUnreadWorkerRecordIsNotAMissingWorkspace(t *testing.T) {
+	unread := errors.New("worker record unread")
+	svc := workerworkspace.New(workerworkspace.Dependencies{Workers: unreadWorkers{err: unread}})
+	defer svc.Close()
+	_, _, resolveErr := svc.ResolveForJob(t.Context(), people.Person{}, "p1", "s1", "job")
+	_, describeErr := svc.DescriptorForJob(t.Context(), people.Person{}, "p1", "s1", "job")
+	for call, err := range map[string]error{"resolve": resolveErr, "describe": describeErr} {
+		var fault *workerworkspace.Fault
+		if !errors.Is(err, unread) || !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+			t.Errorf("%s: %v, want an unavailable workspace that names the failed read", call, err)
+		}
+	}
+}
