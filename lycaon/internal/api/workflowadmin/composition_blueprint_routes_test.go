@@ -117,15 +117,22 @@ func TestAnInterruptedLaunchLeavesNoChat(t *testing.T) {
 		launched := decodeOK[wire.LaunchBlueprintResponse](t, f.postJSON(t, "/v1/projects/"+f.project.ID+"/blueprints/"+bp.ID+"/launch", body), http.StatusCreated)
 		kept[name] = launched.SessionID
 	}
-	stopped := func() string {
+	stopped := func() *wire.Session {
 		chat, err := f.lifecycle.MaterializeSession(t.Context(), wire.CreateSessionRequest{ProjectID: f.project.ID, Posture: wire.SessionPostureSpec})
 		testutil.FailErr(t, "store the launch's chat", err)
-		return chat.ID
+		return chat
 	}
-	written := stopped()
+	written := stopped().ID
 	testutil.FailErr(t, "write in the chat", f.sessions.Transcript.AppendMessages(t.Context(), written, wire.Message{Role: wire.MessageRoleUser, Content: "hello"}))
 	kept["written in"] = written
-	empty := stopped()
+	accepted := stopped()
+	_, _, err = f.sessions.Submissions.PutPromptSubmission(t.Context(), store.PromptSubmission{
+		ID: uuid.NewString(), SessionID: accepted.ID, ProjectID: accepted.ProjectID, InputDigest: "digest", InputJSON: "{}",
+		Origin: store.PromptSubmissionOriginUser, SubmittedBy: accepted.OwnerPersonID,
+	})
+	testutil.FailErr(t, "accept a prompt in the chat", err)
+	kept["prompted"] = accepted.ID
+	empty := stopped().ID
 
 	testutil.FailErr(t, "recover chats", f.lifecycle.RemoveUnfinishedLaunches(t.Context()))
 	if _, err := f.sessions.Sessions.Get(t.Context(), empty); !errors.Is(err, store.ErrSessionNotFound) {

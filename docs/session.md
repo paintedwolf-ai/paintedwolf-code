@@ -80,9 +80,9 @@ A chat and its task start, the boundary its changes are reviewed against, commit
 
 ### Reading and exporting
 
-A chat opens whole or returns an error: a part that could not be read must not look absent. A workflow run that cannot continue is known state, so its chat still opens. A run whose own stored definition is unusable can never continue: it ends when the person next writes, and the message is accepted. A run whose version is only missing from the catalog stays, because the version can return.
+A chat opens whole or returns an error: a part that could not be read must not look absent. A workflow run that cannot continue is known state, so its chat still opens. A run whose own stored definition this version cannot use ends when the person next writes, and the message is accepted. A run whose version is only missing from the catalog stays, because the version can return.
 
-An export reads the transcript from one snapshot. It carries messages, tool results, worker results and the file changes recorded with them in full, because the file has no later read to fetch them. For changes past the recorded bound it states how many more files changed. JSON is the transcript as the API returns it; Markdown is the same conversation to read, without the internal rows the chat page hides.
+An export reads the transcript from one snapshot. It carries messages, tool results, worker results and the file changes recorded with them in full, because the file has no later read to fetch them. JSON holds each changed file whole, before and after, even for a one-line change; Markdown shows only the diff. For changes past the recorded bound it states how many more files changed. JSON is the transcript as the API returns it; Markdown is the same conversation to read, without the internal rows the chat page hides.
 
 ### Order: activity, record changes, and pins
 

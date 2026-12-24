@@ -197,6 +197,7 @@ func TestExportCarriesWorkerResultsAndFileChanges(t *testing.T) {
 	testutil.FailErr(t, "insert worker job", err)
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		Worker: "Ada", AgentType: "implementer", State: string(wire.WorkerSummaryStatusComplete),
+		MergeStatus: string(wire.WorkerMergeStatusRejected), HintCode: "worker_hint",
 		Summary: "Parser repaired", Body: "The <empty> input is accepted & tested.",
 	})
 	before, removed := "package a\n\nfunc old() {}\n", "package gone\n"
@@ -253,6 +254,11 @@ func TestExportCarriesWorkerResultsAndFileChanges(t *testing.T) {
 	} {
 		if strings.Count(markdown, line+"\n") != 1 {
 			t.Errorf("Markdown export does not carry %q once", line)
+		}
+	}
+	for _, fact := range []string{string(wire.WorkerMergeStatusRejected), "worker_hint"} {
+		if strings.Count(markdown, fact) != 1 {
+			t.Errorf("Markdown export does not carry the worker's %q once", fact)
 		}
 	}
 	if t.Failed() {

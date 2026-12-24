@@ -85,11 +85,18 @@ func writeWorkerResult(b *strings.Builder, worker *wire.WorkerSummaryMeta) {
 		return
 	}
 	text := worker.Envelope
+	facts := []string{cmp.Or(strings.TrimSpace(worker.WorkerName), worker.AgentType), string(worker.Status)}
 	if report, ok := workercompletionxml.Unmarshal(worker.Envelope); ok {
 		parts := []string{report.Summary, report.TaskResult, report.Digest, report.ReportJSON, report.DecisionRequestJSON, report.ProofJSON}
 		text = strings.Join(slices.DeleteFunc(parts, func(part string) bool { return strings.TrimSpace(part) == "" }), "\n\n")
+		if report.MergeStatus != "" {
+			facts = append(facts, "merge "+report.MergeStatus)
+		}
+		if report.HintCode != "" {
+			facts = append(facts, "hint "+report.HintCode)
+		}
 	}
-	fmt.Fprintf(b, "> worker: %s, %s\n\n", cmp.Or(strings.TrimSpace(worker.WorkerName), worker.AgentType), worker.Status)
+	fmt.Fprintf(b, "> worker: %s\n\n", strings.Join(facts, ", "))
 	writeFence(b, "", text)
 }
 
