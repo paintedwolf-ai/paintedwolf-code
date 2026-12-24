@@ -20,7 +20,7 @@ func (r *Registry) LedgerJobs(sessionID string) []JobSnapshot {
 		if (proc.kind != processKindPipeline && proc.kind != processKindProgram) || proc.silent {
 			continue
 		}
-		exited := proc.exitShownLocked()
+		exited := proc.hasExit
 		if exited && proc.reason != TerminationExited {
 			continue
 		}

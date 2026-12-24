@@ -26,23 +26,23 @@ type Source struct {
 }
 
 // Bind attaches the relations this source reads.
-func Bind(readers *recordrelations.Readers, s Source) {
-	readers.ProcessDetails = recordrelations.CompleteReader(s.processDetails)
+func Bind(readers *recordrelations.Readers, commands Source) {
+	s := &source{Source: commands}
+	readers.ProcessDetails = s.processDetails
 	readers.Output = s.output
 	readers.Network = confinementReader(s, networkRows, func(task bgprocess.TaskConfinement) int { return task.NetworkOmitted })
 	readers.Confinement = confinementReader(s, confinementRow, func(bgprocess.TaskConfinement) int { return 0 })
 	readers.SandboxRefusals = confinementReader(s, refusalRows, unlistedRefusals)
 }
 
-func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ProcessDetailsRow, error) {
-	var details []processruns.Details
-	live, now := s.Jobs.LiveRuns(s.SessionID)
-	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
-		details, err = processruns.ReadDetails(ctx, tx, s.SessionID, live, now)
-		return err
-	})
-	rows := make([]recordrelations.ProcessDetailsRow, len(details))
-	for i, d := range details {
+// processDetails reports an end that is not recorded yet as unsettled: if the
+// app stops before it is, the next start does not know it.
+func (s *source) processDetails(ctx context.Context, req recordrelations.Request) ([]recordrelations.ProcessDetailsRow, []recordrelations.Incomplete, error) {
+	seen, err := s.look(ctx)
+	rows := make([]recordrelations.ProcessDetailsRow, len(seen.details))
+	var gaps []recordrelations.Incomplete
+	wanted := pinned(req, "id")
+	for i, d := range seen.details {
 		rows[i] = recordrelations.ProcessDetailsRow{
 			Id: d.ID, Incarnation: d.Incarnation, Mode: d.Mode, Command: d.Command,
 			ExitCode: integer(d.ExitCode), Signal: optional(d.Signal), Refusals: integer(d.Refusals),
@@ -55,12 +55,19 @@ func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) (
 		if d.Quiet != nil {
 			rows[i].QuietMs = new(int64(*d.Quiet / time.Millisecond))
 		}
+		if d.Unrecorded && (len(wanted) == 0 || slices.Contains(wanted, d.ID)) {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: d.ID, Count: 1})
+		}
 	}
-	return rows, err
+	return rows, gaps, err
 }
 
-func (s Source) output(ctx context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
-	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, pinned(req, "task_id")...)
+func (s *source) output(ctx context.Context, req recordrelations.Request) ([]recordrelations.OutputRow, []recordrelations.Incomplete, error) {
+	seen, err := s.look(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, seen.output, pinned(req, "task_id")...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,7 +113,7 @@ func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []record
 	if oneNumber {
 		number, fromNumber = one-1, true
 	}
-	if fromNumber {
+	if fromNumber && number > 0 {
 		// What has no number yet comes with a later one.
 		last = task.End
 	}
@@ -116,6 +123,8 @@ func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []record
 	if start, one := req.Equal["offset"].(int64); one {
 		first, last = max(first, start), min(last, start+1)
 	}
+	// A bound may lie before the first byte, where nothing can be missing.
+	first = max(first, 0)
 	dropped, kept := task.Head, task.Held
 	if fromNumber && number >= int64(task.Evicted) { //nolint:gosec // A count of chunks fits.
 		dropped = 0
@@ -135,7 +144,7 @@ func outputGaps(req recordrelations.Request, task bgprocess.OutputTask) []record
 
 // notRetained counts the session's ended commands whose job this host no longer
 // holds. It reads after the jobs, so a run that ends meanwhile is not missed.
-func (s Source) notRetained(ctx context.Context, req recordrelations.Request, retained []string) ([]recordrelations.Incomplete, error) {
+func (s *source) notRetained(ctx context.Context, req recordrelations.Request, retained []string) ([]recordrelations.Incomplete, error) {
 	var tasks []processruns.Task
 	live, _ := s.Jobs.LiveRuns(s.SessionID)
 	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
@@ -162,8 +171,13 @@ func (s Source) notRetained(ctx context.Context, req recordrelations.Request, re
 
 // confinementReader reads one relation of the retained jobs. omitted counts
 // what the host saw of a job and had no room to keep.
-func confinementReader[R any](s Source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+func confinementReader[R any](s *source, project func(bgprocess.TaskConfinement) []R, omitted func(bgprocess.TaskConfinement) int) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+		// The ends are taken first: what a command reached or was refused is
+		// complete before its end can be seen.
+		if _, err := s.look(ctx); err != nil {
+			return nil, nil, err
+		}
 		tasks, err := s.Jobs.Output.Confinements(ctx, s.SessionID, pinned(req, "task_id")...)
 		if err != nil {
 			return nil, nil, err

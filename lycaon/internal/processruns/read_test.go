@@ -80,7 +80,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 							live[handle] = known
 						}
 						task.State, task.SubState, task.Outcome, task.Reason = questionledgers.TaskDone, final.SubState, final.Outcome, final.Reason
-						detail.EndedAt, detail.Refusals = new(final.At), final.Refusals
+						detail.EndedAt, detail.Refusals, detail.Unrecorded = new(final.At), final.Refusals, !written
 						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
 					}
 					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
@@ -138,7 +138,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
 	})
 	for _, detail := range details {
-		if detail.Reason == processruns.ReasonHostRestarted && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
+		if detail.Reason == processruns.ReasonEndUnknown && (detail.Quiet != nil || detail.Refusals != nil || detail.EndedAt != nil) {
 			t.Fatalf("lost run reports what nobody saw: %+v", detail)
 		}
 	}

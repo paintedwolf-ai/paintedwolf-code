@@ -31,7 +31,7 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 	for _, job := range r.jobs.outputJobs(sessionID, handles) {
 		proc := job.proc
 		r.jobs.mu.Lock()
-		confinement, running := proc.confinementLocked(), !proc.ended
+		confinement, running := proc.confinementLocked(), !proc.hasExit
 		reason, settled := proc.reason, proc.settledProcesses
 		network, omitted := proc.destinationsLocked()
 		projector := r.projector
@@ -61,7 +61,7 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 }
 
 // foldNetwork joins what several stages of one program observed of the same
-// destination. The latest attempt's reply stands.
+// destination. The latest attempt's reply stands, whichever stage ended last.
 func foldNetwork(hosts []confine.EgressHost) []confine.EgressHost {
 	var out []confine.EgressHost
 	for _, host := range hosts {
@@ -70,9 +70,13 @@ func foldNetwork(hosts []confine.EgressHost) []confine.EgressHost {
 			out = append(out, host)
 			continue
 		}
-		host.Attempts += out[i].Attempts
-		host.Detection = cmp.Or(host.Detection, out[i].Detection)
-		out[i] = host
+		latest, earlier := host, out[i]
+		if earlier.Reply > latest.Reply {
+			latest, earlier = earlier, latest
+		}
+		latest.Attempts += earlier.Attempts
+		latest.Detection = cmp.Or(latest.Detection, earlier.Detection)
+		out[i] = latest
 	}
 	return out
 }

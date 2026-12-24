@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
@@ -21,16 +23,23 @@ type Store struct {
 	database    db.Handle
 	incarnation string
 	screen      ScreenCommand
+
+	mu sync.Mutex
+	// owed holds the ends the database refused. Each is written, as it was seen,
+	// before the next write of any run, before a read of the runs, and when the
+	// app closes.
+	owed map[Run]End
 }
 
 // New binds the store to the boot identity of this host process.
 func New(database db.Handle, incarnation string, screen ScreenCommand) *Store {
-	return &Store{database: database, incarnation: incarnation, screen: screen}
+	return &Store{database: database, incarnation: incarnation, screen: screen, owed: map[Run]End{}}
 }
 
 func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 	ctx = context.WithoutCancel(ctx)
-	run := Run{Handle: start.Handle, Attempt: 1}
+	_ = s.WriteOwed(ctx)
+	run := Run{Handle: start.Handle, Attempt: 1, SessionID: start.SessionID}
 	_, err := s.database.ExecContext(ctx, `
 		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -81,13 +90,54 @@ func (s *Store) Background(ctx context.Context, run Run) error {
 }
 
 func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
-	return s.end(ctx, run, end, true)
+	ctx = context.WithoutCancel(ctx)
+	_ = s.WriteOwed(ctx)
+	wrote, err := s.writeEnd(ctx, run, end, true)
+	if err != nil {
+		s.mu.Lock()
+		if _, ok := s.owed[run]; !ok {
+			s.owed[run] = end
+		}
+		s.mu.Unlock()
+	}
+	return wrote, err
 }
 
-// end writes the first terminal record of an attempt of this boot, or of an
-// earlier one, and what its session is owed for it.
-func (s *Store) end(ctx context.Context, run Run, end End, thisBoot bool) (bool, error) {
+func (s *Store) WriteOwed(ctx context.Context) error {
 	ctx = context.WithoutCancel(ctx)
+	s.mu.Lock()
+	owed := maps.Clone(s.owed)
+	s.mu.Unlock()
+	var refused error
+	for run, end := range owed {
+		if _, err := s.writeEnd(ctx, run, end, true); err != nil {
+			refused = errors.Join(refused, err)
+			continue
+		}
+		s.mu.Lock()
+		delete(s.owed, run)
+		s.mu.Unlock()
+	}
+	return refused
+}
+
+// Unrecorded returns, by handle, the ends of the session's runs that the
+// database does not hold yet.
+func (s *Store) Unrecorded(sessionID string) map[string]End {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ends := map[string]End{}
+	for run, end := range s.owed {
+		if run.SessionID == sessionID {
+			ends[run.Handle] = end
+		}
+	}
+	return ends
+}
+
+// writeEnd writes the first terminal record of an attempt of this boot, or of
+// an earlier one, and what its session is owed for it.
+func (s *Store) writeEnd(ctx context.Context, run Run, end End, thisBoot bool) (bool, error) {
 	exitCode := sql.NullInt64{}
 	if end.ExitCode != nil {
 		exitCode = sql.NullInt64{Int64: int64(*end.ExitCode), Valid: true}
@@ -133,18 +183,18 @@ func openOwed(ctx context.Context, tx *sql.Tx, to recipient, run Run, end End) e
 }
 
 // RecoverLost ends every attempt that an earlier boot left without a terminal
-// record. Nobody saw it end and its process may still be alive, so the record
-// says lost and leaves the time of the end and the refusals unknown.
+// record. This boot cannot know whether or how it ended, so the record says lost
+// and leaves the time of the end and the refusals unknown.
 func (s *Store) RecoverLost(ctx context.Context) error {
 	open, err := s.openInEarlierBoots(ctx)
 	if err != nil {
 		return fmt.Errorf("list lost process runs: %w", err)
 	}
-	end := End{SubState: SubStateLost, Outcome: OutcomeLost, Reason: ReasonHostRestarted, At: time.Now()}
+	end := End{SubState: SubStateLost, Outcome: OutcomeLost, Reason: ReasonEndUnknown, At: time.Now()}
 	return bootrecovery.Each(ctx, "command", open, func(run Run) string {
 		return fmt.Sprintf("%s attempt %d", run.Handle, run.Attempt)
 	}, func(ctx context.Context, run Run) error {
-		_, err := s.end(ctx, run, end, false)
+		_, err := s.writeEnd(ctx, run, end, false)
 		return err
 	})
 }

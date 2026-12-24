@@ -47,6 +47,8 @@ type Details struct {
 	StartedAt time.Time
 	// EndedAt is nil also for a lost job, whose end nobody saw.
 	EndedAt *time.Time
+	// Unrecorded means the database does not hold the end yet.
+	Unrecorded bool
 	// Quiet is nil before the program first writes and when no host knows.
 	Quiet *time.Duration
 }
@@ -136,7 +138,7 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		case run.End != nil:
 			end := *run.End
 			d.ExitCode, d.Signal, d.Reason, d.Failure = end.ExitCode, end.Signal, end.Reason, end.Failure
-			d.Refusals, d.EndedAt = end.Refusals, &end.At
+			d.Refusals, d.EndedAt, d.Unrecorded = end.Refusals, &end.At, true
 		case tracked:
 			d.Refusals = run.Refusals
 		}

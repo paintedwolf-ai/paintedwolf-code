@@ -212,7 +212,7 @@ func TestHeldOutputIsAGapOfItsOwnTask(t *testing.T) {
 }
 
 // The bytes of a character not yet whole are missing from a read of all
-// output, but no reader by number passes over them.
+// output, but not from one that continues after a number.
 func TestAnUnfinishedCharacterIsHeldBack(t *testing.T) {
 	f := newFixture(t, bgprocess.DefaultConfig())
 	wrote, release := make(chan struct{}), make(chan struct{})
@@ -232,8 +232,8 @@ func TestAnUnfinishedCharacterIsHeldBack(t *testing.T) {
 	if rows, gaps, err := read(t.Context(), recordrelations.Request{}); err != nil || len(rows) != 1 || !slices.Equal(gaps, want) {
 		t.Fatalf("rows = %+v, gaps = %+v, err = %v, want two bytes held", rows, gaps, err)
 	}
-	if rows, gaps, err := read(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 0}}); err != nil || len(rows) != 1 || len(gaps) != 0 {
-		t.Fatalf("by number: rows = %+v, gaps = %+v, err = %v, want no gap", rows, gaps, err)
+	if rows, gaps, err := read(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 1}}); err != nil || len(gaps) != 0 {
+		t.Fatalf("after the first number: rows = %+v, gaps = %+v, err = %v, want no gap", rows, gaps, err)
 	}
 }
 
@@ -323,13 +323,16 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 	config := bgprocess.DefaultConfig()
 	config.MaxRecent = 1
 	f := newFixture(t, config)
-	if !recorded {
+	change := func(statement string) {
 		tx, err := f.database.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
-		_, err = tx.ExecContext(t.Context(), `CREATE TRIGGER refuse_ends BEFORE UPDATE OF outcome ON process_runs
-			WHEN NEW.outcome IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-		testutil.FailErr(t, "refuse ends", err)
+		_, err = tx.ExecContext(t.Context(), statement)
+		testutil.FailErr(t, statement, err)
 		testutil.FailErr(t, "commit", tx.Commit())
+	}
+	if !recorded {
+		change(`CREATE TRIGGER refuse_ends BEFORE UPDATE OF outcome ON process_runs
+			WHEN NEW.outcome IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	}
 	forgotten := f.run(t, "one\n")
 	kept := f.run(t, "two\n")
@@ -387,9 +390,18 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 			t.Fatalf("%s from another session = %+v", name, got)
 		}
 	}
-	details, _, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
+	details, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(details) != 2 {
 		t.Fatalf("details = %+v, err = %v, want both runs", details, err)
+	}
+	var unrecorded []recordrelations.Incomplete
+	if !recorded {
+		for _, detail := range details {
+			unrecorded = append(unrecorded, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: detail.Id, Count: 1})
+		}
+	}
+	if !slices.Equal(gaps, unrecorded) {
+		t.Fatalf("gaps = %+v, want %+v", gaps, unrecorded)
 	}
 	for _, detail := range details {
 		if detail.EndedAt == nil || detail.ExitCode == nil || *detail.ExitCode != 0 {
@@ -399,6 +411,13 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 	others, _, err := f.readers("other").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(others) != 0 {
 		t.Fatalf("another session's details = %+v, err = %v", others, err)
+	}
+	if !recorded {
+		// The next read writes the owed ends itself.
+		change(`DROP TRIGGER refuse_ends`)
+		if _, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{}); err != nil || len(gaps) != 0 {
+			t.Fatalf("once recorded: gaps = %+v, err = %v", gaps, err)
+		}
 	}
 }
 

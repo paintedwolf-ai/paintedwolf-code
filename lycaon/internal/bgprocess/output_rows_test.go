@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,10 +39,16 @@ func outputProcess(t *testing.T, reg *Registry, handle string) *Process {
 }
 
 func endOutput(reg *Registry, proc *Process) {
-	proc.buffer.Flush()
+	proc.buffer.Close()
+	proc.buffer.Append("stdout", []byte("after the end"))
 	reg.jobs.mu.Lock()
-	proc.running, proc.hasExit, proc.ended = false, true, true
+	proc.running, proc.hasExit = false, true
 	reg.jobs.mu.Unlock()
+}
+
+func allRows(ctx context.Context, reg *Registry) (OutputRows, error) {
+	last := reg.Output.LastNumber("s1")
+	return reg.Output.Rows(ctx, "s1", last)
 }
 
 // outputReader takes the rows after its cursor, as an occurrence subscription does.
@@ -60,7 +67,7 @@ func newOutputReader(reg *Registry) *outputReader {
 
 func (r *outputReader) read(t *testing.T) {
 	t.Helper()
-	got, err := r.reg.Output.Rows(t.Context(), "s1")
+	got, err := allRows(t.Context(), r.reg)
 	if err != nil {
 		t.Fatalf("read rows: %v", err)
 	}
@@ -229,7 +236,7 @@ func TestOutputWrittenDuringAReadBelongsToTheNext(t *testing.T) {
 		rows int
 		end  []int64
 	}{{2, []int64{7, 7, 0}}, {5, []int64{14, 14, 7}}} {
-		got, err := reg.Output.Rows(t.Context(), "s1")
+		got, err := allRows(t.Context(), reg)
 		if err != nil {
 			t.Fatalf("read rows: %v", err)
 		}
@@ -277,7 +284,7 @@ func TestEvictionWaitsForScreening(t *testing.T) {
 				write("stderr", strings.Repeat("y", 1+random.IntN(24))+"\n")
 			}
 			screen()
-			got, err := reg.Output.Rows(t.Context(), "s1")
+			got, err := allRows(t.Context(), reg)
 			if err != nil {
 				t.Fatalf("read rows: %v", err)
 			}
@@ -294,6 +301,35 @@ func TestEvictionWaitsForScreening(t *testing.T) {
 
 // begunFixtureBytes is how much of the fixture value identifies it.
 const begunFixtureBytes = 8
+
+// A job that starts while a read is under way is in that read or in the next.
+func TestOutputRowsMissNoJobThatStartsDuringARead(t *testing.T) {
+	reg := outputRegistry(t, DefaultRingBufferBytes, nil)
+	reader := newOutputReader(reg)
+	const jobs = 300
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		for i := range jobs {
+			proc := outputProcess(t, reg, strconv.Itoa(i))
+			proc.buffer.Append("stdout", []byte("up"))
+			endOutput(reg, proc)
+		}
+	}()
+	for running := true; running; {
+		select {
+		case <-started:
+			running = false
+		default:
+		}
+		reader.read(t)
+	}
+	for i := range jobs {
+		if got := reader.text[strconv.Itoa(i)]; got != "up" {
+			t.Fatalf("job %d: delivered %q", i, got)
+		}
+	}
+}
 
 func TestOutputRowsMissNothingWhileJobsWrite(t *testing.T) {
 	reg := outputRegistry(t, DefaultRingBufferBytes, nil)
@@ -361,7 +397,7 @@ func TestOutputRowsRefuseOutputThatCannotBeScreened(t *testing.T) {
 	proc := outputProcess(t, reg, "a")
 	proc.buffer.Append("stdout", []byte("text"))
 	reg.Output.SetCaptureProjector(nil)
-	if rows, err := reg.Output.Rows(context.WithoutCancel(t.Context()), "s1"); err == nil {
+	if rows, err := allRows(context.WithoutCancel(t.Context()), reg); err == nil {
 		t.Fatalf("read unscreened rows: %+v", rows)
 	}
 }
