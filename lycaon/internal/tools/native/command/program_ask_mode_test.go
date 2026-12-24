@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,29 @@ func TestAskProgramOutputSpillCanBeSlicedInFollowUpAskCommand(t *testing.T) {
 	wantFirstSliced := fmt.Sprintf("line-%04d: the quick brown fox jumps over the lazy dog\n", win.HeadEndLine+1)
 	if sliced.Status != 0 || sliced.Refusal != nil || !strings.HasPrefix(sliced.Stdout, wantFirstSliced) {
 		t.Fatalf("sliced outcome = %+v, want prefix %q", sliced, wantFirstSliced)
+	}
+}
+
+// Who may not write can read a kept result and gets no file of it.
+func TestAskReadsAKeptResultAndCannotCopyIt(t *testing.T) {
+	f := newAskComposedFixture(t)
+	testutil.FailErr(t, "create results folder", os.MkdirAll(filepath.Join(f.OutputDir, "results"), 0o700))
+	testutil.FailErr(t, "write result", os.WriteFile(filepath.Join(f.OutputDir, "results", "page.txt"), []byte("outside words\n"), 0o600))
+	raw, err := f.Call(t, t.Context(), `cat "$output/results/page.txt"`)
+	testutil.FailErr(t, "read the result", err)
+	if out := decodeOutcome(t, raw); out.Status != 0 || out.Stdout != "outside words\n" {
+		t.Fatalf("read outcome %+v", out)
+	}
+	for source, target := range map[string]string{
+		`cp "$output/results/page.txt" "$scratch/page.txt"`: filepath.Join(f.ScratchDir, "page.txt"),
+		`cp "$output/results/page.txt" page.txt`:            filepath.Join(f.Dir, "page.txt"),
+	} {
+		raw, err := f.Call(t, t.Context(), source)
+		testutil.FailErr(t, "try "+source, err)
+		_, statErr := os.Stat(target)
+		if out := decodeOutcome(t, raw); out.Refusal == nil || out.Refusal.Code != policycode.SessionAskModeActive.String() || !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("%s: refusal %+v, file %v", source, out.Refusal, statErr)
+		}
 	}
 }
 

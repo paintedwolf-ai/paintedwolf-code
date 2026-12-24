@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -96,6 +98,24 @@ func TestShellCopiesOfAKeptResultHaveItsOrigin(t *testing.T) {
 	} {
 		f.command(t, tc.source)
 		f.assertOrigins(t, tc.path, tc.want...)
+	}
+}
+
+// A result may be as large as the store takes, and cp gives it a name that lasts.
+func TestTheLargestKeptResultCanBeCopied(t *testing.T) {
+	f := newKeptResultFixture(t)
+	largest := bytes.Repeat([]byte("sixteen bytes..\n"), tooloutput.DefaultMaxSpillFileBytes/16)
+	testutil.FailErr(t, "write the largest result", os.WriteFile(filepath.Join(f.OutputDir, "results", "page.txt"), largest, 0o600))
+	for source, target := range map[string]string{
+		`cp "$output/results/page.txt" "$scratch/largest.txt"`: filepath.Join(f.ScratchDir, "largest.txt"),
+		`cp "$output/results/page.txt" largest.txt`:            filepath.Join(f.Dir, "largest.txt"),
+	} {
+		f.command(t, source)
+		got, err := os.ReadFile(target)
+		testutil.FailErr(t, "read the copy", err)
+		if !bytes.Equal(got, largest) {
+			t.Fatalf("%s copied %d bytes, want %d", source, len(got), len(largest))
+		}
 	}
 }
 
