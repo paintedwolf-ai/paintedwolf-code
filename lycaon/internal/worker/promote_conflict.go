@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// promoteConflictMaxFileBytes bounds the text that a conflict compares and
+// shows. A larger file still lands.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
@@ -32,7 +34,7 @@ type PromoteConflict struct {
 	// comparable means Primary and Branch are the text of files that were read,
 	// and Base is that of the file they started from, or there was none. Only
 	// such a conflict may be merged as text: an empty string also stands for a
-	// deleted file, a link and a version that could not be read.
+	// deleted file, a link and a version that was too large or not readable.
 	comparable bool
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
@@ -201,9 +203,6 @@ func readPromoteFile(path string) ([]byte, error) {
 	}
 	if info.IsDir() {
 		return nil, os.ErrNotExist
-	}
-	if info.Size() > promoteConflictMaxFileBytes {
-		return nil, fs.ErrPermission
 	}
 	return os.ReadFile(path)
 }

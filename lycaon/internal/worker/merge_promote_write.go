@@ -90,12 +90,11 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		if !ok {
 			continue
 		}
-		target, err := textfile.EncodeBounded(result.Content, result.Encoding,
-			textfile.LimitsForRaw(promoteConflictMaxFileBytes))
-		if err != nil {
-			if assessment.checkpointID != "" && (errors.Is(err, textfile.ErrBinary) || errors.Is(err, textfile.ErrUnsupported)) {
-				target = []byte(result.Content)
-			} else {
+		// A checkpoint holds the merged bytes themselves.
+		target := []byte(result.Content)
+		if assessment.checkpointID == "" {
+			var err error
+			if target, err = textfile.EncodeBounded(result.Content, result.Encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
 				return nil, err
 			}
 		}
@@ -355,37 +354,47 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
 		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
 	}
-	var unread []string
-	if conf.TargetObservation.Kind == layeredfs.EntryRegular {
-		if prim.unread {
-			unread = append(unread, "project")
+	var unread, tooLarge []string
+	text := func(side string, body []byte, read bool) string {
+		switch {
+		case !read:
+			unread = append(unread, side)
+		case len(body) > promoteConflictMaxFileBytes:
+			tooLarge = append(tooLarge, side)
 		}
-		out.Primary = string(prim.content)
+		return string(body)
+	}
+	stored := func(side, sha string) string {
+		body, err := store.ReadBlob(sha)
+		return text(side, body, err == nil)
+	}
+	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
+	if project {
+		out.Primary = text("project", prim.content, !prim.unread)
 	}
 	// A deleted path, a folder and a link have no content digest.
-	if conf.WorkerFinal.SHA256 != "" {
-		b, err := store.ReadBlob(conf.WorkerFinal.SHA256)
-		if err != nil {
-			unread = append(unread, "worker")
-		}
-		out.Branch = string(b)
+	worker := conf.WorkerFinal.SHA256 != ""
+	if worker {
+		out.Branch = stored("worker", conf.WorkerFinal.SHA256)
 	}
 	switch {
 	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
-		b, err := store.ReadBlob(conf.Base.SHA256)
-		if err != nil {
-			unread = append(unread, "base")
-		}
-		out.Base = string(b)
+		out.Base = stored("base", conf.Base.SHA256)
 	case conf.Base.Kind != layeredfs.EntryAbsent:
 		out.baseUnknown = true
 	}
 	if len(unread) > 0 {
-		out.Reason, out.Base, out.Primary, out.Branch = promoteReasonUnreadable, "", "", ""
+		out.Reason = promoteReasonUnreadable
 		out.Summary = append(out.Summary, "could not read: "+strings.Join(unread, ", "))
+	}
+	if len(tooLarge) > 0 {
+		out.Summary = append(out.Summary, "too large to show: "+strings.Join(tooLarge, ", "))
+	}
+	if len(unread)+len(tooLarge) > 0 {
+		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}
-	out.comparable = !out.baseUnknown && conf.TargetObservation.Kind == layeredfs.EntryRegular && conf.WorkerFinal.SHA256 != ""
+	out.comparable = project && worker && !out.baseUnknown
 	return out
 }
 
