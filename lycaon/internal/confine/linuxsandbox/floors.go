@@ -2,6 +2,7 @@ package linuxsandbox
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +24,7 @@ type creationFloors struct {
 	// protected are write- and read-floor locations, existing or not.
 	protected               []string
 	pinned                  []string
+	folders                 []string
 	exactControlPlaneWrites []string
 	// names are basenames protected at any depth below a directory.
 	names []NamedFloor
@@ -38,9 +40,9 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		writeRoots: append(append([]string(nil), fs.WriteRoots...), fs.Restored...),
 		writeFiles: fs.WriteFiles,
 		names:      fs.ReadOnlyNames, sensitive: map[string]bool{},
-		pinned: fs.PinnedAncestors,
+		pinned: fs.PinnedAncestors, folders: fs.HeldFolders,
 	}
-	f.protected = append(append(f.protected, fs.ReadOnly...), fs.Hidden...)
+	f.protected = append(append(append(f.protected, fs.ReadOnly...), fs.Hidden...), fs.HeldNames...)
 	f.grants = append(append(append(f.grants, fs.Restored...), fs.WriteFiles...), fs.WriteRoots...)
 	for _, p := range f.protected {
 		for _, component := range strings.Split(filepath.Clean(p), "/") {
@@ -49,7 +51,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 			}
 		}
 	}
-	for _, path := range append(append([]string(nil), f.pinned...), f.exactControlPlaneWrites...) {
+	for _, path := range slices.Concat(f.pinned, f.folders, f.exactControlPlaneWrites) {
 		f.sensitive[strings.ToLower(filepath.Base(path))] = true
 	}
 	for _, n := range f.names {
@@ -75,14 +77,16 @@ func (f creationFloors) mayRefuseCreate(base string) bool {
 type creation int
 
 const (
-	// createEntry makes a new entry: a file, directory, node, symlink, or link.
+	// createEntry makes a new entry that holds nothing yet: a file or node.
 	createEntry creation = iota
 	// createDirectory makes a new directory, which may lead toward a grant.
 	createDirectory
 	// renameSource moves an existing entry away from its path.
 	renameSource
-	// renameTarget moves an entry, with everything beneath it, to its path.
-	renameTarget
+	// placeEntry gives its path to what already lies elsewhere: a moved entry
+	// with everything beneath it, a symlink with everything it leads to, or
+	// another name for either.
+	placeEntry
 )
 
 // pinnedAncestorForMove identifies an ancestor entry a move or unlink would
@@ -107,7 +111,7 @@ func (f creationFloors) pinnedAncestorForMove(path string, destination bool) str
 // refuses reports whether the floors hold path against the creation.
 func (f creationFloors) refuses(kind creation, path string) bool {
 	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
-	if kind == renameSource || kind == renameTarget {
+	if kind == renameSource || kind == placeEntry {
 		for _, exact := range f.exactControlPlaneWrites {
 			if strings.EqualFold(path, exact) {
 				return true
@@ -128,11 +132,16 @@ func (f creationFloors) refuses(kind creation, path string) bool {
 			return true
 		}
 	}
-	if kind != renameTarget {
+	if kind != placeEntry {
 		return false
 	}
-	// A directory moved onto an ancestor of a protected location would place
-	// whatever it holds there, unreviewed.
+	// At an ancestor of a protected location the entry would place whatever it
+	// holds or leads to there, unreviewed.
+	for _, folder := range f.folders {
+		if strings.EqualFold(path, folder) {
+			return true
+		}
+	}
 	for _, p := range f.protected {
 		if atOrUnderFold(p, path) {
 			return true
