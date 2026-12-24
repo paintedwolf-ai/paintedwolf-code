@@ -53,34 +53,37 @@ var commandStarts = map[string]struct {
 	run func(t *testing.T, run stoppedRun) (int, error)
 	// also is what the caller has to learn beside the incomplete stop.
 	also func(error) bool
+	// clean is the code of a command whose shell exits with 0 on the stop. A
+	// cancelled command has not succeeded, so its caller gets -1.
+	clean int
 	// unasked marks a command that is killed without a request to exit first, so
 	// its shell has no code of its own.
 	unasked bool
 }{
-	"cancelled": {run: func(t *testing.T, run stoppedRun) (int, error) {
+	"cancelled": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		go func() { run.started(); cancel() }()
 		return pipelineOutcome(RunPipeline(ctx, run.stages, run.opts))
 	}},
-	"timed out": {run: func(t *testing.T, run stoppedRun) (int, error) {
+	"timed out": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
 		ctx := deadline{Context: t.Context(), done: make(chan struct{})}
 		go func() { run.started(); close(ctx.done) }()
 		return pipelineOutcome(RunPipeline(ctx, run.stages, run.opts))
 	}, also: func(err error) bool { var timeout *TimeoutError; return errors.As(err, &timeout) }},
-	"cancelled and its output refused": {run: func(t *testing.T, run stoppedRun) (int, error) {
+	"cancelled and its output refused": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		go func() { run.started(); cancel() }()
 		run.opts.Redirect = &RedirectSpec{Stdout: testOutputTarget(filepath.Join(t.TempDir(), "out"), false), Commit: refuseOutput}
 		return pipelineOutcome(RunPipeline(ctx, run.stages, run.opts))
 	}, also: func(err error) bool { return errors.Is(err, errOutputRefused) }},
-	"in the background": {run: func(t *testing.T, run stoppedRun) (int, error) {
+	"in the background": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
 		job, err := StartPipelineAsync(context.WithoutCancel(t.Context()), run.stages, run.opts, io.Discard, io.Discard)
 		testutil.FailErr(t, "start", err)
 		run.started()
 		job.Kill()
 		return pipelineOutcome(job.Wait())
 	}},
-	"in the background and its output refused": {run: func(t *testing.T, run stoppedRun) (int, error) {
+	"in the background and its output refused": {clean: -1, run: func(t *testing.T, run stoppedRun) (int, error) {
 		run.opts.Redirect = &RedirectSpec{Stdout: testOutputTarget(filepath.Join(t.TempDir(), "out"), false), Commit: refuseOutput}
 		job, err := StartPipelineAsync(context.WithoutCancel(t.Context()), run.stages, run.opts, io.Discard, io.Discard)
 		testutil.FailErr(t, "start", err)
@@ -223,8 +226,12 @@ func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 						if start.also != nil && !start.also(err) {
 							t.Errorf("the caller got only %v", err)
 						}
-						if !start.unasked && code != end.code {
-							t.Errorf("exit code = %d, want the shell's own %d", code, end.code)
+						want := end.code
+						if want == 0 {
+							want = start.clean
+						}
+						if !start.unasked && code != want {
+							t.Errorf("exit code = %d, want %d", code, want)
 						}
 					})
 				}
