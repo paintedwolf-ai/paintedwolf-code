@@ -463,10 +463,12 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 	})
 }
 
-// RequestStop records a stop request on the worker's row and returns the job
-// ID of its unsettled round as read in the same transaction, or empty when
-// the worker currently has no unsettled round.
-func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (string, error) {
+// RequestStop records a stop request and its reason on the worker's row and
+// returns the job ID of its unsettled round as read in the same transaction, or
+// empty when the worker currently has no unsettled round. A running round reads
+// the request before its next step and closes out; a round that no executor
+// holds is fenced here, so nothing can claim it afterwards.
+func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID, reason string) (string, error) {
 	if err := actor.check(); err != nil {
 		return "", err
 	}
@@ -483,6 +485,7 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (
 	now := s.stamp()
 	if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
 		RequestedAt: now,
+		Reason:      strings.TrimSpace(reason),
 		ID:          w.ID,
 	}); err != nil {
 		return "", err
@@ -491,6 +494,9 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (
 	round, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 	if err == nil {
 		jobID = round.JobID
+		if _, err := q.FenceIdleWorkerJob(ctx, db.FenceIdleWorkerJobParams{RequestedAt: nullString(now), ID: jobID}); err != nil {
+			return "", err
+		}
 	} else if !db.IsNoRows(err) {
 		return "", err
 	}
@@ -498,6 +504,16 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (
 		return "", err
 	}
 	return jobID, nil
+}
+
+// RequestedStop returns the reason of the coordinator's stop that the round in
+// childSessionID has yet to close out for.
+func (s *Store) RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error) {
+	reason, err = s.q.GetRequestedWorkerStop(ctx, nullString(strings.TrimSpace(childSessionID)))
+	if db.IsNoRows(err) {
+		return "", false, nil
+	}
+	return reason, err == nil, err
 }
 
 // OpenLaneRoots lists the current lane of every open worker, for the host

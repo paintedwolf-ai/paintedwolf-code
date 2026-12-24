@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -900,9 +899,8 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("graceful cancel states cancellation_requested", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
 		startRunningRound(t, f, "job-graceful")
-		graceful := workerresults.NewGracefulCancel()
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
-			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads, Graceful: graceful},
+			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads},
 			Workers: f.ops,
 		}))
 		effects := &tools.ToolInvocationOut{}
@@ -921,6 +919,8 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("immediate cancel states canceled", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
 		startRunningRound(t, f, "job-immediate")
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'pending' WHERE id = 'job-immediate'`)
+		testutil.FailErr(t, "return the round to the queue", err)
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
 			Cancel:  &CancelService{Queue: f.queue, Tasks: f.queue.reads},
 			Workers: f.ops,
@@ -931,7 +931,7 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 			Effects:  tools.InvocationEffects{Out: effects},
 		}
-		_, err := f.reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "surveyor", "reason": "done"}, tctx)
+		_, err = f.reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "surveyor", "reason": "done"}, tctx)
 		testutil.FailErr(t, "immediate worker_cancel", err)
 		if len(effects.CardFacts) != 1 || effects.CardFacts[0].Kind != api.ActionFactResult || effects.CardFacts[0].Outcome != "canceled" {
 			t.Fatalf("immediate cancel card facts = %+v, want result{outcome:canceled}", effects.CardFacts)

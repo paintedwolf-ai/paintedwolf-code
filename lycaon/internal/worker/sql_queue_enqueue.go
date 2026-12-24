@@ -373,7 +373,11 @@ func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, re
 	deps := q.cancelReports
 	q.mu.Unlock()
 	if result == nil {
-		result = cancellationResultForJob(ctx, q.reads, jobID, deps)
+		reason, err := q.store.queries.GetWorkerStopReasonByJob(ctx, jobID)
+		if err != nil && !db.IsNoRows(err) {
+			return false, err
+		}
+		result = cancellationResultForJob(ctx, q.reads, jobID, reason, deps)
 	} else if result.ChangeReport == nil {
 		report := BuildChangeReport(ctx, *task, deps)
 		result.ChangeReport = &report

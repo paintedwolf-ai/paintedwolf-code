@@ -44,7 +44,7 @@ type LocalWorkerExecutor struct {
 	Prompts             WorkerPromptExecution
 	Transcripts         workercloseout.WorkerSummaryResolver
 	Cancellations       WorkerPromptCancellation
-	Graceful            WorkerGracefulCloseout
+	Stops               WorkerStops
 	WorkerCancellations WorkerCancellationRuntime
 	ChildSessions       WorkerChildSessionBinder
 	Workspace           WorkerProjectRoots
@@ -69,9 +69,10 @@ type WorkerExecutionSessions interface {
 	WorkerRequestReader(ctx context.Context, parentID, childSessionID, agentType string) (prompts.Reader, error)
 }
 
-type WorkerGracefulCloseout interface {
-	Closeout(string) (string, string, bool)
-	Finish(string)
+// WorkerStops reads the coordinator's stop that a child session's round has yet
+// to close out for.
+type WorkerStops interface {
+	RequestedStop(ctx context.Context, childSessionID string) (reason string, requested bool, err error)
 }
 type WorkerPromptCancellation interface{ Cancel(string) }
 
@@ -94,8 +95,8 @@ type WorkerChildSessionBinder interface {
 
 var workerExecLog = observability.LazyComponent("worker_executor")
 
-func NewLocalWorkerExecutor(sessions WorkerExecutionSessions, childSessions WorkerChildSessionBinder, workspace WorkerProjectRoots, prompts WorkerPromptExecution, transcripts workercloseout.WorkerSummaryResolver, cancellation WorkerPromptCancellation, graceful WorkerGracefulCloseout, workerCancellations WorkerCancellationRuntime) *LocalWorkerExecutor {
-	return &LocalWorkerExecutor{Sessions: sessions, Prompts: prompts, Transcripts: transcripts, Cancellations: cancellation, Graceful: graceful, WorkerCancellations: workerCancellations, ChildSessions: childSessions, Workspace: workspace}
+func NewLocalWorkerExecutor(sessions WorkerExecutionSessions, childSessions WorkerChildSessionBinder, workspace WorkerProjectRoots, prompts WorkerPromptExecution, transcripts workercloseout.WorkerSummaryResolver, cancellation WorkerPromptCancellation, stops WorkerStops, workerCancellations WorkerCancellationRuntime) *LocalWorkerExecutor {
+	return &LocalWorkerExecutor{Sessions: sessions, Prompts: prompts, Transcripts: transcripts, Cancellations: cancellation, Stops: stops, WorkerCancellations: workerCancellations, ChildSessions: childSessions, Workspace: workspace}
 }
 
 func (e *LocalWorkerExecutor) SetPromptInjects(renderer *prompts.InjectRenderer) {
@@ -215,13 +216,12 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	}
 	finalizeOpts.Reach = turn.RequestReach()
 	finalizeOpts.SpendLimitReached = turn != nil && turn.Outcome == promptresult.OutcomeSpendLimit
-	if _, reason, pending := e.Graceful.Closeout(child.ID); pending {
-		result, finishErr := e.completeGracefulStop(ctx, task, child, reason, finalizeOpts)
-		e.Graceful.Finish(child.ID)
-		if finishErr != nil {
-			return api.WorkerResult{}, finishErr
-		}
-		return result, nil
+	reason, stopped, err := e.Stops.RequestedStop(ctx, child.ID)
+	if err != nil {
+		return api.WorkerResult{}, err
+	}
+	if stopped {
+		return e.completeGracefulStop(ctx, task, child, reason, finalizeOpts)
 	}
 
 	outcome, err := workercloseout.FinalizeWorkerSummaryForChild(ctx, e.Transcripts, e.Prompts, child.ID, agentType, finalizeOpts)

@@ -30,7 +30,7 @@ func (f *settlementFixture) instruct(t *testing.T, opID, body string) int64 {
 
 func (f *settlementFixture) requestStop(t *testing.T) {
 	t.Helper()
-	_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID)
+	_, err := f.records.RequestStop(t.Context(), f.coord, f.worker.WorkerID, "no longer needed")
 	testutil.FailErr(t, "request stop", err)
 }
 

@@ -575,7 +575,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	latest, hasRound := snap.Latest()
 	switch {
 	case snap.View.Admits(workerstate.OpCancel):
-		jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID)
+		jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID, reason)
 		if err != nil {
 			return Stop{}, err
 		}
@@ -586,7 +586,7 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		return out, cancel(ctx, jobID)
 	case snap.View.Admits(workerstate.OpWithdraw):
 		if hasRound && latest.SettledAt == "" {
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID)
+			jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID, reason)
 			if err != nil {
 				return Stop{}, err
 			}

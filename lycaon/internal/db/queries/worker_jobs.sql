@@ -207,6 +207,15 @@ WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:end
 );
 
+-- name: FenceIdleWorkerJob :execrows
+-- A stopped job that no executor holds has no turn left to close out.
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
+WHERE id = sqlc.arg(id) AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+);
+
 -- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
 WHERE cancel_requested_at IS NOT NULL
