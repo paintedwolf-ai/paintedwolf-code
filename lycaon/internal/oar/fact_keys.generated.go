@@ -243,6 +243,7 @@ var (
 	KeyDatabaseRoots                            = NewFactKey[[]string]("paintedwolf.database_roots", oarcore.TypeListString)
 	KeyDatabaseRootsMore                        = NewFactKey[int64]("paintedwolf.database_roots_more", oarcore.TypeInt)
 	KeyDatabaseSave                             = NewFactKey[bool]("paintedwolf.database_save", oarcore.TypeBool)
+	KeyDatabaseSourceChanged                    = NewFactKey[bool]("paintedwolf.database_source_changed", oarcore.TypeBool)
 	KeyDatabaseStale                            = NewFactKey[bool]("paintedwolf.database_stale", oarcore.TypeBool)
 	KeyDatabaseText                             = NewFactKey[string]("paintedwolf.database_text", oarcore.TypeString)
 	KeyDatabaseUncertain                        = NewFactKey[bool]("paintedwolf.database_uncertain", oarcore.TypeBool)
