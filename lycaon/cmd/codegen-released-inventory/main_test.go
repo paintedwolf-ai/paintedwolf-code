@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	""
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
