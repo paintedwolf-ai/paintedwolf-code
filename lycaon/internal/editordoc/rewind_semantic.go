@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
@@ -47,7 +48,7 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 			continue
 		}
 		for _, d := range docs {
-			if d.FileID != file.FileID || d.BranchID != file.BranchID || d.Dirty || d.Diverged {
+			if d.FileID != file.FileID || d.BranchID != file.BranchID || !d.IsItsFile() {
 				continue
 			}
 			unlock := s.docLocks.lock(documentLockKey(d.ID))
@@ -66,11 +67,11 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 				unlock()
 				return err
 			}
-			if current.Dirty || current.Diverged || current.BaseSHA256 != version.SHA256 {
+			if !current.IsItsFile() || current.BaseSHA256 != version.SHA256 {
 				unlock()
 				continue
 			}
-			target, err := s.semanticRewindContent(ctx, current, sessionID, anchors)
+			target, err := s.semanticRewindContent(ctx, current, sessionID, anchors, file, version)
 			unlock()
 			if err != nil {
 				return err
@@ -149,7 +150,7 @@ type semanticRewindUndo struct {
 
 type semanticRewindTarget struct{ content, checkpoint []byte }
 
-func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document, sessionID string, anchors []string) (*semanticRewindTarget, error) {
+func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document, sessionID string, anchors []string, selected *sourceledger.RewindFile, present sourceledger.RestorableVersion) (*semanticRewindTarget, error) {
 	s := w.s
 	replicaHead, err := s.store.replicaHead(ctx, d.ID)
 	if err != nil {
@@ -188,7 +189,7 @@ func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document
 			return nil, err
 		}
 	}
-	file, err := s.documentFileText(ctx, d, snapshot.Text, nil)
+	file, err := w.undoneFileText(ctx, d, snapshot.Text, selected, present)
 	if errors.Is(err, projectsource.ErrSourceWriteConflict) {
 		return nil, nil
 	}
@@ -200,6 +201,50 @@ func (w semanticRewinder) semanticRewindContent(ctx context.Context, d *Document
 		return nil, err
 	}
 	return &semanticRewindTarget{content: content, checkpoint: snapshot.Checkpoint}, nil
+}
+
+// undoneFileText is text as a file without the selected turns. The encoding and
+// line endings they changed go back too, unless a later change chose others.
+func (w semanticRewinder) undoneFileText(ctx context.Context, d *Document, text string, selected *sourceledger.RewindFile, present sourceledger.RestorableVersion) (fileText, error) {
+	file, err := w.s.documentFileText(ctx, d, text, present.Content)
+	if err != nil {
+		return fileText{}, err
+	}
+	before, target, known := versionFormat(selected.Target.Content)
+	_, end, endKnown := versionFormat(selected.Expected.Content)
+	_, now, nowKnown := versionFormat(present.Content)
+	if !known || !endKnown || !nowKnown {
+		return file, nil
+	}
+	if end.encoding == now.encoding {
+		file.encoding = target.encoding
+	}
+	// A single line has no ending to go back to.
+	if target.lines != end.lines && end.lines == now.lines && strings.Contains(before, "\n") {
+		file.content, file.eol = textfile.WithLineEndingsOf(before, text)
+	}
+	return file, nil
+}
+
+type fileFormat struct {
+	encoding string
+	lines    lineFormat
+}
+
+type lineFormat struct {
+	eol   string
+	mixed bool
+}
+
+// versionFormat reads the text and format of a retained version. UTF-16 without
+// a byte order mark does not name itself, so its format is not known.
+func versionFormat(raw []byte) (string, fileFormat, bool) {
+	text, detection, err := textfile.Decode(raw, textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes))
+	if err != nil {
+		return "", fileFormat{}, false
+	}
+	_, eol, mixed := normalizeEOL(text)
+	return text, fileFormat{detection.Encoding, lineFormat{eol, mixed}}, true
 }
 
 func (w semanticRewinder) semanticRewindUndos(ctx context.Context, d *Document, sessionID string, anchors []string, epoch int64) ([]semanticRewindUndo, error) {

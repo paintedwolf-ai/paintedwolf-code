@@ -83,6 +83,9 @@ type DocumentReplica struct {
 // HoldsDraft reports whether the document carries text the file does not.
 func (d *Document) HoldsDraft() bool { return d.Dirty || d.HeldAgentVersionID != "" }
 
+// IsItsFile reports whether the document's text is the file on disk as saved.
+func (d *Document) IsItsFile() bool { return !d.Dirty && !d.Diverged && !d.Absent }
+
 // MutationStatus is the journal state of one editor_mutations row.
 type MutationStatus string
 

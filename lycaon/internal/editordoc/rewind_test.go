@@ -1,6 +1,9 @@
 package editordoc
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -8,11 +11,63 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// rewindFixture holds a chat whose agent changed the first line of a file
+// before a person changed and saved the second.
+type rewindFixture struct {
+	agentFixture
+	ledger    *sourceledger.Store
+	rewind    *sourcerewind.Service
+	document  *Document
+	sessionID string
+	anchors   []string
+}
+
+func (f rewindFixture) prepare(t *testing.T) (*sourcerewind.Operation, error) {
+	return f.rewind.Prepare(t.Context(), f.project, f.sessionID, f.anchors)
+}
+
+func newRewindFixture(t *testing.T, before string, write func(*AgentEdit), chosen *lineEndings) rewindFixture {
+	t.Helper()
+	f, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": before})
+	ctx := t.Context()
+	sessionID, anchor := "chat-1", uuid.NewString()
+	testdbseed.InsertSession(t, f.store.db, sessionID, f.project.ID)
+	sessions := sessionstore.NewSQL(f.store.db.(db.ReadHandle))
+	testutil.FailErr(t, "append selected ask", sessions.Transcript.AppendMessages(ctx, sessionID, api.Message{ID: anchor, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "change the first line"}))
+	request := agentEdit(f.open(t, "a.txt"), "one agent\ntwo\nthree\n")
+	request.Turn = 1
+	if write != nil {
+		write(&request)
+	}
+	result, err := f.service.ApplyAgentEdit(ctx, request)
+	testutil.FailErr(t, "agent edit", err)
+	if !result.Saved {
+		t.Fatal("agent change did not reach disk")
+	}
+	d := result.Document
+	if chosen == nil {
+		chosen = &lineEndings{eol: d.EOL, mixed: d.MixedEOL}
+	}
+	d, err = f.service.ReplaceSnapshot(ctx, d.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision}, Content: "one agent\ntwo human\nthree\n", EOL: chosen.eol, MixedEOL: chosen.mixed})
+	testutil.FailErr(t, "human edit", err)
+	d, err = f.service.Save(ctx, f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
+	testutil.FailErr(t, "save human edit", err)
+	return rewindFixture{agentFixture: f, ledger: ledger, document: d, sessionID: sessionID, anchors: []string{anchor},
+		rewind: &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: projectsource.NewSourceMutationService(f.store.db, ledger), Documents: f.service}}
+}
+
+type lineEndings struct {
+	eol   string
+	mixed bool
+}
 
 func TestSourceRewindSelectivelyUndoesAgentTextAndPreservesSavedHumanText(t *testing.T) {
 	for name, untouched := range map[string]string{"one ending": "three\n", "mixed endings": "three\r\n"} {
@@ -20,28 +75,55 @@ func TestSourceRewindSelectivelyUndoesAgentTextAndPreservesSavedHumanText(t *tes
 	}
 }
 
-func rewindsAgentTextBetweenHumanEdits(t *testing.T, untouched string) {
-	f, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": "one\ntwo\n" + untouched})
-	ctx := t.Context()
-	sessionID := "chat-1"
-	anchor := uuid.NewString()
-	testdbseed.InsertSession(t, f.store.db, sessionID, f.project.ID)
-	sessions := sessionstore.NewSQL(f.store.db.(db.ReadHandle))
-	testutil.FailErr(t, "append selected ask", sessions.Transcript.AppendMessages(ctx, sessionID, api.Message{ID: anchor, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "change the first line"}))
-	d := f.open(t, "a.txt")
-	request := agentEdit(d, "one agent\ntwo\nthree\n")
-	request.Turn = 1
-	result, err := f.service.ApplyAgentEdit(ctx, request)
-	testutil.FailErr(t, "agent edit", err)
-	if !result.Saved {
-		t.Fatal("agent change did not reach disk")
+// Undoing a turn takes back the encoding and line endings it gave the file, and
+// leaves those a person chose after it.
+func TestSourceRewindUndoesTheFormatOfTheFileWithItsText(t *testing.T) {
+	const undone = "one\ntwo human\nthree\n"
+	crlf := "one agent\r\ntwo\r\nthree\r\n"
+	for name, tc := range map[string]struct {
+		before, written, encoding string
+		chosen                    *lineEndings
+		want                      string
+	}{
+		"converted":               {"one\ntwo\nthree\n", crlf, textfile.UTF16LEBOM, nil, undone},
+		"mixed endings made one":  {"one\ntwo\nthree\r\n", crlf, textfile.UTF8, nil, "one\ntwo human\nthree\r\n"},
+		"person chose afterwards": {"one\ntwo\nthree\r\n", crlf, textfile.UTF8, &lineEndings{eol: "lf"}, undone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRewindFixture(t, tc.before, func(edit *AgentEdit) { edit.Content, edit.Encoding = tc.written, tc.encoding }, tc.chosen)
+			plan, err := f.prepare(t)
+			testutil.FailErr(t, "preview the undo", err)
+			if len(plan.Files) != 1 || string(plan.Files[0].Target.Content) != tc.want {
+				t.Fatalf("plan=%+v", plan)
+			}
+		})
 	}
-	d = result.Document
-	d, err = f.service.ReplaceSnapshot(ctx, d.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision}, Content: "one agent\ntwo human\nthree\n", EOL: "lf", MixedEOL: d.MixedEOL})
-	testutil.FailErr(t, "human edit", err)
-	d, err = f.service.Save(ctx, f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
-	testutil.FailErr(t, "save human edit", err)
-	service := &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: projectsource.NewSourceMutationService(f.store.db, ledger), Documents: f.service}
+}
+
+// A document that still counts as deleted does not hold the file that came
+// back, so nothing is undone in that file until it is read again.
+func TestSourceRewindLeavesAFileTheDocumentHasNotReadAgain(t *testing.T) {
+	f := newRewindFixture(t, "one\ntwo\nthree\r\n", nil, nil)
+	content := f.disk(t, "a.txt")
+	testutil.FailErr(t, "delete the file", os.Remove(filepath.Join(f.root, "a.txt")))
+	testutil.FailErr(t, "observe the deletion", f.service.ObserveExternal(t.Context(), f.project, nil))
+	f.write(t, "a.txt", content)
+	var blocked *sourceledger.RewindBlockedError
+	if plan, err := f.prepare(t); !errors.As(err, &blocked) {
+		t.Fatalf("undone in a file nobody read: %+v, %v", plan, err)
+	}
+	testutil.FailErr(t, "observe the file", f.service.ObserveExternal(t.Context(), f.project, nil))
+	plan, err := f.prepare(t)
+	testutil.FailErr(t, "preview the undo", err)
+	if len(plan.Files) != 1 || string(plan.Files[0].Target.Content) != "one\ntwo human\nthree\r\n" {
+		t.Fatalf("plan=%+v", plan)
+	}
+}
+
+func rewindsAgentTextBetweenHumanEdits(t *testing.T, untouched string) {
+	fixture := newRewindFixture(t, "one\ntwo\n"+untouched, nil, nil)
+	f, ledger, service, d := fixture.agentFixture, fixture.ledger, fixture.rewind, fixture.document
+	ctx, sessionID, anchor := t.Context(), fixture.sessionID, fixture.anchors[0]
 	plan, err := service.Prepare(ctx, f.project, sessionID, []string{anchor})
 	testutil.FailErr(t, "preview selective rewind", err)
 	if len(plan.Files) != 1 || string(plan.Files[0].Target.Content) != "one\ntwo human\n"+untouched {

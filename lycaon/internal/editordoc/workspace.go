@@ -197,6 +197,10 @@ func (o documentOpener) openAbsentDocument(ctx context.Context, p *project.Proje
 	if current.ProjectID != p.ID || current.BranchID != branch || current.RootID != rootID || current.Path != rel {
 		return nil, projectsource.ErrSourceNotFound
 	}
+	// A save may have recreated the file while this waited for its lock.
+	if _, err := projectsource.ResolveAbsentSourcePath(p, rootID, path); err != nil {
+		return nil, err
+	}
 	d = current
 	if err := s.markAbsent(ctx, d); err != nil {
 		return nil, err
