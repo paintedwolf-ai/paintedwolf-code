@@ -26,6 +26,8 @@ type BoundDir struct {
 	includeHidden bool
 	closed        bool
 	listErr       error
+	// physical is the address the folder had when it was opened.
+	physical string
 }
 
 // OpenDir admits and holds a directory without reading its membership.
@@ -127,6 +129,7 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 		return BoundPath{}, invalidOperand(name, "expected an immediate directory entry")
 	}
 	child := d.dir.Child(name)
+	d.observeChild(name)
 	if !d.VisibleChild(name) {
 		return child, PathOperationError(child.Resolved.DisplayPath, fs.ErrNotExist)
 	}
@@ -184,6 +187,7 @@ func (d *BoundDir) BindChild(name string) (BoundPath, error) {
 		return BoundPath{}, invalidOperand(name, "expected an immediate directory entry")
 	}
 	child := d.dir.Child(name)
+	d.observeChild(name)
 	if !d.VisibleChild(name) {
 		return child, PathOperationError(child.Resolved.DisplayPath, fs.ErrNotExist)
 	}
@@ -201,6 +205,7 @@ func (d *BoundDir) StatBoundChild(child BoundPath, name string) (fseffect.EntryS
 
 // StatChildFollowed resolves a symlink child's target through the held root.
 func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error) {
+	observeRead(child.observe, child.Resolved.Abs)
 	st, err := d.root.Stat(child.exactRelative, true, child.admitRead)
 	if err != nil {
 		return fseffect.EntryStat{}, PathOperationError(child.Resolved.DisplayPath, err)

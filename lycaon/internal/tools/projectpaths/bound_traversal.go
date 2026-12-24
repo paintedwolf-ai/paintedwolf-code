@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathreads"
 )
 
 func bindOpenDirectory(p BoundPath, root *fseffect.ReadRoot, ownsRoot bool, file *os.File) (*BoundDir, error) {
@@ -36,7 +37,10 @@ func bindOpenDirectory(p BoundPath, root *fseffect.ReadRoot, ownsRoot bool, file
 	if !info.IsDir() {
 		return fail(&fs.PathError{Op: "readdir", Path: p.Resolved.DisplayPath, Err: errors.New("not a directory")})
 	}
-	return &BoundDir{dir: p, root: root, ownsRoot: ownsRoot, file: file}, nil
+	if p.observe != nil {
+		p.observe(pathreads.Listing, actual)
+	}
+	return &BoundDir{dir: p, root: root, ownsRoot: ownsRoot, file: file, physical: actual}, nil
 }
 
 // OpenChildDirectory retains one immediate child's directory under the same authority.

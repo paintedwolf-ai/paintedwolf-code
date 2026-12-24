@@ -34,7 +34,7 @@ func AdmitLinkTargetRoots(linkAbs, target string, roots []string) error {
 	if !filepath.IsAbs(address) {
 		address = filepath.Dir(linkAbs) + string(filepath.Separator) + address
 	}
-	resolved, err := prospectiveLinkTarget(address)
+	resolved, err := prospectiveLinkTarget(address, func(string) {})
 	if err != nil {
 		return err
 	}
@@ -51,7 +51,9 @@ func AdmitLinkTargetRoots(linkAbs, target string, roots []string) error {
 	return &PathError{Code: policycode.SurveyPathEscape, Operand: target, Cause: errors.New("symbolic link target is outside attached roots and session scratch")}
 }
 
-func prospectiveLinkTarget(address string) (string, error) {
+// prospectiveLinkTarget resolves every link on the way to address and shows each
+// to visit. The address itself may be missing.
+func prospectiveLinkTarget(address string, visit func(link string)) (string, error) {
 	if !filepath.IsAbs(address) {
 		return "", fmt.Errorf("symbolic link target must resolve to an absolute path")
 	}
@@ -82,6 +84,7 @@ func prospectiveLinkTarget(address string) (string, error) {
 			current = candidate
 			continue
 		}
+		visit(candidate)
 		links++
 		if links > 40 {
 			return "", fmt.Errorf("symbolic link target has too many links")

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -52,6 +53,8 @@ type BoundPath struct {
 	protectLink   func(func(os.FileInfo) bool) error
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
+	// observe sees what a program is about to read; nil without an observer.
+	observe func(pathreads.Kind, string)
 }
 
 // Validate rejects a root replaced since binding. Descriptor-relative effect
@@ -259,6 +262,8 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 		resolved, err = ResolveRead(ctx, nil, p.context, modelPath)
 	}
 	if err != nil {
+		// The refusal is part of the result, and another file there can lift it.
+		observeRead(pathreads.Observer(ctx), modelPath)
 		if inCommand {
 			err = markCommandAddressReject(err)
 		}
@@ -296,12 +301,16 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 		return BoundPath{}, err
 	}
 	bound := BoundPath{Resolved: resolved, rootIdentity: identity, rootInfo: rootInfo, exactRelative: relative}
+	if !write {
+		observeRead(pathreads.Observer(ctx), resolved.Abs)
+	}
 	return p.bindAuthority(ctx, bound, write), nil
 }
 
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
+	bound.observe = pathreads.Observer(ctx)
 	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
