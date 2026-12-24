@@ -122,7 +122,7 @@ func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session
 func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
 	return s.authority, s.err
 }
-func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool) {
+func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, bool) {
 	return "job", 1, api.WorkerStatusRunning, true
 }
 
@@ -135,7 +135,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		t.Helper()
 		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
 		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
-		got, ok := service.databaseAssignment(t.Context(), &worker)
+		got, ok := service.databaseAssignment(t.Context(), &worker, "")
 		if !ok || got.owner != source.root.ID || got.mode != source.root.Mode {
 			t.Fatalf("lost verified owner %+v", got)
 		}
@@ -166,7 +166,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		change(&invalid)
 		s := New(&invalid)
 		s.BindDatabaseWorkers(&invalid)
-		if _, ok := s.databaseAssignment(t.Context(), &worker); ok {
+		if _, ok := s.databaseAssignment(t.Context(), &worker, ""); ok {
 			t.Fatal("inconsistent or unavailable root admitted")
 		}
 	}

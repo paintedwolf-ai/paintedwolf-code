@@ -683,7 +683,7 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 		},
 		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
 			deniedCalls = append(deniedCalls, slices.Clone(kinds))
-			return errors.New("denied")
+			return recordrelations.ErrAskDenied
 		},
 	}
 	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
@@ -746,7 +746,7 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 		},
 		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
 			seqDenied = append(seqDenied, slices.Clone(kinds))
-			return errors.New("denied")
+			return recordrelations.ErrAskDenied
 		},
 	}
 	_, err = shell.Run(t.Context(), shell.Invocation{
