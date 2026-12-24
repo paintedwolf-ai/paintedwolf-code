@@ -107,7 +107,7 @@ def cache_advisories(environment):
     state = {} if root is None else read_state(root / STATE)
     if state.get("failure"):
         yield {"code": "go_cache_trim_failed", "cache": str(root), "checked_at": state["checked_at"],
-               "summary": f"The last trim of the Go cache failed, so nothing is removed: {state['failure']}"}
+               "summary": f"The last trim of the Go cache failed: {state['failure']}"}
     if state.get("over_budget"):
         gib = 1024 ** 3
         started = state["oldest_operation_started_at"]
