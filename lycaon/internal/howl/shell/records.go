@@ -30,7 +30,9 @@ type RecordRequestHost struct {
 	Relations []recordrelations.Relation
 	// IDMinter allocates IDs for host-owned ID columns. It never reuses one.
 	IDMinter func(ctx context.Context, relation, column string) (any, error)
-	// Approve reviews a commit's requests. It is synchronous and does not wait
+	// Preparers complete requests before their approval, by service.
+	Preparers map[string]recordcommits.Preparer
+	// Approve reviews a commit's complete requests. It is synchronous and does not wait
 	// for a person.
 	Approve func(context.Context, []recordrelations.WriteRequest) error
 }
@@ -38,7 +40,8 @@ type RecordRequestHost struct {
 // AdmitsWrites reports whether the session's mode and the kind of call allow
 // record writes. The actor's Reach decides which.
 func (h *RecordRequestHost) AdmitsWrites() bool {
-	return h != nil && h.Store != nil && h.Context.AdmitsWrite() && h.Mode == recordrelations.WriteModeNormal
+	return h != nil && h.Store != nil && h.Context.AdmitsWrite() &&
+		(h.Mode == recordrelations.WriteModeNormal || h.Mode == recordrelations.WriteModeAsk)
 }
 
 // writable returns the relations an actor with reach may write, by name.
@@ -52,7 +55,7 @@ func (h *RecordRequestHost) writable(reach *recordrelations.Reach) map[string]re
 	}
 	out := map[string]recordrelations.Relation{}
 	for _, rel := range relations {
-		if reach.MayWrite(rel) {
+		if reach.MayWrite(rel, h.Mode) {
 			out[admit.Fold(string(rel.Name))] = rel
 		}
 	}
@@ -109,8 +112,9 @@ func (r *RecordRequests) bind(records *recordsql.Module, main *Lease, readonly b
 	return writable
 }
 
-// approved returns a transaction's requests once they are approved.
-func (r *RecordRequests) approved(ctx context.Context, operationID string, requests []recordrelations.WriteRequest) ([]recordrelations.WriteRequest, error) {
+// approved completes a transaction's requests and returns them once they are
+// approved.
+func (r *RecordRequests) approved(ctx context.Context, operationID string, requests []recordrelations.WriteRequest) (*recordcommits.Proposal, error) {
 	if len(requests) == 0 {
 		return nil, nil
 	}
@@ -120,17 +124,17 @@ func (r *RecordRequests) approved(ctx context.Context, operationID string, reque
 	if operationID == "" {
 		return nil, fail(Admission, "a record write requires operation identity")
 	}
+	proposal, err := r.call.Propose(ctx, operationID, requests, r.host.Preparers)
+	if err != nil {
+		return nil, recordFailure(err)
+	}
 	if r.host.Approve == nil {
-		return requests, nil
+		return proposal, nil
 	}
-	shown := make([]recordrelations.WriteRequest, len(requests))
-	for i, request := range requests {
-		shown[i] = request.Clone()
-	}
-	err := r.host.Approve(ctx, shown)
+	err = r.host.Approve(ctx, proposal.Requests())
 	switch {
 	case err == nil:
-		return requests, nil
+		return proposal, nil
 	case errors.Is(err, ErrReviewDenied), Kind(err) == ReviewDenied:
 		return nil, classify(ReviewDenied, err)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -205,19 +209,19 @@ func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, fai
 // commitRequests applies the requests of a transaction that changed no root.
 // SQLite has committed first, because a deferred constraint on a TEMP table can
 // still refuse the transaction.
-func (s *workspaceStore) commitRequests(ctx context.Context, requests []recordrelations.WriteRequest) (*recordcommits.Record, error) {
-	if len(requests) == 0 {
+func (s *workspaceStore) commitRequests(ctx context.Context, proposal *recordcommits.Proposal) (*recordcommits.Record, error) {
+	if proposal == nil {
 		return nil, nil
 	}
-	record, err := s.in.Records.call.Commit(ctx, s.in.OperationID, requests)
+	record, err := s.in.Records.call.Commit(ctx, proposal)
 	return &record, err
 }
 
-func (s *workspaceStore) prepareRequests(ctx context.Context, generation int64, requests []recordrelations.WriteRequest) (*recordcommits.Pending, error) {
-	if len(requests) == 0 {
+func (s *workspaceStore) prepareRequests(ctx context.Context, generation int64, proposal *recordcommits.Proposal) (*recordcommits.Pending, error) {
+	if proposal == nil {
 		return nil, nil
 	}
-	pending, err := s.in.Records.call.Prepare(ctx, s.in.OperationID, s.leases["main"].RootID, generation, requests)
+	pending, err := s.in.Records.call.Prepare(ctx, proposal, s.leases["main"].RootID, generation)
 	if errors.Is(err, recordcommits.ErrUncertain) {
 		s.unsettled = err
 	}

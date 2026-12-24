@@ -34,10 +34,17 @@ func (r scriptedRoot) Verdict(ctx context.Context, _ string, _ int64) (recordcom
 
 func (scriptedRoot) Release() {}
 
+func propose(t *testing.T, call *recordcommits.Call, operation string) *recordcommits.Proposal {
+	t.Helper()
+	p, err := call.Propose(context.Background(), operation, finding(operation), nil)
+	testutil.FailErr(t, "propose "+operation, err)
+	return p
+}
+
 func prepare(t *testing.T, b *recordcommitstest.Bench, session, operation string) (*recordcommits.Call, *recordcommits.Pending) {
 	t.Helper()
 	call := b.Store.Begin(session, "call-"+operation, "worker")
-	pending, err := call.Prepare(t.Context(), operation, "root", 1, finding(operation))
+	pending, err := call.Prepare(t.Context(), propose(t, call, operation), "root", 1)
 	testutil.FailErr(t, "prepare "+operation, err)
 	return call, pending
 }
@@ -76,10 +83,12 @@ func TestHeldCommitEndsAtItsDeadline(t *testing.T) {
 	b.After = recordcommitstest.Expired
 	b.Open()
 	_, pending := prepare(t, b, "s", "first")
-	if _, err := b.Store.Begin("s", "second", "worker").Commit(t.Context(), "second", finding("second")); !errors.Is(err, recordcommits.ErrHeld) || b.Records("second") != 0 {
+	second := b.Store.Begin("s", "second", "worker")
+	if _, err := second.Commit(t.Context(), propose(t, second, "second")); !errors.Is(err, recordcommits.ErrHeld) || b.Records("second") != 0 {
 		t.Fatalf("held commit: %v with %d records", err, b.Records("second"))
 	}
-	_, err := b.Store.Begin("other", "beside", "worker").Commit(t.Context(), "beside", finding("beside"))
+	beside := b.Store.Begin("other", "beside", "worker")
+	_, err := beside.Commit(t.Context(), propose(t, beside, "beside"))
 	testutil.FailErr(t, "another session", err)
 	_, err = pending.Finish(t.Context(), recordcommits.RootCommitted)
 	testutil.FailErr(t, "finish", err)
@@ -127,8 +136,10 @@ func TestEndOfAHoldWakesTheWaitingCommit(t *testing.T) {
 					b.Open()
 					_, pending := prepare(t, b, "s", "held")
 					done := make(chan error, 1)
+					call := b.Store.Begin("s", "waiting", "worker")
+					waiting := propose(t, call, "waiting")
 					go func() {
-						_, err := b.Store.Begin("s", "waiting", "worker").Commit(context.Background(), "waiting", finding("waiting"))
+						_, err := call.Commit(context.Background(), waiting)
 						done <- err
 					}()
 					<-held

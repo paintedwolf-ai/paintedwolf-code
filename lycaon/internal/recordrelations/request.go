@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // RequestOp is the row operation a request asks for.
@@ -33,6 +35,11 @@ type WriteRequest struct {
 	ID      any
 	Settles SettlePoint
 	Effect  EffectClass
+	// Position is the request's place among the requests of its commit, from 1.
+	Position int
+	// Prepared is the complete form its service gave the request before it was
+	// approved. The approval shows it and the service applies it unchanged.
+	Prepared json.RawMessage
 }
 
 // Clone returns a copy that shares no memory with r.
@@ -41,6 +48,7 @@ func (r WriteRequest) Clone() WriteRequest {
 	r.Values = CloneRow(r.Values)
 	r.Before = CloneRow(r.Before)
 	r.ID = CloneScalar(r.ID)
+	r.Prepared = bytes.Clone(r.Prepared)
 	return r
 }
 
@@ -63,13 +71,15 @@ type storedRequest struct {
 	ID       *Scalar           `json:"id,omitempty"`
 	Settles  SettlePoint       `json:"settles"`
 	Effect   EffectClass       `json:"effect,omitempty"`
+	Position int               `json:"position"`
+	Prepared json.RawMessage   `json:"prepared,omitempty"`
 }
 
 // EncodeRequests stores requests in the order the statements ran.
 func EncodeRequests(reqs []WriteRequest) ([]byte, error) {
 	stored := make([]storedRequest, len(reqs))
 	for i, r := range reqs {
-		s := storedRequest{Relation: r.Relation, Service: r.Service, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Effect: r.Effect}
+		s := storedRequest{Relation: r.Relation, Service: r.Service, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Effect: r.Effect, Position: r.Position, Prepared: r.Prepared}
 		var err error
 		if s.Values, err = encodeRow(r.Values); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Relation, err)
@@ -108,7 +118,7 @@ func DecodeRequests(raw []byte) ([]WriteRequest, error) {
 		default:
 			return nil, fmt.Errorf("unknown request operation %q", s.Op)
 		}
-		r := WriteRequest{Relation: s.Relation, Service: s.Service, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Effect: s.Effect}
+		r := WriteRequest{Relation: s.Relation, Service: s.Service, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Effect: s.Effect, Position: s.Position, Prepared: s.Prepared}
 		var err error
 		if r.Values, err = decodeRow(s.Values); err != nil {
 			return nil, err
@@ -154,6 +164,66 @@ func decodeRow(in map[string]Scalar) (map[string]any, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+// RequestRefusedError is a refusal with a declared policy code. It refuses the
+// whole commit and names the request it is about.
+type RequestRefusedError struct {
+	Relation Name            `json:"relation"`
+	Position int             `json:"position"`
+	Code     policycode.Code `json:"code"`
+	Data     map[string]any  `json:"data,omitempty"`
+}
+
+func (e *RequestRefusedError) Error() string {
+	return fmt.Sprintf("request %d to %s refused (%s)", e.Position, e.Relation, e.Code)
+}
+
+// RejectCode returns the policy code.
+func (e *RequestRefusedError) RejectCode() policycode.Code { return e.Code }
+
+// RejectData returns the code's facts and the row they are about.
+func (e *RequestRefusedError) RejectData() map[string]any {
+	data := maps.Clone(e.Data)
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["database_relation"], data["database_row"] = string(e.Relation), e.Position
+	return data
+}
+
+// UnmarshalJSON restores a stored refusal with its whole numbers as integers.
+func (e *RequestRefusedError) UnmarshalJSON(raw []byte) error {
+	type stored RequestRefusedError
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode((*stored)(e)); err != nil {
+		return err
+	}
+	for k, v := range e.Data {
+		e.Data[k] = plainNumbers(v)
+	}
+	return nil
+}
+
+func plainNumbers(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			return n
+		}
+		f, _ := x.Float64()
+		return f
+	case []any:
+		for i := range x {
+			x[i] = plainNumbers(x[i])
+		}
+	case map[string]any:
+		for k := range x {
+			x[k] = plainNumbers(x[k])
+		}
+	}
+	return v
 }
 
 // HostOwnedError reports a write that named a host-owned column or rowid alias

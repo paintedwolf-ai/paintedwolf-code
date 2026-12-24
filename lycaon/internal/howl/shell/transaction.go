@@ -212,7 +212,7 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if ref, refused := s.copyState.Refused(); refused {
 		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, ref))
 	}
-	records, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, s.records.StagedRequests())
+	proposal, err := s.store.in.Records.approved(ctx, s.store.in.OperationID, s.records.StagedRequests())
 	if err != nil {
 		return s.rollbackAfter(ctx, err)
 	}
@@ -242,7 +242,7 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return s.keepRecord(s.store.commitRequests(ctx, records))
+		return s.keepRecord(s.store.commitRequests(ctx, proposal))
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -257,7 +257,7 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		return err
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
-	pending, err := s.store.prepareRequests(ctx, commit.Generation, records)
+	pending, err := s.store.prepareRequests(ctx, commit.Generation, proposal)
 	if err != nil {
 		return s.rollbackAfter(ctx, err)
 	}

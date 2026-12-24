@@ -34,6 +34,8 @@ type Bench struct {
 	// Refuse decides a service's requests when it returns a typed refusal.
 	Refuse func(service string, requests []recordrelations.WriteRequest) error
 	After  recordcommits.After
+	// Serve replaces a service with one that wraps it.
+	Serve func(name string, base recordcommits.Service) recordcommits.Service
 	// Missing names services the host does not have.
 	Missing map[string]bool
 	Store   *recordcommits.Store
@@ -88,6 +90,9 @@ func (b *Bench) NewStore() *recordcommits.Store {
 	for _, name := range []string{Findings, Resources} {
 		if !b.Missing[name] {
 			services[name] = service{b, name}
+			if b.Serve != nil {
+				services[name] = b.Serve(name, services[name])
+			}
 		}
 	}
 	return recordcommits.New(b.handle, db.New(b.handle), recordcommits.Options{Services: services, Roots: b.Roots, After: b.After})
@@ -105,11 +110,13 @@ func (s service) Validate(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, 
 	return s.b.Refuse(s.name, requests)
 }
 
-func (s service) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, requests []recordrelations.WriteRequest) (int64, error) {
-	for _, r := range requests {
+func (s service) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
+	rows := make([]recordcommits.RowResult, len(requests))
+	for i, r := range requests {
+		rows[i] = recordcommits.RowResult{RowID: rowName(r), Changed: true}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO bench_effects (session_id, operation_id, service, op, row) VALUES (?,?,?,?,?)`,
 			c.SessionID, c.OperationID, s.name, string(r.Op), rowName(r)); err != nil {
-			return 0, err
+			return nil, err
 		}
 		if s.name != Findings {
 			continue
@@ -124,10 +131,10 @@ func (s service) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, 
 			_, err = tx.ExecContext(ctx, `DELETE FROM bench_findings WHERE finding_id=?`, r.Before["finding_id"])
 		}
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
-	return int64(len(requests)), nil
+	return rows, nil
 }
 
 func rowName(r recordrelations.WriteRequest) string {

@@ -61,6 +61,16 @@ func WriteModes() []WriteMode {
 	return slices.Clone(allWriteModes)
 }
 
+// admits reports whether op may be asked for at all in mode m.
+func (m WriteMode) admits(op WriteOperation) bool {
+	return m == WriteModeNormal || m == WriteModeAsk && op.Ask != AskNone
+}
+
+// opens reports whether mode m leaves any operation of w to ask for.
+func (m WriteMode) opens(w *WriteSpec) bool {
+	return m == WriteModeNormal || w != nil && slices.ContainsFunc(w.Operations, m.admits)
+}
+
 // ValidWriteMode reports whether m is one of the closed session write modes.
 func ValidWriteMode(m WriteMode) bool {
 	return slices.Contains(allWriteModes, m)
@@ -236,12 +246,12 @@ func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalRea
 	return ""
 }
 
-// MayWrite reports whether some operation on rel is open to this actor. The
-// rows it may change are decided for each row.
-func (r Reach) MayWrite(rel Relation) bool {
+// MayWrite reports whether some operation on rel is open to this actor in
+// mode. The rows it may change are decided for each row.
+func (r Reach) MayWrite(rel Relation, mode WriteMode) bool {
 	return rel.Write != nil && slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
 		_, owns := r.matchWriteOwner(op.Owner, nil)
-		return owns && r.operationRefusal(rel, op) == ""
+		return owns && mode.admits(op) && r.operationRefusal(rel, op) == ""
 	})
 }
 
@@ -254,7 +264,7 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteAttempt) WriteDecision {
 	if !req.Context.AdmitsWrite() {
 		return refuse(ReasonContextNotAllowed, "")
 	}
-	if req.Mode != WriteModeNormal {
+	if !req.Mode.opens(rel.Write) {
 		return refuse(ReasonReadOnlyMode, "")
 	}
 	if rel.Write == nil {
@@ -266,6 +276,9 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteAttempt) WriteDecision {
 	op, reason, ok := rel.Write.ResolveOperation(req.Form, req.Columns, req.Values)
 	if !ok {
 		return refuse(reason, "")
+	}
+	if !req.Mode.admits(op) {
+		return refuse(ReasonReadOnlyMode, "")
 	}
 	if reason := r.operationRefusal(rel, op); reason != "" {
 		return refuse(reason, "")

@@ -47,14 +47,30 @@ const (
 	StatusDiscarded Status = "discarded"
 )
 
+// RowResult is what became of one request.
+type RowResult struct {
+	Relation recordrelations.Name `json:"relation"`
+	RowID    string               `json:"row_id,omitempty"`
+	// Changed is false when the row already held what was asked for.
+	Changed bool `json:"changed"`
+	// Outcome, Round and JobID are the columns the host gave the row, on a
+	// relation that has them.
+	Outcome string `json:"outcome,omitempty"`
+	Round   int64  `json:"round,omitempty"`
+	JobID   string `json:"job_id,omitempty"`
+}
+
 // Outcome is the recorded decision about one part of a commit.
 type Outcome struct {
-	Status   Status `json:"status"`
-	Rows     int64  `json:"rows,omitempty"`
-	Relation string `json:"relation,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	RowID    string `json:"row_id,omitempty"`
-	Column   string `json:"column,omitempty"`
+	Status Status `json:"status"`
+	// Rows are the results of the part's requests, in their order.
+	Rows     []RowResult `json:"rows,omitempty"`
+	Relation string      `json:"relation,omitempty"`
+	Reason   string      `json:"reason,omitempty"`
+	RowID    string      `json:"row_id,omitempty"`
+	Column   string      `json:"column,omitempty"`
+	// Refused is a refusal with a policy code.
+	Refused *recordrelations.RequestRefusedError `json:"refused,omitempty"`
 	// By is the person who discarded the record.
 	By string `json:"by,omitempty"`
 }
@@ -71,6 +87,10 @@ func refusal(err error) *Outcome {
 	if errors.As(err, &invalid) {
 		return &Outcome{Status: StatusRefused, Relation: invalid.Table, Reason: invalid.Reason, RowID: invalid.RowID}
 	}
+	var coded *recordrelations.RequestRefusedError
+	if errors.As(err, &coded) {
+		return &Outcome{Status: StatusRefused, Relation: string(coded.Relation), Refused: coded}
+	}
 	return nil
 }
 
@@ -78,6 +98,9 @@ func refusal(err error) *Outcome {
 func (o *Outcome) Err() error {
 	if o == nil || o.Status != StatusRefused {
 		return nil
+	}
+	if o.Refused != nil {
+		return o.Refused
 	}
 	if o.Column != "" {
 		return &recordrelations.HostOwnedError{Table: o.Relation, Column: o.Column}

@@ -203,6 +203,21 @@ var validEffectClasses = []EffectClass{
 	EffectCredential,
 }
 
+// AskRule says what an operation admits while the session may only read.
+type AskRule string
+
+const (
+	// AskNone admits nothing.
+	AskNone AskRule = ""
+	// AskReadScope admits a row that the service proves read-only when it
+	// prepares the request.
+	AskReadScope AskRule = "read_scope"
+	// AskAllowed admits every row, because the operation only ends work.
+	AskAllowed AskRule = "allowed"
+)
+
+var validAskRules = []AskRule{AskNone, AskReadScope, AskAllowed}
+
 // WriteDiscriminator selects between operations on the same relation and form
 // by a closed set of typed string values on an agent column (for example
 // secret vs ordinary user questions).
@@ -221,6 +236,7 @@ type WriteOperation struct {
 	Settles       SettlePoint         `yaml:"settles"`
 	Service       string              `yaml:"service"`
 	Effect        EffectClass         `yaml:"effect"`
+	Ask           AskRule             `yaml:"ask,omitempty"`
 	StableKey     []string            `yaml:"stable_key,omitempty"`
 	IDColumn      string              `yaml:"id_column,omitempty"`
 	Defaults      map[string]any      `yaml:"defaults,omitempty"`
@@ -550,6 +566,9 @@ func validateWriteOperation(op *WriteOperation, cols map[string]WriteColumnSpec)
 	}
 	if !slices.Contains(validEffectClasses, op.Effect) {
 		return fmt.Errorf("write operation %q has unknown effect class %q", op.ID, op.Effect)
+	}
+	if !slices.Contains(validAskRules, op.Ask) {
+		return fmt.Errorf("write operation %q has unknown ask rule %q", op.ID, op.Ask)
 	}
 	if op.IDColumn != "" {
 		spec, ok := cols[op.IDColumn]

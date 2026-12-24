@@ -1,9 +1,11 @@
 package recordcommits
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -53,17 +55,73 @@ func (c *Call) next(operationID string) (Commit, error) {
 	return Commit{Key: Key{c.sessionID, operationID, c.positions[operationID]}, ToolCallID: c.id, Principal: c.principal}, nil
 }
 
-// Commit applies a commit that changed no root. A refusal rolls everything back
-// and leaves no record.
-func (c *Call) Commit(ctx context.Context, operationID string, requests []recordrelations.WriteRequest) (Record, error) {
+// Proposal is a commit whose requests are complete and wait for approval. What
+// is approved is what the store applies.
+type Proposal struct {
+	commit   Commit
+	requests []recordrelations.WriteRequest
+}
+
+// Requests returns a copy of the proposal's requests for the approval to show.
+func (p *Proposal) Requests() []recordrelations.WriteRequest {
+	out := make([]recordrelations.WriteRequest, len(p.requests))
+	for i, r := range p.requests {
+		out[i] = r.Clone()
+	}
+	return out
+}
+
+// Propose gives a commit its identity and completes its requests. It runs
+// outside every main transaction. A service without a preparer takes its
+// requests as the statements left them.
+func (c *Call) Propose(ctx context.Context, operationID string, requests []recordrelations.WriteRequest, preparers map[string]Preparer) (*Proposal, error) {
 	commit, err := c.next(operationID)
 	if err != nil {
-		return Record{}, err
+		return nil, err
 	}
+	p := &Proposal{commit: commit, requests: make([]recordrelations.WriteRequest, len(requests))}
+	for i, r := range requests {
+		p.requests[i] = r.Clone()
+		p.requests[i].Position = i + 1
+	}
+	for _, name := range servicesOf(p.requests) {
+		preparer := preparers[name]
+		if preparer == nil {
+			continue
+		}
+		own := ofService(p.requests, name)
+		prepared, err := preparer.Prepare(ctx, commit, own)
+		if err != nil {
+			return nil, err
+		}
+		if len(prepared) != len(own) {
+			return nil, fmt.Errorf("record service %q prepared %d of %d requests", name, len(prepared), len(own))
+		}
+		for i, r := range own {
+			p.requests[r.Position-1].Prepared = bytes.Clone(prepared[i])
+		}
+	}
+	return p, nil
+}
+
+func ofService(requests []recordrelations.WriteRequest, name string) []recordrelations.WriteRequest {
+	var own []recordrelations.WriteRequest
+	for _, r := range requests {
+		if r.Service == name {
+			own = append(own, r.Clone())
+		}
+	}
+	return own
+}
+
+// Commit applies a proposal that changed no root. A refusal rolls everything
+// back and leaves no record.
+func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
+	commit := p.commit
 	s := c.store
-	r := newRecord(commit, requests)
+	r := newRecord(commit, p.requests)
 	r.holder, r.fence = s.holder, 1
-	answered, err := s.whenFree(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
+	answered, err := s.whenFree(ctx, r, servicesOf(r.CommitRequests), func(q *db.Queries, tx *sql.Tx) error {
 		if err := s.validate(ctx, tx, commit, r.requests()); err != nil {
 			return err
 		}
@@ -80,9 +138,14 @@ func (c *Call) Commit(ctx context.Context, operationID string, requests []record
 		if err != nil {
 			return Record{}, err
 		}
+		s.wake(ctx, commit, r.CommitRequests, r.CommitOutcome)
 		return r, nil
 	}
-	return s.answer(ctx, r, err)
+	r, err = s.answer(ctx, r, err)
+	if err == nil {
+		s.wake(ctx, commit, r.CommitRequests, r.CommitOutcome)
+	}
+	return r, err
 }
 
 // answer reads the record when a commit's own answer was lost.
@@ -105,17 +168,14 @@ type Pending struct {
 	record Record
 }
 
-// Prepare records and validates the requests of a commit that also changes a
-// root. generation is the one the root's commit creates.
-func (c *Call) Prepare(ctx context.Context, operationID, rootID string, generation int64, requests []recordrelations.WriteRequest) (*Pending, error) {
-	commit, err := c.next(operationID)
-	if err != nil {
-		return nil, err
-	}
+// Prepare records and validates a proposal that also changes a root.
+// generation is the one the root's commit creates.
+func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generation int64) (*Pending, error) {
+	commit := p.commit
 	s := c.store
-	r := newRecord(commit, requests)
+	r := newRecord(commit, p.requests)
 	r.State, r.RootID, r.RootGeneration, r.holder, r.fence = Prepared, rootID, generation, s.holder, 1
-	answered, err := s.whenFree(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
+	answered, err := s.whenFree(ctx, r, nil, func(q *db.Queries, tx *sql.Tx) error {
 		if err := s.validate(ctx, tx, commit, r.requests()); err != nil {
 			return err
 		}
@@ -218,7 +278,7 @@ func (c *Call) End(ctx context.Context) ([]Record, error) {
 // decideCommit applies a prepared record's commit part and records the outcome,
 // in one transaction.
 func (s *Store) decideCommit(ctx context.Context, r Record) (Record, error) {
-	return s.decidePart(ctx, r, func(tx *sql.Tx, next *Record) (err error) {
+	next, err := s.decidePart(ctx, r, r.CommitRequests, func(tx *sql.Tx, next *Record) (err error) {
 		if r.commitPart {
 			next.CommitOutcome, err = s.settlePart(ctx, tx, r.Commit, r.requests(), r.CommitRequests)
 			if err != nil {
@@ -231,22 +291,30 @@ func (s *Store) decideCommit(ctx context.Context, r Record) (Record, error) {
 		next.State = next.nextState()
 		return nil
 	})
+	if err == nil {
+		s.wake(ctx, r.Commit, r.CommitRequests, next.CommitOutcome)
+	}
+	return next, err
 }
 
 // decideEnd applies a committed record's end part in the same way.
 func (s *Store) decideEnd(ctx context.Context, r Record) (Record, error) {
-	return s.decidePart(ctx, r, func(tx *sql.Tx, next *Record) (err error) {
+	next, err := s.decidePart(ctx, r, r.EndRequests, func(tx *sql.Tx, next *Record) (err error) {
 		next.EndOutcome, err = s.settlePart(ctx, tx, r.Commit, r.EndRequests, r.EndRequests)
 		next.State = Settled
 		return err
 	})
+	if err == nil {
+		s.wake(ctx, r.Commit, r.EndRequests, next.EndOutcome)
+	}
+	return next, err
 }
 
-func (s *Store) decidePart(ctx context.Context, r Record, settle func(tx *sql.Tx, next *Record) error) (Record, error) {
+func (s *Store) decidePart(ctx context.Context, r Record, part []recordrelations.WriteRequest, settle func(tx *sql.Tx, next *Record) error) (Record, error) {
 	defer s.announce()
 	next := r
 	next.SetAside = ""
-	answered, err := s.transact(ctx, func(q *db.Queries, tx *sql.Tx) error {
+	answered, err := s.transactGated(ctx, r.Commit, servicesOf(part), func(q *db.Queries, tx *sql.Tx) error {
 		if err := settle(tx, &next); err != nil {
 			return err
 		}
@@ -300,13 +368,7 @@ func (s *Store) validate(ctx context.Context, tx *sql.Tx, c Commit, requests []r
 		if service == nil {
 			return &ServiceError{Service: name}
 		}
-		var own []recordrelations.WriteRequest
-		for _, q := range requests {
-			if q.Service == name {
-				own = append(own, q.Clone())
-			}
-		}
-		if err := service.Validate(ctx, tx, c, own); err != nil {
+		if err := service.Validate(ctx, tx, c, ofService(requests, name)); err != nil {
 			return err
 		}
 	}
@@ -326,14 +388,20 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, c Commit, requests []reco
 		if service == nil {
 			return nil, &ServiceError{Service: name}
 		}
-		n, err := service.Apply(ctx, tx, c, run)
+		rows, err := service.Apply(ctx, tx, c, run)
 		if err != nil {
 			return nil, err
 		}
-		out.Rows += n
-	}
-	if out.Rows > 0 {
-		out.Status = StatusApplied
+		if len(rows) != len(run) {
+			return nil, fmt.Errorf("record service %q answered %d of %d requests", name, len(rows), len(run))
+		}
+		for i := range rows {
+			rows[i].Relation = run[i].Relation
+			if rows[i].Changed {
+				out.Status = StatusApplied
+			}
+		}
+		out.Rows = append(out.Rows, rows...)
 	}
 	return out, nil
 }
@@ -350,14 +418,15 @@ func servicesOf(requests []recordrelations.WriteRequest) []string {
 
 // whenFree runs fn in a transaction that found no earlier commit holding the
 // same services in this session. A held commit waits outside the transaction for
-// a record to move and then looks again. HoldWait is only its deadline.
-func (s *Store) whenFree(ctx context.Context, r Record, fn func(q *db.Queries, tx *sql.Tx) error) (answered bool, err error) {
+// a record to move and then looks again. HoldWait is only its deadline. gated
+// are the services whose gates each attempt holds.
+func (s *Store) whenFree(ctx context.Context, r Record, gated []string, fn func(q *db.Queries, tx *sql.Tx) error) (answered bool, err error) {
 	services := servicesOf(r.requests())
 	expired, stop := s.after(HoldWait)
 	defer stop()
 	for {
 		moved := s.movement()
-		answered, err = s.transact(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		answered, err = s.transactGated(ctx, r.Commit, gated, func(q *db.Queries, tx *sql.Tx) error {
 			if _, found, err := fetch(ctx, q, r.Key); err != nil {
 				return err
 			} else if found {

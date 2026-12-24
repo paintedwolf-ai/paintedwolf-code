@@ -5,16 +5,18 @@
 // A commit that also changes a root, or that asks for work at the end of the
 // call, leaves a record between its steps, and recovery finishes it from there.
 //
-// Lock order is the root's writer lease, then the main database, in every path
-// including recovery. Nothing here waits for another commit or for a lease
+// Lock order is the root's writer lease, then a service's gate, then the main
+// database, in every path including recovery. Nothing here waits for another commit or for a lease
 // while it holds a main-database transaction.
 package recordcommits
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -29,18 +31,42 @@ const HoldWait = 5 * time.Second
 
 // Service owns the rows of one or more writable relations. Both methods run
 // inside the store's transaction, and the store writes the outcome in the same
-// transaction. A typed refusal (recordrelations.RequestInvalidError or
-// HostOwnedError) is a decision about the request. Any other error decides
-// nothing.
+// transaction. A typed refusal (recordrelations.RequestInvalidError,
+// HostOwnedError or RequestRefusedError) is a decision about the request. Any
+// other error decides nothing.
+//
+// A request that was prepared carries its complete form. Both methods may find
+// that something changed since and refuse, and neither works it out again.
 //
 // A service with an effect outside the main database records the intent through
 // tx, keyed on the commit, and delivers it afterwards.
 type Service interface {
 	// Validate checks requests in statement order without changing a row.
 	Validate(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) error
-	// Apply changes the rows and returns how many it changed. Zero means the
-	// rows already held what was asked for.
-	Apply(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) (int64, error)
+	// Apply changes the rows and returns one result for each request, in order.
+	Apply(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) ([]RowResult, error)
+}
+
+// Preparer completes requests before they are approved. It belongs to the
+// tool call, whose session, mode and workspace decide what a request means.
+type Preparer interface {
+	// Prepare returns the complete form of each request, in order, and changes
+	// nothing. A typed refusal refuses the whole commit.
+	Prepare(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error)
+}
+
+// Gated is a Service whose rows may only change while a gate is held. The store
+// takes the gate after the root's writer lease and just before the main
+// transaction, and never while a commit waits or a person decides.
+type Gated interface {
+	Enter(ctx context.Context, c Commit) (release func(), err error)
+}
+
+// Notified is a Service that wakes what works on its rows once they are
+// committed. A wake may be lost, so what is owed is a fact Apply wrote, and its
+// owner picks it up again.
+type Notified interface {
+	Committed(ctx context.Context, c Commit, rows []RowResult)
 }
 
 // Key identifies one commit: the operation that ran the SQL and the commit's
@@ -191,11 +217,57 @@ func (e *ServiceError) Error() string {
 	return fmt.Sprintf("record service %q is unavailable", e.Service)
 }
 
+// transactGated runs fn in one transaction while it holds the gates of services.
+func (s *Store) transactGated(ctx context.Context, c Commit, services []string, fn func(q *db.Queries, tx *sql.Tx) error) (answered bool, err error) {
+	var held []func()
+	defer func() {
+		for _, release := range slices.Backward(held) {
+			release()
+		}
+	}()
+	// One order for every commit, so two of them cannot wait for each other.
+	for _, name := range slices.Sorted(slices.Values(services)) {
+		gate, ok := s.services[name].(Gated)
+		if !ok {
+			continue
+		}
+		release, err := gate.Enter(ctx, c)
+		if err != nil {
+			return true, err
+		}
+		held = append(held, release)
+	}
+	return s.transact(ctx, fn)
+}
+
+// wake tells each service which of its rows changed.
+func (s *Store) wake(ctx context.Context, c Commit, requests []recordrelations.WriteRequest, outcome *Outcome) {
+	if outcome == nil || outcome.Status != StatusApplied || len(outcome.Rows) != len(requests) {
+		return
+	}
+	for _, name := range servicesOf(requests) {
+		service, ok := s.services[name].(Notified)
+		if !ok {
+			continue
+		}
+		var rows []RowResult
+		for i, row := range outcome.Rows {
+			if requests[i].Service == name && row.Changed {
+				rows = append(rows, row)
+			}
+		}
+		if len(rows) > 0 {
+			service.Committed(context.WithoutCancel(ctx), c, rows)
+		}
+	}
+}
+
 // Refused reports whether err is a service's typed decision.
 func Refused(err error) bool {
 	var invalid *recordrelations.RequestInvalidError
 	var owned *recordrelations.HostOwnedError
-	return errors.As(err, &invalid) || errors.As(err, &owned)
+	var coded *recordrelations.RequestRefusedError
+	return errors.As(err, &invalid) || errors.As(err, &owned) || errors.As(err, &coded)
 }
 
 // transact runs fn in one transaction. answered is false when the commit was
