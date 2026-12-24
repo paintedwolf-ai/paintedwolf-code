@@ -110,14 +110,12 @@ and records why; prompts and recovery advice never suggest it.
 
 ## What counts as a call
 
-Call notes and the call relations of the workspace database share one rule per
-language, and a test compares them over every supported language. A special
-form, quoted data or the head of a definition is not a call. Creating an object
-is a call; the database names its type but never resolves it to a function of
-that name, except in JavaScript, TypeScript and Vue, where classes and functions
-share their names. Two languages differ on purpose: notes show the calls in HTML
-scripts and the database does not, and the database lists PromQL functions while
-notes do not, since PromQL cannot declare one.
+The call relations of the workspace database have one rule per language, tested
+over every supported language. A special form, quoted data or the head of a
+definition is not a call. Creating an object is a call; the database names its
+type but never resolves it to a function of that name, except in JavaScript,
+TypeScript and Vue, where classes and functions share their names. PromQL
+functions are listed as calls, though PromQL cannot declare one.
 
 ## Which files the workspace database reads
 
@@ -134,10 +132,9 @@ marked incomplete.
 ## Scripts inside pages and components
 
 One reader lists the scripts, styles and Vue event handlers of a file, and
-outlines, call notes and the workspace database all use that list. The database
-has the functions and calls of every Vue script and handler. It has none for
-HTML, whose relations describe the document itself; notes still show the calls
-in an HTML script. A script that is malformed or in an unsupported language is
+outlines, symbol search and the workspace database all use that list. The
+database has the functions and calls of every Vue script and handler. It has
+none for HTML, whose relations describe the document itself. A script that is malformed or in an unsupported language is
 reported as a gap and leaves the rest of the file readable.
 
 Outlines and symbol search list what the scripts of HTML, Vue, Svelte and Astro
