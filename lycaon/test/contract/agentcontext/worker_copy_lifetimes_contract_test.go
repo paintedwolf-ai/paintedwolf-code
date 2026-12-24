@@ -25,17 +25,18 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(engine)
 
 	roundBranches := map[string]bool{}
-	for _, ws := range []string{"", "refreshed", "reset", "retained"} {
+	for _, ws := range []string{"", "refreshed", "reset", "restarted", "retained"} {
 		for _, prior := range []string{"", "shelved", "open"} {
 			for _, withInst := range []bool{false, true} {
 				var inst []inject.WorkerMessageLine
 				if withInst {
 					inst = []inject.WorkerMessageLine{{Seq: 1, Body: "check"}}
 				}
-				block := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-br", inject.WorkerRoundFrame{
+				block, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-br", inject.WorkerRoundFrame{
 					Ordinal: 2, Charter: api.WorkerTaskCharter{Goal: "goal"}, Instructions: inst, Workspace: ws, PriorChange: prior,
 					EarlierResults: []string{"res-1"},
 				})
+				contractcheck.FailErr(t, "RenderWorkerRoundBlock", err)
 				if block.Header == "" {
 					t.Fatalf("empty worker round header for ws=%q prior=%q", ws, prior)
 				}
@@ -250,7 +251,8 @@ func TestWorkerCopyAbsentStates(t *testing.T) {
 		t.Fatalf("expected empty message block when no messages exist, got %+v", emptyMsgs)
 	}
 
-	emptyRound := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})
+	emptyRound, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})
+	contractcheck.FailErr(t, "RenderWorkerRoundBlock empty", err)
 	if emptyRound.Header != "" || emptyRound.Messages != "" {
 		t.Fatalf("expected empty round block when no brief or instructions exist, got %+v", emptyRound)
 	}

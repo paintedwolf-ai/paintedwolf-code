@@ -2,7 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -161,8 +161,12 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		for _, m := range msgs {
 			r := roundByOrd[m.RoundOrdinal]
 			var replyTo *string
-			if m.ReplyToSeq > 0 {
-				replyTo = strPtr(fmt.Sprintf("[%d]", m.ReplyToSeq))
+			if len(m.ReplyTo) > 0 {
+				targets, err := json.Marshal(m.ReplyTo)
+				if err != nil {
+					return nil, err
+				}
+				replyTo = strPtr(string(targets))
 			}
 			out = append(out, recordrelations.WorkerRoundsRow{
 				WorkerId:     w.ID,
@@ -177,6 +181,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				OverlayId:    strPtr(r.ResultID),
 				NeedsReply:   boolInt64(m.NeedsReply),
 				ReplyTo:      replyTo,
+				ReplyState:   strPtr(string(m.ReplyState)),
 				ResultHandle: strPtr(r.ResultID),
 				CreatedAt:    m.CreatedAt,
 				RowUntrusted: m.Body != "",

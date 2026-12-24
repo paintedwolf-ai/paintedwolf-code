@@ -309,6 +309,7 @@ var StructGoInternal = map[string]string{
 
 	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",
 	"WorkerPromoteResolution": "promote_overlay tool argument member",
+	"WorkerAssignmentFacts":   "internal assignment-readiness evaluation input; never serialized on the wire",
 	"WorkerTaskCharter":       "task tool argument member",
 	"WorkerCancelResult":      "cancel tool response; Den renders worker events instead",
 	"OverlayRejectOutcome":    "reject_overlay tool response; Den renders worker events instead",

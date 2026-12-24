@@ -33,6 +33,15 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		VALUES ('job-1', ?, 'session-1', 'worker-child-1', 'implementer', 'work', 'work', 'running', '2026-11-23T12:00:00Z')`,
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "seed worker job", err)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO workers
+		(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		VALUES ('w-sw06', ?, 'session-1', 'fixer', 'implementer', 'write', 'op-w-sw06', '2026-11-23T12:00:00Z', '2026-11-23T12:00:00Z')`,
+		testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "seed worker", err)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		VALUES ('w-sw06', 1, 'job-1', 'local', 'op-r-sw06', '2026-11-23T12:00:00Z', 'work')`)
+	testutil.FailErr(t, "seed worker round", err)
 
 	decStore := sessiondecisions.NewSQL(database)
 	decStore.SetWatchHooks(
@@ -64,7 +73,9 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		Question:       "Use strict or lenient parser?",
 		Options:        []string{"strict", "lenient"},
 	}
-	testutil.FailErr(t, "put initial decision", decStore.Put(t.Context(), openReq))
+	if _, putErr := decStore.Put(t.Context(), openReq); putErr != nil {
+		testutil.FailErr(t, "put initial decision", putErr)
+	}
 
 	decWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -101,12 +112,14 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	}
 
 	// Second decision followed by closure surfaces closed status in the next collected batch.
-	testutil.FailErr(t, "put second decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decStore.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "worker-child-1",
 		WorkerID:       "job-1",
 		Question:       "Retry with fallback?",
 		Options:        []string{"yes", "no"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put second decision", putErr)
+	}
 	_ = store.RecordWorkerDecisionClosed(t.Context(), "session-1", "fixer", "job-1", "retried")
 	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:coord:2"})
 	testutil.FailErr(t, "reserve second decision batch", err)

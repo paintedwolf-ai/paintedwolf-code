@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -178,17 +179,16 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return nil
 	}
 	result := hostCancellationResult(settleCtx, task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
+	report := *result.ChangeReport
 	sessionID := strings.TrimSpace(task.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
 			Report:         report,
 			Result:         result,
 		})
@@ -338,6 +338,11 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 		}
 		if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(current.DecisionID) != "" {
+			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, "", time.Now().UTC()); err != nil {
+				return nil, err
+			}
 		}
 		return []api.Message{message}, nil
 	})
