@@ -72,6 +72,8 @@ func TestEveryCommandAsksOnceForAFileOutside(t *testing.T) {
 	for name, program := range map[string]string{
 		"cp into the project":     "cp ./input copied",
 		"cp a folder in":          "cp -r ./empty-dir copied",
+		"cp a folder with files":  "cp -r ./ copied",
+		"cp through a link":       "cp ./link copied",
 		"tar a file from outside": "tar -cf made.tar ./input",
 		"zip a file from outside": "zip made.zip ./input",
 		"touch by a reference":    "touch -r ./input made.txt",
