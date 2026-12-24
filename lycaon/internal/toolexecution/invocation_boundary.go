@@ -32,7 +32,7 @@ func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
 	tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
 		return e.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
 	}
-	tc.Host.RecordRequests = e.recordRequests(call)
+	tc.Host.RecordRequests = e.Records.requests(call)
 }
 
 // applyPreInvokeBoundary prepares and reviews confinement.

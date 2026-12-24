@@ -845,7 +845,7 @@ func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.
 		configure(tc)
 		tc.Host.RecordReaders = bench.Readers()
 	}
-	f.Runtime.Executor.SetRecordWrites(toolexecution.RecordWrites{Store: bench.Store, Relations: recordcommitstest.Relations()})
+	f.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{Store: bench.Store, Relations: recordcommitstest.Relations()})
 	return f, bench
 }
 
