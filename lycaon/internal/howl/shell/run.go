@@ -107,12 +107,12 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, db, query) })
 		}
 		before := s.module.Declarations()
-		p, err := s.store.policy.Compile(s.store.c, text, toks)
+		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		// On first connect SQLite also authorizes primary key reads from the
 		// module's trusted schema declaration. Reprepare after declarations
 		// settle to distinguish those from actual SQL dependencies.
 		if err == nil && before != s.module.Declarations() {
-			p, err = s.store.policy.Compile(s.store.c, text, toks)
+			p, err = s.store.policy.Compile(ctx, s.store.c, text, toks)
 		}
 		if err != nil {
 			return prepareError(toks, err)

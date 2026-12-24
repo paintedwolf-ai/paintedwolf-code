@@ -773,7 +773,7 @@ func (s *session) execAgentDDL(ctx context.Context, ddl string) error {
 	if err != nil {
 		return err
 	}
-	plan, err := s.store.policy.Compile(s.store.c, ddl, toks)
+	plan, err := s.store.policy.Compile(ctx, s.store.c, ddl, toks)
 	if err != nil {
 		return err
 	}

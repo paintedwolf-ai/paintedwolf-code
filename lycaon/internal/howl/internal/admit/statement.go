@@ -118,15 +118,15 @@ func (a Policy) Reserved(name string) bool {
 
 // CompileMetadata allows a standalone SELECT over one private projection.
 // The host replaces its contents with the authorized schema before stepping.
-func (a Policy) CompileMetadata(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) CompileMetadata(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || schema.Fold(tokens[0]) != "select" {
 		return nil, errors.New("expected metadata SELECT")
 	}
 	a.metadata = true
-	return a.Compile(c, text, tokens)
+	return a.Compile(ctx, c, text, tokens)
 }
 
-func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error) {
+func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []string) (*Plan, error) {
 	if len(tokens) == 0 || len(text) > sqlconn.MaxSQL {
 		return nil, errors.New("invalid statement length")
 	}
@@ -195,7 +195,7 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 	if err != nil {
 		return nil, err
 	}
-	if err := a.refuseModules(c, p); err != nil {
+	if err := a.refuseModules(ctx, c, p); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -229,7 +229,7 @@ var suppliedModules = sync.OnceValues(func() (names map[string]bool, err error) 
 // tables. They are in no schema, so the agent may also have made a table of the
 // same name. Only that rare case looks at the schema, because looking takes a
 // read lock that an open transaction keeps.
-func (a Policy) refuseModules(c *sql.Conn, p *Plan) error {
+func (a Policy) refuseModules(ctx context.Context, c *sql.Conn, p *Plan) error {
 	supplied, err := suppliedModules()
 	if err != nil {
 		return err
@@ -239,7 +239,7 @@ func (a Policy) refuseModules(c *sql.Conn, p *Plan) error {
 			continue
 		}
 		var made bool
-		if err := c.QueryRowContext(context.Background(), "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE name=?1 COLLATE NOCASE AND ?2 IN ('',schema))", o.Name, o.DB).Scan(&made); err != nil {
+		if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE name=?1 COLLATE NOCASE AND ?2 IN ('',schema))", o.Name, o.DB).Scan(&made); err != nil {
 			return err
 		}
 		if !made {
