@@ -31,6 +31,7 @@ func refusalsOfWithConfinement(t *testing.T, self string, c confine.Confinement,
 	testutil.FailErr(t, "bind action", err)
 	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, c)
 	testutil.FailErr(t, "build confined command", err)
+	cmd.Env = confine.ProcessEnvironment(os.Environ(), c)
 	out, runErr := cmd.CombinedOutput()
 	cleanup()
 	refusals := lease.SettledRefusals(t.Context())
