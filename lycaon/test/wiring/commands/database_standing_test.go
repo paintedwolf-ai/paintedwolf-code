@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -19,9 +20,11 @@ var (
 // Every read that the explanation of the databases names runs as an agent would
 // run it from its prompt, on both routes, and finds the call in the folder.
 func TestStandingDatabaseReadsRun(t *testing.T) {
-	run, _ := newSecretSinkRun(t)
+	run, sess := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
 	joinsWrite(t, run.dir, map[string]string{"source.go": "package src\n\nfunc Caller() { parse() }\n\nfunc parse() {}\n"})
+	_, err := run.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = 'alpha', variable = 'alpha' WHERE project_id = ?", sess.ProjectID)
+	testutil.FailErr(t, "name the folder", err)
 
 	var prompt string
 	recordsTurn(t, run, wiring.CitableStep{Command: "true", Text: func(req modelcall.CompletionRequest) string {
