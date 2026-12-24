@@ -101,6 +101,7 @@ async function readSessionLiveStream(opts: LiveStreamFollow): Promise<boolean> {
   signal.addEventListener("abort", chunks.cancel, { once: true });
   try {
     for await (const { data } of readSSE(res.body, { signal })) {
+      if (signal.aborted) return false;
       const chunk = data ? parseLiveStreamChunk(data) : null;
       if (!chunk) continue;
       backoff.reset();
