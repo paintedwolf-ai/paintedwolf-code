@@ -3645,6 +3645,19 @@
         "recovering"
       ]
     },
+    "WorkerState": {
+      "values": [
+        "planned",
+        "waiting",
+        "working",
+        "asking",
+        "delivered",
+        "idle",
+        "failed",
+        "recovering",
+        "closed"
+      ]
+    },
     "WorkerStatus": {
       "values": [
         "pending",

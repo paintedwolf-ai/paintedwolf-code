@@ -2,7 +2,11 @@
 
 package recordrelations
 
-import "context"
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // Relation names, one per catalog entry.
 const (
@@ -355,7 +359,7 @@ func (r MessagePartsRow) isUntrusted() bool { return r.RowUntrusted }
 type MessagesRow struct {
 	MessageId string
 	Ord       int64
-	Role      string
+	Role      api.MessageRole
 	Kind      *string
 	WorkerId  *string
 	CreatedAt string
@@ -366,7 +370,7 @@ type MessagesRow struct {
 }
 
 func (r MessagesRow) values() []any {
-	return []any{r.MessageId, r.Ord, r.Role, text(r.Kind), text(r.WorkerId), r.CreatedAt, r.SourceSeq, r.Body}
+	return []any{r.MessageId, r.Ord, string(r.Role), text(r.Kind), text(r.WorkerId), r.CreatedAt, r.SourceSeq, r.Body}
 }
 func (r MessagesRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -553,7 +557,7 @@ type ScanComparisonRow struct {
 	RootId         string
 	ChangeKind     string
 	Fingerprint    string
-	Severity       string
+	Severity       api.FindingLevel
 	RuleId         string
 	Path           *string
 	Line           *int64
@@ -565,7 +569,7 @@ type ScanComparisonRow struct {
 }
 
 func (r ScanComparisonRow) values() []any {
-	return []any{r.RootId, r.ChangeKind, r.Fingerprint, r.Severity, r.RuleId, text(r.Path), integer(r.Line), r.BaselineScanId, r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
+	return []any{r.RootId, r.ChangeKind, r.Fingerprint, string(r.Severity), r.RuleId, text(r.Path), integer(r.Line), r.BaselineScanId, r.ScopeComplete, r.Withheld, r.IsSubtotal, r.ProofDigest}
 }
 func (r ScanComparisonRow) isUntrusted() bool { return false }
 
@@ -608,12 +612,12 @@ type ScanFindingsRow struct {
 	Fingerprint      string
 	ScanId           string
 	Scanner          string
-	Kind             string
+	Kind             api.FindingKind
 	RuleId           string
 	Code             *string
 	AdvisoryId       *string
 	Level            string
-	Severity         string
+	Severity         api.FindingLevel
 	SeverityRank     int64
 	State            string
 	RootId           *string
@@ -634,7 +638,7 @@ type ScanFindingsRow struct {
 }
 
 func (r ScanFindingsRow) values() []any {
-	return []any{r.Fingerprint, r.ScanId, r.Scanner, r.Kind, r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, r.Severity, r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.StartColumn), integer(r.EndLine), integer(r.EndColumn), text(r.ArtifactDigest), text(r.ScanRevision), text(r.Dataflow), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
+	return []any{r.Fingerprint, r.ScanId, r.Scanner, string(r.Kind), r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, string(r.Severity), r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.StartColumn), integer(r.EndLine), integer(r.EndColumn), text(r.ArtifactDigest), text(r.ScanRevision), text(r.Dataflow), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
 }
 func (r ScanFindingsRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -643,7 +647,7 @@ type ScanGroupsRow struct {
 	GroupId           string
 	ScanId            string
 	RuleId            string
-	Kind              *string
+	Kind              *api.FindingKind
 	Scanner           *string
 	Level             *string
 	Message           *string
@@ -696,8 +700,8 @@ type ScanRunsRow struct {
 	Scanner              string
 	RootId               *string
 	CanonicalPath        *string
-	State                string
-	CoverageState        string
+	State                api.CodeScanStatus
+	CoverageState        api.ScanCoverageStatus
 	FingerprintScheme    string
 	TargetKind           *string
 	TargetPaths          *string
@@ -729,7 +733,7 @@ type ScanRunsRow struct {
 }
 
 func (r ScanRunsRow) values() []any {
-	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), r.State, r.CoverageState, r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
+	return []any{r.ScanId, text(r.PassId), r.Scanner, text(r.RootId), text(r.CanonicalPath), string(r.State), string(r.CoverageState), r.FingerprintScheme, text(r.TargetKind), text(r.TargetPaths), text(r.DeletedPaths), text(r.Categories), text(r.ScanScope), text(r.FindingSetId), text(r.ExecutionFingerprint), text(r.SourceCaptureQuality), text(r.SourceAdmissionMode), integer(r.FindingsStored), integer(r.FindingsMerged), text(r.FailureCode), text(r.Error), text(r.HeadSha), text(r.SourceSnapshotId), text(r.ReplacementScanId), text(r.WorkflowRunId), text(r.DelegationId), text(r.SessionId), text(r.Trigger), text(r.DetailPrunedAt), text(r.LongRunningAt), text(r.CreatedAt), r.StartedAt, text(r.CompletedAt)}
 }
 func (r ScanRunsRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -741,20 +745,20 @@ type ScanStatusRow struct {
 	Complete          int64
 	CurrentAssessment int64
 	LatestAttempt     int64
-	Severity          string
+	Severity          api.FindingLevel
 	OpenCount         *int64
 }
 
 func (r ScanStatusRow) values() []any {
-	return []any{r.PassId, r.StartedAt, r.State, r.Complete, r.CurrentAssessment, r.LatestAttempt, r.Severity, integer(r.OpenCount)}
+	return []any{r.PassId, r.StartedAt, r.State, r.Complete, r.CurrentAssessment, r.LatestAttempt, string(r.Severity), integer(r.OpenCount)}
 }
 func (r ScanStatusRow) isUntrusted() bool { return false }
 
 // ScanTotalsRow is one row of scan_totals.
 type ScanTotalsRow struct {
 	RootId        string
-	Severity      *string
-	State         *string
+	Severity      *api.FindingLevel
+	State         *api.CodeScanStatus
 	FindingCount  int64
 	Scanner       *string
 	PassPhase     *string
@@ -773,8 +777,8 @@ func (r ScanTotalsRow) isUntrusted() bool { return false }
 type ScanTotalsForPassRow struct {
 	RootId        string
 	ScanId        string
-	Severity      *string
-	State         *string
+	Severity      *api.FindingLevel
+	State         *api.CodeScanStatus
 	FindingCount  int64
 	Scanner       *string
 	PassPhase     *string
@@ -795,7 +799,7 @@ type SecretsRow struct {
 	Name            string
 	Variable        *string
 	Purpose         *string
-	Scope           string
+	Scope           api.ManagedSecretScope
 	ChatTitle       *string
 	ChatDeleted     int64
 	Origin          string
@@ -816,7 +820,7 @@ type SecretsRow struct {
 }
 
 func (r SecretsRow) values() []any {
-	return []any{r.Reference, r.Name, text(r.Variable), text(r.Purpose), r.Scope, text(r.ChatTitle), r.ChatDeleted, r.Origin, text(r.Custody), text(r.Format), integer(r.EntropyBits), r.State, r.Version, r.CreatedAt, text(r.AgentUseEndsAt), text(r.ValueReplacedAt), text(r.LastUsedAt), r.UseCount, text(r.LastRevealedAt), r.RevealCount}
+	return []any{r.Reference, r.Name, text(r.Variable), text(r.Purpose), string(r.Scope), text(r.ChatTitle), r.ChatDeleted, r.Origin, text(r.Custody), text(r.Format), integer(r.EntropyBits), r.State, r.Version, r.CreatedAt, text(r.AgentUseEndsAt), text(r.ValueReplacedAt), text(r.LastUsedAt), r.UseCount, text(r.LastRevealedAt), r.RevealCount}
 }
 func (r SecretsRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -845,7 +849,7 @@ type SourceChangesRow struct {
 	RootId            *string
 	Path              string
 	Actor             string
-	EffectKind        string
+	EffectKind        api.SourceChangeOp
 	ChangeClass       string
 	Detail            *string
 	Turn              *int64
@@ -867,7 +871,7 @@ type SourceChangesRow struct {
 }
 
 func (r SourceChangesRow) values() []any {
-	return []any{r.Seq, r.Epoch, text(r.RootId), r.Path, r.Actor, r.EffectKind, r.ChangeClass, text(r.Detail), integer(r.Turn), text(r.Tool), text(r.Cause), text(r.FromPath), text(r.GitKind), text(r.GitFromRef), text(r.GitToRef), text(r.GitFromCommit), text(r.GitToCommit), text(r.GitDetail), text(r.VersionId), text(r.ParentVersionId), text(r.VersionPath), text(r.ParentVersionPath), text(r.WorkerId), r.Timestamp}
+	return []any{r.Seq, r.Epoch, text(r.RootId), r.Path, r.Actor, string(r.EffectKind), r.ChangeClass, text(r.Detail), integer(r.Turn), text(r.Tool), text(r.Cause), text(r.FromPath), text(r.GitKind), text(r.GitFromRef), text(r.GitToRef), text(r.GitFromCommit), text(r.GitToCommit), text(r.GitDetail), text(r.VersionId), text(r.ParentVersionId), text(r.VersionPath), text(r.ParentVersionPath), text(r.WorkerId), r.Timestamp}
 }
 func (r SourceChangesRow) isUntrusted() bool { return false }
 
@@ -894,7 +898,7 @@ type SourceFilesRow struct {
 	CurrentVersionId  *string
 	HeadVersionId     *string
 	BaselineVersionId *string
-	TipState          *string
+	TipState          *api.SourceVersionState
 	TipSha25612       *string
 	HeadPath          *string
 	BaselinePath      *string
@@ -995,7 +999,7 @@ type WorkerRoundsRow struct {
 	Round        int64
 	Seq          int64
 	AgentType    *string
-	ScopeMode    *string
+	ScopeMode    *api.TaskScopeMode
 	FromActor    string
 	Text         *string
 	Settled      int64
@@ -1020,9 +1024,9 @@ type WorkersRow struct {
 	Name           string
 	AgentType      *string
 	Role           string
-	State          string
+	State          api.WorkerState
 	Reason         *string
-	WorkspaceState *string
+	WorkspaceState *api.WorkerRosterWorkspaceState
 	About          *string
 	ParkedReason   *string
 	ParkedUntil    *string
@@ -1039,7 +1043,7 @@ type WorkersRow struct {
 }
 
 func (r WorkersRow) values() []any {
-	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, r.State, text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, integer(r.AttentionRank), r.StartedAt, r.UpdatedAt, text(r.EndedAt)}
+	return []any{r.WorkerId, r.Name, text(r.AgentType), r.Role, string(r.State), text(r.Reason), text(r.WorkspaceState), text(r.About), text(r.ParkedReason), text(r.ParkedUntil), text(r.LatestTaskId), text(r.ChildSessionId), text(r.BlueprintPath), r.UnreadMessages, integer(r.AttentionRank), r.StartedAt, r.UpdatedAt, text(r.EndedAt)}
 }
 func (r WorkersRow) isUntrusted() bool { return r.RowUntrusted }
 
