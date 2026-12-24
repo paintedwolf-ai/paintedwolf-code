@@ -42,12 +42,15 @@ func (d *Document) Release() {
 	}
 }
 
-// DocumentTags returns the definitions of a file of any size, with those of
-// the scripts in it, each read once with its own grammar. Markdown and a file
-// without a grammar or a query have no document.
+// DocumentTags returns the definitions of a file of up to MaxAnalysisBytes,
+// with those of the scripts in it, each read once with its own grammar. Markdown
+// and a file without a grammar or a query have no document.
 func DocumentTags(ctx context.Context, relHint string, src []byte, entry *grammars.LangEntry) (out FileTagOutcome, doc *Document) {
 	if entry == nil {
 		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}, nil
+	}
+	if len(src) > tsparse.MaxAnalysisBytes {
+		return FileTagOutcome{Skip: SkipStats{Oversized: 1}}, nil
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {

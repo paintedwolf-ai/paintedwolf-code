@@ -26,14 +26,21 @@ type DefinitionSpan struct {
 	EndCol    int
 }
 
-// DefinitionSpans returns parser definition spans.
+// DefinitionSpans returns the definitions of a file and of the scripts in it.
 func DefinitionSpans(ctx context.Context, langName, filename string, src []byte) (spans []DefinitionSpan, language string, supported bool, err error) {
 	entry := detectLangEntry(langName, filename)
 	if entry == nil {
 		return nil, "", false, nil
 	}
 	language = entry.Name
-	parsed := defaultTaggerCache.tag(ctx, *entry, src)
+	var parsed tagParseResult
+	if filekind.EmbedsScripts(language) {
+		out, doc := DocumentTags(ctx, filename, src, entry)
+		doc.Release()
+		parsed = tagParseResult{facts: TreeFacts{Definitions: out.Definitions}, noTagger: out.Skip.NoTagger > 0, failure: out.Failure}
+	} else {
+		parsed = defaultTaggerCache.tag(ctx, *entry, src)
+	}
 	spans, err = parsed.definitions()
 	return spans, language, true, err
 }
