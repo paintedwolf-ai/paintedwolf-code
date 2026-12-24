@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,6 +20,13 @@ import (
 type Runtime struct {
 	Records *workerrecords.Store
 	Queue   worker.WorkerQueue
+	Tasks   worker.WorkerTasks
+	// CoordinationGate enforces coordination-records eligibility and deny rules
+	// before any topology, pack, fan-out, or workflow unit admits a new round.
+	CoordinationGate *workeradmission.CoordinationRecordsGate
+	// ResolveCallerProfile resolves the coordinator session's active tool profile
+	// for CoordinationGate checks.
+	ResolveCallerProfile func(ctx context.Context, sessionID string) (string, bool)
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch
@@ -260,13 +268,14 @@ func (r *Runtime) batchCoordLocked(batchID string) *batchCoord {
 }
 
 // New constructs a durable worker-backed topology runtime.
-func New(records *workerrecords.Store, queue worker.WorkerQueue) *Runtime {
-	if records == nil || queue == nil {
-		panic("topology runtime requires worker records and a queue")
+func New(records *workerrecords.Store, queue worker.WorkerQueue, tasks worker.WorkerTasks) *Runtime {
+	if records == nil || queue == nil || tasks == nil {
+		panic("topology runtime requires worker records, a queue and its tasks")
 	}
 	return &Runtime{
 		Records:       records,
 		Queue:         queue,
+		Tasks:         tasks,
 		batches:       make(map[string]*orchestration.TopologyBatch),
 		units:         make(map[string][]orchestration.TopologyUnit),
 		coords:        make(map[string]*batchCoord),

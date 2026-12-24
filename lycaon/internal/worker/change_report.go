@@ -34,13 +34,21 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 }
 
 // Recovered and self-canceled jobs retain the same host observations as explicit stops.
-func cancellationResultForJob(ctx context.Context, queue WorkerQueue, jobID string, deps ChangeReportDeps) (*api.WorkerResult, error) {
-	task, ok, err := queue.ReadTask(ctx, jobID)
+func cancellationResultForJob(ctx context.Context, tasks WorkerTasks, jobID, reason string, deps ChangeReportDeps) (*api.WorkerResult, error) {
+	task, ok, err := tasks.ReadTask(ctx, jobID)
 	if err != nil || !ok || task.Status.IsTerminal() {
 		return nil, err
 	}
-	result := hostCancellationResult(ctx, *task, "", deps)
+	result := hostCancellationResult(ctx, *task, reason, deps)
 	return &result, nil
+}
+
+// reportedPaths are the paths a worker was given, which its change summary groups by.
+func reportedPaths(task *api.WorkerTask) []string {
+	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
+		return paths
+	}
+	return task.Files
 }
 
 // BuildChangeReport compiles a worker's host-observed changes.
@@ -53,16 +61,10 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	}
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
-	var suggested []string
-	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
-		suggested = paths
-	} else {
-		suggested = task.Files
-	}
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
-		suggested,
+		reportedPaths(&task),
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)
 	if summaryErr != nil {
@@ -133,7 +135,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		result := map[string]any{}
 		outcome := api.ActionResultOutcomeCanceled
 		cancel := func(ctx context.Context, jobID string) error {
-			captureWorkerSubject(tctx, deps.Cancel.Queue, jobID)
+			captureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
 			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
 			if err != nil {
 				return err
@@ -146,7 +148,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		}
 		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
 		if err != nil {
-			return "", workerToolReject("worker_cancel", name, "", err)
+			return "", ToolRejectFromError("worker_cancel", name, "", err)
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome})
@@ -181,10 +183,10 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 		}
 		jobID, unlock, err := deps.Workers.Asking(ctx, coordinatorActor(tctx), name)
 		if err != nil {
-			return "", workerToolReject("answer_decision", name, "", err)
+			return "", ToolRejectFromError("answer_decision", name, "", err)
 		}
 		defer unlock()
-		captureWorkerSubject(tctx, svc.Queue, jobID)
+		captureWorkerSubject(tctx, svc.Tasks, jobID)
 		out, err := svc.AnswerJob(ctx, strings.TrimSpace(tctx.Identity.SessionID), name, jobID, answer, resolvedBy)
 		if err != nil {
 			return "", err

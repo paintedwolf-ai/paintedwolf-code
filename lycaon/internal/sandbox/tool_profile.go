@@ -2,9 +2,11 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"gopkg.in/yaml.v3"
@@ -29,6 +31,31 @@ type ToolProfile struct {
 	// MergeReconcileWrites lets the profile write the paths an overlay
 	// promotion registered as conflicts for its session, outside WriteGlobs.
 	MergeReconcileWrites bool
+	// Records narrows which of the five closed record kinds this profile reads.
+	// Nil (omitted in YAML) means all five kinds.
+	Records []recordrelations.Kind
+	// RecordWrites lists the record kinds this profile may write as an explicit
+	// ceiling; every kind must be among Records. Absent or empty confers no
+	// write authority (explicit grants supersede default write assumptions).
+	RecordWrites []recordrelations.Kind
+	// RecordWriteOperations optionally narrows authorized writes to an explicit
+	// allowlist subset of catalog operation IDs within RecordWrites.
+	RecordWriteOperations []string
+	// DenyRecordWriteOperations lists catalog operation IDs explicitly withheld
+	// from this profile (including operations translated at load from released
+	// deny_tools selectors such as handoff_*).
+	DenyRecordWriteOperations []string
+	CommandScope              recordrelations.CommandScope
+	RootRelations             []string
+}
+
+// AllowsRecordKind reports whether the profile's records declaration includes kind.
+// An omitted records field (nil) allows all five closed record kinds.
+func (p ToolProfile) AllowsRecordKind(kind recordrelations.Kind) bool {
+	if p.Records == nil {
+		return recordrelations.ValidKind(kind)
+	}
+	return slices.Contains(p.Records, kind)
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -110,19 +137,25 @@ func (m *ToolMode) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type toolProfileFile struct {
-	ID                   string                            `yaml:"id"`
-	Description          string                            `yaml:"description"`
-	Tools                map[string]ToolMode               `yaml:"tools"`
-	DenyTools            []string                          `yaml:"deny_tools"`
-	MCPDeny              []string                          `yaml:"mcp_deny"`
-	ReadScope            string                            `yaml:"read_scope"`
-	WriteScope           string                            `yaml:"write_scope"`
-	ReadScopes           []string                          `yaml:"read_scopes"`
-	WriteScopes          []string                          `yaml:"write_scopes"`
-	WaitConditions       []string                          `yaml:"wait_conditions"`
-	WatchConditions      []string                          `yaml:"watch_conditions"`
-	CommandEffects       []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	MergeReconcileWrites bool                              `yaml:"merge_reconcile_writes"`
+	ID                        string                            `yaml:"id"`
+	Description               string                            `yaml:"description"`
+	Tools                     map[string]ToolMode               `yaml:"tools"`
+	DenyTools                 []string                          `yaml:"deny_tools"`
+	MCPDeny                   []string                          `yaml:"mcp_deny"`
+	ReadScope                 string                            `yaml:"read_scope"`
+	WriteScope                string                            `yaml:"write_scope"`
+	ReadScopes                []string                          `yaml:"read_scopes"`
+	WriteScopes               []string                          `yaml:"write_scopes"`
+	WaitConditions            []string                          `yaml:"wait_conditions"`
+	WatchConditions           []string                          `yaml:"watch_conditions"`
+	CommandEffects            []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	MergeReconcileWrites      bool                              `yaml:"merge_reconcile_writes"`
+	Records                   []recordrelations.Kind            `yaml:"records"`
+	RecordWrites              []recordrelations.Kind            `yaml:"record_writes"`
+	RecordWriteOperations     []string                          `yaml:"record_write_operations"`
+	DenyRecordWriteOperations []string                          `yaml:"deny_record_write_operations"`
+	CommandScope              recordrelations.CommandScope      `yaml:"command_scope"`
+	RootRelations             []string                          `yaml:"root_relations"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -167,6 +200,9 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err := validateWatchConditions(raw.ID, tools, raw.WatchConditions); err != nil {
 		return ToolProfile{}, err
 	}
+	if err := validateRecordsContract(raw.ID, raw.Records, raw.RecordWrites, raw.CommandScope, raw.RootRelations); err != nil {
+		return ToolProfile{}, err
+	}
 	// Deferred profiles require request_tools.
 	if len(deferred) > 0 && !tools["request_tools"] {
 		tools["request_tools"] = true
@@ -175,21 +211,75 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		}
 		sticky["request_tools"] = true
 	}
+	// Preserve explicit empty slices ([]Kind{}) distinctly from omitted (nil).
+	records := slices.Clone(raw.Records)
+	recordWrites := slices.Clone(raw.RecordWrites)
+	recordWriteOps := slices.Clone(raw.RecordWriteOperations)
+	denyRecordWriteOps := slices.Clone(raw.DenyRecordWriteOperations)
 	return ToolProfile{
-		ID:                   raw.ID,
-		Description:          raw.Description,
-		Tools:                tools,
-		StickyTools:          sticky,
-		DeferredTools:        deferred,
-		DenyTools:            raw.DenyTools,
-		MCPDeny:              raw.MCPDeny,
-		ReadGlobs:            readGlobs,
-		WriteGlobs:           writeGlobs,
-		WaitConditions:       append([]string(nil), raw.WaitConditions...),
-		WatchConditions:      append([]string(nil), raw.WatchConditions...),
-		CommandEffects:       effects,
-		MergeReconcileWrites: raw.MergeReconcileWrites,
+		ID:                        raw.ID,
+		Description:               raw.Description,
+		Tools:                     tools,
+		StickyTools:               sticky,
+		DeferredTools:             deferred,
+		DenyTools:                 raw.DenyTools,
+		MCPDeny:                   raw.MCPDeny,
+		ReadGlobs:                 readGlobs,
+		WriteGlobs:                writeGlobs,
+		WaitConditions:            append([]string(nil), raw.WaitConditions...),
+		WatchConditions:           append([]string(nil), raw.WatchConditions...),
+		CommandEffects:            effects,
+		MergeReconcileWrites:      raw.MergeReconcileWrites,
+		Records:                   records,
+		RecordWrites:              recordWrites,
+		RecordWriteOperations:     recordWriteOps,
+		DenyRecordWriteOperations: denyRecordWriteOps,
+		CommandScope:              raw.CommandScope,
+		RootRelations:             append([]string(nil), raw.RootRelations...),
 	}, nil
+}
+
+func validateRecordsContract(profileID string, records, recordWrites []recordrelations.Kind, scope recordrelations.CommandScope, rootRelations []string) error {
+	if !recordrelations.ValidCommandScope(scope) {
+		return fmt.Errorf("profile %q has unknown command_scope %q", profileID, scope)
+	}
+	if len(rootRelations) > 0 && scope != recordrelations.CommandScopeRecords {
+		return fmt.Errorf("profile %q declares root_relations without command_scope: records", profileID)
+	}
+	seenKind := map[recordrelations.Kind]bool{}
+	for _, k := range records {
+		if !recordrelations.ValidKind(k) {
+			return fmt.Errorf("profile %q has unknown record kind %q", profileID, k)
+		}
+		if seenKind[k] {
+			return fmt.Errorf("profile %q repeats record kind %q", profileID, k)
+		}
+		seenKind[k] = true
+	}
+	seenWriteKind := map[recordrelations.Kind]bool{}
+	for _, k := range recordWrites {
+		if !recordrelations.ValidKind(k) {
+			return fmt.Errorf("profile %q has unknown record_writes kind %q", profileID, k)
+		}
+		if seenWriteKind[k] {
+			return fmt.Errorf("profile %q repeats record_writes kind %q", profileID, k)
+		}
+		if records != nil && !seenKind[k] {
+			return fmt.Errorf("profile %q record_writes kind %q is not in records", profileID, k)
+		}
+		seenWriteKind[k] = true
+	}
+	seenOwner := map[string]bool{}
+	for _, owner := range rootRelations {
+		if !recordrelations.ValidOwner(owner) {
+			return fmt.Errorf("profile %q has unknown root_relations owner %q", profileID, owner)
+		}
+		if seenOwner[owner] {
+			return fmt.Errorf("profile %q repeats root_relations owner %q", profileID, owner)
+		}
+		seenOwner[owner] = true
+	}
+	return nil
 }
 
 func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) error {

@@ -87,6 +87,8 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 
 		wf := addWorker(t, f, "rev-failed", "child-f")
 		admitAndSettleForWorker(t, f, wf, "child-f", "job-2", "")
+		_, err = f.records.AccountResult(ctx, f.coord, op("acct-2"), "result-job-2")
+		testutil.FailErr(t, "account failed", err)
 
 		resolved, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{
 			HasPlan:            true,
@@ -115,6 +117,38 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 		testutil.FailErr(t, "superseded affordances", err)
 		if got := superseded.ToolNames(); len(got) != 0 {
 			t.Fatalf("superseded intent with unrelated progress must not inherit stale worker: %v", got)
+		}
+	})
+
+	// The host's advice names every worker that needs the coordinator, so the
+	// request must offer the tool that advice uses, whatever the user asked since.
+	t.Run("a worker that needs the coordinator can be instructed until its result is accounted", func(t *testing.T) {
+		t.Parallel()
+		later := time.Now().UTC().Add(time.Hour)
+		for ending, leg := range map[string]string{"no report": "", "blocked": "blocked", "partial": "partial"} {
+			for request, scope := range map[string]workerops.AffordanceScope{
+				"unscoped":      {},
+				"newer request": {ActiveIntentSince: later},
+				"finished plan": {ActiveIntentSince: later, HasPlan: true},
+			} {
+				t.Run(ending+"/"+request, func(t *testing.T) {
+					t.Parallel()
+					f := newFixture(t)
+					f.round(t, "job-1", leg, "")
+					before, err := f.svc.Reader.SessionAffordances(ctx, f.coord, scope)
+					testutil.FailErr(t, "affordances", err)
+					if !before.InstructWorker || !before.WorkerHistory {
+						t.Fatalf("unaccounted worker offers %v, want instruct_worker and worker_history", before.ToolNames())
+					}
+					_, err = f.records.AccountResult(ctx, f.coord, op("acct"), "result-job-1")
+					testutil.FailErr(t, "account", err)
+					after, err := f.svc.Reader.SessionAffordances(ctx, f.coord, scope)
+					testutil.FailErr(t, "affordances after accounting", err)
+					if got := after.ToolNames(); len(got) != 0 {
+						t.Fatalf("accounted worker of an earlier request offers %v, want none", got)
+					}
+				})
+			}
 		}
 	})
 
@@ -252,6 +286,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	for i := range 5 {
 		name := fmt.Sprintf("w%d", i+1)
 		r, err := f.svc.Instruct(ctx, f.coord, op(fmt.Sprintf("batch-call-%d", i+1)), workerops.Instruction{
+			CallerProfile: "coordinator",
 			Worker:        name,
 			Instructions:  fmt.Sprintf("finish gap %d", i+1),
 			RoundCheck:    workerops.RoundCheckExact,
@@ -266,6 +301,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 
 	// 2. Repeat one operation ID: idempotent replay returns original receipt without re-enqueuing or double-accounting.
 	replayed, err := f.svc.Instruct(ctx, f.coord, op("batch-call-1"), workerops.Instruction{
+		CallerProfile: "coordinator",
 		Worker:        "w1",
 		Instructions:  "finish gap 1",
 		RoundCheck:    workerops.RoundCheckExact,
@@ -281,8 +317,9 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 
 	// 3. Rejected sibling (empty instructions) does not affect admitted calls.
 	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-bad-sibling"), workerops.Instruction{
-		Worker:       "w2",
-		Instructions: "   ",
+		CallerProfile: "coordinator",
+		Worker:        "w2",
+		Instructions:  "   ",
 	}, makeEnqueue("unused")); !errors.Is(err, workerrecords.ErrInvalidMessage) {
 		t.Fatalf("rejected sibling err = %v, want ErrInvalidMessage", err)
 	}
@@ -292,6 +329,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	testutil.FailErr(t, "close w6", err)
 	var ref *workerops.Refusal
 	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-call-6"), workerops.Instruction{
+		CallerProfile: "coordinator",
 		Worker:        "w6",
 		Instructions:  "too late",
 		RoundCheck:    workerops.RoundCheckExact,
@@ -306,6 +344,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	// 5. Newer round (w1 is on round 2) with a new op expecting round 1 -> StaleRoundError.
 	var stale *workerops.StaleRoundError
 	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-stale-op"), workerops.Instruction{
+		CallerProfile: "coordinator",
 		Worker:        "w1",
 		Instructions:  "stale round direction",
 		RoundCheck:    workerops.RoundCheckExact,
@@ -333,6 +372,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 		t.Fatalf("roundless worker ObservedRounds = %+v, want surveyor:0", aff0.ObservedRounds)
 	}
 	r1, err := f.svc.Instruct(ctx, f.coord, op("start-roundless"), workerops.Instruction{
+		CallerProfile: "coordinator",
 		Worker:        "surveyor",
 		Instructions:  "first round on newly created worker",
 		RoundCheck:    workerops.RoundCheckExact,
@@ -360,8 +400,9 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	enqueuedBefore := len(f.enqueued)
 	var zeroStale *workerops.StaleRoundError
 	if _, err := f.svc.Instruct(ctx, f.coord, op("rej-zero-direct"), workerops.Instruction{
-		Worker:       "surveyor",
-		Instructions: "must not mutate on zero-value instruction",
+		CallerProfile: "coordinator",
+		Worker:        "surveyor",
+		Instructions:  "must not mutate on zero-value instruction",
 	}, f.enqueue("job-should-not-run-zero")); !errors.As(err, &zeroStale) || zeroStale.Reason != workerops.StaleRoundUnreadable || zeroStale.ActualRound != 1 {
 		t.Fatalf("zero-value Instruction err = %v, want StaleRoundError(reason=%q, actual=1)", err, workerops.StaleRoundUnreadable)
 	}
@@ -390,6 +431,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 		t.Run(tc.name, func(t *testing.T) {
 			var stale *workerops.StaleRoundError
 			_, err := f.svc.Instruct(ctx, f.coord, op(tc.opID), workerops.Instruction{
+				CallerProfile: "coordinator",
 				Worker:        "surveyor",
 				Instructions:  "must not mutate",
 				RoundCheck:    tc.check,
@@ -414,6 +456,7 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 
 	// 3. Matching observed round 1 succeeds and advances to round 2.
 	r2, err := f.svc.Instruct(ctx, f.coord, op("start-round-2"), workerops.Instruction{
+		CallerProfile: "coordinator",
 		Worker:        "surveyor",
 		Instructions:  "second round with matching observation",
 		RoundCheck:    workerops.RoundCheckExact,
@@ -451,6 +494,7 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := f.svc.Instruct(ctx, f.coord, op("prec-"+tc.name), workerops.Instruction{
+				CallerProfile: "coordinator",
 				Worker:        "surveyor",
 				Instructions:  "check precedence",
 				RoundCheck:    tc.check,
@@ -498,6 +542,7 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := f.svc.Instruct(ctx, f.coord, op("prec-"+tc.name), workerops.Instruction{
+				CallerProfile: "coordinator",
 				Worker:        "surveyor",
 				Instructions:  "after withdraw",
 				RoundCheck:    tc.check,

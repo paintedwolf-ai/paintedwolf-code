@@ -73,7 +73,7 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 				Version:  rev,
 			}
 		}
-		raw, _ := literaljson.Marshal(map[string]any{
+		payload := map[string]any{
 			"status":                status,
 			"document_changed":      result.Updated,
 			"state_changed":         result.StateChanged,
@@ -83,7 +83,11 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 			"acknowledged_results":  acked,
 			"reconciliation_status": result.ReconciliationStatus,
 			"snapshot":              progress.ForRequestWithSource(root, result.Snapshot, sourceArtifact),
-		})
+		}
+		if len(result.StoppedWithWorkLeft) > 0 {
+			payload["workers_stopped_with_work_left"] = result.StoppedWithWorkLeft
+		}
+		raw, _ := literaljson.Marshal(payload)
 		return string(raw), nil
 	}
 }

@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -103,6 +104,12 @@ type SelectionSource interface {
 	FullCatalog(string) bool
 }
 
+// SkillSource answers which skill the session's turn was given.
+type SkillSource interface {
+	SkillPreload(sessionID string) *turnload.SkillPreload
+	SkillPointer(sessionID string) *turnload.SkillRank
+}
+
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
 // Deliveries are the pages a request carries that commit only after its
 // response succeeds, so a failed request shows them again.
@@ -115,12 +122,18 @@ type Deliveries struct {
 // WorkerRosterSource returns a coordinator session's bounded worker roster.
 type WorkerRosterSource func(ctx context.Context, sessionID string) (rows []map[string]any, omitted int, err error)
 
+// CoordinationRuleSource returns the approval rule that refuses starting and
+// instructing workers for a coordinator session now, or nil when none does.
+type CoordinationRuleSource func(ctx context.Context, sess *api.Session) (*inject.CoordinationRule, error)
+
 // Workers describes workers in model requests: a worker's own leg context,
 // and a coordinator's roster of its workers, one map per worker in roster
 // order with how many it left out.
 type Workers struct {
 	Leg    WorkerContextBuilder
 	Roster WorkerRosterSource
+	// Rule is asked on every request: it holds as long as the rule stands.
+	Rule CoordinationRuleSource
 	// Branch reports the isolated branch root for a worker child session.
 	Branch func(ctx context.Context, sess *api.Session) (string, bool)
 }
@@ -132,6 +145,7 @@ type AssemblyDeps struct {
 	Prompts                 prompts.PromptTemplateEngine
 	Injects                 *prompts.InjectRenderer
 	WorkspaceRoots          WorkspaceRootsLoader
+	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
 	ProjectOverlayRootPaths ProjectOverlayRootPaths
 	SessionView             SessionView
 	AgentsMD                AgentsMD
@@ -159,8 +173,7 @@ type AssemblyDeps struct {
 	// with compaction. Unwired, they read the supplied history.
 	ReadMessageWindow     inject.MessageWindowReader
 	Selection             SelectionSource
-	SkillPreload          func(sessionID string) *turnload.SkillPreload
-	SkillPointer          func(sessionID string) *turnload.SkillRank
+	Skills                SkillSource
 	ModelVision           func(context.Context, *api.Session) bool
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	ExecutionModes        *surface.ExecutionModeStateStore
@@ -478,8 +491,9 @@ func (e *AssemblyEngine) Cache() *SessionPromptCache {
 }
 
 // CommitTurnContext advances delivered findings and messages only after a
-// successful response. Each feed keeps its own cursor.
-func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, responseID string) error {
+// successful response to a request that carried delivered. Each feed keeps its
+// own cursor.
+func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, responseID string, delivered []api.Message) error {
 	deps := e.deps()
 	turn := e.cache.LoadTurn(sessionID)
 	if recorder := deps.Deliveries.SiblingNotes; recorder != nil && (len(turn.PendingSiblingNotes) > 0 || turn.LastSeenSiblingNoteID != 0) {
@@ -487,11 +501,13 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 	}
-	if recorder := deps.Deliveries.Messages; recorder != nil && len(turn.PendingMessages.Pages) > 0 {
-		if err := recorder.CommitMessages(ctx, sessionID, turn.PendingMessages); err != nil {
-			return err
+	if recorder := deps.Deliveries.Messages; recorder != nil {
+		if pending := slices.Concat(turn.PendingMessages, QueriedMessages(delivered)); len(pending) > 0 {
+			if err := recorder.CommitMessages(ctx, sessionID, responseID, pending); err != nil {
+				return err
+			}
 		}
-		turn.PendingMessages = MessageDelivery{}
+		turn.PendingMessages = nil
 	}
 	if recorder := deps.Deliveries.Watches; recorder != nil && turn.PendingWatches.DeliveryID != "" {
 		if err := recorder.CommitWatches(ctx, sessionID, turn.PendingWatches); err != nil {

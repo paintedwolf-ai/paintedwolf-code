@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: COMMAND_DATABASE_LIMITED_FILES
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command]
+requires_facts: [paintedwolf.database_limited_files, paintedwolf.database_limited_prefix]
+when: paintedwolf.database_limited_prefix
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:command_database_limited_files
+message: sqlite3 left files out at the resource limit
+what: 'sqlite3 statements left {{ paintedwolf.database_limited_files }} files out at the resource limit.'
+cause: The analysis needed for those files did not fit the evaluation memory budget.
+why: Those statements ended with status 3. The rows they returned stand, and `resource_limit_files=N` on stderr counts the files each left out.
+fix: "Narrow the statement to one directory with `WHERE path LIKE 'dir/%'`; it analyzes only the files under dir."
+instead: ''
+x-paintedwolf-scenarios:
+  - id: one-file
+    vars:
+      tool: command
+      database_limited_files: 1
+      database_limited_prefix: true
+  - id: several-files
+    vars:
+      tool: command
+      database_limited_files: 3
+      database_limited_prefix: true

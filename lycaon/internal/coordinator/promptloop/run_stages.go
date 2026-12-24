@@ -104,7 +104,10 @@ type turnBatchState struct {
 	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
-	midTurnRepairPending   bool
+	// deliveredRequest holds the messages of the last answered request until
+	// their deliveries commit.
+	deliveredRequest     []api.Message
+	midTurnRepairPending bool
 }
 
 type turnCloseoutState struct {

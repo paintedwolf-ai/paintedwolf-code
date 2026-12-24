@@ -420,7 +420,9 @@ INSERT INTO security_assessments (
     sqlc.arg(target_paths_json), sqlc.arg(deleted_paths_json),
     sqlc.arg(trigger), sqlc.arg(created_at)
 )
-ON CONFLICT(id) DO NOTHING;
+ON CONFLICT(id) DO UPDATE SET source_snapshot_id = excluded.source_snapshot_id
+WHERE security_assessments.source_snapshot_id = ''
+  AND security_assessments.canonical_path = excluded.canonical_path;
 
 -- name: GetSecurityAssessmentIdentity :one
 SELECT canonical_path, source_snapshot_id, required_scanners_json, target_kind,
@@ -514,3 +516,9 @@ WHERE id = sqlc.arg(id) AND claim_token = sqlc.arg(claim_token);
 
 -- name: GetScanBaseSnapshot :one
 SELECT base_snapshot_id FROM scan_run_facts WHERE scan_id = sqlc.arg(scan_id);
+
+-- name: CountScanSessions :one
+SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?;
+
+-- name: ListScanSessionIDs :many
+SELECT session_id FROM session_scan_bindings WHERE scan_id = ? ORDER BY session_id;

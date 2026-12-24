@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -49,6 +50,7 @@ type fixture struct {
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
+	withdrawn      []string
 	observedRounds map[string]int64
 }
 
@@ -65,13 +67,18 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{db: sqlDB, records: records, jobs: jobs{}, dec: decisions{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{
-		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
+		Reader:           workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
+		CoordinationGate: admissiontest.Allow(),
 		WakeParked: func(_ context.Context, jobID string) error {
 			f.woken = append(f.woken, jobID)
 			return nil
 		},
 		Release: func(_ context.Context, jobID string) error {
 			f.released = append(f.released, jobID)
+			return nil
+		},
+		Cancel: func(_ context.Context, jobID string, _ *api.WorkerResult) error {
+			f.withdrawn = append(f.withdrawn, jobID)
 			return nil
 		},
 		Agents: func(agent string) (bool, bool) {
@@ -159,6 +166,7 @@ func (f *fixture) state(t *testing.T) workerstate.View {
 
 func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, enqueue workerops.Enqueuer) (workerops.Receipt, error) {
 	t.Helper()
+	in.CallerProfile = "coordinator"
 	if in.RoundCheck == workerops.RoundCheckUnreadable {
 		rounds := f.observedRounds
 		if rounds == nil {
@@ -364,7 +372,7 @@ func TestHistoryPagesWithoutResolving(t *testing.T) {
 func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	in := workerops.Instruction{Worker: "surveyor", Instructions: "look again", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}
+	in := workerops.Instruction{Worker: "surveyor", Instructions: "look again", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1, CallerProfile: "coordinator"}
 	first, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
 	again, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-3"))
@@ -439,7 +447,7 @@ func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 
 // A pending round whose producer has not delivered waits on its
 // prerequisite and queues once the producer's output is ready; withdrawing
-// the waiting worker cancels that round first, so the worker can close.
+// the waiting worker cancels that round, whose settlement closes the worker.
 func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	f := newFixture(t)
 	f.job(t, "producer-job", api.WorkerStatusRunning, "")
@@ -459,8 +467,15 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	var cancelled []string
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
 		cancelled = append(cancelled, jobID)
-		_, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID})
-		return err
+		q := db.New(f.db)
+		if _, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID}); err != nil {
+			return err
+		}
+		w, err := q.GetWorker(t.Context(), f.workerID)
+		if err != nil {
+			return err
+		}
+		return workerrecords.SettleWithdrawal(t.Context(), q, w, now())
 	})
 	testutil.FailErr(t, "withdraw", err)
 	if !stop.Withdrawn || len(cancelled) != 1 || cancelled[0] != "job-1" {
@@ -491,7 +506,7 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			receipts[i], errs[i] = f.svc.Instruct(t.Context(), f.coord, op("concurrent-"+strconv.Itoa(i)), workerops.Instruction{
-				Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i), RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+				Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i), RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1, CallerProfile: "coordinator",
 			}, enqueue)
 		}()
 	}
@@ -612,7 +627,7 @@ func TestReadBoundedParityAndHistoryPagedBounds(t *testing.T) {
 	if p1.Before == 0 || len(p1.Messages) == 0 {
 		t.Fatalf("expected more message pages: len=%d before=%d", len(p1.Messages), p1.Before)
 	}
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.Messages.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread after history", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("unread messages cleared by HistoryPaged: got %d", len(unread.Messages))

@@ -150,17 +150,20 @@ func TestExecutionObservationUsesApplicationOwners(t *testing.T) {
 			t.Fatalf("stale failure projection: %+v", observation.Failures)
 		}
 	}
-	q := workertest.OnDatabase(t, database, 1)
-	manager.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 1)
+	manager.SetWorkerQueue(qReads, q, nil, q.Branches)
 	jobID, err := q.Enqueue(t.Context(), api.WorkerTask{AgentType: "implementer", ParentSessionID: parent.ID, ProjectID: parent.ProjectID, Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue worker", err)
 	check(false)
 	job, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim worker", err)
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, child.ID))
-	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
+	testdbseed.InsertWorkerRound(t, database, jobID)
+	if _, putErr := sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: child.ID, WorkerID: jobID, Question: "Choose the implementation", Options: []string{"A", "B"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "request decision", putErr)
+	}
 	_, err = q.Complete(t.Context(), job, api.WorkerResult{Status: "needs_decision"})
 	testutil.FailErr(t, "return decision", err)
 	check(false)

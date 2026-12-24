@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -67,6 +68,29 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	if batchCopy.Status == orchestration.TopologyBatchAborted {
 		return nil, fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
+	}
+	if r.CoordinationGate == nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "coordination_gate_unavailable"}
+	}
+	if r.ResolveCallerProfile == nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "caller_profile_resolver_unavailable"}
+	}
+	callerProfile, ok := r.ResolveCallerProfile(ctx, batchCopy.SessionID)
+	if !ok || strings.TrimSpace(callerProfile) == "" {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{
+			Reason:  "caller_profile_unresolved",
+			Profile: strings.TrimSpace(callerProfile),
+		}
+	}
+	if err := r.CoordinationGate.CheckStart(ctx, workeradmission.CoordinationStartInput{
+		Tool:          "topology_dispatch",
+		ProjectID:     batchCopy.ProjectID,
+		SessionID:     batchCopy.SessionID,
+		RootSessionID: batchCopy.SessionID,
+		CallerProfile: callerProfile,
+		AgentType:     unitCopy.AgentType,
+	}); err != nil {
+		return nil, err
 	}
 
 	actor := coordinatorActorForSession(batchCopy.SessionID)
@@ -353,7 +377,7 @@ func (r *Runtime) cancelAbortUnit(
 			coord.markAbortCancel()
 			return nil
 		}
-		task, ok, err := r.Queue.ReadTask(ctx, u.JobID)
+		task, ok, err := r.Tasks.ReadTask(ctx, u.JobID)
 		if err != nil {
 			return err
 		}
@@ -507,7 +531,7 @@ func (r *Runtime) projectWorkerUnit(
 	latest := rounds[len(rounds)-1]
 	jobID = latest.JobID
 	if jobID != "" {
-		task, ok, err := r.Queue.ReadTask(ctx, jobID)
+		task, ok, err := r.Tasks.ReadTask(ctx, jobID)
 		if err != nil {
 			return "", "", "", "", "", err
 		}

@@ -33,7 +33,7 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	f.wantPrimary("long.go", "package long\n")
 
 	unread := func() int {
-		n, err := f.h.Workers.Records.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
+		n, err := f.h.Workers.Records.Messages.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
 		testutil.FailErr(t, "unread count", err)
 		return n
 	}
@@ -223,7 +223,7 @@ func TestFlowWaitingOutsideTheHostStartsNothingByItself(t *testing.T) {
 	f.seed("deploy.go", "package deploy\n")
 	const staged = "package deploy\n\nvar Staged = true\n"
 
-	f.scripts.Push("implementer", writes("deploy.go", staged), delivers("partial", "Staged; the external check is still running."))
+	f.scripts.Push("implementer", writes("deploy.go", staged), delivers("blocked", "Staged; the external check is still running."))
 	f.start("deployer", "implementer", "Stage the deploy change.", "deploy.go")
 	f.drain()
 	r1 := f.result("deployer", 1)

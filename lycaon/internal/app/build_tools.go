@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -12,20 +13,24 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -75,7 +80,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		wireWatchProducers(b, watchStore)
 		wireStandingWatchHost(b, watchStore)
 	}
-	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Queue)
+	workerKnownFn := waitWorkerKnown(b.boards.WorkerRecords, b.workerRuntime.Tasks)
 	if err := loopwake.RegisterWaitTool(b.execution.Host.Registry, subscriptions, loopwake.WaitToolDeps{
 		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
 		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
@@ -230,6 +235,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	workerOps := &workerops.Service{
 		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
 		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
+		Cancel: b.workerRuntime.Queue.Cancel,
 		WakeParked: func(ctx context.Context, jobID string) error {
 			settled, err := waits.SettleWorkerWait(ctx, jobID, awaitstore.Condition{Kind: "instruction", Outcome: "received"})
 			if err != nil || !settled {
@@ -239,10 +245,26 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return err
 		},
 	}
+	coordGate := b.coordinationRecordsAuthority()
+	workerOps.CoordinationGate = coordGate
+	if b.workerRuntime != nil {
+		if b.workerRuntime.Topology != nil {
+			b.workerRuntime.Topology.CoordinationGate = coordGate
+			b.workerRuntime.Topology.ResolveCallerProfile = b.resolveSessionToolProfile
+		}
+	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps
+	taskDeps.CoordinationGate = coordGate
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
+	b.sessions.Manager.SetCoordinationRule(func(ctx context.Context, sess *wire.Session) (*inject.CoordinationRule, error) {
+		denial, err := coordGate.RuleDenial(ctx, sess.ProjectID, sess.ID, sess.ID)
+		if err != nil || denial == nil {
+			return nil, err
+		}
+		return &inject.CoordinationRule{Name: denial.RuleName(), Scope: denial.Scope}, nil
+	})
 	if b.workflows != nil && b.workflows.Manager != nil {
 		b.workflows.Manager.Verdicts.WorkerJobsSettled = workerOps.Reader.Records.SettledJobs
 		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
@@ -256,7 +278,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
+		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
@@ -264,15 +286,15 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	lanes := &worker.WorkerLanes{
 		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
 		Records: b.boards.WorkerRecords,
-		State:   workerlane.NewM14State(b.workerRuntime.Queue),
+		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
 	}
 	if b.workerRuntime.Recovery != nil {
 		lanes.Checkpoints = b.workerRuntime.Recovery
 	}
 	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	workerMergeSvc := &worker.MergeService{
-		Lanes: lanes, Queue: b.workerRuntime.Queue, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
-		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Queue,
+		Lanes: lanes, Queue: b.workerRuntime.Tasks, Branches: b.workerRuntime.Queue.Branches, Store: b.workerRuntime.Promotions, Workspace: b.workerRuntime.Workspace,
+		Reject: b.execution.Rejections, Names: b.boards.WorkerRecords, Sessions: b.workerRuntime.Tasks,
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
@@ -303,11 +325,15 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return err
 	}
-	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, worker.CancelToolDeps{
+	cancelDeps := worker.CancelToolDeps{
 		Cancel:  b.workerRuntime.Cancel,
 		Workers: workerOps,
-	}); err != nil {
+	}
+	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, cancelDeps); err != nil {
 		return fmt.Errorf("worker_cancel tool: %w", err)
+	}
+	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue)); err != nil {
+		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)
 	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
@@ -333,22 +359,131 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 // and the worker assignment prompt.
 func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	return worker.TaskToolDeps{
-		Queue:            b.workerRuntime.Queue,
-		Agents:           b.agents.Registry,
-		Workers:          b.worker.cfg,
-		BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask,
-		WorkflowWork:     b.workflows.Manager.Fanout.WorkflowWork,
-		TaskReceipt:      b.workerRuntime.Queue.TaskReceipt,
-		WorkerRecords:    b.boards.WorkerRecords,
-		Plan:             b.workerRuntime.Plan,
-		HeadSHA:          b.git.mgr,
-		ComposePrompt:    b.composeWorkerAssignment,
+		Queue:         b.workerRuntime.Queue,
+		Agents:        b.agents.Registry,
+		Workers:       b.worker.cfg,
+		Workflow:      b.workflows.Manager.Fanout,
+		WorkflowWork:  b.workflows.Manager.Fanout.WorkflowWork,
+		TaskReceipt:   b.workerRuntime.Tasks.TaskReceipt,
+		WorkerRecords: b.boards.WorkerRecords,
+		Plan:          b.workerRuntime.Plan,
+		HeadSHA:       b.git.mgr,
+		ComposePrompt: b.composeWorkerAssignment,
 		WebSearchEnabled: func() bool {
 			if b.boards == nil || b.boards.WebRuntime.Config == nil {
 				return true
 			}
 			return b.boards.WebRuntime.Config.SearchEnabled()
 		},
+	}
+}
+
+func (b *serveBuilder) resolveSessionToolProfile(ctx context.Context, sessionID string) (string, bool) {
+	if b.agents.Registry == nil {
+		return "", false
+	}
+	agentType := orchestration.ProfileCoordinator
+	if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && strings.TrimSpace(sessionID) != "" {
+		if sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID); err == nil && sess != nil {
+			if a := strings.TrimSpace(sess.AgentType); a != "" {
+				agentType = a
+			}
+		}
+	}
+	def, err := b.agents.Registry.Get(agentType)
+	if err != nil {
+		return "", false
+	}
+	p := strings.TrimSpace(def.ToolProfile)
+	return p, p != ""
+}
+
+func evaluateCoordinationRuleDenial(ctx context.Context, gate hitl.ApprovalGate, scope hitl.ActionScope) (*workeradmission.CoordinationRuleDenial, error) {
+	if gate == nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+	}
+	// Leave Invocation.Tool empty so tool-category deny rules (e.g. tool: task)
+	// are never misclassified as records:coordination denials.
+	res, err := gate.Evaluate(ctx, hitl.ProposedAction{
+		Scope: scope,
+		Resources: hitl.ActionResources{
+			ApprovalCategory: string(settings.ApprovalCategoryRecords),
+			ApprovalSubject:  string(recordrelations.CoordinationKind),
+		},
+	})
+	if err != nil {
+		return nil, &workeradmission.CoordinationAuthorityUnavailableError{
+			Reason: "approval_backend_failed",
+			Cause:  err,
+		}
+	}
+	if res == nil || !res.Denied {
+		return nil, nil
+	}
+	matched := make([]workeradmission.CoordinationRuleMatch, 0, len(res.MatchedRules))
+	for _, m := range res.MatchedRules {
+		matched = append(matched, workeradmission.CoordinationRuleMatch{
+			Category: m.Category,
+			Pattern:  m.Pattern,
+			Effect:   m.Effect,
+			UnitID:   m.UnitID,
+			PackID:   m.PackID,
+			Scope:    m.Scope,
+		})
+	}
+	return workeradmission.ExtractCoordinationRecordsDenial(res.Denied, matched), nil
+}
+
+// sessionProjectDir is the folder whose approvals.yaml applies to the session.
+func (b *serveBuilder) sessionProjectDir(ctx context.Context, sessionID string) (string, error) {
+	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	if sess == nil {
+		return "", fmt.Errorf("session %q unavailable", sessionID)
+	}
+	return b.sessions.Manager.Workspace.ActivePath(ctx, sess)
+}
+
+func (b *serveBuilder) coordinationRecordsAuthority() *workeradmission.CoordinationRecordsGate {
+	checkRuleDenial := func(ctx context.Context, projectID, sessionID, rootSessionID string) (*workeradmission.CoordinationRuleDenial, error) {
+		if b.execution.Host == nil || b.execution.Host.Authority == nil {
+			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "approval_gate_unavailable"}
+		}
+		projectDir, err := b.sessionProjectDir(ctx, sessionID)
+		if err != nil {
+			return nil, &workeradmission.CoordinationAuthorityUnavailableError{Reason: "project_rules_unavailable", Cause: err}
+		}
+		return evaluateCoordinationRuleDenial(ctx, b.execution.Host.Authority.ApprovalGate(), hitl.ActionScope{
+			ProjectID:     projectID,
+			ProjectDir:    projectDir,
+			SessionID:     sessionID,
+			RootSessionID: rootSessionID,
+		})
+	}
+	return &workeradmission.CoordinationRecordsGate{
+		ProfileAllowsCoordination: func(ctx context.Context, sessionID, profileID string) (bool, bool) {
+			if b.execution.Host == nil || b.execution.Host.Boundary == nil {
+				return false, false
+			}
+			reach, ok := b.execution.Host.Boundary.ProfileRecordsReach(ctx, sessionID, profileID, recordrelations.Topology{})
+			if !ok {
+				return false, false
+			}
+			return reach.AllowedKind(recordrelations.CoordinationKind), true
+		},
+		ResolveAgentProfile: func(agentType string) (string, bool) {
+			if b.agents.Registry == nil {
+				return "", false
+			}
+			def, err := b.agents.Registry.Get(agentType)
+			if err != nil {
+				return "", false
+			}
+			return def.ToolProfile, def.ToolProfile != ""
+		},
+		CheckRuleDenial: checkRuleDenial,
 	}
 }
 
@@ -422,7 +557,8 @@ func (b *serveBuilder) wireMCP() error {
 				Recorder: recorder, Blobs: blobstore.Store{Root: b.storage.Directory}, Projector: captureProjector,
 				Progress: b.sessions.Manager.Coordinator.Guards, Sessions: b.storage.Sessions.Sessions,
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
-				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
+				UnreadMessages: b.boards.WorkerMessages.Unread,
+				SourceRuns:     b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 			}); err != nil {
 				return err

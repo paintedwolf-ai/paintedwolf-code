@@ -50,6 +50,29 @@ func TestRenderTurnStateBlock(t *testing.T) {
 		}
 	})
 
+	// Whatever refuses a start is said where a start can be tried, and nowhere else.
+	t.Run("coordination turned off", func(t *testing.T) {
+		withTask, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, []string{"task"}, map[string]bool{"task": true}),
+			Declared:  true,
+		})
+		testutil.FailErr(t, "NewReader with task", err)
+		for name, in := range map[string]inject.TurnStateInjectInput{
+			"standing rule":    {CoordinationRule: &inject.CoordinationRule{Name: "approvals/rules/deny-coordination", Scope: "project"}},
+			"unreadable rules": {CoordinationRuleUnread: true},
+		} {
+			for canStart, reader := range map[bool]prompts.Reader{true: withTask, false: withoutProgress} {
+				in.Reader = reader
+				block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "sess-rule", in)
+				testutil.FailErr(t, "RenderTurnStateBlock", err)
+				if said := block != ""; said != canStart {
+					t.Errorf("%s: said = %v with the task tool = %v", name, said, canStart)
+				}
+			}
+		}
+	})
+
 	t.Run("zero reader fails closed", func(t *testing.T) {
 		if _, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-zero", inject.TurnStateInjectInput{}); err == nil {
 			t.Fatal("expected zero Reader to fail closed")
@@ -188,11 +211,11 @@ func TestTurnStateRosterRendersEveryState(t *testing.T) {
 	}
 }
 
-func TestTurnStateNamesOmittedWorkers(t *testing.T) {
-	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+func coordinatorTurnReader(t *testing.T) prompts.Reader {
+	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	coordReader, err := prompts.NewReader(prompts.HostFacts{
+	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
@@ -201,6 +224,12 @@ func TestTurnStateNamesOmittedWorkers(t *testing.T) {
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader coordinator", err)
+	return reader
+}
+
+func TestTurnStateNamesOmittedWorkers(t *testing.T) {
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+	coordReader := coordinatorTurnReader(t)
 	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "roster-omitted", inject.TurnStateInjectInput{
 		Reader:         coordReader,
 		Workers:        []map[string]any{{"name": "shown", "agent": "explorer", "state": "idle"}},
@@ -209,5 +238,56 @@ func TestTurnStateNamesOmittedWorkers(t *testing.T) {
 	testutil.FailErr(t, "render omitted roster", err)
 	if !strings.Contains(block, "shown") || !strings.Contains(block, "7") {
 		t.Fatalf("omitted workers not counted: %s", block)
+	}
+}
+
+func TestTurnStateOrientationFollowsPerResultOps(t *testing.T) {
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+	coordReader := coordinatorTurnReader(t)
+	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "p9-working", inject.TurnStateInjectInput{
+		Reader: coordReader,
+		Workers: []map[string]any{{
+			"name":                     "builder",
+			"agent":                    "implementer",
+			"scope_mode":               "write",
+			"state":                    "working",
+			"about":                    "Second round",
+			"result_handle":            "result-job-1",
+			"result_disposition":       "open",
+			"result_ops":               []string{"preview", "promote", "review"},
+			"earlier_unresolved_count": 2,
+		}},
+	})
+	testutil.FailErr(t, "RenderTurnStateBlock", err)
+	for _, want := range []string{"`preview_overlay`", "`promote_overlay`", `worker_history(worker="builder")`, "2"} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("turn-state missing %q:\n%s", want, block)
+		}
+	}
+	for _, forbid := range []string{"`reject_overlay`", "`shelve_overlay`"} {
+		if strings.Contains(block, forbid) {
+			t.Fatalf("turn-state offered %s while working:\n%s", forbid, block)
+		}
+	}
+
+	// Delivered worker with open changes admits all four overlay tools.
+	deliveredBlock, err := inject.RenderTurnStateBlock(t.Context(), renderer, "p9-delivered", inject.TurnStateInjectInput{
+		Reader: coordReader,
+		Workers: []map[string]any{{
+			"name":               "builder",
+			"agent":              "implementer",
+			"scope_mode":         "write",
+			"state":              "delivered",
+			"about":              "Second round",
+			"result_handle":      "result-job-2",
+			"result_disposition": "open",
+			"result_ops":         []string{"preview", "promote", "reject", "shelve", "review"},
+		}},
+	})
+	testutil.FailErr(t, "RenderTurnStateBlock delivered", err)
+	for _, want := range []string{"`preview_overlay`", "`promote_overlay`", "`reject_overlay`", "`shelve_overlay`"} {
+		if !strings.Contains(deliveredBlock, want) {
+			t.Fatalf("delivered turn-state missing %q:\n%s", want, deliveredBlock)
+		}
 	}
 }

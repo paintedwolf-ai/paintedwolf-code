@@ -2,6 +2,7 @@ package orchestration_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
@@ -66,7 +67,8 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	sessStore := store.NewSQL(sqlDB)
 	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(mockCfg), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	records := workerrecords.New(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 10).Queue
+	services := worker.NewSQLServices(sqlDB, 10)
+	queue, tasks := services.Queue, services.Tasks
 
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "workflow.RegistryFromDirs failed", err)
@@ -91,7 +93,9 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	}
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: spy, Tasks: spy})
 
-	topoRuntime := workertopology.New(records, queue)
+	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
+	topoRuntime.CoordinationGate = admissiontest.Allow()
 	if rec == nil {
 		rec = &recordingWorkers{TopologyWorkers: topoRuntime, order: make([]string, 0, 8)}
 	} else {
@@ -99,7 +103,7 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 	}
 
 	rec.dispatchAndSettle = func(ctx context.Context, batchID, unitID string, result api.WorkerResult) (*orchestration.TopologyUnit, error) {
-		return workertopologytest.DispatchAndSettle(ctx, topoRuntime, queue, batchID, unitID, result)
+		return workertopologytest.DispatchAndSettle(ctx, topoRuntime, queue, tasks, batchID, unitID, result)
 	}
 
 	regAgents := loadAgentRegistryFromConfig(t)
