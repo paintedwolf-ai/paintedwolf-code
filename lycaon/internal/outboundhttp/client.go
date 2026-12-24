@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/egress"
@@ -335,11 +334,7 @@ func Do(ctx context.Context, in Request) (out Response, err error) {
 			ioCancel()
 			return Response{}, err
 		}
-		var bodySent atomic.Int64
-		countBody(req, &bodySent)
-		if dispatch != nil && req.Body != nil && req.Body != http.NoBody {
-			req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
-		}
+		bodySent := observeBody(req, dispatch)
 		in.addHopHeaders(req, hostHeader, prepared.HopHeaders, originHeaders, hopCookies)
 		progress.RequestsStarted++
 		resp, err := client.Do(req)

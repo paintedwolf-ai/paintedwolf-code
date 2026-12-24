@@ -92,12 +92,14 @@ func newHopTracer(onConn func(local, remote netip.AddrPort), onGotConn func()) (
 	return t, trace
 }
 
-// countBody adds to sent what the transport takes of the request body. The
-// transport may report a finished write only after the answer has arrived, so
-// the bytes are counted as they leave.
-func countBody(req *http.Request, sent *atomic.Int64) {
+// observeBody counts what the transport takes of the request body and tells
+// dispatch when it takes the first of it. The transport may report a finished
+// write only after the answer has arrived, so the bytes are counted as they
+// leave.
+func observeBody(req *http.Request, dispatch *dispatchObserver) *atomic.Int64 {
+	sent := &atomic.Int64{}
 	if req.Body == nil || req.Body == http.NoBody {
-		return
+		return sent
 	}
 	req.Body = &countedBody{req.Body, sent}
 	if again := req.GetBody; again != nil {
@@ -109,6 +111,10 @@ func countBody(req *http.Request, sent *atomic.Int64) {
 			return &countedBody{body, sent}, nil
 		}
 	}
+	if dispatch != nil {
+		req.Body = &dispatchBody{ReadCloser: req.Body, obs: dispatch}
+	}
+	return sent
 }
 
 type countedBody struct {
