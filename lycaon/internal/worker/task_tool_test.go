@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -46,10 +48,10 @@ func TestTaskToolWorkflowWorkSuppliesOmittedFields(t *testing.T) {
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"internal/**"}},
 			}, true, nil
 		},
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, _ *api.WorkerTask) error {
+		Workflow: bindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, _ *api.WorkerTask) error {
 			boundWorkID = workID
 			return nil
-		},
+		}),
 	})
 	_, err := reg.Run(t.Context(), "task", map[string]any{
 		"brief": taskBrief("trace the subsystem"), "workflow_work_id": "leg-2",
@@ -79,18 +81,24 @@ func taskStore(t *testing.T, dir string, sessions ...string) *db.Store {
 // wrap observes the queue.
 func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worker.WorkerQueue, deps worker.TaskToolDeps) *tools.DefaultRegistry {
 	t.Helper()
-	var queue worker.WorkerQueue = worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	var queue worker.WorkerQueue = services.Queue
 	if wrap != nil {
 		queue = wrap(queue)
 	}
 	deps.Queue, deps.WorkerRecords = queue, workerrecords.New(sqlDB)
-	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: queue}}
+	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: services.Tasks}}
 	if deps.Agents == nil {
 		deps.Agents = orchestrationtest.Registry(t)
 	}
 	deps.Workers = worker.DefaultWorkersConfig()
 	if deps.Plan == nil {
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
+	}
+	if deps.ComposePrompt == nil {
+		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
+			return brief.Goal, nil
+		}
 	}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register task tool", worker.RegisterTaskTool(reg, deps))
@@ -110,9 +118,9 @@ type captureQueue struct {
 	out *api.WorkerTask
 }
 
-func (c *captureQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
+func (c *captureQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
 	*c.out = task
-	return c.WorkerQueue.Enqueue(ctx, task)
+	return c.WorkerQueue.InsertTaskTx(ctx, tx, task)
 }
 
 func TestTaskToolDraftScratchSpawnsImplementerWithWorkspacePath(t *testing.T) {
@@ -179,6 +187,23 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
+	}
+
+	tooManyFacts := make([]any, spawn.MaxTaskCharterItems+1)
+	for i := range tooManyFacts {
+		tooManyFacts[i] = "f"
+	}
+	_, err = exec.Invoke(context.Background(), "task", map[string]any{
+		"agent_type": "implementer",
+		"brief": map[string]any{
+			"goal":        "short goal",
+			"known_facts": tooManyFacts,
+			"done_when":   []any{"done"},
+		},
+	}, toolContext("parent-1", dir))
+	reject = toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "brief.known_facts" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
+		t.Fatalf("err = %v want brief_list_too_long reject naming brief.known_facts and max_items", err)
 	}
 }
 

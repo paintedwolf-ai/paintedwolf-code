@@ -88,7 +88,7 @@ func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
 	if spy.called {
 		t.Fatal("assembly must not acknowledge delivery before a response")
 	}
-	if err := eng.CommitTurnContext(context.Background(), sess.ID, "response-1"); err != nil {
+	if err := eng.CommitTurnContext(context.Background(), sess.ID, "response-1", nil); err != nil {
 		t.Fatalf("commit worker context: %v", err)
 	}
 	if !spy.called {

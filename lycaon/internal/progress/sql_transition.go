@@ -3,12 +3,9 @@ package progress
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -41,14 +38,14 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	}
 
 	var (
-		before, after   Snapshot
-		edited          rowEditOutcome
-		accountedJobIDs []string
+		before, after       Snapshot
+		edited              rowEditOutcome
+		accountedJobIDs     []string
+		stoppedWithWorkLeft []string
 	)
-	err := s.transcript.AppendMessagesWith(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
-		q := db.New(tx)
+	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return nil, txErr
@@ -75,6 +72,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 				}
 			}
 			accountedJobIDs = ack.AccountedJobIDs
+			stoppedWithWorkLeft = ack.StoppedWithWorkLeft
 		}
 		edited, txErr = applyRowMutation(before, mutation, opts.Basis)
 		if txErr != nil {
@@ -83,7 +81,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
 			return nil, txErr
 		}
-		after, txErr = writeRowsTransition(ctx, q, key, before, edited.rows, edited.nextSeq, opts.RunID)
+		after, txErr = writePlan(ctx, tx, key, before, edited.plan, opts.RunID)
 		if txErr != nil {
 			return nil, txErr
 		}
@@ -112,6 +110,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	if len(mutation.AcknowledgeResults) > 0 {
 		opts.Reconciler.Release(key, accountedJobIDs)
 		result.ReconciliationStatus = ReconciliationAcknowledged
+		result.StoppedWithWorkLeft = stoppedWithWorkLeft
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})
@@ -146,20 +145,19 @@ func (s *SQLStore) BindRun(ctx context.Context, sessionID, runID string, resetOn
 		before, after Snapshot
 		refreshed     bool
 	)
-	err := s.transcript.AppendMessagesWith(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
-		q := db.New(tx)
+	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return nil, txErr
 		}
 		refreshed = before.RunID != "" && (before.RunID != targetRun || (resetOnTerminal && before.AllTerminal()))
-		nextRows := before.Rows
+		next := before.plan()
 		if refreshed {
-			nextRows = []Row{}
+			next.rows = nil
 		}
-		after, txErr = writeRowsTransition(ctx, q, key, before, nextRows, before.NextItemSeq(), targetRun)
+		after, txErr = writePlan(ctx, tx, key, before, next, targetRun)
 		if txErr != nil {
 			return nil, txErr
 		}
@@ -189,10 +187,9 @@ func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, s
 		return Snapshot{}, fmt.Errorf("progress transactions not configured")
 	}
 	var before, after Snapshot
-	err := s.transcript.AppendMessagesWith(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
-		q := db.New(tx)
+	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return nil, txErr
@@ -200,10 +197,9 @@ func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, s
 		if before.RunID != "" && targetRun != "" && before.RunID != targetRun {
 			return nil, nil
 		}
-		nextRows := before.Rows
-		nextSeq := before.NextItemSeq()
+		next := before.plan()
 		if before.Missing() && len(specs) > 0 {
-			nextRows = make([]Row, 0, len(specs))
+			next.rows = make([]Row, 0, len(specs))
 			for _, spec := range specs {
 				label := strings.TrimSpace(spec.Label)
 				if label == "" {
@@ -213,12 +209,10 @@ func (s *SQLStore) SeedIfMissing(ctx context.Context, sessionID, runID string, s
 				if !isValidState(state) {
 					state = ProgressStatePending
 				}
-				id := "p" + strconv.FormatUint(nextSeq, 10)
-				nextSeq++
-				nextRows = append(nextRows, Row{ID: id, State: state, Label: label})
+				next.rows = append(next.rows, Row{ID: next.takeItemID(), State: state, Label: label})
 			}
 		}
-		after, txErr = writeRowsTransition(ctx, q, key, before, nextRows, nextSeq, targetRun)
+		after, txErr = writePlan(ctx, tx, key, before, next, targetRun)
 		if txErr != nil {
 			return nil, txErr
 		}
@@ -239,10 +233,14 @@ func (s *SQLStore) Clear(ctx context.Context, sessionID string) error {
 	if s == nil || s.database == nil || key == "" {
 		return nil
 	}
+	release, err := s.Hold(ctx, key)
+	if err != nil {
+		return err
+	}
 	var before, after Snapshot
-	err := db.InTx(ctx, s.database, nil, nil, func(q *db.Queries, _ *sql.Tx) error {
+	err = db.InTx(ctx, s.database, nil, nil, func(q *db.Queries, tx *sql.Tx) error {
 		var txErr error
-		before, txErr = querySnapshot(ctx, q, key)
+		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
 			return txErr
@@ -259,9 +257,10 @@ func (s *SQLStore) Clear(ctx context.Context, sessionID string) error {
 		}); err != nil {
 			return err
 		}
-		after, txErr = querySnapshot(ctx, q, key)
+		after, txErr = querySnapshot(ctx, tx, key)
 		return txErr
 	})
+	release()
 	if err != nil {
 		return err
 	}
@@ -271,68 +270,13 @@ func (s *SQLStore) Clear(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func writeRowsTransition(ctx context.Context, q *db.Queries, key string, before Snapshot, rows []Row, nextSeq uint64, requestedRunID string) (Snapshot, error) {
-	if rows == nil {
-		rows = []Row{}
-	}
-	if nextSeq < 1 {
-		nextSeq = 1
-	}
-	runID := strings.TrimSpace(requestedRunID)
-	if runID == "" {
-		runID = before.RunID
-	}
-	if equalRows(rows, before.Rows) && nextSeq == before.NextItemSeq() && runID == before.RunID {
-		return before, nil
-	}
-	if runID == "" {
-		run, err := q.ActiveWorkflowRunBySession(ctx, key)
-		if err != nil {
-			return Snapshot{}, fmt.Errorf("resolve progress workflow run: %w", err)
-		}
-		runID = run.ID
-	}
-	run, err := q.GetWorkflowRun(ctx, runID)
+// exclusively runs mutate in one transaction with the messages it returns, while
+// no other writer changes the session's plan.
+func (s *SQLStore) exclusively(ctx context.Context, key string, mutate func(*sql.Tx) ([]api.Message, error)) error {
+	release, err := s.Hold(ctx, key)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("read progress workflow run: %w", err)
+		return err
 	}
-	if run.SessionID != key {
-		return Snapshot{}, fmt.Errorf("progress workflow run belongs to another session")
-	}
-	stamp := timelayout.Format(nextSnapshotTime(before.version))
-	var nextSeqInt int64 = math.MaxInt64
-	if nextSeq < math.MaxInt64 {
-		nextSeqInt = int64(nextSeq)
-	}
-	if err := q.UpsertSessionProgressHeader(ctx, db.UpsertSessionProgressHeaderParams{
-		SessionID:     key,
-		WorkflowRunID: runID,
-		UpdatedAt:     stamp,
-		NextItemSeq:   nextSeqInt,
-	}); err != nil {
-		return Snapshot{}, err
-	}
-	if err := q.DeleteSessionProgressItems(ctx, key); err != nil {
-		return Snapshot{}, err
-	}
-	for i, r := range rows {
-		var verification string
-		if r.Verification != nil {
-			raw, err := json.Marshal(r.Verification)
-			if err != nil {
-				return Snapshot{}, err
-			}
-			verification = string(raw)
-		}
-		if err := q.InsertSessionProgressItem(ctx, db.InsertSessionProgressItemParams{
-			VerificationJson: verification, SessionID: key,
-			ItemID: r.ID,
-			Ord:    int64(i),
-			State:  r.State,
-			Label:  r.Label,
-		}); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	return querySnapshot(ctx, q, key)
+	defer release()
+	return s.transcript.AppendMessagesWith(ctx, key, mutate)
 }

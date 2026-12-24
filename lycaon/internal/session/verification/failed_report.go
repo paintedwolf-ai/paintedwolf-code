@@ -26,7 +26,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 			strings.TrimSpace(obj.ItemID) != id ||
 			strings.TrimSpace(obj.SessionID) == "" ||
 			strings.TrimSpace(obj.TurnID) == "" ||
-			obj.Artifact.Kind != "source_tree" ||
+			obj.Artifact.Kind != progress.VerificationArtifactSourceTree ||
 			row.Verification.Decision.Status != api.VerificationDecisionFailed ||
 			strings.TrimSpace(row.Verification.Decision.ReceiptID) == "" {
 			continue

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -114,7 +113,7 @@ func reviewPreInvokeApprovals(
 	e.Capabilities.recordComposedSocketDecisions(ctx, tc, tool, collected.reviews, hitl.CheckpointAuthorizes(final))
 	if !hitl.CheckpointAuthorizes(final) {
 		if len(collected.reviews) > 0 && len(collected.reviews) == len(collected.toolPolicyReviews) {
-			return ctx, toolPolicyDeclineErr(e, final)
+			return ctx, e.Approvals.declineErr(final)
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
 		var reject *toolrejection.ToolReject
@@ -212,22 +211,6 @@ func buildComposedApprovalRaise(
 		CoalesceKey:            hitl.CapabilityApprovalKey(action, plan).String(),
 		SecretScreenHit:        secretIncluded,
 		Presence:               tc.Effects.Presence,
-	}
-}
-
-func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
-	if final == nil {
-		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
-	}
-	switch final.Status {
-	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
-		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
-	case hitl.DecisionStatusExpired:
-		return e.Approvals.approvalRefusal(policycode.ApprovalExpired)
-	case hitl.DecisionStatusCanceled:
-		return e.Approvals.approvalRefusal(policycode.ApprovalCanceled)
-	default:
-		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
 }
 
@@ -658,7 +641,8 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code
 			api.ApprovalTargetKindHostResource, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
 			api.ApprovalTargetKindSecret, api.ApprovalTargetKindSecretRecipient,
 			api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
-			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
+			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite,
+			api.ApprovalTargetKindRecords:
 		}
 	}
 	return policycode.SandboxApprovalUnavailable, ""

@@ -102,6 +102,12 @@ host_facts:
  - name: paintedwolf.path_denied
    type: bool
    observation: Whether confinement refused a path the call names.
+ - name: paintedwolf.plan_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.plan_row_id
+   type: string
+   diagnostic: true
  - name: paintedwolf.policy_denied
    type: bool
    observation: Whether host policy refused the call before it ran.
@@ -602,6 +608,186 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.database_admission
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_commits
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_attach
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_copy
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_denied
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_discovery
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_execution
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_generation
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_held
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_interrupted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_invalid
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_limit
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_partial
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_launch
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_metadata
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_namespace
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_python
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_raw_read
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_readonly
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_recovery
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_replay
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_review
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_resolve
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_roots
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_roots_more
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_save
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_stale
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_statement
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_trigger
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_uncertain
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_unresolved_calls
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limited_files
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limited_prefix
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.version_not_retained
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.version_path
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_visible
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_visible_more
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_writable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_write
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_example
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_approval_denied
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_in_transaction
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_other_kinds
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_approval_unanswered
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_read
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.records_reader
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_required
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_save_target
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_scope
+   type: string
+   diagnostic: true
+ - name: paintedwolf.records_write_target
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_query
+   type: string
+   diagnostic: true
+ - name: paintedwolf.program_effects_final
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.program_completed_effects
+   type: int
+   diagnostic: true
+ - name: paintedwolf.program_uncertain_effects
+   type: int
+   diagnostic: true
  - name: paintedwolf.native_command
    type: string
    diagnostic: true
@@ -2317,4 +2503,16 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+   diagnostic: true
+ - name: paintedwolf.result_change
+   type: string
+   observation: Change disposition of the named worker result (none, open, landed, rejected, or shelved).
+   diagnostic: true
+ - name: paintedwolf.later_round_unsettled
+   type: bool
+   observation: True when a later round of the worker has not settled.
+   diagnostic: true
+ - name: paintedwolf.promotion_in_flight
+   type: bool
+   observation: True when a promotion or recovery is in flight on the named result's lineage.
    diagnostic: true

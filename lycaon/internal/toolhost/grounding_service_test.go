@@ -133,3 +133,32 @@ func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 		}
 	})
 }
+
+// The setting that lets the tool only warn about an unseen reference does not
+// apply to a finding written as a row.
+func TestAFindingRowNeedsAnObservedReferenceInEveryMode(t *testing.T) {
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session-grounding"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: t.TempDir()}}},
+	}
+	seen := evidence.Ledger{
+		Handles: map[string]evidence.Record{"read#1": {
+			Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/handler.go",
+			Body: []string{"10\tfunc handle() {}"}, LineRanges: []evidence.LineRange{{Start: 10, End: 10}},
+		}},
+		ByPath: map[string][]string{"src/handler.go": {"read#1"}},
+	}
+	for _, mode := range []grounding.Mode{grounding.ModeOff, grounding.ModeWarn, grounding.ModeBlock} {
+		svc := &GroundingService{
+			Config: grounding.GroundingConfig{Write: grounding.GroundingModeConfig{Mode: mode}},
+			Ledger: &stubEvidenceLedgerReader{ledger: seen},
+		}
+		if err := svc.AuditFindingRow(t.Context(), "The handler returns 404.", "src/handler.go:10", tctx); err != nil {
+			t.Errorf("%s: an observed reference is refused: %v", mode, err)
+		}
+		err := svc.AuditFindingRow(t.Context(), "The handler returns 404.", "src/unseen.go:10", tctx)
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.FindingUngrounded {
+			t.Errorf("%s: an unseen reference: %v", mode, err)
+		}
+	}
+}

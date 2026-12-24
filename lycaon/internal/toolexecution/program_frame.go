@@ -3,9 +3,11 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -20,12 +22,32 @@ import (
 type ProgramFrame struct{ lifetime *programFrameLifetime }
 
 type programFrameFacts struct {
-	parent     toolcontract.OperationInvocation
-	identity   tools.InvocationIdentity
-	roots      map[string]programRoot
-	workerRoot string
-	scratch    string
-	surfaceID  string
+	parent      toolcontract.OperationInvocation
+	identity    tools.InvocationIdentity
+	roots       map[string]programRoot
+	workerRoot  string
+	scratch     string
+	databaseDir string
+	databases   *workspace.Frame
+	surfaceID   string
+}
+
+func canonicalVirtualDatabaseDir(tc tools.ToolContext) string {
+	if tc.Host.Databases == nil {
+		return ""
+	}
+	volume := filepath.VolumeName(tc.Host.SessionScratchDir)
+	if volume == "" {
+		for _, r := range tc.Source.Roots {
+			if !r.Outside {
+				volume = filepath.VolumeName(r.Path)
+				if volume != "" {
+					break
+				}
+			}
+		}
+	}
+	return volume + string(filepath.Separator) + "@" + tc.Host.Databases.Namespace()
 }
 
 type programRoot struct {
@@ -53,8 +75,13 @@ func FreezeProgramFrame(ctx context.Context, parent toolcontract.OperationInvoca
 		}
 	}()
 	lifetime.facts = programFrameFacts{parent: parent, identity: tc.Identity, roots: map[string]programRoot{}, workerRoot: tc.Source.WorkerBranchRoot, surfaceID: tc.Turn.TurnSurfaceID}
-	if parent.Scope.RootID == "" && len(tc.Source.Roots) == 0 && tc.Files.ResolveProtectedAttachment != nil && tc.Source.WorkerBranchRoot == "" {
-		lifetime.facts.scratch = tc.Host.SessionScratchDir
+	if parent.Scope.RootID == "" && len(tc.Source.Roots) == 0 && tc.Source.WorkerBranchRoot == "" {
+		if dbDir := canonicalVirtualDatabaseDir(tc); dbDir != "" && parent.Scope.Directory == dbDir {
+			lifetime.facts.databaseDir = dbDir
+			lifetime.facts.databases = tc.Host.Databases
+		} else if tc.Files.ResolveProtectedAttachment != nil && tc.Host.SessionScratchDir != "" {
+			lifetime.facts.scratch = tc.Host.SessionScratchDir
+		}
 	}
 	frame := ProgramFrame{lifetime: lifetime}
 	for _, root := range tc.Source.Roots {
@@ -98,6 +125,14 @@ func (f ProgramFrame) validateScope(scope toolcontract.OperationScope, tc tools.
 			return nil
 		}
 		return fmt.Errorf("program scratch directory changed")
+	}
+	if dbDir := f.lifetime.facts.databaseDir; dbDir != "" {
+		if scope.RootID == "" && scope.BranchID == "" &&
+			tc.Host.Databases != nil && tc.Host.Databases == f.lifetime.facts.databases &&
+			canonicalVirtualDatabaseDir(tc) == dbDir && scope.Directory == dbDir {
+			return nil
+		}
+		return fmt.Errorf("program database directory changed")
 	}
 	pinned, ok := f.lifetime.facts.roots[scope.RootID]
 	if !ok {

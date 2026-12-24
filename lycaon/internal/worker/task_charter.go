@@ -3,11 +3,10 @@ package worker
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,6 +38,15 @@ func parseTaskCharter(args map[string]any) (api.WorkerTaskCharter, error) {
 	charter := api.WorkerTaskCharter{
 		Goal: goal, KnownFacts: knownFacts, Constraints: constraints,
 		DoneWhen: doneWhen, ContextRefs: contextRefs,
+	}
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
+			Code: policycode.ToolArgsInvalid,
+			Data: map[string]any{
+				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"count": count, "max_items": spawn.MaxTaskCharterItems,
+			},
+		}
 	}
 	if spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
 		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
@@ -123,6 +131,15 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		return parseTaskCharter(args)
 	}
 	charter := *planned
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		return charter, &toolrejection.ToolReject{
+			Code: policycode.ToolArgsInvalid,
+			Data: map[string]any{
+				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"count": count, "max_items": spawn.MaxTaskCharterItems,
+			},
+		}
+	}
 	if strings.TrimSpace(charter.Goal) == "" || len(charter.DoneWhen) == 0 || spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
 		return charter, invalidTaskCharter("workflow_work_id", "invalid_planned_charter")
 	}
@@ -131,7 +148,7 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		if err != nil {
 			return charter, err
 		}
-		charter.SharedContext += "\n\nCoordinator supplement:\n" + spawn.FormatCharter(supplemental)
+		charter.Supplement = &supplemental
 	} else if value, exists := args["shared_context"]; exists {
 		text, ok := value.(string)
 		if !ok || len(text) > 8192 {
@@ -139,7 +156,11 @@ func plannedTaskCharter(planned *api.WorkerTaskCharter, args map[string]any) (ap
 		}
 		charter.SharedContext += "\n\n" + guidance.StripHostBlocks(text)
 	}
-	if len(charter.SharedContext) > 16384 {
+	combinedContextBytes := len(charter.SharedContext)
+	if charter.Supplement != nil {
+		combinedContextBytes += len(charter.Supplement.SharedContext)
+	}
+	if combinedContextBytes > 16384 {
 		return charter, invalidTaskCharter("shared_context", "combined_context_too_long")
 	}
 	return charter, nil

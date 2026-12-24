@@ -22,6 +22,9 @@ type WorkerCycleGuardDeps struct {
 	PhaseGuardState func(ctx context.Context, sessionID string) workflowfacts.WorkflowPhaseGuardState
 	// RepoKnownEmpty reports whether the session workspace is empty.
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
+	// Starting are the workers that the same request starts before this one. One
+	// that waits for another worker takes no slot.
+	Starting []api.WorkerTask
 }
 
 // ObserveTaskDispatch publishes the requested worker's guard facts for any
@@ -89,6 +92,18 @@ func ObserveTaskDispatch(
 		return err
 	}
 	capacity := reading.Capacity()
+	for _, task := range deps.Starting {
+		if len(task.AfterWorkers) > 0 {
+			continue
+		}
+		capacity.OccupiedSlots++
+		if task.EffectiveScope().IsWrite() {
+			capacity.OccupiedWriteSlots++
+		} else {
+			capacity.OccupiedReadSlots++
+		}
+		capacity.OccupiedJobs = append(capacity.OccupiedJobs, task)
+	}
 	active := capacity.OccupiedJobs
 	gc.Workers.ActiveWorkerCount = int64(capacity.OccupiedSlots)
 	gc.Workers.WorkersIdle = reading.WholeSetWait("").Satisfied

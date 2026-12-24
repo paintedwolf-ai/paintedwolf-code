@@ -15,30 +15,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// VerificationArtifactKind names what a verification objective is about.
-type VerificationArtifactKind string
-
-const (
-	VerificationArtifactFile       VerificationArtifactKind = "file"
-	VerificationArtifactSourceTree VerificationArtifactKind = "source_tree"
-	VerificationArtifactDeployment VerificationArtifactKind = "deployment"
-)
-
-var verificationArtifactKinds = []VerificationArtifactKind{
-	VerificationArtifactFile, VerificationArtifactSourceTree, VerificationArtifactDeployment,
-}
-
-// VerificationPredicateKind names an objective's check.
-type VerificationPredicateKind string
-
-// Predicate kinds name the check an objective passes by.
-const (
-	VerificationPredicatePageCount  VerificationPredicateKind = "page_count"
-	VerificationPredicateTransition VerificationPredicateKind = "transition"
-	VerificationPredicateSuite      VerificationPredicateKind = "suite"
-	VerificationPredicateExitStatus VerificationPredicateKind = "exit_status"
-)
-
 // VerificationMethod names the host adapter that produced an observation.
 type VerificationMethod string
 
@@ -156,7 +132,7 @@ func (o VerificationObjective) Validate() error {
 	if o.SessionID == "" || o.TurnID == "" || !IsValidRowID(o.ItemID) || o.Artifact.Identity == "" || o.Artifact.Version == "" {
 		return errors.New("verification requires scoped item and versioned artifact")
 	}
-	if !slices.Contains(verificationArtifactKinds, o.Artifact.Kind) {
+	if !slices.Contains(AllVerificationArtifactKindValues(), o.Artifact.Kind) {
 		return errors.New("unknown verification artifact kind")
 	}
 	p := o.Predicate
@@ -248,6 +224,9 @@ type ObjectiveSpec struct {
 }
 
 type VerificationRecord struct {
+	// CheckID numbers the check within its session. It is never given out twice.
+	CheckID    uint64 `json:"-"`
+	appliedSeq uint64
 	DeclaredAt time.Time             `json:"declared_at"`
 	Objective  VerificationObjective `json:"objective"`
 	Decision   VerificationDecision  `json:"decision"`
@@ -257,6 +236,8 @@ type VerificationRecord struct {
 type VerificationAttempt struct {
 	Observation VerificationObservation `json:"observation"`
 	Decision    VerificationDecision    `json:"decision"`
+	// verificationID is the attempt's task, and empty until it is recorded.
+	verificationID string
 }
 
 func decodeObjective(v any) (*ObjectiveSpec, error) {
@@ -300,27 +281,22 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 		}
 	}
 	found := false
-	for i := range edit.rows {
-		row := &edit.rows[i]
+	for i := range edit.plan.rows {
+		row := &edit.plan.rows[i]
 		if spec := declarations[row.ID]; spec != nil {
-			objective := VerificationObjective{SessionID: session, TurnID: opts.TurnID, ItemID: row.ID, Artifact: spec.Artifact, Predicate: spec.Predicate}
-			if objective.Predicate.Checker != "" {
-				objective.Predicate.Checker = textfile.StringSHA256(objective.Predicate.Checker)
-			}
-			if err := objective.Validate(); err != nil {
+			objective, err := declareObjective(session, opts.TurnID, row.ID, *spec)
+			if err != nil {
 				return err
 			}
 			if row.Verification != nil && row.Verification.Objective != objective {
 				return errors.New("verification objective already bound; create a new objective for a changed subject")
 			}
 			if row.Verification == nil {
-				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: api.VerificationDecisionUnverified, Reason: "awaiting_receipt"}}
+				row.Verification = declareCheck(edit.plan.takeCheckID(), objective)
 			}
 		}
-		if skip[row.ID] && row.Verification != nil && row.Verification.Decision.Status == api.VerificationDecisionUnverified {
-			next := *row.Verification
-			next.Decision = VerificationDecision{Status: api.VerificationDecisionSkipped, Reason: "item_skipped"}
-			row.Verification = &next
+		if skip[row.ID] {
+			row.skipCheck()
 		}
 		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {
 			if row.Verification == nil || observed.Objective != row.Verification.Objective || observed.ReceiptID == "" {
@@ -353,6 +329,30 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 		return errors.New("verification item unavailable")
 	}
 	return nil
+}
+
+// declareObjective binds a declared subject and expectation to its item. Only a
+// digest of the checker's text is kept.
+func declareObjective(session, turn, item string, spec ObjectiveSpec) (VerificationObjective, error) {
+	objective := VerificationObjective{SessionID: session, TurnID: turn, ItemID: item, Artifact: spec.Artifact, Predicate: spec.Predicate}
+	if objective.Predicate.Checker != "" {
+		objective.Predicate.Checker = textfile.StringSHA256(objective.Predicate.Checker)
+	}
+	return objective, objective.Validate()
+}
+
+func declareCheck(id uint64, objective VerificationObjective) *VerificationRecord {
+	return &VerificationRecord{CheckID: id, DeclaredAt: time.Now().UTC(), Objective: objective, Decision: undecidedCheck}
+}
+
+// skipCheck settles an open check of an item that will not be pursued.
+func (r *Row) skipCheck() {
+	if r.Verification == nil || r.Verification.Decision.Status != api.VerificationDecisionUnverified {
+		return
+	}
+	next := *r.Verification
+	next.Decision = skippedCheck
+	r.Verification = &next
 }
 
 func (v *VerificationRecord) summary() *api.ProgressVerification {

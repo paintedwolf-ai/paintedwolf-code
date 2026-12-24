@@ -3,6 +3,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -40,8 +41,14 @@ type ClaimRequest struct {
 type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
+	// EnqueueWith adds a job and runs record before it in one transaction.
+	EnqueueWith(ctx context.Context, task api.WorkerTask, record func(tx *sql.Tx) error) (string, error)
 	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
 	PublishEnqueued(ctx context.Context, jobID string)
+	// CommitStart runs write in one transaction behind the session's admission
+	// gate and wakes claimers after it commits.
+	CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error
+	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.
@@ -62,6 +69,15 @@ type WorkerQueue interface {
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
+	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
+	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
+	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
+	MarkOutcomeDelivered(ctx context.Context, jobID string) error
+}
+
+// WorkerTasks reads persisted worker jobs; it changes none of them.
+type WorkerTasks interface {
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
@@ -70,13 +86,10 @@ type WorkerQueue interface {
 	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
-	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
-	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
-	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
-	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
-	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
+
+var _ WorkerTasks = (*TaskReads)(nil)
 
 // admitWorkerTransition holds session admission until the claim transition commits.
 func admitWorkerTransition(ctx context.Context, admission TaskAdmission, claimed *api.WorkerTask, transition func() (bool, error)) (bool, error) {
@@ -169,20 +182,30 @@ type RunnableNotifier interface {
 	NotifyRunnable()
 }
 
-// RunnableWakeSource exposes process-local runnable notifications to a claimer.
-type RunnableWakeSource interface {
-	RunnableWake() <-chan struct{}
+// QueueWakes are a queue's process-local notifications. Runnable follows new
+// claimable work. Outcomes follows every commit that leaves an outcome to
+// deliver, whichever operation ended the job.
+type QueueWakes struct {
+	Runnable <-chan struct{}
+	Outcomes <-chan struct{}
 }
 
-type runnableSignal struct {
+// WakeSource exposes a queue's notifications to its poller.
+type WakeSource interface {
+	Wakes() QueueWakes
+}
+
+// wakeSignal tells one reader that durable state changed. Raises coalesce, so
+// the reader reads all of that state for each wake.
+type wakeSignal struct {
 	wake chan struct{}
 }
 
-func newRunnableSignal() *runnableSignal {
-	return &runnableSignal{wake: make(chan struct{}, 1)}
+func newWakeSignal() *wakeSignal {
+	return &wakeSignal{wake: make(chan struct{}, 1)}
 }
 
-func (s *runnableSignal) NotifyRunnable() {
+func (s *wakeSignal) raise() {
 	if s == nil {
 		return
 	}
@@ -192,7 +215,7 @@ func (s *runnableSignal) NotifyRunnable() {
 	}
 }
 
-func (s *runnableSignal) RunnableWake() <-chan struct{} {
+func (s *wakeSignal) raised() <-chan struct{} {
 	if s == nil {
 		return nil
 	}

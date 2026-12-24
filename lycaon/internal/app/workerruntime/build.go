@@ -3,6 +3,8 @@ package workerruntime
 import (
 	"context"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/app/execution"
@@ -48,9 +50,9 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.SetDependencies(deps)
 
 	r.InjectRenderer = prompts.NewInjectRenderer(deps.Sessions.PromptEngine)
-	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.Workers.Cancel, deps.Sessions.Manager.Workers.Cancellations)
+	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.WorkerRecords, deps.Sessions.Manager.Workers.Cancellations)
 	r.Executor.Waits = &awaitstore.Store{DB: deps.Storage.Database}
-	r.Queue.SetSessionAdmission(deps.Sessions.Manager.Chats.Gate.WithSessionTreeAdmission)
+	r.Queue.SetSessionAdmission(deps.Sessions.Manager.Chats.Gate.AdmitSessionTree)
 	r.Executor.SetPromptInjects(r.InjectRenderer)
 	r.Executor.SetPhaseTouchPaths(deps.Workflows.Manager.Ambient)
 	r.BranchRoot = enginepaths.WorkerBranchesRootUnder(deps.Storage.Directory)
@@ -71,7 +73,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 
 	r.Cancel = &worker.CancelService{
 		Queue:         r.Queue,
-		Graceful:      deps.Sessions.Manager.Workers.Cancel,
+		Tasks:         r.Tasks,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Events:        deps.Sessions.Manager.Coordinator.Workers,
 		Reject:        deps.Execution.Rejections,
@@ -83,6 +85,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	}
 	deps.Workflows.Manager.Controls.Cleanup.Workers = &worker.RunStopService{
 		Queue:         r.Queue,
+		Tasks:         r.Tasks,
 		Holds:         deps.Sessions.Manager.Workers.Cards,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Reports:       r.Cancel.Reports,
@@ -113,7 +116,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		HeadSHA:       deps.Git,
 		GitDiff:       workerplan.NewGitDiffAdapter(deps.Git),
 		SourceRuns:    deps.Sessions.Manager.Verification,
-		Jobs:          r.Queue,
+		Jobs:          r.Tasks,
 		Security:      deps.Scanning.Closeout,
 		HostDataDir: func(_ context.Context, projectID string) (string, error) {
 			return project.EnsureHostDataDir(deps.Storage.Directory, projectID)
@@ -126,9 +129,25 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	deps.Workflows.Manager.Fanout.PlannedWorkKnown = r.Plan.HasPlannedWorker
 	deps.Sessions.Manager.Coordinator.Guards.SetPlanCloseout(r.Plan)
 	r.Queue.SetRoundDeliveryHooks(r.roundCriteriaOutcomes, r.NotifySettledPlanCloseout)
+	worker.SetSettlementContinuation(r.Queue, r.Records, r.checkSettlementAdmission)
+	r.Executor.SettlementRounds = r.Records
+	if deps.Sessions != nil && deps.Sessions.Manager != nil && deps.Sessions.Manager.Coordinator.Loading != nil {
+		deps.Sessions.Manager.Coordinator.Loading.SetWorkerBriefs(r.lookupWorkerBrief)
+	}
 
 	if err := r.configureWorkflow(deps); err != nil {
 		return err
 	}
 	return r.wireWorkerContext(deps)
+}
+
+func (r *Runtime) lookupWorkerBrief(jobID string) (string, bool) {
+	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	round, ok, err := r.Records.RoundByJob(readCtx, jobID)
+	if err != nil || !ok {
+		return "", false
+	}
+	brief := strings.TrimSpace(round.Brief)
+	return brief, brief != ""
 }

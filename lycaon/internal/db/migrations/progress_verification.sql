@@ -1,1 +1,1 @@
-ALTER TABLE session_progress_items ADD COLUMN verification_json TEXT NOT NULL DEFAULT '' CHECK (verification_json = '' OR json_valid(verification_json));
+ALTER TABLE session_progress ADD COLUMN next_check_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_check_seq >= 1);

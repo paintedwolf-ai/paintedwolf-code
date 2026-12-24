@@ -70,7 +70,7 @@ func initializePrivateRepo(
 		return nil, err
 	}
 
-	tipOIDs, initRefs, err := collectCapturedRefAndIndexOIDs(ctx, stageGitDir)
+	tipOIDs, initRefs, _, err := collectCapturedRefAndIndexOIDs(ctx, stageGitDir)
 	if err != nil {
 		cleanupStage()
 		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
@@ -213,7 +213,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if repo == nil || repo.privateGitDir == "" {
 		return nil
 	}
-	tipOIDs, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	tipOIDs, _, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return err
 	}
@@ -235,6 +235,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 		PrivateGitDir:  repo.privateGitDir,
 		LeaseID:        newLeaseID,
 		InitialHeadOID: repo.initialHeadOID,
+		InitialRefs:    repo.initialRefs,
 	}); err != nil {
 		_ = mgr.store.ReleaseLease(newLeaseID)
 		return err
