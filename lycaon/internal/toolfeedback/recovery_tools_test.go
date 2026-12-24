@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -69,7 +70,7 @@ func TestRecoveryCopyUsesFrozenOfferedTools(t *testing.T) {
 }
 
 func TestRecoveryFactsAreLazyAndKeepTheirRequestSnapshot(t *testing.T) {
-	names := []string{"read", "list_dir"}
+	names := []string{"command", "recall"}
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 	names[1] = "task"
 	gc := oar.NewGuardContext()
@@ -77,19 +78,19 @@ func TestRecoveryFactsAreLazyAndKeepTheirRequestSnapshot(t *testing.T) {
 	if len(gc.ObservationData) != 0 {
 		t.Fatal("recovery facts materialized before a rule referenced them")
 	}
-	testutil.FailErr(t, "publish selected recovery fact", gc.Ensure("paintedwolf.can_list_dir"))
+	testutil.FailErr(t, "publish selected recovery fact", gc.Ensure("paintedwolf.can_recall"))
 	act, err := oar.ProjectActivation(gc)
-	testutil.FailErr(t, "ProjectActivation can_list_dir", err)
-	if act["paintedwolf.can_list_dir"] != true {
+	testutil.FailErr(t, "ProjectActivation can_recall", err)
+	if act["paintedwolf.can_recall"] != true {
 		t.Fatal("recovery used a later tool list")
 	}
 	testutil.FailErr(t, "publish offered inventory", gc.Ensure("paintedwolf.offered_tools"))
 	act, err = oar.ProjectActivation(gc)
 	testutil.FailErr(t, "ProjectActivation offered_tools", err)
-	if got, _ := act["paintedwolf.offered_tools"].([]string); !slices.Equal(got, []string{"read", "list_dir"}) {
+	if got, _ := act["paintedwolf.offered_tools"].([]string); !slices.Equal(got, []string{"command", "recall"}) {
 		t.Fatalf("offered inventory lost frozen names: %v", got)
 	}
-	if _, exists := act["paintedwolf.can_read"]; exists {
+	if _, exists := act["paintedwolf.can_wait"]; exists {
 		t.Fatal("unreferenced recovery fact was materialized")
 	}
 }
@@ -271,7 +272,12 @@ func TestRecoveryAvailabilityFactsMatchFrozenSchemas(t *testing.T) {
 				if offered {
 					names[0] = name
 				}
-				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+				// Operations that run through command follow its programs.
+				if offered && toolcontract.IsCommandOperation(name) {
+					names[0] = toolreach.ProgramTool
+				}
+				request := toolreach.Offered(names).WithPrograms(func(string) bool { return true })
+				ctx := toolreach.WithRequest(t.Context(), request)
 				names[0] = "later_tool"
 				gc := oar.NewGuardContext()
 				gc.ObservationData = map[string]any{key: !offered}

@@ -62,6 +62,8 @@ func TestDivergenceClassifiesEveryPrivateChange(t *testing.T) {
 	})
 	write(t, core, "pkg/api/new.go", "created\n")
 	write(t, core, "pkg/api/edited.go", "after\n")
+	_, err := core.Mkdir(code(".lycaon-work"), 0o755)
+	testutil.FailErr(t, "create the engine's folder", err)
 	write(t, core, ".lycaon-work/upper", "internal\n")
 	testutil.FailErr(t, "unlink", core.Unlink(code("pkg/api/legacy.go"), false))
 	testutil.FailErr(t, "rename", core.Rename(code("pkg/api/old_name.go"), code("pkg/api/renamed.go")))

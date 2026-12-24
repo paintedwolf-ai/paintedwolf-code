@@ -230,7 +230,7 @@ func TestProfileCountsProgramForms(t *testing.T) {
 		testutil.FailErr(t, "marshal program", err)
 		llm := []logview.LLMRecord{{SessionID: "s", AgentType: "coordinator", Messages: []logview.LLMMessage{{
 			Role: "assistant", ToolCalls: []logview.LLMToolCall{{Name: "command", ID: "c1", Args: args}},
-		}}}}
+		}, {Role: "tool"}}}}
 		got := toolusage.AnalyzeCapture(t.Context(), "replay", "", []logview.SessionRecord{{SessionID: "s", AgentType: "coordinator"}}, llm)
 		got.Read.WholeFileRatio, got.Read.ReReadRatio = 0, 0
 		if got.Read != want.Read || got.Search != want.Search {
