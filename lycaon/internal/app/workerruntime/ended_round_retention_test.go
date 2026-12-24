@@ -51,19 +51,26 @@ func newLaneWorker(t *testing.T) *laneWorker {
 	return &laneWorker{engineFixture: f, records: records, coord: coord, workerID: w.WorkerID}
 }
 
-func (w *laneWorker) startRound(jobID string) *api.WorkerTask {
+func (w *laneWorker) admitRound(jobID string) string {
 	w.t.Helper()
 	ctx := w.t.Context()
 	_, err := w.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 		WorkspacePath: w.project, WorkspaceRootID: fixtureRootID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
-		AgentType: "implementer", Prompt: jobID, Brief: jobID,
+		AgentType: "implementer", Prompt: jobID, Brief: jobID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(w.t, "enqueue "+jobID, err)
 	_, err = w.records.AdmitRound(ctx, w.coord, workerrecords.Op{ID: "admit-" + jobID}, w.workerID, workerrecords.RoundSpec{
 		JobID: jobID, ExecutionTarget: "local",
 	})
 	testutil.FailErr(w.t, "admit "+jobID, err)
+	return jobID
+}
+
+func (w *laneWorker) startRound(jobID string) *api.WorkerTask {
+	w.t.Helper()
+	ctx := w.t.Context()
+	w.admitRound(jobID)
 	claimed, err := w.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(w.t, "claim "+jobID, err)
 	if claimed == nil || claimed.ID != jobID {
@@ -184,15 +191,7 @@ func TestAFailedReadDoesNotEndAReadingWorkersRound(t *testing.T) {
 				service.SetTasks(queue)
 				service.SetBranches(queue.Branches)
 				executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During(read, 1, enrich) }}
-				settled := make(settledRounds)
-				poller := worker.NewLocalWorkerPoller(queue, executor, worker.DefaultWorkersConfig(), settled)
-
-				ctx, cancel := context.WithCancel(t.Context())
-				done := make(chan error, 1)
-				go func() { done <- poller.Run(ctx) }()
-				<-settled
-				cancel()
-				<-done
+				runUntilSettled(t, queue, executor)
 				task, _ := queue.Get(id)
 				if !testdbfixture.IsArmedFailure(executor.failed) || task.Status != api.WorkerStatusComplete || executor.attempt != 2 {
 					t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
@@ -200,6 +199,48 @@ func TestAFailedReadDoesNotEndAReadingWorkersRound(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Whatever read fails while a round is given its lane, the next attempt gets the lane.
+func TestAFailedReadDoesNotRefuseARoundItsLane(t *testing.T) {
+	for nth, fired := 1, true; fired; nth++ {
+		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+			w := newLaneWorker(t)
+			database := w.failableQueue()
+			w.records = workerrecords.New(database)
+			w.useRecords(w.records)
+			queue := w.engine.Queue
+			id := w.admitRound("job-1")
+			service := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
+			t.Cleanup(service.Close)
+			service.SetTasks(queue)
+			service.SetBranches(queue.Branches)
+			executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During("SELECT", nth, enrich) }}
+			runUntilSettled(t, queue, executor)
+			fired = database.Fired()
+			attempts := 1
+			if executor.failed != nil {
+				attempts = 2
+			}
+			task, _ := queue.Get(id)
+			if task.Status != api.WorkerStatusComplete || executor.attempt != attempts {
+				t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
+			}
+		})
+	}
+}
+
+// runUntilSettled lets a poller run the one queued job to its end.
+func runUntilSettled(t *testing.T, queue *worker.SQLQueue, executor worker.WorkerExecutor) {
+	t.Helper()
+	settled := make(settledRounds)
+	poller := worker.NewLocalWorkerPoller(queue, executor, worker.DefaultWorkersConfig(), settled)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- poller.Run(ctx) }()
+	<-settled
+	cancel()
+	<-done
 }
 
 // Whose workspace a round runs in is asked once, when it gets it.

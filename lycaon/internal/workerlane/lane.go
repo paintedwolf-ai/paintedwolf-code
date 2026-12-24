@@ -29,6 +29,8 @@ var (
 	ErrNotPrepared = errors.New("worker has no prepared lane")
 	// ErrClosed reports a worker that was closed before its lane switched.
 	ErrClosed = errors.New("worker is closed")
+	// ErrPreparationFailed reports a lane whose workspace could not be made.
+	ErrPreparationFailed = errors.New("prepare lane")
 )
 
 // HoldError names the hold that refused admission.
@@ -188,10 +190,10 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		binding, _, err = s.workspaces.CreateWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID)
 	}
 	if err != nil {
-		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
+		return Binding{}, fmt.Errorf("%w generation %d: %w", ErrPreparationFailed, generation, err)
 	}
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
-		return Binding{}, fmt.Errorf("prepare lane generation %d: no branch root", generation)
+		return Binding{}, fmt.Errorf("%w generation %d: no branch root", ErrPreparationFailed, generation)
 	}
 	if s.afterBranchCreated != nil {
 		s.afterBranchCreated(viewID, binding.Root)

@@ -17,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -140,6 +142,28 @@ func branchClaimError(err error) error {
 	return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 }
 
+// laneRefusals are the answers a lane's preparation gives itself.
+var laneRefusals = []error{
+	ErrStackedBaseUnavailable,
+	workerlane.ErrHeld, workerlane.ErrNotPrepared, workerlane.ErrClosed, workerlane.ErrPreparationFailed,
+	workerlane.ErrResultUnsettled, workerlane.ErrHandleStale,
+	workerrecords.ErrWorkerNotFound, workerrecords.ErrResultNotFound, workerrecords.ErrRoundNotFound,
+}
+
+// laneClaimError refuses a claim for good only when the lane states why. Any other error is a
+// question it could not answer, which the next attempt asks again.
+func laneClaimError(err error) error {
+	for _, refusal := range laneRefusals {
+		if errors.Is(err, refusal) {
+			return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		}
+	}
+	if errors.Is(err, ErrWorkerBranchUnread) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrWorkerBranchUnread, err)
+}
+
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) != "" {
 		return nil
@@ -167,14 +191,11 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	ctx = workspace.WithWorkspaceProject(ctx, task.ProjectID)
 	if lanes != nil {
 		root, ok, err := lanes.Prepare(ctx, task, roots)
-		if ok {
-			if err != nil {
-				return branchClaimError(err)
-			}
-			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
-		}
 		if err != nil {
-			return branchClaimError(err)
+			return laneClaimError(err)
+		}
+		if ok {
+			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false)
 		}
 	}
 	if reviewer {

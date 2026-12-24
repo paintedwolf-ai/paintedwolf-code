@@ -162,7 +162,7 @@ func readForStop(ctx context.Context, queue WorkerQueue, jobID string) (*api.Wor
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	task, ok, err := readForStop(context.WithoutCancel(ctx), q, jobID)
 	if err != nil {
-		return err
+		return &cancellationFenceError{err: err}
 	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
@@ -182,7 +182,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
 	task, ok, err = readForStop(context.WithoutCancel(ctx), q, jobID)
 	if err != nil {
-		return err
+		return &unfinishedStopError{err: err}
 	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
@@ -197,7 +197,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		}
 	}
 	if interruptErr != nil {
-		return interruptErr
+		return &unfinishedStopError{err: interruptErr}
 	}
 	return nil
 }
