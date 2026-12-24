@@ -107,7 +107,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	// An attempt that lost its claim shares its branch with the one that replaced it, so it must not
-	// release anything. Renewing asks and holds the claim until the failure commits.
+	// publish from it. Renewing asks and holds the claim until the failure commits.
 	var current bool
 	err := q.Branches.retryOnFullDisk(func() (err error) {
 		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
@@ -129,10 +129,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, err
 	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
-	reported, err := q.Branches.recoverFailedChanges(ctx, task, kept)
-	if err != nil {
-		return false, err
-	}
+	reported := q.Branches.failedChanges(ctx, task, kept)
 	var won bool
 	var next settlementOutcome
 	err = q.Branches.retryOnFullDisk(func() (err error) {

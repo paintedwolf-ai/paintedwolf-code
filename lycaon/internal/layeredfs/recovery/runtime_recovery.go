@@ -147,6 +147,12 @@ type WorkerRuntimeReport struct {
 // Deletable reports that nothing recorded can still reach the worker's data.
 func (r WorkerRuntimeReport) Deletable() bool { return r.Disposition == RuntimeSettled }
 
+// OnlyFilesUnsettled reports that the worker's recorded programs have ended, or that no readable record
+// could ever name them, so only its files keep it from being settled.
+func (r WorkerRuntimeReport) OnlyFilesUnsettled() bool {
+	return r.Reason == ReasonSalvageFailed || r.Reason == ReasonInvalidMetadata
+}
+
 // RuntimeBlockedError carries a report that forbids deleting or evicting the worker's data.
 type RuntimeBlockedError struct {
 	Report WorkerRuntimeReport
@@ -179,7 +185,7 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 	report.HadRuntime = len(idents) > 0
 	if report.HadRuntime {
 		if err := noteUnreleasedRuntime(c, &j); err != nil {
-			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonSalvageFailed, err
+			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonUnresolvedSettlement, err
 			return report
 		}
 	}

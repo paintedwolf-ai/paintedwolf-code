@@ -73,8 +73,9 @@ func (b *BranchService) settledCheckpoints(ctx context.Context, jobID string) (w
 type keptChanges struct {
 	// checkpointID holds the round's changes under its result.
 	checkpointID string
-	// unpublished says that the round has changes no checkpoint could hold.
-	unpublished bool
+	// stay says that the round has changes no checkpoint could hold, for its report. Whether its workspace
+	// may go is decided when it is removed.
+	stay bool
 }
 
 // keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
@@ -101,7 +102,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 	}
 	if ws := b.workspaces(); ws != nil && !ws.HoldSpaceReserve() {
 		// Even asking what changed copies files into the view, and ending the round needs that room.
-		return keptChanges{unpublished: true}, nil
+		return keptChanges{stay: true}, nil
 	}
 	if _, status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}, settled); status != api.WorkerMergeStatusPending {
 		return keptChanges{}, nil
@@ -110,7 +111,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 	if err != nil {
 		workerWorkspaceLog.Warn("ended round's changes could not be published", "job_id", task.ID, "error", err)
 	}
-	return keptChanges{checkpointID: checkpointID, unpublished: checkpointID == ""}, nil
+	return keptChanges{checkpointID: checkpointID, stay: checkpointID == ""}, nil
 }
 
 // publishRound publishes what a round changed and returns the checkpoint that holds it. It is empty
@@ -140,7 +141,7 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 	switch {
 	case err != nil:
 	case kept.checkpointID == "" && !present:
-	case kept.unpublished:
+	case kept.stay:
 		entries, err = session.LiveOverlayChangedEntries(ctx, task, b.rootRefs(ctx, task))
 	case kept.checkpointID != "":
 		entries, err = session.InspectOverlayChangedEntries(ctx, task, b.rootRefs(ctx, task), kept.checkpointID)
@@ -151,10 +152,12 @@ func (b *BranchService) recordStoppedChanges(ctx context.Context, task *api.Work
 		}
 	}
 	if err != nil {
-		workerWorkspaceLog.Warn("stopped round's report kept the workspace comparison", "job_id", task.ID, "checkpoint_id", kept.checkpointID, "error", err)
-		return
+		workerWorkspaceLog.Warn("ended round's report kept the workspace comparison", "job_id", task.ID, "checkpoint_id", kept.checkpointID, "error", err)
+	} else {
+		setReportedChanges(task, result, entries)
 	}
-	setReportedChanges(task, result, entries)
+	// Changes that cannot be read are still there.
+	result.ChangeReport.WorkspaceDirty = result.ChangeReport.WorkspaceDirty || kept.stay || err != nil
 }
 
 // recordRecoveredChanges makes the report say that changes went to the recovery folder. The record

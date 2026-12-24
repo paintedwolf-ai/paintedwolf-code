@@ -561,6 +561,12 @@ ON CONFLICT(worker_job_id) DO NOTHING;
 -- name: ClearWorkerOutcomeDelivery :exec
 DELETE FROM worker_outcome_deliveries WHERE worker_job_id = ?;
 
+-- name: AmendWorkerJobResult :exec
+UPDATE worker_jobs SET result_json = ? WHERE id = ? AND status IN ('complete', 'failed', 'canceled');
+
+-- name: AmendWorkerResult :exec
+UPDATE worker_results SET result_json = ? WHERE worker_job_id = ?;
+
 -- name: InsertCanceledWorkerResult :exec
 INSERT INTO worker_results (
     id, worker_job_id, worker_attempt_id, status, result_json, error, failure_json, created_at

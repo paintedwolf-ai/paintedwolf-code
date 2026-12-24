@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
@@ -136,6 +137,18 @@ type Binding struct {
 	View        *adapter.PreparedView
 	Adapter     adapter.Adapter
 	Preparation Preparation
+	// Unsealed is set on removal, for a tree whose changes no overlay holds.
+	Unsealed *UnsealedBaseline
+	// Recovered is called on removal when work went to the recovery folder, before the branch goes. Its
+	// error keeps the branch.
+	Recovered func(*recovery.InterruptedWorkingRecord) error
+}
+
+// UnsealedBaseline names the base of a tree of an earlier format, which records none of its own.
+type UnsealedBaseline struct {
+	Path string
+	// Primary qualifies changed paths when the branch recorded no layout.
+	Primary projectroot.RootRef
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is

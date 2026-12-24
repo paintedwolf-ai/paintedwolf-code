@@ -360,3 +360,42 @@ func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, 
 	s.notify()
 	return true, nil
 }
+
+// amendResult rewrites the recorded result of an ended job. amend returns false to leave it as it is.
+func (s *SQLStore) amendResult(ctx context.Context, id string, amend func(*api.WorkerResult) bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	job, err := q.GetWorkerJob(ctx, id)
+	if err != nil {
+		return err
+	}
+	var result api.WorkerResult
+	if err := db.UnmarshalJSON(job.ResultJson, &result); err != nil {
+		return fmt.Errorf("read the result of worker %s: %w", id, err)
+	}
+	if !amend(&result) {
+		return nil
+	}
+	resultJSON, err := db.MarshalJSON(result)
+	if err != nil {
+		return err
+	}
+	if err := q.AmendWorkerJobResult(ctx, db.AmendWorkerJobResultParams{ResultJson: resultJSON, ID: id}); err != nil {
+		return err
+	}
+	if err := q.AmendWorkerResult(ctx, db.AmendWorkerResultParams{ResultJson: resultJSON, WorkerJobID: id}); err != nil {
+		return err
+	}
+	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
+}

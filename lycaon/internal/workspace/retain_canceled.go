@@ -20,111 +20,51 @@ import (
 
 var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain work in")
 
-// StoppedBranch is the branch of a worker that was stopped.
-type StoppedBranch struct {
-	JobID, Root, BaselinePath string
-	// Primary is the task's root, which qualifies changed paths when the branch recorded no layout.
-	Primary projectroot.RootRef
-	// Stays says that a later round goes on in the branch.
-	Stays bool
-	// Unpublished says that the branch may hold changes no checkpoint has.
-	Unpublished bool
-}
-
-// ReleaseStoppedBranch releases a stopped worker's view and returns the record of the work it moved to
-// the recovery folder, if any. A checkpoint is published while the view is held, so only what could not be
-// published goes there. A branch that stays afterwards can be captured or rebuilt again.
-func (m *Manager) ReleaseStoppedBranch(ctx context.Context, branch StoppedBranch) (*recovery.InterruptedWorkingRecord, error) {
-	recovered, err := m.SettleBranchRuntime(ctx, branch.Root)
+// ReleaseStoppedBranch proves that a stopped worker's view and programs are gone, and returns the record
+// of the work of a lost view, if any. Files that cannot be read or moved do not hold up the stop: they
+// stay in the branch, and its removal asks again. A branch that is still there can be captured again.
+func (m *Manager) ReleaseStoppedBranch(ctx context.Context, root string) (*recovery.InterruptedWorkingRecord, error) {
+	recovered, err := m.SettleBranchRuntime(ctx, root)
 	if err != nil {
-		return nil, err
-	}
-	if err := RefuseMountedBranch(branch.Root); err != nil {
-		return nil, err
-	}
-	if branch.Unpublished {
-		retained, err := m.RetainCanceledWork(ctx, branch)
-		if err != nil {
+		var blocked *recovery.RuntimeBlockedError
+		if !errors.As(err, &blocked) || !blocked.Report.OnlyFilesUnsettled() {
 			return nil, err
 		}
-		if retained != nil {
-			recovered = retained
-		}
+		slog.WarnContext(ctx, "a stopped round's files stay in its workspace", "workspace", root, "err", err)
+		return nil, RefuseMountedBranch(root)
 	}
-	present, err := BranchTreePresent(branch.Root)
-	if err != nil {
+	if err := RefuseMountedBranch(root); err != nil {
 		return nil, err
 	}
-	if m.recovery != nil && present && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branch.Root)) {
-		return recovered, m.offerMaterializedBranch(filepath.Clean(branch.Root))
+	present, err := BranchTreePresent(root)
+	if err != nil {
+		slog.WarnContext(ctx, "a stopped round's workspace cannot be read; it stays", "workspace", root, "err", err)
+		return recovered, nil
+	}
+	if m.recovery != nil && present && adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
+		return recovered, m.offerMaterializedBranch(filepath.Clean(root))
 	}
 	return recovered, nil
 }
 
-// RetainCanceledWork keeps the bytes of a canceled materialized worker's changed paths before
-// its tree may be deleted, and returns their record if there were any. A mounted view is skipped:
-// settlement already salvaged its delta. A tree whose changes cannot be listed is kept whole with
-// unknown scope, because a baseline that may never return must not stop the cancel. A failure to
-// retain leaves the tree in place and reports the worker unresolved.
-func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) (*recovery.InterruptedWorkingRecord, error) {
-	jobID, root := branch.JobID, branch.Root
-	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	viewID, primary := jobID, branch.Primary
-	primary.IsPrimary = true
-	roots := []projectroot.RootRef{primary}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return nil, unresolvedRetention(jobID, viewID, root, err)
-	case meta.PreparationKind == adapter.PreparationMounted:
-		return nil, nil
-	default:
-		if strings.TrimSpace(meta.ViewID) != "" {
-			viewID = meta.ViewID
-		}
-		layout, err := layoutFromJobMeta(meta)
-		if err != nil {
-			return nil, unresolvedRetention(jobID, viewID, root, err)
-		}
-		roots = layout.Roots
-	}
-	if m.recovery == nil {
-		return nil, unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
-	}
-	changed, err := changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
-	return keepTree(ctx, m.keepingCoordinator, branch, viewID, changed, err)
-}
-
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
-func keepTree(ctx context.Context, coordinator func() (*recovery.Coordinator, error), branch StoppedBranch, viewID string, changed []recovery.ChangedWorkingFile, unlisted error) (*recovery.InterruptedWorkingRecord, error) {
+func keepTree(ctx context.Context, coordinator func() (*recovery.Coordinator, error), jobID, root string, delta treeDelta) (*recovery.InterruptedWorkingRecord, error) {
 	coord, err := coordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
-		return nil, unresolvedRetention(branch.JobID, viewID, branch.Root, err)
-	}
-	after := recovery.TreeRemoved
-	if branch.Stays {
-		after = recovery.TreeStays
+		return nil, unresolvedRetention(jobID, delta.viewID, root, err)
 	}
 	var record *recovery.InterruptedWorkingRecord
-	err = unlisted
+	err = delta.unlisted
 	switch {
-	case unlisted == nil:
-		record, err = coord.PreserveChangedWorkingFiles(branch.JobID, viewID, "changed paths of a worker that ended", changed, after)
+	case delta.unlisted == nil:
+		record, err = coord.PreserveChangedWorkingFiles(jobID, delta.viewID, "changed paths of a worker's workspace that was removed", delta.changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		record, err = coord.PreserveWholeWorkingTree(branch.JobID, viewID, fmt.Sprintf("changes of a worker that ended could not be listed: %v", unlisted), branch.Root, after)
-	}
-	if branch.Stays && errors.Is(err, syscall.ENOSPC) {
-		// The tree itself still holds the work, and is compared again before it is removed.
-		slog.WarnContext(ctx, "no room to copy a round's changes; they stay in its workspace", "job_id", branch.JobID, "err", err)
-		return nil, nil
+		record, err = coord.PreserveWholeWorkingTree(jobID, delta.viewID, fmt.Sprintf("changes of a worker's workspace that was removed could not be listed: %v", delta.unlisted), root)
 	}
 	if err != nil {
-		return nil, unresolvedRetention(branch.JobID, viewID, branch.Root, err)
+		return nil, unresolvedRetention(jobID, delta.viewID, root, err)
 	}
 	return record, nil
 }
@@ -149,13 +89,19 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
-// changedWorkingFilesOf uses the stat manifest of a branch that has one; an earlier format's branch
-// still carries the baseline that lists its changes.
-func changedWorkingFilesOf(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root)) {
-		return materializedChangedWorkingFiles(ctx, root)
+// changedSinceBaseline lists the changes of a tree of an earlier format.
+func changedSinceBaseline(ctx context.Context, root string, meta JobMeta, unsealed UnsealedBaseline) ([]recovery.ChangedWorkingFile, error) {
+	primary := unsealed.Primary
+	primary.IsPrimary = true
+	roots := []projectroot.RootRef{primary}
+	if len(meta.Roots) > 0 {
+		layout, err := layoutFromJobMeta(meta)
+		if err != nil {
+			return nil, err
+		}
+		roots = layout.Roots
 	}
-	return changedWorkingFiles(ctx, root, baselinePath, roots)
+	return changedWorkingFiles(ctx, root, unsealed.Path, roots)
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
@@ -225,7 +171,7 @@ func unresolvedRetention(jobID, viewID, root string, err error) error {
 		WorkerID: jobID, ViewID: viewID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonSalvageFailed,
 		Err: &recovery.UnresolvedSettlementError{
 			WorkerID: jobID, ViewID: viewID, RetainedCustody: true, RetainedStorageRefs: []string{root},
-			Reason: fmt.Sprintf("retain changed paths of canceled worker: %v", err), Cause: err,
+			Reason: fmt.Sprintf("keep the changed paths of a worker's workspace: %v", err), Cause: err,
 		},
 	}}
 }

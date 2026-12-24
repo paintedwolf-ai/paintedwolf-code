@@ -376,7 +376,7 @@ func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, re
 		result.ChangeReport = &report
 	}
 	q.Branches.recordStoppedChanges(ctx, task, kept, result)
-	recovered, err := q.Branches.releaseStoppedRuntime(ctx, task, kept)
+	recovered, err := q.Branches.releaseStoppedRuntime(ctx, task)
 	if err != nil {
 		return false, err
 	}

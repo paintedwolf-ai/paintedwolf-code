@@ -21,32 +21,35 @@ import (
 )
 
 // SettleForRemoval settles a branch's runtime and keeps what only its tree holds. Reconciliation deletes
-// a branch only after this; DestroyWorkerWorkspace takes the same steps itself.
-func (m *Manager) SettleForRemoval(ctx context.Context, jobID, root string) error {
+// a branch only after this; DestroyWorkerWorkspace takes the same steps itself. An error means that the
+// tree stays.
+func (m *Manager) SettleForRemoval(ctx context.Context, jobID, root string, unsealed *UnsealedBaseline) error {
 	if _, err := m.SettleBranchRuntime(ctx, root); err != nil {
 		return err
 	}
-	return keepUnheldWork(ctx, m.keepingCoordinator, jobID, root) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	_, err := keepUnheldWork(ctx, m.keepingCoordinator, jobID, root, unsealed) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	return err
 }
 
-// keepUnheldWork is the condition for deleting a branch tree. A tree equal to its checkpoint may go;
-// what differs goes to the recovery folder first. An error means that the tree has to stay.
-func keepUnheldWork(ctx context.Context, coordinator func() (*recovery.Coordinator, error), jobID, root string) error {
+// keepUnheldWork is the one condition for deleting a branch tree. A tree equal to its checkpoint may go;
+// what differs goes to the recovery folder first, and its record is returned.
+func keepUnheldWork(ctx context.Context, coordinator func() (*recovery.Coordinator, error), jobID, root string, unsealed *UnsealedBaseline) (*recovery.InterruptedWorkingRecord, error) {
 	delta, err := treeDeltaOf(ctx, root)
 	if err != nil {
-		return unresolvedRetention(jobID, jobID, root, err)
+		return nil, unresolvedRetention(jobID, jobID, root, err)
 	}
-	if !delta.compared {
-		return nil
+	if delta.earlierFormat && unsealed != nil {
+		delta.changed, delta.unlisted = changedSinceBaseline(ctx, root, delta.meta, *unsealed)
+	} else if !delta.compared {
+		return nil, nil
 	}
 	if delta.unlisted == nil {
 		checkpointed, ok := loadCheckpointedFiles(root, delta.meta)
 		if len(delta.changed) == 0 || (ok && checkpointed.hold(delta.changed)) {
-			return nil
+			return nil, nil
 		}
 	}
-	_, err = keepTree(ctx, coordinator, StoppedBranch{JobID: jobID, Root: root}, delta.viewID, delta.changed, delta.unlisted)
-	return err
+	return keepTree(ctx, coordinator, jobID, root, delta)
 }
 
 // refuseUnheldWork is the condition for evicting a tree that is rebuilt from its checkpoint later. Work
@@ -83,7 +86,9 @@ type treeDelta struct {
 	// or whose removal had begun, a mounted view, whose settlement keeps its work, and a tree of an
 	// earlier format, whose result is its sealed overlay.
 	compared bool
-	changed  []recovery.ChangedWorkingFile
+	// earlierFormat says that only the job's baseline could list the tree's changes.
+	earlierFormat bool
+	changed       []recovery.ChangedWorkingFile
 	// unlisted says why the changes of a compared tree could not be listed.
 	unlisted error
 }
@@ -96,18 +101,23 @@ func treeDeltaOf(ctx context.Context, root string) (treeDelta, error) {
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if errors.Is(err, os.ErrNotExist) {
-		return treeDelta{}, nil
+		return treeDelta{viewID: jobIDForBranch(root), earlierFormat: true}, nil
 	}
 	if err != nil {
 		return treeDelta{}, fmt.Errorf("read the record of the branch: %w", err)
 	}
-	if !meta.SnapshotComplete || meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason == "" {
-		return treeDelta{}, nil
-	}
-	delta := treeDelta{meta: meta, viewID: strings.TrimSpace(meta.ViewID), compared: true}
+	delta := treeDelta{meta: meta, viewID: strings.TrimSpace(meta.ViewID)}
 	if delta.viewID == "" {
 		delta.viewID = jobIDForBranch(root)
 	}
+	if !meta.SnapshotComplete || meta.PreparationKind == adapter.PreparationMounted {
+		return delta, nil
+	}
+	if meta.SelectionReason == "" {
+		delta.earlierFormat = true
+		return delta, nil
+	}
+	delta.compared = true
 	delta.changed, delta.unlisted = materializedChangedWorkingFiles(ctx, root)
 	return delta, ctx.Err()
 }

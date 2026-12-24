@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
@@ -37,8 +38,14 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	jobID := jobIDForBranch(root)
-	if err := keepUnheldWork(ctx, m.keepingCoordinator, jobID, root); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	recovered, err := keepBeforeRemoval(ctx, m, jobID, root, binding.Unsealed)
+	if err != nil {
 		return err
+	}
+	if recovered != nil && binding.Recovered != nil {
+		if err := binding.Recovered(recovered); err != nil {
+			return err
+		}
 	}
 	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return err
@@ -50,13 +57,29 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	m.claims.forget(root)
-	err := errors.Join(os.RemoveAll(enginepaths.MetaDirForBranchRoot(root)), os.RemoveAll(root))
+	err = errors.Join(os.RemoveAll(enginepaths.MetaDirForBranchRoot(root)), os.RemoveAll(root))
 	removeBranchLocks(root)
 	if err != nil {
 		return err
 	}
 	m.advanceIncarnation(root)
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
+}
+
+func keepBeforeRemoval(ctx context.Context, m *Manager, jobID, root string, unsealed *UnsealedBaseline) (*recovery.InterruptedWorkingRecord, error) {
+	var settled *recovery.InterruptedWorkingRecord
+	if !isMaterializedBranch(root) {
+		// Settling a mounted view keeps the work that only its storage has.
+		var err error
+		if settled, err = m.SettleBranchRuntime(ctx, root); err != nil {
+			return nil, err
+		}
+	}
+	kept, err := keepUnheldWork(ctx, m.keepingCoordinator, jobID, root, unsealed) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if kept == nil {
+		kept = settled
+	}
+	return kept, err
 }
 
 func (m *Manager) releaseBranchRuntime(binding *Binding, root, jobID string) error {

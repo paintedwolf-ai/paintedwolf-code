@@ -342,8 +342,27 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
 	}
-	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := ws.DestroyWorkerWorkspace(ctx, &workspace.Binding{
+		ID: task.ID, Root: task.WorkspaceRoot, Unsealed: UnsealedBaselineOf(task),
+		Recovered: func(record *recovery.InterruptedWorkingRecord) error {
+			return b.amendRecoveredChanges(ctx, task, record)
+		},
+	}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
+	}
+}
+
+// UnsealedBaselineOf names the base of an ended round's tree when nothing sealed what the round
+// changed, or nil. Only a tree of an earlier format needs it.
+func UnsealedBaselineOf(task *api.WorkerTask) *workspace.UnsealedBaseline {
+	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" ||
+		(task.Status == api.WorkerStatusComplete && strings.TrimSpace(task.WorkspaceBaselinePath) == "") {
+		return nil
+	}
+	return &workspace.UnsealedBaseline{
+		Path:    task.WorkspaceBaselinePath,
+		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 	}
 }
 
