@@ -5,7 +5,8 @@
 #
 # Mode selects read, write, or both. Attached roots suppress ordinary entries;
 # protected entries apply inside attached roots as well.
-# `paths` are subtree prefixes; `names` are basename globs.
+# `paths` are subtree prefixes; `names` are basename globs. `credential_files`
+# takes the names of one group in ../credential-files.yaml.
 # Longest path wins. Existing fallback paths match after other paths and names.
 # Canonicalization covers symlinks, firmlinks, and case differences.
 # Hard-link creation is covered by the path-aliasing detection pack.
@@ -274,16 +275,7 @@ locations:
     title: A private key or certificate file
     mode: read
     protected: true
-    names:
-      - "id_rsa"
-      - "id_dsa"
-      - "id_ecdsa"
-      - "id_ed25519"
-      - "*.pem"
-      - "*.p12"
-      - "*.pfx"
-      - "*.jks"
-      - "*.keystore"
+    credential_files: private_keys
 
   # ------------------------------------------------- credential and secret stores
   # Published credential-store locations.
@@ -405,13 +397,7 @@ locations:
     title: A credential file
     mode: any
     protected: true
-    names:
-      - ".env"
-      - ".env.*"
-      - "credentials"
-      - "credentials.json"
-      - "service-account*.json"
-      - ".htpasswd"
+    credential_files: credentials
 
   # -------------------------------------------------------- browser profiles
   # Profiles contain cookies and session tokens.

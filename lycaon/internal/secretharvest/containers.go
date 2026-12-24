@@ -1,12 +1,16 @@
 package secretharvest
 
 import (
+	"bytes"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/secretmatch"
-	"gopkg.in/yaml.v3"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/protectedpath"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 // Pair is one parsed name/value binding.
@@ -17,6 +21,10 @@ type Pair struct {
 
 // ParseContainer extracts bounded JSON, YAML, and key-value bindings.
 func ParseContainer(container string, content []byte) []Pair {
+	if bytes.IndexByte(content, 0) >= 0 {
+		// A binary key store holds no readable bindings.
+		return nil
+	}
 	text := string(content)
 	var pairs []Pair
 	switch {
@@ -83,7 +91,9 @@ func walkDoc(prefix string, doc any) []Pair {
 	switch node := doc.(type) {
 	case map[string]any:
 		for key, child := range node {
-			out = append(out, walkDoc(joinPath(prefix, key), child)...)
+			if !protectedpath.IsPublicCredentialField(key) {
+				out = append(out, walkDoc(joinPath(prefix, key), child)...)
+			}
 		}
 	case map[any]any:
 		for key, child := range node {

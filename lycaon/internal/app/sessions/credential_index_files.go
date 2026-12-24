@@ -238,7 +238,7 @@ func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRo
 					return err
 				}
 			}
-		} else if isCredentialCandidatePath(target.rel) {
+		} else if protectedpath.IsCredentialFile(target.rel) {
 			canonRel, canonLeaf, canonErr := s.resolveCanonicalTargetedPath(ctx, root, rootHandle, target.rel, spellingCache, stats)
 			if canonErr != nil {
 				return canonErr
@@ -596,7 +596,7 @@ func (s credentialScanner) processAnchoredEntry(
 		if layeredfs.IsGitMetadataPath(name) {
 			return childDirEntry{}, nil
 		}
-	} else if !mode.IsRegular() || !isCredentialCandidatePath(entryRel) {
+	} else if !mode.IsRegular() || !protectedpath.IsCredentialFile(entryRel) {
 		return childDirEntry{}, nil
 	}
 	if err := dir.ensureRoot(); err != nil {
@@ -817,13 +817,3 @@ const (
 	scanTargetTraverse scanTargetOutcome = iota
 	scanTargetRetireOnly
 )
-
-// isCredentialCandidatePath checks both exact and case-folded spellings so
-// case-insensitive volumes never skip a candidate on the fast path.
-func isCredentialCandidatePath(rel string) bool {
-	if protectedpath.IsCredentialFile(rel) {
-		return true
-	}
-	folded := strings.ToLower(rel)
-	return folded != rel && protectedpath.IsCredentialFile(folded)
-}

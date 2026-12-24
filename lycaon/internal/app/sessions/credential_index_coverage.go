@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -98,7 +99,7 @@ func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, co
 	for _, list := range [][]repochange.WorktreeChange{sharedChanges, credChanges} {
 		for _, ch := range list {
 			norm := normalizeBatchRelPath(ch.Path)
-			if norm == "" || norm == "." || isCredentialCandidatePath(norm) || root.hasKnownMatchLocked(norm) {
+			if norm == "" || norm == "." || protectedpath.IsCredentialFile(norm) || root.hasKnownMatchLocked(norm) {
 				return pendingIrrelevantProof{}, false
 			}
 			switch ch.Kind {

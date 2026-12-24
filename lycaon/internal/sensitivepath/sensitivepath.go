@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
@@ -44,6 +45,8 @@ type Location struct {
 	Mode  Mode     `yaml:"mode"`
 	Paths []string `yaml:"paths"`
 	Names []string `yaml:"names"`
+	// CredentialFiles takes Names from one group of the credential-file catalog.
+	CredentialFiles protectedpath.CredentialGroup `yaml:"credential_files"`
 	// Protected entries ask even inside attached roots.
 	Protected bool `yaml:"protected"`
 	// ExistingFallback applies to existing paths after specific path and name rules.
@@ -200,6 +203,14 @@ func (l Layer) read() ([]Location, error) {
 			if !loc.Mode.valid() {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: mode must be read, write, or any", name, loc.ID)
 			}
+			if loc.CredentialFiles != "" {
+				if len(loc.Names) != 0 {
+					return nil, fmt.Errorf("sensitivepath: %s: %s: takes names or credential_files, not both", name, loc.ID)
+				}
+				if loc.Names, err = protectedpath.CredentialNames(loc.CredentialFiles); err != nil {
+					return nil, fmt.Errorf("sensitivepath: %s: %s: %w", name, loc.ID, err)
+				}
+			}
 			if len(loc.Paths) == 0 && len(loc.Names) == 0 {
 				return nil, fmt.Errorf("sensitivepath: %s: %s: needs paths or names", name, loc.ID)
 			}
@@ -306,11 +317,18 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 		if !entry.loc.Mode.covers(mode) {
 			continue
 		}
-		if confine.GlobMatchesName(clean, entry.glob, base) {
+		if entry.matches(clean, base) {
 			return Match{ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected}, true
 		}
 	}
 	return fallback, fallback.ID != ""
+}
+
+func (e nameEntry) matches(path, base string) bool {
+	if e.loc.CredentialFiles != "" {
+		return protectedpath.MatchesCredentialName(e.glob, base)
+	}
+	return confine.GlobMatchesName(path, e.glob, base)
 }
 
 func (e prefixEntry) match() Match {

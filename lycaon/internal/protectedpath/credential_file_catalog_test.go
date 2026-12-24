@@ -8,21 +8,26 @@ import (
 )
 
 func TestCredentialFileCatalogRefusesMalformedCatalogs(t *testing.T) {
+	const valid = "version: 1\nprivate_keys: [\"id_rsa*\"]\ncredentials: [\".env\"]\n"
 	for name, raw := range map[string]string{
-		"version":     "version: 2\nfiles: [\"**/.env\"]\n",
-		"no files":    "version: 1\ntemplates: [\"**/*.example\"]\n",
-		"padded glob": "version: 1\nfiles: [\" **/.env\"]\n",
-		"empty glob":  "version: 1\nfiles: [\"**/.env\"]\ntemplates: [\"\"]\n",
-		"unknown key": "version: 1\nfiles: [\"**/.env\"]\nexempt: [\"x\"]\n",
-		"not yaml":    "version: [\n",
+		"version":        "version: 2\nprivate_keys: [\"id_rsa*\"]\ncredentials: [\".env\"]\n",
+		"no credentials": "version: 1\nprivate_keys: [\"id_rsa*\"]\n",
+		"no keys":        "version: 1\ncredentials: [\".env\"]\n",
+		"padded name":    valid + "tool_settings: [\" .npmrc\"]\n",
+		"empty name":     valid + "public: [\"\"]\n",
+		"empty folder":   valid + "folders: [\"\"]\n",
+		"name as path":   valid + "public: [\"docs/*.example\"]\n",
+		"capital letter": valid + "tool_settings: [\".NPMRC\"]\n",
+		"bad pattern":    valid + "folders: [\"**/[\"]\n",
+		"unknown key":    valid + "exempt: [\"x\"]\n",
+		"not yaml":       "version: [\n",
 	} {
-		if _, _, err := parseCredentialFileCatalog([]byte(raw)); err == nil {
-			t.Fatalf("%s: catalog accepted", name)
+		if _, err := parseCredentialFileCatalog([]byte(raw)); err == nil {
+			t.Errorf("%s: catalog accepted", name)
 		}
 	}
-	files, templates, err := parseCredentialFileCatalog([]byte("version: 1\nfiles: [\"**/.env\"]\ntemplates: [\"**/*.example\"]\n"))
-	if err != nil || len(files) != 1 || len(templates) != 1 {
-		t.Fatalf("well-formed catalog = %v %v %v", files, templates, err)
+	if _, err := parseCredentialFileCatalog([]byte(valid)); err != nil {
+		t.Fatalf("well-formed catalog refused: %v", err)
 	}
 }
 

@@ -1,17 +1,19 @@
 package protectedpath
 
 import (
+	"strings"
 	"sync"
 	"testing"
 )
 
 func scalarIsCredentialFile(path string) bool {
-	return MatchPathGlobs(credentialFileGlobs, path) && !MatchPathGlobs(credentialTemplateGlobs, path)
+	path = strings.ToLower(path)
+	return MatchPathGlobs(credentialCatalog.fileGlobs(), path) && !MatchPathGlobs(anywhere(credentialCatalog.Public), path)
 }
 
 func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 	if got := staticRuleSetCompilations.Load(); got != 2 {
-		t.Fatalf("static rule-set compilations = %d, want 2 (positive + template)", got)
+		t.Fatalf("static rule-set compilations = %d, want 2 (files + public)", got)
 	}
 	paths := []string{
 		"",
@@ -52,6 +54,8 @@ func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 		".docker/config.json",
 		".npmrc",
 		"packages/ui/.npmrc",
+		"packages/ui/.NPMRC",
+		"Certs/Server.PEM.Example",
 		".pypirc",
 		".netrc",
 		"../.netrc",
@@ -72,10 +76,10 @@ func TestCompiledCredentialClassifierMatchesScalarReference(t *testing.T) {
 			t.Fatalf("IsCredentialFile(%q) = %v, scalar = %v", p, got, want)
 		}
 		candidate, ok := prepareCredentialCandidate(p)
-		if gotFile, wantFile := ok && compiledCredentialFiles.MatchCandidate(candidate), MatchPathGlobs(credentialFileGlobs, p); gotFile != wantFile {
+		if gotFile, wantFile := ok && compiledCredentialFiles.MatchCandidate(candidate), MatchPathGlobs(credentialCatalog.fileGlobs(), strings.ToLower(p)); gotFile != wantFile {
 			t.Fatalf("compiled credential match for %q = %v, scalar = %v", p, gotFile, wantFile)
 		}
-		if gotTmpl, wantTmpl := ok && compiledCredentialTemplates.MatchCandidate(candidate), MatchPathGlobs(credentialTemplateGlobs, p); gotTmpl != wantTmpl {
+		if gotTmpl, wantTmpl := ok && compiledPublicCredentialSet.MatchCandidate(candidate), MatchPathGlobs(anywhere(credentialCatalog.Public), strings.ToLower(p)); gotTmpl != wantTmpl {
 			t.Fatalf("compiled template match for %q = %v, scalar = %v", p, gotTmpl, wantTmpl)
 		}
 	}

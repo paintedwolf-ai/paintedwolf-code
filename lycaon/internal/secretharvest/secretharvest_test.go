@@ -3,8 +3,11 @@ package secretharvest_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"maps"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -214,5 +217,28 @@ func TestExternalEvidenceSharesTheHarvestGenerationWithoutCopyingValues(t *testi
 	}
 	if len(runtime.ValuesFor("root")) != 1 {
 		t.Fatal("external invalidation duplicated protected values")
+	}
+}
+
+// Only what a credential file keeps secret is registered: its published fields
+// occur in ordinary source, and a binary key store has no readable bindings.
+func TestOnlySecretFieldsOfACredentialFileAreHarvested(t *testing.T) {
+	document := map[string]any{"private_key": "orchard-private-material", "nested": map[string]any{"client_secret": "orchard-client-material"}}
+	for _, field := range protectedpath.PublicCredentialFields() {
+		document[field] = "https://published.example/" + field
+		document["nested"].(map[string]any)[field] = []string{"https://published.example/nested/" + field}
+	}
+	content, err := json.Marshal(document)
+	testutil.FailErr(t, "encode key file", err)
+	got := map[string]string{}
+	for _, pair := range secretharvest.ParseContainer("credentials.json", content) {
+		got[pair.Name] = pair.Value
+	}
+	want := map[string]string{"private_key": "orchard-private-material", "nested.client_secret": "orchard-client-material"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("harvested %v, want %v", got, want)
+	}
+	if pairs := secretharvest.ParseContainer("release.p12", []byte("\x30\x82\x00\nalias=orchard-store-bytes\n")); len(pairs) != 0 {
+		t.Fatalf("binary key store yielded %v", pairs)
 	}
 }
