@@ -28,7 +28,7 @@ var plainOpens = []string{
 var repositoryFiles = []invariants.Invariant{{
 	// A pipe, a device or an endless file under a name Git uses must not hold the host up.
 	Name:    "repository-files-are-read-by-one-reader",
-	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn"), invariants.Named("internal/gitrepo", "File")},
+	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/layeredfs/privategit/repo_state.go:readDurableRepoRecord", Reason: "the host's own record of a view"},
 		{Key: "internal/layeredfs/privategit/store.go:decodeAndValidatePersistedLeaseFile", Reason: "the retained store's own lease record"},

@@ -192,6 +192,7 @@ var confinementProducers = []invariants.Exemption{
 	{Key: "internal/mcp/connector.go", Reason: "stdioConfinement(roots): server spawn roots from the session, never from tool arguments"},
 	{Key: "internal/scan/bundled_confinement.go", Reason: "bundled OpenGrep: project read-only plus the exact host output root, network denied, mandatory application"},
 	{Key: "internal/confine/confine.go", Reason: "DefaultConfinement and the profile builders themselves"},
+	{Key: "internal/layeredfs/privategit/check_repo.go", Reason: "Git over a check repository: only that scratch folder writable, the retained objects readable, network denied, mandatory application"},
 	{Key: "internal/documentcore/process.go", Reason: "native document core: only its own scratch root, network denied, mandatory application"},
 	{Key: "internal/visualscreen/ocr_tesseract.go", Reason: "bundled OCR engine: only its own per-image scratch root, network denied, mandatory application"},
 	{Key: "internal/layeredfs/adapter/viewconfine/viewconfine.go", Reason: "workerBox(view roots): a worker's shape, to prove denial; host-derived roots only, network denied"},

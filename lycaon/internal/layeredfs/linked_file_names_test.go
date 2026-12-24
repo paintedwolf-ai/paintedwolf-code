@@ -134,9 +134,11 @@ func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
 					log := filepath.Join(f.backing, "journal", workingLogName)
 					recorded, err := os.Stat(log)
 					testutil.FailErr(t, "stat log", err)
+					kept := keepWorkingFiles(t, f.backing)
 					testutil.FailErr(t, name, step(c, folder))
 					after := tree(t, c)
 					exit(c)
+					kept()
 					testutil.FailErr(t, "drop the step's record", os.Truncate(log, recorded.Size()))
 
 					c, _ = f.resume(t)
@@ -145,6 +147,25 @@ func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
 						t.Fatalf("resumed as %v, neither %v nor %v", got, before, after)
 					}
 				})
+			}
+		}
+	}
+}
+
+// keepWorkingFiles returns what puts back the working files a step removed. The view removes such a
+// file only once the log has the step, so a stop before that finds it still there.
+func keepWorkingFiles(t *testing.T, backing string) func() {
+	t.Helper()
+	working, kept := filepath.Join(backing, "working"), t.TempDir()
+	entries, err := os.ReadDir(working)
+	testutil.FailErr(t, "list working files", err)
+	for _, entry := range entries {
+		testutil.FailErr(t, "keep a working file", os.Link(filepath.Join(working, entry.Name()), filepath.Join(kept, entry.Name())))
+	}
+	return func() {
+		for _, entry := range entries {
+			if err := os.Link(filepath.Join(kept, entry.Name()), filepath.Join(working, entry.Name())); err != nil && !errors.Is(err, os.ErrExist) {
+				testutil.FailErr(t, "put a working file back", err)
 			}
 		}
 	}

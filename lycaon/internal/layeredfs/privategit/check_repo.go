@@ -74,19 +74,8 @@ func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
 			r.close()
 		}
 	}()
-	for _, sub := range gitrepo.BorrowingMetadataDirs() {
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
-			return nil, err
-		}
-	}
-	for name, content := range map[string]string{
-		"HEAD":                    "ref: refs/heads/main\n",
-		"config":                  "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n",
-		"objects/info/alternates": objectsDir + "\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(content), 0o600); err != nil {
-			return nil, err
-		}
+	if err := gitrepo.CreateBorrowing(dir, objectsDir); err != nil {
+		return nil, err
 	}
 	return r, nil
 }
@@ -94,6 +83,11 @@ func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
 func (r *checkRepo) close() {
 	_ = os.RemoveAll(r.dir)
 	openCheckRepos.Delete(r.dir)
+}
+
+// addFile gives the check repository a copy of a file of the repository it checks.
+func (r *checkRepo) addFile(name string, content []byte) error {
+	return os.WriteFile(filepath.Join(r.dir, name), content, 0o600)
 }
 
 // movePacks moves the packs Git wrote into the check repository to dir, each index after its pack.

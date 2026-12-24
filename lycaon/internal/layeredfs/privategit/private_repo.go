@@ -317,7 +317,7 @@ func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) 
 		return nil, err
 	}
 	defer check.close()
-	if err := os.WriteFile(filepath.Join(check.dir, "index"), index, 0o600); err != nil {
+	if err := check.addFile("index", index); err != nil {
 		return nil, err
 	}
 	shared, err := SharedIndexNames(r.root.FS())
@@ -329,7 +329,7 @@ func (r *openedRepo) indexOIDs(ctx context.Context, store *RetainedObjectStore) 
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(filepath.Join(check.dir, name), raw, 0o600); err != nil {
+		if err := check.addFile(name, raw); err != nil {
 			return nil, err
 		}
 	}

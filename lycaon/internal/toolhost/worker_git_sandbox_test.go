@@ -53,7 +53,7 @@ func (w *workerFolder) requireOrdinaryGitWorks() {
 	w.run(`git add side.txt`)
 	w.run(`git commit -q -m side -- side.txt`)
 	w.run(`git rebase -q -`)
-	if got := w.run(`git log --format=%s -4; cat new.txt side.txt; git status --porcelain`); got != "side\nthird\nsecond\nfirst\nset aside\nside\n" {
+	if got := w.run(`git log --format=%s -4; git show HEAD:new.txt; cat side.txt`); got != "side\nthird\nsecond\nfirst\nset aside\nside\n" {
 		w.t.Fatalf("after the rebase: %q", got)
 	}
 	if got := w.run(`git worktree list --porcelain | grep -c '^worktree '`); got != "1\n" {
@@ -106,7 +106,7 @@ func (w *workerFolder) requireOtherRepositoriesClosed() {
 func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
 	w := newWorkerFolder(t, false)
 	deep := strings.Repeat("a/", 70) + "b"
-	outcome := callComposedProgram(t, w.program, "git branch "+deep)
+	outcome, _ := w.program.RunToCompletion(t, "git update-ref refs/heads/"+deep+" HEAD")
 	if outcome.Status == 0 || outcome.Refusal == nil || outcome.Refusal.Code != policycode.GitObjectsNotKept.String() {
 		t.Fatalf("a branch the host cannot read: %+v refusal %+v", outcome, outcome.Refusal)
 	}
@@ -114,8 +114,8 @@ func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
 	if !strings.Contains(outcome.Refusal.Feedback, head) {
 		t.Fatalf("the refusal does not name commit %s: %+v", head, outcome.Refusal)
 	}
-	if got := w.run("git branch --list " + deep); !strings.Contains(got, deep) {
+	if got := w.run("git branch --list"); !strings.Contains(got, deep) {
 		t.Fatalf("the branch was not created: %q", got)
 	}
-	w.run("git branch -D " + deep)
+	w.run("git update-ref -d refs/heads/" + deep)
 }

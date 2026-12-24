@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -22,6 +23,11 @@ func TestRepositoryReaderRules(t *testing.T) {
 	}
 	files := invariantstest.Rule(t, forbiddencalls.Family, "repository-files-are-read-by-one-reader")
 	folders := invariantstest.Rule(t, forbiddencalls.Family, "worker-repositories-are-opened-by-one-reader")
+	// The fixture holds one of the places the rules exempt.
+	files.Exempt = nil
+	folders.Exempt = slices.DeleteFunc(slices.Clone(folders.Exempt), func(e invariants.Exemption) bool {
+		return e.Key != "internal/layeredfs/privategit/private_repo.go:openPrivateRepo"
+	})
 	reader := func(body string) map[string]string {
 		return invariantstest.With(clean, map[string]string{
 			"lycaon/internal/layeredfs/privategit/bypass.go": "package privategit\n\nimport \"os\"\n\n" + body + "\n",
