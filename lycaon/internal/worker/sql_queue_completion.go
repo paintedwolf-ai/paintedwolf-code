@@ -79,7 +79,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	msg, failure := q.executionFailure(claimed, runErr, 0)
+	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
@@ -115,12 +115,14 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
-	spent, _, err := q.AttemptsSpent(ctx, claimed.ID)
-	if err != nil {
-		return false, err
+	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
+	if outage {
+		spent, _, err := q.AttemptsSpent(ctx, claimed.ID)
+		if err != nil {
+			return false, err
+		}
+		failure.RetryNotBeforeMs = q.store.now().Add(outagePause(claimed, spent, runErr)).UnixMilli()
 	}
-	// The attempt whose report was accepted no longer counts, but it did fail.
-	msg, failure := q.executionFailure(claimed, runErr, max(spent, 1))
 	won, err := q.store.RetryJob(ctx, claimed, msg, failure)
 	if err != nil || !won {
 		return won, err

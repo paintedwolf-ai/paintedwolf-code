@@ -12,21 +12,19 @@ import (
 )
 
 // executionFailure keeps upstream HTML and local network paths out of worker
-// receipts. A failure to retry names the attempts spent on it; 0 is final.
-func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, spent int) (string, *api.WorkerFailure) {
+// receipts. outage says that the provider's route did not answer.
+func executionFailure(renderer ExecuteFailureRenderer, err error) (msg string, rendered *api.WorkerFailure, outage bool) {
 	if err == nil {
-		return "", nil
+		return "", nil, false
 	}
-	var rendered *api.WorkerFailure
-	if q.failureCatalog != nil {
-		v := q.failureCatalog.RenderExecuteFailure(err)
+	if renderer != nil {
+		v := renderer.RenderExecuteFailure(err)
 		rendered = &v
 	}
-	var route, msg string
+	var route string
 	var status int
-	window := false
 	if e, ok := failure.AsProviderServer(err); ok {
-		route, status, window = e.ProviderID, e.Status, true
+		route, status, outage = e.ProviderID, e.Status, true
 	} else if e, ok := failure.AsProviderRateLimited(err); ok {
 		route, status = e.ProviderID, e.Status
 	} else if e, ok := failure.AsProviderOverloaded(err); ok {
@@ -34,11 +32,11 @@ func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, spent int) 
 	} else if e, ok := providerretry.AsProviderRequestRejected(err); ok {
 		route, status = e.ProviderID, e.Status
 	} else if e, ok := failure.AsProviderUnreachable(err); ok {
-		route, window = e.ProviderID, true
+		route, outage = e.ProviderID, true
 	} else if httpclient.Unreachable(err) {
-		window = true
+		outage = true
 	} else {
-		return err.Error(), rendered
+		return err.Error(), rendered, false
 	}
 	if status != 0 {
 		msg = fmt.Sprintf("Provider gateway returned HTTP %d.", status)
@@ -50,14 +48,17 @@ func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, spent int) 
 	}
 	rendered.ProviderRoute = route
 	rendered.UpstreamStatus = status
-	if spent > 0 && window {
-		// At least ten seconds separates attempts even on a fast gateway failure.
-		base := 10 * time.Second << min(spent-1, 2)
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(task.ClaimToken))
-		jitter := time.Duration(h.Sum32()%2001) * time.Millisecond
-		wait := max(base+jitter, failure.DeclaredRetryAfter(err))
-		rendered.RetryNotBeforeMs = q.store.now().Add(wait).UnixMilli()
-	}
-	return msg, rendered
+	return msg, rendered, outage
+}
+
+// outagePause leaves at least ten seconds between attempts on a route that
+// does not answer, even when the gateway fails at once. It grows with the
+// attempts spent; the one whose report was accepted no longer counts, but it
+// did fail.
+func outagePause(claimed *api.WorkerTask, spent int, err error) time.Duration {
+	base := 10 * time.Second << min(max(spent-1, 0), 2)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(claimed.ClaimToken))
+	jitter := time.Duration(h.Sum32()%2001) * time.Millisecond
+	return max(base+jitter, failure.DeclaredRetryAfter(err))
 }
