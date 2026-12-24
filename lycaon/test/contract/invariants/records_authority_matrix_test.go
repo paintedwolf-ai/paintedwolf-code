@@ -20,6 +20,7 @@ type topologyCase struct {
 	targetRow map[string]any
 	// Independent oracle ownership facts (never derived from AuthorizeWrite).
 	isOwnWorkerLeg          bool
+	isOwnJob                bool
 	isOwnCoordinatorWorker  bool
 	isOwnCoordinatorSession bool
 	isOwnSelfSession        bool
@@ -34,6 +35,7 @@ func matrixTopologyCases() []topologyCase {
 				RootSessionID: "sess-coord-1",
 				WorkerID:      "w1",
 				LegID:         "leg-1",
+				JobID:         "job-1",
 				SandboxID:     "sb-shared",
 				IsWorker:      true,
 			},
@@ -41,6 +43,28 @@ func matrixTopologyCases() []topologyCase {
 				"session_id": "sess-w1",
 				"worker_id":  "w1",
 				"leg_id":     "leg-1",
+				"task_id":    "job-1",
+			},
+			isOwnWorkerLeg:   true,
+			isOwnJob:         true,
+			isOwnSelfSession: true,
+		},
+		{
+			name: "earlier_round",
+			topology: recordrelations.Topology{
+				SessionID:     "sess-w1",
+				RootSessionID: "sess-coord-1",
+				WorkerID:      "w1",
+				LegID:         "leg-1",
+				JobID:         "job-1",
+				SandboxID:     "sb-1",
+				IsWorker:      true,
+			},
+			targetRow: map[string]any{
+				"session_id": "sess-w1",
+				"worker_id":  "w1",
+				"leg_id":     "leg-1",
+				"task_id":    "job-0",
 			},
 			isOwnWorkerLeg:   true,
 			isOwnSelfSession: true,
@@ -52,6 +76,7 @@ func matrixTopologyCases() []topologyCase {
 				RootSessionID: "sess-coord-1",
 				WorkerID:      "w1",
 				LegID:         "leg-1",
+				JobID:         "job-1",
 				SandboxID:     "sb-1",
 				IsWorker:      true,
 			},
@@ -59,6 +84,7 @@ func matrixTopologyCases() []topologyCase {
 				"session_id": "sess-w2",
 				"worker_id":  "w2",
 				"leg_id":     "leg-2",
+				"task_id":    "job-2",
 			},
 		},
 		{
@@ -68,6 +94,7 @@ func matrixTopologyCases() []topologyCase {
 				RootSessionID: "sess-coord-1",
 				WorkerID:      "w1",
 				LegID:         "leg-1",
+				JobID:         "job-1",
 				SandboxID:     "sb-1",
 				IsWorker:      true,
 			},
@@ -75,6 +102,7 @@ func matrixTopologyCases() []topologyCase {
 				"session_id": "sess-w2",
 				"worker_id":  "w1",
 				"leg_id":     "leg-2",
+				"task_id":    "job-2",
 			},
 		},
 		{
@@ -89,6 +117,7 @@ func matrixTopologyCases() []topologyCase {
 			targetRow: map[string]any{
 				"session_id": "sess-w1",
 				"worker_id":  "w1",
+				"task_id":    "job-1",
 			},
 			isOwnCoordinatorWorker: true,
 		},
@@ -113,6 +142,7 @@ func matrixTopologyCases() []topologyCase {
 				RootSessionID: "sess-coord-1",
 				WorkerID:      "w1",
 				LegID:         "leg-1",
+				JobID:         "job-1",
 				SandboxID:     "sb-1",
 				IsWorker:      true,
 			},
@@ -139,6 +169,7 @@ func matrixTopologyCases() []topologyCase {
 				RootSessionID: "sess-coord-1",
 				WorkerID:      "w1",
 				LegID:         "leg-1",
+				JobID:         "job-1",
 				SandboxID:     "sb-shared",
 				IsWorker:      true,
 			},
@@ -146,6 +177,7 @@ func matrixTopologyCases() []topologyCase {
 				"session_id": "sess-w2",
 				"worker_id":  "w2",
 				"leg_id":     "leg-2",
+				"task_id":    "job-2",
 				"sandbox_id": "sb-shared",
 			},
 		},
@@ -293,6 +325,9 @@ func independentWriteOracle(
 	switch matchedOwner.Role {
 	case recordrelations.OwnerWorkerLeg:
 		owns = tc.isOwnWorkerLeg
+		if rel.Write.JobColumn != "" && (form == recordrelations.WriteFormUpdate || form == recordrelations.WriteFormDelete) {
+			owns = tc.isOwnJob
+		}
 	case recordrelations.OwnerCoordinatorWorkers:
 		owns = tc.isOwnCoordinatorWorker
 	case recordrelations.OwnerCoordinatorSession:

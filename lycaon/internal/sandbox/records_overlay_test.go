@@ -95,19 +95,8 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	base, err := ParseToolProfile([]byte("id: worker_base\nrecord_writes: [session, coordination]\ntools:\n  command: sticky\n"), PathScopeRegistry{})
 	testutil.FailErr(t, "ParseToolProfile", err)
 
-	// Fixture catalog declaring ReleasedTools directly on WriteOperation (no hand list):
-	// path_reservations, deliveries, workers, and shared_findings.
+	// The compiled catalog, with fixture declarations for deliveries and workers.start.
 	catalog := append(slices.Clone(recordrelations.All()),
-		recordrelations.Relation{
-			Name: "path_reservations",
-			Kind: recordrelations.CoordinationKind,
-			Write: &recordrelations.WriteSpec{
-				Operations: []recordrelations.WriteOperation{
-					{ID: "path_reservations.reserve", ReleasedTools: []string{"handoff_reserve"}},
-					{ID: "path_reservations.release", ReleasedTools: []string{"handoff_release", "handoff_release_all"}},
-				},
-			},
-		},
 		recordrelations.Relation{
 			Name: "deliveries",
 			Kind: recordrelations.CoordinationKind,

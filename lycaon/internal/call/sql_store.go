@@ -2,6 +2,7 @@ package call
 
 import (
 	"context"
+	"database/sql"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
@@ -18,12 +19,20 @@ type SessionLookup interface {
 type SQLStore struct {
 	Sessions SessionLookup
 
+	db      db.Handle
 	queries *db.Queries
 }
 
 // NewSQLStore constructs a reservation store bound to database.
 func NewSQLStore(database db.Handle, sessions SessionLookup) *SQLStore {
-	return &SQLStore{Sessions: sessions, queries: db.New(database)}
+	return &SQLStore{Sessions: sessions, db: database, queries: db.New(database)}
+}
+
+// within returns the store on a caller's transaction.
+func (s *SQLStore) within(tx *sql.Tx) *SQLStore {
+	in := *s
+	in.queries = s.queries.WithTx(tx)
+	return &in
 }
 
 func (s *SQLStore) projectDir(ctx context.Context, sessionID string) (string, error) {
@@ -67,13 +76,14 @@ func (s *SQLStore) ReservationHolder(ctx context.Context, projectDir, path, exce
 	return strings.TrimSpace(holder), nil
 }
 
-// DeleteReservation removes one reservation row.
-func (s *SQLStore) DeleteReservation(ctx context.Context, sessionID, agent, path string) error {
-	return s.queries.DeleteCallReservation(ctx, db.DeleteCallReservationParams{
+// DeleteReservation removes one reservation row and reports whether it was there.
+func (s *SQLStore) DeleteReservation(ctx context.Context, sessionID, agent, path string) (bool, error) {
+	n, err := s.queries.DeleteCallReservation(ctx, db.DeleteCallReservationParams{
 		SessionID: db.NullString(sessionID),
 		Agent:     agent,
 		Path:      path,
 	})
+	return n > 0, err
 }
 
 // DeleteAllReservationsForAgent clears every reservation for an agent on a session.
