@@ -95,7 +95,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	if root == nil {
 		return graph.ErrSyntax
 	}
-	lang, src := tree.Language(), tree.Source()
+	src := tree.Source()
 	health := syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree)
 	out.Malformed = health.Status != syntaxhealth.StatusClean
 	switch {
