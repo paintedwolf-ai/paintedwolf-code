@@ -48,6 +48,15 @@ class OperationTempExecution(unittest.TestCase):
         self.assertFalse(run.exists())
         self.assertFalse(temp.exists() or temp.is_symlink())
 
+    def test_a_starting_run_keeps_what_another_runs_application_put_beside_the_runs(self):
+        with run_lease.operation_temp("stage", self.root):
+            placed = self.root / ".application-folder"
+            placed.mkdir()
+            with run_lease.operation_temp("stage", self.root):
+                self.assertTrue(placed.is_dir(), "a starting run removed a folder in use")
+            (placed / "tree").write_text("work")
+        self.assertEqual((placed / "tree").read_text(), "work")
+
     def test_configured_temp_root_keeps_physical_unix_socket_paths_within_limit_and_cleans_run(self):
         # Match a 26-byte configured TMPDIR (e.g. /var/scratch/pw-runner/tmp); the compact
         # lease path keeps physical AF_UNIX socket paths well under 104/108-byte sun_path limits.
@@ -229,7 +238,7 @@ class TestRunPruneExecution(unittest.TestCase):
         with mock.patch.object(self.lease, "mount_points", lambda: next(tables)), mock.patch.object(
             self.lease, "force_unmount"
         ) as unmount:
-            self.lease.remove_unleased(link / run.name)
+            self.lease.remove_released(link / run.name)
         unmount.assert_called_once_with(mount)
         self.assertFalse(run.exists())
 
@@ -354,13 +363,6 @@ class PruneExecution(unittest.TestCase):
 
         self.assertTrue((stuck / ".lease").exists())
         self.assertIn(str(stuck), report)
-
-    def test_directory_without_a_lease_is_reclaimed(self):
-        stuck = self.run_dir("go-test.lease.partial")
-        (stuck / ".lease").unlink()
-
-        self.assertEqual(self.prune(), "")
-        self.assertFalse(stuck.exists())
 
     def test_mount_inside_a_stale_run_is_never_changed_or_crossed(self):
         mounted_run = self.run_dir("go-test.lease.mounted")
