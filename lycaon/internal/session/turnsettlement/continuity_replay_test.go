@@ -240,7 +240,7 @@ func (f *replayFixture) mountHostServices() {
 	policy.SetPipeline(pipeline)
 	closeoutSvc := closeouts.New(f.sessionStore.Sessions)
 	f.workerState.SetProgress(f.progressStore)
-	f.guards = turnguards.New(f.sessionStore.Sessions, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
+	f.guards = turnguards.New(f.sessionStore.Sessions, f.sessionStore.Deliveries, policy, nil, nil, f.workerState, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	f.guards.SetProgress(f.progressStore)
 
 	status := execution.NewStatus(f.sessionStore.Sessions, f.sessionStore.Transcript)

@@ -270,7 +270,7 @@ func TestOverlayChangedPathsFeedWorkerProof(t *testing.T) {
 		WorkspaceBaselinePath: baseline,
 	}
 	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
-	proof := workercompletion.BuildWorkerCompletionProof(nil, changed, workercompletion.SourceRevision{
+	proof := workercompletion.BuildWorkerCompletionProof(nil, nil, changed, workercompletion.SourceRevision{
 		Revision: "revision-1", RootDigest: "root-1",
 	})
 	if len(proof.ChangedPaths) != 1 || proof.ChangedPaths[0] != "space_pacifism/main.py" {

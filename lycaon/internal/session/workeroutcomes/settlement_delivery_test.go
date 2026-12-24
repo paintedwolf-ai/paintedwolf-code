@@ -112,6 +112,7 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 	}
 	sums := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{
 		SessionStore:    repos.Sessions,
+		Deliveries:      repos.Deliveries,
 		TranscriptStore: repos.Transcript,
 		EvidenceStore:   repos.Evidence,
 		Tasks:           services.Tasks,

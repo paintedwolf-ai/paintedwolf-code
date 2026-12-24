@@ -75,6 +75,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 	newSummaries := func(tasks TaskReader) *Summaries {
 		s := NewSummaries(SummaryPorts{
 			SessionStore:    data.Sessions,
+			Deliveries:      data.Deliveries,
 			TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript},
 			EvidenceStore:   data.Evidence,
 			Limits:          stubSummaryLimits{},

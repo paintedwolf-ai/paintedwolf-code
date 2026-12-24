@@ -28,6 +28,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -899,19 +900,9 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 		return receipt
 	}
 
-	persistAcceptedReport := func(t *testing.T, sqlDB *db.Store, childID, jobID, msgID string, receipt *api.WorkerReportAcceptance) {
+	persistAcceptedReport := func(t *testing.T, sqlDB *db.Store, jobID string, receipt *api.WorkerReportAcceptance) {
 		t.Helper()
-		repos := sessionstore.NewSQL(sqlDB)
-		testutil.FailErr(t, "AppendMessages complete_leg", repos.AppendMessages(ctx, childID, api.Message{
-			ID:       msgID,
-			Role:     api.MessageRoleTool,
-			WorkerID: jobID,
-			ToolResult: &api.ToolResult{
-				Tool:         "complete_leg",
-				Outcome:      api.ToolResultOutcomeCompleted,
-				WorkerReport: receipt,
-			},
-		}))
+		testutil.FailErr(t, "accept report", workerdeliveries.New(sqlDB).Accept(ctx, workerdeliveries.Delivery{JobID: jobID, Report: receipt}))
 	}
 
 	t.Run("restart_before_report_validation_persists", func(t *testing.T) {
@@ -963,11 +954,10 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 		testutil.FailErr(t, "expire claim lease", err)
 		f.reopen(t)
 
-		// After restart, no accepted report exists in the reopened child transcript.
 		repos := sessionstore.NewSQL(f.sqlDB)
-		msgs, err := repos.Transcript.GetWorkerJobMessages(ctx, childID, id)
-		testutil.FailErr(t, "GetWorkerJobMessages after pre-persist crash", err)
-		if _, _, ok := workercompletion.AcceptedWorkerReport(msgs, id); ok {
+		_, ok, err := workerdeliveries.New(f.sqlDB).Get(ctx, id)
+		testutil.FailErr(t, "read delivery after pre-persist crash", err)
+		if ok {
 			t.Fatal("pre-persist crash unexpectedly persisted an accepted report")
 		}
 
@@ -983,11 +973,11 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 		}
 
 		receipt := validateReport(t, id, childID, "validated on attempt 2")
-		persistAcceptedReport(t, f.sqlDB, childID, id, "overlay-msg-rv-before-2", receipt)
+		persistAcceptedReport(t, f.sqlDB, id, receipt)
 
 		outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
 			ctx, repos.Transcript, overlayPoisonReportHost{}, childID, "security-reviewer",
-			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}},
+			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}, Deliveries: workerdeliveries.New(f.sqlDB)},
 		)
 		testutil.FailErr(t, "FinalizeWorkerSummaryForChild", err)
 		if outcome.Provenance != "complete_leg" || outcome.Summary != "validated on attempt 2" {
@@ -1018,7 +1008,7 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	bindChildSession func(*testing.T, *overlaySQLFixture, string) string,
 	validateReport func(*testing.T, string, string, string) *api.WorkerReportAcceptance,
-	persistAcceptedReport func(*testing.T, *db.Store, string, string, string, *api.WorkerReportAcceptance),
+	persistAcceptedReport func(*testing.T, *db.Store, string, *api.WorkerReportAcceptance),
 ) {
 	t.Helper()
 	f := overlayNewSQLFixture(t, nil)
@@ -1037,7 +1027,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	// Validate report via real AcceptWorkerReport and persist the accepted report to SQLite,
 	// then hit the restart barrier BEFORE Queue.Complete commits any worker_results row.
 	receipt := validateReport(t, id, childID, "validated report persisted before crash")
-	persistAcceptedReport(t, f.sqlDB, childID, id, "overlay-msg-rv-after-1", receipt)
+	persistAcceptedReport(t, f.sqlDB, id, receipt)
 
 	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 0 {
 		t.Fatalf("worker_results count before Queue.Complete = %d, want 0", n)
@@ -1046,7 +1036,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	testutil.FailErr(t, "expire claim lease", err)
 	f.reopen(t)
 
-	// After restart, recover expired claim and finalize using the reopened SQLite transcript.
+	// After restart, recover expired claim and finalize from the reopened database.
 	// overlayPoisonReportHost guarantees FinalizeWorkerSummaryForChild reuses the persisted
 	// WorkerReportAcceptance without re-evaluating or running a host closeout turn.
 	_, err = f.svcs.Queue.RecoverExpiredClaims(ctx)
@@ -1062,7 +1052,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	repos := sessionstore.NewSQL(f.sqlDB)
 	outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
 		ctx, repos.Transcript, overlayPoisonReportHost{}, childID, "security-reviewer",
-		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}},
+		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}, Deliveries: workerdeliveries.New(f.sqlDB)},
 	)
 	testutil.FailErr(t, "FinalizeWorkerSummaryForChild after restart", err)
 	if outcome.Provenance != "complete_leg" || outcome.Summary != "validated report persisted before crash" {

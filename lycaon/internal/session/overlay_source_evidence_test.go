@@ -527,7 +527,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if len(runs) == 0 {
 		t.Fatal("worker verification was not retained")
 	}
-	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
+	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, nil, runs, "selected-check", curRev)
 	testutil.FailErr(t, "inspect worker proof", err)
 	if proofFresh.Changed == nil || proofFresh.Changed.Empty() {
 		t.Fatal("dirty overlay did not create a validation obligation")
@@ -606,7 +606,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	runs, err = mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
 	testutil.FailErr(t, "reload worker evidence", err)
 	current := workercompletion.SourceRevision{Revision: rev, RootDigest: rootDigest}
-	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", current)
+	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, nil, runs, "selected-check", current)
 	testutil.FailErr(t, "inspect private dependency", err)
 	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("fresh private verification: %s", status)
@@ -753,7 +753,7 @@ func assertObservedChangeInvalidatesProof(
 	if len(runs) == 0 {
 		t.Fatal("worker verification was not retained")
 	}
-	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
+	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, nil, runs, "selected-check", curRev)
 	testutil.FailErr(t, "inspect worker proof", err)
 	if len(runs) < 2 || len(proofStale.InvocationReceipts) != len(runs) {
 		t.Fatalf("retained checks=%d, joined checks=%d", len(runs), len(proofStale.InvocationReceipts))
@@ -943,7 +943,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		}
 		check := func(want string) {
 			t.Helper()
-			proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), workspaces, task, nil, runs, "declared", current)
+			proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), workspaces, task, nil, nil, runs, "declared", current)
 			testutil.FailErr(t, "inspect overlay", err)
 			if status, _, refs := workercompletion.SourceEvidenceView(proof); status != want || proof.WorkspaceDirty != dirty ||
 				(want == workercompletion.EvidenceStatusUnmet && len(refs) != 0) {
@@ -991,7 +991,7 @@ func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testi
 		SourceRootDigest: "digest-1",
 	}}
 	rev := workercompletion.SourceRevision{Revision: "rev-1", RootDigest: "digest-1"}
-	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, runs, "", rev); err == nil {
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, runs, "", rev); err == nil {
 		t.Fatal("expected unreadable baseline to fail proof inspection rather than certify a clean overlay")
 	}
 }
