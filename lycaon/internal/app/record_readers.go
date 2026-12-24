@@ -216,8 +216,10 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
 	}
-	if r.security != nil && r.security.Capabilities != nil {
-		deps.Secrets = r.security.Capabilities
+	if r.security != nil {
+		if capabilities := r.security.Capabilities(); capabilities != nil {
+			deps.Secrets = capabilities
+		}
 	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster
