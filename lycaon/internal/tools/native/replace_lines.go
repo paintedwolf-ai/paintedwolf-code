@@ -38,7 +38,7 @@ func spliceLineRange(fileContent string, startLine, endLine int, newContent stri
 }
 
 // splitKeepingTerminators splits content into lines that keep their own line
-// terminator. Line count matches toolkit.SplitLines: a trailing newline does
+// terminator. Line count matches textfile.SplitLines: a trailing newline does
 // not produce an extra empty line.
 func splitKeepingTerminators(content string) []string {
 	var out []string
