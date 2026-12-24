@@ -53,7 +53,9 @@ func (s *Service) classifyArgs(args map[string]any) (*Execution, bool) {
 	return s.catalog.classify(plan.Stages)
 }
 
-// ClassifyTerminalInput identifies package execution in PTY input.
+// ClassifyTerminalInput identifies package execution in PTY input, so that it can
+// be started in its own boundary instead. It is a hint: input edited with
+// control keys passes it, and then the terminal's launch asks at the registry.
 func (s *Service) ClassifyTerminalInput(input string) (*Execution, bool) {
 	if s == nil || s.catalog == nil {
 		return nil, false
