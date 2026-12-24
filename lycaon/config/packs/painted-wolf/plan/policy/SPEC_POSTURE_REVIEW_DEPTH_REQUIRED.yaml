@@ -11,11 +11,11 @@ x-paintedwolf-audience:
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
 x-paintedwolf-families: [host_block, spec_posture]
-message: The blueprint must say how deep the review goes before critic Tasks
-what: The blueprint must say how deep the review goes before critic Tasks
-cause: The blueprint must say how deep the review goes before critic Tasks
-why: Critics take the review depth from the blueprint
-fix: Add the review depth section the required action names
+message: Review depth required before critic Tasks
+what: Review depth required before critic Tasks
+cause: Review depth required before critic Tasks
+why: Critics follow the depth the blueprint sets
+fix: Add the section the required action names
 instead: Complete Phase 4 review depth before critics
 x-paintedwolf-scenarios:
   - id: default

@@ -145,9 +145,6 @@ func validatePlanTasks(content string) bool {
 }
 
 func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
-	if BoolVar(ctx.Vars, "decomposition_validated") {
-		return true, nil
-	}
 	text, ok := planContent(ctx, deps)
 	if !ok {
 		return false, nil

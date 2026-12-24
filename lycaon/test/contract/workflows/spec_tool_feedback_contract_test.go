@@ -68,8 +68,8 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "1",
 		},
 		{
-			name: "state forbidden stub valid", tool: toolcontract.ToolStateStart, plan: stubComplete,
-			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "2",
+			name: "state forbidden", tool: toolcontract.ToolStateStart, plan: stubComplete,
+			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "6",
 		},
 		{
 			name: "stub required plan writer", tool: "task", args: map[string]any{"agent_type": "plan-writer"},
