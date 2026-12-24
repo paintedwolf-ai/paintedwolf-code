@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/processfixture"
 )
 
 func TestMoveToFreeOnVolumesWithoutExclusiveRenames(t *testing.T) {
@@ -14,7 +15,7 @@ func TestMoveToFreeOnVolumesWithoutExclusiveRenames(t *testing.T) {
 		t.Run(filesystem, func(t *testing.T) {
 			volume := filepath.Join(t.TempDir(), "volume")
 			testutil.FailErr(t, "create mount point", os.Mkdir(volume, 0o700))
-			testutil.MountDiskImage(t, volume, filesystem)
+			processfixture.MountDiskImage(t, volume, filesystem)
 			testutil.FailErr(t, "make folder", os.MkdirAll(filepath.Join(volume, "folder", "inside"), 0o700))
 			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(volume, "file"), []byte("saved"), 0o600))
 			testutil.FailErr(t, "move folder", renameIdentifiedEntry(t, volume, "folder", "moved"))
