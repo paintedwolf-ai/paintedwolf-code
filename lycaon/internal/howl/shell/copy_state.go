@@ -354,27 +354,32 @@ func (cs *CopyState) checkFrozenHostRequest(frozen HostRequest, extraNonPersista
 		}
 		return nil
 	}
-	if cs.readOnlyFrom(frozen.Table, extraNonPersistable) {
+	if cs.staysWithOwner(frozen.Table, extraNonPersistable) {
 		return nil
 	}
 	return cs.CheckWrite(frozen.Table, extraNonPersistable)
 }
 
-// readOnlyFrom reports whether relation holds the session's own rows and is the
-// only protected one read so far. Its rows stay where they are kept when they
-// are written back to it.
-func (cs *CopyState) readOnlyFrom(relation string, sources []string) bool {
-	if rel, ok := recordrelations.Lookup(relation); !ok || rel.Write == nil || !rel.Write.OwnRows {
+// staysWithOwner reports whether relation holds the session's own rows and every
+// protected row read so far is one the same owner keeps for that session. What
+// is written then stays where it is kept.
+func (cs *CopyState) staysWithOwner(relation string, sources []string) bool {
+	target, ok := recordrelations.Lookup(relation)
+	if !ok || target.Write == nil || !target.Write.OwnRows {
 		return false
+	}
+	leaves := func(name string) bool {
+		source, ok := recordrelations.Lookup(admit.Fold(name))
+		return !ok || source.Write == nil || !source.Write.OwnRows || source.Owner != target.Owner
 	}
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	for name := range cs.nonPersistable {
-		if name != relation {
+		if leaves(name) {
 			return false
 		}
 	}
-	return !cs.refused && !slices.ContainsFunc(sources, func(name string) bool { return admit.Fold(name) != relation })
+	return !cs.refused && !slices.ContainsFunc(sources, leaves)
 }
 
 // CheckHostRequest enforces the saved-copy rule for a write to a host relation.
@@ -403,7 +408,7 @@ func (cs *CopyState) checkRequest(p *admit.Plan, sources []string) error {
 	}
 	for o, cols := range p.RequestWriteCols {
 		for col := range cols {
-			if !writableColumn(o.Name, col).KeepsText() || cs.readOnlyFrom(o.Name, sources) {
+			if !writableColumn(o.Name, col).KeepsText() || cs.staysWithOwner(o.Name, sources) {
 				continue
 			}
 			if err := cs.CheckWrite(o.Name, sources); err != nil {

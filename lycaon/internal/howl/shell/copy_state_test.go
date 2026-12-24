@@ -647,6 +647,36 @@ func TestWritesAfterAProtectedReadCarryNoText(t *testing.T) {
 	}
 }
 
+// Text read from protected rows may be written only where the same owner keeps
+// the session's own rows.
+func TestProtectedTextStaysWithItsOwner(t *testing.T) {
+	kept := 0
+	writableColumns(t, func(relation, column string, spec recordrelations.WriteColumnSpec) {
+		target, _ := recordrelations.Lookup(relation)
+		if !spec.KeepsText() {
+			return
+		}
+		for _, source := range recordrelations.All() {
+			if source.Persistable {
+				continue
+			}
+			cs := NewCopyState()
+			cs.RecordRead(string(source.Name))
+			err := cs.CheckHostRequest(HostRequest{Table: relation, Columns: []string{column}, Payload: map[string]any{column: "text that was read"}}, nil)
+			stays := target.Write.OwnRows && source.Write != nil && source.Write.OwnRows && source.Owner == target.Owner
+			if stays {
+				kept++
+			}
+			if stays != (err == nil) {
+				t.Errorf("%s into %s.%s: %v", source.Name, relation, column, err)
+			}
+		}
+	})
+	if kept == 0 {
+		t.Fatal("no owner keeps text of its own rows")
+	}
+}
+
 func TestPersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 	readers := copyTestReaders()
 	brokerActor1 := newCopyFixtureBroker(t, "root-A", "rec-actor-1", readers)

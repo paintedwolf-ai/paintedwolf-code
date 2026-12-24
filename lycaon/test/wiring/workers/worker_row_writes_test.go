@@ -13,8 +13,8 @@ import (
 )
 
 // A worker started the ordinary way has no leg and may have a read scope. It
-// writes its own rows either way when it has read what they cite, the coordinator does not write a worker's,
-// and each reader is told what its statement does.
+// records what it has read either way, the coordinator does not write a
+// worker's rows, and each reader is told what its statement does.
 func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 	f := newWorkerFlow(t, "own-rows")
 	f.seed("main.go", "package main\n")

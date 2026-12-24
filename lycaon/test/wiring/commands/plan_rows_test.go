@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,7 +28,8 @@ func recordsProgram(sql string) string { return `sqlite3 "$db/records.db" "` + s
 
 // One transaction changes the plan and its checks, the program reads them back
 // before and after the commit, and the app's plan is the same one. An
-// acknowledgement of no known result beside them refuses all of it. Ask mode keeps its own plan too.
+// acknowledgement of no known result beside them refuses all of it. Ask mode
+// may write a plan, which still needs a workflow.
 func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 	p := newProgramHost(t)
 	const read = "1|done||\n2|pending|unverified|awaiting_receipt\n"
@@ -39,7 +41,7 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		stdout, code  string
 	}{
 		{name: "committed", program: recordsProgram("BEGIN; " + editsPlan + readsPlan + "; COMMIT; " + readsPlan), plan: edited, stdout: read + read},
-		{name: "in Ask", program: recordsProgram("BEGIN; " + editsPlan + "COMMIT; " + readsPlan), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, plan: edited, stdout: read},
+		{name: "in Ask without a workflow", program: recordsProgram("INSERT INTO plan(label) VALUES ('answer the question')"), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: string(progress.WriteNoWorkflow)},
 		{name: "rolled back", program: recordsProgram("BEGIN; " + editsPlan + "ROLLBACK; " + readsPlan), plan: []string{seededPlan}, stdout: "1|pending||\n"},
 		{
 			name: "with an unknown result", plan: []string{seededPlan}, code: policycode.CommandPlanInvalid.String(),
@@ -47,7 +49,10 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s := p.programWithArgs(t, map[string]any{"command": c.program}, c.request, "")
+			s := p.withClient(t, programModel(map[string]any{"command": c.program}), c.request, "")
+			if c.plan != nil {
+				s.h.SeedProgress(t, t.Context(), s.session)
+			}
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 			if got := s.plan(t); !slices.Equal(got, c.plan) {
 				t.Errorf("plan %v, want %v: %s", got, c.plan, s.toolText(t))
