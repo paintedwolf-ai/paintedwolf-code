@@ -6826,8 +6826,8 @@ CREATE TABLE worker_result_presentations (
 CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
 
 -- Unified durable event store across all sessions. Internal global_seq is the
--- single stable private occurrence identity used by retention and
--- delivery; it never leaves the host.
+-- single stable private occurrence identity used by delivery; it never leaves
+-- the host. An event lives as long as a session that may read it.
 CREATE TABLE IF NOT EXISTS event_log_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     epoch TEXT NOT NULL CHECK (epoch != ''),
@@ -6849,7 +6849,6 @@ CREATE TABLE IF NOT EXISTS event_log (
     requirement_state TEXT,
     reason TEXT,
     payload_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload_json)),
-    audit_referenced INTEGER NOT NULL DEFAULT 0 CHECK (audit_referenced IN (0, 1)),
     created_at TEXT NOT NULL
 ) STRICT;
 
@@ -6874,6 +6873,11 @@ CREATE TABLE IF NOT EXISTS event_log_audience (
 
 CREATE INDEX IF NOT EXISTS idx_event_log_audience_session
     ON event_log_audience(session_id, global_seq);
+CREATE TRIGGER IF NOT EXISTS event_log_ends_with_its_audience AFTER DELETE ON event_log_audience
+WHEN NOT EXISTS (SELECT 1 FROM event_log_audience WHERE global_seq = OLD.global_seq)
+BEGIN
+    DELETE FROM event_log WHERE global_seq = OLD.global_seq;
+END;
 
 -- Distinct opaque visible_epoch per (session_id, ledger_epoch, basis_key),
 -- where basis_key is derived dynamically from the catalog's permission kinds.
@@ -6898,18 +6902,6 @@ CREATE TABLE IF NOT EXISTS event_log_visible_seq (
 CREATE INDEX IF NOT EXISTS idx_event_log_visible_seq_global
     ON event_log_visible_seq(global_seq);
 
--- Durable idempotency record surviving settled-row pruning so a repeated
--- producer callback after eviction never re-inserts or widens visibility.
-CREATE TABLE IF NOT EXISTS event_log_seen (
-    epoch TEXT NOT NULL CHECK (epoch != ''),
-    kind TEXT NOT NULL CHECK (kind != ''),
-    task_id_key TEXT NOT NULL DEFAULT '',
-    round INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),
-    source_record_id TEXT NOT NULL CHECK (source_record_id != ''),
-    global_seq INTEGER NOT NULL CHECK (global_seq > 0),
-    PRIMARY KEY (epoch, kind, task_id_key, round, source_record_id)
-) STRICT, WITHOUT ROWID;
-
 -- Durable private global high-water marks captured once at actual task start
 -- and actual task settlement inside the owning transactions.
 CREATE TABLE IF NOT EXISTS task_event_watermarks (
@@ -6925,8 +6917,8 @@ CREATE TABLE IF NOT EXISTS task_event_watermarks (
 CREATE INDEX IF NOT EXISTS idx_task_event_watermarks_session
     ON task_event_watermarks(session_id);
 
--- Per-visible-epoch captured high-water bounds so pruning never alters
--- started_seq or settled_seq within a visibility basis.
+-- Per-visible-epoch captured high-water bounds, so started_seq and settled_seq
+-- stay what they were within a visibility basis.
 CREATE TABLE IF NOT EXISTS task_visible_watermarks (
     task_id TEXT NOT NULL CHECK (task_id != ''),
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

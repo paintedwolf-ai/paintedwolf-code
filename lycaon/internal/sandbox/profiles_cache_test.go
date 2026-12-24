@@ -57,13 +57,11 @@ func TestToolProfilesCacheReturnsClonesAndReleasesCollectedCatalogs(t *testing.T
 	}
 }
 
-func TestToolProfilesPreserveMergeReconcileWritesAcrossFreshAndCachedClones(t *testing.T) {
-	packRoot := filepath.Join(t.TempDir(), "reconcile-pack")
-	files := map[string]string{
-		"extension.yaml":                    "manifest_version: 1\nid: painted-wolf/test-reconcile\nname: test-reconcile\nversion: 1.0.0\ncompatibility:\n  extension_api: \"^1.0.0\"\n",
-		"tools/profiles/reconcile_on.yaml":  "id: reconcile_on\nmerge_reconcile_writes: true\ntools:\n  read: true\n",
-		"tools/profiles/reconcile_off.yaml": "id: reconcile_off\nmerge_reconcile_writes: false\ntools:\n  read: true\n",
-	}
+// packCatalog resolves one installed pack with these files.
+func packCatalog(t *testing.T, files map[string]string) *extpacks.EffectiveCatalog {
+	t.Helper()
+	packRoot := filepath.Join(t.TempDir(), "pack")
+	files["extension.yaml"] = "manifest_version: 1\nid: painted-wolf/test\nname: test\nversion: 1.0.0\ncompatibility:\n  extension_api: \"^1.0.0\"\n"
 	for rel, body := range files {
 		p := filepath.Join(packRoot, filepath.FromSlash(rel))
 		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(p), 0o755))
@@ -71,14 +69,15 @@ func TestToolProfilesPreserveMergeReconcileWritesAcrossFreshAndCachedClones(t *t
 	}
 	man, err := extpacks.LoadManifest(packRoot)
 	testutil.FailErr(t, "LoadManifest", err)
-	pack, err := extpacks.InventoryPack(extpacks.Pack{
-		ID:   "painted-wolf/test-reconcile",
-		Root: extpacks.OnDisk(packRoot),
-	}, man)
+	pack, err := extpacks.InventoryPack(extpacks.Pack{ID: "painted-wolf/test", Root: extpacks.OnDisk(packRoot)}, man)
 	testutil.FailErr(t, "InventoryPack", err)
-	catalog := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
-		Packs:   []extpacks.PackContent{pack},
-		Desired: extpacks.EmptyDesired(),
+	return extpacks.Resolve(t.Context(), extpacks.ResolveInput{Packs: []extpacks.PackContent{pack}, Desired: extpacks.EmptyDesired()})
+}
+
+func TestToolProfilesPreserveMergeReconcileWritesAcrossFreshAndCachedClones(t *testing.T) {
+	catalog := packCatalog(t, map[string]string{
+		"tools/profiles/reconcile_on.yaml":  "id: reconcile_on\nmerge_reconcile_writes: true\ntools:\n  read: true\n",
+		"tools/profiles/reconcile_off.yaml": "id: reconcile_off\nmerge_reconcile_writes: false\ntools:\n  read: true\n",
 	})
 
 	byID := func(profiles []ToolProfile) map[string]ToolProfile {

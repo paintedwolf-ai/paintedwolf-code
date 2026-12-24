@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +107,7 @@ func TestAppendEventRejectsUnknownKindsBlankSourceAndMismatchedShape(t *testing.
 	}
 }
 
-func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetryAfterPrune(t *testing.T) {
+func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetry(t *testing.T) {
 	ctx := context.Background()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "sess-a", "")
@@ -190,26 +190,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetryAfterPrune(t *t
 		t.Fatalf("ev2 seqs = %+v, want sess-a=3 child-a=2", ev2.SessionSeqs)
 	}
 
-	// Add enough settled notices and prune with limit=1 so ev1 is evicted, then
-	// retry ev1's idempotency key: it must stay immutable (Inserted=false, no new seq).
-	for i := 0; i < 4; i++ {
-		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind:           "notice",
-			TaskID:         "job-a",
-			Round:          1,
-			SourceRecordID: fmt.Sprintf("settled-%d", i),
-		}); err != nil {
-			testutil.FailErr(t, "append settled", err)
-		}
-	}
-	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "sess-a", questionledgers.RetentionOptions{Limit: 1}); err != nil {
-		testutil.FailErr(t, "prune sess-a", err)
-	}
-	if _, err := questionledgers.PruneSettledEventsTx(ctx, tx, "child-a", questionledgers.RetentionOptions{Limit: 1}); err != nil {
-		testutil.FailErr(t, "prune child-a", err)
-	}
-
-	retryAfterPrune, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	retry, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "worker_finished",
 		TaskID:         "job-a",
 		Round:          1,
@@ -217,52 +198,13 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetryAfterPrune(t *t
 		TaskOutcome:    "succeeded",
 	})
 	if err != nil {
-		testutil.FailErr(t, "retry after prune", err)
+		testutil.FailErr(t, "retry", err)
 	}
-	if retryAfterPrune.Inserted || retryAfterPrune.GlobalSeq != ev1.GlobalSeq || len(retryAfterPrune.SessionSeqs) != 0 {
-		t.Fatalf("retryAfterPrune = %+v, want Inserted=false same GlobalSeq and no re-allocated session seqs", retryAfterPrune)
+	if retry.Inserted || retry.GlobalSeq != ev1.GlobalSeq || !maps.Equal(retry.SessionSeqs, ev1.SessionSeqs) {
+		t.Fatalf("retry = %+v, want the first append %+v and nothing inserted", retry, ev1)
 	}
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
-	}
-}
-
-// Pruning keeps the newest settled events and every event that something still
-// refers to.
-func TestPruningKeepsAuditedAndPinnedEvents(t *testing.T) {
-	ctx := t.Context()
-	store := openLedgerTestDB(t)
-	seedSession(t, store, "coord-1", "")
-	seedWorkerJob(t, store, "job-1", "coord-1", "")
-	tx, err := store.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin tx", err)
-	defer func() { _ = tx.Rollback() }()
-	notice := func(id string, audited bool) int64 {
-		ev, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-			Kind: "notice", TaskID: "job-1", SourceRecordID: id, AuditReferenced: audited,
-		})
-		testutil.FailErr(t, "append "+id, err)
-		return ev.GlobalSeq
-	}
-	audited, pinned := notice("audited", true), notice("pinned", false)
-	notice("old", false)
-	newest := notice("new", false)
-	pruned, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{
-		Limit: 1, PinnedGlobalSeqs: map[int64]bool{pinned: true},
-	})
-	testutil.FailErr(t, "prune", err)
-	rows, err := tx.QueryContext(ctx, `SELECT global_seq FROM event_log ORDER BY global_seq`)
-	testutil.FailErr(t, "read events", err)
-	defer func() { _ = rows.Close() }()
-	var left []int64
-	for rows.Next() {
-		var seq int64
-		testutil.FailErr(t, "scan event", rows.Scan(&seq))
-		left = append(left, seq)
-	}
-	testutil.FailErr(t, "read events", rows.Err())
-	if want := []int64{audited, pinned, newest}; pruned != 1 || !slices.Equal(left, want) {
-		t.Fatalf("pruned %d and left %v, want 1 and %v", pruned, left, want)
 	}
 }
 
@@ -302,40 +244,36 @@ func TestDecisionLogRollbackAtomicity(t *testing.T) {
 	}
 }
 
-func TestDeletingSessionsRemovesTheirEvents(t *testing.T) {
-	ctx := context.Background()
+// An event ends with the last session that may read it, in the transaction that
+// deletes that session, and not before.
+func TestAnEventEndsWithItsLastReader(t *testing.T) {
+	ctx := t.Context()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "coord-1", "")
 	seedSession(t, store, "worker-1", "coord-1")
-	seedWorkerJob(t, store, "job-rec", "coord-1", "worker-1")
+	seedSession(t, store, "other", "")
+	seedWorkerJob(t, store, "job-1", "coord-1", "worker-1")
+	seedWorkerJob(t, store, "job-other", "other", "")
 
 	tx, err := store.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin tx", err)
-	_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:           "notice",
-		TaskID:         "job-rec",
-		SourceRecordID: "notice-del-1",
-	})
-	testutil.FailErr(t, "append notice event", err)
-	testutil.FailErr(t, "commit setup", tx.Commit())
-
-	delTx, err := store.BeginTx(ctx, nil)
-	testutil.FailErr(t, "begin delete tx", err)
-	_, err = delTx.ExecContext(ctx, `DELETE FROM sessions WHERE id IN ('worker-1', 'coord-1')`)
-	testutil.FailErr(t, "delete sessions", err)
-	cleaned, err := questionledgers.CleanupOrphanedEventsTx(ctx, delTx)
-	testutil.FailErr(t, "cleanup orphaned events", err)
-	if cleaned != 1 {
-		t.Fatalf("cleaned orphaned events = %d, want 1", cleaned)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+	for _, job := range []string{"job-1", "job-other"} {
+		_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: job, SourceRecordID: job})
+		testutil.FailErr(t, "append the event of "+job, err)
 	}
-	for _, tbl := range []string{"event_log_audience", "event_log"} {
-		var n int
-		testutil.FailErr(t, "count "+tbl, delTx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl).Scan(&n))
-		if n != 0 {
-			t.Fatalf("%s count after session deletion = %d, want 0", tbl, n)
+	for _, step := range []struct {
+		deleted string
+		left    int
+	}{{"worker-1", 2}, {"coord-1", 1}, {"other", 0}} {
+		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, step.deleted)
+		testutil.FailErr(t, "delete "+step.deleted, err)
+		var left int
+		testutil.FailErr(t, "count events", tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log`).Scan(&left))
+		if left != step.left {
+			t.Fatalf("%d events after %s was deleted, want %d", left, step.deleted, step.left)
 		}
 	}
-	testutil.FailErr(t, "commit delete tx", delTx.Commit())
 }
 
 func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
@@ -406,22 +344,23 @@ func TestLateScanAudienceBindingSeparateFromReplayDeduplication(t *testing.T) {
 	testutil.FailErr(t, "commit", tx.Commit())
 }
 
-// A task can finish after pruning removed every event it started behind.
-func TestTaskSettlesAfterItsStartingEventsArePruned(t *testing.T) {
+// A task can finish after the session whose events were the newest at its start
+// is gone.
+func TestATaskSettlesAfterTheEventsItStartedBehindAreGone(t *testing.T) {
 	ctx := t.Context()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "other", "")
 	seedWorkerJob(t, store, "job-1", "coord-1", "")
+	seedWorkerJob(t, store, "job-other", "other", "")
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin", err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: "job-1", SourceRecordID: "before"})
+	_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{Kind: "notice", TaskID: "job-other", SourceRecordID: "before"})
 	testutil.FailErr(t, "append event", err)
 	testutil.FailErr(t, "start task", questionledgers.RecordTaskStartedTx(ctx, tx, "worker", "job-1"))
-	_, err = tx.ExecContext(ctx, `DELETE FROM event_log_audience`)
-	testutil.FailErr(t, "drop audiences", err)
-	_, err = questionledgers.CleanupOrphanedEventsTx(ctx, tx)
-	testutil.FailErr(t, "drop unread events", err)
+	_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = 'other'`)
+	testutil.FailErr(t, "delete the other session", err)
 	testutil.FailErr(t, "settle task", questionledgers.RecordTaskSettledTx(ctx, tx, "worker", "job-1"))
 }
 

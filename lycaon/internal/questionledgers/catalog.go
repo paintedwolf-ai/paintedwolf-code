@@ -231,8 +231,8 @@ type EventKindSpec struct {
 	HasTaskOutcome      bool
 	HasRequirementState bool
 	HasReason           bool
-	// KeptWithSession events are the only record of what they say. They are
-	// never pruned and leave with the session that wrote them.
+	// KeptWithSession events are the only record of what they say. Each
+	// belongs to the session that wrote it, in whatever epoch the ledger is.
 	KeptWithSession bool
 	SinceOpenTarget string
 }
