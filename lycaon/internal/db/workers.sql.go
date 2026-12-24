@@ -608,7 +608,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE id = ?
 `
 
@@ -647,6 +647,7 @@ func (q *Queries) GetWorker(ctx context.Context, id string) (Workers, error) {
 		&i.StoppedByCoordinator,
 		&i.StopReason,
 		&i.StopWithdraws,
+		&i.TextCopied,
 	)
 	return i, err
 }
@@ -656,7 +657,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE child_session_id = ?
 `
 
@@ -695,6 +696,7 @@ func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sq
 		&i.StoppedByCoordinator,
 		&i.StopReason,
 		&i.StopWithdraws,
+		&i.TextCopied,
 	)
 	return i, err
 }
@@ -704,7 +706,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE session_id = ? AND name = ?
 `
 
@@ -748,6 +750,7 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 		&i.StoppedByCoordinator,
 		&i.StopReason,
 		&i.StopWithdraws,
+		&i.TextCopied,
 	)
 	return i, err
 }
@@ -1667,7 +1670,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id
 `
 
@@ -1717,6 +1720,7 @@ func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessi
 			&i.StoppedByCoordinator,
 			&i.StopReason,
 			&i.StopWithdraws,
+			&i.TextCopied,
 		); err != nil {
 			return nil, err
 		}
@@ -1736,7 +1740,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE session_id = ? ORDER BY created_at, id
 `
 
@@ -1781,6 +1785,7 @@ func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]W
 			&i.StoppedByCoordinator,
 			&i.StopReason,
 			&i.StopWithdraws,
+			&i.TextCopied,
 		); err != nil {
 			return nil, err
 		}
@@ -2531,7 +2536,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws, text_copied
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id
 `
 
@@ -2576,6 +2581,7 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 			&i.StoppedByCoordinator,
 			&i.StopReason,
 			&i.StopWithdraws,
+			&i.TextCopied,
 		); err != nil {
 			return nil, err
 		}
@@ -2825,6 +2831,23 @@ func (q *Queries) SetWorkerStopRequested(ctx context.Context, arg SetWorkerStopR
 	return result.RowsAffected()
 }
 
+const setWorkerTextCopied = `-- name: SetWorkerTextCopied :execrows
+UPDATE workers SET text_copied = 1, updated_at = ?1 WHERE id = ?2
+`
+
+type SetWorkerTextCopiedParams struct {
+	UpdatedAt string `json:"updated_at"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) SetWorkerTextCopied(ctx context.Context, arg SetWorkerTextCopiedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWorkerTextCopied, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const settleWorkerRoundByJob = `-- name: SettleWorkerRoundByJob :execrows
 UPDATE worker_rounds
 SET settled_at = ?1,
@@ -2958,4 +2981,16 @@ func (q *Queries) UpdateWorkerProfile(ctx context.Context, arg UpdateWorkerProfi
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const workerTextCopied = `-- name: WorkerTextCopied :one
+SELECT w.text_copied FROM worker_rounds r JOIN workers w ON w.id = r.worker_id
+WHERE r.job_id = ?1
+`
+
+func (q *Queries) WorkerTextCopied(ctx context.Context, jobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, workerTextCopied, jobID)
+	var text_copied int64
+	err := row.Scan(&text_copied)
+	return text_copied, err
 }

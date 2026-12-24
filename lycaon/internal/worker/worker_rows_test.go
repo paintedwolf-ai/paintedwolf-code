@@ -37,8 +37,8 @@ type rowsFixture struct {
 	rows *WorkerRows
 	// What the host decides from, which a test may change at any time.
 	webOff, planWithdrawn, ask, noFolders, copied bool
-	head                                  string
-	guard                                 func(earlier []api.WorkerTask) error
+	head                                          string
+	guard                                         func(earlier []api.WorkerTask) error
 }
 
 // IsApproved answers for every plan of the fixture.
