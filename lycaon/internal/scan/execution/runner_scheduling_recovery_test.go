@@ -31,7 +31,7 @@ func TestRunnerRecoversLeaseAtItsDeadline(t *testing.T) {
 	scantest.RunService(t, runner.Run)
 	select {
 	case row := <-terminal:
-		if row.ID != "abandoned" || row.Status != api.CodeScanStatusFailed || row.FailureCode != "SCAN_LEASE_EXPIRED" {
+		if row.ID != "abandoned" || row.Status != api.CodeScanStatusFailed || row.FailureCode != scanbase.FailureLeaseExpired {
 			t.Fatalf("lease recovery = %+v", row)
 		}
 	case <-t.Context().Done():
@@ -72,7 +72,7 @@ func TestSettingsDisableCancelsClaimBeforeEngineAdmission(t *testing.T) {
 	testutil.FailErr(t, "disable scanners", configuration.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
 	select {
 	case scan := <-terminal:
-		if scan.Status != api.CodeScanStatusCanceled || scan.FailureCode != "SCAN_CANCELED" {
+		if scan.Status != api.CodeScanStatusCanceled || scan.FailureCode != scanbase.FailureCanceled {
 			t.Fatalf("waiting scan was not canceled: %+v", scan)
 		}
 	case <-t.Context().Done():

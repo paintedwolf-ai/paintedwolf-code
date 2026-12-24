@@ -3,6 +3,7 @@
 package cadence
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -64,6 +66,64 @@ func TestFullPassScansTakeTheBindingsOfEveryRequester(t *testing.T) {
 	testutil.FailErr(t, "list late session scans", err)
 	if third.ID != first.ID || len(late) != 3 {
 		t.Fatalf("late requester joined %s holding %d scans, want %s with three", third.ID, len(late), first.ID)
+	}
+}
+
+// An interrupted full scan is owed to a new pass that its requesters see, while
+// the members that finished keep their result.
+func TestInterruptedFullPassMembersScanAgainForTheirRequesters(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "cadence.db")
+	testdbseed.InsertWorkflowRun(t, sqlDB, "run", "session", testdbseed.DefaultProjectID)
+	cadence, store := newTestCadenceOn(t, newTestClock(), sqlDB)
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	first, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerPhaseEnter, scanbase.FullScanContext{WorkflowRunID: "run", SessionID: "session"})
+	testutil.FailErr(t, "request full pass", err)
+	requireOneGeneration(t, first)
+
+	finished, err := store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim first member", err)
+	won, err := store.Runs.MarkComplete(t.Context(), finished, &scanoutput.Result{})
+	testutil.FailErr(t, "complete first member", err)
+	if !won {
+		t.Fatal("the first member lost its claim")
+	}
+	interrupted := make(map[string]bool)
+	for _, scan := range endOpenScansFor(t, store, api.CodeScanStatusCanceled, scanbase.FailureInterrupted) {
+		interrupted[scan.ScannerID] = true
+	}
+	_, store = restartCadence(t, cadence, store)
+
+	passes, err := store.FullPasses.FullPassesForWorkflowRun(t.Context(), "run")
+	testutil.FailErr(t, "read the run's passes", err)
+	if len(passes) != 2 || passes[1].ID != first.ID || len(interrupted) != len(first.Members)-1 {
+		t.Fatalf("passes after the interruption = %+v, interrupted %v", passes, interrupted)
+	}
+	requireOneGeneration(t, passes[0])
+	if passes[0].Trigger != first.Trigger || len(passes[0].Members) != len(interrupted) {
+		t.Fatalf("the new pass = %+v, want exactly %v", passes[0], interrupted)
+	}
+	for _, member := range passes[0].Members {
+		if !interrupted[member.ScannerID] {
+			t.Fatalf("scanner %s had finished and scans again", member.ScannerID)
+		}
+	}
+
+	obligation := &scanbase.WorkflowObligation{Reads: store.Reads, Passes: store.FullPasses,
+		Params: func(context.Context, string, string, string) (map[string]any, error) {
+			return map[string]any{"categories": []any{string(api.ScanCategorySecurity)}, "full": true, "gate": "results_available"}, nil
+		}}
+	requireObligation(t, obligation, api.ObligationStatusPending)
+	endOpenScans(t, store, api.CodeScanStatusComplete)
+	requireObligation(t, obligation, api.ObligationStatusComplete)
+}
+
+func requireObligation(t *testing.T, obligation *scanbase.WorkflowObligation, want string) {
+	t.Helper()
+	got, err := obligation.Status(t.Context(), "run", "scan")
+	testutil.FailErr(t, "read obligation", err)
+	if got.Status != want {
+		t.Fatalf("obligation = %+v, want %s", got, want)
 	}
 }
 

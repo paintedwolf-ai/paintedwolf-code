@@ -34,7 +34,7 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	if scan.CompletedAt != nil {
 		completedAt = scan.CompletedAt.UTC()
 	}
-	return p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
+	if err := p.storeLocked(ctx, func(row *scanbase.SeriesRow) bool {
 		if row.ActiveScanID != scan.ID {
 			return false
 		}
@@ -55,7 +55,22 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			}
 		}
 		return true
-	}, row)
+	}, row); err != nil || !scanbase.WorkStillOwed(scan) {
+		return err
+	}
+	return p.oweAgainLocked(ctx, row, scan)
+}
+
+func (p seriesPlanner) oweAgainLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) error {
+	pass, err := p.c.fullPasses.FullPass(ctx, scan.AssessmentID)
+	if err != nil {
+		return err
+	}
+	if pass != nil {
+		return fullPassAdmission(p).oweAgainLocked(ctx, row, *pass)
+	}
+	// The comparison with the baseline names what the scan would have covered.
+	return p.requestRefreshLocked(ctx, row, cadenceCfg(p.c).RefreshSettle(), false)
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {

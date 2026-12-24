@@ -256,6 +256,32 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 	})
 }
 
+// CopyFullPassRequesters gives a pass that has not started the requesters of another.
+func (s *FullPassStore) CopyFullPassRequesters(ctx context.Context, from, to string) error {
+	return s.tx.inTx(ctx, func(qtx *db.Queries, _ *sql.Tx) error {
+		sessions, err := qtx.ListFullPassSessions(ctx, from)
+		if err != nil {
+			return err
+		}
+		workflowRuns, err := qtx.ListFullPassWorkflowRuns(ctx, from)
+		if err != nil {
+			return err
+		}
+		createdAt := timelayout.Format(time.Now().UTC())
+		for _, sessionID := range sessions {
+			if err := qtx.BindFullPassSession(ctx, db.BindFullPassSessionParams{PassID: to, SessionID: sessionID, CreatedAt: createdAt}); err != nil {
+				return err
+			}
+		}
+		for _, workflowRunID := range workflowRuns {
+			if err := qtx.BindFullPassWorkflowRun(ctx, db.BindFullPassWorkflowRunParams{PassID: to, WorkflowRunID: workflowRunID, CreatedAt: createdAt}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID string) error {
 	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
 		sessions, err := qtx.ListFullPassSessions(ctx, passID)

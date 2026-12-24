@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -203,6 +204,9 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	)
 	for i := range scans {
 		s := &scans[i]
+		if repeatedByNewestPass(*s, passes) {
+			continue
+		}
 		scanIDs = append(scanIDs, s.ID)
 		row := map[string]any{
 			"id": s.ID, "scanner_id": s.ScannerID, "status": s.Status, "findings_count": s.FindingsCount,
@@ -253,13 +257,13 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	}
 	detail := map[string]any{
 		"findings_count": findings,
-		"scans_total":    len(scans),
+		"scans_total":    len(scanIDs),
 		"scans_terminal": terminal,
 		"scan_ids":       scanIDs,
 		"per_scan":       perScan,
 	}
 	switch {
-	case terminal < len(scans) || len(waitingScanners) > 0:
+	case terminal < len(scanIDs) || len(waitingScanners) > 0:
 		out.Status = api.ObligationStatusPending
 		enginesPending = append(enginesPending, waitingScanners...)
 		sort.Strings(enginesPending)
@@ -278,6 +282,14 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 	}
 	out.Detail = detail
 	return out, nil
+}
+
+// repeatedByNewestPass reports an interrupted scan whose scanner the run's newest pass scans again.
+func repeatedByNewestPass(scan api.CodeScan, passes []FullPass) bool {
+	if len(passes) == 0 || !WorkStillOwed(scan) {
+		return false
+	}
+	return slices.Contains(passes[0].ScannerIDs(), scan.ScannerID) && !slices.Contains(passes[0].ScanIDs(), scan.ID)
 }
 
 func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Context, workflowRunID string) string {
