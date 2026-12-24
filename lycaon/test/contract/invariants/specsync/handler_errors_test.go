@@ -234,7 +234,7 @@ func TestHandlerErrorScanResolvesEachPattern(t *testing.T) {
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
-		Check:   func(r *invariants.Run) { handlers, details = handlerScan(r, tree) },
+		Check:   func(r *invariants.Run) { handlers, details, _ = handlerScan(r, tree) },
 	})
 	if res.Failed() {
 		t.Fatalf("scan the fixture module:\n%s", res)
@@ -351,7 +351,7 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
 		Name:    "scan",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
-		Check:   func(r *invariants.Run) { handlers, details = handlerScan(r, tree) },
+		Check:   func(r *invariants.Run) { handlers, details, _ = handlerScan(r, tree) },
 	})
 	if res.Failed() {
 		t.Fatalf("scan two-hop details fixture:\n%s", res)
@@ -374,4 +374,324 @@ func (s *Server) handlePut(w http.ResponseWriter, _ *http.Request) {
 			keys, ok := notices[code]
 			return keys, ok
 		}))
+}
+
+func TestGuardedFallbackTracesReturnedSentinelsAndRejectsMissingCodeDeclaration(t *testing.T) {
+	t.Parallel()
+	fixture := map[string]string{
+		"lycaon/go.mod": "module github.com/lycaon/lycaon\n\ngo 1.26\n",
+		"lycaon/pkg/api/types.go": `package api
+
+type ApiErrorCode string
+
+const (
+	CodeInternalError          ApiErrorCode = "internal_error"
+	CodeConfinementUnavailable ApiErrorCode = "confinement_unavailable"
+)
+
+type ErrorResponse struct {
+	Code ApiErrorCode
+}
+`,
+		"lycaon/internal/confine/confine.go": `package confine
+
+import "errors"
+
+var ErrNotConfined = errors.New("not confined")
+
+func RequireApplied(ok bool) error {
+	if !ok {
+		return ErrNotConfined
+	}
+	return nil
+}
+`,
+		"lycaon/internal/domain/domain.go": `package domain
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/lycaon/lycaon/internal/confine"
+)
+
+type route uint8
+const (
+ private route = iota
+ shared
+)
+type dispatch struct{ path route }
+func (d dispatch) inspect()error {
+ switch d.path{
+ case private: return confine.RequireApplied(false)
+ case shared: return nil
+ }
+ return errors.New("invalid route")
+}
+func restricted() dispatch { return dispatch{path: private} }
+func selectRoute(r route) dispatch { return dispatch{path: r} }
+func delegate(d dispatch) error { return d.inspect() }
+func routed(d dispatch) error { return delegate(d) }
+func RunRestricted() error {
+    chosen := restricted()
+    return routed(chosen)
+}
+func RunShared() error {
+    _ = restricted()
+    chosen := selectRoute(shared)
+    return routed(chosen)
+}
+
+func RunConfined() error {
+	if err := confine.RequireApplied(false); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	return nil
+}
+
+type wrappedErr struct {
+	cause      error
+	diagnostic error
+}
+
+func (e *wrappedErr) Error() string { return "wrapped" }
+func (e *wrappedErr) Unwrap() error { return e.cause }
+
+func wrapWithUnwrap(err error) error {
+	return &wrappedErr{cause: err}
+}
+
+func wrapDiagnosticOnly(err error) error {
+	return &wrappedErr{diagnostic: err}
+}
+
+func RunWrappedUnwrap() error {
+	if err := confine.RequireApplied(false); err != nil {
+		return wrapWithUnwrap(err)
+	}
+	return nil
+}
+
+func RunDiagnosticFieldUnwrap() error {
+	if err := confine.RequireApplied(false); err != nil {
+		return wrapDiagnosticOnly(err)
+	}
+	return nil
+}
+
+func RunDiagnosticFormat() error {
+	if err := confine.RequireApplied(false); err != nil {
+		return fmt.Errorf("diagnostic: %v", err)
+	}
+	return nil
+}
+
+func consumeAndReturnOther(err error) error {
+	_ = err
+	return errors.New("unrelated failure")
+}
+
+func RunConsumedUnrelated() error {
+	return consumeAndReturnOther(confine.RequireApplied(false))
+}
+
+func ClassifyOnly(err error) string {
+	if errors.Is(err, confine.ErrNotConfined) {
+		return "confinement"
+	}
+	return "other"
+}
+
+func ReadStore() error {
+	return errors.New("store closed")
+}
+`,
+		"lycaon/internal/api/httpio/responder.go": `package httpio
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type Responder struct{}
+
+func (Responder) Fail(_ http.ResponseWriter, code wire.ApiErrorCode) {
+	_ = wire.ErrorResponse{Code: code}
+}
+
+func (s Responder) ConfinementError(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, confine.ErrNotConfined) {
+		return false
+	}
+	s.Fail(w, wire.CodeConfinementUnavailable)
+	return true
+}
+
+func (s Responder) InternalError(w http.ResponseWriter, err error) {
+	if s.ConfinementError(w, err) {
+		return
+	}
+	s.Fail(w, wire.CodeInternalError)
+}
+`,
+		"lycaon/internal/api/server.go": `package api
+
+import (
+	"net/http"
+
+	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/domain"
+)
+
+type Server struct{ responses httpio.Responder }
+
+type operation struct{ id string }
+
+var (
+	operationFallbackProducer      = operation{id: "fallbackProducer"}
+	operationWrappedUnwrap         = operation{id: "wrappedUnwrap"}
+	operationDiagnosticFieldUnwrap = operation{id: "diagnosticFieldUnwrap"}
+	operationDiagnosticFormat      = operation{id: "diagnosticFormat"}
+	operationConsumedUnrelated     = operation{id: "consumedUnrelated"}
+	operationClassifierOnly        = operation{id: "classifierOnly"}
+	operationRestricted = operation{id:"restricted"}
+ operationShared = operation{id:"shared"}
+ operationExplicitBoundary      = operation{id: "explicitBoundary"}
+)
+
+func (s *Server) registerV1Operation(_ operation, _ http.HandlerFunc) {}
+
+func (s *Server) registerRoutes() {
+	s.registerV1Operation(operationFallbackProducer, s.handleFallbackProducer)
+	s.registerV1Operation(operationWrappedUnwrap, s.handleWrappedUnwrap)
+	s.registerV1Operation(operationDiagnosticFieldUnwrap, s.handleDiagnosticFieldUnwrap)
+	s.registerV1Operation(operationDiagnosticFormat, s.handleDiagnosticFormat)
+	s.registerV1Operation(operationConsumedUnrelated, s.handleConsumedUnrelated)
+	s.registerV1Operation(operationClassifierOnly, s.handleClassifierOnly)
+	s.registerV1Operation(operationExplicitBoundary, s.handleExplicitBoundary)
+ s.registerV1Operation(operationRestricted,s.handleRestricted)
+ s.registerV1Operation(operationShared,s.handleShared)
+}
+
+func (s *Server) handleFallbackProducer(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunConfined(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleWrappedUnwrap(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunWrappedUnwrap(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleDiagnosticFieldUnwrap(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunDiagnosticFieldUnwrap(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleDiagnosticFormat(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunDiagnosticFormat(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleConsumedUnrelated(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunConsumedUnrelated(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleClassifierOnly(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.ReadStore(); err != nil {
+		_ = domain.ClassifyOnly(err)
+		s.responses.InternalError(w, err)
+	}
+}
+
+func(s *Server) handleRestricted(w http.ResponseWriter,_ *http.Request){
+ if err:=domain.RunRestricted();err!=nil{s.responses.InternalError(w,err)}
+}
+func(s *Server) handleShared(w http.ResponseWriter,_ *http.Request){
+ if err:=domain.RunShared();err!=nil{s.responses.InternalError(w,err)}
+}
+
+func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.ReadStore(); err != nil {
+		if s.responses.ConfinementError(w, err) {
+			return
+		}
+		s.responses.InternalError(w, err)
+	}
+}
+`,
+	}
+	dir := t.TempDir()
+	for rel, body := range fixture {
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		contractcheck.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
+		contractcheck.FailErr(t, "write "+rel, os.WriteFile(path, []byte(body), 0o600))
+	}
+	tree := lycaonHandlers
+	tree.register = map[string]bool{"(*" + lycaonModule + "/internal/api.Server).registerV1Operation": true}
+	statuses := map[string]int{"internal_error": 500, "confinement_unavailable": 503}
+	var handlers []*handlerErrors
+	var guardedCodes map[string]bool
+	res := invariants.Evaluate(invariants.LoadFixture(dir), invariants.Invariant{
+		Name:    "scan",
+		Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/api")},
+		Check: func(r *invariants.Run) {
+			prog := tree.load(r.Types(), r.Go().ModuleDir)
+			prog.analyzeFallbacks(r.Types(), func(code string) int { return statuses[code] })
+			var problems []string
+			handlers, problems = prog.scan()
+			for _, p := range problems {
+				r.Report("%s", p)
+			}
+			guardedCodes = prog.sentinels.guardedCodes
+		},
+	})
+	if res.Failed() {
+		t.Fatalf("scan fallback fixture:\n%s", res)
+	}
+	got := map[string][]string{}
+	byOp := map[string]*handlerErrors{}
+	for _, h := range handlers {
+		byOp[h.operation] = h
+		for code := range h.codes {
+			got[h.operation] = append(got[h.operation], code)
+		}
+		if len(h.unresolved) > 0 {
+			t.Errorf("%s: unexpected unresolved sites %v", h.operation, h.unresolved)
+		}
+	}
+	// Wrapped producers (%w and Unwrap-returned cause field) get confinement_unavailable;
+	// diagnostic-only Unwrap struct fields, %v diagnostic formatting, consumed-and-replaced
+	// errors, and classifier-only paths do not; explicit always does.
+	contractcheck.FailSetEqual(t, "fallbackProducer codes", []string{"internal_error", "confinement_unavailable"}, got["operationFallbackProducer"])
+	contractcheck.FailSetEqual(t, "wrappedUnwrap codes", []string{"internal_error", "confinement_unavailable"}, got["operationWrappedUnwrap"])
+	contractcheck.FailSetEqual(t, "diagnosticFieldUnwrap codes", []string{"internal_error"}, got["operationDiagnosticFieldUnwrap"])
+	contractcheck.FailSetEqual(t, "diagnosticFormat codes", []string{"internal_error"}, got["operationDiagnosticFormat"])
+	contractcheck.FailSetEqual(t, "consumedUnrelated codes", []string{"internal_error"}, got["operationConsumedUnrelated"])
+	contractcheck.FailSetEqual(t, "classifierOnly codes", []string{"internal_error"}, got["operationClassifierOnly"])
+	contractcheck.FailSetEqual(t, "restricted constructor", []string{"internal_error", "confinement_unavailable"}, got["operationRestricted"])
+	contractcheck.FailSetEqual(t, "shared constructor", []string{"internal_error"}, got["operationShared"])
+	contractcheck.FailSetEqual(t, "explicitBoundary codes", []string{"internal_error", "confinement_unavailable"}, got["operationExplicitBoundary"])
+
+	// Removing confinement_unavailable from an existing 503 operation's x-error-codes must fail.
+	violations := undeclaredErrorViolationsWithCodes(
+		"fallbackProducer",
+		byOp["operationFallbackProducer"],
+		[]string{"200", "503", "default"},
+		map[string][]string{"503": {"attachment_unavailable"}},
+		guardedCodes,
+		func(code string) int { return statuses[code] },
+	)
+	contractcheck.FailSetEqual(t, "missing confinement_unavailable on existing 503",
+		[]string{"fallbackProducer: " + byOp["operationFallbackProducer"].handler + " emits confinement_unavailable (503) but 503 x-error-codes does not declare confinement_unavailable"},
+		violations)
 }
