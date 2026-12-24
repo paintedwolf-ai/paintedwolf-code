@@ -1,6 +1,8 @@
 package egressproxy_test
 
 import (
+	"net"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -59,16 +61,48 @@ func TestParseTCPEndpoint(t *testing.T) {
 	}
 }
 
-// An IPv4-mapped IPv6 literal is the IPv4 host it maps, so rules and
-// decisions written for that address apply to it.
-func TestIPv4MappedLiteralIsTheIPv4Host(t *testing.T) {
-	for _, hostport := range []string{"[::ffff:192.0.2.10]:443", "[::ffff:c000:20a]:443"} {
-		ep, err := egressproxy.ParseHTTPEndpoint(hostport, egressproxy.TransportHTTPConnect)
-		if err != nil {
-			t.Fatalf("%s: %v", hostport, err)
-		}
-		if ep.Host != "192.0.2.10" {
-			t.Fatalf("%s: host %q, want 192.0.2.10", hostport, ep.Host)
+// Every entrance spells a host the same way, so rules and decisions written for
+// it apply however it is named.
+func TestEveryEntranceNamesOneHostOneWay(t *testing.T) {
+	entrances := map[string]func(host string) (egressproxy.Endpoint, error){
+		"connect": func(host string) (egressproxy.Endpoint, error) {
+			return egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, "443"), egressproxy.TransportHTTPConnect)
+		},
+		"request": func(host string) (egressproxy.Endpoint, error) {
+			return egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, "443"), egressproxy.TransportHTTPRequest)
+		},
+		"stream": func(host string) (egressproxy.Endpoint, error) {
+			return egressproxy.ParseTCPEndpoint(host, 443)
+		},
+		"socks name": func(host string) (egressproxy.Endpoint, error) {
+			return egressproxy.ParseSocksEndpoint(0x03, []byte(host), 443)
+		},
+		"socks address": func(host string) (egressproxy.Endpoint, error) {
+			addr, err := netip.ParseAddr(host)
+			switch {
+			case err != nil:
+				return egressproxy.ParseSocksEndpoint(0x03, []byte(host), 443)
+			case addr.Is4():
+				return egressproxy.ParseSocksEndpoint(0x01, addr.AsSlice(), 443)
+			default:
+				return egressproxy.ParseSocksEndpoint(0x04, addr.AsSlice(), 443)
+			}
+		},
+	}
+	spellings := map[string][]string{
+		"192.0.2.10":  {"192.0.2.10", "::ffff:192.0.2.10", "::ffff:c000:20a", "::FFFF:C000:020A"},
+		"127.0.0.1":   {"127.0.0.1", "::ffff:127.0.0.1"},
+		"2001:db8::1": {"2001:db8::1", "2001:DB8:0:0::1"},
+		"example.com": {"example.com", "Example.COM", "example.com."},
+	}
+	for entrance, parse := range entrances {
+		for want, hosts := range spellings {
+			for _, host := range hosts {
+				ep, err := parse(host)
+				if err != nil || ep.Host != want {
+					t.Errorf("%s: %q is host %q, err %v; want %q", entrance, host, ep.Host, err, want)
+				}
+			}
 		}
 	}
 }

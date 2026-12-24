@@ -2,6 +2,7 @@ package webresearch
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestIPPublic(t *testing.T) {
@@ -201,8 +204,46 @@ func TestFetchTimeoutFollowsTheCallersDeadline(t *testing.T) {
 	}
 	spent, cancelSpent := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancelSpent()
-	if got := fetchTimeout(spent); got != 0 {
+	if got := fetchTimeout(spent); got > 0 {
 		t.Fatalf("a spent deadline = %v, want none left", got)
+	}
+}
+
+// All hops of a fetch share one limit. Once it is used up nothing more is sent.
+func TestRedirectsShareOneFetchLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limit   time.Duration
+		perHop  time.Duration
+		maxHops int
+	}{
+		"already passed":    {limit: -time.Second, perHop: time.Second, maxHops: 0},
+		"used by one hop":   {limit: 10 * time.Second, perHop: 10 * time.Second, maxHops: 1},
+		"used by some hops": {limit: 10 * time.Second, perHop: 4 * time.Second, maxHops: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(tc.limit))
+			defer cancel()
+			crawler := newTestCrawler()
+			hops, before := 0, tc.limit
+			crawler.exchange = func(_ context.Context, request outboundhttp.Request) (outboundhttp.Response, error) {
+				hops++
+				if request.Timeout <= 0 || request.Timeout > before {
+					t.Fatalf("hop %d may take %v of %v", hops, request.Timeout, before)
+				}
+				before -= tc.perHop
+				return outboundhttp.Response{
+					Status: http.StatusFound, DurationMS: tc.perHop.Milliseconds(),
+					Headers: []outboundhttp.Header{{Name: "Location", Value: "/next"}},
+				}, nil
+			}
+			u, err := normalizeFetchURL("https://example.com/")
+			testutil.FailErr(t, "normalize", err)
+			//nolint:bodyclose // the fetch ends before any final response exists
+			_, _, err = crawler.guardedGet(ctx, u, "", fetchBodyByteLimit)
+			if !errors.Is(err, context.DeadlineExceeded) || hops != tc.maxHops {
+				t.Fatalf("%d hops, err %v; want %d and a passed deadline", hops, err, tc.maxHops)
+			}
+		})
 	}
 }
 

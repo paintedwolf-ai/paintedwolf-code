@@ -47,12 +47,15 @@ func (crawler *Crawler) guardedGetWithHopPolicy(
 			}
 		}
 	}
-	timeout := fetchTimeout(ctx)
+	remaining := fetchTimeout(ctx)
 	hopHeaders := []outboundhttp.Header{
 		{Name: "User-Agent", Value: fetchUserAgent},
 		{Name: "Accept", Value: accept},
 	}
 	for hop := 0; hop <= maxFetchRedirects; hop++ {
+		if remaining <= 0 {
+			return nil, "", context.DeadlineExceeded
+		}
 		var releaseHop func()
 		if beforeHop != nil {
 			var err error
@@ -69,7 +72,7 @@ func (crawler *Crawler) guardedGetWithHopPolicy(
 			Method:     http.MethodGet,
 			URL:        current.String(),
 			HopHeaders: hopHeaders,
-			Timeout:    timeout,
+			Timeout:    remaining,
 			// Callers read a prefix, as a streamed body once let them stop.
 			MaxBodyBytes: limit,
 			TruncateBody: true,
@@ -92,6 +95,7 @@ func (crawler *Crawler) guardedGetWithHopPolicy(
 		if err != nil {
 			return nil, "", err
 		}
+		remaining -= time.Duration(resp.DurationMS) * time.Millisecond
 		if !isRedirectStatus(resp.Status) {
 			return hopResp, current.String(), nil
 		}
@@ -112,12 +116,12 @@ func (crawler *Crawler) guardedGetWithHopPolicy(
 	return nil, "", fmt.Errorf("too many redirects")
 }
 
-// fetchTimeout bounds each hop's I/O by the caller's remaining deadline when
-// the fetch starts, never above the default. The door waits for approval
+// fetchTimeout bounds the I/O of a fetch, redirects included, by the caller's
+// remaining deadline when the fetch starts, never above the default. The door waits for approval
 // outside the caller's deadline, so the deadline is read before any wait.
 func fetchTimeout(ctx context.Context) time.Duration {
 	if deadline, ok := ctx.Deadline(); ok {
-		return min(max(time.Until(deadline), 0), defaultFetchTimeout)
+		return min(time.Until(deadline), defaultFetchTimeout)
 	}
 	return defaultFetchTimeout
 }

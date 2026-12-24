@@ -170,6 +170,8 @@ func normalizeHostPort(hostport string, defaultPort uint16) (Endpoint, error) {
 	return Endpoint{Host: host, Port: port}, nil
 }
 
+// normalizeHost is the one spelling of a host that rules and decisions see,
+// whichever entrance it arrived through.
 func normalizeHost(host string) (string, error) {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -251,12 +253,12 @@ func parseSocksAddress(atyp byte, addr []byte) (string, error) {
 		if len(addr) != 4 {
 			return "", fmt.Errorf("invalid ipv4 address")
 		}
-		return netip.AddrFrom4([4]byte(addr)).String(), nil
+		return normalizeHost(netip.AddrFrom4([4]byte(addr)).String())
 	case 0x04:
 		if len(addr) != 16 {
 			return "", fmt.Errorf("invalid ipv6 address")
 		}
-		return netip.AddrFrom16([16]byte(addr)).String(), nil
+		return normalizeHost(netip.AddrFrom16([16]byte(addr)).String())
 	case 0x03:
 		if len(addr) == 0 || len(addr) > 255 {
 			return "", fmt.Errorf("invalid domain length")

@@ -77,8 +77,10 @@ type Request struct {
 	// OriginHeaders are caller-authored and remain scoped to the declared origin.
 	OriginHeaders []Header
 	// HopHeaders are host-authored protocol headers sent on every approved hop.
-	HopHeaders    []Header
-	Body          []byte
+	HopHeaders []Header
+	Body       []byte
+	// Timeout bounds the I/O of all hops together. Zero means DefaultTimeout; a
+	// negative value is a limit that has already passed and sends nothing.
 	Timeout       time.Duration
 	Redirects     RedirectMode
 	RedirectLimit int

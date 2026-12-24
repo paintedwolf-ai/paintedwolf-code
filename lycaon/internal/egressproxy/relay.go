@@ -40,6 +40,22 @@ func (c activityConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// tunnelConn reads through the buffer that already holds what the client sent
+// together with its CONNECT request.
+type tunnelConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c tunnelConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+func (c tunnelConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
 func relayHalfClose(ctx context.Context, a, b net.Conn) {
 	touch := func() {
 		deadline := time.Now().Add(relayIdleTimeout)
