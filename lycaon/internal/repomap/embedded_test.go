@@ -1,11 +1,9 @@
 package repomap
 
 import (
-	"bytes"
 	"errors"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -14,7 +12,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
+func TestNavigationUsesExactScriptAttributes(t *testing.T) {
 	const code = "function greet() {\n  dispatch()\n}\n"
 	for _, host := range []string{"html", "vue"} {
 		for _, tc := range []struct {
@@ -38,18 +36,19 @@ func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
 			t.Run(host+"/"+tc.label, func(t *testing.T) {
 				prefix := "<script " + tc.attributes + ">"
 				src := []byte(prefix + code + "</script>\n")
-				var parses atomic.Int32
-				ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { parses.Add(1) }), "v1")
 				entry := *grammars.DetectLanguageByName(host)
-				regions, visits := 0, 0
+				// The host is parsed first, then the script by itself.
+				type parse struct {
+					lang *gotreesitter.Language
+					text string
+				}
+				var parsed []parse
+				ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, text []byte) {
+					parsed = append(parsed, parse{lang, string(text)})
+				}), "v1")
+				visits := 0
 				var gaps []EmbeddedGap
-				err := BorrowNavigation(ctx, entry, src, func(start, end int, language string, tree *gotreesitter.Tree, f TreeFacts) error {
-					regions++
-					if language != tc.language || start != len(prefix) || end != len(prefix)+len(code) || !bytes.Equal(tree.Source(), src[start:end]) || len(f.Definitions) == 0 || f.Definitions[0].Name != "greet" {
-						t.Errorf("unexpected child %s [%d,%d), declarations %+v", language, start, end, f.Definitions)
-					}
-					return nil
-				}, func(_ *gotreesitter.Tree, f TreeFacts) error {
+				err := BorrowFacts(ctx, entry, src, NavigationFacts, func(_ *gotreesitter.Tree, f TreeFacts) error {
 					visits++
 					gaps = f.Gaps
 					if tc.language == "" {
@@ -70,17 +69,14 @@ func TestBorrowNavigationUsesExactScriptAttributes(t *testing.T) {
 				if !slices.Equal(gaps, want) {
 					t.Fatalf("gaps = %+v, want %+v", gaps, want)
 				}
-				if tc.language == "" {
-					if regions != 0 || visits != 1 || parses.Load() != 1 {
-						t.Fatalf("skipped region: %d children %d hosts %d parses", regions, visits, parses.Load())
-					}
-					requireDrained(t, ctx, 1)
-					return
+				texts := []parse{{entry.Language(), string(src)}}
+				if tc.language != "" {
+					texts = append(texts, parse{grammars.DetectLanguageByName(tc.language).Language(), code})
 				}
-				if parses.Load() != 2 || regions != 1 || visits != 1 {
-					t.Fatalf("wanted one host and one child: %d parses %d children %d hosts", parses.Load(), regions, visits)
+				if visits != 1 || !slices.Equal(parsed, texts) {
+					t.Fatalf("%d visits, %d parses, want one visit and a parse of each of %d texts", visits, len(parsed), len(texts))
 				}
-				requireDrained(t, ctx, 2)
+				requireDrained(t, ctx, len(texts))
 			})
 		}
 	}
@@ -103,55 +99,6 @@ func TestScriptSetupRequiresExactAttribute(t *testing.T) {
 	}
 }
 
-// Exercise two navigation consumers in a known order inside one sealed
-// cohort. A prior declaration/navigation visitor cannot validate a later
-// consumer's source captures or keep borrowed child trees alive for it.
-func TestCachedNavigationChecksReleasedChildren(t *testing.T) {
-	for _, host := range []string{"html", "vue"} {
-		t.Run(host, func(t *testing.T) {
-			src := []byte("<script setup>function run(){ dispatch() }</script>\n<style>div { color: red; }</style>")
-			var parses atomic.Int32
-			ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { parses.Add(1) }), "v1")
-			entry := *grammars.DetectLanguageByName(host)
-			slot := defaultTaggerCache.slot(entry)
-			err := BorrowFacts(ctx, entry, src, DefinitionFacts, func(tree *gotreesitter.Tree, defs TreeFacts) error {
-				w := borrowWork{tree: tree, defs: &defs}
-				seen, hosts := 0, 0
-				visit := func(tree *gotreesitter.Tree, f TreeFacts) error {
-					hosts++
-					if tree != w.tree || len(f.Calls) == 0 {
-						return errors.New("cached host changed")
-					}
-					return nil
-				}
-				if err := w.consume(ctx, host, slot, NavigationFacts, nil, visit); err != nil {
-					return err
-				}
-				rejected := errors.New("child declined")
-				region := func(start, end int, lang string, child *gotreesitter.Tree, _ TreeFacts) error {
-					seen++
-					if !bytes.Equal(child.Source(), src[start:end]) || (seen == 1 && lang != "javascript") || (seen == 2 && lang != "css") {
-						return errors.New("wrong child range")
-					}
-					if seen == 2 {
-						return rejected
-					}
-					return nil
-				}
-				if err := w.consume(ctx, host, slot, NavigationFacts, region, visit); !errors.Is(err, rejected) {
-					t.Errorf("expected child refusal, got %v", err)
-				}
-				if hosts != 1 || seen != 2 || parses.Load() != 5 {
-					t.Errorf("got %d hosts, %d projected children, %d parses", hosts, seen, parses.Load())
-				}
-				return w.consume(ctx, host, slot, NavigationFacts, nil, visit)
-			})
-			testutil.FailErr(t, "revisit host after child refusal", err)
-			requireDrained(t, ctx, 5)
-		})
-	}
-}
-
 // Each unreadable region is one gap, and never costs the facts of its host,
 // its siblings or the well-formed part of the region itself.
 func TestEmbeddedGapsKeepSiblingFacts(t *testing.T) {
@@ -160,7 +107,7 @@ func TestEmbeddedGapsKeepSiblingFacts(t *testing.T) {
 		entry := *grammars.DetectLanguageByName(host)
 		facts := func(src string) TreeFacts {
 			var got TreeFacts
-			testutil.FailErr(t, "borrow "+host, BorrowNavigation(t.Context(), entry, []byte(src), nil, func(_ *gotreesitter.Tree, f TreeFacts) error {
+			testutil.FailErr(t, "borrow "+host, BorrowFacts(t.Context(), entry, []byte(src), NavigationFacts, func(_ *gotreesitter.Tree, f TreeFacts) error {
 				got = f
 				return nil
 			}))

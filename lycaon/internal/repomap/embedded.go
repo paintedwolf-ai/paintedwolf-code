@@ -173,7 +173,7 @@ func (w *regionWalk) add(r EmbeddedRegion, code *gotreesitter.Node) {
 	w.out = append(w.out, r)
 }
 
-func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, src []byte, visit RegionVisitor) embeddedAnalysis {
+func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, src []byte) embeddedAnalysis {
 	var out embeddedAnalysis
 	parsed := 0
 	for _, r := range EmbeddedRegions(host, tree) {
@@ -186,7 +186,7 @@ func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, 
 			}
 			parsed++
 		}
-		region := analyzeRegion(ctx, r, src, visit)
+		region := analyzeRegion(ctx, r, src)
 		if region.failure != nil {
 			return region
 		}
@@ -198,7 +198,7 @@ func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, 
 	return out
 }
 
-func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, region RegionVisitor) embeddedAnalysis {
+func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte) embeddedAnalysis {
 	gap := EmbeddedGap{
 		Element:   host.Element,
 		Language:  host.Declared,
@@ -223,9 +223,6 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte, region 
 		child = f
 		root := tree.RootNode()
 		malformed = root == nil || root.HasErrorOrMissing()
-		if region != nil && f.HasTagger && !malformed {
-			return region(host.Start, host.End, entry.Name, tree, f.clone())
-		}
 		return nil
 	})
 	if err != nil {
@@ -296,5 +293,5 @@ func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, vis
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	return borrowDirect(child, entry, src, NavigationFacts, nil, visit, owner)
+	return borrowDirect(child, entry, src, NavigationFacts, visit, owner)
 }

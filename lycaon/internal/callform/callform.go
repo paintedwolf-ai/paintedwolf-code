@@ -64,7 +64,14 @@ var special = map[string]string{
 // Special lists a grammar's special forms.
 func Special(lang string) iter.Seq[string] { return strings.FieldsSeq(special[lang]) }
 
-func isSpecial(lang, name string) bool { return name != "" && has(special[lang], name) }
+func isSpecial(lang, name string) bool {
+	for form := range Special(lang) {
+		if form == name {
+			return true
+		}
+	}
+	return false
+}
 
 func has(list, name string) bool {
 	for item := range strings.FieldsSeq(list) {

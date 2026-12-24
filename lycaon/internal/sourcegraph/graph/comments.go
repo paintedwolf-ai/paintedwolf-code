@@ -55,26 +55,26 @@ func commentEdit(old, next binding) (CommentSpan, bool) {
 
 // commentReader tells what the comments of a file are for: documentation, or
 // an instruction to a tool that an edit has to leave alone.
-type commentReader struct{ *unit }
+type commentReader struct{ unit *unit }
 
-func (u commentReader) documentationComment(c CommentSpan) bool {
-	switch u.file.Lang {
+func (r commentReader) documentationComment(c CommentSpan) bool {
+	switch r.unit.file.Lang {
 	case "go":
-		return u.goDocumentationComment(c)
+		return r.goDocumentationComment(c)
 	case "python":
-		return u.pythonDocumentationComment(c)
+		return r.pythonDocumentationComment(c)
 	default:
 		return false
 	}
 }
 
-func (u commentReader) goDocumentationComment(c CommentSpan) bool {
-	raw := strings.TrimSuffix(u.text[c.Start:c.End], "\r")
+func (r commentReader) goDocumentationComment(c CommentSpan) bool {
+	raw := strings.TrimSuffix(r.unit.text[c.Start:c.End], "\r")
 	if !strings.HasPrefix(raw, "//") {
 		return false
 	}
 	// Go build constraints (//go:build and legacy // +build with space or tab).
-	if (constraint.IsGoBuild(raw) || constraint.IsPlusBuild(raw)) && u.beforeFirstNode(c) {
+	if (constraint.IsGoBuild(raw) || constraint.IsPlusBuild(raw)) && r.beforeFirstNode(c) {
 		return false
 	}
 	// Go compiler and tool directives (//go:embed, //line, //export, //nolint)
@@ -86,13 +86,13 @@ func (u commentReader) goDocumentationComment(c CommentSpan) bool {
 	if isStructuredDirectiveToken(body) {
 		return false
 	}
-	if c.Column == 1 && u.beforeFirstNode(c) && isGoGeneratedDirective(raw) {
+	if c.Column == 1 && r.beforeFirstNode(c) && isGoGeneratedDirective(raw) {
 		return false
 	}
 	if isGoExampleOutput(body) {
 		return false
 	}
-	if u.attachedToCgoImport(c) || u.inGoExampleFunc(c) {
+	if r.attachedToCgoImport(c) || r.inGoExampleFunc(c) {
 		return false
 	}
 	return true
@@ -131,19 +131,19 @@ func isGoExampleOutput(body string) bool {
 	return strings.HasPrefix(lower, "output:") || strings.HasPrefix(lower, "unordered output:")
 }
 
-func (u commentReader) attachedToCgoImport(target CommentSpan) bool {
-	for i := range u.nodes {
-		if u.nodes[i].Kind != "import_spec" {
+func (r commentReader) attachedToCgoImport(target CommentSpan) bool {
+	for i := range r.unit.nodes {
+		if r.unit.nodes[i].Kind != "import_spec" {
 			continue
 		}
-		if u.name(u.field(i, "path")) != "C" {
+		if r.unit.name(r.unit.field(i, "path")) != "C" {
 			continue
 		}
-		anchor := u.nodes[i].Start
-		if decl := u.ancestor(i, "import_declaration"); decl > 0 {
-			anchor = u.nodes[decl].Start
+		anchor := r.unit.nodes[i].Start
+		if decl := r.unit.ancestor(i, "import_declaration"); decl > 0 {
+			anchor = r.unit.nodes[decl].Start
 		}
-		if u.commentAttachedBefore(target, anchor) {
+		if r.commentAttachedBefore(target, anchor) {
 			return true
 		}
 	}
@@ -152,17 +152,17 @@ func (u commentReader) attachedToCgoImport(target CommentSpan) bool {
 
 // commentAttachedBefore reports whether target lies in the contiguous comment
 // group immediately preceding anchor with no intervening blank line or syntax.
-func (u commentReader) commentAttachedBefore(target CommentSpan, anchor int) bool {
+func (r commentReader) commentAttachedBefore(target CommentSpan, anchor int) bool {
 	if target.End > anchor {
 		return false
 	}
-	pos, _ := slices.BinarySearchFunc(u.comments, anchor, func(c CommentSpan, start int) int {
+	pos, _ := slices.BinarySearchFunc(r.unit.comments, anchor, func(c CommentSpan, start int) int {
 		return cmp.Compare(c.Start, start)
 	})
 	nextStart := anchor
 	for k := pos - 1; k >= 0; k-- {
-		c := u.comments[k]
-		if !singleLineGap(u.text[c.End:nextStart]) {
+		c := r.unit.comments[k]
+		if !singleLineGap(r.unit.text[c.End:nextStart]) {
 			return false
 		}
 		if c.Start == target.Start && c.End == target.End {
@@ -190,13 +190,13 @@ func singleLineGap(gap string) bool {
 	return true
 }
 
-func (u commentReader) inGoExampleFunc(c CommentSpan) bool {
-	for i := u.first[0]; i != 0; i = u.next[i] {
-		n := u.nodes[i]
+func (r commentReader) inGoExampleFunc(c CommentSpan) bool {
+	for i := r.unit.first[0]; i != 0; i = r.unit.next[i] {
+		n := r.unit.nodes[i]
 		if n.Kind != "function_declaration" || c.Start < n.Start || c.End > n.End {
 			continue
 		}
-		name := u.raw(u.declarationName(i))
+		name := r.unit.raw(r.unit.declarationName(i))
 		if isGoExampleName(name) {
 			return true
 		}
@@ -216,8 +216,8 @@ func isGoExampleName(name string) bool {
 	return !unicode.IsLower(r)
 }
 
-func (u commentReader) pythonDocumentationComment(c CommentSpan) bool {
-	raw := strings.TrimSuffix(u.text[c.Start:c.End], "\r")
+func (r commentReader) pythonDocumentationComment(c CommentSpan) bool {
+	raw := strings.TrimSuffix(r.unit.text[c.Start:c.End], "\r")
 	if !strings.HasPrefix(raw, "#") {
 		return false
 	}
@@ -227,7 +227,7 @@ func (u commentReader) pythonDocumentationComment(c CommentSpan) bool {
 	if c.Line <= 2 && isPythonEncodingComment(raw) {
 		return false
 	}
-	if c.Column == 1 && u.beforeFirstNode(c) && isPythonGeneratedDirective(raw) {
+	if c.Column == 1 && r.beforeFirstNode(c) && isPythonGeneratedDirective(raw) {
 		return false
 	}
 	// Compact non-space directive forms (e.g. #noqa, #pragma:..., #type:ignore)
@@ -289,19 +289,19 @@ func isPEP263Char(b byte) bool {
 	return b == '-' || b == '_' || b == '.' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
-func (u commentReader) hasGeneratorDirective() bool {
-	if u.malformed {
+func (r commentReader) hasGeneratorDirective() bool {
+	if r.unit.malformed {
 		return false
 	}
-	for _, c := range u.comments {
-		if !u.beforeFirstNode(c) {
+	for _, c := range r.unit.comments {
+		if !r.beforeFirstNode(c) {
 			break
 		}
 		if c.Column != 1 {
 			continue
 		}
-		raw := u.text[c.Start:c.End]
-		switch u.file.Lang {
+		raw := r.unit.text[c.Start:c.End]
+		switch r.unit.file.Lang {
 		case "go":
 			if isGoGeneratedDirective(raw) {
 				return true
@@ -315,9 +315,9 @@ func (u commentReader) hasGeneratorDirective() bool {
 	return false
 }
 
-func (u commentReader) beforeFirstNode(c CommentSpan) bool {
-	if first := u.first[0]; first > 0 {
-		return c.End <= u.nodes[first].Start
+func (r commentReader) beforeFirstNode(c CommentSpan) bool {
+	if first := r.unit.first[0]; first > 0 {
+		return c.End <= r.unit.nodes[first].Start
 	}
 	return true
 }
