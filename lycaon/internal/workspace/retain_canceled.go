@@ -32,7 +32,7 @@ type StoppedBranch struct {
 // the recovery folder, if any. A checkpoint is published while the view is held, so only what could not be
 // published goes there. A branch that stays afterwards can be captured or rebuilt again.
 func (m *Manager) ReleaseStoppedBranch(ctx context.Context, branch StoppedBranch) (*recovery.InterruptedWorkingRecord, error) {
-	recovered, err := m.settleBranchRuntime(ctx, branch.Root)
+	recovered, err := m.SettleBranchRuntime(ctx, branch.Root)
 	if err != nil {
 		return nil, err
 	}
