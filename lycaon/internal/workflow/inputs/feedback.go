@@ -137,7 +137,7 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 	}
 	if isToolAsk {
 		actionoutcome.MarkAskAnswer(ctx)
-		m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, ask)
+		m.Cards.answered.add(sessionID, ask)
 	}
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, response, answererID)
 	return m.advanceAfterFeedback(ctx, stamped, phaseID, response)
@@ -305,7 +305,7 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 	}
 	choiceAnswer := strings.Join(cleaned, ", ")
 	actionoutcome.MarkAskAnswer(ctx)
-	m.Cards.PersistCoordinatorAskAnswer(ctx, sessionID, ask)
+	m.Cards.answered.add(sessionID, ask)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, runstate.ComposeChoiceAnswer(cleaned, comment), answererID)
 	return m.advanceAfterFeedback(ctx, stamped, phaseID, choiceAnswer)
 }

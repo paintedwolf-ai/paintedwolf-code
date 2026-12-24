@@ -1137,6 +1137,7 @@ type BackgroundProcess struct {
 	Output            *BackgroundProcessOutput           `json:"output,omitempty"`
 	ProcessID         string                             `json:"process_id"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	Stages            []BackgroundProcessStage           `json:"stages,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
@@ -1166,6 +1167,7 @@ type BackgroundProcessEvent struct {
 	// Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
 	EndOffset         int64                              `json:"end_offset"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
@@ -1194,6 +1196,7 @@ type BackgroundProcessOutput struct {
 	ProcessID string                   `json:"process_id"`
 	Chunks    []BackgroundProcessChunk `json:"chunks"`
 	Running   bool                     `json:"running"`
+	Liveness  JobLiveness              `json:"liveness,omitempty"`
 	// Earlier output was evicted from the host buffer or cut from this snapshot.
 	Truncated         bool                               `json:"truncated,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
@@ -1229,6 +1232,7 @@ type BackgroundProcessStopResult struct {
 	StopRequested bool `json:"stop_requested"`
 	// True until the host has observed terminal process state. Wait for the process event instead of repeating stop.
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 }
@@ -1913,6 +1917,8 @@ type CheckpointDecisionMeta struct {
 	GrantScope ApprovalGrantScope `json:"grant_scope,omitempty"`
 	// Reviewed host title of the selected lease.
 	GrantTitle string `json:"grant_title,omitempty"`
+	// The decision came after the call's result was recorded. The model reads it in a later person_decision message, not in this result.
+	AfterResult bool `json:"after_result,omitempty"`
 }
 
 // CheckpointEvent
@@ -7277,6 +7283,7 @@ type ProjectBackgroundEvent struct {
 	Action            string                             `json:"action"`
 	Revision          int64                              `json:"revision"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	Ports             []string                           `json:"ports,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
@@ -7300,6 +7307,7 @@ type ProjectBackgroundProcess struct {
 	StartedAt         time.Time                          `json:"started_at"`
 	EndedAt           *time.Time                         `json:"ended_at,omitempty"`
 	Running           bool                               `json:"running"`
+	Liveness          JobLiveness                        `json:"liveness,omitempty"`
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 }

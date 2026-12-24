@@ -271,6 +271,7 @@ export const API_ERROR_CODE_GROUPS = {
   model_catalog_refresh_failed: [],
   mcp_provider_unreachable: [],
   mcp_sync_failed: [],
+  mcp_confinement_unavailable: [],
   mcp_tool_pin_unreadable: [],
   mcp_id_required: [],
   mcp_transport_required: [],
@@ -384,6 +385,7 @@ export const API_ERROR_CODE_GROUPS = {
   sandbox_socket_path_refused: ["socket_resolution"],
   sandbox_socket_path_limit: ["socket_resolution"],
   sandbox_socket_path_changed: ["socket_resolution"],
+  confinement_unavailable: [],
   ask_user_rejected: [],
   workflow_validation_failed: [],
   managed_secret_not_found: [],
@@ -1301,6 +1303,7 @@ export const MESSAGE_KIND_GROUPS = {
   user_continuation: [],
   worker_assignment: [],
   worker_decision_answer: [],
+  person_decision: [],
   closeout_blocked: ["structured_host_remedy"],
 } as const satisfies Record<MessageKind, readonly MessageKindGroup[]>;
 

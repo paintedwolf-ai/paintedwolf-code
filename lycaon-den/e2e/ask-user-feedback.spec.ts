@@ -101,7 +101,7 @@ async function expectToolResultResponse(
         return (
           body.present === true &&
           body.response === response &&
-          body.source === "tool_result" &&
+          body.source === "person_decision" &&
           (!responseType || body.response_type === responseType)
         );
       },

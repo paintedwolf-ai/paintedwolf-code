@@ -286,6 +286,40 @@ func (q *Queries) ListChatGrants(ctx context.Context) ([]ListChatGrantsRow, erro
 	return items, nil
 }
 
+const listCheckpointDecisionStamps = `-- name: ListCheckpointDecisionStamps :many
+SELECT tool_call_id, decision_json FROM checkpoint_decision_stamps
+WHERE session_id = ?
+ORDER BY created_at, tool_call_id
+`
+
+type ListCheckpointDecisionStampsRow struct {
+	ToolCallID   string `json:"tool_call_id"`
+	DecisionJson string `json:"decision_json"`
+}
+
+func (q *Queries) ListCheckpointDecisionStamps(ctx context.Context, sessionID string) ([]ListCheckpointDecisionStampsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCheckpointDecisionStamps, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCheckpointDecisionStampsRow
+	for rows.Next() {
+		var i ListCheckpointDecisionStampsRow
+		if err := rows.Scan(&i.ToolCallID, &i.DecisionJson); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listParentPendingCheckpoints = `-- name: ListParentPendingCheckpoints :many
 SELECT c.id, c.session_id, c.project_dir, c.kind, c.status, c.type, c.title, c.description,
        c.tool_name, c.path, c.args_json, c.files_json, c.payload_json, c.result_json, c.created_at, c.resolved_at, c.resolved_by, c.resolved_by_person_id,
@@ -880,6 +914,22 @@ type RollbackApprovalOperationParams struct {
 
 func (q *Queries) RollbackApprovalOperation(ctx context.Context, arg RollbackApprovalOperationParams) error {
 	_, err := q.db.ExecContext(ctx, rollbackApprovalOperation, arg.RolledBackAt, arg.CheckpointID)
+	return err
+}
+
+const settleCheckpointDecisionStamp = `-- name: SettleCheckpointDecisionStamp :exec
+DELETE FROM checkpoint_decision_stamps
+WHERE session_id = ?1 AND tool_call_id = ?2 AND decision_json = ?3
+`
+
+type SettleCheckpointDecisionStampParams struct {
+	SessionID    string `json:"session_id"`
+	ToolCallID   string `json:"tool_call_id"`
+	DecisionJson string `json:"decision_json"`
+}
+
+func (q *Queries) SettleCheckpointDecisionStamp(ctx context.Context, arg SettleCheckpointDecisionStampParams) error {
+	_, err := q.db.ExecContext(ctx, settleCheckpointDecisionStamp, arg.SessionID, arg.ToolCallID, arg.DecisionJson)
 	return err
 }
 

@@ -105,6 +105,15 @@ ON CONFLICT(session_id, tool_call_id) DO UPDATE SET
 DELETE FROM checkpoint_decision_stamps
 WHERE session_id = ? AND tool_call_id = ?;
 
+-- name: ListCheckpointDecisionStamps :many
+SELECT tool_call_id, decision_json FROM checkpoint_decision_stamps
+WHERE session_id = ?
+ORDER BY created_at, tool_call_id;
+
+-- name: SettleCheckpointDecisionStamp :exec
+DELETE FROM checkpoint_decision_stamps
+WHERE session_id = sqlc.arg(session_id) AND tool_call_id = sqlc.arg(tool_call_id) AND decision_json = sqlc.arg(decision_json);
+
 -- name: ListSessionToolResults :many
 SELECT id, tool_result_json
 FROM messages

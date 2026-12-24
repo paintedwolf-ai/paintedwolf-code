@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -82,7 +83,7 @@ func TestSaveRetryDoesNotAdvanceDocumentAfterLedgerFailure(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.txt"), []byte("base\n"), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	recorder := &captureRecorder{Store: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{}), err: errors.New("ledger unavailable")}
-	service := New(NewStore(sqlDB), recorder, recorder.History, fixedRoots{p: p})
+	service := New(NewStore(sqlDB), recorder, recorder.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	document, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 	testutil.FailErr(t, "open", err)
@@ -120,7 +121,7 @@ func TestSaveConflictIsTerminalAndDropsJournalPayload(t *testing.T) {
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	store := NewStore(sqlDB)
 	sourceHistory1 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(store, sourceHistory1, sourceHistory1.History, fixedRoots{p: p})
+	service := New(store, sourceHistory1, sourceHistory1.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	document, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 	testutil.FailErr(t, "open document", err)
@@ -153,7 +154,7 @@ func TestObserveDiskMergesOutsideChangesWithTyping(t *testing.T) {
 	testutil.FailErr(t, "write base", os.WriteFile(path, []byte("one\ntwo\n"), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory2 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(sqlDB), sourceHistory2, sourceHistory2.History, fixedRoots{p: p})
+	service := New(NewStore(sqlDB), sourceHistory2, sourceHistory2.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	document, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 	testutil.FailErr(t, "open document", err)
@@ -190,7 +191,7 @@ func TestObserveAndReloadPreserveExplicitUTF16Decoding(t *testing.T) {
 	testutil.FailErr(t, "write base", os.WriteFile(path, testutil.EncodeTextFixture(t, "one\ntwo\n", textfile.UTF16LE), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory3 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(sqlDB), sourceHistory3, sourceHistory3.History, fixedRoots{p: p})
+	service := New(NewStore(sqlDB), sourceHistory3, sourceHistory3.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	document, err := service.Open(t.Context(), p, "a.txt", rootID, textfile.UTF16LE, "window", nil)
 	testutil.FailErr(t, "open document", err)
@@ -221,7 +222,7 @@ func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
 	}
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory4 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(sqlDB), sourceHistory4, sourceHistory4.History, fixedRoots{p: p})
+	service := New(NewStore(sqlDB), sourceHistory4, sourceHistory4.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	ids := map[string]string{}
 	for _, path := range []string{"dir/a.txt", "dir/nested/b.txt", "directory/c.txt"} {
@@ -242,7 +243,7 @@ func TestRecoverRetargetMovesOnlyTheRenamedDocumentSubtree(t *testing.T) {
 	}
 	var changed []string
 	sourceHistory5 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	recovered := New(NewStore(sqlDB), sourceHistory5, sourceHistory5.History, fixedRoots{p: p})
+	recovered := New(NewStore(sqlDB), sourceHistory5, sourceHistory5.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, recovered)
 	recovered.SetOnChange(func(_ context.Context, change Change) {
 		changed = append(changed, change.Document.Path)
@@ -273,7 +274,7 @@ func TestDocumentFollowsItsRootWhenTheFolderMoves(t *testing.T) {
 	savedProject := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: folder, IsPrimary: true}}}
 	roots := &movableRoots{p: draftProject}
 	recorder := &captureRecorder{Store: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})}
-	service := New(NewStore(sqlDB), recorder, recorder.History, roots)
+	service := New(NewStore(sqlDB), recorder, recorder.History, roots, documentcore.New)
 	closeServiceAtCleanup(t, service)
 
 	document, err := service.Open(t.Context(), draftProject, "a.txt", rootID, "", "window-1", nil)
@@ -326,7 +327,7 @@ func TestDiscardIsOneHostRevision(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.txt"), []byte("base\n"), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory6 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(sqlDB), sourceHistory6, sourceHistory6.History, fixedRoots{p: p})
+	service := New(NewStore(sqlDB), sourceHistory6, sourceHistory6.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	doc, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 	testutil.FailErr(t, "open", err)
@@ -357,7 +358,7 @@ func TestRecoverCompletesSaveAcrossFilesystemCommitBoundary(t *testing.T) {
 			p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 			recorder := &captureRecorder{Store: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})}
 			store := NewStore(sqlDB)
-			service := New(store, recorder, recorder.History, fixedRoots{p: p})
+			service := New(store, recorder, recorder.History, fixedRoots{p: p}, documentcore.New)
 			closeServiceAtCleanup(t, service)
 			document, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 			testutil.FailErr(t, "open", err)

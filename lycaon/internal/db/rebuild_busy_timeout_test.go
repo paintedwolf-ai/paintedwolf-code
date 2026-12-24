@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -14,7 +14,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"modernc.org/sqlite"
 )
 
 func enableDirtyWAL(t *testing.T, source string) {
@@ -111,29 +110,69 @@ func holdReadLockUntil(t *testing.T, dbPath string, release <-chan struct{}) (st
 	return ready, finished
 }
 
-func holdTransientReadLock(t *testing.T, dbPath string, hold time.Duration) (started <-chan struct{}, done <-chan error) {
+type lockHolder struct {
+	releaseOnce sync.Once
+	releaseCh   chan struct{}
+	done        <-chan error
+	joined      bool
+	joinErr     error
+}
+
+func startReadLockHolder(t *testing.T, dbPath string) *lockHolder {
 	t.Helper()
-	release := make(chan struct{})
-	ready, finished := holdReadLockUntil(t, dbPath, release)
-	go func() {
-		<-ready
-		timer := time.NewTimer(hold)
-		defer timer.Stop()
-		<-timer.C
-		close(release)
-	}()
-	return ready, finished
+	h := &lockHolder{releaseCh: make(chan struct{})}
+	var ready <-chan struct{}
+	ready, h.done = holdReadLockUntil(t, dbPath, h.releaseCh)
+	<-ready
+	t.Cleanup(func() { h.releaseAndJoin(t, "cleanup reader lock holder") })
+	return h
+}
+
+func startWriteLockHolder(t *testing.T, dbPath string) *lockHolder {
+	t.Helper()
+	h := &lockHolder{releaseCh: make(chan struct{})}
+	var ready <-chan struct{}
+	ready, h.done = holdWriteLockUntil(t, dbPath, h.releaseCh)
+	<-ready
+	t.Cleanup(func() { h.releaseAndJoin(t, "cleanup writer lock holder") })
+	return h
+}
+
+func (h *lockHolder) release() {
+	h.releaseOnce.Do(func() { close(h.releaseCh) })
+}
+
+func (h *lockHolder) releaseAndJoin(t *testing.T, label string) {
+	t.Helper()
+	h.release()
+	if !h.joined {
+		h.joinErr = <-h.done
+		h.joined = true
+	}
+	testutil.FailErr(t, label, h.joinErr)
 }
 
 func TestSealRebuiltStoreWaitsForTransientReaderLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	ready, done := holdTransientReadLock(t, source, 150*time.Millisecond)
-	<-ready
+	holder := startReadLockHolder(t, source)
 
-	if err := sealRebuiltStore(t.Context(), source); err != nil {
+	var busyHits atomic.Int32
+	policy := &rebuildBusyPolicy{
+		onBusy: func(op string) {
+			if op == "seal" {
+				busyHits.Add(1)
+				holder.release()
+			}
+		},
+	}
+
+	if err := sealRebuiltStoreWithPolicy(t.Context(), source, policy); err != nil {
 		t.Fatalf("sealRebuiltStore failed under transient reader lock: %v", err)
 	}
-	testutil.FailErr(t, "release transient reader", <-done)
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("sealRebuiltStore busy observations = %d, want >= 1 under transient reader lock", got)
+	}
+	holder.releaseAndJoin(t, "release transient reader")
 
 	// Confirm the sealed store is in DELETE mode with no active WAL sidecar.
 	reader, err := OpenReadOnly(t.Context(), source)
@@ -148,62 +187,112 @@ func TestSealRebuiltStoreWaitsForTransientReaderLock(t *testing.T) {
 
 func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdWriteLockUntil(t, source, release)
-	go func() {
-		<-ready
-		timer := time.NewTimer(150 * time.Millisecond)
-		defer timer.Stop()
-		<-timer.C
-		close(release)
-	}()
-	<-ready
+	holder := startWriteLockHolder(t, source)
 
-	if err := checkpointRebuildSource(t.Context(), source); err != nil {
+	var busyHits atomic.Int32
+	policy := &rebuildBusyPolicy{
+		onBusy: func(op string) {
+			if op == "checkpoint" {
+				busyHits.Add(1)
+				holder.release()
+			}
+		},
+	}
+
+	if err := checkpointRebuildSource(t.Context(), source, policy); err != nil {
 		t.Fatalf("checkpointRebuildSource failed under transient writer lock: %v", err)
 	}
-	testutil.FailErr(t, "release transient writer", <-done)
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("checkpointRebuildSource busy observations = %d, want >= 1 under transient writer lock", got)
+	}
+	holder.releaseAndJoin(t, "release transient writer")
 }
 
 func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	ready, done := holdTransientReadLock(t, source, 150*time.Millisecond)
-	<-ready
+	holder := startReadLockHolder(t, source)
+
+	// A held WAL reader prevents sealRebuiltStore from switching the source
+	// store from WAL to DELETE journal mode (SQLITE_BUSY); release only after
+	// sealRebuiltStore observes that real contention.
+	var busyHits atomic.Int32
+	hooks := UpgradeHooks{
+		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+		rebuildBusy: &rebuildBusyPolicy{
+			onBusy: func(op string) {
+				if op == "seal" {
+					busyHits.Add(1)
+					holder.release()
+				}
+			},
+		},
+	}
 
 	store, err := OpenWithOptions(
 		t.Context(),
 		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		hooks,
 		StoreOptions{FastTestSync: true},
 	)
 	if err != nil {
 		t.Fatalf("OpenWithOptions failed upgrading WAL store under transient lock: %v", err)
 	}
 	defer func() { _ = store.Close() }()
-	testutil.FailErr(t, "release transient reader", <-done)
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("OpenWithOptions seal busy observations = %d, want >= 1 under transient source lock", got)
+	}
+	holder.releaseAndJoin(t, "release transient reader")
 
+	var integrity string
+	testutil.FailErr(t, "integrity_check upgraded store", store.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
+	if integrity != "ok" {
+		t.Fatalf("upgraded store integrity_check = %q, want ok", integrity)
+	}
 	var rev int
 	testutil.FailErr(t, "read upgraded user_version", store.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&rev))
 	if rev != SchemaVersion {
 		t.Fatalf("upgraded schema version = %d, want %d (dir=%s)", rev, SchemaVersion, filepath.Dir(source))
+	}
+	var probe string
+	testutil.FailErr(t, "read preserved WAL probe row", store.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'd244_wal_probe'`).Scan(&probe))
+	if probe != "1" {
+		t.Fatalf("upgraded store WAL probe = %q, want 1", probe)
 	}
 }
 
 func TestUpgradeReleased102StoreWaitsForTransientWALLock(t *testing.T) {
 	source := copyReleasedStore(t, "1.0.2")
 	enableDirtyWAL(t, source)
-	ready, done := holdTransientReadLock(t, source, 150*time.Millisecond)
-	<-ready
+	holder := startReadLockHolder(t, source)
+
+	// A held WAL reader prevents sealRebuiltStore from switching the 1.0.2
+	// source store from WAL to DELETE journal mode (SQLITE_BUSY); release only
+	// after sealRebuiltStore observes that real contention.
+	var busyHits atomic.Int32
+	hooks := UpgradeHooks{
+		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+		rebuildBusy: &rebuildBusyPolicy{
+			onBusy: func(op string) {
+				if op == "seal" {
+					busyHits.Add(1)
+					holder.release()
+				}
+			},
+		},
+	}
 
 	store, err := OpenWithOptions(
 		t.Context(),
 		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		hooks,
 		StoreOptions{FastTestSync: true},
 	)
 	testutil.FailErr(t, "upgrade 1.0.2 WAL store under transient lock", err)
 	defer func() { _ = store.Close() }()
-	testutil.FailErr(t, "release transient reader", <-done)
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("OpenWithOptions 1.0.2 seal busy observations = %d, want >= 1 under transient WAL lock", got)
+	}
+	holder.releaseAndJoin(t, "release transient reader")
 
 	var integrity string
 	testutil.FailErr(t, "integrity_check upgraded 1.0.2 store", store.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
@@ -280,93 +369,269 @@ func assertLegacyStoreUsableAndUpgradable(t *testing.T, source string) {
 
 func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdReadLockUntil(t, source, release)
-	<-ready
+	holder := startReadLockHolder(t, source)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err := sealRebuiltStore(ctx, source)
-	close(release)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("sealRebuiltStore under cancelled context = %v, want context.DeadlineExceeded", err)
+
+	var busyHits atomic.Int32
+	baseNow := time.Unix(0, 0)
+	policy := &rebuildBusyPolicy{
+		now: func() time.Time { return baseNow },
+		onBusy: func(op string) {
+			if op == "seal" {
+				busyHits.Add(1)
+				cancel()
+			}
+		},
 	}
-	testutil.FailErr(t, "release transient reader", <-done)
+
+	err := sealRebuiltStoreWithPolicy(ctx, source, policy)
+	holder.release()
+	if got := busyHits.Load(); got != 1 {
+		t.Fatalf("sealRebuiltStore busy observations = %d, want 1 before cancellation", got)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("sealRebuiltStore under cancelled context = %v, want context.Canceled", err)
+	}
+	if errors.Is(err, ErrStoreIncompatible) {
+		t.Fatalf("cancelled sealRebuiltStore misclassified as store incompatibility: %v", err)
+	}
+	holder.releaseAndJoin(t, "release transient reader")
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }
 
 func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdWriteLockUntil(t, source, release)
-	<-ready
+	holder := startWriteLockHolder(t, source)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+
+	var busyHits atomic.Int32
+	baseNow := time.Unix(0, 0)
+	hooks := UpgradeHooks{
+		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+		rebuildBusy: &rebuildBusyPolicy{
+			now: func() time.Time { return baseNow },
+			onBusy: func(op string) {
+				if op == "checkpoint" {
+					busyHits.Add(1)
+					cancel()
+				}
+			},
+		},
+	}
+
 	_, err := OpenWithOptions(
 		ctx,
 		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		hooks,
 		StoreOptions{FastTestSync: true},
 	)
-	close(release)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("OpenWithOptions under cancelled context = %v, want context.DeadlineExceeded", err)
+	holder.release()
+	if got := busyHits.Load(); got != 1 {
+		t.Fatalf("checkpointRebuildSource busy observations = %d, want 1 before cancellation (err=%v)", got, err)
 	}
-	testutil.FailErr(t, "release persistent writer", <-done)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("OpenWithOptions under cancelled context = %v, want context.Canceled", err)
+	}
+	if errors.Is(err, ErrStoreIncompatible) {
+		t.Fatalf("cancelled checkpointRebuildSource misclassified as store incompatibility: %v", err)
+	}
+	holder.releaseAndJoin(t, "release persistent writer")
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }
 
 func TestSealRebuiltStorePropagatesNonBusyImmediately(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	var active atomic.Bool
 	var attempts atomic.Int32
-	active.Store(true)
-	t.Cleanup(func() { active.Store(false) })
-	sqlite.RegisterConnectionHook(func(_ sqlite.ExecQuerierContext, dsn string) error {
-		if !active.Load() {
-			return nil
-		}
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return err
-		}
-		if filepath.Clean(u.Path) == filepath.Clean(source) && u.RawQuery == rebuildMaintenanceDSNQuery {
+	var busyHits atomic.Int32
+	var waitCalls atomic.Int32
+	policy := &rebuildBusyPolicy{
+		sealStep: func(_ context.Context, _ *sql.DB) (string, error) {
 			attempts.Add(1)
-			return syscall.EIO
-		}
-		return nil
-	})
+			return "", syscall.EIO
+		},
+		onBusy: func(string) { busyHits.Add(1) },
+		wait: func(context.Context, time.Duration) error {
+			waitCalls.Add(1)
+			return errors.New("unexpected retry wait on non-busy seal error")
+		},
+	}
 
-	err := sealRebuiltStore(t.Context(), source)
+	err := sealRebuiltStoreWithPolicy(t.Context(), source, policy)
 	if !errors.Is(err, syscall.EIO) {
 		t.Fatalf("sealRebuiltStore non-busy error = %v, want syscall.EIO", err)
 	}
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("sealRebuiltStore non-busy attempts = %d, want 1 (zero retry)", got)
 	}
+	if got := busyHits.Load(); got != 0 {
+		t.Fatalf("sealRebuiltStore non-busy busy observations = %d, want 0", got)
+	}
+	if got := waitCalls.Load(); got != 0 {
+		t.Fatalf("sealRebuiltStore non-busy wait calls = %d, want 0", got)
+	}
 }
 
 func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t *testing.T) {
-	previousTimeout := sealBusyTimeout
-	sealBusyTimeout = 80 * time.Millisecond
-	t.Cleanup(func() { sealBusyTimeout = previousTimeout })
+	baseNow := time.Unix(0, 0)
+	now := baseNow
+	deadline := baseNow.Add(sealBusyTimeout)
+	var delays []time.Duration
+	policy := &rebuildBusyPolicy{
+		now: func() time.Time { return now },
+		wait: func(waitCtx context.Context, delay time.Duration) error {
+			if err := waitCtx.Err(); err != nil {
+				return err
+			}
+			delays = append(delays, delay)
+			if delay == sealBusyMaxDelay {
+				// Once backoff has reached sealBusyMaxDelay, advance the virtual clock
+				// directly to the production sealBusyTimeout deadline so exhaustion is
+				// exercised deterministically without wall-clock sleeps or mutating
+				// sealBusyTimeout.
+				now = deadline
+				return nil
+			}
+			now = now.Add(delay)
+			return nil
+		},
+	}
 
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdReadLockUntil(t, source, release)
-	<-ready
+	holder := startReadLockHolder(t, source)
 
 	// Persistent contention past sealBusyTimeout must fail cleanly with SQLITE_BUSY
 	// without damaging the original store.
-	err := sealRebuiltStore(t.Context(), source)
-	close(release)
+	err := sealRebuiltStoreWithPolicy(t.Context(), source, policy)
+	holder.release()
 	if !isSQLiteBusy(err) {
 		t.Fatalf("sealRebuiltStore under persistent contention = %v, want SQLITE_BUSY", err)
 	}
 	if errors.Is(err, ErrStoreIncompatible) {
 		t.Fatalf("persistent SQLITE_BUSY misclassified as store incompatibility: %v", err)
 	}
-	testutil.FailErr(t, "release persistent reader", <-done)
+	wantDelays := []time.Duration{
+		sealBusyInitialDelay,
+		2 * sealBusyInitialDelay,
+		4 * sealBusyInitialDelay,
+		8 * sealBusyInitialDelay,
+		sealBusyMaxDelay,
+	}
+	if len(delays) != len(wantDelays) {
+		t.Fatalf("sealRebuiltStore persistent contention delays = %v, want %v", delays, wantDelays)
+	}
+	for i, want := range wantDelays {
+		if delays[i] != want {
+			t.Fatalf("seal retry delay[%d] = %v, want %v (all=%v)", i, delays[i], want, delays)
+		}
+	}
+	if got := now.Sub(baseNow); got != sealBusyTimeout {
+		t.Fatalf("simulated seal retry budget elapsed = %v, want %v", got, sealBusyTimeout)
+	}
+	holder.releaseAndJoin(t, "release persistent reader")
+	assertLegacyStoreUsableAndUpgradable(t, source)
+}
+
+func TestCheckpointRebuildSourcePropagatesNonBusyImmediately(t *testing.T) {
+	source := seedDirtyWALLegacyStore(t)
+	var attempts atomic.Int32
+	var busyHits atomic.Int32
+	var waitCalls atomic.Int32
+	policy := &rebuildBusyPolicy{
+		checkpoint: func(_ context.Context, _ DBTX, mode WALCheckpointMode) (WALCheckpoint, error) {
+			if mode != WALCheckpointTruncate {
+				t.Errorf("checkpointRebuildSource mode = %q, want %q", mode, WALCheckpointTruncate)
+			}
+			attempts.Add(1)
+			return WALCheckpoint{}, syscall.EIO
+		},
+		onBusy: func(string) { busyHits.Add(1) },
+		wait: func(context.Context, time.Duration) error {
+			waitCalls.Add(1)
+			return errors.New("unexpected retry wait on non-busy checkpoint error")
+		},
+	}
+
+	err := checkpointRebuildSource(t.Context(), source, policy)
+	if !errors.Is(err, syscall.EIO) {
+		t.Fatalf("checkpointRebuildSource non-busy error = %v, want syscall.EIO", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("checkpointRebuildSource non-busy attempts = %d, want 1 (zero retry)", got)
+	}
+	if got := busyHits.Load(); got != 0 {
+		t.Fatalf("checkpointRebuildSource non-busy busy observations = %d, want 0", got)
+	}
+	if got := waitCalls.Load(); got != 0 {
+		t.Fatalf("checkpointRebuildSource non-busy wait calls = %d, want 0", got)
+	}
+}
+
+func TestCheckpointRebuildSourcePersistentContentionExhaustsBudgetPreservingStore(t *testing.T) {
+	baseNow := time.Unix(0, 0)
+	now := baseNow
+	deadline := baseNow.Add(sealBusyTimeout)
+	var delays []time.Duration
+	var busyHits atomic.Int32
+	policy := &rebuildBusyPolicy{
+		now: func() time.Time { return now },
+		onBusy: func(op string) {
+			if op == "checkpoint" {
+				busyHits.Add(1)
+			}
+		},
+		wait: func(waitCtx context.Context, delay time.Duration) error {
+			if err := waitCtx.Err(); err != nil {
+				return err
+			}
+			delays = append(delays, delay)
+			if delay == sealBusyMaxDelay {
+				now = deadline
+				return nil
+			}
+			now = now.Add(delay)
+			return nil
+		},
+	}
+
+	source := seedDirtyWALLegacyStore(t)
+	holder := startWriteLockHolder(t, source)
+
+	err := checkpointRebuildSource(t.Context(), source, policy)
+	holder.release()
+	if err == nil {
+		t.Fatalf("checkpointRebuildSource under persistent contention succeeded, want error")
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("checkpointRebuildSource persistent contention returned context error %v, want busy exhaustion", err)
+	}
+	if errors.Is(err, ErrStoreIncompatible) {
+		t.Fatalf("persistent checkpoint contention misclassified as store incompatibility: %v", err)
+	}
+	wantDelays := []time.Duration{
+		sealBusyInitialDelay,
+		2 * sealBusyInitialDelay,
+		4 * sealBusyInitialDelay,
+		8 * sealBusyInitialDelay,
+		sealBusyMaxDelay,
+	}
+	if len(delays) != len(wantDelays) {
+		t.Fatalf("checkpointRebuildSource persistent contention delays = %v, want %v", delays, wantDelays)
+	}
+	for i, want := range wantDelays {
+		if delays[i] != want {
+			t.Fatalf("checkpoint retry delay[%d] = %v, want %v (all=%v)", i, delays[i], want, delays)
+		}
+	}
+	if got := busyHits.Load(); got != int32(len(wantDelays)+1) {
+		t.Fatalf("checkpointRebuildSource busy observations = %d, want %d", got, len(wantDelays)+1)
+	}
+	if got := now.Sub(baseNow); got != sealBusyTimeout {
+		t.Fatalf("simulated checkpoint retry budget elapsed = %v, want %v", got, sealBusyTimeout)
+	}
+	holder.releaseAndJoin(t, "release persistent writer")
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }

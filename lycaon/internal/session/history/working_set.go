@@ -331,7 +331,7 @@ func viewEffectiveCoveredThrough(view *store.CompactionView, canonical []api.Mes
 	if minCheckOrd == 0 && intentOrd > 0 {
 		minCheckOrd = intentOrd
 	}
-	promptCanonical := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(canonical))
+	promptCanonical := api.FilterSummaryHistory(canonical)
 	callOwnerOrd := make(map[string]int64)
 	for _, row := range promptCanonical {
 		if row.Role == api.MessageRoleAssistant && row.Ord > 0 {

@@ -460,6 +460,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return nil, nil, context.Cause(gateCtx)
 	}
 	initialProvider, initialModel := callProvider, callModel
+	st.markCarried(history)
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
 	gateMon.Stop()
 	if !dispatched.Load() && gateCtx.Err() != nil {

@@ -73,7 +73,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	}
 	info := m.sessionInfo(ctx, sess, originals)
 	sc = sc.WithConfig(m.compactionConfig(ctx, sess))
-	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5)))))
+	base := api.FilterSummaryHistory(promptassembly.MarkContextPins(sess, originals, min(8192, max(256, sc.Config().HardCeilingTokens/5))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
 	report := compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(ctxMsgs)}
 
@@ -380,6 +380,30 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 			return api.Message{}, false, nil
 		}
 		return row, err == nil, err
+	}
+	info.ReadSourcesAfter = func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+		if limit <= 0 {
+			limit = UncompactedLimit
+		}
+		page, err := m.transcriptStore.ReadMessageWindow(ctx, sess.ID, messageview.MessageWindow{
+			After:    true,
+			AfterOrd: afterOrd,
+			Limit:    limit + 1,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		var out []api.Message
+		for _, msg := range page {
+			if msg.Ord > throughOrd {
+				break
+			}
+			if len(out) >= limit {
+				return out, msg.Ord, nil
+			}
+			out = append(out, msg)
+		}
+		return out, 0, nil
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)

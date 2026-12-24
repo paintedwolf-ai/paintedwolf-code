@@ -31,12 +31,16 @@ func (*stepClock) MonotonicResolutionNanos() int64 { return 1 }
 func (c *stepClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
 
 type fakeRuntime struct {
+	onClose   func(context.Context) error
 	calls     atomic.Int32
 	onExecute func(ctx context.Context, inv pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error)
 }
 
 func (f *fakeRuntime) Execute(ctx context.Context, inv pythonruntime.Invocation) (*pythonruntime.ExecutionResult, error) {
 	f.calls.Add(1)
+	if f.onExecute == nil {
+		return &pythonruntime.ExecutionResult{ExecutionID: inv.ExecutionID, Backend: pythonruntime.BackendWazeroInterpreter, CleanCompletion: true}, nil
+	}
 	return f.onExecute(ctx, inv)
 }
 
@@ -45,7 +49,12 @@ func (*fakeRuntime) Manifest() *pythonruntime.ImageManifest {
 	return &pythonruntime.ImageManifest{ImageID: "test-img"}
 }
 func (*fakeRuntime) ImportAudit() *pythonruntime.ImportAuditReport { return nil }
-func (*fakeRuntime) Close(context.Context) error                   { return nil }
+func (f *fakeRuntime) Close(ctx context.Context) error {
+	if f.onClose != nil {
+		return f.onClose(ctx)
+	}
+	return nil
+}
 
 type captureReceiptStore struct {
 	saved    []pythonevidence.PythonReceipt
