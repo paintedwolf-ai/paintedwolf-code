@@ -133,7 +133,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	for _, gap := range s.compact.omissions {
 		a.omit(gap.file, gap.reason)
 	}
-	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
+	root := s.rowRoot()
 	for _, m := range s.compact.docs {
 		if err := ctx.Err(); err != nil {
 			return relation.Snapshot{}, err

@@ -4,19 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/session/execution"
-	"github.com/lycaon/lycaon/internal/session/limits"
-	"github.com/lycaon/lycaon/internal/session/profiles"
-	"github.com/lycaon/lycaon/internal/session/toolcontext"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -32,10 +25,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/scratch"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -44,107 +34,57 @@ import (
 
 func TestComposedAskSQLRegistry(t *testing.T) { composedRegistry(t, false) }
 func composedRegistry(t *testing.T, python bool) {
-	t.Setenv(configdir.EnvDev, "1")
-	t.Setenv(configdir.EnvHarness, "1")
-	f := newComposedProgramFixture(t)
-	ctx := t.Context()
-	home := t.TempDir()
-	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "root", f.Dir)
-	peer := t.TempDir()
-	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "peer", peer)
-	_, err := f.Database.ExecContext(ctx, "UPDATE project_roots SET variable=label WHERE project_id=? AND kind!='outside'", testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "assign project variables", err)
 	// Prompts put the primary first. Deliberately let attachment order differ
 	// so the binding must be matched by identity even in a fresh registry.
-	if !python {
-		_, err = f.Database.ExecContext(ctx, "UPDATE project_roots SET added_at='2001-01-01T00:00:00Z' WHERE project_id=? AND id='peer'", testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "place peer before primary", err)
-	}
-	_, err = f.Database.ExecContext(ctx, "UPDATE sessions SET scratch_name='abcdefghij' WHERE id=?", f.Session)
-	testutil.FailErr(t, "folder assignment", err)
-	session := sessionstore.NewSQL(f.Database).Sessions
-	sess, err := session.SetMode(ctx, f.Session, api.SessionModeAsk)
-	testutil.FailErr(t, "Ask mode", err)
-	registry := project.NewSQLRegistry(f.Database)
-	service := sessionscope.New(session)
-	service.SetProjects(registry)
-	folders := scratch.New(home)
-	folders.BindNames(session)
-	testutil.FailErr(t, "install namespace", service.BindDatabases(ctx, folders, f.Boundary))
-	t.Cleanup(func() { testutil.FailErr(t, "close database views", service.CloseDatabases()) })
-	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.Dir, "source.go"), []byte("package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"), 0600))
-	life := new(execution.Lifetime)
-	life.SetScratch(folders)
-	tcService := toolcontext.New(session, nil, service, limits.New(settings.SessionLimits{}, service), profiles.New(session, nil, service), nil, life)
-	tcService.SetProjects(registry)
-	var latest tools.ToolContext
-	restricted := false
-	f.Configure = func(tc *tools.ToolContext) {
-		live, err := tcService.Build(ctx, sess, tc.ProfileID(), inject.Machine{ProfileID: tc.ProfileID()})
-		testutil.FailErr(t, "tool context", err)
-		tc.Source.Roots = live.Source.Roots
-		tc.Source.ActiveRootID = live.Source.ActiveRootID
-		tc.Source.ReadOnly = restricted
-		tc.Source.AskMode = sess.Mode == api.SessionModeAsk
-		tc.Host.Databases = live.Host.Databases
-		latest = *tc
-		if tc.Host.Databases == nil {
-			t.Fatal("database runtime missing")
-		}
-	}
+	r := newRegistrySession(t, !python)
+	f, ctx := r.f, t.Context()
 	if python {
-		sess, err = session.SetMode(ctx, f.Session, api.SessionModeAgent)
-		testutil.FailErr(t, "enable seed writer", err)
+		r.setMode(t, api.SessionModeAgent)
 		saved := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE guest_saved AS SELECT path,callee FROM calls'`)
 		if saved.Status != 0 || saved.CompletedEffects == 0 {
 			t.Fatalf("seed failed %+v", saved)
 		}
-		private, err := folders.DatabasePath("abcdefghij")
+		private, err := r.folders.DatabasePath("abcdefghij")
 		testutil.FailErr(t, "database directory", err)
 		unchanged := protectSavedDatabase(t, f, private)
-		initial := latest.Host.Databases
+		initial := r.latest.Host.Databases
 		root, err := initial.Lookup("root.db")
 		testutil.FailErr(t, "seed identity", err)
 		for _, active := range []string{"peer", "root"} {
 			_, err = f.Database.ExecContext(ctx, "UPDATE sessions SET workspace_root_id=? WHERE id=?", active, f.Session)
 			testutil.FailErr(t, "change active root", err)
-			sess, err = session.Get(ctx, f.Session)
+			r.sess, err = r.sessions.Get(ctx, f.Session)
 			testutil.FailErr(t, "refresh session", err)
 			got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'SELECT path,callee FROM guest_saved'`)
-			if latest.Source.ActiveRootID != active || got.Status != 0 || got.Stdout != "source.go|Callee\n" || got.CompletedEffects != 0 {
-				t.Fatalf("active root %s became %s, %+v", active, latest.Source.ActiveRootID, got)
+			if r.latest.Source.ActiveRootID != active || got.Status != 0 || got.Stdout != "source.go|Callee\n" || got.CompletedEffects != 0 {
+				t.Fatalf("active root %s became %s, %+v", active, r.latest.Source.ActiveRootID, got)
 			}
 			unchanged(t)
 			testutil.FailErr(t, "explicit identity changed with cwd", initial.Guard(ctx, []string{root.Key}, func() error { return nil }))
 		}
-		sess, err = session.SetMode(ctx, f.Session, api.SessionModeAsk)
-		testutil.FailErr(t, "restore read-only guest", err)
+		r.setMode(t, api.SessionModeAsk)
 		if err := initial.Guard(ctx, []string{root.Key}, func() error { t.Fatal("writer survived mode change"); return nil }); err == nil {
 			t.Fatal("accepted stale binding")
 		}
-		pythonRegistryProbe(t, f, service, sess)
+		pythonRegistryProbe(t, f, r.service, r.sess)
 		unchanged(t)
-		testutil.FailErr(t, "cleanup", folders.Remove("abcdefghij"))
+		testutil.FailErr(t, "cleanup", r.folders.Remove("abcdefghij"))
 		return
 	}
-	exerciseFreshAsk(t, ctx, f, home)
+	exerciseFreshAsk(t, ctx, f, r.home)
 	checkQueryCitations(t, f)
 	ctx = sandbox.WithSessionID(ctx, f.Session)
-	j := databaseJourney{f: f, peer: peer, service: service, registry: registry, latest: &latest}
+	j := databaseJourney{f: f, peer: r.peer, service: r.service, registry: r.registry, latest: &r.latest}
 	j.routes(t, ctx, func(route string, readOnly bool) *api.Session {
-		if route == "agent" && sess.Mode != api.SessionModeAgent {
-			sess, err = session.SetMode(ctx, f.Session, api.SessionModeAgent)
-			testutil.FailErr(t, "enable agent", err)
+		if route == "agent" && r.sess.Mode != api.SessionModeAgent {
+			r.setMode(t, api.SessionModeAgent)
 		}
-		restricted = readOnly
-		return sess
+		r.restricted = readOnly
+		return r.sess
 	})
-	j.restrictedPeer(t, ctx, sess)
-	j.publication(t, ctx, sess, func(mode api.SessionMode) {
-		sess, err = session.SetMode(ctx, f.Session, mode)
-		testutil.FailErr(t, "mode change", err)
-	})
-	testutil.FailErr(t, "dispose", folders.Remove("abcdefghij"))
+	j.restrictedPeer(t, ctx, r.sess)
+	j.publication(t, ctx, r.sess, func(mode api.SessionMode) { r.setMode(t, mode) })
+	testutil.FailErr(t, "dispose", r.folders.Remove("abcdefghij"))
 }
 
 type databaseJourney struct {
@@ -587,7 +527,7 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 		t.Fatal("missing preview")
 	}
 	item := stored[0]
-	owner, err := toolhost.PersonDatabaseReviews(ctx, tc, entry, revisions, item.Intent.SnapshotID)
+	owner, err := toolhost.PersonDatabaseReviews(ctx, tc, entry, revisions)
 	testutil.FailErr(t, "reopen", err)
 	defer owner.Close()
 	preview, err := owner.Inspect(ctx, item.Intent.PlanID, item.Digest)

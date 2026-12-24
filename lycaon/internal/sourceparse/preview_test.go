@@ -36,7 +36,7 @@ func TestVerifiedRenameRanges(t *testing.T) {
 			if id == "" {
 				t.Fatalf("missing target: %v", r.Tables["definitions"])
 			}
-			in := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", Rename: &relation.Rename{DefinitionID: id, NewName: tc.next}}
+			in := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", SourceDigests: tc.files.digests(t), Rename: &relation.Rename{DefinitionID: id, NewName: tc.next}}
 			proposal, err := s.Preview(t.Context(), in)
 			testutil.FailErr(t, "rename preview", err)
 			if len(proposal.Digest) != 64 || len(proposal.Hunks) != 2 || proposal.Reason != "" {
@@ -63,7 +63,7 @@ func TestVerifiedRenameRanges(t *testing.T) {
 			if !reflect.DeepEqual(proposal, again) || !maps.Equal(tc.files, original) || int(p.ParseCount()) != 2*len(tc.files) {
 				t.Fatalf("preview not repeatable or escaped overlay: %+v (%d parses)", again, p.ParseCount())
 			}
-			in.SnapshotID = "stale"
+			in.SourceDigests = nil
 			refused, err := s.Preview(t.Context(), in)
 			testutil.FailErr(t, "stale preview", err)
 			if refused.Reason == "" || len(refused.Hunks) > 0 {
@@ -93,7 +93,7 @@ func TestRetargetRequiresExactOwnerAndArguments(t *testing.T) {
 		duplicate, allowed bool
 	}{{"old", "fresh", false, true}, {"old", "mismatch", false, false}, {"fresh", "old", false, false}, {"old", "fresh", true, false}} {
 		change := relation.Retarget{SiteID: id, ExpectedCalleeID: byName[tc.from], ReplacementID: byName[tc.to]}
-		req := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", Retarget: []relation.Retarget{change}}
+		req := relation.Intent{PlanID: "plan", OperationID: "op", RootID: "fixture", SnapshotID: "view", SourceDigests: w.digests(t), Retarget: []relation.Retarget{change}}
 		if tc.duplicate {
 			req.Retarget = append(req.Retarget, change)
 		}

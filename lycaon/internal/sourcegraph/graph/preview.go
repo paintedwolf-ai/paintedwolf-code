@@ -82,23 +82,16 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	if err != nil {
 		return relation.Preview{}, err
 	}
-	if in.SnapshotID != s.id.SnapshotID || in.RootID != s.id.RootID {
-		var moved []string
-		if len(in.SourceDigests) > 0 && s.list(ctx) == nil {
-			moved = movedSourcePaths(in.SourceDigests, s.inventory)
-		}
-		return relation.Preview{Reason: "stale_snapshot", MovedSources: moved}, nil
-	}
-	if in.PlanID == "" || in.OperationID == "" || (in.Rename != nil) == (len(in.Retarget) > 0) || len(in.Retarget) > 4096 {
+	// The reading that a request was written against is over. Its sources say
+	// whether it still means the same.
+	if in.RootID != s.id.RootID || len(in.SourceDigests) == 0 || in.PlanID == "" || in.OperationID == "" || (in.Rename != nil) == (len(in.Retarget) > 0) || len(in.Retarget) > 4096 {
 		return refusal("invalid_selection")
 	}
 	if err := s.list(ctx); err != nil {
 		return relation.Preview{}, err
 	}
-	if len(in.SourceDigests) > 0 {
-		if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
-			return relation.Preview{Reason: "stale_source", MovedSources: moved}, nil
-		}
+	if moved := movedSourcePaths(in.SourceDigests, s.inventory); len(moved) > 0 {
+		return relation.Preview{Reason: "stale_source", MovedSources: moved}, nil
 	}
 	if s.partial {
 		return refusal("incomplete_inventory")
@@ -174,7 +167,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)
-	for _, value := range []any{s.id, s.bindingVersion(), in, q.hunks} {
+	for _, value := range []any{s.rowRoot(), s.bindingVersion(), in, q.hunks} {
 		if err := enc.Encode(value); err != nil {
 			return relation.Preview{}, err
 		}

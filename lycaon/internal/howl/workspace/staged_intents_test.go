@@ -116,14 +116,14 @@ func (s *intentTestSource) EditCapabilities(context.Context) ([][]any, error) {
 }
 
 func (s *intentTestSource) Preview(_ context.Context, in relation.Intent) (relation.Preview, error) {
-	if in.SnapshotID != s.snapID {
-		var moved []string
-		for _, p := range slices.Sorted(maps.Keys(in.SourceDigests)) {
-			if want := in.SourceDigests[p]; want == "" || s.digest(p) != want {
-				moved = append(moved, p)
-			}
+	var moved []string
+	for _, p := range slices.Sorted(maps.Keys(in.SourceDigests)) {
+		if want := in.SourceDigests[p]; want == "" || s.digest(p) != want {
+			moved = append(moved, p)
 		}
-		return relation.Preview{Reason: "stale_snapshot", MovedSources: moved}, nil
+	}
+	if len(moved) > 0 {
+		return relation.Preview{Reason: "stale_source", MovedSources: moved}, nil
 	}
 	var hunks []relation.Hunk
 	if in.Rename != nil {

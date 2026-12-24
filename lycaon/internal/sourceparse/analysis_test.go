@@ -27,6 +27,18 @@ func (w workspace) Files(context.Context) ([]graph.File, error) {
 func (w workspace) Read(_ context.Context, f graph.File) ([]byte, error) {
 	return []byte(w[f.Path]), nil
 }
+
+// digests is what a request records of the files its rows came from.
+func (w workspace) digests(t *testing.T) map[string]string {
+	t.Helper()
+	files, err := w.Files(t.Context())
+	testutil.FailErr(t, "read source digests", err)
+	out := map[string]string{}
+	for _, f := range files {
+		out[f.Path] = f.Digest
+	}
+	return out
+}
 func (w workspace) Validate(context.Context) error { return nil }
 
 func (w workspace) inspect(t *testing.T, c *graph.Cache, p *Parser) relation.Snapshot {

@@ -36,7 +36,8 @@ func TestComposedPythonRegistry(t *testing.T) {
 	composedRegistry(t, true)
 }
 
-func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
+// openGuest runs the verified Python image for one test.
+func openGuest(t *testing.T) *portablepython.Service {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
@@ -45,7 +46,13 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	testutil.FailErr(t, "discover verified guest", err)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
-	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
+	t.Cleanup(func() { testutil.FailErr(t, "close guest", py.Close(context.WithoutCancel(t.Context()))) })
+	return py
+}
+
+func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
+	t.Helper()
+	py := openGuest(t)
 	// The delivery path must forward the renderer output unchanged. A
 	// generated witness also catches prose injected by a delegated helper.
 	ordinaryHelp, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"}})

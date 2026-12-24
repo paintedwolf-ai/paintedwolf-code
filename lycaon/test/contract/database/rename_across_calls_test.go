@@ -1,0 +1,109 @@
+package database
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+const renameSource = "package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"
+
+// A call's rows and plans stay usable in later calls, whichever tool makes them.
+func TestRenameContinuesInALaterCall(t *testing.T) {
+	r := newRegistrySession(t, false)
+	r.setMode(t, api.SessionModeAgent)
+	r.f.Host.Commands.SetPortablePython(openGuest(t))
+	ledger := sourceledger.New(r.f.Database, t.TempDir(), sourceledger.Timing{})
+	mutations := projectsource.NewSourceMutationService(r.f.Database, ledger)
+	t.Cleanup(func() { testutil.FailErr(t, "close source writer", mutations.Close()) })
+	r.extend = func(tc *tools.ToolContext) {
+		tc.Source.SourceLedger, tc.Source.SourceMutations = ledger, mutations
+		tc.Identity.UserTurn = 1
+	}
+	source := filepath.Join(r.f.Dir, "source.go")
+	content := func(t *testing.T) string {
+		t.Helper()
+		raw, err := os.ReadFile(source)
+		testutil.FailErr(t, "read source", err)
+		return string(raw)
+	}
+	for _, first := range []string{"command", "python"} {
+		for _, second := range []string{"command", "python"} {
+			for _, restart := range []bool{false, true} {
+				for _, via := range []string{"definition", "plan"} {
+					for _, moved := range []bool{false, true} {
+						t.Run(fmt.Sprintf("%s to %s/%s/restart=%t/moved=%t", first, second, via, restart, moved), func(t *testing.T) {
+							// A distinct line keeps every case's file, and so its plan, its own.
+							before := renameSource + "// " + strings.ReplaceAll(t.Name(), "/", " ") + "\n"
+							testutil.FailErr(t, "seed source", os.WriteFile(source, []byte(before), 0o600))
+							id, _ := r.query(t, first, "SELECT id FROM definitions WHERE name='Callee'")
+							request := fmt.Sprintf("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'%s','Next' FROM snapshot", id)
+							if via == "plan" {
+								r.query(t, first, fmt.Sprintf("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT snapshot_id,'%s','Next',1 FROM snapshot", id))
+								plan, _ := r.query(t, first, "SELECT plan_id||' '||digest FROM catalog.edit_plans WHERE state='ready'")
+								planID, digest, ok := strings.Cut(plan, " ")
+								if !ok {
+									t.Fatalf("no ready plan: %q", plan)
+								}
+								request = fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", planID, digest)
+							}
+							if content(t) != before {
+								t.Fatal("the first call changed the source")
+							}
+							want := strings.ReplaceAll(before, "Callee", "Next")
+							if moved {
+								want = "// moved\n" + before
+								testutil.FailErr(t, "change source", os.WriteFile(source, []byte(want), 0o600))
+							}
+							if restart {
+								r.restart(t)
+							}
+							if out, ok := r.query(t, second, request); ok == moved {
+								t.Fatalf("later request accepted=%t: %s", ok, out)
+							}
+							if got := content(t); got != want {
+								t.Fatalf("source is %q, want %q", got, want)
+							}
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
+// query runs one statement in a call of its own and reports whether it succeeded.
+func (r *registrySession) query(t *testing.T, tool, statement string) (string, bool) {
+	t.Helper()
+	if tool == "command" {
+		raw, err := r.f.Call(t, t.Context(), `sqlite3 "$db/root.db" "`+statement+`"`)
+		testutil.FailErr(t, "run command", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode command", json.Unmarshal([]byte(raw), &out))
+		return strings.TrimSpace(out.Stdout + out.Stderr), out.Status == 0
+	}
+	code := fmt.Sprintf(`import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
+    for row in db.execute(%q):
+        print(row[0])
+`, statement)
+	raw, err := r.f.Invoke(t, t.Context(), "python", map[string]any{"code": code})
+	if err != nil {
+		return err.Error(), false
+	}
+	var out portablepython.ToolResponse
+	testutil.FailErr(t, "decode python", json.Unmarshal([]byte(raw), &out))
+	return strings.TrimSpace(out.Stdout + out.Stderr), out.ExitCode == 0
+}
