@@ -23,20 +23,25 @@ class ComparisonExecutionTests(support.BatchFixture):
             "comparable_names": [
                 "PATH", "HOME", "TMPDIR", "USER", "LANG", "LC_CTYPE",
                 "GOCACHE", "GOMODCACHE", "GOTMPDIR", "GOFLAGS", "GOTOOLCHAIN",
+                "GOMAXPROCS", "GO_TEST_P", "GO_TEST_PARALLEL",
                 "PW_TEST_WORKERS", "PW_TEST_CAPACITY", "PW_CHANGE_BASE",
                 "PW_ARTIFACT_ROOT", "PW_TEST_ARTIFACT_ROOT", "PW_LOCK_ROOT",
-                "PW_HOST_TMPDIR", "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
+                "PW_BIN_DIR", "PW_BUILD_DIR", "PW_HOST_TMPDIR",
+                "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
+                "PW_FUZZ_WORKERS", "PW_VITEST_MAX_WORKERS",
                 "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
                 "XDG_RUNTIME_DIR", "XDG_SESSION_CLASS", "XDG_SESSION_ID", "XDG_SESSION_TYPE",
                 "FIXTURE_CALLS", "FIXTURE_HOLD", "FIXTURE_RELEASE",
             ],
         }
         self.save_catalog()
+        self.env.pop("PW_TEST_CHECKOUT_CACHE", None)
+        (self.repo / ".gitignore").write_text(".task/\n.bin/\n__pycache__/\n*.pyc\n")
         self.git("branch", "-M", "main")
         (self.repo / "scripts" / "extra_tool.py").write_text("VALUE = 1\n")
         (self.repo / "docs").mkdir(exist_ok=True)
         (self.repo / "docs" / "notes.md").write_text("Initial note.\n")
-        self.git("add", "scripts/verification-plan.json", "scripts/extra_tool.py", "docs/notes.md")
+        self.git("add", ".gitignore", "scripts/verification-plan.json", "scripts/extra_tool.py", "docs/notes.md")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Add cross-language and prose fixtures")
         self.queue.resume()
@@ -189,7 +194,7 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.catalog["worktree_inputs"] = {"gitengine": {"go_recipes": True}}
         self.save_catalog()
         support.stage_fixture_gitengine(self.repo, git_version="9.9.9")
-        (self.repo / ".gitignore").write_text(".task/\n.bin/\nlycaon-den/src-tauri/engine-root/gitengine/\n")
+        (self.repo / ".gitignore").write_text(".task/\n.bin/\n__pycache__/\n*.pyc\nlycaon-den/src-tauri/engine-root/gitengine/\n")
         self.git("add", ".gitignore", "scripts/verification-plan.json", "lycaon/config/gitengine/pin.yaml")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Stage gitengine fixture")
