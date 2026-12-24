@@ -143,7 +143,7 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	if _, ok := ev.PureOpening(); !ok {
 		ev.Opening = OpeningProvenance{}
 	}
-	for _, fn := range b.observers.All() {
+	for fn := range b.observers.All() {
 		fn(ctx, ev)
 	}
 	logPublicationEvent(ctx, b.name, ev, pubSeq, pubStarted)
