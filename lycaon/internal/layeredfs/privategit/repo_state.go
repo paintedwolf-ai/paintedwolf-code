@@ -263,7 +263,7 @@ func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
 		return false
 	}
 	defer func() { _ = packs.Close() }()
-	entries, err := fs.ReadDir(packs.FS(), ".")
+	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
 	if err != nil {
 		return false
 	}

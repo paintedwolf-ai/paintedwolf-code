@@ -246,7 +246,10 @@ func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	testutil.FailErr(t, "move repository away", os.Rename(h.git, h.git+".old"))
 	testutil.FailErr(t, "put another in its place", os.CopyFS(h.git, os.DirFS(filepath.Join(h.secret, ".git"))))
 	if _, _, err := opened.retain(t.Context(), h.mgr.store, tips); !errors.Is(err, ErrUnauthorizedGitTarget) {
-		t.Fatalf("a swapped repository: %v", err)
+		t.Fatalf("a swapped repository after a command: %v", err)
+	}
+	if _, _, err := opened.checkpointState(t.Context(), h.mgr.store); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("a swapped repository at a checkpoint: %v", err)
 	}
 	if storeHasObjectOnDisk(h.mgr.store, h.secretHead) {
 		t.Fatal("the store took an object of the repository put in its place")
@@ -268,6 +271,9 @@ func TestRepositoryChecksReachOnlyTheirOwnFolders(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve", err)
 	t.Setenv("LYCAON_CONFIG_DIR", base)
+	everyCommand := filepath.Join(base, "every-command")
+	testutil.FailErr(t, "mkdir standing root", os.MkdirAll(everyCommand, 0o755))
+	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", everyCommand)
 	backing := enginepaths.PrivateGitDirUnder(enginepaths.WorkerBranchesRootUnder(base))
 	store, err := NewRetainedObjectStore(retainedStoreDir(backing))
 	testutil.FailErr(t, "open store", err)
@@ -291,10 +297,55 @@ func TestRepositoryChecksReachOnlyTheirOwnFolders(t *testing.T) {
 		{"write its own folder", []string{"update-ref", "refs/heads/x", head}, true},
 		{"read another worker's repository", []string{"--git-dir=" + filepath.Join(other, ".git"), "cat-file", "-e", head}, false},
 		{"write the retained objects", []string{"init", "-q", "--bare", filepath.Join(store.ObjectsDir(), "new")}, false},
+		{"write a folder every command may write", []string{"init", "-q", "--bare", filepath.Join(everyCommand, "new")}, false},
 		{"write another worker's folder", []string{"init", "-q", "--bare", filepath.Join(other, "new")}, false},
 	} {
 		if err := check.run(gitexec.AgentEntry(t.Context()), tc.args, gitexec.Opts{}, io.Discard); (err == nil) != tc.allowed {
 			t.Errorf("%s: %v, want allowed %t", tc.name, err, tc.allowed)
 		}
+	}
+}
+
+// Git may record whole folders in the index as trees, which a fresh commit of the worker's is the only
+// one to name so far.
+func TestAnIndexThatHoldsFoldersIsRead(t *testing.T) {
+	h := newHostileRepo(t)
+	source := filepath.Join(t.TempDir(), "source")
+	for _, dir := range []string{"near", "far"} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(source, dir), 0o755))
+		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(source, dir, "file"), []byte(dir+"\n"), 0o644))
+	}
+	gittest.InitCommit(t, source, "folders")
+	gittest.Run(t, source, "sparse-checkout", "set", "--cone", "--sparse-index", "near")
+	far := strings.TrimSpace(gittest.Run(t, source, "rev-parse", "HEAD:far"))
+	if staged := gittest.Run(t, source, "ls-files", "--sparse", "--stage"); !strings.Contains(staged, far) {
+		t.Fatalf("the index holds no folder: %s", staged)
+	}
+	testutil.FailErr(t, "copy objects", copyMetadataTree(filepath.Join(source, ".git", "objects"), filepath.Join(h.git, "objects")))
+	index, err := os.ReadFile(filepath.Join(source, ".git", "index"))
+	testutil.FailErr(t, "read index", err)
+	h.write("index", string(index))
+	testutil.FailErr(t, "next operation", h.operation(gitexec.AgentEntry(t.Context())))
+	if !storeHasObjectOnDisk(h.mgr.store, far) {
+		t.Fatal("the staged folder was not kept")
+	}
+}
+
+func TestOpeningTheStoreRemovesChecksAStopLeftBehind(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewRetainedObjectStore(dir)
+	testutil.FailErr(t, "open store", err)
+	running, err := newCheckRepo(store.ObjectsDir())
+	testutil.FailErr(t, "start a check", err)
+	defer running.close()
+	abandoned := filepath.Join(dir, checkRepoPrefix+"abandoned")
+	testutil.FailErr(t, "leave a check behind", os.MkdirAll(filepath.Join(abandoned, "objects"), 0o755))
+	_, err = NewRetainedObjectStore(dir)
+	testutil.FailErr(t, "open store again", err)
+	if _, err := os.Stat(abandoned); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an abandoned check is still there: %v", err)
+	}
+	if _, err := os.Stat(running.dir); err != nil {
+		t.Fatalf("a running check lost its folder: %v", err)
 	}
 }

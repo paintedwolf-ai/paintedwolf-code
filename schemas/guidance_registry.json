@@ -1103,6 +1103,12 @@
       "emit": "guard:git_no_repository_on_write_leg",
       "summary": "A Git read in this command found no repository on this write leg."
     },
+    "GIT_OBJECTS_NOT_KEPT": {
+      "branch_instruction": "Continue with work that needs no further commit.",
+      "category": "recoverable",
+      "emit": "guard:git",
+      "summary": "{% if paintedwolf.git_command_succeeded %}{{ paintedwolf.command }} took effect{% if paintedwolf.git_head %}; the repository is at commit {{ paintedwolf.git_head }}{% endif %}. {% endif %}The application could not copy the repository’s objects to its own store."
+    },
     "GIT_OPERATION_PRECONDITION": {
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",

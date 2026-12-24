@@ -1091,6 +1091,24 @@ host_facts:
  - name: paintedwolf.git_addressed_session_required
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_command_succeeded
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_head
+   type: string
+   diagnostic: true
+ - name: paintedwolf.git_too_many_refs
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_too_many_ref_name_parts
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_too_many_loose_objects
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_too_many_pack_files
+   type: bool
+   diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int
    diagnostic: true

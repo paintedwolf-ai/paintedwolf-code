@@ -3,6 +3,7 @@ package toolhost
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -97,4 +99,23 @@ func (w *workerFolder) requireOtherRepositoriesClosed() {
 			w.t.Errorf("a worker was not refused %s %s: errno %d", result.Kind, result.Path, result.Errno)
 		}
 	}
+}
+
+// When the host cannot take over what a worker's Git wrote, the worker learns that its command took
+// effect and what to do, and the work is kept once that is done.
+func TestAWorkerLearnsThatItsObjectsWereNotKept(t *testing.T) {
+	w := newWorkerFolder(t, false)
+	deep := strings.Repeat("a/", 70) + "b"
+	outcome := callComposedProgram(t, w.program, "git branch "+deep)
+	if outcome.Status == 0 || outcome.Refusal == nil || outcome.Refusal.Code != policycode.GitObjectsNotKept.String() {
+		t.Fatalf("a branch the host cannot read: %+v refusal %+v", outcome, outcome.Refusal)
+	}
+	head := strings.TrimSpace(w.run(`git rev-parse HEAD`))
+	if !strings.Contains(outcome.Refusal.Feedback, head) {
+		t.Fatalf("the refusal does not name commit %s: %+v", head, outcome.Refusal)
+	}
+	if got := w.run("git branch --list " + deep); !strings.Contains(got, deep) {
+		t.Fatalf("the branch was not created: %q", got)
+	}
+	w.run("git branch -D " + deep)
 }

@@ -1,11 +1,13 @@
 package privategit
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -162,7 +164,7 @@ func syncWorktreeMutationsToCore(view *managedView, repoRel string, before map[s
 				return err
 			}
 		case layeredfs.EntryRegular:
-			raw, err := os.ReadFile(filepath.Join(targetWT, filepath.FromSlash(rel)))
+			raw, err := readWorktreeFile(filepath.Join(targetWT, filepath.FromSlash(rel)))
 			if err != nil {
 				return err
 			}
@@ -173,6 +175,15 @@ func syncWorktreeMutationsToCore(view *managedView, repoRel string, before map[s
 		}
 	}
 	return nil
+}
+
+func readWorktreeFile(path string) ([]byte, error) {
+	file, err := gitrepo.File(path).Open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(file)
 }
 
 func ensureCoreParentDirs(core *layeredfs.Core, rootID, rel string) error {

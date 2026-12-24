@@ -36,6 +36,8 @@ func newWorkerFolder(t *testing.T, mounted bool) *workerFolder {
 	testutil.FailErr(t, "resolve source", err)
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
 	gittest.InitCommit(t, source, "initial")
+	gittest.Run(t, source, "config", "user.name", "Person")
+	gittest.Run(t, source, "config", "user.email", "person@example.com")
 
 	base := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", base)
@@ -79,6 +81,9 @@ func newWorkerFolder(t *testing.T, mounted bool) *workerFolder {
 func (w *workerFolder) run(source string) string {
 	w.t.Helper()
 	outcome := callComposedProgram(w.t, w.program, source)
+	if outcome.State != api.CommandProgramStateCompleted || len(outcome.BackgroundJobs) > 0 {
+		w.t.Fatalf("%s: the command is still running or was stopped: state %s, jobs %+v, stderr %q", source, outcome.State, outcome.BackgroundJobs, outcome.Stderr)
+	}
 	if outcome.Refusal != nil || outcome.Status != 0 {
 		w.t.Fatalf("%s: %+v refusal %+v", source, outcome, outcome.Refusal)
 	}

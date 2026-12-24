@@ -2,6 +2,8 @@ package privategit
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -29,9 +32,40 @@ type checkRepo struct {
 	objectsDir string
 }
 
-func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
-	dir, err := os.MkdirTemp(filepath.Dir(objectsDir), "verify-repo-*")
+const checkRepoPrefix = "verify-repo-"
+
+// openCheckRepos names the check repositories this process has open.
+var openCheckRepos sync.Map
+
+// removeAbandonedCheckRepos removes the check repositories an earlier process left in storeDir.
+func removeAbandonedCheckRepos(storeDir string) error {
+	entries, err := os.ReadDir(storeDir)
 	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		dir := filepath.Join(storeDir, entry.Name())
+		if _, open := openCheckRepos.Load(dir); open || !strings.HasPrefix(entry.Name(), checkRepoPrefix) {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
+	var name [8]byte
+	_, _ = rand.Read(name[:])
+	dir := filepath.Join(filepath.Dir(objectsDir), checkRepoPrefix+hex.EncodeToString(name[:]))
+	openCheckRepos.Store(dir, struct{}{})
+	defer func() {
+		if err != nil {
+			openCheckRepos.Delete(dir)
+		}
+	}()
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return nil, err
 	}
 	r := &checkRepo{dir: dir, objectsDir: objectsDir}
@@ -57,7 +91,10 @@ func newCheckRepo(objectsDir string) (_ *checkRepo, err error) {
 	return r, nil
 }
 
-func (r *checkRepo) close() { _ = os.RemoveAll(r.dir) }
+func (r *checkRepo) close() {
+	_ = os.RemoveAll(r.dir)
+	openCheckRepos.Delete(r.dir)
+}
 
 // movePacks moves the packs Git wrote into the check repository to dir, each index after its pack.
 func (r *checkRepo) movePacks(dir string) error {
@@ -98,7 +135,7 @@ func (r *checkRepo) run(ctx context.Context, args []string, opts gitexec.Opts, s
 	}
 	writable := []string{r.dir}
 	box, applied := confine.DefaultConfinement(confine.Request{
-		Roots: writable, Egress: confine.EgressDeny,
+		Roots: writable, OwnRootsOnly: true, Egress: confine.EgressDeny,
 		View: confine.ViewBoundary{
 			DeniedPaths: []string{private}, ReopenedPaths: writable, ReopenedReadPaths: []string{r.objectsDir},
 		},

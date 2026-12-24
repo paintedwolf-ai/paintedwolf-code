@@ -249,34 +249,36 @@ func (r *openedRepo) refs() (map[string]string, error) {
 			refs[fields[1]] = strings.ToLower(fields[0])
 		}
 	}
-	return refs, r.looseRefs("refs", refs)
-}
-
-func (r *openedRepo) looseRefs(dir string, refs map[string]string) error {
-	if err := confineRootPath(r.root, dir, ErrUnauthorizedGitTarget); err != nil {
-		return err
-	}
-	info, err := r.root.Lstat(dir)
+	folder, err := openFolderIn(r.root, "refs")
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return refs, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("%w: ref folder %s", ErrUnauthorizedGitTarget, dir)
+	defer func() { _ = folder.Close() }()
+	budget := &entryBudget{of: EntriesRefs, limit: maxLooseRefEntries}
+	return refs, looseRefs(folder, "refs", 0, budget, refs)
+}
+
+func looseRefs(folder *os.Root, prefix string, depth int, budget *entryBudget, refs map[string]string) error {
+	if depth > maxRefNameParts {
+		return &TooManyEntriesError{Kind: EntriesRefNameParts, Limit: maxRefNameParts}
 	}
-	entries, err := fs.ReadDir(r.root.FS(), dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	entries, err := budget.list(folder)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		name := path.Join(dir, entry.Name())
+		name := path.Join(prefix, entry.Name())
 		if entry.IsDir() {
-			if err := r.looseRefs(name, refs); err != nil {
+			inner, err := openFolderIn(folder, entry.Name())
+			if err != nil {
+				return err
+			}
+			err = looseRefs(inner, name, depth+1, budget, refs)
+			_ = inner.Close()
+			if err != nil {
 				return err
 			}
 			continue
@@ -284,7 +286,7 @@ func (r *openedRepo) looseRefs(dir string, refs map[string]string) error {
 		if strings.HasSuffix(name, ".lock") {
 			continue
 		}
-		raw, _, err := readBoundedRegularFromRoot(r.root, filepath.FromSlash(name), gitrepo.MaxRefBytes)
+		raw, _, err := readBoundedRegularFromRoot(folder, entry.Name(), gitrepo.MaxRefBytes)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

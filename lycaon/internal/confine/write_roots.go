@@ -69,6 +69,9 @@ func (c Confinement) writeRoots() ([]string, error) {
 	if c.Workspaces.Action.Path() != "" {
 		granted = append(slices.Clone(granted), c.Workspaces.Action.Path())
 	}
+	if c.OwnRootsOnly {
+		return filesystemRoots(c.Roots, granted, c.Workspaces.SessionScratch, nil, platformRealization.pathAliases)
+	}
 	return WriteRootsForBoundary(c.Roots, granted, c.Workspaces.SessionScratch)
 }
 
