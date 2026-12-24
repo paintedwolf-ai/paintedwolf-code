@@ -39,13 +39,7 @@ func instrumentPlatform() bool {
 			}
 			return observed
 		}
-		ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
-			found, err := members(sid)
-			if slices.ContainsFunc(found, func(inc osprocess.Incarnation) bool { return argumentsName(inc, stopUnlisted) }) {
-				return nil, syscall.EMFILE
-			}
-			return found, err
-		}
+		ops.sessionMembers = failingTable(members)
 		ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 			switch {
 			case argumentsName(inc, stopRefused):
@@ -58,6 +52,17 @@ func instrumentPlatform() bool {
 		return ops
 	}
 	return true
+}
+
+// failingTable cannot list processes once one of them names stopUnlisted.
+func failingTable(list func(int) ([]osprocess.Incarnation, error)) func(int) ([]osprocess.Incarnation, error) {
+	return func(root int) ([]osprocess.Incarnation, error) {
+		found, err := list(root)
+		if slices.ContainsFunc(found, func(inc osprocess.Incarnation) bool { return argumentsName(inc, stopUnlisted) }) {
+			return nil, syscall.EMFILE
+		}
+		return found, err
+	}
 }
 
 func argumentsName(inc osprocess.Incarnation, way string) bool {

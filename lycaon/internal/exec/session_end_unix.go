@@ -150,9 +150,6 @@ func (e *sessionEnd) giveUp() {
 // programs take a second request as an order to drop their work.
 func (e *sessionEnd) finishing() bool {
 	members := e.live()
-	if e.held && len(members) > 0 {
-		return true
-	}
 	keeper, kept := e.keeper(members)
 	if !e.held && !kept {
 		return len(members) > 0

@@ -15,9 +15,11 @@ import (
 // supervisor has to give up on it.
 var errPrimaryRuns = errors.New("the command did not take the signals of its stop")
 
-// treeOps ends everything below this process, which adopts what its children
-// leave behind.
-func treeOps() sessionOps {
+// treeOps end everything below this process, which adopts what its children
+// leave behind. Tests let single operations fail.
+var treeOps = defaultTreeOps
+
+func defaultTreeOps() sessionOps {
 	ops := platformOps().sessionOps
 	ops.sessionMembers = osprocess.Descendants
 	ops.childless = reapAdoptedChildren
