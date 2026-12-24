@@ -3,20 +3,32 @@ package testdbfixture
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-const armedFailure = "armed_statement_failed"
+var errArmedStatement = errors.New("armed statement failed")
 
 // IsArmedFailure reports whether err carries the failure of an armed statement.
-func IsArmedFailure(err error) bool {
-	return err != nil && strings.Contains(err.Error(), armedFailure)
+func IsArmedFailure(err error) bool { return errors.Is(err, errArmedStatement) }
+
+// failedRow is a row whose error is err. Only a database can make one.
+func failedRow(ctx context.Context, err error) *sql.Row {
+	unreachable := sql.OpenDB(refusingConnector{err: err})
+	defer func() { _ = unreachable.Close() }()
+	return unreachable.QueryRowContext(ctx, "")
 }
+
+// refusingConnector is a database that cannot be reached because of err.
+type refusingConnector struct{ err error }
+
+func (c refusingConnector) Connect(context.Context) (driver.Conn, error) { return nil, c.err }
+func (c refusingConnector) Driver() driver.Driver                        { return c }
+func (c refusingConnector) Open(string) (driver.Conn, error)             { return nil, c.err }
 
 // FailOnce is a database whose armed statement fails once. Statements inside a
 // transaction are not affected.
@@ -79,18 +91,12 @@ func (f *FailOnce) failure() error {
 	if f.TimesOut {
 		return context.DeadlineExceeded
 	}
-	return errors.New(armedFailure)
+	return errArmedStatement
 }
 
 func (f *FailOnce) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if f.fails(query) {
-		// Only the driver can give a row its error.
-		if f.TimesOut {
-			expired, cancel := context.WithDeadline(ctx, time.Unix(0, 0))
-			defer cancel()
-			return f.Handle.QueryRowContext(expired, query, args...)
-		}
-		return f.Handle.QueryRowContext(ctx, "SELECT "+armedFailure)
+		return failedRow(ctx, f.failure())
 	}
 	return f.Handle.QueryRowContext(ctx, query, args...)
 }
