@@ -2,10 +2,11 @@ package command
 
 import (
 	"context"
-	"slices"
+	"errors"
+	"io/fs"
+	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/evidence"
 )
 
 func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
@@ -49,81 +50,54 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 	return urls, nil
 }
 
-type nativeFileCustody struct {
-	custody      string
-	sources      []string
-	destinations []string
-	urls         []string
-}
-
-func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, targets []commandprogram.PathTarget) (nativeFileCustody, error) {
-	if r == nil || len(targets) == 0 {
-		return nativeFileCustody{}, nil
-	}
-	spec, _ := r.catalogCommand(name)
-	plan := nativeFileCustody{custody: spec.Custody}
-	switch spec.Custody {
-	case toolcontract.FileCustodyRemove:
-		for _, target := range targets {
-			plan.sources = append(plan.sources, r.normalizeProvenancePath("", target.Path))
-		}
-	case toolcontract.FileCustodyCopy, toolcontract.FileCustodyMove:
-		for _, target := range targets {
-			path := r.normalizeProvenancePath("", target.Path)
-			if path == "" {
-				continue
-			}
-			if target.Write {
-				plan.destinations = appendUniqueProvenanceStrings(plan.destinations, path)
-			} else {
-				plan.sources = appendUniqueProvenanceStrings(plan.sources, path)
-			}
-		}
-		if len(plan.destinations) == 0 && len(targets) >= 2 {
-			if last := r.normalizeProvenancePath("", targets[len(targets)-1].Path); last != "" {
-				plan.destinations = []string{last}
-				plan.sources = nil
-				for _, target := range targets[:len(targets)-1] {
-					plan.sources = appendUniqueProvenanceStrings(plan.sources, r.normalizeProvenancePath("", target.Path))
-				}
-			}
-		}
-		urls, err := r.lookupCustodyURLs(ctx, plan.sources)
+// beginFileTransfer reads where the source came from. The returned function
+// gives that origin to the destination and takes it from a source that is gone.
+func (r *programRun) beginFileTransfer(ctx context.Context, transfer evidence.FileTransfer) (func(sourceGone bool), error) {
+	source, destination := r.normalizeProvenancePath("", transfer.From), r.normalizeProvenancePath("", transfer.To)
+	var urls []string
+	folder := false
+	if destination != "" {
+		files, isFolder, err := transferredFiles(transfer.From)
 		if err != nil {
-			return nativeFileCustody{}, err
+			return nil, err
 		}
-		plan.urls = urls
+		folder = isFolder
+		names := make([]string, len(files))
+		for i, file := range files {
+			names[i] = r.normalizeProvenancePath("", file)
+		}
+		if urls, err = r.lookupCustodyURLs(ctx, names); err != nil {
+			return nil, err
+		}
 	}
-	return plan, nil
+	return func(sourceGone bool) {
+		if sourceGone && source != destination {
+			r.clearCustodyFile(source)
+		}
+		switch {
+		case destination == "":
+		case folder:
+			r.addCustodyTree(destination, urls)
+		case len(urls) > 0:
+			r.addCustodyFile(destination, urls)
+		default:
+			r.clearCustodyFile(destination)
+		}
+	}, nil
 }
 
-func (p nativeFileCustody) apply(run *programRun) {
-	if p.custody == toolcontract.FileCustodyRemove || p.custody == toolcontract.FileCustodyMove {
-		for _, source := range p.sources {
-			if !slices.Contains(p.destinations, source) {
-				run.clearCustodyFile(source)
-			}
+// transferredFiles lists the source itself and, for a folder, all that is in it.
+func transferredFiles(source string) (files []string, folder bool, err error) {
+	err = filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if path == source && errors.Is(err, fs.ErrNotExist) {
+			return nil // The operation reports a missing source in its own words.
 		}
-	}
-	for _, destination := range p.destinations {
-		if len(p.urls) > 0 {
-			run.addCustodyFile(destination, p.urls)
-		} else {
-			run.clearCustodyFile(destination)
+		if err != nil {
+			return err
 		}
-	}
-}
-
-func (r *programRun) invokeWithFileCustody(ctx context.Context, action string, targets []commandprogram.PathTarget, invoke func() (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
-	plan, err := r.prepareNativeFileCustody(ctx, action, targets)
-	if err != nil {
-		result := ownerFailure(err)
-		result.EffectCertainty = toolcontract.EffectNone
-		return result, err
-	}
-	result, err := invoke()
-	if err == nil && result.Status == 0 {
-		plan.apply(r)
-	}
-	return result, err
+		folder = folder || entry.IsDir()
+		files = append(files, path)
+		return nil
+	})
+	return files, folder, err
 }

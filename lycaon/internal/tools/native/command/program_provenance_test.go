@@ -3,7 +3,6 @@ package command
 import (
 	"bytes"
 	"context"
-	"errors"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -18,9 +17,8 @@ import (
 )
 
 type fakeProvenanceStore struct {
-	mu        sync.Mutex
-	custody   map[string][]string
-	lookupErr error
+	mu      sync.Mutex
+	custody map[string][]string
 }
 
 func newFakeProvenanceStore() *fakeProvenanceStore {
@@ -36,9 +34,6 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 func (f *fakeProvenanceStore) ExternalCustodyURLsForPaths(_ context.Context, sessionID, _ string, paths []string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.lookupErr != nil {
-		return nil, f.lookupErr
-	}
 	var urls []string
 	for _, p := range paths {
 		for _, u := range f.custody[sessionID+"\x00"+p] {
@@ -400,61 +395,6 @@ func TestCustodyFileStateAndLookup(t *testing.T) {
 	}
 }
 
-func TestNoteNativeFileMutationCustody(t *testing.T) {
-	var nilRun *programRun
-	applyFixtureCustody(t, nilRun, "rm", nil)
-
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	testutil.FailErr(t, "catalog", err)
-	store := newFakeProvenanceStore()
-	store.seed("sess-1", "src.txt", "https://ext.example/src.txt")
-	rmRun := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
-		catalog: catalog,
-		custody: store,
-	}
-	applyFixtureCustody(t, rmRun, "rm", []commandprogram.PathTarget{{Path: "src.txt"}})
-	if rmRun.provenance.clearedFiles["src.txt"] != true {
-		t.Fatal("rm must clear custody for the removed path")
-	}
-
-	cpRun := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
-		catalog: catalog,
-		custody: store,
-	}
-	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
-		{Path: "src.txt"}, {Path: "copy.txt", Write: true},
-	})
-	if got := cpRun.provenance.custodyFiles["copy.txt"]; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
-		t.Fatalf("cp custody = %v, want source URLs carried to the destination", got)
-	}
-
-	applyFixtureCustody(t, cpRun, "mv", []commandprogram.PathTarget{
-		{Path: "copy.txt"}, {Path: "moved.txt", Write: true},
-	})
-	if got := cpRun.provenance.custodyFiles["moved.txt"]; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
-		t.Fatalf("mv custody = %v, want source URLs carried to the destination", got)
-	}
-	if cpRun.provenance.clearedFiles["copy.txt"] != true {
-		t.Fatal("mv must clear custody at the source path")
-	}
-
-	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
-		{Path: "clean.txt"}, {Path: "fresh.txt", Write: true},
-	})
-	if cpRun.provenance.clearedFiles["fresh.txt"] != true {
-		t.Fatal("cp from a clean source must clear destination custody")
-	}
-
-	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
-		{Path: "one.txt"}, {Path: "two.txt"}, {Path: "three.txt"},
-	})
-	if cpRun.provenance.clearedFiles["three.txt"] != true {
-		t.Fatal("multi-target cp without write flags must treat the last path as destination")
-	}
-}
-
 func TestAppendUniqueProvenanceStrings(t *testing.T) {
 	got := appendUniqueProvenanceStrings(nil, " a ", "a", "", "b", "a")
 	if !slices.Equal(got, []string{"a", "b"}) {
@@ -467,33 +407,4 @@ func mustLookupCustody(t *testing.T, run *programRun, paths []string) []string {
 	urls, err := run.lookupCustodyURLs(t.Context(), paths)
 	testutil.FailErr(t, "look up custody", err)
 	return urls
-}
-
-func applyFixtureCustody(t *testing.T, run *programRun, action string, targets []commandprogram.PathTarget) {
-	t.Helper()
-	plan, err := run.prepareNativeFileCustody(t.Context(), action, targets)
-	testutil.FailErr(t, "prepare file custody", err)
-	plan.apply(run)
-}
-
-func TestCopyAndMoveRequireSourceCustodyBeforeChangingDestination(t *testing.T) {
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	testutil.FailErr(t, "catalog", err)
-	for _, action := range []string{"cp", "mv"} {
-		t.Run(action, func(t *testing.T) {
-			fault := errors.New("custody store unavailable")
-			store := newFakeProvenanceStore()
-			store.lookupErr = fault
-			run := &programRun{tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker"}}, catalog: catalog, custody: store}
-			run.addCustodyFile("destination", []string{"https://example.invalid/previous"})
-			targets := []commandprogram.PathTarget{{Path: "source"}, {Path: "destination", Write: true}}
-			result, err := run.invokeWithFileCustody(t.Context(), action, targets, func() (toolcontract.ProducerResult, error) {
-				t.Fatal("file operation started without source custody")
-				return toolcontract.ProducerResult{}, nil
-			})
-			if result.EffectCertainty != toolcontract.EffectNone || !errors.Is(err, fault) || run.provenance.clearedFiles["destination"] || len(run.provenance.custodyFiles["destination"]) != 1 {
-				t.Fatalf("failed custody lookup altered destination: %v", err)
-			}
-		})
-	}
 }

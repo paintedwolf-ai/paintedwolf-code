@@ -80,6 +80,31 @@ func ReportContentFlow(ctx context.Context, flow ContentFlow) {
 	}
 }
 
+// FileTransfer is a file or folder that an operation is about to copy or move
+// to To, or to remove when To is empty.
+type FileTransfer struct {
+	From, To string
+}
+
+type fileTransferObserverKey struct{}
+
+// WithFileTransferObserver attaches the reader of a file's origin to ctx. It
+// reads the origin before the operation starts, and the function it returns
+// records the finished operation.
+func WithFileTransferObserver(ctx context.Context, begin func(FileTransfer) (func(sourceGone bool), error)) context.Context {
+	return context.WithValue(ctx, fileTransferObserverKey{}, begin)
+}
+
+// BeginFileTransfer reads the origin of what an operation is about to put
+// somewhere else. The operation may start only when that succeeds, and calls
+// the returned function once the files are in place.
+func BeginFileTransfer(ctx context.Context, transfer FileTransfer) (func(sourceGone bool), error) {
+	if begin, ok := ctx.Value(fileTransferObserverKey{}).(func(FileTransfer) (func(sourceGone bool), error)); ok {
+		return begin(transfer)
+	}
+	return func(bool) {}, nil
+}
+
 // ReportExchangeProvenance notifies any observer attached to ctx.
 func ReportExchangeProvenance(ctx context.Context, p ExchangeProvenance) {
 	if ctx == nil {
