@@ -52,14 +52,14 @@ func currentScannerFaultIdentity(ctx context.Context, registry scanbase.CodeScan
 		}
 		return "contract:" + contract.IdentityDigest(), nil
 	}
-	selected, err := scanbase.ListSelectedScanners(ctx, registry, canonical, categories...)
-	if err != nil {
-		return "", err
-	}
+	selected, unread := scanbase.ListSelectedScanners(ctx, registry, canonical, categories...)
 	for _, meta := range selected {
 		if meta.ID == scannerID {
 			return "contract:" + meta.Contract.IdentityDigest(), nil
 		}
+	}
+	if unread != nil {
+		return "", unread
 	}
 	return "unselected:" + strings.TrimSpace(scannerID), nil
 }

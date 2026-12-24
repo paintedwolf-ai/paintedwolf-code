@@ -42,6 +42,8 @@ type CodeScanner interface {
 type CodeScannerRegistry interface {
 	Register(s CodeScanner) error
 	Get(id string) (CodeScanner, error)
+	// List returns the selected scanners. An error says that more may be
+	// selected than could be read.
 	List(categories ...api.ScanCategory) ([]ScannerMeta, error)
 	RunBest(ctx context.Context, categories []api.ScanCategory, req ScanRequest) (*scanoutput.Result, error)
 }
@@ -52,7 +54,9 @@ type ProjectScannerRegistry interface {
 	ListForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) ([]ScannerMeta, error)
 }
 
-// Project-aware registries resolve project selection; other registries use device selection.
+// ListSelectedScanners asks project-aware registries for the project's selection
+// and others for the device's. With an error, a scanner that is missing from the
+// list may still be selected.
 func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, projectDir string, categories ...api.ScanCategory) ([]ScannerMeta, error) {
 	if projectRegistry, ok := registry.(ProjectScannerRegistry); ok {
 		return projectRegistry.ListForProject(ctx, projectDir, categories...)
@@ -60,17 +64,27 @@ func ListSelectedScanners(ctx context.Context, registry CodeScannerRegistry, pro
 	return registry.List(categories...)
 }
 
+// RequireSelectedScanners returns at least one selected scanner of the
+// categories, or says why there is none.
+func RequireSelectedScanners(ctx context.Context, registry CodeScannerRegistry, projectDir string, categories ...api.ScanCategory) ([]ScannerMeta, error) {
+	selected, err := ListSelectedScanners(ctx, registry, projectDir, categories...)
+	if len(selected) > 0 {
+		return selected, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, categories)
+}
+
 // SelectedScannerContract resolves the selected scanner definition.
 func SelectedScannerContract(ctx context.Context, registry CodeScannerRegistry, projectDir, scannerID string, categories ...api.ScanCategory) (scancatalog.ScannerContract, error) {
 	id := strings.TrimSpace(scannerID)
-	selected, err := ListSelectedScanners(ctx, registry, projectDir, categories...)
-	if err != nil {
-		return scancatalog.ScannerContract{}, err
-	}
-	if id == "" && len(selected) == 1 {
+	selected, unread := ListSelectedScanners(ctx, registry, projectDir, categories...)
+	if id == "" && len(selected) == 1 && unread == nil {
 		id = selected[0].ID
 	}
-	if id == "" {
+	if id == "" && unread == nil {
 		return scancatalog.ScannerContract{}, scancatalog.NewConfigFaultError(
 			"", scancatalog.ConfigFaultInvalidContract,
 			fmt.Sprintf("scanner contract: scanner id required for %d selected scanners", len(selected)), nil,
@@ -93,6 +107,9 @@ func SelectedScannerContract(ctx context.Context, registry CodeScannerRegistry, 
 			)
 		}
 		return meta.Contract, nil
+	}
+	if unread != nil {
+		return scancatalog.ScannerContract{}, unread
 	}
 	return scancatalog.ScannerContract{}, scancatalog.NewConfigFaultError(
 		id, scancatalog.ConfigFaultScannerNotSelected,
