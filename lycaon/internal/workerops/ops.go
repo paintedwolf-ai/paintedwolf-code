@@ -114,8 +114,9 @@ type Service struct {
 	// Release makes a round's job, enqueued held, claimable once the round
 	// is recorded.
 	Release func(ctx context.Context, jobID string) error
-	// WakeParked settles a parked round's wait because an instruction
-	// arrived; the worker resumes and reads it at its next model call.
+	// WakeParked ends the wait of a round that is parked with an unread
+	// instruction; the worker resumes and reads it at its next model call. It
+	// decides from the stored state, so it is asked after every instruction.
 	WakeParked func(ctx context.Context, jobID string) error
 
 	// locks serializes operations on one worker so admission and result
@@ -142,6 +143,14 @@ func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name s
 		return Snapshot{}, err
 	}
 	return s.Reader.Read(ctx, actor, w)
+}
+
+func (s *Service) resolveForStop(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
+	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return s.Reader.forStop().Read(ctx, actor, w)
 }
 
 // Instruct queues an instruction for a running round, or starts a new round
@@ -212,10 +221,8 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			return Receipt{}, err
 		}
 		latest, _ := snap.Latest()
-		if snap.Facts.Latest != nil && snap.Facts.Latest.Parked {
-			if err := s.WakeParked(ctx, latest.JobID); err != nil {
-				return Receipt{}, err
-			}
+		if err := s.WakeParked(ctx, latest.JobID); err != nil {
+			return Receipt{}, err
 		}
 		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
 	}
@@ -288,6 +295,9 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 			if r.Ordinal == m.RoundOrdinal {
 				receipt.JobID = r.JobID
 			}
+		}
+		if err := s.WakeParked(ctx, receipt.JobID); err != nil {
+			return Receipt{}, false, err
 		}
 		return receipt, true, nil
 	}
@@ -465,12 +475,12 @@ type Stop struct {
 // cancelled, which settles it, and the worker is closed; a planned worker is
 // closed.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
-	snap, err := s.resolve(ctx, actor, name)
+	snap, err := s.resolveForStop(ctx, actor, name)
 	if err != nil {
 		return Stop{}, err
 	}
 	defer s.lockWorker(snap.Worker.ID)()
-	if snap, err = s.resolve(ctx, actor, name); err != nil {
+	if snap, err = s.resolveForStop(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
 	out := Stop{Worker: snap.Worker.Name}

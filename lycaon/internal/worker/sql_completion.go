@@ -164,6 +164,17 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
 	completedAt := timelayout.Format(time.Now().UTC())
+	job, err := q.GetWorkerJob(ctx, claimed.ID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	unread, keepWorkspace, err := s.unreadParts(ctx, tx, job)
+	if err != nil {
+		return false, err
+	}
 	var resultJSON sql.NullString
 	ownerExists, err := q.WorkerJobHasParentSession(ctx, claimed.ID)
 	if err != nil {
@@ -174,6 +185,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		if err != nil {
 			return false, err
 		}
+		partial.UnreadFacts = unread
 		resultJSON, err = db.MarshalJSON(partial)
 		if err != nil {
 			return false, err
@@ -185,6 +197,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		FailureJson:    failureJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
 		KeptCheckpoint: keptCheckpoint,
+		KeepWorkspace:  keepWorkspace,
 		ID:             claimed.ID,
 		ClaimToken:     db.NullString(claimed.ClaimToken),
 	})

@@ -163,6 +163,7 @@ export function workerStoreFingerprint(worker: WorkerTask): string {
     worker.child_session_id ?? "",
     worker.parent_session_id ?? "",
     worker.result?.status ?? "",
+    worker.result?.unread_facts?.join() ?? "",
     worker.failure?.code ?? "",
     worker.failure?.message ?? "",
     worker.error ?? "",

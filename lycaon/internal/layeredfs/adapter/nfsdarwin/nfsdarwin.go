@@ -282,26 +282,26 @@ func (a *Adapter) Probe(ctx context.Context, probeCfg adapter.ProbeConfig) (adap
 	if a.cfg.HostOS != "darwin" {
 		res.ReasonCode = adapter.ReasonUnsupportedPlatform
 		res.Diagnostic = fmt.Sprintf("nfsdarwin requires darwin host, got %s", a.cfg.HostOS)
-		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if strings.EqualFold(strings.TrimSpace(probeCfg.ConfinementContext), string(adapter.ReasonConfinementUnavailable)) {
 		res.ReasonCode = adapter.ReasonConfinementUnavailable
 		res.Diagnostic = "required mount confinement context is unavailable"
-		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if a.cfg.ConfinementCheckFn == nil {
 		res.ReasonCode = adapter.ReasonConfinementUnavailable
 		res.Diagnostic = "no confinement check is configured, so direct backing denial cannot be established"
-		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if cErr := a.cfg.ConfinementCheckFn(ctx, probeCfg); cErr != nil {
 		res.ReasonCode, res.Diagnostic = adapter.ReasonConfinementUnavailable, cErr.Error()
 		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: cErr}
 	}
 	res.BackingDenialVerified = true
-	if info, err := os.Stat(a.cfg.MountNFSBin); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+	if err := adapter.CheckMountHelper(a.cfg.MountNFSBin); err != nil {
 		res.ReasonCode = adapter.ReasonHelperMissing
-		res.Diagnostic = fmt.Sprintf("mount_nfs binary unavailable at %s: %v", a.cfg.MountNFSBin, err)
+		res.Diagnostic = "mount_nfs: " + err.Error()
 		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: err}
 	}
 
@@ -351,9 +351,14 @@ func (a *Adapter) Probe(ctx context.Context, probeCfg adapter.ProbeConfig) (adap
 	}
 	res.WriteExercised = true
 
-	if trunkRaw, tErr := os.ReadFile(filepath.Join(trunkDir, "probe.txt")); tErr != nil || string(trunkRaw) != "seed\n" {
+	trunkRaw, tErr := os.ReadFile(filepath.Join(trunkDir, "probe.txt"))
+	if tErr != nil {
+		res.ReasonCode, res.Diagnostic = adapter.ReasonProbeReadWriteFailed, tErr.Error()
+		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: tErr}
+	}
+	if string(trunkRaw) != "seed\n" {
 		res.ReasonCode, res.Diagnostic = adapter.ReasonBackingConfinementFailed, "trunk file mutated during probe"
-		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic}
+		return res, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "probe", ReasonCode: res.ReasonCode, Diagnostic: res.Diagnostic, Cause: adapter.ErrRefused}
 	}
 	if a.cfg.ConfinementVerifyFn != nil {
 		if vErr := a.cfg.ConfinementVerifyFn(ctx, prep); vErr != nil {

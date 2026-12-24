@@ -6419,6 +6419,7 @@ export interface components {
             read_omitted?: number;
             changed_paths?: string[];
             changed_omitted?: number;
+            missing_work?: components["schemas"]["WorkerMissingWork"];
             /** @description Repo-relative paths the worker's live round holds with handoff_reserve. */
             reservations?: string[];
         };
@@ -11059,6 +11060,8 @@ export interface components {
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
             /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
             report_evaluated?: boolean;
+            /** @description Parts of a failed or stopped worker's stored record that could not be read when its round ended. */
+            unread_facts?: ("scope" | "files" | "result" | "failure" | "workspace" | "landing" | "prerequisites" | "times")[];
         };
         /**
          * @description Where a worker job runs.
@@ -17532,6 +17535,18 @@ export interface components {
          * @enum {string}
          */
         WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering";
+        /** @description Changes that may be missing from a worker's workspace after an interruption. */
+        WorkerMissingWork: {
+            /** @description Changed paths that were not saved when the round was interrupted. */
+            paths?: string[];
+            paths_omitted?: number;
+            /** @description Some or all of the paths could not be determined. */
+            paths_unknown?: boolean;
+            /** @description Whether changes are missing could not be read. */
+            unread?: boolean;
+            /** @description Local folders that hold copies of the unsaved changes. */
+            folders?: string[];
+        };
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -35967,6 +35982,7 @@ export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
+export type WorkerMissingWork = components["schemas"]["WorkerMissingWork"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];

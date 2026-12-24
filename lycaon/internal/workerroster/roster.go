@@ -52,6 +52,8 @@ type Row struct {
 	Result   *Result
 	Read     Paths
 	Changed  Paths
+	// Missing is set when an interruption may have left changes out of the latest round's workspace.
+	Missing *api.WorkerMissingWork
 
 	asked    *api.WorkerDecisionRequest
 	askedJob string
@@ -91,6 +93,7 @@ type Source struct {
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
 	ChangedSummary func(jobID string) (*api.ChangedPathSummary, bool)
+	MissingWork    func(ctx context.Context, jobID string) (*api.WorkerMissingWork, error)
 }
 
 // Build returns the roster for a coordinator session, bounded to MaxRows.
@@ -128,6 +131,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 			ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount,
 			ReadPaths: row.Read.Shown, ReadOmitted: row.Read.Omitted,
 			ChangedPaths: row.Changed.Shown, ChangedOmitted: row.Changed.Omitted,
+			MissingWork: row.Missing,
 		}
 		if row.Result != nil {
 			w.ResultHandle = row.Result.Handle
@@ -227,6 +231,11 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	if latest, has := snap.Latest(); has {
 		row.LatestJobID = latest.JobID
 		row.Round = int(latest.Ordinal)
+		if s.MissingWork != nil {
+			if row.Missing, err = s.MissingWork(ctx, latest.JobID); err != nil {
+				return Row{}, err
+			}
+		}
 		if s.Reader.Jobs != nil {
 			if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil {
 				row.ParkedReason = job.ParkedReason
@@ -444,6 +453,9 @@ func (r Roster) Vars() []map[string]any {
 			"shelve_reason": row.ShelveReason,
 			"read":          row.Read.Shown, "read_omitted": row.Read.Omitted,
 			"changed": row.Changed.Shown, "changed_omitted": row.Changed.Omitted,
+		}
+		if row.Missing != nil {
+			m["missing_work"] = row.Missing.Vars()
 		}
 		if row.Result != nil {
 			m["result_handle"] = row.Result.Handle

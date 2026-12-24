@@ -37,6 +37,12 @@ components:
         report_evaluated:
           type: boolean
           description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
+        unread_facts:
+          type: array
+          items:
+            type: string
+            enum: [scope, files, result, failure, workspace, landing, prerequisites, times]
+          description: Parts of a failed or stopped worker's stored record that could not be read when its round ended.
     WorkerPolicyFeedback:
       x-go-generate: true
       description: Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -511,6 +517,31 @@ components:
       - volume_not_identified
       - placement_folder_not_private
       - volume_ignores_ownership
+    WorkerMissingWork:
+      x-go-generate: true
+      type: object
+      description: Changes that may be missing from a worker's workspace after an interruption.
+      additionalProperties: false
+      properties:
+        paths:
+          type: array
+          items:
+            type: string
+          description: Changed paths that were not saved when the round was interrupted.
+        paths_omitted:
+          type: integer
+          minimum: 0
+        paths_unknown:
+          type: boolean
+          description: Some or all of the paths could not be determined.
+        unread:
+          type: boolean
+          description: Whether changes are missing could not be read.
+        folders:
+          type: array
+          items:
+            type: string
+          description: Local folders that hold copies of the unsaved changes.
     WorkspacePreparation:
       x-go-generate: true
       type: object

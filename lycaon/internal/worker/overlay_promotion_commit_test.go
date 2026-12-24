@@ -236,7 +236,7 @@ func (f *overlaySQLFixture) seedPendingWorker(
 		t.Fatalf("claimed %q, want %q", claimed.ID, jobID)
 	}
 
-	branch := filepath.Join(f.dataDir, "worker-branches", jobID)
+	branch := filepath.Join(f.dataDir, "worker-branches", "project", jobID)
 	overlayCopyDirFiles(t, f.primary, branch)
 	baselinePath := testbaseline.Durable(t, rootID, f.sqlDB, jobID, f.primary)
 	testbaseline.RecordBranch(t, rootID, f.primary, branch)
@@ -708,15 +708,15 @@ type overlayOutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *overlayOutcomeTracker) TaskByID(id string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := o.queue.Get(id)
-	if !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false
+func (o *overlayOutcomeTracker) TaskByID(ctx context.Context, id string) (workeroutcomes.SummaryInput, bool, error) {
+	task, ok, err := o.queue.ReadTask(ctx, id)
+	if err != nil || !ok {
+		return workeroutcomes.SummaryInput{}, false, err
 	}
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
-	}, true
+	}, true, nil
 }
 
 func (o *overlayOutcomeTracker) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
@@ -1387,7 +1387,7 @@ func TestBaselineManifestRetentionAndDeletionRefCount(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim 1", err)
 
-	branch := filepath.Join(f.dataDir, "worker-branches", jobID)
+	branch := filepath.Join(f.dataDir, "worker-branches", "project", jobID)
 	overlayCopyDirFiles(t, f.primary, branch)
 	baselinePath := testbaseline.Durable(t, "root", f.sqlDB, jobID, f.primary)
 	testbaseline.RecordBranch(t, "root", f.primary, branch)

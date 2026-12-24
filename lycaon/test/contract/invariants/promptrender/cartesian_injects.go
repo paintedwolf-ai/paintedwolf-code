@@ -207,6 +207,12 @@ func runCoordinatorInjectRenders(
 					{Name: "w-parked-sub", Agent: "implementer", State: workerstate.Working, Reason: workerstate.ReasonParked, ParkedReason: "awaiting input"},
 					{Name: "w-parked", Agent: "implementer", State: workerstate.Working, Reason: workerstate.ReasonParked},
 					{Name: "w-idle", Agent: "implementer", State: workerstate.Idle},
+					{Name: "w-unread", Agent: "implementer", State: workerstate.Working, Missing: &api.WorkerMissingWork{Unread: true}},
+					{Name: "w-interrupted", Agent: "implementer", State: workerstate.Working, Missing: &api.WorkerMissingWork{
+						Paths: []string{"a.go", "b.go"}, PathsOmitted: 1, PathsUnknown: true, Folders: []string{"/data/kept-1", "/data/kept-2"},
+					}},
+					{Name: "w-interrupted-named", Agent: "implementer", State: workerstate.Working, Missing: &api.WorkerMissingWork{Paths: []string{"a.go"}}},
+					{Name: "w-interrupted-unknown", Agent: "implementer", State: workerstate.Working, Missing: &api.WorkerMissingWork{PathsUnknown: true}},
 				}}.Vars(),
 			},
 			{

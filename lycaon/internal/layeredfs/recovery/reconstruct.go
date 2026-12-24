@@ -41,6 +41,9 @@ func verifyChainReconstructible(
 	finalPath := filepath.Join(cpDir, "manifest.json")
 	tmpPath := filepath.Join(cpDir, "manifest.json.tmp")
 	if _, err := os.Stat(finalPath); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return checkpoint.Manifest{}, checkpointFault(ErrIncompleteCheckpoint, checkpointID, err)
+		}
 		if _, tErr := os.Stat(tmpPath); tErr == nil {
 			return checkpoint.Manifest{}, fmt.Errorf("%w: %s has only uncommitted manifest.json.tmp", ErrIncompleteCheckpoint, checkpointID)
 		}
@@ -52,14 +55,14 @@ func verifyChainReconstructible(
 		if errors.Is(err, checkpoint.ErrMissingBaseBlob) || errors.Is(err, checkpoint.ErrCorruptBlob) {
 			return checkpoint.Manifest{}, fmt.Errorf("%w: %w", ErrMissingRetainedObject, err)
 		}
-		return checkpoint.Manifest{}, fmt.Errorf("%w: %w", ErrIncompleteCheckpoint, err)
+		return checkpoint.Manifest{}, checkpointFault(ErrIncompleteCheckpoint, checkpointID, err)
 	}
 
 	for _, e := range m.Entries {
 		for _, cb := range e.CandidateBases {
 			if cb.Kind == layeredfs.EntryRegular && cb.SHA256 != "" {
 				if _, bErr := c.cfg.CheckpointStore.VerifyBlob(cb.SHA256, cb.Size); bErr != nil {
-					return checkpoint.Manifest{}, fmt.Errorf("%w: candidate base %s: %w", ErrMissingRetainedObject, cb.SHA256, bErr)
+					return checkpoint.Manifest{}, checkpointFault(ErrMissingRetainedObject, "candidate base "+cb.SHA256, bErr)
 				}
 			}
 		}
@@ -71,10 +74,41 @@ func verifyChainReconstructible(
 
 	for _, parentID := range m.ParentCheckpoints {
 		if _, pErr := verifyChainReconstructible(ctx, c, parentID, visiting); pErr != nil {
+			if errors.Is(pErr, ErrCheckpointUnread) {
+				return checkpoint.Manifest{}, pErr
+			}
 			return checkpoint.Manifest{}, fmt.Errorf("%w: parent %s: %w", ErrParentCheckpointNotFound, parentID, pErr)
 		}
 	}
 	return m, nil
+}
+
+// checkpointFault says why part of a checkpoint cannot be used. Only what its files show makes it
+// unusable; after any other error the next read can still find it whole.
+func checkpointFault(unusable error, part string, err error) error {
+	if shownByFiles(err) {
+		return fmt.Errorf("%w: %s: %w", unusable, part, err)
+	}
+	return fmt.Errorf("%w: %s: %w", ErrCheckpointUnread, part, err)
+}
+
+func shownByFiles(err error) bool {
+	return slices.ContainsFunc([]error{
+		fs.ErrNotExist, checkpoint.ErrCheckpointNotFound, checkpoint.ErrInvalidManifest,
+		checkpoint.ErrMissingBaseBlob, checkpoint.ErrCorruptBlob, privategit.ErrCorruptObjectStore,
+	}, func(shown error) bool { return errors.Is(err, shown) })
+}
+
+// CheckpointUnusable reports that a checkpoint was read and cannot be rebuilt, by any later attempt
+// either.
+func CheckpointUnusable(err error) bool {
+	switch {
+	case errors.Is(err, ErrCheckpointUnread):
+		return false
+	case errors.Is(err, ErrMissingRetainedObject), errors.Is(err, ErrParentCheckpointNotFound), errors.Is(err, ErrNoValidCheckpoint):
+		return true
+	}
+	return errors.Is(err, ErrIncompleteCheckpoint) && shownByFiles(err)
 }
 
 func verifyCheckpointGitObjects(ctx context.Context, c *Coordinator, pg checkpoint.PrivateGitSnapshot) error {
@@ -99,7 +133,7 @@ func verifyCheckpointGitObjects(ctx context.Context, c *Coordinator, pg checkpoi
 			Refs:         pg.Refs,
 		}
 		if err := c.cfg.GitManager.VerifyCheckpointHistory(ctx, st); err != nil {
-			return fmt.Errorf("%w: git history unreachable: %w", ErrMissingRetainedObject, err)
+			return checkpointFault(ErrMissingRetainedObject, "git history", err)
 		}
 	}
 	return nil
@@ -129,7 +163,7 @@ func openCheckpointChainLayers(ctx context.Context, c *Coordinator, checkpointID
 			}
 			layer, err := c.cfg.CheckpointStore.OpenParentLayer(id)
 			if err != nil {
-				return err
+				return checkpointFault(ErrIncompleteCheckpoint, id, err)
 			}
 			layers = append(layers, layer)
 			manifests = append(manifests, m)
@@ -284,7 +318,7 @@ func applyRegularEntryToView(
 	}
 	raw, err := c.cfg.CheckpointStore.ReadBlob(e.Final.SHA256)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMissingRetainedObject, err)
+		return checkpointFault(ErrMissingRetainedObject, e.Path.Rel, err)
 	}
 	mode := e.Final.Mode.Perm()
 	if mode == 0 {

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -18,6 +18,8 @@ type Workspaces interface {
 	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	EvictWorkerBranch(ctx context.Context, branchRoot string) error
+	// BranchUsable reports whether a branch's tree is there or can be rebuilt.
+	BranchUsable(branchRoot string) (bool, error)
 }
 
 var (
@@ -96,7 +98,7 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		if err != nil {
 			return Binding{}, err
 		}
-		if ok {
+		if ok && req.Facts.HasLane {
 			current.Action = ActionSubject
 			return current, nil
 		}
@@ -165,15 +167,25 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, err
 	}
 	previous := Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration}
-	// A replay after the switch committed returns that switch instead of
-	// preparing an orphan view.
-	source := req.Facts.LastResultID
-	if hadLane && source != "" && latest.SourceResultID == source {
+	source, op := req.Facts.LastResultID, req.Op
+	generation := previous.Generation + 1
+	viewID := workeridentity.LaneName(req.WorkerID, generation)
+	switch {
+	case !req.Facts.HasLane:
+		if req.Facts.LastChange.IsUnsettled() {
+			// The new lane still holds the result, so its landing or rejection has to switch it.
+			source = ""
+		}
+		if hadLane {
+			// This operation may have recorded the lane that was lost.
+			op.ID += ":" + viewID
+		}
+	case hadLane && source != "" && latest.SourceResultID == source:
+		// A replay after the switch committed returns that switch instead of
+		// preparing an orphan view.
 		previous.Action = sel.Action
 		return previous, nil
 	}
-	generation := previous.Generation + 1
-	viewID := laneViewID(req.WorkerID, generation)
 	releasePrep, err := workspace.AcquireBranchPreparation(ctx, viewID)
 	if err != nil {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
@@ -201,7 +213,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
 		return Binding{}, ErrClosed
 	}
-	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
+	if _, err := s.records.RecordPreparation(ctx, req.Actor, op, req.WorkerID, workerrecords.Preparation{
 		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
 	}); err != nil {
 		return Binding{}, err
@@ -221,8 +233,4 @@ func (s *Service) current(ctx context.Context, actor workerrecords.Actor, worker
 		return Binding{}, false, err
 	}
 	return Binding{Root: prep.PreparationRef, Generation: prep.BindingGeneration}, true, nil
-}
-
-func laneViewID(workerID string, generation int64) string {
-	return strings.TrimSpace(workerID) + "." + strconv.FormatInt(generation, 10)
 }

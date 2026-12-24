@@ -274,6 +274,16 @@ func (s *Store) RoundByJob(ctx context.Context, jobID string) (Round, bool, erro
 	return roundFromRow(r), true, nil
 }
 
+// RoundOfLostLane names the round whose lane was lost, and that lane, when jobID's round began in
+// the lane that replaced it.
+func (s *Store) RoundOfLostLane(ctx context.Context, jobID string) (lostJobID, laneRoot string, ok bool, err error) {
+	row, err := s.q.GetRoundOfLostLane(ctx, strings.TrimSpace(jobID))
+	if db.IsNoRows(err) {
+		return "", "", false, nil
+	}
+	return row.JobID, row.PreparationRef, err == nil, err
+}
+
 // LatestRoundJob is the job of the latest round of the worker that ran jobID,
 // or jobID itself when it ran no worker round: a long-lived producer is ready
 // on its latest round.

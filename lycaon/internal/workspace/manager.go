@@ -372,7 +372,7 @@ func BranchViewKind(branchRoot string) string {
 func absDir(dir string) (string, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
-		return "", fmt.Errorf("project dir required")
+		return "", fmt.Errorf("%w: project dir required", ErrInvalidLayout)
 	}
 	return filepath.Abs(dir)
 }

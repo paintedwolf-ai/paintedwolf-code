@@ -33,6 +33,7 @@ templates:
   survey/jq-zoom: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/source-remove-permanent: structural_guidance
+  utility/worker-stopped-unread: structural_guidance
   agents-md: structural_inject
   blueprint: structural_inject
   execution-state: structural_inject

@@ -12,13 +12,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (*api.WorkerTask, api.WorkerMergeStatus, bool) {
+func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (*api.WorkerTask, api.WorkerMergeStatus, bool, error) {
 	task := claimed
 	if !task.EffectiveScope().IsWrite() {
-		return task, "", false
+		return task, "", false, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		if loaded, ok := b.store.getTask(ctx, claimed.ID); ok && loaded != nil {
+		loaded, ok, err := b.store.readTask(ctx, claimed.ID)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if ok {
 			loaded.ClaimToken = claimed.ClaimToken
 			task = loaded
 		}
@@ -26,19 +30,19 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 	layeredDiverges, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
 	switch {
 	case api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision:
-		return task, "", false
+		return task, "", false, nil
 	case layeredHandled && layeredDiverges:
-		return task, api.WorkerMergeStatusPending, false
+		return task, api.WorkerMergeStatusPending, false, nil
 	case layeredHandled:
-		return task, api.WorkerMergeStatusAborted, true
+		return task, api.WorkerMergeStatusAborted, true, nil
 	case session.OverlayAwaitingPromote(ctx, task):
-		return task, api.WorkerMergeStatusPending, false
+		return task, api.WorkerMergeStatusPending, false, nil
 	case b.overlayDivergesFromProject(ctx, task):
 		workerWorkspaceLog.Warn("write overlay retained despite empty baseline diff",
 			"job_id", claimed.ID, "branch_root", strings.TrimSpace(task.WorkspaceRoot))
-		return task, api.WorkerMergeStatusPending, false
+		return task, api.WorkerMergeStatusPending, false, nil
 	default:
-		return task, api.WorkerMergeStatusAborted, true
+		return task, api.WorkerMergeStatusAborted, true, nil
 	}
 }
 
@@ -49,7 +53,8 @@ func (b *BranchService) keptCheckpoint(ctx context.Context, task *api.WorkerTask
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return ""
 	}
-	if _, status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); status != api.WorkerMergeStatusPending {
+	// The workspace is known here, so this reads no job.
+	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
 		return ""
 	}
 	published, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
@@ -78,7 +83,10 @@ type branchCompletion struct {
 }
 
 func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (branchCompletion, error) {
-	task, mergeStatus, teardown := b.resolveWriteCompletionTarget(ctx, claimed, result)
+	task, mergeStatus, teardown, err := b.resolveWriteCompletionTarget(ctx, claimed, result)
+	if err != nil {
+		return branchCompletion{}, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
+	}
 	overlayPath, checkpointID := "", ""
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.

@@ -23,6 +23,10 @@ import (
 type jobs map[string]*api.WorkerTask
 
 func (j jobs) Get(id string) (*api.WorkerTask, bool) { t, ok := j[id]; return t, ok }
+func (j jobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j.Get(id)
+	return task, ok, nil
+}
 
 type decisions map[string]api.WorkerDecisionRequest
 

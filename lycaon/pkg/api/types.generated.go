@@ -1540,11 +1540,12 @@ type BoardWorker struct {
 	// Worker messages not yet delivered to a coordinator turn.
 	UnreadMessageCount int `json:"unread_message_count,omitempty"`
 	// Most recent activity timestamp for recency ordering.
-	UpdatedAt      string   `json:"updated_at,omitempty"`
-	ReadPaths      []string `json:"read_paths,omitempty"`
-	ReadOmitted    int      `json:"read_omitted,omitempty"`
-	ChangedPaths   []string `json:"changed_paths,omitempty"`
-	ChangedOmitted int      `json:"changed_omitted,omitempty"`
+	UpdatedAt      string             `json:"updated_at,omitempty"`
+	ReadPaths      []string           `json:"read_paths,omitempty"`
+	ReadOmitted    int                `json:"read_omitted,omitempty"`
+	ChangedPaths   []string           `json:"changed_paths,omitempty"`
+	ChangedOmitted int                `json:"changed_omitted,omitempty"`
+	MissingWork    *WorkerMissingWork `json:"missing_work,omitempty"`
 	// Repo-relative paths the worker's live round holds with handoff_reserve.
 	Reservations []string `json:"reservations,omitempty"`
 }
@@ -13355,6 +13356,19 @@ func (v WorkerListResponse) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// WorkerMissingWork Changes that may be missing from a worker's workspace after an interruption.
+type WorkerMissingWork struct {
+	// Changed paths that were not saved when the round was interrupted.
+	Paths        []string `json:"paths,omitempty"`
+	PathsOmitted int      `json:"paths_omitted,omitempty"`
+	// Some or all of the paths could not be determined.
+	PathsUnknown bool `json:"paths_unknown,omitempty"`
+	// Whether changes are missing could not be read.
+	Unread bool `json:"unread,omitempty"`
+	// Local folders that hold copies of the unsaved changes.
+	Folders []string `json:"folders,omitempty"`
+}
+
 // WorkerPolicyFeedback Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
 type WorkerPolicyFeedback struct {
 	Code    string            `json:"code"`
@@ -13414,6 +13428,8 @@ type WorkerResult struct {
 	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
+	// Parts of a failed or stopped worker's stored record that could not be read when its round ended.
+	UnreadFacts []string `json:"unread_facts,omitempty"`
 }
 
 // WorkerResultBriefingTarget

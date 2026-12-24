@@ -89,7 +89,7 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if r.deps.Workers.Cancel != nil {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
-	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords})
+	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords, MissingWork: r.deps.Workers.Queue.Branches.MissingWork})
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {
@@ -269,6 +269,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Touches:        r.deps.Sessions.Manager.Workers.Workspaces.Touches,
 		Shown:          shown,
 		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
+		MissingWork:    r.deps.Workers.Queue.Branches.MissingWork,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
 	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)

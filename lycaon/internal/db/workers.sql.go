@@ -457,6 +457,33 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 	return i, err
 }
 
+const getRoundOfLostLane = `-- name: GetRoundOfLostLane :one
+SELECT prior.job_id, lost.preparation_ref
+FROM worker_rounds r
+JOIN worker_rounds prior ON prior.worker_id = r.worker_id AND prior.ordinal = r.ordinal - 1
+JOIN worker_workspace_preparations lane ON lane.worker_id = r.worker_id
+  AND lane.created_at >= r.created_at AND (r.settled_at IS NULL OR lane.created_at <= r.settled_at)
+JOIN worker_workspace_preparations lost ON lost.worker_id = lane.worker_id AND lost.generation = lane.generation - 1
+WHERE r.job_id = ?
+  AND (lane.source_result_id IS NULL OR lane.source_result_id IS lost.source_result_id)
+ORDER BY lane.generation LIMIT 1
+`
+
+type GetRoundOfLostLaneRow struct {
+	JobID          string `json:"job_id"`
+	PreparationRef string `json:"preparation_ref"`
+}
+
+// The round before the job's, whose lane was lost, when the job's round began in the lane that
+// replaced it. A lane that follows a landing or a rejection names that result; one that replaces a
+// lost lane names no result, or the one the lost lane already followed.
+func (q *Queries) GetRoundOfLostLane(ctx context.Context, jobID string) (GetRoundOfLostLaneRow, error) {
+	row := q.db.QueryRowContext(ctx, getRoundOfLostLane, jobID)
+	var i GetRoundOfLostLaneRow
+	err := row.Scan(&i.JobID, &i.PreparationRef)
+	return i, err
+}
+
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
@@ -1580,6 +1607,60 @@ func (q *Queries) ListUnaccountedWorkerResultJobs(ctx context.Context, arg ListU
 			return nil, err
 		}
 		items = append(items, job_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnreadRoundInstructions = `-- name: ListUnreadRoundInstructions :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+FROM worker_rounds r
+JOIN workers w ON w.id = r.worker_id
+JOIN worker_messages m ON m.worker_id = r.worker_id AND m.round_ordinal = r.ordinal
+WHERE r.job_id = ?1 AND m.recipient_role = 'worker'
+  AND m.seq > COALESCE(r.instruction_last_seq, 0)
+  AND m.seq > COALESCE((
+      SELECT MAX(md.delivered_through_seq)
+      FROM worker_message_deliveries md
+      WHERE md.worker_id = w.id AND md.recipient_session_id = w.child_session_id
+  ), 0)
+ORDER BY m.seq
+`
+
+// What a job's round was sent after its prompt and no request to its worker has carried.
+func (q *Queries) ListUnreadRoundInstructions(ctx context.Context, jobID string) ([]WorkerMessages, error) {
+	rows, err := q.db.QueryContext(ctx, listUnreadRoundInstructions, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerMessages
+	for rows.Next() {
+		var i WorkerMessages
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkerID,
+			&i.Seq,
+			&i.SenderRole,
+			&i.SenderID,
+			&i.RecipientRole,
+			&i.RoundOrdinal,
+			&i.Body,
+			&i.ArtifactRef,
+			&i.ReplyToSeq,
+			&i.NeedsReply,
+			&i.OperationID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

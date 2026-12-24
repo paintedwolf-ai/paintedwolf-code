@@ -40,13 +40,15 @@ func (q *SQLQueue) ListBySession(ctx context.Context, projectID, sessionID strin
 	return tasks, err
 }
 
+func (q *SQLQueue) ListReadable(ctx context.Context, scope JobScope, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	tasks, err := q.store.ListReadable(ctx, scope, status...)
+	q.Branches.decorateWorkspacePreparations(tasks)
+	return tasks, err
+}
+
 // ListByWorkflowRunID returns tasks bound to a workflow run.
 func (q *SQLQueue) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return q.store.ListByWorkflowRunID(ctx, runID, status...)
-}
-
-func (q *SQLQueue) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return q.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
 func (q *SQLQueue) ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -101,8 +103,8 @@ func (q *SQLQueue) Get(jobID string) (*api.WorkerTask, bool) {
 	return q.Lookup(ctx, jobID)
 }
 
-// ReadTask loads the persisted task for workspace admission. Only an absent job
-// row returns false with no error; failures loading its scope remain errors.
+// ReadTask loads the persisted task for a decision that lasts. Only an absent
+// job row returns false with no error; Get reports a failed read the same way.
 func (q *SQLQueue) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()

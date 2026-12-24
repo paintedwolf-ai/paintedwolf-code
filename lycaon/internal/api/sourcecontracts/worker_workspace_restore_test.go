@@ -173,6 +173,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 		SnapshotComplete: true,
 	}))
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID:        filepath.Base(goneBranch),
 		AgentType: "implementer",
 		Prompt:    "gone", Brief: "gone", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: goneBranch,
@@ -233,7 +234,7 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
-		ID:        "job-opaque-restore", Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
+		ID:        filepath.Base(branchRoot), Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branchRoot,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
