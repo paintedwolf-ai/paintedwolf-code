@@ -200,7 +200,7 @@
       "summary": "{{ tool }} received a {{ paintedwolf.type }} step{% if paintedwolf.index %} (actions[{{ paintedwolf.index }}]){% endif %} with fields it does not read: {{ paintedwolf.unused_fields }}."
     },
     "CAPTURE_DOWNLOAD_DIR_DENIED": {
-      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user for a destination",
+      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} for a destination",
       "category": "recoverable",
       "emit": "guard:visual_capture",
       "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
@@ -1086,7 +1086,7 @@
       "summary": "The bundled Git engine is unavailable."
     },
     "GIT_INTERNALS_WRITE_DENIED": {
-      "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user to apply `.git` changes in their terminal; do not retry the write",
+      "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to apply `.git` changes in their terminal; do not retry the write",
       "category": "recoverable",
       "emit": "guard:git_internals_write",
       "summary": "Cannot write {{ paintedwolf.path }} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools."
@@ -1128,7 +1128,7 @@
       "summary": "The Git remote's host was not authorized."
     },
     "GIT_REPO_CONFIG_UNSAFE": {
-      "branch_instruction": "Report the refusal to the user; do not retry the git tool for this repository",
+      "branch_instruction": "Report the refusal to the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %}; do not retry the git tool for this repository",
       "category": "recoverable",
       "emit": "guard:git_repo_config",
       "summary": "Cannot run git here — this repository's own config declares commands the app will not run ({{ paintedwolf.keys }})."
@@ -1977,7 +1977,7 @@
       "summary": "The answer used markdown image syntax with {{ paintedwolf.offender_count }} visual artifact id(s) as the URL. Bare UUIDs in markdown are not resolved — that renders as a broken image."
     },
     "PROCESS_NOT_OWNED": {
-      "branch_instruction": "Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user to stop it themselves.",
+      "branch_instruction": "Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to stop it themselves.",
       "category": "policy",
       "emit": "guard:host_process",
       "summary": "The target process was not started by this session."
@@ -2439,7 +2439,7 @@
       "summary": "The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}."
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
-      "branch_instruction": "Ask the person to export the needed content or change the app settings.",
+      "branch_instruction": "Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.",
       "category": "control-plane",
       "emit": "guard:sandbox_control_plane",
       "summary": "This operation would reach the app's own state through {{ paintedwolf.path }}."
