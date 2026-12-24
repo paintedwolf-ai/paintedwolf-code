@@ -532,7 +532,7 @@ with open("/workspace/m.txt", "w") as f:
 						AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
 						StepHook: func(ctx context.Context, step string) error {
 							if step == "after_db_save:"+firstName {
-								// Concurrent external write bumps second root AFTER preflight and AFTER first root commits.
+								// Concurrent external write bumps second root after preflight and after the first root commits.
 								r, rErr := shell.Run(ctx, shell.Invocation{
 									Args:        []string{rootsMap[secondName], "INSERT INTO t VALUES(99,'concurrent')"},
 									Broker:      b,

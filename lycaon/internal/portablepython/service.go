@@ -488,7 +488,6 @@ type ToolRequest struct {
 	SubmittedScript string
 	Module          string
 	CLI             string
-	consoleEntry    string
 	CWD             string
 	Args            []string
 	Env             map[string]string
@@ -636,6 +635,7 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		}, nil
 	}
 
+	var consoleEntry string
 	if req.Mode == pythonruntime.ModeCLI {
 		root, err := os.OpenRoot(filepath.Join(s.imageDir, s.catalogManifest.PackagesRoot))
 		if err != nil {
@@ -648,9 +648,9 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		if diagnostic != nil {
 			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: policycode.CommandOperandInvalid, Reason: diagnostic.Message}}, nil
 		}
-		req.consoleEntry = entry
+		consoleEntry = entry
 	}
-	return s.executeToolInvocation(ctx, req, execID)
+	return s.executeToolInvocation(ctx, req, execID, consoleEntry)
 }
 
 func resolveEvidenceSinks(req ToolRequest) (
@@ -674,7 +674,7 @@ func resolveEvidenceSinks(req ToolRequest) (
 	return admEvidence, memAdm, docEvidence, memDoc
 }
 
-func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID, consoleEntry string) (*ToolResponse, error) {
 	admEvidence, memAdm, docEvidence, memDoc := resolveEvidenceSinks(req)
 
 	// Apply production default limits whenever any limit field is unset.
@@ -774,7 +774,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Script:        req.Script,
 		Module:        req.Module,
 		CLI:           req.CLI,
-		ConsoleEntry:  req.consoleEntry,
+		ConsoleEntry:  consoleEntry,
 		CWD:           guestCWD,
 		Args:          req.Args,
 		Env:           req.Env,
