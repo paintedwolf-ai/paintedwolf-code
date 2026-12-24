@@ -7,14 +7,12 @@ import (
 	"io"
 	"math"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -23,7 +21,10 @@ const (
 	healthSampleSecondsEnv      = "PW_TEST_HEALTH_SAMPLE_SECONDS"
 	waitAdvisoryPrefix          = "wait advisory: "
 	waitAdvisoryRecordType      = "wait_advisory"
-	maxWaitAdvisoryFieldBytes   = 120
+	unspecifiedWaitStep         = "unspecified_wait"
+	unknownWaitTest             = "unknown_test"
+	maxWaitTestIDBytes          = 120
+	maxWaitStepIDBytes          = 64
 	defaultHealthSampleInterval = 30 * time.Second
 	minHealthSampleInterval     = time.Millisecond
 )
@@ -190,43 +191,54 @@ func writePendingWaits(w io.Writer) {
 	}
 }
 
-var (
-	ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	controlCharRepl   = regexp.MustCompile(`[\x00-\x1f\x7f]+`)
-	spaceRunPattern   = regexp.MustCompile(`\s+`)
-	urlPattern        = regexp.MustCompile(`https?://\S+`)
-	authSchemePattern = regexp.MustCompile(`(?i)\b(?:bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{4,}`)
-	kvSecretPattern   = regexp.MustCompile(`(?i)\b(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|auth(?:orization)?|credential|cookie|session[_-]?key)\s*[:=]\s*\S+`)
-	knownTokenPattern = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|AKIA[0-9A-Z]{16})\b`)
-	unixPathPattern   = regexp.MustCompile(`(^|[\s=:(["'])(/(?:[^\s/"'\x60),;]+/)*[^\s/"'\x60),;]+)`)
-	winPathPattern    = regexp.MustCompile(`\b[A-Za-z]:\\[^\s"'\x60),;]+`)
-)
-
-func sanitizeWaitField(raw string, maxBytes int) string {
-	cleaned := ansiEscapePattern.ReplaceAllString(raw, "")
-	cleaned = controlCharRepl.ReplaceAllString(cleaned, " ")
-	cleaned = urlPattern.ReplaceAllString(cleaned, "[redacted]")
-	cleaned = authSchemePattern.ReplaceAllString(cleaned, "[redacted]")
-	cleaned = kvSecretPattern.ReplaceAllString(cleaned, "[redacted]")
-	cleaned = knownTokenPattern.ReplaceAllString(cleaned, "[redacted]")
-	cleaned = unixPathPattern.ReplaceAllString(cleaned, "${1}[redacted]")
-	cleaned = winPathPattern.ReplaceAllString(cleaned, "[redacted]")
-	cleaned = strings.TrimSpace(spaceRunPattern.ReplaceAllString(cleaned, " "))
-	return clampUTF8(cleaned, maxBytes)
+// isSafeWaitStep reports whether step is a bounded static identifier token
+// (lowercase ASCII letter followed by lowercase letters, digits, '_', '-', or '.').
+// Arbitrary prose, spaces, paths, or dynamic values are omitted rather than scrubbed.
+func isSafeWaitStep(step string) bool {
+	if len(step) == 0 || len(step) > maxWaitStepIDBytes {
+		return false
+	}
+	if step[0] < 'a' || step[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(step); i++ {
+		c := step[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if !isLower && !isDigit && c != '_' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
-func clampUTF8(text string, limit int) string {
-	if limit <= 0 || len(text) <= limit {
-		return text
+// safeWaitTest returns the top-level Go test function identifier, omitting any
+// dynamic subtest suffix after '/'. Unsupported names fall back to unknownWaitTest.
+func safeWaitTest(raw string) string {
+	base, _, _ := strings.Cut(raw, "/")
+	if len(base) == 0 || len(base) > maxWaitTestIDBytes {
+		return unknownWaitTest
 	}
-	if limit <= 3 {
-		return text[:limit]
+	first := base[0]
+	if !((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z')) {
+		return unknownWaitTest
 	}
-	cut := limit - 3
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
-		cut--
+	for i := 1; i < len(base); i++ {
+		c := base[i]
+		isAlpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+		isDigit := c >= '0' && c <= '9'
+		if !isAlpha && !isDigit && c != '_' {
+			return unknownWaitTest
+		}
 	}
-	return text[:cut] + "..."
+	return base
+}
+
+func safeWaitStep(raw string) string {
+	if isSafeWaitStep(raw) {
+		return raw
+	}
+	return unspecifiedWaitStep
 }
 
 type waitAdvisoryRecord struct {
@@ -240,8 +252,8 @@ func formatWaitAdvisory(entry pendingWaitEntry) string {
 	payload, err := json.Marshal(waitAdvisoryRecord{
 		Type: waitAdvisoryRecordType,
 		ID:   entry.id,
-		Test: sanitizeWaitField(entry.test, maxWaitAdvisoryFieldBytes),
-		Step: sanitizeWaitField(entry.step, maxWaitAdvisoryFieldBytes),
+		Test: safeWaitTest(entry.test),
+		Step: safeWaitStep(entry.step),
 	})
 	if err != nil {
 		return ""

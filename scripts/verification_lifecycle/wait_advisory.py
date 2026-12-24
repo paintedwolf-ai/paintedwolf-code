@@ -1,4 +1,4 @@
-"""Bounded, sanitized early wait advisories emitted by supervised Go test binaries."""
+"""Bounded structured early wait advisories emitted by supervised Go test binaries."""
 
 import json
 from pathlib import Path
@@ -10,26 +10,25 @@ SAMPLE_ENV = "PW_TEST_HEALTH_SAMPLE_SECONDS"
 PREFIX = "wait advisory: "
 RECORD_TYPE = "wait_advisory"
 
-MAX_FIELD_BYTES = 120
+UNSPECIFIED_STEP = "unspecified_wait"
+UNKNOWN_TEST = "unknown_test"
+UNKNOWN_STAGE = "unknown_stage"
+UNKNOWN_PACKAGE = "unknown_package"
+
+MAX_TEST_BYTES = 120
+MAX_STEP_BYTES = 64
 MAX_STAGE_BYTES = 64
+MAX_PACKAGE_BYTES = 120
 MAX_LINE_BYTES = 8192
 MAX_ADVISORIES_PER_BINARY = 64
 MAX_STAGE_ADVISORIES = 32
 MAX_STATUS_ADVISORIES = 16
 
-_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
-_SPACES = re.compile(r"\s+")
-_URL = re.compile(r"https?://\S+")
-_AUTH_SCHEME = re.compile(r"\b(?:bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{4,}", re.IGNORECASE)
-_KV_SECRET = re.compile(
-    r"\b(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|"
-    r"auth(?:orization)?|credential|cookie|session[_-]?key)\s*[:=]\s*\S+",
-    re.IGNORECASE,
-)
-_KNOWN_TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|AKIA[0-9A-Z]{16})\b")
-_UNIX_PATH = re.compile(r"(^|[\s=:(\[\"'])(/(?:[^\s/\"'`\),;]+/)*[^\s/\"'`\),;]+)")
-_WIN_PATH = re.compile(r"\b[A-Za-z]:\\[^\s\"'`\),;]+")
+# Strict static identifier grammars; unsupported detail is omitted rather than scrubbed.
+_TEST_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,119}$")
+_STEP_ID = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+_STAGE_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_PACKAGE_ID = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 
 
 def advisory_path(events_path):
@@ -38,28 +37,31 @@ def advisory_path(events_path):
     return path.with_name(path.name.removesuffix("-events.jsonl") + "-wait-advisories.jsonl")
 
 
-def clamp_utf8(text, limit):
-    encoded = text.encode("utf-8", "replace")
-    if limit <= 0 or len(encoded) <= limit:
-        return text
-    if limit <= 3:
-        return encoded[:limit].decode("utf-8", "ignore")
-    return encoded[: limit - 3].decode("utf-8", "ignore") + "..."
+def safe_test_id(value):
+    """Return the static top-level Go test identifier, omitting any dynamic subtest suffix."""
+    if not isinstance(value, str):
+        return UNKNOWN_TEST
+    base = value.split("/", 1)[0]
+    return base if _TEST_ID.fullmatch(base) else UNKNOWN_TEST
 
 
-def sanitize_field(value, limit=MAX_FIELD_BYTES):
-    """Strip control bytes and redact paths, URLs, and credential-like values."""
-    text = str(value)
-    text = _ANSI_ESCAPE.sub("", text)
-    text = _CONTROL.sub(" ", text)
-    text = _URL.sub("[redacted]", text)
-    text = _AUTH_SCHEME.sub("[redacted]", text)
-    text = _KV_SECRET.sub("[redacted]", text)
-    text = _KNOWN_TOKEN.sub("[redacted]", text)
-    text = _UNIX_PATH.sub(r"\1[redacted]", text)
-    text = _WIN_PATH.sub("[redacted]", text)
-    text = _SPACES.sub(" ", text).strip()
-    return clamp_utf8(text, limit)
+def safe_step_id(value):
+    """Return a bounded static wait-step identifier, or UNSPECIFIED_STEP for unsupported detail."""
+    if not isinstance(value, str):
+        return UNSPECIFIED_STEP
+    return value if _STEP_ID.fullmatch(value) else UNSPECIFIED_STEP
+
+
+def safe_stage_id(value):
+    if not isinstance(value, str):
+        return UNKNOWN_STAGE
+    return value if _STAGE_ID.fullmatch(value) else UNKNOWN_STAGE
+
+
+def safe_package_id(value):
+    if not isinstance(value, str) or len(value) > MAX_PACKAGE_BYTES:
+        return UNKNOWN_PACKAGE
+    return value if _PACKAGE_ID.fullmatch(value) else UNKNOWN_PACKAGE
 
 
 def parse_line(raw_line):
@@ -82,11 +84,12 @@ def parse_line(raw_line):
     step = payload.get("step")
     if type(wait_id) is not int or wait_id < 0 or not isinstance(test, str) or not isinstance(step, str):
         return None
-    clean_test = sanitize_field(test, MAX_FIELD_BYTES)
-    clean_step = sanitize_field(step, MAX_FIELD_BYTES)
-    if not clean_test or not clean_step:
-        return None
-    return {"type": RECORD_TYPE, "wait_id": wait_id, "test": clean_test, "step": clean_step}
+    return {
+        "type": RECORD_TYPE,
+        "wait_id": wait_id,
+        "test": safe_test_id(test),
+        "step": safe_step_id(step),
+    }
 
 
 def build_record(parsed, *, stage, package, workers, observed_at=None):
@@ -94,22 +97,22 @@ def build_record(parsed, *, stage, package, workers, observed_at=None):
     worker_count = workers if type(workers) is int and workers > 0 else 1
     return {
         "type": RECORD_TYPE,
-        "stage": sanitize_field(stage, MAX_STAGE_BYTES),
-        "package": sanitize_field(package, MAX_FIELD_BYTES),
+        "stage": safe_stage_id(stage),
+        "package": safe_package_id(package),
         "workers": worker_count,
         "wait_id": parsed["wait_id"],
-        "test": sanitize_field(parsed["test"], MAX_FIELD_BYTES),
-        "step": sanitize_field(parsed["step"], MAX_FIELD_BYTES),
+        "test": safe_test_id(parsed["test"]),
+        "step": safe_step_id(parsed["step"]),
         "observed_at": round(time.time() if observed_at is None else observed_at, 3),
     }
 
 
 def format_progress_line(record):
     """One bounded progress line under the existing test execution framing prefix."""
-    stage = sanitize_field(record.get("stage", ""), MAX_STAGE_BYTES) or "stage"
-    package = sanitize_field(record.get("package", ""), MAX_FIELD_BYTES)
-    test = sanitize_field(record.get("test", ""), MAX_FIELD_BYTES)
-    step = sanitize_field(record.get("step", ""), MAX_FIELD_BYTES)
+    stage = safe_stage_id(record.get("stage", ""))
+    package = safe_package_id(record.get("package", ""))
+    test = safe_test_id(record.get("test", ""))
+    step = safe_step_id(record.get("step", ""))
     workers = record.get("workers", 1)
     return f"test execution: {stage}: wait advisory: {package} {test}: {step} (workers {workers})"
 

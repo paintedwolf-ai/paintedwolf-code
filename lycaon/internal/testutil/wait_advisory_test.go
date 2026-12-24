@@ -161,43 +161,45 @@ func TestWaitTrackingStaysOutsideSynctestBubbles(t *testing.T) {
 	<-bubbleDone
 }
 
-func TestWaitAdvisorySanitizesSentinelsAndPreservesSubtestNames(t *testing.T) {
-	sentinels := []string{
-		"SENTINEL_BEARER_9911",
-		"SENTINEL_TOKEN_8822",
-		"SENTINEL_URL_PASS_7733",
-		"SENTINEL_GH_6644",
-		"/Users/alice/private/sentinel.key",
-		`C:\Users\alice\sentinel.pem`,
-		"--- FAIL: TestInjected",
-	}
-	rawStep := "await /Users/alice/private/sentinel.key C:\\Users\\alice\\sentinel.pem " +
-		"https://user:SENTINEL_URL_PASS_7733@example.invalid/secret " +
-		"Bearer SENTINEL_BEARER_9911 token=SENTINEL_TOKEN_8822 ghp_SENTINEL_GH_6644 " +
-		"\x1b[31m\n--- FAIL: TestInjected " + strings.Repeat("x", 200)
+func TestWaitAdvisoryOmitsUnsupportedDetailAndUnrecognizableSentinels(t *testing.T) {
+	// An unrecognizable plain sentinel (not matching any secret or path format) placed in
+	// dynamic step text or a dynamic subtest name must never reach advisory output.
+	const sentinel = "quokka_mango_7419"
 
 	line := formatWaitAdvisory(pendingWaitEntry{
 		id:   7,
-		test: "TestParent/subtest_case",
-		step: rawStep,
+		test: "TestParent/" + sentinel,
+		step: "waiting for " + sentinel + "\n--- FAIL: TestInjected",
 	})
 	if strings.Count(line, "\n") != 1 {
 		t.Fatalf("advisory must be a single line: %q", line)
 	}
-	for _, sentinel := range sentinels[:len(sentinels)-1] {
-		if strings.Contains(line, sentinel) {
-			t.Fatalf("sentinel %q leaked in %q", sentinel, line)
-		}
+	if strings.Contains(line, sentinel) {
+		t.Fatalf("unrecognizable sentinel %q leaked in %q", sentinel, line)
+	}
+	if strings.Contains(line, "TestInjected") {
+		t.Fatalf("injected failure text leaked in %q", line)
 	}
 	records := parseAdvisoryLines(t, line)
 	if len(records) != 1 {
 		t.Fatalf("records = %d, want 1", len(records))
 	}
-	if records[0].Test != "TestParent/subtest_case" {
-		t.Fatalf("subtest name was altered: %q", records[0].Test)
+	if records[0].Test != "TestParent" {
+		t.Fatalf("test = %q, want static top-level TestParent", records[0].Test)
 	}
-	if len(records[0].Step) > maxWaitAdvisoryFieldBytes {
-		t.Fatalf("step length %d exceeds %d", len(records[0].Step), maxWaitAdvisoryFieldBytes)
+	if records[0].Step != unspecifiedWaitStep {
+		t.Fatalf("step = %q, want %q for unsupported detail", records[0].Step, unspecifiedWaitStep)
+	}
+
+	// Overlong step identifiers are also omitted rather than truncated into partial dynamic text.
+	overlong := formatWaitAdvisory(pendingWaitEntry{
+		id:   8,
+		test: "TestValid",
+		step: "step_" + strings.Repeat("a", maxWaitStepIDBytes),
+	})
+	overlongRecs := parseAdvisoryLines(t, overlong)
+	if len(overlongRecs) != 1 || overlongRecs[0].Step != unspecifiedWaitStep {
+		t.Fatalf("overlong step = %+v, want %q", overlongRecs, unspecifiedWaitStep)
 	}
 }
 

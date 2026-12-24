@@ -254,10 +254,12 @@ import (
 )
 
 func TestFixture(t *testing.T) {
-	defer testutil.TrackWait(t, "session_idle_publication")()
-	testutil.WaitFor(t, "release_barrier", func() bool {
-		_, err := os.Stat(os.Getenv("FIXTURE_RELEASE"))
-		return err == nil
+	t.Run("quokka_mango_7419", func(t *testing.T) {
+		defer testutil.TrackWait(t, "session_idle_publication")()
+		testutil.WaitFor(t, "dynamic detail quokka_mango_7419", func() bool {
+			_, err := os.Stat(os.Getenv("FIXTURE_RELEASE"))
+			return err == nil
+		})
 	})
 }
 ''')
@@ -276,11 +278,11 @@ func TestFixture(t *testing.T) {
                     continue
                 for item in entry.get("advisories", []):
                     if item.get("code") == "long_lived_wait":
-                        return entry, item
+                        return status, entry, item
             return None
 
         self.await_condition(lambda: observed_advisory() is not None, run)
-        entry, advisory = observed_advisory()
+        status, entry, advisory = observed_advisory()
         directory = Path(entry["directory"])
         # Surfaced live before the stage finishes or writes a final receipt.
         self.assertFalse((directory / "stage-001.json").exists())
@@ -293,8 +295,14 @@ func TestFixture(t *testing.T) {
         ), waits)
         stage_progress = entry["progress"]["stages"]["stage-001"]["wait_advisories"]
         self.assertTrue(stage_progress)
-        self.assertIn("wait advisory: fixture/good TestFixture: session_idle_publication",
-                      (directory / "batch.log").read_text(errors="replace"))
+        batch_log = (directory / "batch.log").read_text(errors="replace")
+        self.assertIn("wait advisory: fixture/good TestFixture: session_idle_publication", batch_log)
+        # Unrecognizable sentinel from dynamic subtest and step detail never reaches status, logs, or artifacts.
+        sentinel = "quokka_mango_7419"
+        self.assertNotIn(sentinel, json.dumps(status))
+        self.assertNotIn(sentinel, batch_log)
+        self.assertNotIn(sentinel, (directory / "progress.json").read_text(errors="replace"))
+        self.assertNotIn(sentinel, (directory / "stage-001-wait-advisories.jsonl").read_text(errors="replace"))
 
         self.release.touch()
         self.collect(run)

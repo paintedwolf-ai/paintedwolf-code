@@ -309,19 +309,27 @@ class StageRuntimeTests(unittest.TestCase):
 
 
 class WaitAdvisoryTests(unittest.TestCase):
-    def test_wait_advisory_scanner_handles_split_lines_pressure_and_sentinel_redaction(self):
+    def test_wait_advisory_scanner_handles_split_lines_pressure_and_omits_unrecognizable_sentinels(self):
         from verification_lifecycle import wait_advisory
-        raw_payload = json.dumps({
+        # Plain, non-secret-looking sentinel in dynamic step detail and subtest name.
+        sentinel = "quokka_mango_7419"
+        unsupported_payload = json.dumps({
             "type": "wait_advisory",
             "id": 3,
-            "test": "TestSource/reopen",
-            "step": "await /tmp/secret/sentinel.key https://u:SENTINEL_PASS@example.invalid/x "
-                    "Bearer SENTINEL_BEARER token=SENTINEL_KV ghp_SENTINEL_GH " + "a" * 200,
+            "test": f"TestSource/{sentinel}",
+            "step": f"waiting for {sentinel} in dynamic detail",
+        })
+        supported_payload = json.dumps({
+            "type": "wait_advisory",
+            "id": 4,
+            "test": "TestSource",
+            "step": "source_watch_recovery_after_resync",
         })
         stream = (
             b"normal output line\n"
             + b"x" * (wait_advisory.MAX_LINE_BYTES + 200) + b"\n"
-            + b"\x16wait advisory: " + raw_payload.encode() + b"\r\n"
+            + b"\x16wait advisory: " + unsupported_payload.encode() + b"\r\n"
+            + b"wait advisory: " + supported_payload.encode() + b"\n"
             + b"wait advisory: not-json\n"
         )
         for chunk_size in (1, 7, 64, len(stream)):
@@ -331,18 +339,21 @@ class WaitAdvisoryTests(unittest.TestCase):
                 for idx in range(0, len(stream), chunk_size):
                     found.extend(scanner.feed(stream[idx:idx + chunk_size]))
                 found.extend(scanner.finish())
-                self.assertEqual(len(found), 1)
-                rec = found[0]
-                self.assertEqual(rec["wait_id"], 3)
-                self.assertEqual(rec["test"], "TestSource/reopen")
-                self.assertLessEqual(len(rec["step"].encode()), wait_advisory.MAX_FIELD_BYTES)
-                for sentinel in ("/tmp/secret/sentinel.key", "SENTINEL_PASS", "SENTINEL_BEARER",
-                                 "SENTINEL_KV", "SENTINEL_GH"):
-                    self.assertNotIn(sentinel, rec["step"])
+                self.assertEqual(len(found), 2)
+                first, second = found
+                self.assertEqual(first["wait_id"], 3)
+                self.assertEqual(first["test"], "TestSource")
+                self.assertEqual(first["step"], wait_advisory.UNSPECIFIED_STEP)
+                self.assertEqual(second["test"], "TestSource")
+                self.assertEqual(second["step"], "source_watch_recovery_after_resync")
+                record = wait_advisory.build_record(first, stage="stage-001", package="fixture/source", workers=2)
+                progress_line = wait_advisory.format_progress_line(record)
+                self.assertNotIn(sentinel, json.dumps(record))
+                self.assertNotIn(sentinel, progress_line)
 
         # Output pressure: flood of advisory lines is strictly capped.
         flood = wait_advisory.StreamScanner(max_records=4)
-        line = (b'wait advisory: {"type":"wait_advisory","id":1,"test":"TestFlood","step":"polling"}\n')
+        line = b'wait advisory: {"type":"wait_advisory","id":1,"test":"TestFlood","step":"polling"}\n'
         emitted = flood.feed(line * 20)
         self.assertEqual(len(emitted), 4)
 
