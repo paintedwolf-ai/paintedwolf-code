@@ -26,8 +26,8 @@ INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifac
 func recordsProgram(sql string) string { return `sqlite3 "$db/records.db" "` + sql + `"` }
 
 // One transaction changes the plan and its checks, the program reads them back
-// before and after the commit, and the app's plan is the same one. An unbacked
-// finding beside them refuses all of it. Ask mode keeps its own plan too.
+// before and after the commit, and the app's plan is the same one. An
+// acknowledgement of no known result beside them refuses all of it. Ask mode keeps its own plan too.
 func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 	p := newProgramHost(t)
 	const read = "1|done||\n2|pending|unverified|awaiting_receipt\n"
@@ -42,8 +42,8 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		{name: "in Ask", program: recordsProgram("BEGIN; " + editsPlan + "COMMIT; " + readsPlan), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, plan: edited, stdout: read},
 		{name: "rolled back", program: recordsProgram("BEGIN; " + editsPlan + "ROLLBACK; " + readsPlan), plan: []string{seededPlan}, stdout: "1|pending||\n"},
 		{
-			name: "with an unbacked finding", plan: []string{seededPlan}, code: policycode.FindingUngrounded.String(),
-			program: recordsProgram("BEGIN; " + editsPlan + "INSERT INTO shared_findings(summary, ref) VALUES ('The service answers', 'src/never-read.go'); COMMIT"),
+			name: "with an unknown result", plan: []string{seededPlan}, code: policycode.CommandPlanInvalid.String(),
+			program: recordsProgram("BEGIN; " + editsPlan + "INSERT INTO result_acknowledgements(task_id) VALUES ('no-such-task'); COMMIT"),
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -86,8 +86,16 @@ func (s *SQLStore) appendTx(ctx context.Context, tx *sql.Tx, sessionID, agent, s
 	return seq, true, s.announceTx(ctx, tx, projectID, key, seq)
 }
 
+// FormatFindingID returns the stable finding_id key for a session sequence.
+func FormatFindingID(rootSession string, seq int64) string {
+	return fmt.Sprintf("%s:%d", strings.TrimSpace(rootSession), seq)
+}
+
 // announceTx enqueues one finding's update in the transaction that inserts it.
 func (s *SQLStore) announceTx(ctx context.Context, tx *sql.Tx, projectID, rootSession string, seq int64) error {
+	if seq < 1 {
+		return fmt.Errorf("invalid finding sequence %d", seq)
+	}
 	key := events.PublishKey{
 		Project:        strings.TrimSpace(projectID),
 		Session:        rootSession,

@@ -130,7 +130,6 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		if t.spills != nil {
 			spills = t.spills(spills)
 		}
-		recordCopyState := shell.NewCopyState()
 		// The program's sqlite3 commands share one call, opened by the first.
 		records := sync.OnceValue(func() *shell.RecordRequests {
 			return tc.Host.RecordRequests.In(recordrelations.WriteContextForegroundSQLite).Begin(tc.Identity.ToolCallID)
@@ -175,7 +174,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
-		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, recordCopyState, records)
+		// Every sqlite3 of one command shares it: what one read, none may save.
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue

@@ -44,8 +44,3 @@ func NewNote(summary, body, ref string) (Note, error) {
 	}
 	return n, nil
 }
-
-// FormatFindingID returns the stable finding_id key for a session sequence.
-func FormatFindingID(rootSession string, seq int64) string {
-	return fmt.Sprintf("%s:%d", strings.TrimSpace(rootSession), seq)
-}

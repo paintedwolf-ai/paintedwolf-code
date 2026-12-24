@@ -293,7 +293,10 @@ func OverlayWorkspaceDivergencePaths(ctx context.Context, task *api.WorkerTask, 
 		if err != nil {
 			return nil, err
 		}
-		changed := DiffBranchWorkspaceSnapshot(roots, overlay, projSnap)
+		changed, err := DiffBranchWorkspaceSnapshot(roots, overlay, projSnap)
+		if err != nil {
+			return nil, err
+		}
 		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed), nil
 	}
 	projDir := task.WorkspacePath
@@ -304,18 +307,9 @@ func OverlayWorkspaceDivergencePaths(ctx context.Context, task *api.WorkerTask, 
 	if err != nil {
 		return nil, err
 	}
-	var changed []string
-	if len(projSnap) == 0 {
-		overlaySnap, err := SnapshotWorkspace(overlay)
-		if err != nil {
-			return nil, err
-		}
-		changed = make([]string, 0, len(overlaySnap))
-		for rel := range overlaySnap {
-			changed = append(changed, rel)
-		}
-	} else {
-		changed = DiffWorkspaceSnapshot(overlay, projSnap)
+	changed, err := DiffWorkspaceSnapshot(overlay, projSnap)
+	if err != nil {
+		return nil, err
 	}
 	return promotionstate.FilterOverlayPromoteCandidatePaths(changed), nil
 }

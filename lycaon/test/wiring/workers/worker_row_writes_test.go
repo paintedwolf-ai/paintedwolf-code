@@ -1,46 +1,19 @@
 package workers
 
 import (
-	"context"
-	"database/sql"
-	"maps"
 	"slices"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// rowRecorder is a record service that keeps what each session wrote.
-type rowRecorder struct {
-	mu      sync.Mutex
-	written map[string][]string
-}
-
-func (*rowRecorder) Validate(context.Context, *sql.Tx, recordcommits.Commit, recordcommits.Owed, []recordrelations.WriteRequest) error {
-	return nil
-}
-
-func (r *rowRecorder) Apply(_ context.Context, _ *sql.Tx, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	rows := make([]recordcommits.RowResult, len(requests))
-	for i, request := range requests {
-		id, _ := request.ID.(string)
-		summary, _ := request.Values["summary"].(string)
-		rows[i] = recordcommits.RowResult{Relation: request.Relation, RowID: id, Changed: true}
-		r.written[c.SessionID] = append(r.written[c.SessionID], summary)
-	}
-	return rows, nil
-}
-
 // A worker started the ordinary way has no leg and may have a read scope. It
-// writes its own rows either way, the coordinator does not write a worker's,
+// writes its own rows either way when it has read what they cite, the coordinator does not write a worker's,
 // and each reader is told what its statement does.
 func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 	f := newWorkerFlow(t, "own-rows")
@@ -66,32 +39,18 @@ func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 		}
 		return task.ChildSessionID
 	}
-	insert := func(summary string) string {
-		return `sqlite3 "$db/records.db" "INSERT INTO shared_findings(summary) VALUES ('` + summary + `')"`
+	insert := func(summary, ref string) string {
+		return `sqlite3 "$db/records.db" "INSERT INTO shared_findings(summary, ref) VALUES ('` + summary + `', '` + ref + `')"`
 	}
 
-	// Until a service applies findings, no reader is told to write one.
+	var want []string
 	for agent, profile := range profiles {
-		f.scripts.Push(agent, delivers("complete", "Looked"))
-		f.start("before-"+agent, agent, "Look at main")
-		f.drain()
-		if canWrite(childOf("before-"+agent), profile, recordrelations.SharedFindings, "summary") {
-			t.Errorf("%s is told to write findings that nothing applies", agent)
-		}
-	}
-
-	service, err := recordrelations.WriteService(recordrelations.SharedFindings)
-	testutil.FailErr(t, "service of findings", err)
-	recorder := &rowRecorder{written: map[string][]string{}}
-	testutil.FailErr(t, "bind findings", f.h.Sessions.Records.Bind(service, recorder))
-
-	want := map[string][]string{}
-	for agent, profile := range profiles {
-		f.scripts.Push(agent, commandCall(uuid.NewString(), insert(agent)), delivers("complete", "Wrote a finding"))
+		f.scripts.Push(agent, commandCall(uuid.NewString(), "cat main.go"), commandCall(uuid.NewString(), insert("unread", "never-read.go")),
+			commandCall(uuid.NewString(), insert(agent, "main.go")), delivers("complete", "Wrote a finding"))
 		f.start(agent, agent, "Record what main does")
 		f.drain()
 		session := childOf(agent)
-		want[session] = []string{agent}
+		want = append(want, agent)
 		if !canWrite(session, profile, recordrelations.SharedFindings, "summary") {
 			t.Errorf("%s is not told that it can write findings", agent)
 		}
@@ -106,10 +65,18 @@ func TestEveryWorkerWritesItsOwnRows(t *testing.T) {
 	if !canWrite(f.sess.ID, prompts.CoordinatorProfileID, recordrelations.Workers, "name", "agent_type", "brief") {
 		t.Error("the coordinator is not told that it can start workers")
 	}
-	if out := coordinatorReads(t, f.h, f.scripts, f.sess.ID, insert("coordinator")); out.Status == 0 {
+	if out := coordinatorReads(t, f.h, f.scripts, f.sess.ID, insert("coordinator", "main.go")); out.Status == 0 {
 		t.Errorf("the coordinator wrote a worker's finding: %+v", out)
 	}
-	if !maps.EqualFunc(recorder.written, want, slices.Equal) {
-		t.Errorf("rows written = %v, want %v", recorder.written, want)
+	recorded, err := findings.NewSQLStore(f.h.DB).List(f.ctx, f.sess.ID, 10)
+	testutil.FailErr(t, "list findings", err)
+	var got []string
+	for _, finding := range recorded {
+		got = append(got, finding.Summary)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("findings = %v, want %v", got, want)
 	}
 }
