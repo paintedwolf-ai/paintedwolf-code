@@ -98,12 +98,15 @@ class HostedExecutionTests(unittest.TestCase):
                 launched.append(order)
         self.assertEqual(sorted(p for part in launched for p in part), sorted(names))
         self.assertFalse(set(launched[0]) & set(launched[1]))
-        # Unsharded direct execution preserves caller-supplied package order without reordering.
-        with patch.dict(execution.os.environ, {"PW_GO_SHARD": "", "PW_GO_TIMINGS": str(timings), "GOCACHE": cache}), \
+        # Unsharded direct execution keeps stage package selection without consulting PW_GO_TIMINGS or package_order.
+        unsharded_timings = Path(cache) / "unsharded-timings.json"
+        unsharded_timings.write_text(json.dumps({"./z": 1000, "./a": 1}))
+        with patch.dict(execution.os.environ, {"PW_GO_SHARD": "", "PW_GO_TIMINGS": str(unsharded_timings),
+                                               "GOCACHE": cache}), \
                 patch.object(execution, "digest_command", return_value=["digest"]) as digest, \
                 patch.object(execution, "run_direct", return_value=0):
             self.assertEqual(execution.direct(["test:digest"], ["./z", "./a"], ()), 0)
-            self.assertEqual(digest.call_args.args[1], ["./z", "./a"])
+            self.assertEqual(digest.call_args.args[1], ["./a", "./z"])
 
     def test_direct_empty_share_never_expands_into_default_go_selection(self):
         cache = self.enterContext(tempfile.TemporaryDirectory())
