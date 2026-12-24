@@ -113,7 +113,7 @@ export function cacheBucketCopy(id: string): BucketCopy {
 type ClearTarget = Pick<LocalDataBucketStatus, "id" | "rebuildable">;
 
 export function cacheClearBucketConfirm(bucket: ClearTarget): string {
-  const after = bucket.rebuildable ? "It can be rebuilt later." : "It can’t be restored.";
+  const after = bucket.rebuildable ? "This can be rebuilt later." : "This can’t be rebuilt.";
   return `Clear “${cacheBucketCopy(bucket.id).label}”? ${CACHE_SETTINGS_COPY.durableKeepNote} ${after}`;
 }
 
@@ -125,7 +125,7 @@ export function cacheClearAllConfirm(buckets: readonly ClearTarget[]): string {
   return [
     `${CACHE_SETTINGS_COPY.clearAllLabel}?`,
     section("Can be rebuilt later:", true),
-    section("Can’t be restored:", false),
+    section("Can’t be rebuilt:", false),
     CACHE_SETTINGS_COPY.durableKeepNote,
   ].filter(Boolean).join("\n\n");
 }

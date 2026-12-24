@@ -22,6 +22,7 @@ func TestHarnessModelLimitAuthenticatesAndPreservesAllowance(t *testing.T) {
 	sess, err := sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{}, "project-1")
 	testutil.FailErr(t, "create session", err)
 	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessions}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, server)
 	for _, tc := range []struct {
 		name          string
 		body          string

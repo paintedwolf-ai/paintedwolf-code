@@ -57,8 +57,8 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 			m.Workers.Rejections.SetSources(m.Coordinator.Context.Sessions, tasks)
 		}
 		m.Workspace.BindDatabaseWorkers(tasks)
-		m.Workers.Cards.SetQueue(tasks)
-		m.Workers.Cards.SetInvestigations(tasks, investigations)
+		m.Workers.Cards.SetTasks(tasks)
+		m.Workers.Cards.SetInvestigations(investigations)
 		m.Workers.Summaries.SetTasks(tasks)
 		m.Workers.Results.SetWorkers(tasks)
 		m.Workers.Workspaces.SetTasks(tasks)

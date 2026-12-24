@@ -7539,8 +7539,8 @@ export interface components {
             is_draft: boolean;
             /** @description Durable save-to-folder progress, or null when no transition is active. */
             promotion: components["schemas"]["ProjectPromotion"] | null;
-            /** @description Typed residual state recorded when a completed promotion preserved unowned content at the old draft path. */
-            promotion_residual?: components["schemas"]["ProjectPromotionResidual"] | null;
+            /** @description The project's old draft folder after saving to a folder. Absent once it is known to be gone or empty. */
+            leftover_draft_path?: string;
             /**
              * Format: date-time
              * @description Newest activity_at among the project's sessions; null when it has none.
@@ -14785,14 +14785,8 @@ export interface components {
              * @enum {string}
              */
             recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
-            last_error: string;
             /** Format: date-time */
             updated_at: string;
-        };
-        ProjectPromotionResidual: {
-            /** @enum {string} */
-            code: "unowned_draft_content";
-            path: string;
         };
         ProjectListResponse: {
             projects: components["schemas"]["Project"][];
@@ -36091,7 +36085,6 @@ export type ChatVault = components["schemas"]["ChatVault"];
 export type LockVaultRequest = components["schemas"]["LockVaultRequest"];
 export type LockVaultResponse = components["schemas"]["LockVaultResponse"];
 export type ProjectPromotion = components["schemas"]["ProjectPromotion"];
-export type ProjectPromotionResidual = components["schemas"]["ProjectPromotionResidual"];
 export type ProjectListResponse = components["schemas"]["ProjectListResponse"];
 export type CloneProjectRequest = components["schemas"]["CloneProjectRequest"];
 export type FolderDetectProject = components["schemas"]["FolderDetectProject"];

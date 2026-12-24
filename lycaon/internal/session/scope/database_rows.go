@@ -45,7 +45,10 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 		return databaseAssignment{}, false, err
 	}
 	mode, err := root.WithModeIntent(nil)
-	if err != nil || sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
+	if err != nil {
+		return databaseAssignment{}, false, err
+	}
+	if sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
 		return databaseAssignment{}, false, nil
 	}
 	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
