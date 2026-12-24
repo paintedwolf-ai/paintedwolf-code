@@ -234,23 +234,21 @@ func TestInstructQueuesForARunningRound(t *testing.T) {
 	}
 }
 
-// An instruction to a parked worker settles its wait so it resumes and reads
-// the instruction; one to a running worker only queues.
-func TestInstructWakesAParkedWorker(t *testing.T) {
-	f := newFixture(t)
-	f.job(t, "job-1", api.WorkerStatusRunning, "")
-	_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-	testutil.FailErr(t, "admit", err)
-	_, err = f.instruct(t, "running", workerops.Instruction{Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
-	testutil.FailErr(t, "instruct running", err)
-	if len(f.woken) != 0 {
-		t.Fatalf("a running worker was woken: %v", f.woken)
-	}
-	f.jobs["job-1"].Status = api.WorkerStatusWaiting
-	receipt, err := f.instruct(t, "parked", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
-	testutil.FailErr(t, "instruct parked", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeQueued || len(f.woken) != 1 || f.woken[0] != "job-1" {
-		t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+// The worker can park between the state an instruction reads and the moment it
+// is stored, so every queued instruction asks for the wake.
+func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
+	for _, status := range []api.WorkerStatus{api.WorkerStatusRunning, api.WorkerStatusWaiting} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newFixture(t)
+			f.job(t, "job-1", status, "")
+			_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+			testutil.FailErr(t, "admit", err)
+			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
+			testutil.FailErr(t, "instruct", err)
+			if receipt.Outcome != api.WorkerInstructOutcomeQueued || !reflect.DeepEqual(f.woken, []string{"job-1"}) {
+				t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+			}
+		})
 	}
 }
 
@@ -383,6 +381,118 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	testutil.FailErr(t, "replay queued", err)
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
+	}
+	// The first call may have stopped before it asked.
+	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
+		t.Fatalf("woken = %v", f.woken)
+	}
+}
+
+// refuseOnce makes one step of an instruction fail the first time.
+func (f *fixture) refuseOnce(t *testing.T, step string) {
+	t.Helper()
+	once := func(run func(context.Context, string) error) func(context.Context, string) error {
+		failed := false
+		return func(ctx context.Context, jobID string) error {
+			if !failed {
+				failed = true
+				return errors.New("stopped at " + step)
+			}
+			return run(ctx, jobID)
+		}
+	}
+	switch step {
+	case "":
+	case "release":
+		f.svc.Release = once(f.svc.Release)
+	case "wake":
+		f.svc.WakeParked = once(f.svc.WakeParked)
+	default:
+		_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_step BEFORE INSERT ON `+step+` BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		testutil.FailErr(t, "refuse "+step, err)
+	}
+}
+
+func (f *fixture) accept(t *testing.T) {
+	t.Helper()
+	_, err := f.db.ExecContext(t.Context(), `DROP TRIGGER IF EXISTS refuse_step`)
+	testutil.FailErr(t, "accept writes", err)
+}
+
+// An instruction that stopped at any step ends, when it is sent again, where
+// one that did not stop ends. Sent once more after the worker went on, it
+// changes nothing that came later.
+func TestARepeatedInstructionFinishesWhatTheFirstLeft(t *testing.T) {
+	type end struct {
+		receipt          workerops.Receipt
+		released, woken  string
+		messages, rounds int
+		accounted        string
+	}
+	read := func(t *testing.T, f *fixture, receipt workerops.Receipt) end {
+		t.Helper()
+		e := end{receipt: receipt}
+		if n := len(f.released); n > 0 {
+			e.released = f.released[n-1]
+		}
+		if n := len(f.woken); n > 0 {
+			e.woken = f.woken[n-1]
+		}
+		err := f.db.QueryRowContext(t.Context(), `SELECT (SELECT COUNT(*) FROM worker_messages), (SELECT COUNT(*) FROM worker_rounds),
+			(SELECT COALESCE(GROUP_CONCAT(result_id), '') FROM worker_result_dispositions WHERE accounted_at IS NOT NULL)`).Scan(&e.messages, &e.rounds, &e.accounted)
+		testutil.FailErr(t, "read the end", err)
+		return e
+	}
+	for _, tc := range []struct {
+		state string
+		steps []string
+	}{
+		{"delivered", []string{"", "worker_messages", "worker_rounds", "worker_result_dispositions", "worker_operations", "release"}},
+		{"parked", []string{"", "worker_messages", "worker_operations", "wake"}},
+	} {
+		var want end
+		for _, step := range tc.steps {
+			t.Run(tc.state+"/"+step, func(t *testing.T) {
+				f := newFixture(t)
+				in := workerops.Instruction{Worker: "surveyor", Instructions: "go on with the encoder", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}
+				if tc.state == "delivered" {
+					f.round(t, "job-1", "complete", "")
+				} else {
+					f.job(t, "job-1", api.WorkerStatusWaiting, "")
+					_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
+					testutil.FailErr(t, "admit", err)
+				}
+				f.refuseOnce(t, step)
+				receipt, err := f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-2"))
+				if (err != nil) != (step != "") {
+					t.Fatalf("first call: %v", err)
+				}
+				f.accept(t)
+				if step != "" {
+					receipt, err = f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-2"))
+					testutil.FailErr(t, "the same call again", err)
+				}
+				got := read(t, f, receipt)
+				if step == "" {
+					want = got
+				}
+				if got != want {
+					t.Fatalf("after a stop at %q:\n got %+v\nwant %+v", step, got, want)
+				}
+				if tc.state != "delivered" {
+					return
+				}
+				if got.accounted != "result-job-1" || got.receipt.Accounted != "result-job-1" {
+					t.Fatalf("the answered result is not accounted for: %+v", got)
+				}
+				f.settle(t, "job-2", "complete", "")
+				receipt, err = f.svc.Instruct(t.Context(), f.coord, op("send"), in, f.enqueue("job-3"))
+				testutil.FailErr(t, "the same call after the round ended", err)
+				if late := read(t, f, receipt); late != got {
+					t.Fatalf("a late repeat changed the records:\n got %+v\nwant %+v", late, got)
+				}
+			})
+		}
 	}
 }
 

@@ -84,6 +84,11 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 			}
 			continue
 		}
+		if woken, err := loop.WakeParkedWorker(ctx, lease.WorkerJobID); err != nil {
+			return err
+		} else if woken {
+			continue
+		}
 		triggers := []WaitTrigger{WaitTriggerTimer}
 		var handles []string
 		for _, condition := range lease.Conditions {

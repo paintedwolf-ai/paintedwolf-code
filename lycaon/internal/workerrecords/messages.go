@@ -192,6 +192,13 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 	})
 }
 
+// HasUnreadInstruction reports whether the round a job runs holds an
+// instruction its worker has not been shown.
+func (s *Store) HasUnreadInstruction(ctx context.Context, jobID string) (bool, error) {
+	unread, err := s.q.HasUnreadRoundInstruction(ctx, strings.TrimSpace(jobID))
+	return unread != 0, err
+}
+
 // FramedMessageBytes returns the rendered byte length of m including its
 // delivery framing: optional worker name prefix, sequence label, reply and
 // needs-reply tags, body, and optional artifact reference.

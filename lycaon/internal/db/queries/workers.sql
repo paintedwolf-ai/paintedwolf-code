@@ -189,6 +189,23 @@ JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
 WHERE o.worker_id = sqlc.arg(worker_id) AND o.round = sqlc.arg(round)
 ORDER BY m.seq;
 
+-- name: HasUnreadRoundInstruction :one
+-- Whether the round a job runs holds an instruction that came after its prompt and that no request to
+-- its worker has carried.
+SELECT CAST(EXISTS (
+    SELECT 1
+    FROM worker_rounds r
+    JOIN workers w ON w.id = r.worker_id
+    JOIN worker_messages m ON m.worker_id = r.worker_id AND m.recipient_role = 'worker'
+    WHERE r.job_id = sqlc.arg(job_id) AND r.settled_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM worker_round_openings o
+                      WHERE o.worker_id = r.worker_id AND o.round = r.ordinal AND o.seq = m.seq)
+      AND NOT EXISTS (SELECT 1 FROM worker_message_reads d
+                      WHERE d.worker_id = r.worker_id AND d.seq = m.seq AND d.reader_session_id = w.child_session_id)
+      AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b
+                      WHERE b.worker_id = r.worker_id AND b.seq = m.seq AND b.reader_session_id = w.child_session_id)
+) AS INTEGER) AS unread;
+
 -- name: UpdateWorkerProfile :execrows
 UPDATE workers SET agent_type = sqlc.arg(agent_type), scope_mode = sqlc.arg(scope_mode), charter_json = sqlc.arg(charter_json),
     updated_at = sqlc.arg(updated_at)
