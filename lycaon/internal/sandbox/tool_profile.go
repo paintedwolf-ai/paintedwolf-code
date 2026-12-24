@@ -49,6 +49,15 @@ type ToolProfile struct {
 	RootRelations             []string
 }
 
+// AllowsRecordKind reports whether the profile's records declaration includes kind.
+// An omitted records field (nil) allows all five closed record kinds.
+func (p ToolProfile) AllowsRecordKind(kind recordrelations.Kind) bool {
+	if p.Records == nil {
+		return recordrelations.ValidKind(kind)
+	}
+	return slices.Contains(p.Records, kind)
+}
+
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
 // over patterns; sticky wins over deferred when both patterns match.
 func (p ToolProfile) ToolDeferred(toolName string) bool {

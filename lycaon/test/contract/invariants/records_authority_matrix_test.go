@@ -305,12 +305,15 @@ func independentWriteOracle(
 	if !admits(*matchedOp) {
 		return false, recordrelations.ReasonReadOnlyMode, nil
 	}
-	if deniedKinds[rel.Kind] {
-		if !(rel.Kind == recordrelations.CoordinationKind && tc.topology.IsWorker && !matchedOp.OpensNewRound) {
-			return false, recordrelations.ReasonRoleDenied, nil
-		}
+	// Under a coordination rule an open topology keeps its records, and a new
+	// round goes to its service, which names the rule.
+	coordination := rel.Kind == recordrelations.CoordinationKind
+	inTopology := tc.topology.IsWorker || len(tc.topology.ChildWorkerSessions) > 0
+	barredRound := coordination && deniedKinds[rel.Kind] && matchedOp.OpensNewRound
+	if deniedKinds[rel.Kind] && !barredRound && !(coordination && inTopology) {
+		return false, recordrelations.ReasonRoleDenied, nil
 	}
-	if !readKinds[rel.Kind] || !writeKinds[rel.Kind] {
+	if !writeKinds[rel.Kind] || !readKinds[rel.Kind] {
 		return false, recordrelations.ReasonWithheldKind, nil
 	}
 	if deniedOps[matchedOp.ID] || (allowedOps != nil && !allowedOps[matchedOp.ID]) {

@@ -346,6 +346,12 @@ func (e *turnContextAssembler) turnStateInject(
 		}
 		in.Workers, in.WorkersOmitted = workers, omitted
 	}
+	if e.deps.Workers.Rule != nil {
+		if in.CoordinationRule, err = e.deps.Workers.Rule(ctx, sess); err != nil {
+			slog.WarnContext(ctx, "coordination rule for turn state", "session_id", sess.ID, "error", err)
+			in.CoordinationRuleUnread = true
+		}
+	}
 
 	block, err := inject.RenderTurnStateBlock(ctx, e.deps.Injects, sess.ID, in)
 	if err != nil || strings.TrimSpace(block) == "" {

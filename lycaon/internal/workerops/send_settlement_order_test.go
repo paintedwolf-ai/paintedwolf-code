@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -42,11 +43,12 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 	testutil.FailErr(t, "create worker", err)
 
 	svc := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    func(context.Context, string) error { return nil },
-		Cancel:     q.Cancel,
-		Agents:     func(string) (bool, bool) { return false, true },
+		CoordinationGate: admissiontest.Allow(),
+		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
+		WakeParked:       func(context.Context, string) error { return nil },
+		Release:          func(context.Context, string) error { return nil },
+		Cancel:           q.Cancel,
+		Agents:           func(string) (bool, bool) { return false, true },
 	}
 	return sqlDB, q, records, svc, coord, child, w.WorkerID
 }
@@ -103,7 +105,8 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				case 0:
 					// Send before settlement.
 					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
-						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
+						CallerProfile: "coordinator",
+						Worker:        "surveyor", Instructions: "check edge case", Goal: "updated brief",
 						RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 					}, enqueuer)
 					committed, compErr = q.Complete(t.Context(), claimed, res)
@@ -111,7 +114,8 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 					// Settlement before send.
 					committed, compErr = q.Complete(t.Context(), claimed, res)
 					receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
-						Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
+						CallerProfile: "coordinator",
+						Worker:        "surveyor", Instructions: "check edge case", Goal: "updated brief",
 						RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 					}, enqueuer)
 				default:
@@ -123,7 +127,8 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 						defer wg.Done()
 						<-start
 						receipt, sendErr = svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst"}, workerops.Instruction{
-							Worker: "surveyor", Instructions: "check edge case", Goal: "updated brief",
+							CallerProfile: "coordinator",
+							Worker:        "surveyor", Instructions: "check edge case", Goal: "updated brief",
 							RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 						}, enqueuer)
 					}()
@@ -246,7 +251,8 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	}
 
 	receipt, err := svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst-race"}, workerops.Instruction{
-		Worker: "surveyor", Instructions: "check fallback", Goal: "updated brief",
+		CallerProfile: "coordinator",
+		Worker:        "surveyor", Instructions: "check fallback", Goal: "updated brief",
 		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}, enqueuer)
 	testutil.FailErr(t, "complete during resolve", completeErr)

@@ -234,29 +234,43 @@ func (w *WriteSpec) ResolveOperation(
 
 // operationRefusal says why this actor may not use op at all, or nothing.
 func (r Reach) operationRefusal(rel Relation, op WriteOperation) WriteRefusalReason {
-	// A coordination deny rule bars new rounds and lets a running round finish.
-	if r.DeniedKinds[rel.Kind] && (rel.Kind != CoordinationKind || !r.Topology.IsWorker || op.OpensNewRound) {
-		return ReasonRoleDenied
+	if r.barredRound(rel, op) {
+		if !r.WriteKinds[rel.Kind] {
+			return ReasonWithheldKind
+		}
+	} else {
+		if r.denies(rel.Kind) {
+			return ReasonRoleDenied
+		}
+		if !r.AllowedWriteKind(rel.Kind) {
+			return ReasonWithheldKind
+		}
 	}
-	if !r.AllowedWriteKind(rel.Kind) {
-		return ReasonWithheldKind
-	}
-	if !r.AllowedWriteOperation(rel.Kind, op.ID) {
+	if !r.admitsOperation(op.ID) {
 		return ReasonOperationDenied
 	}
 	return ""
 }
 
-// MayWrite reports whether some operation on rel is open to this actor in
-// mode, on a host whose bound services serves reports. The rows it may change
-// are decided for each row.
+// barredRound reports whether a coordination deny rule stops op, which opens a
+// new round. The operation's service refuses it, because it refuses the same
+// act by tool and can name the rule.
+func (r Reach) barredRound(rel Relation, op WriteOperation) bool {
+	return op.OpensNewRound && rel.Kind == CoordinationKind && r.DeniedKinds[rel.Kind]
+}
+
+// MayWrite reports whether a statement of this actor can reach some operation
+// on rel in mode, on a host whose bound services serves reports. The rows it may
+// change are decided for each row, and a new round that a rule bars by its
+// service.
 func (r Reach) MayWrite(rel Relation, mode WriteMode, serves func(service string) bool) bool {
 	return rel.Write != nil && slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
 		return r.opens(rel, op, mode, serves) && slices.ContainsFunc(op.Owner, r.Topology.holds)
 	})
 }
 
-// MayState is MayWrite for a statement of that form which names cols.
+// MayState reports whether a statement of that form which names cols is open to
+// this actor.
 func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode WriteMode, serves func(service string) bool) bool {
 	if rel.Write == nil {
 		return false
@@ -265,7 +279,7 @@ func (r Reach) MayState(rel Relation, form WriteFormKind, cols []string, mode Wr
 		return false
 	}
 	return slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
-		return writeFormAdmitted(op.Forms, form, cols) && r.opens(rel, op, mode, serves) &&
+		return writeFormAdmitted(op.Forms, form, cols) && r.opens(rel, op, mode, serves) && !r.barredRound(rel, op) &&
 			slices.ContainsFunc(op.Owner, func(rule WriteOwnerRule) bool {
 				reason, _ := rel.Write.ownerRefusal(rule, form, cols)
 				return r.Topology.holds(rule) && reason == ""

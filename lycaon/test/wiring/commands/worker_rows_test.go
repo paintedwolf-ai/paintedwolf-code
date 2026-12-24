@@ -105,6 +105,7 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 	}{
 		{name: "allowed", program: insertsWorkers("code-explorer", readScope, "one", "two"), rules: allow, want: []string{"one", "two"}},
 		{name: "denied", program: insertsWorkers("code-explorer", readScope, "one"), rules: "  - category: tool\n    pattern: task\n    effect: deny\n", code: policycode.ApprovalRuleDenied.String()},
+		{name: "coordination denied", program: insertsWorkers("code-explorer", readScope, "one"), rules: allow + "  - category: records\n    pattern: coordination\n    effect: deny\n", code: policycode.CoordinationRecordsDenied.String()},
 		{name: "past the limit", program: insertsWorkers("code-explorer", readScope, many...), rules: allow, code: policycode.CoordinatorWorkerInFlight.String()},
 		{name: "reader in Ask", program: insertsWorkers("code-explorer", readScope, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, want: []string{"one"}},
 		{name: "writer in Ask", program: insertsWorkers("implementer", `{"mode":"write","paths":["notes.txt"]}`, "one"), rules: allow, request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: policycode.SessionAskModeActive.String()},

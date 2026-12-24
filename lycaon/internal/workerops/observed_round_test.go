@@ -107,7 +107,8 @@ func (c *observedChain) complete(t *testing.T, claimed *api.WorkerTask, leg api.
 
 func (c *observedChain) instruct(ctx context.Context, observed int64, agent string, enqueue workerops.Enqueuer) (workerops.Receipt, error) {
 	return c.svc.Instruct(ctx, c.coord, workerrecords.Op{ID: "instruct"}, workerops.Instruction{
-		Worker: "surveyor", Instructions: "check the edge case", AskMode: agent != "", AgentType: agent,
+		CallerProfile: "coordinator",
+		Worker:        "surveyor", Instructions: "check the edge case", AskMode: agent != "", AgentType: agent,
 		RoundCheck: workerops.RoundCheckExact, ExpectedRound: observed,
 	}, enqueue)
 }
@@ -254,7 +255,8 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 			c := newObservedChain(t)
 			c.settle(t, api.CompletionLegStatusComplete)
 			_, err := c.svc.Instruct(t.Context(), c.coord, workerrecords.Op{ID: "instruct"}, workerops.Instruction{
-				Worker: "surveyor", Instructions: tc.body, RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+				CallerProfile: "coordinator",
+				Worker:        "surveyor", Instructions: tc.body, RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}, func(context.Context, workerops.RoundJob) (string, string, error) {
 				tc.meantime(t, c)
 				return c.hold(t, "queued")

@@ -41,6 +41,8 @@ type TaskToolDeps struct {
 	Plan *workerplan.Service
 	// HeadSHA records the workspace's Git base revision when an ad-hoc worker starts.
 	HeadSHA workerplan.HeadSHAReader
+	// CoordinationGate enforces coordination record profile and rule eligibility.
+	CoordinationGate *workeradmission.CoordinationRecordsGate
 }
 
 // ComposePrompt renders a task's assignment. review is what a workflow review

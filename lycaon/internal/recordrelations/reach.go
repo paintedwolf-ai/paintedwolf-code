@@ -57,9 +57,9 @@ type Reach struct {
 	// Kinds lists the allowed record kinds after profile narrowing and deny rules.
 	// Nil means all five kinds are allowed.
 	Kinds map[Kind]bool
-	// WriteKinds lists the allowed record kinds for writes after profile
-	// narrowing, overlay translation and deny rules. Nil or empty grants no
-	// write kinds (explicit grants supersede any default write assumption).
+	// WriteKinds lists the record kinds the profile grants for writes, after
+	// narrowing and overlay translation. Nil or empty grants none. A deny rule is
+	// in DeniedKinds alone.
 	WriteKinds map[Kind]bool
 	// AllowedWriteOperations, when non-nil, narrows authorized writes to the
 	// listed catalog operation IDs within WriteKinds.
@@ -67,8 +67,9 @@ type Reach struct {
 	// DeniedWriteOperations lists catalog operation IDs explicitly withheld
 	// (for example path_reservations.* from a released handoff_* denial).
 	DeniedWriteOperations map[string]bool
-	// DeniedKinds records record kinds explicitly denied by resolved approval
-	// rules (for example a project deny rule on coordination).
+	// DeniedKinds lists every kind an approval rule denies. A denied kind can be
+	// neither read nor written, except coordination inside an open topology:
+	// there the rule bars only new rounds.
 	DeniedKinds      map[Kind]bool
 	AskKinds         map[Kind]bool
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
@@ -98,8 +99,18 @@ func (r Reach) ReaderRole() string {
 	return "person"
 }
 
+// InCoordinationTopology reports whether this actor is a worker or a
+// coordinator with workers.
+func (top Topology) InCoordinationTopology() bool {
+	return top.IsWorker || len(top.ChildWorkerSessions) > 0
+}
+
 // AllowedKind reports whether k is within this actor's effective kind set.
+// An actor in a coordination topology always reads the coordination kind.
 func (r Reach) AllowedKind(k Kind) bool {
+	if k == CoordinationKind && r.Topology.InCoordinationTopology() {
+		return true
+	}
 	if r.Kinds == nil {
 		return ValidKind(k)
 	}
@@ -122,17 +133,24 @@ func (r Reach) AllowedWriteOperation(k Kind, opID string) bool {
 	if !r.AllowedWriteKind(k) {
 		return false
 	}
-	if r.DeniedWriteOperations[opID] {
-		return false
-	}
-	if r.AllowedWriteOperations != nil && !r.AllowedWriteOperations[opID] {
-		return false
-	}
-	return true
+	return r.admitsOperation(opID)
+}
+
+func (r Reach) admitsOperation(opID string) bool {
+	return !r.DeniedWriteOperations[opID] && (r.AllowedWriteOperations == nil || r.AllowedWriteOperations[opID])
+}
+
+// denies reports whether a rule withdraws kind k from this actor.
+func (r Reach) denies(k Kind) bool {
+	return r.DeniedKinds[k] && (k != CoordinationKind || !r.Topology.InCoordinationTopology())
 }
 
 // NeedsApproval reports whether an ask approval rule applies to k.
+// An actor in a coordination topology reads the coordination kind with no approval.
 func (r Reach) NeedsApproval(k Kind) bool {
+	if k == CoordinationKind && r.Topology.InCoordinationTopology() {
+		return false
+	}
 	return r.AskKinds != nil && r.AskKinds[k] && (r.approvedAsk == nil || !r.approvedAsk[k])
 }
 
@@ -267,7 +285,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	}
 	// An explicit denial holds for every relation of the kind, including one a
 	// profile admits by capability without granting the kind.
-	if r.DeniedKinds[rel.Kind] {
+	if r.denies(rel.Kind) {
 		return false, &NotAvailableError{
 			Relation: rel.Name,
 			Kind:     rel.Kind,

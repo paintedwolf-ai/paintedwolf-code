@@ -28,6 +28,14 @@ func (r *Runtime) checkSettlementAdmission(ctx context.Context, req worker.Settl
 	if r.Plan == nil || r.Records == nil {
 		return "", nil
 	}
+	// The next round of a finished worker is a start like any other.
+	denial, err := r.Topology.CoordinationGate.RuleDenial(ctx, req.ProjectID, req.ParentSessionID, "")
+	if err != nil {
+		return "", err
+	}
+	if denial != nil {
+		return wire.WorkerRoundNextRefusedCoordinationDenied, nil
+	}
 	actor := workerrecords.Actor{
 		SessionID:   req.ParentSessionID,
 		Role:        workerrecords.RoleCoordinator,

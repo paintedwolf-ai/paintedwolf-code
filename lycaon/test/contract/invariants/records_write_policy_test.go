@@ -119,7 +119,7 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	if !ok {
 		t.Fatal("RecordsReach returned !ok for denied coordination coordinator")
 	}
-	if !deniedCoordReach.DeniedKinds[recordrelations.CoordinationKind] || deniedCoordReach.AllowedWriteKind(recordrelations.CoordinationKind) {
-		t.Fatalf("coordinator under coordination deny must lose coordination write kind: %+v", deniedCoordReach)
+	if !deniedCoordReach.DeniedKinds[recordrelations.CoordinationKind] || !deniedCoordReach.AllowedWriteKind(recordrelations.CoordinationKind) {
+		t.Fatalf("a coordinator with workers must keep their records under a coordination deny: %+v", deniedCoordReach)
 	}
 }

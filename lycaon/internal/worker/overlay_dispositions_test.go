@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -359,11 +360,12 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    f.svcs.Queue.ReleaseAdmitted,
-		Cancel:     f.svcs.Queue.Cancel,
+		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		WakeParked:       func(context.Context, string) error { return nil },
+		Release:          f.svcs.Queue.ReleaseAdmitted,
+		Cancel:           f.svcs.Queue.Cancel,
+		CoordinationGate: admissiontest.Allow(),
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()

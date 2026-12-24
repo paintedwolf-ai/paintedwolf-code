@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,6 +21,12 @@ type Runtime struct {
 	Records *workerrecords.Store
 	Queue   worker.WorkerQueue
 	Tasks   worker.WorkerTasks
+	// CoordinationGate enforces coordination-records eligibility and deny rules
+	// before any topology, pack, fan-out, or workflow unit admits a new round.
+	CoordinationGate *workeradmission.CoordinationRecordsGate
+	// ResolveCallerProfile resolves the coordinator session's active tool profile
+	// for CoordinationGate checks.
+	ResolveCallerProfile func(ctx context.Context, sessionID string) (string, bool)
 
 	mu             sync.Mutex
 	batches        map[string]*orchestration.TopologyBatch

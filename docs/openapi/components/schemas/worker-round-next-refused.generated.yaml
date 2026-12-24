@@ -12,3 +12,4 @@ components:
         - results_waiting
         - result_unsealed
         - write_overlap
+        - coordination_denied

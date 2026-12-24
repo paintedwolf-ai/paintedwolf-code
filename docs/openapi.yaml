@@ -35639,6 +35639,7 @@ components:
         - results_waiting
         - result_unsealed
         - write_overlap
+        - coordination_denied
     NavigationStatus:
       type: string
       enum:

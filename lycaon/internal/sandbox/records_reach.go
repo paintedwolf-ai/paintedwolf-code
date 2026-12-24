@@ -63,15 +63,17 @@ func ProfileReach(
 		allowedOps = intersectOpMaps(allowedOps, profileAllowedWriteOps(*frozen))
 		deniedOps = unionOpMaps(deniedOps, profileDeniedWriteOps(*frozen))
 	}
+	// No rule or profile withdraws reading coordination from an actor inside an
+	// open topology: its running rounds still have to be read and finished. The
+	// denied kinds keep what the rule says either way.
+	kept := func(k recordrelations.Kind) bool {
+		return k == recordrelations.CoordinationKind && topology.InCoordinationTopology()
+	}
 	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
 		if isDenied {
-			// Under Decision 276, a coordination deny rule preserves an
-			// already-admitted worker's in-flight read and non-new-round write
-			// access while barring new rounds.
-			if !(k == recordrelations.CoordinationKind && topology.IsWorker) {
+			if !kept(k) {
 				delete(kinds, k)
-				delete(writeKinds, k)
 			}
 			if deniedKinds == nil {
 				deniedKinds = map[recordrelations.Kind]bool{}
@@ -79,9 +81,12 @@ func ProfileReach(
 			deniedKinds[k] = true
 		}
 	}
+	if topology.InCoordinationTopology() {
+		kinds[recordrelations.CoordinationKind] = true
+	}
 	var askKinds map[recordrelations.Kind]bool
 	for k, isAsked := range asked {
-		if isAsked && !deniedKinds[k] {
+		if isAsked && !deniedKinds[k] && !kept(k) {
 			if askKinds == nil {
 				askKinds = map[recordrelations.Kind]bool{}
 			}

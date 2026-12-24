@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -100,6 +101,8 @@ func newStoragePackFixture(t *testing.T, name, sessionID string) (*db.Store, *wo
 	sqlQueue := services.Queue
 	iq := &packInterceptQueue{WorkerQueue: sqlQueue}
 	rt := workertopology.New(records, iq, services.Tasks)
+	rt.CoordinationGate = admissiontest.Allow()
+	rt.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
 	obs := &packReadObserverWorkers{TopologyWorkers: rt, dispatched: make(chan string, 2)}
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
 		Workers: obs,

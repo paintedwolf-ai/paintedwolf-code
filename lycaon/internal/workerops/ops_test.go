@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -62,7 +63,8 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{db: sqlDB, records: records, jobs: jobs{}, dec: decisions{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{
-		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
+		Reader:           workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
+		CoordinationGate: admissiontest.Allow(),
 		WakeParked: func(_ context.Context, jobID string) error {
 			f.woken = append(f.woken, jobID)
 			return nil
@@ -160,6 +162,7 @@ func (f *fixture) state(t *testing.T) workerstate.View {
 
 func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, enqueue workerops.Enqueuer) (workerops.Receipt, error) {
 	t.Helper()
+	in.CallerProfile = "coordinator"
 	if in.RoundCheck == workerops.RoundCheckUnreadable {
 		rounds := f.observedRounds
 		if rounds == nil {
@@ -365,7 +368,7 @@ func TestHistoryPagesWithoutResolving(t *testing.T) {
 func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	in := workerops.Instruction{Worker: "surveyor", Instructions: "look again", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}
+	in := workerops.Instruction{Worker: "surveyor", Instructions: "look again", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1, CallerProfile: "coordinator"}
 	first, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
 	again, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-3"))
@@ -492,7 +495,7 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			receipts[i], errs[i] = f.svc.Instruct(t.Context(), f.coord, op("concurrent-"+strconv.Itoa(i)), workerops.Instruction{
-				Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i), RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+				Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i), RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1, CallerProfile: "coordinator",
 			}, enqueue)
 		}()
 	}

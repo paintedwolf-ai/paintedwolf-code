@@ -201,13 +201,22 @@ func (s *WorkerStarts) identify(ctx context.Context, req StartRequest) (workerad
 			return identity, err
 		}
 	}
-	if _, err := s.deps.Agents.Get(identity.AgentType); err != nil {
+	agent, err := s.deps.Agents.Get(identity.AgentType)
+	if err != nil {
 		return identity, &toolrejection.ToolReject{
 			Code: policycode.WorkerTypeUnavailable,
 			Data: map[string]any{"agent_type": identity.AgentType, "reason": "unknown_agent_type"},
 		}
 	}
-	return identity, nil
+	return identity, s.deps.CoordinationGate.CheckStart(ctx, workeradmission.CoordinationStartInput{
+		Tool:          "task",
+		ProjectID:     req.tctx.Identity.ProjectID,
+		SessionID:     req.tctx.Identity.SessionID,
+		RootSessionID: req.tctx.ChatSessionID(),
+		CallerProfile: req.tctx.ProfileID(),
+		WorkerProfile: agent.ToolProfile,
+		AgentType:     identity.AgentType,
+	})
 }
 
 func (s *WorkerStarts) checkWorkspace(agentType string, home project.ProjectScope) error {

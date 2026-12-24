@@ -198,6 +198,15 @@ func (m *Host) SetWorkerRoster(roster assembly.WorkerRosterSource) {
 	m.Coordinator.Assembly.WorkerRoster = roster
 }
 
+// SetCoordinationRule sets how a coordinator's request learns that a rule
+// refuses starting and instructing workers.
+func (m *Host) SetCoordinationRule(rule assembly.CoordinationRuleSource) {
+	if m == nil || m.Coordinator.Assembly == nil {
+		return
+	}
+	m.Coordinator.Assembly.CoordinationRule = rule
+}
+
 // SetWorkerMessages sets how messages between a coordinator and its workers
 // reach their requests.
 func (m *Host) SetWorkerMessages(delivery assembly.MessageDeliveryRecorder) {

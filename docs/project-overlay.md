@@ -74,6 +74,8 @@ A repository `approvals.yaml` may add ask and deny rules, raise the posture, tur
 
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
 
+A `records` approval rule naming `coordination` may only be `deny`; `ask` is refused at load. Denying `coordination` turns worker coordination off for the project: starting and instructing workers are refused while running rounds finish, results and unread messages are kept, and actors in an open coordination topology continue reading `coordination` within their topology without approval.
+
 ### `limits.yaml` — spend tightening only
 
 A project `limits.yaml` holds only a spend guardrail (`session_spend_ceiling_usd`, `spend_ceiling_enabled`, `spend_warning_ratio`, `spend_soft_stop`) and can only tighten the device's: arm or lower a ceiling, set the warning share, or turn the soft landing off. Other limits are device settings. An earlier release's file that sets them still loads with its guardrail; those keys are ignored and reported as `project_fields_forbidden`, and the host will not save over them.

@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -83,22 +84,24 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	records := workerrecords.New(database)
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
-		WakeParked: func(context.Context, string) error { return nil },
-		Release:    services.Queue.ReleaseAdmitted,
-		Cancel:     services.Queue.Cancel,
+		Reader:           workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
+		WakeParked:       func(context.Context, string) error { return nil },
+		Release:          services.Queue.ReleaseAdmitted,
+		Cancel:           services.Queue.Cancel,
+		CoordinationGate: admissiontest.Allow(),
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue:         services.Queue,
-		Agents:        orchestrationtest.Registry(t),
-		Workers:       DefaultWorkersConfig(),
-		WorkerRecords: records,
-		Reviews:       ops,
-		Plan:          plan,
-		ComposePrompt: testComposePrompt,
+		Queue:            services.Queue,
+		Agents:           orchestrationtest.Registry(t),
+		Workers:          DefaultWorkersConfig(),
+		WorkerRecords:    records,
+		Reviews:          ops,
+		Plan:             plan,
+		ComposePrompt:    testComposePrompt,
+		CoordinationGate: admissiontest.Allow(),
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops:           ops,

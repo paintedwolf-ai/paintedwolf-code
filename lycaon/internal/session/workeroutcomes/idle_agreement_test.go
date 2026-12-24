@@ -14,7 +14,8 @@ import (
 )
 
 // The host's wake rule and the readable requirement agree on whether a session's
-// workers are idle, for every job status, result and delivery.
+// workers are idle, for every job status, result and delivery, with and without
+// a second job that waits for the first.
 func TestBothIdleRulesAgree(t *testing.T) {
 	ctx := t.Context()
 	store := testdbfixture.Open(t, "store.db")
@@ -27,10 +28,13 @@ func TestBothIdleRulesAgree(t *testing.T) {
 		api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled,
 	} {
 		for _, result := range []string{"", `{"status":"complete"}`, `{"status":"needs_decision"}`} {
-			for _, delivered := range []bool{false, true} {
+			for _, tc := range []struct{ delivered, dependent bool }{{}, {delivered: true}, {dependent: true}, {delivered: true, dependent: true}} {
 				id := string(status) + result
-				if delivered {
+				if tc.delivered {
 					id += "-delivered"
+				}
+				if tc.dependent {
+					id += "-dependent"
 				}
 				testdbseed.InsertSession(t, store, id, testdbseed.DefaultProjectID)
 				_, err := store.ExecContext(ctx, `
@@ -38,7 +42,15 @@ func TestBothIdleRulesAgree(t *testing.T) {
 					VALUES (?1, ?2, ?1, 'implementer', '', '', ?3, ?4, ?5)`,
 					id, testdbseed.DefaultProjectID, string(status), sql.NullString{String: result, Valid: result != ""}, now)
 				testutil.FailErr(t, "seed job "+id, err)
-				if delivered {
+				if tc.dependent {
+					_, err = store.ExecContext(ctx, `
+						INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, status, created_at)
+						VALUES (?1 || '-second', ?2, ?1, 'implementer', '', '', 'pending', ?3)`, id, testdbseed.DefaultProjectID, now)
+					testutil.FailErr(t, "seed second job of "+id, err)
+					_, err = store.ExecContext(ctx, `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?1 || '-second', ?1)`, id)
+					testutil.FailErr(t, "make the second job wait for "+id, err)
+				}
+				if tc.delivered {
 					testutil.FailErr(t, "deliver "+id, jobs.MarkOutcomeDelivered(ctx, id))
 				}
 				wake, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, services.Tasks, testdbseed.DefaultProjectID, id, "")

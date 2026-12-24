@@ -274,23 +274,38 @@ func TestAuthorizeWriteCoordinationDenyAndSessionVsWorkerOwnership(t *testing.T)
 			},
 		},
 	}
-	deniedCoord := Reach{
-		Kinds:       AllKinds(),
-		WriteKinds:  map[Kind]bool{SessionKind: true, CoordinationKind: true},
-		DeniedKinds: map[Kind]bool{CoordinationKind: true},
-		Topology: Topology{
-			SessionID:           "sess-coord",
-			ChildWorkerSessions: map[string]string{"w1": "sess-w1"},
-		},
+	// A rule against coordination bars new rounds only. The statement reaches the
+	// service, which names the rule, and no reader is told that it may start one.
+	start := WriteAttempt{
+		Form: WriteFormInsert, Columns: []string{"name"}, TargetRow: map[string]any{"worker_id": "w1"},
+		Context: WriteContextForegroundSQLite, Mode: WriteModeNormal,
 	}
-	if dec := deniedCoord.AuthorizeWrite(workersRel, WriteAttempt{
-		Form:      WriteFormInsert,
-		Columns:   []string{"name"},
-		TargetRow: map[string]any{"worker_id": "w1"},
-		Context:   WriteContextForegroundSQLite,
-		Mode:      WriteModeNormal,
-	}); dec.Allowed || dec.Reason != ReasonRoleDenied {
-		t.Fatalf("coordinator workers.start under coordination deny = %+v, want role_denied", dec)
+	served := func(string) bool { return true }
+	for name, children := range map[string]map[string]string{"with workers": {"w1": "sess-w1"}, "without workers": nil} {
+		coord := Reach{
+			Kinds: AllKinds(), WriteKinds: map[Kind]bool{SessionKind: true, CoordinationKind: true},
+			Topology: Topology{SessionID: "sess-coord", ChildWorkerSessions: children},
+		}
+		if !coord.MayState(workersRel, WriteFormInsert, start.Columns, WriteModeNormal, served) {
+			t.Fatalf("%s: a coordinator may not start a worker without a rule", name)
+		}
+		coord.DeniedKinds = map[Kind]bool{CoordinationKind: true}
+		if children == nil {
+			delete(coord.Kinds, CoordinationKind)
+		}
+		if dec := coord.AuthorizeWrite(workersRel, start); !dec.Allowed {
+			t.Fatalf("%s: workers.start under coordination deny = %+v, want it left to the service", name, dec)
+		}
+		if !coord.MayWrite(workersRel, WriteModeNormal, served) || coord.MayState(workersRel, WriteFormInsert, start.Columns, WriteModeNormal, served) {
+			t.Fatalf("%s: the statement must reach its service while the reader is told that it may not start one", name)
+		}
+		if got := coord.AllowedKind(CoordinationKind); got != (children != nil) {
+			t.Fatalf("%s: reads coordination = %v under the rule", name, got)
+		}
+		coord.WriteKinds = nil
+		if dec := coord.AuthorizeWrite(workersRel, start); dec.Reason != ReasonWithheldKind {
+			t.Fatalf("%s: without a write grant = %+v, want withheld_kind", name, dec)
+		}
 	}
 
 	// Distinguish coordinator session ownership from ownership of a worker on a

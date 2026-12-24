@@ -121,6 +121,7 @@ func newProductionTopologyFixtureOn(t *testing.T, sqlDB *db.Store, sessionID, wf
 	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	iq := &interceptQueue{WorkerQueue: sqlQueue}
 	rt := workertopology.New(records, iq, tasks)
+	allowTopologyGate(rt)
 	return records, sqlQueue, tasks, iq, rt
 }
 
@@ -205,6 +206,7 @@ func TestRuntimeAbortDuringEnqueueCleansUpHeldJobWithoutOrphanOrRound(t *testing
 
 	// Cold reload projects durable canceled terminal evidence.
 	cold := workertopology.New(records, sqlQueue, tasks)
+	allowTopologyGate(cold)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -278,6 +280,7 @@ func TestRuntimeAbortDuringAdmittedReleaseCancelsJobAndSettlesRound(t *testing.T
 
 	// Cold reload projects durable canceled terminal evidence.
 	cold := workertopology.New(records, sqlQueue, tasks)
+	allowTopologyGate(cold)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -380,6 +383,7 @@ func TestRuntimeUnrelatedBatchesDoNotBlockAndStaleUpdatesDoNotResurrect(t *testi
 	sqlQueue, tasks := services.Queue, services.Tasks
 	iq := &interceptQueue{WorkerQueue: sqlQueue}
 	rt := workertopology.New(records, iq, tasks)
+	allowTopologyGate(rt)
 	ctx := t.Context()
 
 	batchA, unitsA, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -552,6 +556,7 @@ func TestRuntimeAbortQueueCancelFailureBeforeAdmitPreservesPendingJobAndRecovers
 		t.Fatalf("post-recovery batch status = %q, want aborted", gotBatch.Status)
 	}
 	cold := workertopology.New(records, sqlQueue, tasks)
+	allowTopologyGate(cold)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -743,6 +748,7 @@ func TestRuntimeAbortCanceledWaitReturnsWithoutUnsafeDispatchAndRetriesCleanly(t
 		t.Fatalf("batch status = %q, want aborted", gotBatch.Status)
 	}
 	cold := workertopology.New(records, sqlQueue, tasks)
+	allowTopologyGate(cold)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok {
@@ -1177,6 +1183,7 @@ func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 	restore := func(name string) (*workertopology.Runtime, string) {
 		t.Helper()
 		rt := workertopology.New(records, sqlQueue, tasks)
+		allowTopologyGate(rt)
 		restoredID, found, err := rt.BatchByWorkflowRun(ctx, wfRunID)
 		testutil.FailErr(t, name+" BatchByWorkflowRun", err)
 		if !found {

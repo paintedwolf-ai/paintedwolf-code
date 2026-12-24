@@ -14,10 +14,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -34,19 +37,31 @@ const workersService = "workers"
 type rowsFixture struct {
 	*workerToolsFixture
 	rows *WorkerRows
+	// coordinationDenied sets an approval rule against coordination records.
+	coordinationDenied bool
 }
 
 func newRowsFixture(t *testing.T) *rowsFixture {
 	t.Helper()
-	f := newWorkerToolsFixture(t)
+	f := &rowsFixture{workerToolsFixture: newWorkerToolsFixture(t)}
+	gate := admissiontest.Allow()
+	gate.CheckRuleDenial = func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		if !f.coordinationDenied {
+			return nil, nil
+		}
+		return &workeradmission.CoordinationRuleDenial{UnitID: "approvals/rules/deny-coordination", Scope: "project"}, nil
+	}
 	deps := TaskToolDeps{
+		CoordinationGate: gate,
+
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(), WorkerRecords: f.records, Reviews: f.ops,
 		Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt, TaskReceipt: f.queue.reads.TaskReceipt,
 	}
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, deps))
 	stops := CancelToolDeps{Cancel: &CancelService{Queue: f.queue, Tasks: f.queue.reads}, Workers: f.ops}
 	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(f.reg, stops))
-	return &rowsFixture{workerToolsFixture: f, rows: NewWorkerRows(deps, stops, f.queue)}
+	f.rows = NewWorkerRows(deps, stops, f.queue)
+	return f
 }
 
 func (f *rowsFixture) store() *recordcommits.Store {
@@ -220,9 +235,11 @@ func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(1, 2))
 			byTool, byRow := newRowsFixture(t), newRowsFixture(t)
-			accepted, refused := 0, 0
+			accepted, refused, denied := 0, 0, 0
 			for n := range 60 {
 				args, call := generatedStart(rng, n), fmt.Sprintf("call-%d", n)
+				byTool.coordinationDenied = n%4 == 3
+				byRow.coordinationDenied = byTool.coordinationDenied
 				_, toolErr := byTool.run(t, "task", call, args)
 				row := rowOf(t, args)
 				row["call"] = call
@@ -236,12 +253,18 @@ func TestInsertedWorkerIsTheTaskToolsWorker(t *testing.T) {
 					refused++
 					sameRefusal(t, args, toolErr, rowErr)
 				}
+				if reject := toolrejection.AsToolReject(toolErr); reject != nil && reject.Code == policycode.CoordinationRecordsDenied {
+					denied++
+				}
+				if byTool.coordinationDenied && toolErr == nil {
+					t.Fatalf("%v started a worker under the rule", args)
+				}
 				if tool, rows := byTool.started(t), byRow.started(t); !slices.Equal(tool, rows) {
 					t.Fatalf("after %v\ntool %s\nrows %s", args, strings.Join(tool, "\n"), strings.Join(rows, "\n"))
 				}
 			}
-			if accepted < 5 || refused < 5 {
-				t.Fatalf("generated %d accepted and %d refused starts", accepted, refused)
+			if accepted < 5 || refused < 5 || denied < 5 {
+				t.Fatalf("generated %d accepted and %d refused starts, %d by the rule", accepted, refused, denied)
 			}
 		})
 	}

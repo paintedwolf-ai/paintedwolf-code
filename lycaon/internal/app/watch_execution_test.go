@@ -99,6 +99,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 			(id,project_id,parent_session_id,child_session_id,agent_type,status,prompt,brief,created_at)
 			VALUES (?,?,?,?,'implementer','running','task','task',?)`, job, projectID, sess.ID, child, now.Format(time.RFC3339))
 		testutil.FailErr(t, "seed worker", err)
+		testdbseed.InsertWorkerRound(t, database, job)
 		_, err = decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: job, Question: "Proceed?", Options: []string{"continue", "stop"}})
 		testutil.FailErr(t, "open worker decision", err)
 		for _, status := range []api.CodeScanStatus{api.CodeScanStatusPending, api.CodeScanStatusComplete} {

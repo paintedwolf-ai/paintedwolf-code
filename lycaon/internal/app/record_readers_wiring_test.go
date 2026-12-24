@@ -215,7 +215,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		t.Fatalf("authorized SQL workers = (%v, %v), want ([w-stable-1], nil)", workerRow, err)
 	}
 
-	// Narrower recipient: deny coordination in real ApprovalStore -> DeniedRecordKinds flows to CanOrient=false AND SQL refuses workers!
+	// Narrower recipient: deny coordination in real ApprovalStore -> DeniedRecordKinds flows to CanOrient=false, and SQL refuses workers to a session without any.
 	if err := approvals.PutGlobal(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{{
 			Category: settings.ApprovalCategoryRecords,
@@ -245,7 +245,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if canOrient, _ := narrowReader.Facts()["can_orient"].(bool); canOrient {
 		t.Fatal("narrower recipient with denied coordination has can_orient = true, want false")
 	}
-	narrowReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, narrowDenied, nil, recordrelations.Topology{SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"}})
+	narrowReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, narrowDenied, nil, recordrelations.Topology{SessionID: sess.ID})
 	if !ok || narrowReach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("narrow boundary.RecordsReach still admits coordination: ok=%v reach=%+v", ok, narrowReach)
 	}

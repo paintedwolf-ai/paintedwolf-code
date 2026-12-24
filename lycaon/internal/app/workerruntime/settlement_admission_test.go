@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissions"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -63,6 +65,7 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	database := testdbfixture.Open(t, "settlement-admission.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	rt := New(database, nil, worker.WorkersConfig{})
+	rt.Topology.CoordinationGate = admissiontest.Allow()
 	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
 
 	// Without Plan wired, admission passes cleanly.
@@ -88,6 +91,28 @@ func TestCheckSettlementAdmission(t *testing.T) {
 	if err != nil || ref != "" {
 		t.Fatalf("plain worker = (%q, %v), want none", ref, err)
 	}
+
+	// A rule that denies coordination refuses the same round, and rules that
+	// cannot be read are an error, not a refusal.
+	plain := worker.SettlementAdmissionRequest{
+		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkerID: w.WorkerID, ScopeMode: workerrecords.ScopeWrite,
+	}
+	rt.Topology.CoordinationGate.CheckRuleDenial = func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		return &workeradmission.CoordinationRuleDenial{}, nil
+	}
+	ref, err = rt.checkSettlementAdmission(t.Context(), plain)
+	if err != nil || ref != wire.WorkerRoundNextRefusedCoordinationDenied {
+		t.Fatalf("denied coordination = (%q, %v), want coordination_denied", ref, err)
+	}
+	unread := errors.New("approvals unreadable")
+	rt.Topology.CoordinationGate.CheckRuleDenial = func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
+		return nil, unread
+	}
+	ref, err = rt.checkSettlementAdmission(t.Context(), plain)
+	if !errors.Is(err, unread) || ref != "" {
+		t.Fatalf("unreadable rules = (%q, %v), want (%q, %v)", ref, err, "", unread)
+	}
+	rt.Topology.CoordinationGate = admissiontest.Allow()
 
 	// Blueprint worker whose approval is missing is refused with approval_withdrawn.
 	bp, err := rt.Records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create-bp"}, workerrecords.WorkerSpec{
@@ -180,6 +205,7 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 			repos := sessionstore.NewSQL(database)
 			spendSvc := spendguard.New(repos.Sessions, fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
 			rt := New(database, nil, worker.WorkersConfig{})
+			rt.Topology.CoordinationGate = admissiontest.Allow()
 			rt.SetDependencies(Dependencies{
 				Storage: persistence.Runtime{
 					Database: database,
@@ -265,6 +291,7 @@ func TestCheckSettlementAdmissionUnresolvableRunRefusedWorkflowStopped(t *testin
 			testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 			testdbseed.InsertWorkflowRun(t, database, "run-gone", "parent", testdbseed.DefaultProjectID)
 			rt := New(database, nil, worker.WorkersConfig{})
+			rt.Topology.CoordinationGate = admissiontest.Allow()
 			deps := plantest.Deps(rt.Records)
 			deps.Runs = stubWorkflowRuns{err: tc.err}
 			rt.Plan = plantest.New(t, deps)

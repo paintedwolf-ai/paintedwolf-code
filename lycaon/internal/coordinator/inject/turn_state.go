@@ -19,6 +19,17 @@ type TurnStateInjectInput struct {
 	// how many workers it left out.
 	Workers        []map[string]any
 	WorkersOmitted int
+	// CoordinationRule refuses starting and instructing workers now.
+	// CoordinationRuleUnread says that the rules could not be asked, which
+	// refuses both as well.
+	CoordinationRule       *CoordinationRule
+	CoordinationRuleUnread bool
+}
+
+// CoordinationRule names an approval rule that denies coordination records.
+type CoordinationRule struct {
+	Name  string
+	Scope string
 }
 
 // RenderTurnStateBlock renders dynamic turn-state guidance.
@@ -36,6 +47,11 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 		"verify_required":   in.VerifyRequired,
 		"workers":           in.Workers,
 		"workers_omitted":   in.WorkersOmitted,
+
+		"coordination_rule_unread": in.CoordinationRuleUnread,
+	}
+	if rule := in.CoordinationRule; rule != nil {
+		occ["coordination_rule"], occ["coordination_rule_scope"] = rule.Name, rule.Scope
 	}
 	// Each state present on the roster gates the guidance for it, and each
 	// result's admitted operations gate the result-action tools offered.
