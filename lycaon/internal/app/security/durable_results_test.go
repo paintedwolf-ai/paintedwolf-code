@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -26,7 +29,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,6 +44,7 @@ type recordedResults struct {
 	service *transcript.Service
 	matcher *secretmatch.Matcher
 	dataDir string
+	path    string
 	guard   *hostlock.Claim
 }
 
@@ -49,13 +55,52 @@ func newRecordedResults(t *testing.T) *recordedResults {
 	store.SetDataDir(dataDir)
 	var path string
 	testutil.FailErr(t, "locate database", store.DB().QueryRowContext(t.Context(), `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path))
-	mgr := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-	service := mgr.Runner.Transcript
-	service.SetRedactor(func(ctx context.Context, message wire.Message) (wire.Message, bool) {
-		return llm.RedactMessageForStorage(ctx, matcher, message)
-	})
-	service.SetSweepEvidence(b.Capabilities().ScreeningValues)
-	return &recordedResults{t: t, runtime: b, store: store, service: service, matcher: matcher, dataDir: dataDir, guard: testdbfixture.ClaimStore(t, path)}
+	r := &recordedResults{t: t, runtime: b, matcher: matcher, dataDir: dataDir, path: path, guard: testdbfixture.ClaimStore(t, path)}
+	r.host(store)
+	return r
+}
+
+func (r *recordedResults) host(store *sessionstore.Repositories) {
+	r.t.Helper()
+	r.store = store
+	r.service = session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry()).Runner.Transcript
+	r.service.SetRedactor(r.redactMessage)
+	r.service.SetSweepEvidence(r.runtime.Capabilities().ScreeningValues)
+	testutil.FailErr(r.t, "install the screening", r.service.SetScreener(r.t.Context(), r.runtime.storedTextScreening(r.matcher)))
+	store.StoredText.Bind("command outputs", r.rescreenOutputs)
+}
+
+func (r *recordedResults) redactMessage(ctx context.Context, message wire.Message) (wire.Message, bool) {
+	return llm.RedactMessageForStorage(ctx, r.matcher, message)
+}
+
+// restart loses what only memory knew and starts a host on the same store.
+func (r *recordedResults) restart() {
+	r.t.Helper()
+	r.runtime.Harvest.Forget("root-1")
+	r.startOn(r.runtime.database)
+	r.runtime.transcript.Store(r.service)
+}
+
+func (r *recordedResults) startOn(database db.ReadHandle) {
+	r.t.Helper()
+	store := sessionstore.NewSQL(database)
+	store.SetDataDir(r.dataDir)
+	r.host(store)
+}
+
+// resume does what the start of the app does about unfinished sweeps.
+func (r *recordedResults) resume() {
+	r.t.Helper()
+	testutil.FailErr(r.t, "resume the sweeps", r.runtime.ResumeSweeps(r.t.Context()))
+	testutil.FailErr(r.t, "run the sweeps", r.service.SweepAnnounced(r.t.Context()))
+}
+
+// find is a discovery in the chat, which only memory keeps.
+func (r *recordedResults) find(values ...string) {
+	for _, value := range values {
+		r.runtime.Harvest.Remember("root-1", secretmatch.Remembered{Name: "found", Secret: value, RuleID: "harvest", Title: "Found value"})
+	}
 }
 
 // deliver records a result and stores the message that cites it, as a turn does.
@@ -150,10 +195,25 @@ func (r *recordedResults) copiesOf(texts ...string) []string {
 		testutil.FailErr(r.t, "read body", err)
 		note("body "+sha[:8], string(raw))
 		var lines []string
-		testutil.FailErr(r.t, "decode body", json.Unmarshal(raw, &lines))
-		note("body "+sha[:8], strings.Join(lines, "\n"))
+		if json.Unmarshal(raw, &lines) == nil {
+			note("body "+sha[:8], strings.Join(lines, "\n"))
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(project.HostDataDir(r.dataDir, testdbseed.DefaultProjectID), tooloutput.ToolOutputSpillDir, "*.txt"))
+	testutil.FailErr(r.t, "list output files", err)
+	for _, file := range files {
+		note("output file "+filepath.Base(file)[:8], r.outputFile(file))
 	}
 	return found
+}
+
+func (r *recordedResults) outputFile(path string) string {
+	r.t.Helper()
+	compressed, err := os.ReadFile(path)
+	testutil.FailErr(r.t, "read output file", err)
+	raw, err := zstdcodec.Decompress(compressed)
+	testutil.FailErr(r.t, "decode output file", err)
+	return string(raw)
 }
 
 func (r *recordedResults) strings(query string, args ...any) []string {

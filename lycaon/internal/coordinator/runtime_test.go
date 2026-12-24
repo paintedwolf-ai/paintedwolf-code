@@ -43,7 +43,7 @@ func TestRuntimeRunPromptDelegatesToLoop(t *testing.T) {
 				Projection: promptloop.ProjectionDeps{
 					AppendMessages: store.Transcript.AppendMessages,
 					UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-						_, err := store.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+						_, err := storetest.ReplaceMessage(ctx, store.Transcript, sessionID, messageID, msg)
 						return err
 					},
 				},
@@ -130,7 +130,7 @@ func TestRuntimeBetweenTurnAskToAgentUpgradeEmitsAgentEnabledOnce(t *testing.T) 
 				Projection: promptloop.ProjectionDeps{
 					AppendMessages: st.Transcript.AppendMessages,
 					UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-						_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+						_, err := storetest.ReplaceMessage(ctx, st.Transcript, sessionID, messageID, msg)
 						return err
 					},
 				},

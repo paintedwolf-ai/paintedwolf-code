@@ -96,6 +96,7 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 	}
 	run := initialized.Run
 	initialized.Mutation.BindSessionMode = humanStart
+	initialized.Mutation.ClearsStartState = humanStart
 	initialized.Mutation.ModeIntent = req.Mode
 	initialized.Mutation.RequiresAgent = requiresAgent
 	initialized.Mutation.AllowReplacementRebase = replacementTarget != nil && !explicitReplacement

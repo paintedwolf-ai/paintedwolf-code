@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -93,6 +98,63 @@ func newSessionOutputResources() *sessionOutputResources {
 	resources.ProgramMemory, _ = toolcontract.NewProgramMemory(limits)
 	return resources
 }
+
+// OutputSweep joins the output that programs retain to the sweep over stored
+// copies.
+type OutputSweep struct{ Programs *ProgramRuntime }
+
+// Rescreen masks newly known secrets in a session's retained output.
+func (s OutputSweep) Rescreen(ctx context.Context, pass storedtext.Pass) (int, error) {
+	programs := s.Programs
+	if pass.Blank == nil || programs == nil || programs.Recorder == nil {
+		return 0, nil
+	}
+	present, err := programs.Recorder.HasProgramOutputs(ctx, pass.SessionID)
+	if err != nil || !present {
+		return 0, err
+	}
+	outputs, err := programs.sessionOutputs(ctx, pass.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	attribution := secretmatch.AskAttributionFrom(ctx)
+	scan := outputScan{projector: programs.Projector, memory: programs.sessionResources(pass.SessionID), scope: captureprojection.Scope{
+		ProjectID: attribution.ProjectID, RootSessionID: attribution.RootSessionID, SessionID: pass.SessionID,
+	}}
+	return outputs.Rescreen(ctx, scan.secrets)
+}
+
+// outputScan finds known secrets in one session's retained output.
+type outputScan struct {
+	projector *captureprojection.Projector
+	memory    *sessionOutputResources
+	scope     captureprojection.Scope
+}
+
+func (s outputScan) secrets(ctx context.Context, output io.Reader) ([]invocation.ByteRange, error) {
+	var found []invocation.ByteRange
+	defer func() { s.memory.ReleaseBytes(int64(len(found)) * byteRangeBytes) }()
+	// A masked range can be longer than what it covers, hence the wider output
+	// bound; the screened copy itself is not kept.
+	_, err := s.projector.ScreenStream(ctx, s.scope, "capture.native", output, io.Discard, captureprojection.StreamOptions{
+		Policy: secretmatch.StreamPolicy{ManagedEchoes: true}, WorkingMemory: s.memory,
+		Bounds: secretmatch.StreamBounds{InputBytes: rescreenInputBytes, OutputBytes: 4 * rescreenInputBytes, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork},
+		Observe: func(ctx context.Context, span secretmatch.StreamSpan) error {
+			if err := s.memory.ReserveBytes(ctx, byteRangeBytes); err != nil {
+				return err
+			}
+			found = append(found, invocation.ByteRange{Start: span.InputStart, End: span.InputEnd})
+			return nil
+		},
+	})
+	return found, err
+}
+
+const (
+	// rescreenInputBytes is the largest output a program may retain.
+	rescreenInputBytes = 256 << 20
+	byteRangeBytes     = 16
+)
 
 // jobBuiltin is a host builtin over the session's job registry.
 type jobBuiltin func(context.Context, commandprogram.OperationRequest, commandprogram.Streams) (toolcontract.ProducerResult, error)

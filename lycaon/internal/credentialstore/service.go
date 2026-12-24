@@ -29,6 +29,7 @@ const (
 	NamespaceGitCredentials    = "git-credentials"
 	NamespaceCredentialFiles   = "credential-file-evidence"
 	NamespacePromptRecovery    = "prompt-recovery"
+	NamespaceSweepFindings     = "sweep-findings"
 	NamespaceHostIdentity      = "host-identity"
 	NamespaceDaemonToken       = "daemon-token"
 )

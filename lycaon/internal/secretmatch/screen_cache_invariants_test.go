@@ -18,7 +18,7 @@ func newCountingMatcher(budget int, hits func(body string) []Match) (*Matcher, *
 	byBody := map[string]int{}
 	m := &Matcher{
 		screenCache: newScreenCache(budget),
-		catalogScan: func(_ context.Context, body string) []Match {
+		catalogScan: func(body string) []Match {
 			scans++
 			byBody[body]++
 			if hits != nil {

@@ -1,0 +1,775 @@
+# Every text and blob column of the store, except foreign keys and columns whose
+# CHECK lists their values, and what a sweep does with it when a value becomes
+# known as a secret.
+#
+# screened: columns the sweep rewrites, for the rows of one chat session (?1).
+#   Rows the host acts on until they end name their session column and, as
+#   settled, the time columns of which one is set when they end. open names the
+#   state in which such a row goes on all the same. The write that ends a row
+#   screens it, and so does a later one. sha256 names a column that holds the
+#   digest of another one.
+# owner, owned: columns their own store rewrites, with files and other tables.
+# The other keys say why a column is not screened again:
+#  record: An identifier, digest, time, state or name the host writes itself.
+#  place: A path or name of the user's files that the host opens; a masked one names nothing.
+#  files: The user's own files, their history and their editor state, kept exact.
+#  project: What a scan or a briefing found in the project's files; belongs to no chat.
+#  exact: What a person approved or wrote, or what the host will run; one changed byte breaks it.
+#  sealed: Encrypted with a key from the device's credential store.
+#  audit: Part of a record that is never rewritten; screened when it is written.
+#  transit: Held only until it is published.
+tables:
+  approval_operations:
+    screened:
+      - session: session_id
+        settled: [committed_at, rolled_back_at]
+        json: [option_json]
+    exact: [authority_body]
+    record: [option_id, created_at, committed_at, rolled_back_at, authority_digest]
+  artifact_gc_queue:
+    record: [project_id, content_hash]
+  artifact_refs:
+    record: [id, tool_call_id, created_at]
+  artifacts:
+    screened:
+      - rows: session_id = ?1
+        text: [caption]
+    record: [id, tool_call_id, origin_message_id, operation_id, natural_key, content_hash, mime, evidence_handle,
+      page_id, recorded_at, created_at, updated_at, deleted_at, deleted_reason]
+  assessment_finding_rollups:
+    project: [rollup_json]
+    record: [member_signature]
+  assessment_scan_bindings:
+    record: [created_at]
+  authorization_contexts:
+    audit: [allowed_tools_json, deny_tools_json, mcp_deny_json, read_globs_json, write_globs_json, ask_rules_json,
+      grants_json, chat_grants_json, mcp_inventory_json, spawn_allowlist_json, worker_tool_budget_json]
+    record: [id, prev_hash, row_hash, ts, worker_job_id, parent_session_id, project_id, agent_type, tool_profile,
+      posture, approval_posture, config_hash]
+  authz_events:
+    audit: [detail_json]
+    record: [id, prev_hash, row_hash, ts, action, outcome, resolved_by, tool_name, reject_code, config_hash]
+  blueprint_approvals:
+    place: [path]
+    record: [content_digest, approved_at, revoked_at, session_id]
+  briefing_checkpoint_pins:
+    record: [manifest_hash, project_id, record_id, created_at]
+  briefing_manifests:
+    project: [coverage_json]
+    record: [manifest_hash, profile_id, profile_version, section_id, template_id, template_version,
+      content_blob_sha256, created_at]
+  briefing_record_sections:
+    record: [section_id, manifest_hash]
+  briefing_records:
+    project: [origin_json]
+    record: [record_id, profile_id, profile_version, created_at]
+  briefing_results:
+    project: [text, quality_json]
+    record: [provider_id, model, created_at, upgraded_at]
+  briefing_targets:
+    project: [target_json, sections_json, error_message, intent_text, outcome_json]
+    record: [profile_id, target_key, scope_fingerprint, record_id, attempt_id, attempt_started_at, error_code,
+      intent_checkpoint_id, intent_action_id, intent_scope, created_at, updated_at]
+  call_reservations:
+    place: [path]
+    record: [agent, created_at]
+  chat_grants:
+    exact: [delta_json, authority_body]
+    record: [id, checkpoint_id, created_at, expires_at, authority_digest]
+  checkpoint_anchors:
+    files: [manifest_json]
+    record: [anchor_id, root_key, sealed_at, pruned_at, prune_reason]
+  checkpoint_decision_stamps:
+    screened:
+      - rows: session_id = ?1
+        json: [decision_json]
+    record: [tool_call_id, created_at]
+  checkpoint_object_refs:
+    place: [path]
+  checkpoints:
+    screened:
+      - session: session_id
+        settled: [resolved_at]
+        text: [title, description, path]
+        json: [args_json, files_json, payload_json, result_json]
+    exact: [authority_body]
+    place: [project_dir]
+    record: [id, type, tool_name, created_at, resolved_at, authority_digest]
+  chunk_projections:
+    screened:
+      - rows: session_id = ?1
+        json: [projection_json]
+  code_scans:
+    project: [result_json, error, guidance_json, ingest_json, runtime_json, progress_json, delta_json]
+    place: [canonical_path, paths_json]
+    record: [id, categories_json, scanner_id, claimed_by, claim_token, heartbeat_at, lease_expires_at, created_at,
+      delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, reuse_key, started_at,
+      long_running_at]
+  command_completions:
+    record: [handle, occurrence_id, outcome, code, digest, finished_at, published_at]
+  command_invocations:
+    exact: [response_json]
+    record: [operation_id, input_digest, created_at]
+  compaction_attempts:
+    record: [revision, reason]
+  compaction_spill_refs:
+    owner: output files
+    owned: [rel_path]
+  compaction_views:
+    owner: compacted views
+    owned: [view_json]
+    record: [created_at]
+  content_blob_objects:
+    record: [sha256, created_at]
+  content_blob_reclaim_queue:
+    record: [project_id, sha256]
+  coordinator_completion_cues:
+    record: [intent_id]
+  credential_authored_values:
+    place: [path]
+    record: [root_id, value_fingerprint, session_id, tool_call_id, created_at]
+  draft_versions:
+    screened:
+      - rows: session_id = ?1
+        text: [body]
+    record: [slot_id, outcome_code, created_at]
+  editor_agent_receipts:
+    files: [publication_error]
+    record: [operation_id, input_digest, held_version_id]
+  editor_document_changes:
+    files: [undo_bytes]
+    record: [operation_id, client_id, reverted_by, created_at]
+  editor_document_retention:
+    record: [client_id]
+  editor_document_snapshots:
+    files: [payload]
+    record: [created_at]
+  editor_documents:
+    files: [path, draft, base_content]
+    record: [branch_id, id, base_sha256, encoding, created_at, updated_at, opened_at, held_agent_version_id,
+      outside_parent_binding]
+  editor_mutations:
+    files: [path, content, checkpoint, before_checkpoint, before_bytes, after_bytes, error, response_json]
+    record: [branch_id, id, input_digest, client_id, expected_sha256, after_sha256, encoding, session_id, created_at,
+      updated_at, tool_call_id, tool_name]
+  editor_replica_heads:
+    files: [published_checkpoint, checkpoint, vector]
+  editor_replica_receipts:
+    files: [command_history]
+    record: [operation_id, input_digest, created_at]
+  editor_replica_updates:
+    files: [update_bytes, vector]
+    record: [operation_id, client_id, created_at]
+  editor_replicas:
+    record: [client_id, incarnation, created_at]
+  editor_retargets:
+    files: [from_path, to_path]
+    record: [branch_id, id, source_operation_id, created_at]
+  editor_save_pins:
+    record: [operation_id, client_id, created_at]
+  event_outbox:
+    transit: [data_json, last_error]
+    record: [event_id, topic, project_id, session_id, facet, created_at]
+  evidence_index:
+    screened:
+      - rows: session_id = ?1
+        text: [snippet, path, url]
+    record: [id, source, hit_kind, session_id, root_session_id, message_id, source_ref, leg_id, handle, tool, kind,
+      shape, role, hint_code, check_id, trust, ts, workflow_run_id, verdict]
+  evidence_records:
+    owner: recorded results
+    owned: [path, url, line_ranges, content_blob_sha256]
+    record: [handle, kind, shape, fidelity, source_tool, superseded_by, root_id]
+  extension_operations:
+    exact: [plan_json]
+    place: [project_dir]
+    record: [id, created_at]
+  file_briefings:
+    project: [path, preview_json, locations_json, sections_json, error, fallback_text]
+    record: [target_key, attempt_id, source_sha256, updated_at, record_id]
+  findings:
+    screened:
+      - rows: session_id = ?1
+        text: [summary, ref, body]
+    record: [agent, created_at]
+  fts_maintenance:
+    record: [name, last_optimized_at]
+  full_pass_session_bindings:
+    record: [created_at]
+  full_pass_workflow_bindings:
+    record: [created_at]
+  history_protections:
+    record: [owner_id]
+  history_pruned_bodies:
+    record: [class, owner_id, project_id, pruned_at, reason]
+  home_start_operations:
+    record: [operation_id, replaced_by]
+  home_starts:
+    exact: [choices_json]
+    record: [launch_id, choices_digest, project_id, session_id, failure_code, created_at, updated_at]
+  invocation_program_definitions:
+    record: [definition_digest, operation_id, owner, lifecycle, definition_json]
+  invocation_program_deliveries:
+    record: [id, response_id, delivery_id, source_owner_ref, mappings_json, created_at]
+  invocation_program_executions:
+    screened:
+      - rows: program_id IN (SELECT p.id FROM invocation_programs p JOIN invocation_receipts r ON r.id = p.parent_receipt_id WHERE r.session_id = ?1)
+        text: [canonical, native_command, conflict_path]
+        json: [scope_json, native_gap_json]
+    record: [id, parent_execution_id, actor_id, operation_id, arguments_representation, arguments_digest,
+      reviewed_arguments_digest, reviewed_arguments_ref, effect_mode, effect_classes_json, arguments_ref, owner,
+      lifecycle, stop_code, host_stop_code, evidence_kind, evidence_ref, owner_ref, recovery_ref, held_version_id,
+      accepted_revision, published_revision, detail_ref, approval_ref, job_handle, conflict_expected_revision,
+      conflict_observed_revision, started_at, settled_at]
+  invocation_program_nodes:
+    record: [node_id]
+  invocation_program_objectives:
+    screened:
+      - rows: session_id = ?1
+        text: [display_name]
+    exact: [predicate_checker, predicate_selector, predicate_expected]
+    record: [turn_id, objective_id, tool_call_id, artifact_kind, artifact_identity, artifact_version, predicate_kind,
+      declared_at, admitted_at]
+  invocation_program_outputs:
+    owner: command outputs
+    owned: [blob_json, blob_id, preview, tail_preview, inline_body, inline_digest]
+    record: [id, reference, retention_claim_id, initiating_claim_id, mappings_json, created_at]
+  invocation_program_progress:
+    screened:
+      - rows: session_id = ?1
+        json: [scope_json]
+    record: [execution_id, actor_id, arguments_representation, arguments_digest, arguments_ref, detail_ref,
+      started_at, settled_at]
+  invocation_program_publications:
+    exact: [intent_json]
+    record: [intent_digest, chat_session_id]
+  invocation_program_revision_pin_segments:
+    files: [body]
+    record: [body_sha256]
+  invocation_program_revision_pins:
+    place: [path]
+    record: [root_id, document_id, disk_sha256, representation, content_sha256, captured_at]
+  invocation_program_sources:
+    record: [source_unit_id, source_id, revision, sha256, detail_ref]
+  invocation_programs:
+    record: [id, root_execution_id, catalog_digest, source_unit_id, source_digest, source_ref, plan_ref, stop_code,
+      detail_ref, progress_ref, started_at, settled_at]
+  invocation_receipts:
+    record: [id, tool_call_id, tool_name, contract_digest, args_digest, owner, evidence_kind, evidence_ref,
+      owner_ref, source_revision, source_root_digest, isolation_code, failure_code, failure_class, failure_owner_ref,
+      started_at, settled_at]
+  landed_changes:
+    place: [canonical_path, changed_paths_json, deleted_paths_json]
+    record: [id, delegation_id, workflow_run_id, created_at]
+  llm_call_rollups:
+    record: [project_id, session_id, parent_session_id, provider_id, model, caller, day, rate_snapshot,
+      pricing_source, priced_as_of, usage_source]
+  llm_calls:
+    record: [id, session_id, parent_session_id, project_id, provider_id, model, caller, rate_snapshot,
+      pricing_source, priced_as_of, started_at, completed_at]
+  llm_cost_totals:
+    record: [project_id, session_id, parent_session_id, caller, status, pricing_source, priced_as_of, usage_source]
+  managed_cookie_jar_saves:
+    record: [chat_session_id, session_id, operation_id, name]
+  managed_secret_reveals:
+    record: [id, window_label, revealed_at]
+  managed_secret_uses:
+    record: [id, tool_name, session_id, chat_session_id, tool_call_id, recipients_json, unlock_id, used_at]
+  managed_secret_versions:
+    record: [id, created_at, retired_at]
+  managed_secrets:
+    record: [id, chat_session_id, created_by_session_id, name, purpose, operation_id, created_at, agent_use_ends_at,
+      revoked_at, variable]
+  managed_token_jar_saves:
+    record: [chat_session_id, session_id, operation_id, name]
+  message_spill_refs:
+    owner: output files
+    owned: [rel_path]
+  messages:
+    owner: messages
+    owned: [content, content_parts_json, host_secret_redaction_json, workflow_boundary_json, progress_complete_json,
+      progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json,
+      artifact_ids_json, evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
+      grounding_json, navigation_refs_json, compacted_chunk_json, reasoning_json, completion_report_json]
+    record: [id, kind, host_signal_id, draft_status, ts, note_carrier_id]
+  mid_turn_note_repairs:
+    screened:
+      - rows: session_id = ?1
+        text: [screened_draft_text]
+    record: [carrier_id, intent_id, token, surface_id, screened_draft_ref, evidence_boundary_json, published_note_id,
+      published_content_sha256, accepted_body_sha256, created_at, updated_at]
+  model_output_projections:
+    record: [projected_at]
+  model_outputs:
+    owner: model outputs
+    owned: [content_blob_sha256]
+    record: [id, message_id, provider_id, model, finish_reason, created_at, settled_at]
+  pending_compaction_enrichments:
+    owner: compacted views
+    owned: [view_json]
+    record: [episode_id, created_at]
+  pending_compaction_spill_refs:
+    owner: output files
+    owned: [rel_path]
+  people:
+    record: [id, created_at]
+  person_actions:
+    audit: [path_params_json, subject_json]
+    record: [id, operation_id, recorded_at]
+  project_promotions:
+    place: [source_path, destination_path, stage_path, reservation_path, last_error]
+    record: [source_sha256, manifest_sha256, created_at, updated_at]
+  project_removals:
+    exact: [request_json, result_json]
+    record: [operation_id, project_id, created_at]
+  project_roots:
+    place: [path, label]
+    record: [id, git_remote_hash, added_at, variable]
+  project_trust_baselines:
+    record: [review_state]
+  projects:
+    place: [name]
+    record: [id, last_opened_at, created_at, last_session_activity_at, cover_artifact_id, cover_root_session_id,
+      cover_source, cover_updated_at, trust_enabled, trust_read_baseline]
+  prompt_attachment_blobs:
+    record: [blob_id, created_at]
+  prompt_submissions:
+    screened:
+      - rows: session_id = ?1
+        text: [error]
+        json: [result_json]
+    sealed: [input_json]
+    record: [id, input_digest, claim_token, created_at, started_at, completed_at, error_code]
+  python_receipts:
+    screened:
+      - rows: session_id = ?1
+        json: [payload_json]
+        sha256: {revision: payload_json}
+    record: [execution_id, actor, view, checkout_id, started_at, completed_at]
+  recovery_storage:
+    record: [owner]
+  rewind_operations:
+    screened:
+      - rows: session_id = ?1
+        text: [error]
+        json: [response_json]
+    place: [project_dir]
+    record: [id, anchor_message_id, input_digest, checkpoint_anchor_ids_json, created_at, updated_at]
+  scan_blob_findings:
+    project: [findings_json]
+    place: [target_path]
+    record: [execution_fingerprint, content_id, created_at]
+  scan_comparisons:
+    project: [response_json, board_json]
+  scan_finding_entries:
+    project: [finding_json]
+  scan_finding_events:
+    project: [finding_json]
+    place: [canonical_path]
+    record: [scanner_id, fingerprint, snapshot_id, scan_id, observed_at]
+  scan_finding_ledger:
+    project: [message, uri, ignore_reason, ignore_justification, finding_json]
+    place: [canonical_path]
+    record: [scanner_id, fingerprint, level, kind, rule_id, advisory_ids, hint_code, first_seen_at, first_scan_id,
+      first_snapshot_id, last_event_at, last_scan_id, left_target_kind, left_coverage, left_execution,
+      ignore_entry_id, ignore_matched_on, ignore_expires]
+  scan_finding_rollups:
+    project: [rollup_json]
+  scan_finding_sets:
+    project: [warnings_json]
+    place: [canonical_path]
+    record: [id, scanner_id, source_snapshot_id, execution_fingerprint, fingerprint_scheme, created_at]
+  scan_ignore_state:
+    place: [canonical_path]
+    record: [digest, applied_at]
+  scan_run_facts:
+    project: [execution_manifest_json]
+    place: [target_paths_json, deleted_paths_json]
+    record: [base_snapshot_id, execution_fingerprint, fingerprint_scheme, source_capture_quality,
+      source_admission_mode, coverage_status, failure_code, finding_set_id]
+  scan_secret_identities:
+    record: [finding_fingerprint, value_fingerprint]
+  scan_series:
+    place: [canonical_path, desired_paths_json, dispatch_paths_json]
+    record: [scanner_id, categories_json, desired_pass_id, desired_trigger, dirty_since_at, due_at, max_due_at,
+      dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_trigger, active_scan_id, last_started_at,
+      last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint,
+      updated_at]
+  scan_summaries:
+    project: [list_json, summary_json]
+  schema_migrations:
+    record: [id, checksum, applied_at]
+  security_assessments:
+    place: [canonical_path, target_paths_json, deleted_paths_json]
+    record: [id, source_snapshot_id, required_scanners_json, trigger, created_at]
+  security_full_passes:
+    place: [canonical_path]
+    record: [id, scanners_json, trigger, requested_at, started_at]
+  session_delete_reclamations:
+    record: [session_id]
+  session_entries:
+    record: [id, created_at]
+  session_progress:
+    record: [workflow_run_id, updated_at]
+  session_progress_items:
+    screened:
+      - rows: session_id = ?1
+        text: [label]
+        json: [verification_json]
+    record: [item_id]
+  session_scan_bindings:
+    record: [created_at]
+  session_source_turns:
+    screened:
+      - rows: session_id = ?1
+        text: [source_change_brief]
+    record: [opening_message_id]
+  session_spend_warnings:
+    record: [session_id, fired_at]
+  session_workflow_scaffold:
+    screened:
+      - rows: session_id = ?1
+        json: [vars_json]
+    record: [updated_at]
+  session_workflows:
+    exact: [manifest_yaml, effective_summary_json, authored_yaml]
+    record: [workflow_id, version, created_at]
+  session_worktrees:
+    record: [created_at]
+  sessions:
+    screened:
+      - rows: id = ?1
+        text: [title]
+        json: [doom_loop_json]
+    place: [scratch_name]
+    record: [id, workflow_id, workflow_version, agent_type, provider_id, model, scaffold_phase, created_at,
+      activity_at, updated_at, status_changed_at, archived_at, seen_at]
+  source_blob_objects:
+    place: [storage_relpath]
+    record: [sha256, git_oid_sha1, git_oid_sha256]
+  source_chat_files:
+    record: [session_id, first_ts, last_ts]
+  source_chat_locations:
+    place: [anchor]
+    record: [id, anchor_identity, created_ts]
+  source_checkpoint_git_states:
+    place: [head_ref]
+    record: [root_id, head_commit]
+  source_checkpoints:
+    files: [label]
+    record: [id, parent_id, session_id, created_ts]
+  source_command_window_coverage:
+    place: [path]
+    record: [root_id, boundaries_json]
+  source_command_windows:
+    screened:
+      - rows: session_id = ?1
+        text: [command_line]
+    record: [id, session_id, tool_call_id, tool_name, admission_mode, started_ts, ended_ts]
+  source_directories:
+    place: [name]
+    record: [id, branch_id, root_id, observed_ts, recovery_key]
+  source_effects:
+    place: [path, from_path]
+    record: [id, root_id, from_root_id, created_ts]
+  source_file_requests:
+    files: [uri, body, response_body]
+    record: [id, operation, method, session_id, input_digest, root_scope, phase, created_at, updated_at, completed_at]
+  source_files:
+    record: [id, created_ts]
+  source_git_heads:
+    place: [head_ref]
+    record: [branch_id, head_commit, observed_ts]
+  source_git_transitions:
+    screened:
+      - rows: session_id = ?1
+        text: [detail]
+    place: [from_ref, to_ref]
+    record: [id, branch_id, root_id, from_commit, to_commit, session_id, tool_call_id, tool_name, observed_ts]
+  source_head_entries:
+    place: [name]
+    record: [branch_id, root_id, content_sha256, observed_ts]
+  source_history_entries:
+    files: [undo_label, redo_label, undo_plan_json, redo_plan_json]
+    record: [id, created_at, updated_at]
+  source_inventory_state:
+    place: [last_error]
+    record: [branch_id, requested_ts, started_ts, completed_ts, requested_epoch, completed_epoch, snapshot_id]
+  source_line_attr:
+    record: [branch_id]
+  source_manifest_chunks:
+    record: [id, content_id]
+  source_manifest_entries:
+    place: [path]
+    record: [sha256, git_oid]
+  source_manifest_layout:
+    place: [first_path]
+  source_manifest_staging:
+    place: [path]
+    record: [build_id, sha256, git_oid]
+  source_manifests:
+    record: [id]
+  source_mutations:
+    files: [plan_json, response_json, error]
+    record: [id, input_digest, created_at, updated_at]
+  source_operations:
+    record: [id, branch_id, cause, actor_label, session_id, job_id, tool_call_id, tool_name, batch_id, operation_key,
+      started_ts, committed_ts]
+  source_presentation_watermarks:
+    record: [seen_ts]
+  source_recovery_entries:
+    place: [path, link]
+    record: [recovery_id, sha256]
+  source_recovery_objects:
+    record: [recovery_id]
+  source_recovery_reclaim_queue:
+    record: [recovery_id]
+  source_snapshot_boundaries:
+    place: [root_path, path, detail]
+  source_snapshot_heads:
+    record: [roots_key, published_ts]
+  source_snapshot_roots:
+    place: [root_path]
+  source_snapshots:
+    record: [id, roots_key, merkle_sha256, created_ts]
+  source_text_contributions:
+    files: [inserted_json, deleted_json]
+    record: [id, document_id, operation_id, client_id, session_id, tool_call_id, tool_name, job_id, created_at]
+  source_text_identity_ranges:
+    record: [document_id]
+  source_version_text_states:
+    files: [spans_json]
+    record: [document_id]
+  source_versions:
+    place: [path]
+    record: [id, branch_id, root_id, content_sha256, capture_reason, created_ts]
+  source_worktree_usage_receipts:
+    record: [activity_id, worker_id, repo_id, recorded_ts]
+  source_worktree_usages:
+    record: [repo_id, worker_id, first_activity_id, last_activity_id, first_ts, last_ts]
+  source_worktrees:
+    place: [toplevel, worktree_path, branch, base_branch, common_dir, admin_dir, lock_reason, prune_reason]
+    record: [id, repo_id, created_at, common_identity, admin_identity, worktree_identity, head_sha, updated_at,
+      retired_at, superseded_by_id]
+  standing_watch_chat_provenance:
+    exact: [watch_name]
+    record: [watch_id, run_id, created_at]
+  standing_watch_settings:
+    exact: [name, name_folded, prompt, gate_json, gate_baseline_json, target_json]
+    record: [workflow_id, model_id, time_zone, interval_anchor, kept_from_session_id, kept_from_handle, last_outcome,
+      last_started_at]
+  stored_text_screenings:
+    record: [screened]
+    sealed: [found]
+  store_meta:
+    record: [key, value]
+  turn_attempt_closeouts:
+    screened:
+      - rows: turn_attempt_id IN (SELECT a.id FROM turn_attempts a JOIN turns t ON t.id = a.turn_id WHERE t.session_id = ?1)
+        json: [closeout_json]
+  turn_attempts:
+    screened:
+      - rows: turn_id IN (SELECT id FROM turns WHERE session_id = ?1)
+        text: [error]
+        json: [checkpoint_json]
+    record: [id, started_at, updated_at, completed_at]
+  turn_clocks:
+    record: [running_at, settled_at]
+  turn_load_receipts:
+    screened:
+      - rows: session_id = ?1
+        text: [reason]
+        json: [state_json, decisions_json, standing_json]
+    record: [tool_call_id, surface_id, engine, catalog_revision, created_at]
+  turns:
+    screened:
+      - rows: session_id = ?1
+        text: [error]
+        json: [result_json]
+    sealed: [input_json]
+    record: [id, active_attempt_id, final_output_id, created_at, updated_at, completed_at, progressed_at]
+  vault_unlocks:
+    record: [id, chat_session_id, window_label, unlocked_at, ended_at]
+  verification_settlements:
+    screened:
+      - rows: session_id = ?1
+        text: [display_name, subject]
+    record: [program_id, terminal_occurrence_id, turn_id, objective_id, tool_call_id, child_receipt_id,
+      source_revision, source_root_digest, detail_ref, refusal_code, settled_at]
+  wait_leases:
+    screened:
+      - session: session_id
+        settled: [resolved_at]
+        text: [reason]
+        json: [conditions_json, winner_json]
+    place: [project_dir]
+    record: [id, root_session_id, tool_call_id, profile_id, deadline_at, loopback_ports_json, created_at, updated_at,
+      resolved_at, resume_delivered_at]
+  watch_deliveries:
+    screened:
+      - rows: session_id = ?1
+        json: [payload_json]
+    record: [delivery_id, destination_id, request_attempt_id, match_ids_json, watch_ids_json, created_at,
+      committed_at]
+  watch_matches:
+    screened:
+      - rows: watch_id IN (SELECT watch_id FROM watch_registrations WHERE session_id = ?1)
+        text: [outcome]
+        json: [evidence_json]
+    record: [match_id, source_kind, source_occurrence_id, retained_ref, delivery_id, created_at, receipt_handle]
+  watch_presentation_claims:
+    record: [claim_id, destination_scope, producer_occurrence_id, receipt_id, created_at]
+  watch_registrations:
+    screened:
+      - rows: session_id = ?1
+        json: [overflow_summary_json, final_receipt_json]
+      - session: session_id
+        settled: [ended_at]
+        json: [standing_draft, conditions_json, cursors_json]
+    exact: [authority_json]
+    record: [watch_id, handle, derived_command_handle, creating_invocation_id, expires_at, final_receipt_id,
+      created_at, updated_at, ended_at]
+  watch_run_charges:
+    record: [call_id]
+  watch_run_invocations:
+    record: [session_id, tool_call_id]
+  watch_run_workers:
+    record: [job_id]
+  watch_runs:
+    screened:
+      - session: session_id
+        settled: [ended_at]
+        text: [watch_name, prompt_snapshot]
+        json: [condition_detail_json, gate_snapshot_json]
+    exact: [execution_json]
+    record: [run_id, watch_id, created_session_id, checkpoint_id, run_key, reserved_at, scheduled_for, created_at,
+      started_at, ended_at]
+  watch_session_state:
+    exact: [wake_admissions_json]
+    record: [stopped_at, wake_retry_due_at, queued_wake_batch_id]
+  watch_wait_selections:
+    record: [handle, expires_at]
+  worker_attempts:
+    screened:
+      - rows: worker_job_id IN (SELECT id FROM worker_jobs WHERE parent_session_id = ?1)
+        text: [error]
+        json: [failure_json]
+    record: [id, claim_token, claimed_by, started_at, completed_at]
+  worker_baselines:
+    record: [id, manifest_sha256, created_at]
+  worker_decisions:
+    screened:
+      - rows: child_session_id = ?1
+        json: [decision_json]
+    record: [created_at]
+  worker_dependencies:
+    record: [dependency_key, operation_id, created_at]
+  worker_finding_delivery:
+    screened:
+      - rows: worker_job_id IN (SELECT id FROM worker_jobs WHERE parent_session_id = ?1)
+        json: [notes_json]
+    record: [response_id]
+  worker_jobs:
+    screened:
+      - rows: parent_session_id = ?1
+        text: [prompt, brief, error]
+        json: [result_json, failure_json, budget_request_json]
+      - session: parent_session_id
+        settled: [completed_at]
+        open: {status: held}
+        json: [files_json, scope_json]
+    place: [workspace_path, workspace_relpath]
+    record: [id, workspace_key, delegation_id, leg_id, source_tool_call_id, source_args_digest, workflow_run_id,
+      workflow_phase, workflow_work_id, runner_id, claimed_by, claim_token, heartbeat_at, lease_expires_at,
+      agent_type, created_at, started_at, completed_at, merge_status, overlay_id, cancel_requested_at,
+      merge_claim_token, merge_heartbeat_at, merge_lease_expires_at]
+  worker_message_deliveries:
+    record: [page_id, updated_at]
+  worker_messages:
+    screened:
+      - rows: worker_id IN (SELECT id FROM workers WHERE session_id = ?1)
+        text: [body]
+    record: [id, sender_role, sender_id, recipient_role, artifact_ref, operation_id, created_at]
+  worker_operations:
+    screened:
+      - rows: session_id = ?1
+        json: [receipt_json]
+    record: [operation_id, kind, request_digest, created_at]
+  worker_outcome_deliveries:
+    record: [delivered_at]
+  worker_result_dispositions:
+    screened:
+      - rows: worker_id IN (SELECT id FROM workers WHERE session_id = ?1)
+        text: [shelve_reason]
+        json: [criteria_outcomes_json]
+    record: [accounted_operation_id, accounted_at, change_operation_id, changed_at]
+  worker_result_presentations:
+    record: [notice_id, lease_id]
+  worker_results:
+    screened:
+      - rows: worker_job_id IN (SELECT id FROM worker_jobs WHERE parent_session_id = ?1)
+        text: [error]
+        json: [result_json, failure_json]
+    record: [id, created_at]
+  worker_rounds:
+    screened:
+      - rows: worker_id IN (SELECT id FROM workers WHERE session_id = ?1)
+        text: [brief]
+        json: [review_subject_json]
+    record: [operation_id, created_at, settled_at, checkpoint_id]
+  worker_workspace_preparations:
+    record: [preparation_ref, operation_id, created_at]
+  workers:
+    screened:
+      - rows: session_id = ?1
+        text: [closed_reason]
+        json: [charter_json, criteria_json]
+      - session: session_id
+        settled: [closed_at]
+        json: [files_json]
+    place: [blueprint_path]
+    record: [id, name, agent_type, delegation_id, leg_id, workflow_phase, workflow_work_id, blueprint_revision,
+      base_sha, closed_at, operation_id, created_at, updated_at]
+  workflow_commands:
+    screened:
+      - rows: run_id IN (SELECT id FROM workflow_runs WHERE session_id = ?1)
+        json: [response_json, rejection_json]
+    record: [operation_id, kind, input_digest, committed_at]
+  workflow_review_assignments:
+    screened:
+      - rows: run_id IN (SELECT id FROM workflow_runs WHERE session_id = ?1)
+        json: [binding_json]
+    record: [id, phase, work_id, agent]
+  workflow_review_subjects:
+    screened:
+      - rows: run_id IN (SELECT id FROM workflow_runs WHERE session_id = ?1)
+        json: [subject_json]
+    record: [id, phase, revision]
+  workflow_run_manifests:
+    exact: [manifest_yaml]
+  workflow_runs:
+    screened:
+      - rows: session_id = ?1
+        text: [pause_reason]
+        json: [vars_json, failure_json]
+    place: [project_dir, blueprint_path]
+    record: [id, workflow_id, workflow_version, current_phase, start_message_id, end_message_id, created_at,
+      updated_at, paused_at, completed_at]
+  workflow_scan_bindings:
+    record: [created_at, terminal_notified_at]
+  workflow_start_operations:
+    screened:
+      - rows: session_id = ?1
+        json: [response_json]
+    record: [id, input_digest, committed_at]
+  workflow_teardown_operations:
+    screened:
+      - rows: run_id IN (SELECT id FROM workflow_runs WHERE session_id = ?1)
+        text: [reason, last_error]
+    record: [id, created_at, updated_at]
+  workflow_verdict_operations:
+    screened:
+      - rows: run_id IN (SELECT id FROM workflow_runs WHERE session_id = ?1)
+        text: [error]
+        json: [evidence_json, response_json]
+    record: [tool_call_id, phase, input_digest, evidence_record_id, created_at, updated_at]

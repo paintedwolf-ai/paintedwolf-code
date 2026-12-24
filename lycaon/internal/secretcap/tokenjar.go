@@ -133,11 +133,16 @@ func (s *Jars) tokenJarCurrent(ctx context.Context, id string) (db.ManagedSecret
 	if !ok {
 		return current, nil, ErrValueMissing
 	}
+	tokens, err := decodeTokenJar(entry.Value)
+	return current, tokens, err
+}
+
+func decodeTokenJar(value string) (map[string]Token, error) {
 	var tokens map[string]Token
-	if err := json.Unmarshal([]byte(entry.Value), &tokens); err != nil || tokens == nil {
-		return current, nil, fmt.Errorf("%w: stored token jar is unreadable", ErrValueMissing)
+	if err := json.Unmarshal([]byte(value), &tokens); err != nil || tokens == nil {
+		return nil, fmt.Errorf("%w: stored token jar is unreadable", ErrValueMissing)
 	}
-	return current, tokens, nil
+	return tokens, nil
 }
 
 // SaveTokenJar commits token changes and saves the operation receipt.

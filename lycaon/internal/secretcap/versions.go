@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -26,7 +27,7 @@ func (s *Service) ReplaceValue(ctx context.Context, req ReplaceValueRequest) (Me
 	s.repository.mutationMu.Lock()
 	defer s.repository.mutationMu.Unlock()
 
-	row, err := s.repository.projectRow(ctx, req.ProjectID, req.Reference)
+	row, err := s.repository.projectRow(ctx, s.repository.queries, req.ProjectID, req.Reference)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -65,7 +66,9 @@ func (s *repository) replaceOnto(
 		return err
 	}
 	valueID := uuid.NewString()
-	s.protectDurableVersion(valueID, identityOf(row), value)
+	if err := s.protectDurableVersion(valueID, identityOf(row), value); err != nil {
+		return err
+	}
 	if err := s.values.put(valueID, protectedValue{Custody: custody, Value: value}); err != nil {
 		return fmt.Errorf("store managed secret: %w", err)
 	}
@@ -127,55 +130,84 @@ func (s *Service) RememberProjectValues(ctx context.Context, projectID, chatSess
 
 // ScreeningValues returns project evidence for a chat's screens. A reference
 // attaches only to a capability the chat may spend; an empty chat admits only
-// project references.
+// project references. A live value that cannot be read is an error, because no
+// screen can recognize it.
 func (s *Service) ScreeningValues(ctx context.Context, projectID, chatSessionID string) ([]secretmatch.Remembered, error) {
 	projectID = strings.TrimSpace(projectID)
 	now := s.repository.now()
-	return s.screeningValues(ctx, projectID, func(row db.ManagedSecrets) bool {
+	values, unreadable, err := s.screeningValues(ctx, projectID, func(row db.ManagedSecrets) bool {
 		return visible(row, projectID, chatSessionID) == nil && !agentUseEnded(row.AgentUseEndsAt, now)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if len(unreadable) > 0 {
+		return nil, unreadableIssue(unreadable)
+	}
+	return values, nil
 }
 
 // ReviewScreeningValues returns project evidence for people reviewing project
 // text. Every live capability carries its reference, whichever chat it serves.
+// Their own files stay readable while a stored value is not.
 func (s *Service) ReviewScreeningValues(ctx context.Context, projectID string) ([]secretmatch.Remembered, error) {
-	return s.screeningValues(ctx, strings.TrimSpace(projectID), func(db.ManagedSecrets) bool { return true })
+	values, _, err := s.screeningValues(ctx, strings.TrimSpace(projectID), func(db.ManagedSecrets) bool { return true })
+	return values, err
+}
+
+// unreadableIssue tells a person what the project's requests wait for. Any
+// request may carry the value, because nothing says where it went.
+func unreadableIssue(rows []db.ManagedSecrets) *projectroot.CoverageIssue {
+	parts := make([]string, len(rows))
+	for i, row := range rows {
+		action := "Restore its value or revoke it"
+		if IsJarManagedSecretOrigin(row.Origin) {
+			action = "Revoke it"
+		}
+		parts[i] = fmt.Sprintf("Secret %q can't be read, so requests can't be checked for it. %s in the project's secrets.", row.Name, action)
+	}
+	return &projectroot.CoverageIssue{
+		Message: strings.Join(parts, " "),
+		Reason:  projectroot.CoverageReasonScreeningIncomplete,
+		Cause:   ErrValueMissing,
+	}
 }
 
 // screeningValues retains every stored version: retired bytes stay evidence.
+// unreadable names the live values it could not read.
 func (s *Service) screeningValues(
 	ctx context.Context, projectID string, spends func(db.ManagedSecrets) bool,
-) ([]secretmatch.Remembered, error) {
+) (evidence []secretmatch.Remembered, unreadable []db.ManagedSecrets, err error) {
 	s.repository.mutationMu.Lock()
 	defer s.repository.mutationMu.Unlock()
 	if projectID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rows, err := s.repository.queries.ListProjectManagedSecrets(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	versions, err := s.repository.queries.ListProjectManagedSecretVersions(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	bySecret := make(map[string][]db.ManagedSecretVersions, len(rows))
 	for _, version := range versions {
 		bySecret[version.SecretID] = append(bySecret[version.SecretID], version)
 	}
-	var evidence []secretmatch.Remembered
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := rows[i]
 		owner, spent := identityOf(row), spends(row)
 		for _, version := range bySecret[row.ID] {
-			entry, ok := s.repository.values.get(version.ID)
-			if !ok {
+			values, _, err := s.repository.storedEvidence(owner, version.ID, standingOf(row, version, spent))
+			if err != nil {
+				unreadable = append(unreadable, row)
 				continue
 			}
-			evidence = append(evidence, versionEvidence(owner, entry.Value, standingOf(row, version, spent))...)
+			evidence = append(evidence, values...)
 		}
 	}
-	return evidence, nil
+	return evidence, unreadable, nil
 }
 
 // rememberValue offers a value its chat just spent back to that chat's screens.

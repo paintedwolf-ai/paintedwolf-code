@@ -18,9 +18,6 @@ const ManagedRuleTitle = "A managed secret"
 // IsManagedRule reports whether ruleID is ManagedRuleID.
 func IsManagedRule(ruleID string) bool { return ruleID == ManagedRuleID }
 
-// maxHarvestOccurrences bounds the spans one value can contribute per screen.
-const maxHarvestOccurrences = 16
-
 // MinHarvestNeedleRunes limits incidental matches from inferred credentials.
 const MinHarvestNeedleRunes = 8
 

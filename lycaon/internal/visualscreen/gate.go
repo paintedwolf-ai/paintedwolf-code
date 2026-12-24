@@ -93,9 +93,6 @@ func (g *Gate) Screen(ctx context.Context, in VisualScreenInput) (*VisualScreenO
 		return outcome, nil
 	}
 	matches := g.screenVisual(ctx, scanned)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	if len(matches) == 0 && scanned.Gap == "" {
 		return outcome, nil
 	}
@@ -114,9 +111,6 @@ func (g *Gate) Screen(ctx context.Context, in VisualScreenInput) (*VisualScreenO
 	}
 	if resolution.Decision == secretmatch.SendRedacted {
 		g.redact(ctx, in, scanned, matches, outcome)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
 	}
 	return outcome, nil
 }

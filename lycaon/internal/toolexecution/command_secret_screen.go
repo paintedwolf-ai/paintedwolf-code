@@ -77,7 +77,7 @@ func (e *Secrets) screenArgvSecrets(
 func (e *Secrets) screenArgvSecretGroup(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, surface secretmatch.ScreenSurface, matches []secretmatch.Match) error {
 	match := matches[0]
 	finding := argvSecretFinding(surface, tool, tc, match, matches)
-	visitArgvStrings(ctx, args, "", func(label, value string) {
+	visitArgvStrings(args, "", func(label, value string) {
 		for _, hit := range e.secretMatcher.ScreenLabeledContext(ctx, label, value) {
 			if hit.Fingerprint == match.Fingerprint {
 				finding.ReviewValue = secretmatch.ReviewValue(value, hit)
@@ -123,17 +123,14 @@ func (e *Secrets) resolveArgumentSecretFinding(
 // screenArgvSecretMatches preserves field labels and full field contents.
 func screenArgvSecretMatches(ctx context.Context, matcher *secretmatch.Matcher, args map[string]any) []secretmatch.Match {
 	var matches []secretmatch.Match
-	visitArgvStrings(ctx, args, "", func(label, value string) {
+	visitArgvStrings(args, "", func(label, value string) {
 		detected := matcher.ScreenLabeledContext(ctx, label, value)
 		matches = append(matches, secretcap.ResolutionFrom(ctx).UnattributedMatches(value, detected, nil)...)
 	})
 	return matches
 }
 
-func visitArgvStrings(ctx context.Context, value any, label string, visit func(label, value string)) {
-	if ctx == nil || ctx.Err() != nil {
-		return
-	}
+func visitArgvStrings(value any, label string, visit func(label, value string)) {
 	switch typed := value.(type) {
 	case string:
 		visit(label, typed)
@@ -143,7 +140,7 @@ func visitArgvStrings(ctx context.Context, value any, label string, visit func(l
 		}
 	case []any:
 		for _, item := range typed {
-			visitArgvStrings(ctx, item, label, visit)
+			visitArgvStrings(item, label, visit)
 		}
 	case map[string]any:
 		keys := make([]string, 0, len(typed))
@@ -153,7 +150,7 @@ func visitArgvStrings(ctx context.Context, value any, label string, visit func(l
 		sort.Strings(keys)
 		for _, key := range keys {
 			visit("", key)
-			visitArgvStrings(ctx, typed[key], key, visit)
+			visitArgvStrings(typed[key], key, visit)
 		}
 	}
 }

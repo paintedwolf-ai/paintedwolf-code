@@ -30,6 +30,11 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
+		Name:    "screening-reports-an-early-stop",
+		Anchors: []invariants.Anchor{invariants.Decl("internal/secretmatch", "Matcher.ScreenContext")},
+		Check:   screeningReportsAnEarlyStop,
+	},
+	{
 		Name:    "security-overlays-only-tighten",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},
 		Exempt: []invariants.Exemption{

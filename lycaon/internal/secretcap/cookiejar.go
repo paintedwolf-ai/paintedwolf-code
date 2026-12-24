@@ -73,10 +73,10 @@ func (s *Jars) OpenCookieJar(ctx context.Context, req CookieJarRequest) (*Cookie
 		s.repository.recordUse(ctx, row.ID, current.Version, UseUnavailable, access)
 		return nil, ErrValueMissing
 	}
-	cookies, err := httpcookies.Decode([]byte(entry.Value))
+	cookies, err := decodeCookieJar(entry.Value)
 	if err != nil {
 		s.repository.recordUse(ctx, row.ID, current.Version, UseUnavailable, access)
-		return nil, fmt.Errorf("%w: stored cookie jar is unreadable", ErrValueMissing)
+		return nil, err
 	}
 	jar.version = current.Version
 	jar.Store = httpcookies.New(cookies)

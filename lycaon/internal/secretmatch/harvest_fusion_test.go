@@ -115,10 +115,6 @@ func TestNonDisclosableHarvestOverridesPublicValueIgnore(t *testing.T) {
 	if len(hits) != 1 || !hits[0].NonDisclosable {
 		t.Fatalf("embedded non-disclosable hit was suppressed: %+v", hits)
 	}
-	repeated := m.ScreenContext(context.Background(), strings.Repeat(planted+".", maxHarvestOccurrences+1))
-	if len(repeated) != maxHarvestOccurrences+1 {
-		t.Fatalf("non-disclosable hits were capped: got %d", len(repeated))
-	}
 	ordinary := harvestMatcher(t, HarvestedValue{
 		Name: "signing key", Secret: planted, Fingerprint: fingerprint,
 	})

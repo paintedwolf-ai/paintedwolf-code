@@ -129,7 +129,7 @@ func TestDurableEvidenceDoesNotWaitOnTheMetadataWriter(t *testing.T) {
 	service.repository.mutationMu.Lock()
 	defer service.repository.mutationMu.Unlock()
 	owner := secretIdentity{id: "secret", projectID: testdbseed.DefaultProjectID, name: "token", origin: OriginFileMarked}
-	service.repository.protectDurableVersion("version", owner, "orchard-held-writer")
+	testutil.FailErr(t, "protect a version", service.repository.protectDurableVersion("version", owner, "orchard-held-writer"))
 	done := make(chan struct{})
 	go func() { service.DurableScreeningValues(testdbseed.DefaultProjectID); close(done) }()
 	select {
@@ -160,6 +160,54 @@ func TestDurableCookieEvidenceScreensValuesAcrossRotationAndRestart(t *testing.T
 	for _, value := range restarted.DurableScreeningValues("") {
 		if value.Name != "cookie" {
 			t.Fatal("cookie jar document was mistaken for a credential")
+		}
+	}
+}
+
+// A stored value is screened for or its project's model requests are refused,
+// whatever its origin and however its bytes are damaged. Revoking it ends that.
+func TestAStoredValueIsScreenedForOrRefused(t *testing.T) {
+	valid := map[string]string{OriginCookieJar: `{"cookies":[]}`, OriginTokenJar: `{"api":{"value":"orchard-jar-token"}}`}
+	for origin := range originProperties {
+		for name, damage := range map[string]func(vaultValues, string) error{
+			"value": func(values vaultValues, id string) error {
+				return values.put(id, protectedValue{Custody: CustodyHost, Value: "orchard-not-a-jar"})
+			},
+			"entry": func(values vaultValues, id string) error { return values.store.Set(id, `{"format":0}`) },
+		} {
+			t.Run(origin+" "+name, func(t *testing.T) {
+				service, values, _ := testService(t)
+				ctx := t.Context()
+				value := valid[origin]
+				if value == "" {
+					value = "orchard-stored-value"
+				}
+				req := PutRequest{ProjectID: testdbseed.DefaultProjectID, OperationID: origin, Name: origin, Purpose: "screening", Scope: ScopeProject, Origin: origin, PersonID: putPerson(t, service, origin), Value: value}
+				if origin == OriginGenerated {
+					req.Format, req.EntropyBits = FormatHex, 128
+				}
+				if !IsProjectEnteredManagedSecretOrigin(origin) {
+					req.SessionID, req.ChatSessionID = "root-1", "root-1"
+				}
+				put, err := service.Put(ctx, req)
+				testutil.FailErr(t, "store a value", err)
+				for _, id := range values.IDs() {
+					testutil.FailErr(t, "damage the value", damage(vaultValues{store: values}, id))
+				}
+
+				restarted := NewWithStore(service.repository.handle, values, nil)
+				testutil.FailErr(t, "start with a damaged value", restarted.Reconcile(ctx))
+				screened, err := restarted.ScreeningValues(ctx, req.ProjectID, "root-1")
+				if err == nil && len(screened) == 0 {
+					t.Error("the value dropped out of screening without an error")
+				}
+				_, err = restarted.ReviewScreeningValues(ctx, req.ProjectID)
+				testutil.FailErr(t, "show the project's text to a person", err)
+				_, err = restarted.RevokeProject(ctx, req.ProjectID, put.Metadata.Reference, testOwner(t, service))
+				testutil.FailErr(t, "revoke the damaged value", err)
+				_, err = restarted.ScreeningValues(ctx, req.ProjectID, "root-1")
+				testutil.FailErr(t, "screen after the revocation", err)
+			})
 		}
 	}
 }

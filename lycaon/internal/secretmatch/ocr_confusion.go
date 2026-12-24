@@ -54,21 +54,21 @@ func (m *Matcher) RedactOCRString(ctx context.Context, s string) string {
 }
 
 func screenOCRRaw(ctx context.Context, m *Matcher, s string) []Match {
-	if m == nil || ctx == nil || m.ocr == nil {
+	if m == nil || m.ocr == nil {
 		return m.screenRaw(ctx, s)
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	mask := maskReferenceTokens(s)
-	hits := catalogMatchesOCR(ctx, m, mask.text)
+	hits := catalogMatchesOCR(m, mask.text)
 	hits = append(hits, harvestMatchesOCR(ctx, m, mask.text)...)
 	hits = mask.outside(hits)
-	hits, err := fuseEvidence(hits, ctx.Err)
-	if err != nil {
-		return nil
-	}
+	hits, _ = fuseEvidence(hits, nil)
 	return m.dropIgnored(ctx, hits)
 }
 
-func catalogMatchesOCR(ctx context.Context, m *Matcher, s string) []Match {
+func catalogMatchesOCR(m *Matcher, s string) []Match {
 	if m == nil || m.ocr == nil {
 		return nil
 	}
@@ -77,44 +77,39 @@ func catalogMatchesOCR(ctx context.Context, m *Matcher, s string) []Match {
 		return nil
 	}
 	if s == "" {
-		return runCatalogOCR(ctx, m, d, s)
+		return runCatalogOCR(m, d, s)
 	}
 	key := screenCacheKeyFor(s)
 	if hits, ok := m.ocr.cache.get(key); ok {
 		return hits
 	}
-	hits := runCatalogOCR(ctx, m, d, s)
-	if ctx.Err() == nil {
-		m.ocr.cache.put(key, hits)
-	}
+	hits := runCatalogOCR(m, d, s)
+	m.ocr.cache.put(key, hits)
 	return hits
 }
 
-func runCatalogOCR(ctx context.Context, m *Matcher, d *detect.Detector, s string) []Match {
+func runCatalogOCR(m *Matcher, d *detect.Detector, s string) []Match {
 	if len(s) <= m.screenWindowBytes() {
-		return screenWindowOCR(ctx, m, d, s, 0)
+		return screenWindowOCR(m, d, s, 0)
 	}
 	var hits []Match
 	for _, w := range screenWindows(s, m.screenWindowBytes(), m.screenOverlap()) {
-		if ctx.Err() != nil {
-			break
-		}
-		hits = append(hits, screenWindowOCR(ctx, m, d, s[w.start:w.end], w.runeOffset)...)
+		hits = append(hits, screenWindowOCR(m, d, s[w.start:w.end], w.runeOffset)...)
 	}
 	return hits
 }
 
-func screenWindowOCR(ctx context.Context, m *Matcher, d *detect.Detector, window string, runeOffset int) []Match {
-	hits := detectWindowOCR(ctx, m, d, window, window, runeOffset)
+func screenWindowOCR(m *Matcher, d *detect.Detector, window string, runeOffset int) []Match {
+	hits := detectWindowOCR(m, d, window, window, runeOffset)
 	if normWindow, changed := normalizeOCRBoundaries(m.ocr.confusions, window); changed {
-		hits = append(hits, detectWindowOCR(ctx, m, d, window, normWindow, runeOffset)...)
+		hits = append(hits, detectWindowOCR(m, d, window, normWindow, runeOffset)...)
 	}
 	return hits
 }
 
-func detectWindowOCR(ctx context.Context, m *Matcher, d *detect.Detector, rawWindow, probeWindow string, runeOffset int) []Match {
+func detectWindowOCR(m *Matcher, d *detect.Detector, rawWindow, probeWindow string, runeOffset int) []Match {
 	//nolint:staticcheck // The detector does not expose a replacement fragment.
-	findings := d.DetectContext(ctx, detect.Fragment{Raw: probeWindow})
+	findings := d.DetectContext(context.Background(), detect.Fragment{Raw: probeWindow})
 	if len(findings) == 0 {
 		return nil
 	}
@@ -271,9 +266,9 @@ func needleMatchesOCR(s, canonS string, n needle, v HarvestedValue, c ocrConfusi
 		return nil
 	}
 	var hits []Match
-	byteAt := 0
+	byteAt, runeByteAt, runeAt := 0, 0, 0
 	needleRunes := utf8.RuneCountInString(canonNeedle)
-	for occurrences := 0; v.NonDisclosable || occurrences < maxHarvestOccurrences; {
+	for {
 		rel := strings.Index(canonS[byteAt:], canonNeedle)
 		if rel < 0 {
 			break
@@ -283,8 +278,8 @@ func needleMatchesOCR(s, canonS string, n needle, v HarvestedValue, c ocrConfusi
 		if !v.NonDisclosable && wordBounded(s, at, byteAt) {
 			continue
 		}
-		occurrences++
-		start := utf8.RuneCountInString(canonS[:at])
+		start := runeAt + utf8.RuneCountInString(canonS[runeByteAt:at])
+		runeByteAt, runeAt = byteAt, start+needleRunes
 		reference := ""
 		if n.whole {
 			reference = v.Reference

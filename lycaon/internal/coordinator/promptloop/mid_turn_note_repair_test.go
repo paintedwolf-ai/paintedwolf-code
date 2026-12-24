@@ -100,7 +100,7 @@ func newMidTurnRepairHarness(t *testing.T) *midTurnRepairHarness {
 				if msg.DraftStatus == api.DraftStatusRejected {
 					h.retracted = append(h.retracted, messageID)
 				}
-				_, err := repos.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				_, err := storetest.ReplaceMessage(ctx, repos.Transcript, sessionID, messageID, msg)
 				if err != nil {
 					// Synthetic in-memory turns may not be persisted before retraction.
 					return nil

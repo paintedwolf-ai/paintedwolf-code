@@ -176,7 +176,9 @@ func (s *repository) createWithFirstVersion(ctx context.Context, id string, req 
 	// Publish protection before the metadata writer can make the value visible.
 	// A failed mint may still have supplied bytes to a diagnostic or tool result.
 	owner := secretIdentity{id: id, projectID: req.ProjectID, name: req.Name, origin: req.Origin}
-	s.protectDurableVersion(valueID, owner, req.Value)
+	if err := s.protectDurableVersion(valueID, owner, req.Value); err != nil {
+		return err
+	}
 	if err := s.values.put(valueID, firstEntry(req)); err != nil {
 		return fmt.Errorf("store managed secret: %w", err)
 	}

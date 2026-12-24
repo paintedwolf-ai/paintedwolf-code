@@ -146,12 +146,16 @@ func TestScreenArgvSecretMatchesDoesNotDropFieldsAfterLargeValue(t *testing.T) {
 	const window = 8 << 10
 	e.Secrets.secretMatcher.SetScreenWindow(window, 1<<10)
 	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
-	matches := screenArgvSecretMatches(context.Background(), e.Secrets.secretMatcher, map[string]any{
-		"command": strings.Repeat("x", window+1),
-		"env":     map[string]any{"TOKEN": secret},
-	})
-	if len(matches) == 0 {
-		t.Fatal("a large earlier argument caused a later credential field to be dropped")
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for name, ctx := range map[string]context.Context{"live": t.Context(), "ended": ended} {
+		matches := screenArgvSecretMatches(ctx, e.Secrets.secretMatcher, map[string]any{
+			"command": strings.Repeat("x", window+1),
+			"env":     map[string]any{"TOKEN": secret},
+		})
+		if len(matches) == 0 {
+			t.Errorf("a %s request dropped a credential field after a large argument", name)
+		}
 	}
 }
 

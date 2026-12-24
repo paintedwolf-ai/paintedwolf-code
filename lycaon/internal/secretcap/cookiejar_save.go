@@ -124,11 +124,16 @@ func (s *Jars) cookieJarCurrent(ctx context.Context, id string) (db.ManagedSecre
 	if !ok {
 		return current, nil, ErrValueMissing
 	}
-	cookies, err := httpcookies.Decode([]byte(entry.Value))
+	cookies, err := decodeCookieJar(entry.Value)
+	return current, cookies, err
+}
+
+func decodeCookieJar(value string) ([]httpcookies.Cookie, error) {
+	cookies, err := httpcookies.Decode([]byte(value))
 	if err != nil {
-		return current, nil, fmt.Errorf("%w: stored cookie jar is unreadable", ErrValueMissing)
+		return nil, fmt.Errorf("%w: stored cookie jar is unreadable", ErrValueMissing)
 	}
-	return current, cookies, nil
+	return cookies, nil
 }
 
 func (s *Jars) createCookieJar(ctx context.Context, req CookieJarRequest, jar *CookieJar, merged *httpcookies.Store) (*Metadata, error) {

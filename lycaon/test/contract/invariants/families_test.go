@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/renderedsurface"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
+	"github.com/lycaon/lycaon/test/contract/invariants/storedrecords"
 	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
 	"github.com/lycaon/lycaon/test/contract/invariants/untypedboundary"
 	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
@@ -34,6 +35,7 @@ var coreFamilies = []invariants.Family{
 	specsync.Family,
 	sqlschema.Family,
 	outbox.Family,
+	storedrecords.Family,
 	surfacematrix.Family,
 	vendorpin.Family,
 	enumclosure.Family,

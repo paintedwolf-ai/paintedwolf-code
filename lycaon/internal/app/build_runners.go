@@ -70,6 +70,9 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 	if service := b.security.Capabilities(); service != nil {
 		byName["managed-secret-maintenance"] = registration{run: service.RunMaintenance}
 	}
+	if b.security.Matcher != nil {
+		byName["stored-text-screening"] = registration{run: b.security.RunSweeps}
+	}
 	if b.security.Unlocks != nil {
 		byName["vault-unlock-sweep"] = registration{run: b.security.Unlocks.RunSweeper}
 	}

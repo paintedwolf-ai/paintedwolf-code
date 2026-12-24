@@ -115,17 +115,14 @@ func (s *DurableStore) Put(ctx context.Context, rootSessionID string, entry Entr
 	if holder == "" {
 		holder = normalizeKey(rootSessionID)
 	}
-	prior, hadPrior, err := s.records.GetInProject(ctx, projectID, wire.ID)
-	if err != nil {
-		return api.VisualArtifact{}, err
-	}
-	rec := s.newArtifactRecord(ctx, projectID, rootSessionID, holder, entry, wire, raw, prior, hadPrior)
+	rec := s.newArtifactRecord(ctx, projectID, rootSessionID, holder, entry, wire, raw)
 	created, storedSize, err := putArtifactBlob(dir, rec.ContentHash, raw)
 	if err != nil {
 		return api.VisualArtifact{}, err
 	}
 	rec.StoredSize = storedSize
-	if err := s.records.Commit(ctx, rec); err != nil {
+	prior, err := s.records.Commit(ctx, rec)
+	if err != nil {
 		if created {
 			s.removeBlobIfOrphan(ctx, projectID, dir, rec.ContentHash, "")
 		}

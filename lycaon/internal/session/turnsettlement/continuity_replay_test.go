@@ -402,15 +402,12 @@ func (f *replayFixture) promoteCompletionDraft(draftID, content string, disp *pr
 	if disp == nil || !disp.AllowsOrdinaryCompletion() {
 		return errors.New("report eligibility blocked")
 	}
-	promoter, ok := f.sessionStore.Transcript.(store.GuardedMessagePromoter)
-	if !ok {
-		f.t.Fatal("transcript store must implement GuardedMessagePromoter")
-	}
-	patch := draft
-	patch.Visibility = api.MessageVisibilityTranscript
-	patch.Kind = api.MessageKindCompletionReport
-	patch.DraftStatus = api.DraftStatusCommitted
-	_, err := promoter.PromoteMessageIfCurrent(ctx, f.sess.ID, draftID, patch, store.PromotionVersionGuard{
+	_, _, err := f.sessionStore.Transcript.PromoteMessageIfCurrent(ctx, f.sess.ID, draftID, func(msg *api.Message) (bool, error) {
+		msg.Visibility = api.MessageVisibilityTranscript
+		msg.Kind = api.MessageKindCompletionReport
+		msg.DraftStatus = api.DraftStatusCommitted
+		return true, nil
+	}, store.PromotionVersionGuard{
 		WorkerGeneration: disp.WorkerGeneration,
 		ProgressVersion:  disp.ProgressVersion,
 		ProgressRootID:   f.sess.ID,

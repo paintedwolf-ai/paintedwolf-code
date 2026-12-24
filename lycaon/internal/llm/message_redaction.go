@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -218,6 +219,37 @@ func StorageTextRedactor(ctx context.Context, matcher *secretmatch.Matcher) func
 	return func(text string) string {
 		out, replacements := matcher.ProjectLabeledWhere(ctx, "", text, nil)
 		return restoreLineBreaks(text, out, replacements)
+	}
+}
+
+// StorageTextBlanker masks what StorageTextRedactor does, byte for byte: the
+// text keeps its length and its line breaks.
+func StorageTextBlanker(ctx context.Context, matcher *secretmatch.Matcher) func(string) string {
+	if matcher == nil || matcher.Inert() {
+		return func(text string) string { return text }
+	}
+	ctx = matcher.WithClassifications(ctx, matcher.ClassificationSnapshot(ctx))
+	return func(text string) string {
+		_, replacements := matcher.ProjectLabeledWhere(ctx, "", text, nil)
+		if len(replacements) == 0 {
+			return text
+		}
+		out := []byte(text)
+		at, next := 0, 0
+		for offset := range text {
+			for next < len(replacements) && at >= replacements[next].SourceEnd {
+				next++
+			}
+			if next == len(replacements) {
+				break
+			}
+			if at >= replacements[next].SourceStart {
+				_, size := utf8.DecodeRuneInString(text[offset:])
+				secretmatch.BlankBytes(out[offset : offset+size])
+			}
+			at++
+		}
+		return string(out)
 	}
 }
 

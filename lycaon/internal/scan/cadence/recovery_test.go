@@ -8,6 +8,7 @@ import (
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -98,7 +99,7 @@ func TestCadenceRecoversAbandonedDispatchClaims(t *testing.T) {
 		rows[i].DispatchPassID = passID
 		rows[i].DispatchTrigger = api.ScanTriggerManual
 		rows[i].UpdatedAt = clock.Now().Add(-scanbase.DispatchClaimTTL - time.Second)
-		testutil.FailErr(t, "Upsert abandoned dispatch", store.Series.UpsertSeries(context.Background(), rows[i]))
+		testutil.FailErr(t, "Upsert abandoned dispatch", scantest.SetSeries(context.Background(), store.Series, rows[i]))
 	}
 
 	cadence.Tick(context.Background())

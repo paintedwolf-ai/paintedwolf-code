@@ -4,7 +4,14 @@ import (
 	"strings"
 )
 
+// ClearWorkflowStartState removes the proposal and the waiting plan, or
+// returns nil when neither is there.
 func ClearWorkflowStartState(vars map[string]any) map[string]any {
+	_, proposed := vars[sessionVarWorkflowStartProposed]
+	_, waiting := vars[sessionVarPendingBlueprintLaunchPath]
+	if !proposed && !waiting {
+		return nil
+	}
 	vars = CloneVars(vars)
 	delete(vars, sessionVarWorkflowStartProposed)
 	delete(vars, sessionVarPendingBlueprintLaunchPath)
@@ -64,6 +71,8 @@ func ProposedWorkflow(vars map[string]any) (workflowID, version string, ok bool)
 const (
 	sessionVarWorkflowStartProposed      = "workflow_start_proposed"
 	sessionVarPendingBlueprintLaunchPath = "pending_blueprint_launch_path"
+	// PendingBlueprintLaunchField addresses the waiting plan in the stored record.
+	PendingBlueprintLaunchField = "$." + sessionVarPendingBlueprintLaunchPath
 )
 
 func ProposedPresetID(vars map[string]any) string {

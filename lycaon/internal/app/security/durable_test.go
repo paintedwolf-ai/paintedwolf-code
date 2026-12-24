@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -42,7 +43,7 @@ func managedScreeningFixture(t *testing.T) (*Runtime, *secretmatch.Matcher, *ses
 	matcher.SetFingerprinter(fp)
 	b.InstallEvidence(t.Context(), matcher, fp)
 	b.capabilities.Store(secretcap.NewWithStore(database, values, func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) }))
-	b.BindTranscript(matcher, nil)
+	testutil.FailErr(t, "bind the transcript", b.BindTranscript(matcher, nil))
 	t.Cleanup(b.ReleaseRedactors)
 	return b, matcher, sessionstore.NewSQL(database), values
 }
@@ -70,7 +71,7 @@ func TestManagedSecretsAreScreenedBeforeTranscriptPersistenceAndPublication(t *t
 			if strings.Contains(content, raw) {
 				t.Fatal("raw managed value was persisted")
 			}
-			updated, err := store.Transcript.UpdateMessage(t.Context(), "root-1", msg.ID, msg)
+			updated, err := storetest.ReplaceMessage(t.Context(), store.Transcript, "root-1", msg.ID, msg)
 			testutil.FailErr(t, "replace raw message", err)
 			assertManagedMessageScreened(t, updated, raw)
 		})
@@ -126,7 +127,7 @@ func TestMarkingAProjectSecretRescreensExistingTaskHistory(t *testing.T) {
 				b.Capabilities().AddScreeningInvalidationObserver(func(context.Context, string) { cancel() })
 			}
 			mgr := session.NewHost(store, session.Models{Client: nil, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-			b.BindTranscript(matcher, mgr.Runner.Transcript)
+			testutil.FailErr(t, "bind the transcript", b.BindTranscript(matcher, mgr.Runner.Transcript))
 			put, err := b.Capabilities().Put(requestCtx, secretcap.PutRequest{
 				ProjectID: testdbseed.DefaultProjectID, OperationID: "late-mark", Name: "Late token", Purpose: "screen earlier reads",
 				Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked, PersonID: testdbseed.OwnerID(t, store.DB()), Value: raw,
@@ -194,7 +195,7 @@ func TestTranscriptSweepUsesTheCapabilityVisibleToItsTree(t *testing.T) {
 func TestRuntimeRedactorRebindingRetainsManagedScreening(t *testing.T) {
 	b, matcher, store, _ := managedScreeningFixture(t)
 	b.InstallEvidence(t.Context(), matcher, b.Fingerprinter)
-	b.BindTranscript(matcher, nil)
+	testutil.FailErr(t, "bind the transcript", b.BindTranscript(matcher, nil))
 	raw := "orchard-rebound-secret-synthetic-only"
 	_, err := b.Capabilities().Put(t.Context(), secretcap.PutRequest{
 		ProjectID: testdbseed.DefaultProjectID, OperationID: "rebound-screen", Name: "Rebound token", Purpose: "owner replacement screening",

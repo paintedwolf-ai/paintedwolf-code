@@ -3,6 +3,7 @@ package secretharvest_test
 import (
 	"bytes"
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -206,11 +207,11 @@ func TestExternalEvidenceSharesTheHarvestGenerationWithoutCopyingValues(t *testi
 		// Observers run unlocked and may read the evidence.
 		_ = runtime.ValuesFor(root)
 	})
-	runtime.Invalidate("root")
+	first := runtime.Advance("root")
 	runtime.Remember("root", secretmatch.Remembered{Secret: "orchard-harvest-value"})
-	runtime.Invalidate("root")
-	if len(generations) != 3 || generations[0] != 1 || generations[1] != 2 || generations[2] != 3 {
-		t.Fatalf("external and harvested evidence clocks diverged: %v", generations)
+	last := runtime.Advance("root")
+	if first != 1 || !slices.Equal(generations, []uint64{2}) || last != 3 {
+		t.Fatalf("external and harvested evidence clocks diverged: %d, %v, %d", first, generations, last)
 	}
 	if len(runtime.ValuesFor("root")) != 1 {
 		t.Fatal("external invalidation duplicated protected values")

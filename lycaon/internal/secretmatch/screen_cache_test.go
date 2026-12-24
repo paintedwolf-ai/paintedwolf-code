@@ -153,17 +153,6 @@ func TestScreenCacheRefusesAnOversizedResult(t *testing.T) {
 	}
 }
 
-// Canceled passes are partial and are not cached.
-func TestCanceledScreenIsNotCached(t *testing.T) {
-	m := loadBundled(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	m.screenRaw(ctx, bodyWith("aws_key = "+plantAWS))
-	if got := len(m.screenCache.entries); got != 0 {
-		t.Errorf("cache holds %d entr(ies) from a canceled screen, want 0", got)
-	}
-}
-
 // Cached spans are copied for each caller.
 func TestCachedHitsAreCopiedPerCaller(t *testing.T) {
 	ctx := context.Background()
@@ -190,9 +179,9 @@ func TestProductionScreenPathResidencyAcrossInterleavedBodies(t *testing.T) {
 	ctx := context.Background()
 	m := loadBundled(t)
 	scans := 0
-	m.catalogScan = func(ctx context.Context, s string) []Match {
+	m.catalogScan = func(s string) []Match {
 		scans++
-		return m.runCatalog(ctx, s)
+		return m.runCatalog(s)
 	}
 	live := []string{
 		bodyWith("aws_key = " + plantAWS),
