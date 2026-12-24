@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -11,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Lifetime owns prompt exclusion, cancellation, and the project runtime lease.
@@ -64,6 +65,13 @@ func (m *Lifetime) Attach(parent context.Context, sessionID string) (context.Con
 		}
 	}
 	return hitl.WithStopContext(ctx, stop), nil
+}
+
+// Know lets a running turn see a stop of its chat, and settle, without a read.
+func (m *Lifetime) Know(sess *api.Session) {
+	if m != nil && m.Gate != nil && sess != nil {
+		m.Gate.Know(sess.ID, tree.Root(sess))
+	}
 }
 
 var ErrUserCancelled = lifecycle.ErrUserStopped

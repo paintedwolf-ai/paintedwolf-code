@@ -41,6 +41,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if err != nil {
 		return nil, err
 	}
+	m.Execution.Know(sess)
 	releaseRuntime, err := m.Execution.BeginProject(sess.ProjectID)
 	if err != nil {
 		return nil, err

@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnclock"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -98,41 +100,97 @@ func TestFinishAndSettlePendingPreservesCloseoutBlockedWithoutFailingTurn(t *tes
 	}
 }
 
-type unreadGate struct{ err error }
+type unreadGate struct {
+	stopping bool
+	err      error
+}
 
-func (g *unreadGate) InProgress(context.Context, string) (bool, error) { return false, g.err }
+func (g *unreadGate) InProgress(context.Context, string) (bool, error) { return g.stopping, g.err }
 
-// A finished turn whose chat may be stopping is neither dropped as stopped nor
-// settled: it stays pending until the store can say.
-func TestAFinishedTurnWaitsWhileItsStopIsNotKnown(t *testing.T) {
-	ctx := t.Context()
+type unreadableChats struct {
+	loopwakeSessions
+	err error
+}
+
+func (c *unreadableChats) Get(ctx context.Context, id string) (*api.Session, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	return c.loopwakeSessions.Get(ctx, id)
+}
+
+func busySettlement(t *testing.T, gate func(*store.Repositories) Gate) (*Service, *store.Repositories, string) {
+	t.Helper()
 	sessionStore := storetest.New(t, "proj-1")
-	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, "proj-1")
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
 	testutil.FailErr(t, "create session", err)
-	testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-	gate := &unreadGate{err: errors.New("store cannot be read")}
+	testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
 	status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
 	status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
-	svc := New(sessionStore.Sessions, gate, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+	svc := New(sessionStore.Sessions, gate(sessionStore), &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
 	svc.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
+	return svc, sessionStore, sess.ID
+}
 
-	svc.Begin(sess.ID)
-	testutil.FailErr(t, "finish turn", svc.Finish(ctx, sess.ID, false, false, ""))
-	if err := svc.SettlePending(ctx, sess.ID); !errors.Is(err, gate.err) || !svc.Pending(sess.ID) {
-		t.Fatalf("settle while the stop is not known: %v, pending %v", err, svc.Pending(sess.ID))
-	}
-	held, err := sessionStore.Sessions.Get(ctx, sess.ID)
-	testutil.FailErr(t, "read held session", err)
-	if held.Status != api.SessionStatusBusy {
-		t.Fatalf("session is %s before the store could be read", held.Status)
-	}
+// A running turn knows its chat, so its own end settles it: whether it is
+// stopping needs no read, also while another chat stops.
+func TestARunningTurnSettlesWithoutReadingItsChat(t *testing.T) {
+	ctx := t.Context()
+	chats := &unreadableChats{}
+	var gate *lifecycle.State
+	svc, sessionStore, id := busySettlement(t, func(st *store.Repositories) Gate {
+		chats.loopwakeSessions = st.Sessions
+		gate = lifecycle.New(chats)
+		return gate
+	})
+	sess, err := sessionStore.Sessions.Get(ctx, id)
+	testutil.FailErr(t, "read session", err)
+	(&execution.Lifetime{Gate: gate}).Know(sess)
+	chats.err = errors.New("store cannot be read")
+	gate.Begin("another chat")
 
-	gate.err = nil
-	testutil.FailErr(t, "settle once the store works", svc.SettlePending(ctx, sess.ID))
-	settled, err := sessionStore.Sessions.Get(ctx, sess.ID)
+	svc.Begin(id)
+	testutil.FailErr(t, "finish turn", svc.Finish(ctx, id, false, false, ""))
+	testutil.FailErr(t, "settle turn", svc.SettlePending(ctx, id))
+	settled, err := sessionStore.Sessions.Get(ctx, id)
 	testutil.FailErr(t, "read settled session", err)
-	if settled.Status == api.SessionStatusBusy || svc.Pending(sess.ID) {
-		t.Fatalf("session is %s, pending %v", settled.Status, svc.Pending(sess.ID))
+	if settled.Status != api.SessionStatusIdle || svc.Pending(id) {
+		t.Fatalf("session is %s, pending %v", settled.Status, svc.Pending(id))
+	}
+}
+
+// Without a turn of its own a settlement may not know of a stop. It then keeps
+// its place, and either of a person's next acts ends it: a message, or a stop.
+func TestAPersonEndsASettlementWhoseStopIsNotKnown(t *testing.T) {
+	ctx := t.Context()
+	for name, act := range map[string]func(*Service, *unreadGate, string) error{
+		"message": func(svc *Service, _ *unreadGate, id string) error {
+			svc.Begin(id)
+			return svc.Finish(ctx, id, false, false, "")
+		},
+		"stop": func(_ *Service, gate *unreadGate, _ string) error { gate.stopping = true; return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := &unreadGate{err: errors.New("store cannot be read")}
+			svc, sessionStore, id := busySettlement(t, func(*store.Repositories) Gate { return gate })
+			svc.Begin(id)
+			testutil.FailErr(t, "finish turn", svc.Finish(ctx, id, false, false, ""))
+			if err := svc.SettlePending(ctx, id); !errors.Is(err, gate.err) || !svc.Pending(id) {
+				t.Fatalf("settle while the stop is not known: %v, pending %v", err, svc.Pending(id))
+			}
+			held, err := sessionStore.Sessions.Get(ctx, id)
+			testutil.FailErr(t, "read held session", err)
+			if held.Status != api.SessionStatusBusy {
+				t.Fatalf("session is %s before the store could be read", held.Status)
+			}
+
+			gate.err = nil
+			testutil.FailErr(t, name, act(svc, gate, id))
+			testutil.FailErr(t, "settle after the act", svc.SettlePending(ctx, id))
+			if svc.Pending(id) {
+				t.Fatal("the settlement is still pending")
+			}
+		})
 	}
 }
 
