@@ -13,7 +13,7 @@ var monotonicOrigin = time.Now()
 
 func monotonic() time.Duration { return time.Since(monotonicOrigin) }
 
-// Moment takes what one statement reads of the commands. begin opens the
+// Moment takes what one statement reads of the commands. begin takes the
 // database snapshot. The order is what makes it one view: ends the database
 // refused are written first, the snapshot has every end that this host no
 // longer holds, and the last output follows them all.

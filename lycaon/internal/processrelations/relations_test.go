@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -25,9 +26,7 @@ import (
 
 type fixture struct {
 	jobs     *bgprocess.Registry
-	database interface {
-		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
-	}
+	database db.ReadHandle
 }
 
 func newFixture(t *testing.T, config bgprocess.Config) fixture {
@@ -46,7 +45,7 @@ func (f fixture) readers(session string) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
 	begin := func(ctx context.Context) (processruns.Moment, func(), error) {
 		at, err := f.jobs.Moment(ctx, func() (*sql.Tx, error) {
-			return f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			return f.database.BeginReadTx(ctx)
 		})
 		if err != nil {
 			return at, nil, err

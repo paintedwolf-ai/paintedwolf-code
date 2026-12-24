@@ -124,12 +124,23 @@ func (s *Store) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, erro
 	return tx, err
 }
 
-// BeginReadTx starts a consistent snapshot on the concurrent reader pool.
+// BeginReadTx takes a consistent snapshot of what is committed now on the
+// concurrent reader pool.
 func (s *Store) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
 	if s == nil || s.reader == nil {
 		return nil, errors.New("begin durable read transaction: reader is closed")
 	}
-	return s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	// SQLite takes the snapshot at the first read, not at BEGIN.
+	var tables int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM sqlite_schema LIMIT 1)`).Scan(&tables); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("take durable read snapshot: %w", err)
+	}
+	return tx, nil
 }
 
 const (
