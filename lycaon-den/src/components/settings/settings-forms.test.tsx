@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@solidjs/testing-library";
-import { flush, type JSX } from "solid-js";
+import { flush } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ModelPolicy, ModelPolicyPatch, SettingsLimitsPatch, SettingsLimitsResponse, UpdateReviewSettingsRequest } from "../../api/types.ts";
