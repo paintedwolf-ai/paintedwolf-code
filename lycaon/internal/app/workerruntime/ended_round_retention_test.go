@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -37,8 +39,13 @@ type laneWorker struct {
 
 func newLaneWorker(t *testing.T) *laneWorker {
 	t.Helper()
+	return newLaneWorkerIn(t, mountedSelector())
+}
+
+func newLaneWorkerIn(t *testing.T, workspaces *adapter.Selector) *laneWorker {
+	t.Helper()
 	f := newEngineFixture(t)
-	f.bindWorkspace(mountedSelector())
+	f.bindWorkspace(workspaces)
 	testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
 	_, err := f.database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
@@ -91,6 +98,36 @@ func (w *laneWorker) loseRecords() (restore func()) {
 	}
 	use(workerrecords.New(closed))
 	return func() { use(w.records) }
+}
+
+// A round that was stopped leaves its worker able to deliver from the workspace that it keeps.
+func TestTheRoundAfterAStopDeliversFromTheKeptWorkspace(t *testing.T) {
+	w := newLaneWorkerIn(t, materializedSelector())
+	stopped := w.startRound("job-1")
+	writeTreeFile(t, stopped.WorkspaceRoot, "app.txt", "first round\n")
+	testutil.FailErr(t, "stop the round", w.engine.Queue.Cancel(t.Context(), stopped.ID, nil))
+
+	next := w.startRound("job-2")
+	if next.WorkspaceRoot != stopped.WorkspaceRoot {
+		t.Fatalf("the next round runs in %s, want %s", next.WorkspaceRoot, stopped.WorkspaceRoot)
+	}
+	writeTreeFile(t, next.WorkspaceRoot, "keep.txt", "second round\n")
+	_, err := w.engine.Queue.Complete(t.Context(), next, api.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "finish the next round", err)
+
+	dir, id, ok := workspace.BranchCheckpoint(next.WorkspaceRoot)
+	if !ok {
+		t.Fatal("the next round delivered no checkpoint")
+	}
+	store, err := checkpoint.NewStore(dir)
+	testutil.FailErr(t, "open the checkpoints", err)
+	delivered, err := store.LoadManifest(id)
+	testutil.FailErr(t, "read the delivery", err)
+	for _, path := range []string{"app.txt", "keep.txt"} {
+		if !slices.ContainsFunc(delivered.Entries, func(e checkpoint.ManifestEntry) bool { return e.Path.Rel == path }) {
+			t.Errorf("the delivery lacks %s: %+v", path, delivered.Entries)
+		}
+	}
 }
 
 // Records that cannot be read do not say that a workspace belongs to no worker, so a stop then
