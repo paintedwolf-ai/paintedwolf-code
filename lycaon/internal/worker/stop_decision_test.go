@@ -16,7 +16,7 @@ func TestStopRemovesTheWorkersQuestion(t *testing.T) {
 	testutil.FailErr(t, "ask", q.UpsertWorkerDecision(t.Context(), db.UpsertWorkerDecisionParams{
 		ChildSessionID: "child", JobID: "job-1", DecisionJson: `{"question":"which parser?"}`, CreatedAt: "2026-11-14T00:00:00Z",
 	}))
-	won, err := f.queue.store.CancelJob(t.Context(), "job-1", nil, "")
+	won, err := f.queue.store.CancelJob(t.Context(), "job-1", nil, "", nil)
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}

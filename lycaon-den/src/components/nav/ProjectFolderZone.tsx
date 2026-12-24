@@ -1,7 +1,9 @@
 import { contextAction } from "../context-actions.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { For, Show, createSignal } from "solid-js";
-import type { ProjectRoot } from "../../api/types.ts";
+import type { ProjectPromotion, ProjectRoot } from "../../api/types.ts";
+import { localPathDestinationLabel } from "../../platform/navigation/open-local-path.ts";
+import { PROMOTION_COPY, promotionStatusView } from "./project-promotion.ts";
 import { ContextMenu, type ContextMenuAnchor } from "../ContextMenu.tsx";
 import { projectPathMenuItems } from "../project-path-menu-items.ts";
 
@@ -9,9 +11,10 @@ type Props = {
   roots: ProjectRoot[];
   projectId: string;
   isDraft?: boolean;
-  promotePending?: boolean;
-  promotionPhase?: string;
-  promotionError?: string;
+  promotion?: ProjectPromotion | null;
+  leftoverDraftPath?: string;
+  /** Absent where this device cannot show the host's folders. */
+  onShowLeftover?: (path: string) => void;
   onSaveDraft?: () => void;
   onRetryPromotion?: () => void;
   onCancelPromotion?: () => void;
@@ -20,27 +23,56 @@ type Props = {
 };
 
 function PromotionStatus(props: Props) {
+  const status = () => promotionStatusView(props.promotion);
+  const stopped = () => {
+    const view = status();
+    return view?.kind === "stopped" ? view : null;
+  };
   return (
-    <Show when={props.promotePending}>
-      <p
-        class="project-folders__hint project-folders__hint--pending"
-        data-testid="project-folder-promote-pending"
-      >
-        {props.promotionError || "Saving to folder…"}
-      </p>
-      <Show when={props.promotionError}>
-        <div class="project-folders__promotion-actions">
-          <button data-testid="retry" type="button" onClick={() => props.onRetryPromotion?.()}>
-            Retry
-          </button>
-          <Show when={props.promotionPhase !== "committed"}>
-            <button data-testid="cancel" type="button" onClick={() => props.onCancelPromotion?.()}>
-              Cancel
-            </button>
-          </Show>
-        </div>
+    <>
+      <Show when={status()}>
+        {(view) => (
+          <p
+            class="project-folders__hint project-folders__hint--pending"
+            data-testid="project-folder-promote-pending"
+          >
+            {view().text}
+          </p>
+        )}
       </Show>
-    </Show>
+      <Show when={stopped()}>
+        {(view) => (
+          <div class="project-folders__promotion-actions">
+            <button data-testid="retry" type="button" onClick={() => props.onRetryPromotion?.()}>
+              Retry
+            </button>
+            <Show when={view().canCancel}>
+              <button data-testid="cancel" type="button" onClick={() => props.onCancelPromotion?.()}>
+                Cancel
+              </button>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show when={props.leftoverDraftPath}>
+        {(path) => (
+          <>
+            <p class="project-folders__hint project-folders__hint--path" data-testid="project-folder-leftover">
+              {PROMOTION_COPY.leftover(path())}
+            </p>
+            <Show when={props.onShowLeftover}>
+              {(show) => (
+                <div class="project-folders__promotion-actions">
+                  <button data-testid="show-leftover" type="button" onClick={() => show()(path())}>
+                    {PROMOTION_COPY.openLeftover(localPathDestinationLabel("file-manager"))}
+                  </button>
+                </div>
+              )}
+            </Show>
+          </>
+        )}
+      </Show>
+    </>
   );
 }
 
@@ -83,7 +115,7 @@ export function ProjectFolderZone(props: Props) {
           data-testid="project-folder-zone"
         >
           <PromotionStatus {...props} />
-          <Show when={!props.promotePending}>
+          <Show when={!props.promotion}>
             <button
               type="button"
               class="project-folders__add-primary"

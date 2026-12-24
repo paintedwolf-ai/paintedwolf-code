@@ -160,19 +160,15 @@
           "is_draft": true,
           "last_activity_at": "2026-01-02T03:04:05Z",
           "last_opened_at": "2026-01-02T03:04:05Z",
+          "leftover_draft_path": "leftover_draft_path",
           "name": "name",
           "outside_root_id": "outside_root_id",
           "promotion": {
             "destination_path": "destination_path",
             "init_git": true,
-            "last_error": "last_error",
             "phase": "phase",
             "recovery_code": "recovery_code",
             "updated_at": "2026-01-02T03:04:05Z"
-          },
-          "promotion_residual": {
-            "code": "code",
-            "path": "path"
           },
           "roots": [
             {
@@ -233,19 +229,15 @@
             "is_draft": true,
             "last_activity_at": "2026-01-02T03:04:05Z",
             "last_opened_at": "2026-01-02T03:04:05Z",
+            "leftover_draft_path": "leftover_draft_path",
             "name": "name",
             "outside_root_id": "outside_root_id",
             "promotion": {
               "destination_path": "destination_path",
               "init_git": true,
-              "last_error": "last_error",
               "phase": "phase",
               "recovery_code": "recovery_code",
               "updated_at": "2026-01-02T03:04:05Z"
-            },
-            "promotion_residual": {
-              "code": "code",
-              "path": "path"
             },
             "roots": [
               {
@@ -284,19 +276,15 @@
               "is_draft": true,
               "last_activity_at": "2026-01-02T03:04:05Z",
               "last_opened_at": "2026-01-02T03:04:05Z",
+              "leftover_draft_path": "leftover_draft_path",
               "name": "name",
               "outside_root_id": "outside_root_id",
               "promotion": {
                 "destination_path": "destination_path",
                 "init_git": true,
-                "last_error": "last_error",
                 "phase": "phase",
                 "recovery_code": "recovery_code",
                 "updated_at": "2026-01-02T03:04:05Z"
-              },
-              "promotion_residual": {
-                "code": "code",
-                "path": "path"
               },
               "roots": [
                 {

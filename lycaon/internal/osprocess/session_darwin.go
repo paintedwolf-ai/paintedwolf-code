@@ -29,27 +29,11 @@ func defaultDarwinSessionOps() sessionScanOps {
 	}
 }
 
-// SessionMembers lists every process whose session id is sid, whatever
-// process group it moved itself into. The leader is included while it exists.
-func SessionMembers(sid int) []int {
-	members, _ := SessionMembersChecked(sid)
-	return members
-}
-
-// SessionMembersChecked lists every process whose session id is sid and reports
+// SessionMembers lists every process whose session id is sid and reports
 // whether the kernel process-table scan was complete, incomplete for at least
 // one live possible member, or failed to read the process table.
-func SessionMembersChecked(sid int) ([]int, SessionListingStatus) {
+func SessionMembers(sid int) ([]int, SessionListingStatus) {
 	return listSessionMembersWithOps(sid, defaultDarwinSessionOps())
-}
-
-// InSession reports whether inc still names a process belonging to session sid.
-func InSession(inc Incarnation, sid int) bool {
-	if sid <= 0 || inc.PID <= 0 || inc.Start <= 0 {
-		return false
-	}
-	found, status := InspectSessionMember(inc.PID, sid)
-	return status == SessionMemberVerified && found == inc
 }
 
 // InspectSessionMember binds a candidate PID listed in session sid and

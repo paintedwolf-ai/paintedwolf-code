@@ -3,11 +3,13 @@
 package exec
 
 import (
-	"context"
 	"errors"
-	"os/exec"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
-	"sync/atomic"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -17,1060 +19,493 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func assertKilledBySIGKILL(t *testing.T, name string, cmd *exec.Cmd, waited *bool) {
-	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		*waited = true
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Fatalf("%s wait error = %v, want *exec.ExitError(SIGKILL)", name, err)
+const always = 1 << 30
+
+// fakeProcess is one row of a fakeProcessTable.
+type fakeProcess struct {
+	inc   osprocess.Incarnation
+	sid   int
+	state osprocess.ProcessState
+	// stopAfter polls pass between SIGSTOP and the stopped state.
+	stopAfter int
+	stopping  bool
+	// onStop runs when the process stops.
+	onStop  func()
+	refuses map[syscall.Signal]error
+	// uncertain inspections pass before the process can be identified.
+	uncertain int
+	signals   []syscall.Signal
+}
+
+// fakeProcessTable is a host whose processes react to signals and whose
+// listings fail as a scenario says. It never decides what cleanup should do.
+type fakeProcessTable struct {
+	mu    sync.Mutex
+	now   time.Time
+	procs []*fakeProcess
+	scans int
+	// onList runs at the start of each scan, outside mu.
+	onList func(scan int)
+	// failures scans end with failWith; an incomplete one misses the last member.
+	failures int
+	failWith osprocess.SessionListingStatus
+	// stray PIDs are listed although they left the session.
+	stray []int
+}
+
+func (f *fakeProcessTable) add(pid, sid int) *fakeProcess {
+	p := &fakeProcess{inc: osprocess.Incarnation{PID: pid, Start: int64(pid)}, sid: sid, state: osprocess.StateRunning}
+	f.procs = append(f.procs, p)
+	return p
+}
+
+func (f *fakeProcessTable) live(pid int) *fakeProcess {
+	for _, p := range f.procs {
+		if p.inc.PID == pid && p.state != osprocess.StateExited {
+			return p
 		}
-		ws, ok := exitErr.Sys().(syscall.WaitStatus)
-		if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
-			t.Fatalf("%s wait status = %v (signal=%v), want SIGKILL", name, ws, ws.Signal())
-		}
-	case <-time.After(5 * time.Second):
-		_ = cmd.Process.Kill()
-		<-done
-		*waited = true
-		t.Fatalf("%s did not exit after kill", name)
+	}
+	return nil
+}
+
+func (f *fakeProcessTable) signal(inc osprocess.Incarnation, sig syscall.Signal) error {
+	p := f.live(inc.PID)
+	if p == nil || p.inc != inc {
+		return syscall.ESRCH
+	}
+	p.signals = append(p.signals, sig)
+	if err := p.refuses[sig]; err != nil {
+		return err
+	}
+	switch sig {
+	case syscall.SIGSTOP:
+		p.stopping = true
+		p.settleStop()
+	case syscall.SIGCONT:
+		p.state = osprocess.StateRunning
+	case syscall.SIGKILL:
+		p.state = osprocess.StateExited
+	default:
+	}
+	return nil
+}
+
+func (p *fakeProcess) settleStop() {
+	if !p.stopping || p.stopAfter > 0 {
+		return
+	}
+	p.stopping = false
+	p.state = osprocess.StateStopped
+	if p.onStop != nil {
+		p.onStop()
 	}
 }
 
-// TestKillAfterReapWaitsForObservedStopBeforeFinalScan distinguishes requesting
-// SIGSTOP from observing StateStopped: child only becomes visible once member is
-// actually observed stopped (after a poll), so an algorithm that scans right
-// after sending SIGSTOP misses child even though SIGSTOP precedes SIGKILL.
-func TestKillAfterReapWaitsForObservedStopBeforeFinalScan(t *testing.T) {
-	member := exec.Command("sleep", "30")
-	testutil.FailErr(t, "start surviving member", member.Start())
-	memberWaited := false
-	defer func() {
-		if !memberWaited {
-			_ = member.Process.Kill()
-			_ = member.Wait()
-		}
-	}()
-	memberInc, ok := osprocess.IncarnationOf(member.Process.Pid)
-	if !ok {
-		t.Fatal("failed to read member incarnation")
-	}
-
-	child := exec.Command("sleep", "30")
-	testutil.FailErr(t, "start late-forked child", child.Start())
-	childWaited := false
-	defer func() {
-		if !childWaited {
-			_ = child.Process.Kill()
-			_ = child.Wait()
-		}
-	}()
-	childInc, ok := osprocess.IncarnationOf(child.Process.Pid)
-	if !ok {
-		t.Fatal("failed to read child incarnation")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	rawGuard, err := newRunGuard(ProcessPriorityNormal)
-	testutil.FailErr(t, "newRunGuard", err)
-	g := rawGuard.(*unixGuard)
-	defer g.release()
-
-	cmd := exec.CommandContext(ctx, "true")
-	g.configure(cmd)
-	testutil.FailErr(t, "start leader", cmd.Start())
-	testutil.FailErr(t, "onStarted", g.onStarted(cmd))
-
-	stopRequested := false
-	stopObserved := false
-	now := time.Unix(1_700_000_000, 0)
-	g.ops.now = func() time.Time { return now }
-	g.ops.stopPoll = func(d time.Duration) {
-		// Guard lock must not be held while waiting for stop observation.
-		if !g.mu.TryLock() {
-			t.Error("guard lock held during stopPoll")
-		} else {
-			g.mu.Unlock()
-		}
-		now = now.Add(d)
-		if stopRequested {
-			stopObserved = true
-		}
-	}
-	g.ops.incarnationState = func(inc osprocess.Incarnation) osprocess.ProcessState {
-		if inc == memberInc {
-			if stopObserved {
-				return osprocess.StateStopped
-			}
-			return osprocess.StateRunning
-		}
-		return osprocess.StateOf(inc)
-	}
-	g.ops.inspectSessionMember = func(pid, _ int) (osprocess.Incarnation, osprocess.SessionInspection) {
-		switch pid {
-		case member.Process.Pid:
-			return memberInc, osprocess.SessionMemberVerified
-		case child.Process.Pid:
-			return childInc, osprocess.SessionMemberVerified
-		default:
-			return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-		}
-	}
-	g.ops.sessionMembers = func(int) []int {
-		if stopObserved {
-			return []int{member.Process.Pid, child.Process.Pid}
-		}
-		return []int{member.Process.Pid}
-	}
-	var memberSignals []syscall.Signal
-	var childSignals []syscall.Signal
-	origSignal := g.ops.signalProcess
-	g.ops.signalSessionMember = nil
-	g.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
-		switch inc {
-		case memberInc:
-			memberSignals = append(memberSignals, sig)
-			if sig == syscall.SIGSTOP {
-				stopRequested = true
-			}
-		case childInc:
-			childSignals = append(childSignals, sig)
-		}
-		return origSignal(inc, sig)
-	}
-
-	testutil.FailErr(t, "guard wait", g.wait(cmd))
-	g.kill(cmd)
-
-	if !stopObserved {
-		t.Fatal("sweep did not wait to observe member StateStopped before scanning")
-	}
-	if len(memberSignals) < 2 || memberSignals[0] != syscall.SIGSTOP || memberSignals[len(memberSignals)-1] != syscall.SIGKILL {
-		t.Fatalf("member signals = %v, want SIGSTOP before SIGKILL", memberSignals)
-	}
-	if len(childSignals) == 0 || childSignals[len(childSignals)-1] != syscall.SIGKILL {
-		t.Fatalf("late-forked child signals = %v, want SIGKILL", childSignals)
-	}
-	assertKilledBySIGKILL(t, "member", member, &memberWaited)
-	assertKilledBySIGKILL(t, "child", child, &childWaited)
-}
-
-func TestSweepReapedSessionWitnessLossSkipsScan(t *testing.T) {
-	leader := osprocess.Incarnation{PID: 100, Start: 10}
-	member := osprocess.Incarnation{PID: 101, Start: 11}
-	standIn := osprocess.Incarnation{PID: 202, Start: 99}
-
-	memberAlive := true
-	scans := 0
-	var signaled []osprocess.Incarnation
-	now := time.Unix(1_700_000_000, 0)
-	ops := guardOps{
-		now:      func() time.Time { return now },
-		stopPoll: func(d time.Duration) { now = now.Add(d) },
-		incarnationAlive: func(inc osprocess.Incarnation) bool {
-			return inc == member && memberAlive
+func (f *fakeProcessTable) ops() guardOps {
+	return guardOps{
+		processTable: processTable{
+			sessionMembers: func(sid int) ([]int, osprocess.SessionListingStatus) {
+				f.mu.Lock()
+				f.scans++
+				scan := f.scans
+				f.mu.Unlock()
+				if f.onList != nil {
+					f.onList(scan)
+				}
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if scan <= f.failures && f.failWith == osprocess.SessionListingFailed {
+					return nil, f.failWith
+				}
+				pids := slices.Clone(f.stray)
+				for _, p := range f.procs {
+					if p.sid == sid && p.state != osprocess.StateExited {
+						pids = append(pids, p.inc.PID)
+					}
+				}
+				if scan <= f.failures {
+					return pids[:max(0, len(pids)-1)], f.failWith
+				}
+				return pids, osprocess.SessionListingComplete
+			},
+			incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if p := f.live(pid); p != nil {
+					return p.inc, true
+				}
+				return osprocess.Incarnation{}, false
+			},
+			incarnationAlive: func(inc osprocess.Incarnation) bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				p := f.live(inc.PID)
+				return p != nil && p.inc == inc
+			},
+			inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				p := f.live(pid)
+				if p == nil || p.sid != sid {
+					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+				}
+				if p.uncertain > 0 {
+					p.uncertain--
+					return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
+				}
+				return p.inc, osprocess.SessionMemberVerified
+			},
+			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return f.signal(inc, sig)
+			},
+			signalSessionMember: func(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if p := f.live(inc.PID); p == nil || p.sid != sid {
+					return syscall.ESRCH
+				}
+				return f.signal(inc, sig)
+			},
+			signalGroup: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return f.signal(inc, sig)
+			},
 		},
 		incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-			if inc == member && memberAlive {
-				return osprocess.StateRunning
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if p := f.live(inc.PID); p != nil && p.inc == inc {
+				return p.state
 			}
 			return osprocess.StateExited
 		},
-		sessionMembers: func(int) []int {
-			scans++
-			return []int{standIn.PID}
+		now: func() time.Time {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.now
 		},
-		incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
-			if pid == standIn.PID {
-				return standIn, true
+		stopPoll: func(d time.Duration) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.now = f.now.Add(d)
+			for _, p := range slices.Clone(f.procs) {
+				if p.stopping {
+					p.stopAfter--
+					p.settleStop()
+				}
 			}
-			return osprocess.Incarnation{}, false
 		},
-		signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-			signaled = append(signaled, inc)
-			if inc == member && sig == syscall.SIGSTOP {
-				// Member exits on its own before stop can be observed.
-				memberAlive = false
+	}
+}
+
+const (
+	fakeSession  = 100
+	otherSession = 900
+)
+
+// newFakeGuard is a terminated guard whose session leader is pid fakeSession.
+func newFakeGuard(table *fakeProcessTable) (g *unixGuard, untracked func() bool) {
+	table.now = time.Unix(1_700_000_000, 0)
+	var mu sync.Mutex
+	done := false
+	g = &unixGuard{
+		leader:     osprocess.Incarnation{PID: fakeSession, Start: fakeSession},
+		terminated: true,
+		ops:        table.ops(),
+		untrack: func() {
+			mu.Lock()
+			defer mu.Unlock()
+			done = true
+		},
+	}
+	return g, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return done
+	}
+}
+
+// requireCleaned checks what every cleanup promises, whatever went wrong.
+func requireCleaned(t *testing.T, table *fakeProcessTable, spared []*fakeProcess, resolved, untracked bool) {
+	t.Helper()
+	if untracked != resolved {
+		t.Errorf("untracked = %t want %t: only a finished cleanup releases the session", untracked, resolved)
+	}
+	for _, p := range table.procs {
+		if slices.Contains(spared, p) {
+			if len(p.signals) != 0 {
+				t.Errorf("process %d is not a verified member but got %v", p.inc.PID, p.signals)
+			}
+			continue
+		}
+		if p.state == osprocess.StateStopped {
+			t.Errorf("process %d was left stopped after %v", p.inc.PID, p.signals)
+		}
+		if p.state != osprocess.StateExited && p.refuses[syscall.SIGKILL] == nil {
+			t.Errorf("member %d survived with %v", p.inc.PID, p.signals)
+		}
+		if resolved && slices.Index(p.signals, syscall.SIGKILL) == 0 {
+			t.Errorf("member %d was killed before it was stopped, so it could still fork", p.inc.PID)
+		}
+	}
+}
+
+func TestSweepOfAReapedSession(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// arrange changes the table around one known member and returns the
+		// processes that must get no signal.
+		arrange    func(table *fakeProcessTable, member *fakeProcess) (spared []*fakeProcess)
+		unresolved bool
+		wantScans  func(int) bool
+	}{
+		{name: "nothing goes wrong", arrange: func(*fakeProcessTable, *fakeProcess) []*fakeProcess { return nil }},
+		{name: "a member forks until it is seen stopped", arrange: func(table *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.stopAfter = 3
+			member.onStop = func() { table.add(102, fakeSession) }
+			return nil
+		}},
+		{name: "the last member ends and its session ID is reused", arrange: func(table *fakeProcessTable, member *fakeProcess) (spared []*fakeProcess) {
+			reused := &fakeProcess{inc: osprocess.Incarnation{PID: 300, Start: 300}, sid: fakeSession, state: osprocess.StateRunning}
+			member.onStop = func() {
+				member.state = osprocess.StateExited
+				table.procs = append(table.procs, reused)
+			}
+			return []*fakeProcess{reused}
+		}, wantScans: func(scans int) bool { return scans == 0 }},
+		{name: "a member refuses to be killed", arrange: func(_ *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.refuses = map[syscall.Signal]error{syscall.SIGKILL: syscall.EPERM}
+			return nil
+		}, unresolved: true},
+		{name: "a member refuses to stop", arrange: func(_ *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.refuses = map[syscall.Signal]error{syscall.SIGSTOP: syscall.EPERM}
+			return nil
+		}, unresolved: true},
+		{name: "a member is never seen stopped", arrange: func(_ *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.stopAfter = always
+			return nil
+		}, unresolved: true},
+		{name: "every scan finds a new member", arrange: func(table *fakeProcessTable, _ *fakeProcess) []*fakeProcess {
+			table.onList = func(scan int) { table.add(200+scan, fakeSession) }
+			return nil
+		}, unresolved: true, wantScans: func(scans int) bool { return scans == reapedStopMaxPasses }},
+		{name: "the witness ends during a scan while another member lives", arrange: func(table *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			table.add(102, fakeSession)
+			table.onList = func(scan int) {
+				if scan == 2 {
+					member.state = osprocess.StateExited
+					table.add(103, fakeSession)
+				}
 			}
 			return nil
-		},
-	}
-
-	_, unresolved := sweepReapedSession(leader, []osprocess.Incarnation{member}, ops)
-	if unresolved {
-		t.Fatal("exited member without errors reported unresolved")
-	}
-	if scans != 0 {
-		t.Fatalf("sessionMembers scanned %d times after witness loss, want 0", scans)
-	}
-	if slices.Contains(signaled, standIn) {
-		t.Fatal("stand-in process in recycled session was signaled")
-	}
-}
-
-func TestSweepReapedSessionSignalFailuresPreserveTrackingAndUnstrandStopped(t *testing.T) {
-	t.Run("SIGKILL failure sends SIGCONT and keeps reaper tracking", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 300, Start: 10}
-		member := osprocess.Incarnation{PID: 301, Start: 11}
-		stopped := false
-		var sigs []syscall.Signal
-		untracked := false
-		now := time.Unix(1_700_000_000, 0)
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{member},
-			untrack:    func() { untracked = true },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
-				incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-					if inc == member && stopped {
-						return osprocess.StateStopped
-					}
-					return osprocess.StateRunning
-				},
-				sessionMembers: func(int) []int { return []int{member.PID} },
-				incarnationOf:  func(pid int) (osprocess.Incarnation, bool) { return member, pid == member.PID },
-				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-					sigs = append(sigs, sig)
-					if sig == syscall.SIGSTOP {
-						stopped = true
-						return nil
-					}
-					if sig == syscall.SIGKILL {
-						return syscall.EPERM
-					}
-					return nil
-				},
-			},
-		}
-
-		g.kill(nil)
-		if !g.unresolved {
-			t.Fatal("failed SIGKILL did not mark guard unresolved")
-		}
-		want := []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL, syscall.SIGCONT}
-		if !slices.Equal(sigs, want) {
-			t.Fatalf("signals = %v, want %v", sigs, want)
-		}
-		g.release()
-		if untracked {
-			t.Fatal("release untracked session with unresolved SIGKILL failure")
-		}
-	})
-
-	t.Run("SIGSTOP failure marks unresolved and still attempts SIGKILL", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 400, Start: 10}
-		member := osprocess.Incarnation{PID: 401, Start: 11}
-		var sigs []syscall.Signal
-		untracked := false
-		now := time.Unix(1_700_000_000, 0)
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{member},
-			untrack:    func() { untracked = true },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
-				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateRunning },
-				sessionMembers:   func(int) []int { return []int{member.PID} },
-				incarnationOf:    func(pid int) (osprocess.Incarnation, bool) { return member, pid == member.PID },
-				signalProcess: func(_ osprocess.Incarnation, sig syscall.Signal) error {
-					sigs = append(sigs, sig)
-					if sig == syscall.SIGSTOP {
-						return syscall.EPERM
-					}
-					return nil
-				},
-			},
-		}
-
-		g.kill(nil)
-		if !g.unresolved {
-			t.Fatal("failed SIGSTOP did not mark guard unresolved")
-		}
-		if !slices.Equal(sigs, []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL}) {
-			t.Fatalf("signals = %v, want [SIGSTOP SIGKILL]", sigs)
-		}
-		g.release()
-		if untracked {
-			t.Fatal("release untracked session after SIGSTOP failure")
-		}
-	})
-
-	t.Run("stop-observation timeout marks unresolved and still delivers SIGKILL", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 450, Start: 10}
-		member := osprocess.Incarnation{PID: 451, Start: 451}
-		var sigs []syscall.Signal
-		untracked := false
-		now := time.Unix(1_700_000_000, 0)
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{member},
-			untrack:    func() { untracked = true },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
-				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateRunning },
-				sessionMembers:   func(int) []int { return []int{member.PID} },
-				incarnationOf:    func(pid int) (osprocess.Incarnation, bool) { return member, pid == member.PID },
-				signalProcess: func(_ osprocess.Incarnation, sig syscall.Signal) error {
-					sigs = append(sigs, sig)
-					return nil
-				},
-			},
-		}
-
-		g.kill(nil)
-		if !g.unresolved {
-			t.Fatal("stop-observation timeout did not mark guard unresolved")
-		}
-		if !slices.Equal(sigs, []syscall.Signal{syscall.SIGSTOP, syscall.SIGKILL}) {
-			t.Fatalf("signals = %v, want [SIGSTOP SIGKILL]", sigs)
-		}
-		g.release()
-		if untracked {
-			t.Fatal("release untracked session after stop-observation timeout")
-		}
-	})
-}
-
-func TestSweepReapedSessionPassExhaustionAndMidScanWitnessRetry(t *testing.T) {
-	t.Run("pass exhaustion on 8th pass marks unresolved and keeps reaper tracking", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 500, Start: 10}
-		initial := osprocess.Incarnation{PID: 501, Start: 501}
-		nextPID := 502
-		pids := []int{initial.PID}
-		stopped := map[osprocess.Incarnation]bool{}
-		killed := map[osprocess.Incarnation]bool{}
-		untracked := false
-		now := time.Unix(1_700_000_000, 0)
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{initial},
-			untrack:    func() { untracked = true },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(osprocess.Incarnation) bool { return true },
-				incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-					if stopped[inc] {
-						return osprocess.StateStopped
-					}
-					return osprocess.StateRunning
-				},
-				sessionMembers: func(int) []int {
-					pids = append(pids, nextPID)
-					nextPID++
-					return append([]int(nil), pids...)
-				},
-				incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
-					return osprocess.Incarnation{PID: pid, Start: int64(pid)}, true
-				},
-				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-					switch sig {
-					case syscall.SIGSTOP:
-						stopped[inc] = true
-					case syscall.SIGKILL:
-						killed[inc] = true
-					default:
-					}
-					return nil
-				},
-			},
-		}
-
-		g.kill(nil)
-		if !g.unresolved {
-			t.Fatal("pass exhaustion did not mark guard unresolved")
-		}
-		if len(killed) != 1+reapedStopMaxPasses {
-			t.Fatalf("killed %d members, want %d (initial + %d passes)", len(killed), 1+reapedStopMaxPasses, reapedStopMaxPasses)
-		}
-		g.release()
-		if untracked {
-			t.Fatal("release untracked session after pass exhaustion")
-		}
-	})
-
-	t.Run("mid-scan witness loss retries with surviving witness and kills third member", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 600, Start: 10}
-		m1 := osprocess.Incarnation{PID: 601, Start: 601}
-		m2 := osprocess.Incarnation{PID: 602, Start: 602}
-		m3 := osprocess.Incarnation{PID: 603, Start: 603}
-		m1Alive := true
-		stopped := map[osprocess.Incarnation]bool{m1: true, m2: true}
-		killed := map[osprocess.Incarnation]bool{}
-		scans := 0
-		now := time.Unix(1_700_000_000, 0)
-		ops := guardOps{
-			now:      func() time.Time { return now },
-			stopPoll: func(d time.Duration) { now = now.Add(d) },
-			incarnationAlive: func(inc osprocess.Incarnation) bool {
-				if inc == m1 {
-					return m1Alive
-				}
-				return inc == m2 || inc == m3
-			},
-			incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-				if inc == m1 && !m1Alive {
-					return osprocess.StateExited
-				}
-				if stopped[inc] {
-					return osprocess.StateStopped
-				}
-				return osprocess.StateRunning
-			},
-			incarnationInSession: func(inc osprocess.Incarnation, sid int) bool {
-				return sid == leader.PID && (inc == m1 || inc == m2 || inc == m3)
-			},
-			sessionMembers: func(int) []int {
-				scans++
-				if scans == 1 {
-					// First witness disappears during enumeration while returning m3.
-					m1Alive = false
-					return []int{m1.PID, m2.PID, m3.PID}
-				}
-				return []int{m2.PID, m3.PID}
-			},
-			incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
-				switch pid {
-				case m1.PID:
-					return m1, m1Alive
-				case m2.PID:
-					return m2, true
-				case m3.PID:
-					return m3, true
-				default:
-					return osprocess.Incarnation{}, false
-				}
-			},
-			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-				switch sig {
-				case syscall.SIGSTOP:
-					stopped[inc] = true
-				case syscall.SIGKILL:
-					killed[inc] = true
-				default:
-				}
-				return nil
-			},
-		}
-
-		updated, unresolved := sweepReapedSession(leader, []osprocess.Incarnation{m1, m2}, ops)
-		if unresolved {
-			t.Fatal("surviving-witness retry reported unresolved")
-		}
-		if scans < 3 {
-			t.Fatalf("scans = %d, want retry after invalid scan plus settled rescan", scans)
-		}
-		if !killed[m3] || !slices.Contains(updated, m3) {
-			t.Fatalf("third member m3 missed after mid-scan witness loss: updated=%+v killed=%+v", updated, killed)
-		}
-	})
-}
-
-func TestSweepReapedSessionListingFailureAndReplacementFiltering(t *testing.T) {
-	t.Run("failed process listing marks unresolved and preserves reaper tracking", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 650, Start: 10}
-		member := osprocess.Incarnation{PID: 651, Start: 651}
-		untracked := false
-		now := time.Unix(1_700_000_000, 0)
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{member},
-			untrack:    func() { untracked = true },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
-				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-				sessionMembersChecked: func(int) ([]int, osprocess.SessionListingStatus) {
-					return nil, osprocess.SessionListingFailed
-				},
-				incarnationOf: func(pid int) (osprocess.Incarnation, bool) { return member, pid == member.PID },
-				signalProcess: func(osprocess.Incarnation, syscall.Signal) error { return nil },
-			},
-		}
-
-		g.kill(nil)
-		if !g.unresolved {
-			t.Fatal("failed process listing did not mark guard unresolved")
-		}
-		g.release()
-		if untracked {
-			t.Fatal("release untracked session after process listing failure")
-		}
-	})
-
-	t.Run("replacement PID outside session is never added or signaled", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 700, Start: 10}
-		member := osprocess.Incarnation{PID: 701, Start: 701}
-		replacement := osprocess.Incarnation{PID: 702, Start: 9999}
-		signaled := map[osprocess.Incarnation]bool{}
-		now := time.Unix(1_700_000_000, 0)
-		ops := guardOps{
-			now:              func() time.Time { return now },
-			stopPoll:         func(d time.Duration) { now = now.Add(d) },
-			incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
-			incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-			incarnationInSession: func(inc osprocess.Incarnation, sid int) bool {
-				return sid == leader.PID && inc == member
-			},
-			sessionMembers: func(int) []int { return []int{member.PID, replacement.PID} },
-			incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
-				if pid == replacement.PID {
-					return replacement, true
-				}
-				return member, pid == member.PID
-			},
-			signalProcess: func(inc osprocess.Incarnation, _ syscall.Signal) error {
-				signaled[inc] = true
-				return nil
-			},
-		}
-
-		updated, unresolved := sweepReapedSession(leader, []osprocess.Incarnation{member}, ops)
-		if unresolved {
-			t.Fatal("replacement filtering reported unresolved")
-		}
-		if signaled[replacement] || slices.Contains(updated, replacement) {
-			t.Fatalf("replacement PID outside session was signaled or retained: updated=%+v signaled=%+v", updated, signaled)
-		}
-	})
-}
-
-func TestSweepReapedSessionTransientIncompleteEnumerationRecovers(t *testing.T) {
-	leader := osprocess.Incarnation{PID: 780, Start: 10}
-	witness := osprocess.Incarnation{PID: 781, Start: 781}
-	omitted := osprocess.Incarnation{PID: 782, Start: 782}
-	unrelated := osprocess.Incarnation{PID: 789, Start: 789}
-	stopped := map[osprocess.Incarnation]bool{witness: true}
-	killed := map[osprocess.Incarnation]bool{}
-	scans := 0
-	untracked := false
-	now := time.Unix(1_700_000_000, 0)
-
-	g := &unixGuard{
-		leader:     leader,
-		reaped:     true,
-		terminated: true,
-		snapshot:   []osprocess.Incarnation{witness},
-		untrack:    func() { untracked = true },
-		ops: guardOps{
-			now:              func() time.Time { return now },
-			stopPoll:         func(d time.Duration) { now = now.Add(d) },
-			incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == witness || inc == omitted },
-			incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-				if stopped[inc] {
-					return osprocess.StateStopped
-				}
-				return osprocess.StateRunning
-			},
-			sessionMembersChecked: func(int) ([]int, osprocess.SessionListingStatus) {
-				scans++
-				if scans == 1 {
-					return []int{witness.PID}, osprocess.SessionListingIncomplete
-				}
-				return []int{witness.PID, omitted.PID}, osprocess.SessionListingComplete
-			},
-			inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-				if sid != leader.PID {
-					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-				}
-				switch pid {
-				case witness.PID:
-					return witness, osprocess.SessionMemberVerified
-				case omitted.PID:
-					return omitted, osprocess.SessionMemberVerified
-				default:
-					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-				}
-			},
-			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-				switch sig {
-				case syscall.SIGSTOP:
-					stopped[inc] = true
-				case syscall.SIGKILL:
-					killed[inc] = true
-				default:
-				}
-				return nil
-			},
-		},
-	}
-
-	g.kill(nil)
-	if g.unresolved {
-		t.Fatal("transient incomplete enumeration remained unresolved after retry settled")
-	}
-	if !killed[omitted] || !slices.Contains(g.snapshot, omitted) {
-		t.Fatalf("omitted child missed after transient incomplete enumeration: snapshot=%+v killed=%+v", g.snapshot, killed)
-	}
-	if killed[unrelated] {
-		t.Fatal("unrelated process was signaled")
-	}
-	g.release()
-	if !untracked {
-		t.Fatal("release did not untrack after transient incomplete enumeration settled")
+		}},
+		{name: "a listed process left the session", arrange: func(table *fakeProcessTable, _ *fakeProcess) []*fakeProcess {
+			table.stray = []int{300}
+			return []*fakeProcess{table.add(300, otherSession)}
+		}},
+		{name: "a known member's PID was reused", arrange: func(table *fakeProcessTable, member *fakeProcess) []*fakeProcess {
+			member.state = osprocess.StateExited
+			reused := &fakeProcess{inc: osprocess.Incarnation{PID: member.inc.PID, Start: 999}, sid: otherSession, state: osprocess.StateRunning}
+			table.procs = append(table.procs, reused)
+			return []*fakeProcess{reused}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := &fakeProcessTable{}
+			member := table.add(101, fakeSession)
+			spared := tc.arrange(table, member)
+			g, untracked := newFakeGuard(table)
+			g.reaped = true
+			g.snapshot = []osprocess.Incarnation{member.inc}
+			g.kill(nil)
+			g.release()
+			if g.unresolved != tc.unresolved {
+				t.Errorf("unresolved = %t want %t", g.unresolved, tc.unresolved)
+			}
+			requireCleaned(t, table, spared, !tc.unresolved, untracked())
+			if tc.wantScans != nil && !tc.wantScans(table.scans) {
+				t.Errorf("scans = %d", table.scans)
+			}
+		})
 	}
 }
 
-func TestSweepReapedSessionPersistentIncompleteEnumerationPreservesTracking(t *testing.T) {
-	leader := osprocess.Incarnation{PID: 790, Start: 10}
-	witness := osprocess.Incarnation{PID: 791, Start: 791}
-	verified := osprocess.Incarnation{PID: 792, Start: 792}
-	unrelated := osprocess.Incarnation{PID: 799, Start: 799}
-	stopped := map[osprocess.Incarnation]bool{witness: true}
-	killed := map[osprocess.Incarnation]bool{}
-	scans := 0
-	untracked := false
-	now := time.Unix(1_700_000_000, 0)
-
-	g := &unixGuard{
-		leader:     leader,
-		reaped:     true,
-		terminated: true,
-		snapshot:   []osprocess.Incarnation{witness},
-		untrack:    func() { untracked = true },
-		ops: guardOps{
-			now:              func() time.Time { return now },
-			stopPoll:         func(d time.Duration) { now = now.Add(d) },
-			incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == witness || inc == verified },
-			incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-				if stopped[inc] {
-					return osprocess.StateStopped
-				}
-				return osprocess.StateRunning
-			},
-			sessionMembersChecked: func(int) ([]int, osprocess.SessionListingStatus) {
-				scans++
-				return []int{witness.PID, verified.PID}, osprocess.SessionListingIncomplete
-			},
-			inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-				if sid != leader.PID {
-					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-				}
-				switch pid {
-				case witness.PID:
-					return witness, osprocess.SessionMemberVerified
-				case verified.PID:
-					return verified, osprocess.SessionMemberVerified
-				default:
-					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-				}
-			},
-			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-				switch sig {
-				case syscall.SIGSTOP:
-					stopped[inc] = true
-				case syscall.SIGKILL:
-					killed[inc] = true
-				default:
-				}
-				return nil
-			},
-		},
+// A process table that cannot be read is read again, and a session that stays
+// unreadable stays tracked. The rule holds before and after the leader is reaped.
+func TestUnreadableProcessTableIsRetriedAndKeepsTheSessionTracked(t *testing.T) {
+	faults := []struct {
+		name  string
+		apply func(table *fakeProcessTable, late *fakeProcess, times int)
+	}{
+		{"listing fails", func(table *fakeProcessTable, _ *fakeProcess, times int) {
+			table.failures, table.failWith = times, osprocess.SessionListingFailed
+		}},
+		{"listing misses a member", func(table *fakeProcessTable, _ *fakeProcess, times int) {
+			table.failures, table.failWith = times, osprocess.SessionListingIncomplete
+		}},
+		{"a member cannot be identified", func(_ *fakeProcessTable, late *fakeProcess, times int) { late.uncertain = times }},
 	}
-
-	g.kill(nil)
-	if !g.unresolved {
-		t.Fatal("persistent incomplete enumeration did not mark guard unresolved")
-	}
-	if scans != reapedStopMaxPasses {
-		t.Fatalf("scans = %d, want %d bounded retries", scans, reapedStopMaxPasses)
-	}
-	if !killed[verified] || !slices.Contains(g.snapshot, verified) {
-		t.Fatalf("verified discovery was dropped during incomplete enumeration: snapshot=%+v killed=%+v", g.snapshot, killed)
-	}
-	if killed[unrelated] {
-		t.Fatal("unrelated process was signaled")
-	}
-	g.release()
-	if untracked {
-		t.Fatal("release untracked session despite persistent incomplete enumeration")
-	}
-}
-
-func TestSweepReapedSessionUncertainInspection(t *testing.T) {
-	t.Run("transient uncertain inspection retries then stops kills and settles", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 750, Start: 10}
-		member := osprocess.Incarnation{PID: 751, Start: 751}
-		late := osprocess.Incarnation{PID: 752, Start: 752}
-		stopped := map[osprocess.Incarnation]bool{member: true}
-		killed := map[osprocess.Incarnation]bool{}
-		lateInspections := 0
-		untracked := false
-		now := time.Unix(1_700_000_000, 0)
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{member},
-			untrack:    func() { untracked = true },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member || inc == late },
-				incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-					if stopped[inc] {
-						return osprocess.StateStopped
+	for _, reaped := range []bool{false, true} {
+		for _, fault := range faults {
+			for _, times := range []int{1, always} {
+				t.Run(fmt.Sprintf("reaped=%t/%s/%d", reaped, fault.name, times), func(t *testing.T) {
+					table := &fakeProcessTable{}
+					leader := table.add(fakeSession, fakeSession)
+					member, late := table.add(101, fakeSession), table.add(102, fakeSession)
+					fault.apply(table, late, times)
+					g, untracked := newFakeGuard(table)
+					if reaped {
+						g.snapshot = []osprocess.Incarnation{member.inc}
+					} else {
+						g.snapshotBeforeReap()
 					}
-					return osprocess.StateRunning
-				},
-				sessionMembers: func(int) []int { return []int{member.PID, late.PID} },
-				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-					if sid != leader.PID {
-						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					leader.state = osprocess.StateExited
+					g.reaped = true
+					g.kill(nil)
+					g.release()
+
+					resolved := times == 1
+					if g.unresolved == resolved {
+						t.Errorf("unresolved = %t after %d failures", g.unresolved, times)
 					}
-					switch pid {
-					case member.PID:
-						return member, osprocess.SessionMemberVerified
-					case late.PID:
-						lateInspections++
-						if lateInspections == 1 {
-							return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
+					var missed []*fakeProcess
+					if !resolved {
+						missed = append(missed, late)
+						if len(g.snapshot) == 0 {
+							missed = append(missed, member)
 						}
-						return late, osprocess.SessionMemberVerified
-					default:
-						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
 					}
-				},
-				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-					switch sig {
-					case syscall.SIGSTOP:
-						stopped[inc] = true
-					case syscall.SIGKILL:
-						killed[inc] = true
-					default:
+					requireCleaned(t, table, missed, resolved, untracked())
+					if table.scans > 2*reapedStopMaxPasses {
+						t.Errorf("scans = %d want at most %d for each phase", table.scans, reapedStopMaxPasses)
 					}
-					return nil
-				},
-			},
-		}
-
-		g.kill(nil)
-		if g.unresolved {
-			t.Fatal("transient uncertain inspection stayed unresolved after retry settled")
-		}
-		if !killed[late] || !slices.Contains(g.snapshot, late) {
-			t.Fatalf("late member missed after transient uncertain inspection: snapshot=%+v killed=%+v", g.snapshot, killed)
-		}
-		g.release()
-		if !untracked {
-			t.Fatal("release did not untrack after transient uncertain inspection settled")
-		}
-	})
-
-	t.Run("persistent uncertain inspection preserves tracking and never signals unverified PID", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 760, Start: 10}
-		member := osprocess.Incarnation{PID: 761, Start: 761}
-		const unverifiedPID = 762
-		signaledPIDs := map[int]bool{}
-		scans := 0
-		untracked := false
-		now := time.Unix(1_700_000_000, 0)
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{member},
-			untrack:    func() { untracked = true },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
-				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-				sessionMembers: func(int) []int {
-					scans++
-					return []int{member.PID, unverifiedPID}
-				},
-				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-					if sid == leader.PID && pid == member.PID {
-						return member, osprocess.SessionMemberVerified
-					}
-					if pid == unverifiedPID {
-						return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
-					}
-					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-				},
-				signalProcess: func(inc osprocess.Incarnation, _ syscall.Signal) error {
-					signaledPIDs[inc.PID] = true
-					return nil
-				},
-			},
-		}
-
-		g.kill(nil)
-		if !g.unresolved {
-			t.Fatal("persistent uncertain inspection did not mark guard unresolved")
-		}
-		if scans != reapedStopMaxPasses {
-			t.Fatalf("scans = %d, want %d retries before exhaustion", scans, reapedStopMaxPasses)
-		}
-		if signaledPIDs[unverifiedPID] {
-			t.Fatalf("unverified PID %d was signaled", unverifiedPID)
-		}
-		for _, inc := range g.snapshot {
-			if inc.PID == unverifiedPID {
-				t.Fatalf("unverified PID %d was added to snapshot: %+v", unverifiedPID, g.snapshot)
+				})
 			}
 		}
-		g.release()
-		if untracked {
-			t.Fatal("release untracked session despite persistent uncertain inspection")
-		}
-	})
+	}
 }
 
-func TestSweepReapedSessionKillFirstBlocksReleaseUntilPublished(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 800, Start: 10}
-		m1 := osprocess.Incarnation{PID: 801, Start: 801}
-		m2 := osprocess.Incarnation{PID: 802, Start: 802}
-		sweepEntered := make(chan struct{})
-		releaseSweep := make(chan struct{})
-		var scans atomic.Int32
-		var untracked atomic.Bool
-		var releaseReturned atomic.Bool
-		var postReleaseSignals atomic.Int32
-		var m2Signals []syscall.Signal
-		now := time.Unix(1_700_000_000, 0)
+// A directory goes only when every process that may use it is accounted for, and
+// what was found is killed either way.
+func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
+	for name, apply := range map[string]func(table *fakeProcessTable, late *fakeProcess, times int){
+		"listing fails": func(table *fakeProcessTable, _ *fakeProcess, times int) {
+			table.failures, table.failWith = times, osprocess.SessionListingFailed
+		},
+		"listing misses a member": func(table *fakeProcessTable, _ *fakeProcess, times int) {
+			table.failures, table.failWith = times, osprocess.SessionListingIncomplete
+		},
+		"a member cannot be identified": func(_ *fakeProcessTable, late *fakeProcess, times int) { late.uncertain = times },
+	} {
+		for _, times := range []int{0, 1, always} {
+			t.Run(fmt.Sprintf("%s/%d", name, times), func(t *testing.T) {
+				table := &fakeProcessTable{}
+				leader, late := table.add(fakeSession, fakeSession), table.add(101, fakeSession)
+				apply(table, late, times)
+				scratch := filepath.Join(t.TempDir(), "scratch")
+				testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+				ops := table.ops()
+				reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), reaperOps{
+					processTable: ops.processTable, stopPoll: ops.stopPoll,
+					markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
+				})
+				if leader.state != osprocess.StateExited {
+					t.Error("the leader survived")
+				}
+				accounted := late.state == osprocess.StateExited
+				if accounted != (times != always) {
+					t.Errorf("member killed = %t after %d failures", accounted, times)
+				}
+				if _, err := os.Stat(scratch); errors.Is(err, os.ErrNotExist) != accounted {
+					t.Errorf("directory stat = %v with every process accounted for = %t", err, accounted)
+				}
+			})
+		}
+	}
+}
 
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{m1},
-			untrack:    func() { untracked.Store(true) },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == m1 || inc == m2 },
-				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-					if sid != leader.PID {
-						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+// The rule is the same for a mark whose processes cannot be listed.
+func TestReaperKeepsAMarkWhoseProcessesCannotBeListed(t *testing.T) {
+	for _, listErr := range []error{nil, syscall.EAGAIN} {
+		mark := filepath.Join(t.TempDir(), "mark")
+		testutil.FailErr(t, "create mark", os.Mkdir(mark, 0o700))
+		for _, name := range []string{"own", "foreign"} {
+			testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(mark, name), nil, 0o400))
+		}
+		reapWithOps(strings.NewReader("+b"+mark+"\n"), reaperOps{
+			processTable:    (&fakeProcessTable{}).ops().processTable,
+			markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, listErr },
+		})
+		if _, err := os.Stat(mark); errors.Is(err, os.ErrNotExist) != (listErr == nil) {
+			t.Errorf("mark stat = %v after listing its processes returned %v", err, listErr)
+		}
+	}
+}
+
+// Kill and release may overlap in either order. One sweeps, the other waits for
+// its result, and neither holds the guard's lock meanwhile.
+func TestOverlappingKillAndReleaseShareOneSweep(t *testing.T) {
+	for _, killFirst := range []bool{true, false} {
+		for _, refused := range []bool{true, false} {
+			t.Run(fmt.Sprintf("killFirst=%t/refused=%t", killFirst, refused), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					table := &fakeProcessTable{}
+					member, late := table.add(101, fakeSession), table.add(102, fakeSession)
+					if refused {
+						late.refuses = map[syscall.Signal]error{syscall.SIGKILL: syscall.EPERM}
 					}
-					switch pid {
-					case m1.PID:
-						return m1, osprocess.SessionMemberVerified
-					case m2.PID:
-						return m2, osprocess.SessionMemberVerified
-					default:
-						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-					}
-				},
-				sessionMembers: func(int) []int {
-					if scans.Add(1) == 1 {
-						close(sweepEntered)
-						<-releaseSweep
-					}
-					return []int{m1.PID, m2.PID}
-				},
-				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-					if releaseReturned.Load() {
-						postReleaseSignals.Add(1)
-					}
-					if inc == m2 {
-						m2Signals = append(m2Signals, sig)
-						if sig == syscall.SIGKILL {
-							return syscall.EPERM
+					proceed := make(chan struct{})
+					table.onList = func(scan int) {
+						if scan == 1 {
+							<-proceed
 						}
 					}
-					return nil
-				},
-			},
-		}
+					g, untracked := newFakeGuard(table)
+					g.reaped = true
+					g.snapshot = []osprocess.Incarnation{member.inc}
 
-		killDone := make(chan struct{})
-		go func() {
-			defer close(killDone)
-			g.kill(nil)
-		}()
-		<-sweepEntered
-
-		// Guard mutex must not be held while kill's sweep is blocked.
-		if !g.mu.TryLock() {
-			t.Fatal("guard lock held while kill sweep was blocked")
-		}
-		g.mu.Unlock()
-
-		releaseDone := make(chan struct{})
-		go func() {
-			defer close(releaseDone)
-			g.release()
-			releaseReturned.Store(true)
-		}()
-
-		// Wait until release is durably blocked on the in-flight sweep channel.
-		synctest.Wait()
-		select {
-		case <-releaseDone:
-			t.Fatal("release completed before overlapping kill sweep published results")
-		default:
-		}
-		if untracked.Load() {
-			t.Fatal("release untracked while kill sweep was still in flight")
-		}
-
-		close(releaseSweep)
-		<-killDone
-		<-releaseDone
-
-		if !g.unresolved {
-			t.Fatal("overlapping kill error was lost")
-		}
-		if untracked.Load() {
-			t.Fatal("release untracked despite error published by overlapping kill sweep")
-		}
-		if !slices.Contains(g.snapshot, m2) || !slices.Contains(m2Signals, syscall.SIGKILL) {
-			t.Fatalf("discovered m2 was not published and signaled: snapshot=%+v m2Signals=%v", g.snapshot, m2Signals)
-		}
-		if scans.Load() != 2 {
-			t.Fatalf("scans = %d, want 2 (single sweep without redundant release sweep)", scans.Load())
-		}
-		if postReleaseSignals.Load() != 0 {
-			t.Fatalf("post-release signals = %d, want 0", postReleaseSignals.Load())
-		}
-	})
-}
-
-func TestSweepReapedSessionReleaseClosesAdmissionAgainstDelayedKill(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 810, Start: 10}
-		m1 := osprocess.Incarnation{PID: 811, Start: 811}
-		m2 := osprocess.Incarnation{PID: 812, Start: 812}
-		sweepEntered := make(chan struct{})
-		releaseSweep := make(chan struct{})
-		var scans atomic.Int32
-		var totalSignals atomic.Int32
-		var postReleaseSignals atomic.Int32
-		var releaseReturned atomic.Bool
-		var untracked atomic.Bool
-		var m2Signals []syscall.Signal
-		now := time.Unix(1_700_000_000, 0)
-
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{m1},
-			untrack:    func() { untracked.Store(true) },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == m1 || inc == m2 },
-				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-					if sid != leader.PID {
-						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					start := func(run func()) chan struct{} {
+						done := make(chan struct{})
+						go func() { defer close(done); run() }()
+						synctest.Wait()
+						return done
 					}
-					switch pid {
-					case m1.PID:
-						return m1, osprocess.SessionMemberVerified
-					case m2.PID:
-						return m2, osprocess.SessionMemberVerified
+					kill := func() { g.kill(nil) }
+					order := []func(){kill, g.release}
+					if !killFirst {
+						order = []func(){g.release, kill}
+					}
+					first, second := start(order[0]), start(order[1])
+					select {
+					case <-second:
+						t.Error("the second call returned while the sweep was running")
 					default:
-						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
 					}
-				},
-				sessionMembers: func(int) []int {
-					if scans.Add(1) == 1 {
-						close(sweepEntered)
-						<-releaseSweep
+					if !g.mu.TryLock() {
+						t.Fatal("the guard's lock is held during the sweep")
 					}
-					return []int{m1.PID, m2.PID}
-				},
-				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-					totalSignals.Add(1)
-					if releaseReturned.Load() {
-						postReleaseSignals.Add(1)
+					g.mu.Unlock()
+					if untracked() {
+						t.Error("the session was released while the sweep was running")
 					}
-					if inc == m2 {
-						m2Signals = append(m2Signals, sig)
+					close(proceed)
+					<-first
+					<-second
+					requireCleaned(t, table, nil, !refused, untracked())
+
+					scans, signals := table.scans, len(late.signals)
+					if scans != 2 {
+						t.Errorf("scans = %d want one sweep of 2", scans)
 					}
-					return nil
-				},
-			},
+					g.kill(nil)
+					if table.scans != scans || len(late.signals) != signals {
+						t.Error("a kill after the release did more work")
+					}
+				})
+			})
 		}
-
-		releaseDone := make(chan struct{})
-		go func() {
-			defer close(releaseDone)
-			g.release()
-			releaseReturned.Store(true)
-		}()
-		<-sweepEntered
-
-		// Guard mutex must not be held while release's sweep is blocked.
-		if !g.mu.TryLock() {
-			t.Fatal("guard lock held while release sweep was blocked")
-		}
-		g.mu.Unlock()
-
-		// Delayed kill callback arrives while release owns the sweep.
-		killDone := make(chan struct{})
-		go func() {
-			defer close(killDone)
-			g.kill(nil)
-		}()
-
-		// Wait until delayed kill is durably blocked joining release's sweep.
-		synctest.Wait()
-		select {
-		case <-killDone:
-			t.Fatal("delayed kill returned before release sweep completed")
-		default:
-		}
-		if untracked.Load() {
-			t.Fatal("release untracked while sweep was still in flight")
-		}
-
-		close(releaseSweep)
-		<-releaseDone
-		<-killDone
-
-		if !untracked.Load() {
-			t.Fatal("clean release sweep did not untrack session")
-		}
-		if g.unresolved {
-			t.Fatal("clean release sweep reported unresolved")
-		}
-		if !slices.Contains(g.snapshot, m2) || !slices.Contains(m2Signals, syscall.SIGKILL) {
-			t.Fatalf("discovered m2 was not published and signaled: snapshot=%+v m2Signals=%v", g.snapshot, m2Signals)
-		}
-		if scans.Load() != 2 {
-			t.Fatalf("scans = %d, want 2 (overlapping kill must not start a second sweep)", scans.Load())
-		}
-
-		// A delayed timer callback arriving after release has completed must do nothing.
-		scansAfterRelease := scans.Load()
-		signalsAfterRelease := totalSignals.Load()
-		g.kill(nil)
-		if scans.Load() != scansAfterRelease || totalSignals.Load() != signalsAfterRelease {
-			t.Fatalf("post-release kill ran work: scans %d->%d signals %d->%d",
-				scansAfterRelease, scans.Load(), signalsAfterRelease, totalSignals.Load())
-		}
-		if postReleaseSignals.Load() != 0 {
-			t.Fatalf("post-release signals = %d, want 0", postReleaseSignals.Load())
-		}
-	})
+	}
 }

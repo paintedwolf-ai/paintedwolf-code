@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -312,14 +313,15 @@ type CloseReceipt struct {
 	ClosedAt string `json:"closed_at"`
 }
 
-// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
-// can no longer be used. Its history stays readable.
 // Close reasons the host writes itself.
 const (
 	CloseSuperseded = "superseded"
 	CloseWithdrawn  = "withdrawn"
 )
 
+// Close ends a worker's use: a withdrawn plan leg, or a worker whose session
+// can no longer be used. Its history stays readable. A closed worker is refused,
+// so a receipt shows that its operation closed the worker.
 func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason string) (CloseReceipt, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -344,6 +346,16 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 		}
 		return CloseReceipt{WorkerID: w.ID, ClosedAt: now}, nil
 	})
+}
+
+// Withdraw closes a planned worker that is no longer wanted and reports whether
+// it did: a worker somebody else closed first is already gone.
+func (s *Store) Withdraw(ctx context.Context, actor Actor, op Op, workerID string) (bool, error) {
+	_, err := s.Close(ctx, actor, op, workerID, CloseWithdrawn)
+	if errors.Is(err, ErrWorkerClosed) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Discard removes a worker that never ran a round, with the receipt of the

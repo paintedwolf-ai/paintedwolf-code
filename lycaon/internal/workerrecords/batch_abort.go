@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,14 +13,11 @@ import (
 )
 
 // BatchAbortIntent records durable abort intent for a topology batch before any
-// unit cancellation runs, together with any units that were already canceled or
-// closed prior to the abort so retries and restarts can prove which transition won.
+// unit cancellation runs.
 type BatchAbortIntent struct {
-	BatchID            string   `json:"batch_id"`
-	Reason             string   `json:"reason"`
-	WorkerIDs          []string `json:"worker_ids,omitempty"`
-	PreCanceledJobIDs  []string `json:"pre_canceled_job_ids,omitempty"`
-	PreClosedWorkerIDs []string `json:"pre_closed_worker_ids,omitempty"`
+	BatchID   string   `json:"batch_id"`
+	Reason    string   `json:"reason"`
+	WorkerIDs []string `json:"worker_ids,omitempty"`
 }
 
 // BatchAbortOutcome records the durable terminal outcome reconciled for a
@@ -30,16 +28,79 @@ type BatchAbortOutcome struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-func batchAbortIntentOpID(batchID string) string {
-	return "topology:" + strings.TrimSpace(batchID) + ":abort:intent"
+// abortPart is one recorded step of a batch abort.
+type abortPart string
+
+const (
+	abortIntent  abortPart = "intent"
+	abortOutcome abortPart = "outcome"
+	abortJob     abortPart = "job"
+	abortHeldJob abortPart = "held"
+	abortWorker  abortPart = "worker"
+)
+
+// batchAbortOpID names the operation that records one part of a batch's abort.
+// The same names are looked up after a restart. id is empty for the parts that
+// belong to the whole batch.
+func batchAbortOpID(batchID string, part abortPart, id string) string {
+	name := "topology:" + strings.TrimSpace(batchID) + ":abort:" + string(part)
+	if id = strings.TrimSpace(id); id != "" {
+		name += ":" + id
+	}
+	return name
 }
 
-func batchAbortOutcomeOpID(batchID string) string {
-	return "topology:" + strings.TrimSpace(batchID) + ":abort:outcome"
-}
-
+// workerBatchAbortOpID is found from the worker alone: a restarted host does
+// not know the batch yet.
 func workerBatchAbortOpID(workerID string) string {
 	return "topology:worker:" + strings.TrimSpace(workerID) + ":abort"
+}
+
+// JobAbort is the batch abort that a job is canceled for. The queue records it
+// in the transaction that cancels the job, so a restarted host can tell an
+// aborted job from one that somebody canceled on its own.
+type JobAbort struct {
+	Actor   Actor
+	BatchID string
+	// HeldUnitID names the unit of a job that was canceled before it had a
+	// round. No record leads from the unit to such a job.
+	HeldUnitID string
+}
+
+type jobAbortReceipt struct {
+	BatchID string `json:"batch_id"`
+	JobID   string `json:"job_id"`
+}
+
+// Record writes the receipt of jobID's cancellation in the caller's transaction.
+func (a JobAbort) Record(ctx context.Context, q *db.Queries, jobID, at string) error {
+	if err := a.Actor.check(); err != nil {
+		return fmt.Errorf("batch abort receipt: %w", err)
+	}
+	receipt := jobAbortReceipt{BatchID: strings.TrimSpace(a.BatchID), JobID: strings.TrimSpace(jobID)}
+	if receipt.BatchID == "" || receipt.JobID == "" {
+		return fmt.Errorf("batch abort receipt: batch and job required")
+	}
+	id := batchAbortOpID(receipt.BatchID, abortJob, receipt.JobID)
+	if strings.TrimSpace(a.HeldUnitID) != "" {
+		id = batchAbortOpID(receipt.BatchID, abortHeldJob, a.HeldUnitID)
+	}
+	return insertReceipt(ctx, q, a.Actor, id, db.WorkerOperationBatchAbortJob, receipt, at)
+}
+
+func insertReceipt(ctx context.Context, q *db.Queries, actor Actor, id, kind string, receipt any, at string) error {
+	digest, err := requestDigest(kind, actor, receipt)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		return err
+	}
+	return q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
+		OperationID: id, SessionID: actor.SessionID, Kind: kind, RequestDigest: digest,
+		ReceiptJson: string(raw), CreatedAt: at,
+	})
 }
 
 type workerBatchAbort struct {
@@ -61,30 +122,17 @@ func (s *Store) RecordBatchAbortIntent(ctx context.Context, actor Actor, intent 
 		reason = "aborted"
 	}
 	normalized := BatchAbortIntent{
-		BatchID:            batchID,
-		Reason:             reason,
-		WorkerIDs:          sortedUniqueStrings(intent.WorkerIDs),
-		PreCanceledJobIDs:  sortedUniqueStrings(intent.PreCanceledJobIDs),
-		PreClosedWorkerIDs: sortedUniqueStrings(intent.PreClosedWorkerIDs),
+		BatchID:   batchID,
+		Reason:    reason,
+		WorkerIDs: sortedUniqueStrings(intent.WorkerIDs),
 	}
 	req := struct {
 		BatchID string `json:"batch_id"`
 	}{BatchID: batchID}
-	return run(ctx, s, actor, Op{ID: batchAbortIntentOpID(batchID)}, db.WorkerOperationBatchAbortIntent, req, func(q *db.Queries, _ *sql.Tx) (BatchAbortIntent, error) {
+	return run(ctx, s, actor, Op{ID: batchAbortOpID(batchID, abortIntent, "")}, db.WorkerOperationBatchAbortIntent, req, func(q *db.Queries, _ *sql.Tx) (BatchAbortIntent, error) {
 		for _, workerID := range normalized.WorkerIDs {
 			link := workerBatchAbort{BatchID: batchID, WorkerID: workerID}
-			digest, err := requestDigest(db.WorkerOperationBatchAbortWorker, actor, link)
-			if err != nil {
-				return BatchAbortIntent{}, err
-			}
-			raw, err := json.Marshal(link)
-			if err != nil {
-				return BatchAbortIntent{}, err
-			}
-			if err := q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
-				OperationID: workerBatchAbortOpID(workerID), SessionID: actor.SessionID, Kind: db.WorkerOperationBatchAbortWorker,
-				RequestDigest: digest, ReceiptJson: string(raw), CreatedAt: s.stamp(),
-			}); err != nil {
+			if err := insertReceipt(ctx, q, actor, workerBatchAbortOpID(workerID), db.WorkerOperationBatchAbortWorker, link, s.stamp()); err != nil {
 				return BatchAbortIntent{}, err
 			}
 		}
@@ -114,7 +162,7 @@ func (s *Store) BatchAbortIntent(ctx context.Context, actor Actor, batchID strin
 	if batchID == "" {
 		return BatchAbortIntent{}, false, nil
 	}
-	kind, raw, ok, err := s.Operation(ctx, actor, batchAbortIntentOpID(batchID))
+	kind, raw, ok, err := s.Operation(ctx, actor, batchAbortOpID(batchID, abortIntent, ""))
 	if err != nil || !ok {
 		return BatchAbortIntent{}, false, err
 	}
@@ -147,7 +195,7 @@ func (s *Store) RecordBatchAbortOutcome(ctx context.Context, actor Actor, outcom
 	req := struct {
 		BatchID string `json:"batch_id"`
 	}{BatchID: batchID}
-	return run(ctx, s, actor, Op{ID: batchAbortOutcomeOpID(batchID)}, db.WorkerOperationBatchAbortOutcome, req, func(_ *db.Queries, _ *sql.Tx) (BatchAbortOutcome, error) {
+	return run(ctx, s, actor, Op{ID: batchAbortOpID(batchID, abortOutcome, "")}, db.WorkerOperationBatchAbortOutcome, req, func(_ *db.Queries, _ *sql.Tx) (BatchAbortOutcome, error) {
 		return normalized, nil
 	})
 }
@@ -158,7 +206,7 @@ func (s *Store) BatchAbortOutcome(ctx context.Context, actor Actor, batchID stri
 	if batchID == "" {
 		return BatchAbortOutcome{}, false, nil
 	}
-	kind, raw, ok, err := s.Operation(ctx, actor, batchAbortOutcomeOpID(batchID))
+	kind, raw, ok, err := s.Operation(ctx, actor, batchAbortOpID(batchID, abortOutcome, ""))
 	if err != nil || !ok {
 		return BatchAbortOutcome{}, false, err
 	}
@@ -170,6 +218,38 @@ func (s *Store) BatchAbortOutcome(ctx context.Context, actor Actor, batchID stri
 		return BatchAbortOutcome{}, false, fmt.Errorf("decode batch abort outcome: %w", err)
 	}
 	return outcome, true, nil
+}
+
+// BatchAbortUnit identifies what an abort may have ended for one unit.
+type BatchAbortUnit struct {
+	UnitID, WorkerID, JobID string
+}
+
+// CloseForBatchAbort closes the worker of a unit that has no job left to cancel
+// and reports whether the abort closed it rather than finding it closed.
+func (s *Store) CloseForBatchAbort(ctx context.Context, actor Actor, batchID, reason string, unit BatchAbortUnit) (bool, error) {
+	_, err := s.Close(ctx, actor, Op{ID: batchAbortOpID(batchID, abortWorker, unit.UnitID)}, unit.WorkerID, reason)
+	if errors.Is(err, ErrWorkerClosed) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// BatchAbortEnded reports whether the abort itself ended any of the units,
+// rather than finding all of them ended.
+func (s *Store) BatchAbortEnded(ctx context.Context, actor Actor, batchID string, units []BatchAbortUnit) (bool, error) {
+	for _, u := range units {
+		ids := []string{batchAbortOpID(batchID, abortHeldJob, u.UnitID), batchAbortOpID(batchID, abortWorker, u.UnitID)}
+		if u.JobID != "" {
+			ids = append(ids, batchAbortOpID(batchID, abortJob, u.JobID))
+		}
+		for _, id := range ids {
+			if _, _, found, err := s.Operation(ctx, actor, id); err != nil || found {
+				return found, err
+			}
+		}
+	}
+	return false, nil
 }
 
 func sortedUniqueStrings(values []string) []string {
