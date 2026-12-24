@@ -21,7 +21,7 @@ func TestCommandsWriteOpenFilesLikeClosedOnes(t *testing.T) {
 		"write":   `printf 'new\r\ntext\n' > FILE`,
 		"append":  `printf 'last\r\n' >> FILE`,
 		"convert": "iconv -f FROM -t TO -o FILE FILE",
-		"sort":    "sort -r -o FILE FILE",
+		"sort":    "sort -o FILE FILE",
 	}
 	charset := map[string]string{textfile.UTF8: "UTF-8", textfile.UTF8BOM: "UTF-8", textfile.UTF16LEBOM: "UTF-16", textfile.UTF16BEBOM: "UTF-16"}
 	for _, encoding := range testutil.SelfIdentifyingTextEncodings() {
