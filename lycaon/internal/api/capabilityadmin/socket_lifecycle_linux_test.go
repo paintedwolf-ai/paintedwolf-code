@@ -69,8 +69,8 @@ func TestSocketSettingsCreationPreservesCapturedReference(t *testing.T) {
 	if created.ID == "" || created.Subject.Title != target.ApprovedPath || len(grants) != 1 || grants[0].Binding.Mode() != socketref.RetainedObject || grants[0].Binding.ID == "" || grants[0].ResolvedPath != target.ResolvedPath {
 		t.Fatalf("settings grant lost exact target: response=%+v saved=%+v", created, grants)
 	}
-	mapped := grants[0].ToDomain()
-	if mapped.Binding.Key() != grants[0].Binding.Key() || mapped.ApprovedPath != target.ApprovedPath {
+	mapped := grants[0].ToDomain().Predicate.Socket
+	if mapped == nil || len(mapped.Targets) != 1 || mapped.Targets[0].Binding.Key() != grants[0].Binding.Key() || mapped.Targets[0].ApprovedPath != target.ApprovedPath {
 		t.Fatal("inventory changed socket authority")
 	}
 }
@@ -89,7 +89,7 @@ func TestSocketRestartIntentIsVisibleButNeverExecutable(t *testing.T) {
 		t.Fatal("restored intent minted live authority")
 	}
 	rows := handler.Inventory.approvalGrants("chat")
-	if len(rows) != 1 || !rows[0].Unavailable || rows[0].Binding.Key() != target.Binding.Key() {
+	if len(rows) != 1 || !rows[0].Unavailable || rows[0].Predicate.Socket == nil || len(rows[0].Predicate.Socket.Targets) != 1 || rows[0].Predicate.Socket.Targets[0].Binding.Key() != target.Binding.Key() {
 		t.Fatalf("review history lost exact unavailable target: %+v", rows)
 	}
 	otherGrant := *savedGrant

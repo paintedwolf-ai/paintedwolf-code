@@ -106,7 +106,8 @@ func TestSocketDayRungRidesProjectWhileDurableRungStaysTask(t *testing.T) {
 	}
 	durable := day.Authority[0].Grant
 	if durable == nil || durable.Predicate.Category != hitl.ApprovalGrantCategorySocketPath ||
-		durable.ApprovedPath != grant.ApprovedPath || durable.ResolvedPath != grant.ResolvedPath {
+		durable.Predicate.Socket == nil || len(durable.Predicate.Socket.Targets) != 1 ||
+		durable.Predicate.Socket.Targets[0].ApprovedPath != grant.ApprovedPath || durable.Predicate.Socket.Targets[0].ResolvedPath != grant.ResolvedPath {
 		t.Fatalf("project day durable grant = %+v", durable)
 	}
 	if durable.ProjectID != action.Scope.ProjectID || durable.ProjectDir != action.Scope.ProjectDir ||
