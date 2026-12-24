@@ -18,12 +18,14 @@ import uuid
 
 from verification_advisories import admission_notice
 from verification_lifecycle.cache_lock import stage_cache
+from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
-                                    foreground_git_environment, inherited_resources, order_of, worker_budget)
+from verification_resources import (EXCLUSIVE, Reservation, admission_identity, admitted_environment, blocked_reason,
+                                    bounded_environment, divided_environment, foreground_git_environment,
+                                    inherited_resources, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
 if os.name == "nt":
@@ -524,7 +526,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
             child_env, command = prepare_execution(thinmint_plan, command, os.environ, workers)
             env = foreground_git_environment(child_env)
         else:
-            env = foreground_git_environment(bounded_environment(os.environ, workers))
+            env = foreground_git_environment(admitted_environment(os.environ, workers))
         env.pop("PW_TEST_STAGE_PROGRESS", None)
         progress = lease.path.with_suffix(".progress") if spec.get("progress") else None
         if progress is not None:
@@ -607,7 +609,7 @@ def main():
     os.environ["PW_TEST_HOST_PYTHON"] = str(Path(sys.executable).resolve())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["task", "run", "holding", "pause", "resume", "status", "cancel",
-                                          "go-arguments", "backstop", "plan", "batch-supervise", "batch-execute",
+                                          "go-arguments", "go-limits", "backstop", "plan", "batch-supervise", "batch-execute",
                                           "job-supervise"])
     parser.add_argument("--name", default="verification")
     parser.add_argument("--label", default=None)
@@ -623,8 +625,12 @@ def main():
         validate_label(args.label)
     if args.action == "go-arguments":
         env, bounded = bounded_go_arguments(command, os.environ)
-        values = [env[name] for name in GO_CONCURRENCY_ENV_VARS]
+        values = [*(env[name] for name in GO_CONCURRENCY_ENV_VARS), str(int(go_flags(env, bounded).race))]
         sys.stdout.buffer.write(("\0".join([*values, *bounded]) + "\0").encode())
+        return 0
+    if args.action == "go-limits":
+        env = divided_environment(os.environ, command, os.getcwd())
+        print(*(env[name] for name in GO_CONCURRENCY_ENV_VARS))
         return 0
     if args.action == "backstop":
         from verification_plan import backstop_seconds

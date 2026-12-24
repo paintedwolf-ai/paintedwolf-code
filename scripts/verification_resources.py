@@ -3,19 +3,24 @@
 import json
 import os
 import shlex
+import subprocess
 import time
 import uuid
 
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
-from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.go_flags import go_flags, package_patterns
 from verification_lifecycle.grants import allocated, minimum, useful_width
+from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, package_durations, read_history
 from verification_plan import stage_key
 
 if os.name != "nt":
     import fcntl
+
+
+GO_LIMITS_ASKED = "PW_TEST_GO_LIMITS_ASKED"
 
 
 def dedicated_host():
@@ -103,6 +108,32 @@ def bounded_environment(environment, workers):
     env["GOFLAGS"] = shlex.join([*options.without_p, f"-p={env['GO_TEST_P']}"])
     env["PW_TEST_WORKERS"] = str(workers)
     return env
+
+
+def admitted_environment(environment, workers):
+    """Bound a command to its grant, and keep which Go limits were asked for before the bounds filled in the rest."""
+    asked = {name: environment[name] for name in GO_CONCURRENCY_ENV_VARS if name in environment}
+    return {**bounded_environment(environment, workers), GO_LIMITS_ASKED: json.dumps(asked)}
+
+
+def divided_environment(environment, arguments, directory):
+    """Divide the grant among the packages a go test command selects, unless their number was already set.
+
+    Admission bounds a command before anyone knows its packages, so it assumes one for each worker.
+    """
+    asked = json.loads(environment.get(GO_LIMITS_ASKED, "null"))
+    if asked is None or "GO_TEST_P" in asked:
+        return dict(environment)
+    patterns, tags = package_patterns(arguments)
+    # A pattern Go cannot resolve still counts here; go test reports it.
+    listed = subprocess.run(["go", "list", "-e", *tags, *patterns], cwd=directory, env=environment,
+                            stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+    if not listed:
+        return dict(environment)
+    undivided = {key: value for key, value in environment.items() if key not in GO_CONCURRENCY_ENV_VARS}
+    workers = worker_budget(environment)
+    return bounded_environment(go_stage_environment({**undivided, **asked}, workers, listed,
+                                                    go_flags(environment, arguments).race), workers)
 
 
 def allocation(locks, workers, shared_locks=()):
