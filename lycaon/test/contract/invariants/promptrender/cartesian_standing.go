@@ -623,7 +623,7 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 func renderUnreadableRecordRules(ctx context.Context, s *Stock, sum *CartesianSummary) error {
 	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
-		DeniedRecordKinds: recordrelations.AllKinds(), RecordRulesUnreadable: true,
+		DeniedRecordKinds: recordrelations.AllKinds(), RecordsUnreadable: true,
 	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
 	if err != nil {
 		return err

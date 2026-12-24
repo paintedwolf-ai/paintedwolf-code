@@ -214,6 +214,7 @@ type egressBrokerT struct {
 	waiters       map[string][]chan bool   // keys currently parked on the resolver
 	tokens        map[string]EgressCommand // action lineage → identity
 	egress        map[string][]EgressHost  // action lineage → bounded endpoint decisions
+	egressOmitted map[string]int           // action lineage → connections that egress does not name
 	loopback      map[string]func(uint16) bool
 	ownedLoopback *ownedLoopbackRegistration
 	// lineages retains an action's identity past its lease so a process it left
@@ -230,12 +231,13 @@ type egressBrokerT struct {
 const retainedLineages = 256
 
 var egressBroker = &egressBrokerT{
-	waiters:    map[string][]chan bool{},
-	tokens:     map[string]EgressCommand{},
-	egress:     map[string][]EgressHost{},
-	loopback:   map[string]func(uint16) bool{},
-	lineages:   map[string]EgressCommand{},
-	lineageSeq: map[string]uint64{},
+	waiters:       map[string][]chan bool{},
+	tokens:        map[string]EgressCommand{},
+	egress:        map[string][]EgressHost{},
+	egressOmitted: map[string]int{},
+	loopback:      map[string]func(uint16) bool{},
+	lineages:      map[string]EgressCommand{},
+	lineageSeq:    map[string]uint64{},
 }
 
 var (
@@ -454,16 +456,19 @@ func (b *egressBrokerT) observeEndpoint(token string, ep egressproxy.Endpoint, a
 	}
 	if len(b.egress[token]) >= maxEgressEndpointsPerCommand {
 		if allowed {
+			b.egressOmitted[token]++
 			return
 		}
 		packageDenied := command.ReducedPackageExecution && !command.DeclaresHost(host)
 		for i, retained := range b.egress[token] {
 			// Preserve the strongest observed refusal.
 			if retained.Allowed || (packageDenied && command.DeclaresHost(retained.Host)) {
+				b.egressOmitted[token] += retained.Attempts
 				b.egress[token][i] = obs
 				return
 			}
 		}
+		b.egressOmitted[token]++
 		return
 	}
 	b.egress[token] = append(b.egress[token], obs)

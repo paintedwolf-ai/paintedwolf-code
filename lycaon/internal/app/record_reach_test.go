@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,14 +42,22 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 			testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(dir, ".paintedwolf"), 0o700))
 			testutil.FailErr(t, "write repository rules", os.WriteFile(filepath.Join(dir, ".paintedwolf", "approvals.yaml"), []byte(rules), 0o600))
 
-			host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess)
+			host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, prompts.CoordinatorProfileID)
 			testutil.FailErr(t, "resolve reader facts", err)
 			if host.DeniedRecordKinds[denied] != (denied != "") {
 				t.Errorf("prompts withhold %v, want %q", host.DeniedRecordKinds, denied)
 			}
 			checked := 0
 			for _, profile := range profiles {
+				host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, profile.ID)
+				testutil.FailErr(t, "resolve reader facts of "+profile.ID, err)
+				if host.RecordsUnreadable {
+					t.Errorf("%s: readable records are reported as unreadable", profile.ID)
+				}
 				if !profile.ToolAllowed("command") {
+					if host.RecordsDatabase != "" || host.FolderDatabase {
+						t.Errorf("%s runs no commands and is told of databases: records %q, folder %t", profile.ID, host.RecordsDatabase, host.FolderDatabase)
+					}
 					continue
 				}
 				checked++
@@ -59,18 +68,30 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 			}
 		})
 	}
+
+	// Records that cannot be opened are reported, not left out.
+	testutil.FailErr(t, "close the databases", app.Sessions.Manager.Workspace.CloseDatabases())
+	host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, prompts.CoordinatorProfileID)
+	testutil.FailErr(t, "resolve reader facts without databases", err)
+	if !host.RecordsUnreadable || host.RecordsDatabase != "" {
+		t.Errorf("closed databases: unreadable %t, records at %q", host.RecordsUnreadable, host.RecordsDatabase)
+	}
 }
 
 func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, host prompts.HostFacts, profile sandbox.ToolProfile, denied recordrelations.Kind) {
 	t.Helper()
 	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
-	table := app.Sessions.Manager.Coordinator.Guards.ProgramTable(ctx, profile.ID, "")
+	surface := ""
+	if profile.ID == toolcontract.CoordinatorProfileID {
+		surface = "implement_investigate"
+	}
+	table := app.Sessions.Manager.Coordinator.Guards.ProgramTable(ctx, profile.ID, surface)
 	if table == nil {
 		t.Fatalf("%s: no program table", profile.ID)
 	}
 	turn := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(table)
 
-	reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile.ID, Declared: true})
+	reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile.ID, SurfaceID: surface, Declared: true})
 	testutil.FailErr(t, "build the profile's reader", err)
 
 	granted := profile.Records

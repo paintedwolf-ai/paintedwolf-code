@@ -47,9 +47,9 @@ type HostFacts struct {
 	SpawnAllowlist []string
 	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
 	DeniedRecordKinds map[recordrelations.Kind]bool
-	// RecordRulesUnreadable reports that the rules could not be loaded, so
-	// that DeniedRecordKinds withholds every kind without a rule saying so.
-	RecordRulesUnreadable bool
+	// RecordsUnreadable reports that the session records or their rules could
+	// not be read, so that they are withheld without a rule saying so.
+	RecordsUnreadable bool
 	// ReviewAssignments are the reviews a worker holds. They decide whether it
 	// can have rows of the relations about them.
 	ReviewAssignments map[string]bool
@@ -109,8 +109,8 @@ type readerView struct {
 	// ReadableTables are the tables the reader can query with sqlite3.
 	ReadableTables  []string
 	RecordsDatabase string
-	// RecordRulesUnreadable reports records withheld for want of their rules.
-	RecordRulesUnreadable bool
+	// RecordsUnreadable reports records withheld because of a failed read.
+	RecordsUnreadable bool
 	// PythonRuntime reports a Python runtime that can open the databases.
 	PythonRuntime bool
 	Held          map[string]bool
@@ -255,14 +255,14 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		ReadableTables:  readable,
 		RecordsDatabase: host.RecordsDatabase,
 
-		RecordRulesUnreadable: host.RecordRulesUnreadable,
-		PythonRuntime:         host.PythonServices.Runtime,
-		Held:                  held,
-		Reachable:             reachable,
-		Mints:                 evidenceMints(held),
-		Facts:                 facts,
-		FactTools:             factTools,
-		Schemas:               schemas,
+		RecordsUnreadable: host.RecordsUnreadable,
+		PythonRuntime:     host.PythonServices.Runtime,
+		Held:              held,
+		Reachable:         reachable,
+		Mints:             evidenceMints(held),
+		Facts:             facts,
+		FactTools:         factTools,
+		Schemas:           schemas,
 	}
 	fingerprint, err := view.fingerprint()
 	if err != nil {

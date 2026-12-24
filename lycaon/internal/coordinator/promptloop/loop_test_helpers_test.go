@@ -157,7 +157,7 @@ func (registryTestPolicy) EvaluateInvoke(context.Context, *api.Session, string, 
 }
 
 // testHostFacts is a one-root session with the shipped profiles and web search on.
-func testHostFacts(_ context.Context, sess *api.Session) (prompts.HostFacts, error) {
+func testHostFacts(_ context.Context, sess *api.Session, _ string) (prompts.HostFacts, error) {
 	profiles, err := sandbox.LoadToolProfiles()
 	if err != nil {
 		return prompts.HostFacts{}, err

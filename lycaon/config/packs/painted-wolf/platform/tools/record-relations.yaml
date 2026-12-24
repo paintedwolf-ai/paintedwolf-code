@@ -17,8 +17,8 @@
 # persistable   rows may be copied into a root database
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision |
 #               host_snapshot
-# subject       records database only: the word that says what the relation holds in
-#               "this session's <words>", or none when it only qualifies other relations
+# subject       records database only: the word for what the relation holds in the
+#               prompt's row for the session records, or none when it only qualifies other relations
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
 # disambiguates columns a reader asks for only when the required values name more
@@ -740,7 +740,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
-    subject: local services
+    subject: host tools
     reader: none
   sandbox_roots:
     database: records
@@ -780,7 +780,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: host_snapshot
-    subject: processes
+    subject: ports
     reader: none
   system_info:
     database: records
@@ -790,7 +790,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: host_snapshot
-    subject: processes
+    subject: system
     reader: none
   command_results:
     database: records
@@ -812,7 +812,7 @@ relations:
     untrusted: [target]
     persistable: false
     completeness: delivery_only
-    subject: local services
+    subject: ports
     reader: none
   coverage:
     database: records

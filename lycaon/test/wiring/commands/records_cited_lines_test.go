@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"fmt"
 	"slices"
 	"testing"
 
@@ -18,7 +17,7 @@ func TestApplicationCitationRepairReadsProgramOutput(t *testing.T) {
 	recordsTurn(t, run, wiring.CitableStep{Command: "printf 'before\\n'\ncat notes.txt\nprintf 'warned\\n' >&2\nprintf 'after\\n'"})
 
 	statement := schema.RecordRead(recordrelations.ObservationLines, map[string]string{"handle_id": "command#1"})
-	out := recordsTurn(t, run, wiring.CitableStep{Command: fmt.Sprintf(`sqlite3 -readonly -separator '~' "$db/records.db" "%s"`, statement)})
+	out := recordsTurn(t, run, wiring.CitableStep{Command: `sqlite3 -readonly -separator '~' "$db/records.db" "` + statement + `"`})
 	rows := recordsRows(completedProbeStdout(t, out[0], "command"))
 	if len(rows) != 1 {
 		t.Fatalf("lines of %d sessions, want one: %q", len(rows), rows)

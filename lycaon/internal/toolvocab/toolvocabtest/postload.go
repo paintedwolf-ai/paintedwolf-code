@@ -171,7 +171,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return maps.Clone(spec.Loaded) },
 		ProjectRootCount:   func(context.Context, *api.Session) int { return spec.RootCount },
-		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
+		HostFacts:          func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return spec.WebSearch }},
 	}
 	sess := &api.Session{ID: "coord-check", Mode: mode, Posture: posture, AgentType: prompts.CoordinatorProfileID}
@@ -269,7 +269,7 @@ func ResolveWorkerAuthorityForSession(
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return map[string]bool{} },
 		ProjectRootCount:   func(context.Context, *api.Session) int { return rc },
-		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
+		HostFacts:          func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return webSearch }},
 	}
 	workerSess := &api.Session{ID: "worker-check", ParentSessionID: "coord-check", Mode: sessionMode, Posture: posture, AgentType: target.ID, WorkspacePath: "/tmp/proj"}

@@ -53,20 +53,28 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 // DatabaseFrame shares the root session's spelling ledger. Workers have separate
 // saved investigations. A changed session or worktree cannot reuse a lease.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
+	f, _ := m.databaseFrame(ctx, sess, profile, nil)
+	return f
+}
+
+// ReadDatabaseFrame tells a frame that could not be made, which is an error,
+// from a session or profile that has none, which is nil.
+func (m *Service) ReadDatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
 	return m.databaseFrame(ctx, sess, profile, nil)
 }
 
 // InvestigationFrame permits a reviewed transfer on exactly the selected
 // attempt. The ordinary execution and prompt paths exclude settled jobs.
 func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
-	return m.databaseFrame(ctx, sess, profile, task)
+	f, _ := m.databaseFrame(ctx, sess, profile, task)
+	return f
 }
 
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
-func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
+func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil
+		return nil, nil
 	}
 	actor := sess.ID
 	if profile == "" {
@@ -78,41 +86,41 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 	}
 	assignment, ok := m.databaseAssignment(ctx, sess, settled)
 	if !ok {
-		return nil
+		return nil, workspace.ErrUnavailable
 	}
 	if task != nil {
 		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
-			return nil
+			return nil, nil
 		}
 	} else if assignment.status == api.WorkerStatusComplete {
-		return nil
+		return nil, nil
 	}
 	ctx = assignment.bind(ctx, actor, profile)
 	return m.captureDatabaseFrame(ctx, sess, profile, assignment)
 }
 
-func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) *workspace.Frame {
+func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) (*workspace.Frame, error) {
 	r, ok := m.projects.(*project.SQLRegistry)
 	if !ok || r == nil {
-		return nil
+		return nil, nil
 	}
 	actor, owner := sess.ID, assignment.owner
 	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 	if !visible {
-		return nil
+		return nil, nil
 	}
 	person, agent, parent := sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
 	name, err := m.databases.SessionName(ctx, owner)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	dir, err := m.databases.DatabasePath(name)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	b, bound, err := m.bindingFor(ctx, owner)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	// Validate the Git binding before entering the short registry guard.
 	// Never run Git while holding an attachment or publication lock.
@@ -120,7 +128,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if bound {
 		refs, err := m.Roots(ctx, sess)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		checkout = make(map[string]string, len(refs))
 		for _, ref := range refs {
@@ -176,13 +184,9 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	})
 	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {
-		return nil
+		return nil, workspace.ErrUnavailable
 	}
-	f, err := d.Capture(ctx, reg, scope)
-	if err != nil {
-		return nil
-	}
-	return f
+	return d.Capture(ctx, reg, scope)
 }
 
 type databaseViews struct {

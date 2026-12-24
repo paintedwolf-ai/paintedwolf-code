@@ -4,8 +4,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // State is where a session stands on one capability_request field.
@@ -27,6 +29,95 @@ type Standing struct {
 	// AskRequired is whether the next request asks the person. Nil when that
 	// depends on what the request names.
 	AskRequired *bool
+}
+
+// Call is one call's authority: the boundary its processes get and the grants
+// that live around it.
+type Call struct {
+	Request confine.Request
+	// HostResources and HostProcesses are what the call was approved to reach
+	// besides its boundary.
+	HostResources, HostProcesses bool
+	// Live is the widest live scope of each field, from LiveScopes.
+	Live map[string]hitl.ApprovalGrantScope
+	// Offered are the fields the agent's process tools accept.
+	Offered []string
+}
+
+// Standings reports the call's position on every capability_request field.
+// verdict is policy's answer to a request for one capability, nil when that
+// depends on what the request names.
+func (c Call) Standings(verdict func(toolcontract.Capability) (*hitl.ApprovalResult, error)) ([]Standing, error) {
+	held, routes := c.held(), confine.SupportedRoutes()
+	var out []Standing
+	for _, field := range toolcontract.CapabilityRequestFields() {
+		capability, _ := toolcontract.CapabilityForRequestField(field)
+		scope := c.Live[field]
+		if held&capability != 0 {
+			scope = WiderScope(hitl.ApprovalGrantScopeOnce, scope)
+		}
+		if !supports(routes, capability) || scope == "" && !slices.Contains(c.Offered, field) {
+			out = append(out, Standing{Field: field, State: StateUnsupported})
+			continue
+		}
+		answer, err := verdict(capability)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, standingFor(field, scope, answer))
+	}
+	return out, nil
+}
+
+func standingFor(field string, scope hitl.ApprovalGrantScope, answer *hitl.ApprovalResult) Standing {
+	if answer != nil && answer.Denied {
+		return Standing{Field: field, State: StateDenied}
+	}
+	standing := Standing{Field: field, State: StateRequestable, Scope: scope}
+	if scope != "" {
+		standing.State = StateGranted
+	}
+	if answer != nil {
+		standing.AskRequired = new(answer.Required())
+	}
+	return standing
+}
+
+// held gathers the capabilities the call carries itself.
+func (c Call) held() toolcontract.Capability {
+	var held toolcontract.Capability
+	carry := func(present bool, capability toolcontract.Capability) {
+		if present {
+			held |= capability
+		}
+	}
+	req := c.Request
+	carry(c.HostResources, toolcontract.CapabilityHostResource)
+	carry(len(req.SocketGrants) > 0, toolcontract.CapabilitySocket)
+	carry(req.ProcessControl || c.HostProcesses, toolcontract.CapabilityProcessControl)
+	carry(req.CredentialStore, toolcontract.CapabilityCredentialStore)
+	carry(req.HostExecution, toolcontract.CapabilityHostExecution)
+	carry(req.Egress == confine.EgressDirectIP, toolcontract.CapabilityDirectIP)
+	carry(req.LocalListen, toolcontract.CapabilityLocalListen)
+	carry(req.LoopbackConnect, toolcontract.CapabilityLoopbackConnect)
+	carry(len(req.GrantedWriteRoots)+len(req.GrantedWriteFiles) > 0, toolcontract.CapabilityWriteRoot)
+	carry(len(req.GrantedReadRoots)+len(req.GrantedReadFiles) > 0, toolcontract.CapabilityReadPath)
+	return held
+}
+
+// supports reports whether this platform's boundary can carry a capability.
+// Only host execution runs without one.
+func supports(routes confine.RouteSupport, capability toolcontract.Capability) bool {
+	switch capability {
+	case toolcontract.CapabilityHostExecution:
+		return true
+	case toolcontract.CapabilitySocket:
+		return routes.UnixSocketGrants
+	case toolcontract.CapabilityDirectIP:
+		return routes.DirectIP
+	default:
+		return routes.ProcessSandbox
+	}
 }
 
 var scopeWidth = []hitl.ApprovalGrantScope{

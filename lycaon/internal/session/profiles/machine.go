@@ -201,7 +201,9 @@ func (m *Service) effectiveApprovalPosture(ctx context.Context, sess *api.Sessio
 func agentSkillViews(loaded []skills.Skill) []prompts.AgentSkillView {
 	out := make([]prompts.AgentSkillView, 0, len(loaded))
 	for _, sk := range loaded {
-		out = append(out, prompts.AgentSkillView{Name: sk.Name, Description: strings.TrimSpace(sk.Description)})
+		out = append(out, prompts.AgentSkillView{
+			Name: sk.Name, Description: strings.TrimSpace(sk.Description), UserProvided: sk.UserProvided, Metadata: sk.Metadata,
+		})
 	}
 	return out
 }

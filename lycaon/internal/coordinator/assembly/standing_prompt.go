@@ -219,8 +219,8 @@ func skillsByNameForEngine(pe prompts.PromptTemplateEngine) map[string]skills.Sk
 	return byName
 }
 
-// filterOccurrenceSkillsForReader narrows agent_skills to procedures whose
-// required tools and operations the turn reader actually offers.
+// filterOccurrenceSkillsForReader narrows agent_skills to the procedures that
+// skills_read would give the turn reader.
 func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader prompts.Reader, occ map[string]any) {
 	if !reader.Valid() || occ == nil {
 		return
@@ -230,16 +230,16 @@ func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader pro
 		return
 	}
 	known := skillsByNameForEngine(pe)
-	keepSkill := func(name, desc string) bool {
-		name = strings.TrimSpace(name)
+	keepSkill := func(row prompts.AgentSkillView) bool {
+		name, desc := strings.TrimSpace(row.Name), strings.TrimSpace(row.Description)
 		if name == "" {
 			return false
 		}
 		sk, ok := known[name]
-		if !ok {
-			sk = skills.Skill{Name: name, Description: strings.TrimSpace(desc)}
-		} else if trimmed := strings.TrimSpace(desc); trimmed != "" {
-			sk.Description = trimmed
+		if !ok || row.UserProvided {
+			sk = skills.Skill{Name: name, Description: desc, UserProvided: row.UserProvided, Metadata: row.Metadata}
+		} else if desc != "" {
+			sk.Description = desc
 		}
 		return toolvocab.SkillToolsOfferedForReader(sk, reader)
 	}
@@ -247,9 +247,12 @@ func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader pro
 	case []map[string]any:
 		kept := make([]map[string]any, 0, len(rows))
 		for _, row := range rows {
-			name, _ := row["name"].(string)
-			desc, _ := row["description"].(string)
-			if keepSkill(name, desc) {
+			var view prompts.AgentSkillView
+			view.Name, _ = row["name"].(string)
+			view.Description, _ = row["description"].(string)
+			view.UserProvided, _ = row["user_provided"].(bool)
+			view.Metadata, _ = row["metadata"].(map[string]string)
+			if keepSkill(view) {
 				kept = append(kept, row)
 			}
 		}
@@ -261,7 +264,7 @@ func filterOccurrenceSkillsForReader(pe prompts.PromptTemplateEngine, reader pro
 	case []prompts.AgentSkillView:
 		kept := make([]prompts.AgentSkillView, 0, len(rows))
 		for _, row := range rows {
-			if keepSkill(row.Name, row.Description) {
+			if keepSkill(row) {
 				kept = append(kept, row)
 			}
 		}
