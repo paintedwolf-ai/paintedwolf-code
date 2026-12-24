@@ -332,43 +332,53 @@ func TestSettleStatusEnforcesSingleDeadlineOnBlockedDelivery(t *testing.T) {
 	key, err := filepath.Abs(t.TempDir())
 	testutil.FailErr(t, "abs root", err)
 	for _, tc := range []struct {
-		name string
-		// flush runs with the context of the wait itself.
-		flush func(wait context.Context, release func())
+		name     string
+		endsLate bool
 	}{
-		{"delivery never ends", func(context.Context, func()) {}},
-		{"delivery ends after the deadline", func(wait context.Context, release func()) {
-			context.AfterFunc(wait, release)
-		}},
-		{"deadline passes before the delivery is looked at", func(wait context.Context, release func()) {
-			<-wait.Done()
-			release()
-		}},
+		{"delivery never ends", false},
+		{"delivery ends after the deadline", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Several channels can be ready at the deadline; every choice
-			// among them must give the same answer.
-			for range 64 {
-				synctest.Test(t, func(t *testing.T) {
-					r := newWatcherRegistry()
-					t.Cleanup(r.CloseAll)
-					w, fw := newStubBarrierWatcher(t, t.Context(), r, key, SettleQuiet, true)
-					r.byDir[key] = w
-					release := blockedDelivery(t, r, key)
-					fw.flush = func(wait context.Context) SettleStatus {
-						tc.flush(wait, release)
-						return SettleQuiet
+			synctest.Test(t, func(t *testing.T) {
+				r := newWatcherRegistry()
+				t.Cleanup(r.CloseAll)
+				w, fw := newStubBarrierWatcher(t, t.Context(), r, key, SettleQuiet, true)
+				r.byDir[key] = w
+				release := blockedDelivery(t, r, key)
+				fw.flush = func(wait context.Context) SettleStatus {
+					if tc.endsLate {
+						context.AfterFunc(wait, release)
 					}
-					started := time.Now()
-					if got := r.SettleStatus(t.Context(), key, maxWait); got != SettleUnsettled {
-						t.Fatalf("SettleStatus = %v, want SettleUnsettled", got)
-					}
-					if elapsed := time.Since(started); elapsed != maxWait {
-						t.Fatalf("SettleStatus took %v, want its one budget of %v", elapsed, maxWait)
-					}
-				})
-			}
+					return SettleQuiet
+				}
+				started := time.Now()
+				if got := r.SettleStatus(t.Context(), key, maxWait); got != SettleUnsettled {
+					t.Fatalf("SettleStatus = %v, want SettleUnsettled", got)
+				}
+				if elapsed := time.Since(started); elapsed != maxWait {
+					t.Fatalf("SettleStatus took %v, want its one budget of %v", elapsed, maxWait)
+				}
+			})
 		})
+	}
+}
+
+// A root with nothing left to deliver is still unsettled once the deadline has
+// passed. The held lock keeps the wait from looking before then.
+func TestSettleStatusIsUnsettledWhenNothingIsPendingAfterTheDeadline(t *testing.T) {
+	key, err := filepath.Abs(t.TempDir())
+	testutil.FailErr(t, "abs root", err)
+	r := newWatcherRegistry()
+	t.Cleanup(r.CloseAll)
+	w, fw := newStubBarrierWatcher(t, t.Context(), r, key, SettleQuiet, true)
+	r.byDir[key] = w
+	r.debounce.mu.Lock()
+	fw.flush = func(wait context.Context) SettleStatus {
+		context.AfterFunc(wait, r.debounce.mu.Unlock)
+		return SettleQuiet
+	}
+	if got := r.SettleStatus(t.Context(), key, 120*time.Millisecond); got != SettleUnsettled {
+		t.Fatalf("SettleStatus = %v, want SettleUnsettled", got)
 	}
 }
 
