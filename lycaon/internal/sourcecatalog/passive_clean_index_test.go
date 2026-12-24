@@ -26,8 +26,9 @@ func indexStoreCount(cat *Catalog) int {
 func TestPassiveOpenReadyIndexFreshAttachedRootColdToWarmWithoutTreeIndex(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-fresh")
 	var watchAttachCalls atomic.Int64
-	cat.Trees.watch = func(context.Context, string) {
+	cat.Trees.watch = func(context.Context, string) error {
 		watchAttachCalls.Add(1)
+		return nil
 	}
 	writeDeclFile(t, root.Path, "a.go", "DECL function AlphaOne\nDECL function AlphaTwo\n")
 	writeDeclFile(t, root.Path, "b.go", "DECL type BetaType\n")

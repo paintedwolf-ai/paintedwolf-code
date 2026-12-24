@@ -106,8 +106,7 @@ func (s *Roots) HandleDetachProjectRoot(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		s.Settings.Verify.ClearProposal(detachedPath)
-		// Checkpoints are keyed by source root, and a detached root is one no
-		// session can rewind into any more.
+		// No session can rewind into a folder that its project no longer has.
 		if err := s.removeRootCheckpoints(r.Context(), id, detachedPath); err != nil {
 			slog.WarnContext(r.Context(), "remove session checkpoints on root detach", "path", detachedPath, "err", err)
 		}

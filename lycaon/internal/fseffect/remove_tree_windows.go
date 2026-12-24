@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -32,13 +31,13 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 	if !fspath.SameEntryAcrossRestart(expected, identity) {
 		return ErrPostcondition
 	}
-	if err := r.removeHandle(handle, filepath.Join(loc.Root, loc.Rel)); err != nil {
+	if err := r.removeHandle(handle); err != nil {
 		return err
 	}
 	return windows.FlushFileBuffers(parent.handle)
 }
 
-func (r TreeRemoval) removeHandle(handle windows.Handle, path string) error {
+func (r TreeRemoval) removeHandle(handle windows.Handle) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return err
@@ -57,7 +56,7 @@ func (r TreeRemoval) removeHandle(handle windows.Handle, path string) error {
 			for _, name := range names {
 				child, removeErr := ntOpenLeaf(handle, name, windows.DELETE|windows.FILE_GENERIC_READ)
 				if removeErr == nil {
-					removeErr = r.removeHandle(child, filepath.Join(path, name))
+					removeErr = r.removeHandle(child)
 					_ = windows.CloseHandle(child)
 				}
 				if err := r.keep(&kept, removeErr); err != nil {
@@ -74,9 +73,6 @@ func (r TreeRemoval) removeHandle(handle windows.Handle, path string) error {
 		if kept != nil {
 			return kept
 		}
-	}
-	if err := r.beforeEntry(path); err != nil {
-		return err
 	}
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
 	var iosb windows.IO_STATUS_BLOCK

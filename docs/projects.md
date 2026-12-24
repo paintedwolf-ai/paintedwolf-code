@@ -39,6 +39,10 @@ The first submit gives the project one host-made root, the draft scratch root, l
 
 Promotion moves the scratch content into an empty folder the person chose. It records its phase before each step (validate, stage and hash, swap and verify, commit), so resuming after a crash finishes the interrupted step without stranding or duplicating content. Before commit, cancelling restores the folder to empty. Commit keeps the root id, so sessions and source history keep their identity.
 
+A step that cannot go on stays with its project: the host records which phase it stopped in and why, starts normally, and leaves every other project alone. The project shows the reason. **Retry** runs the same step again once its cause is gone. **Cancel** gives up the save and is offered until commit, because from then on the chosen folder is the project's root and only the old draft folder is left to remove.
+
+After commit, the host moves the draft aside, checks there that it still holds what was copied, and deletes only the folder it checked. A draft with later changes goes back to its place and the save stops. Files that somebody puts at the old draft place meanwhile are not part of that and stay; a changed draft then waits beside them until the place is free. The project then asks the person to check the old draft folder and can show it. Nothing about it is stored: the project reads the folder itself, so the message goes away with the files. Deleting the project deletes that folder too.
+
 ### Attached and no-folder projects
 
 Attaching, renaming and reordering folders move no content: the host advances the root generation and rebuilds the project view. Detaching removes a root from future scope without reinterpreting evidence recorded while it existed. Detaching the last root leaves a no-folder project that keeps its history, sessions and overlay and loses only the file surface; a folder returns through ordinary attach, not promotion.
