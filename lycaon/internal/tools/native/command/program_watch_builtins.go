@@ -132,7 +132,6 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 	_, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
 		WatchID: watchID,
 		Handle:  handle,
-		Class:   queryengine.ClassAgent,
 		Route:   route,
 		Request: analyzeReqFromParsed(parsed, p.Destination),
 		Repeat:  false,
@@ -301,7 +300,6 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 	res, ref, err := p.Engine.Register(ctx, queryengine.RegisterInput{
 		WatchID:      watchID,
 		Handle:       handle,
-		Class:        queryengine.ClassAgent,
 		Route:        route,
 		Request:      analyzeReqFromParsed(parsed, p.Destination),
 		Repeat:       parsed.Repeat,

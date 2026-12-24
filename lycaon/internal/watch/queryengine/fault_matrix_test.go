@@ -15,36 +15,35 @@ import (
 // faultyStore wraps a real SQLStore to inject deterministic persistence faults
 // on specific owner operations (Decision 278 fault matrix).
 type faultyStore struct {
-	inner                *SQLStore
-	mu                   sync.Mutex
-	failCommitEval       error
-	failCommitPres       error
-	failCancel           error
-	failConsumeRetrieval error
+	inner          *SQLStore
+	mu             sync.Mutex
+	failCommitEval error
+	failCommitPres error
+	failCancel     error
 }
 
 func (f *faultyStore) RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error {
 	return f.inner.RegisterAtomic(ctx, sub, applyWM)
 }
 
-func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, retrieval *RetrievalEntry, pending []DeliveryEnvelope) error {
+func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope) error {
 	f.mu.Lock()
 	err := f.failCommitEval
 	f.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return f.inner.CommitEvaluationAtomic(ctx, sub, retrieval, pending)
+	return f.inner.CommitEvaluationAtomic(ctx, sub, pending)
 }
 
-func (f *faultyStore) CommitPresentation(ctx context.Context, watchID, presentationID string) error {
+func (f *faultyStore) CommitPresentation(ctx context.Context, presentationID string) error {
 	f.mu.Lock()
 	err := f.failCommitPres
 	f.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return f.inner.CommitPresentation(ctx, watchID, presentationID)
+	return f.inner.CommitPresentation(ctx, presentationID)
 }
 
 func (f *faultyStore) CancelAtomic(ctx context.Context, watchID string, reason TerminalReason) error {
@@ -79,21 +78,11 @@ func (f *faultyStore) DeleteSubscription(ctx context.Context, watchID string) er
 	return f.inner.DeleteSubscription(ctx, watchID)
 }
 
-func (f *faultyStore) ConsumeRetrievalAtomic(ctx context.Context, handle, watchID string, newPinnedCount int) error {
-	f.mu.Lock()
-	err := f.failConsumeRetrieval
-	f.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	return f.inner.ConsumeRetrievalAtomic(ctx, handle, watchID, newPinnedCount)
+func (f *faultyStore) LoadSubscriptions(ctx context.Context) ([]*Subscription, error) {
+	return f.inner.LoadSubscriptions(ctx)
 }
 
-func (f *faultyStore) LoadActive(ctx context.Context) ([]*Subscription, []*RetrievalEntry, error) {
-	return f.inner.LoadActive(ctx)
-}
-
-func (f *faultyStore) LoadPendingDeliveries(ctx context.Context) ([]PendingDeliveryRecord, error) {
+func (f *faultyStore) LoadPendingDeliveries(ctx context.Context) ([]DeliveryEnvelope, error) {
 	return f.inner.LoadPendingDeliveries(ctx)
 }
 

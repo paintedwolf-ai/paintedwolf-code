@@ -148,7 +148,7 @@ func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller 
 		}
 		return Fire{}, false, nil
 	}
-	if err := a.loadRows(ctx, &fire.Envelope); err != nil {
+	if err := loadRetainedRows(ctx, a.retained, &fire.Envelope); err != nil {
 		fire.Release()
 		return Fire{}, false, err
 	}
@@ -210,25 +210,4 @@ func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle string) {
 	if held {
 		a.wake(handle)
 	}
-}
-
-// loadRows reads the rows kept beside the envelope. Rows past their lifetime
-// are reported as expired; the fire is told without them.
-func (a *SQLDeliveryArbiter) loadRows(ctx context.Context, env *DeliveryEnvelope) error {
-	if env.RetainedBodyHandle == "" || len(env.Rows) > 0 {
-		return nil
-	}
-	if a.retained == nil {
-		return ErrRetainedStoreRequired
-	}
-	rows, err := a.retained.LoadRetainedRows(ctx, env.RetainedBodyHandle)
-	if errors.Is(err, ErrEvidenceExpired) {
-		env.EvidenceExpired, env.DeliveredCount = true, 0
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	env.Rows, env.DeliveredCount = rows, len(rows)
-	return nil
 }

@@ -1,5 +1,5 @@
 // Package queryengine implements the shared SQL query subscription engine
-// for host plans, agent wait/subscribe builtins, and standing watches.
+// for agent wait/subscribe builtins and standing watches.
 package queryengine
 
 import (
@@ -13,12 +13,10 @@ import (
 const (
 	MaxEvaluationRows     = 10_000
 	OccurrencePageSize    = 1_000
-	MaxInlineBytes        = 2_048
-	MaxBatchBytes         = 4_096
-	PerProjectPinQuota    = 50_000
 	MaxConcurrentAgentPer = 2
 	MaxConsecutiveSQLFail = 3
-	DefaultHandleLifetime = 7 * 24 * time.Hour
+	// RetainedRowsLifetime is how long the rows of a fire are kept.
+	RetainedRowsLifetime = 7 * 24 * time.Hour
 )
 
 // retryDelays is the backoff of an evaluation that did not commit. A read that
@@ -94,23 +92,6 @@ const (
 	VisRedactionChanged VisibilityReason = "redaction_changed"
 )
 
-// ScheduleClass separates host plans from agent-authored subscriptions.
-type ScheduleClass string
-
-const (
-	ClassHost  ScheduleClass = "host"
-	ClassAgent ScheduleClass = "agent"
-)
-
-// PresentationClass distinguishes primary presentation (host plans only) from
-// reference matches (all agent subscriptions).
-type PresentationClass string
-
-const (
-	PresentationPrimary   PresentationClass = "primary"
-	PresentationReference PresentationClass = "reference"
-)
-
 // SubscriptionState is the lifecycle state of a query subscription.
 type SubscriptionState string
 
@@ -136,6 +117,13 @@ const (
 	TerminalBudget           TerminalReason = "budget"
 	TerminalSQLError         TerminalReason = "sql_error"
 )
+
+// withdrawsFires reports whether a subscription that ends for this reason takes
+// back the fires it has not offered yet: its owner stopped it, or may no longer
+// read what it read.
+func (r TerminalReason) withdrawsFires() bool {
+	return r == TerminalCanceled || r == TerminalAuthorityLost || r == TerminalRelationRemoved
+}
 
 // DeliveryReason is the typed reason on a DeliveryEnvelope.
 type DeliveryReason string
@@ -330,7 +318,6 @@ type DeliveryEnvelope struct {
 	Complete              bool               `json:"complete"`
 	TotalCount            int                `json:"total_count"`
 	DeliveredCount        int                `json:"delivered_count"`
-	OmittedCount          int                `json:"omitted_count"`
 	CompactedCount        int                `json:"compacted_count,omitempty"`
 	EvidenceExpired       bool               `json:"evidence_expired,omitempty"`
 	Change                *ChangeDescription `json:"change,omitempty"`
@@ -339,25 +326,14 @@ type DeliveryEnvelope struct {
 	Rows                  []Row              `json:"rows,omitempty"`
 	OccurrenceKeys        []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
 	Untrusted             bool               `json:"untrusted,omitempty"`
-	RetrievalHandle       string             `json:"retrieval_handle,omitempty"`
 	RetainedBodyHandle    string             `json:"retained_body_handle,omitempty"`
 	VisibilityFingerprint string             `json:"visibility_fingerprint,omitempty"`
 	RecipientSessionID    string             `json:"recipient_session_id,omitempty"`
 	RecipientOwnerID      string             `json:"recipient_owner_id,omitempty"`
 	CapturedBootID        string             `json:"captured_boot_id,omitempty"`
-	PresentationClass     PresentationClass  `json:"presentation_class"`
 	PresentationID        string             `json:"presentation_id,omitempty"`
 	CausalWatchIDs        []string           `json:"causal_watch_ids,omitempty"`
 	DeliveredAt           time.Time          `json:"delivered_at"`
-}
-
-// RetentionCounts keeps the four loss counts strictly separate (SD21 §13).
-type RetentionCounts struct {
-	SourceRowsEvicted int64 `json:"source_rows_evicted"`
-	MatchesCompacted  int64 `json:"matches_compacted"`
-	MatchesGapped     int64 `json:"matches_gapped"`
-	DeliveriesDropped int64 `json:"deliveries_dropped"`
-	OutputBytesLost   int64 `json:"output_bytes_lost"`
 }
 
 // AdvanceEvent signals a source, visibility, or catalog change to the engine.
