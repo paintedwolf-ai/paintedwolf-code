@@ -97,6 +97,7 @@ func (v *VerificationRecord) CheckStanding(sameContent *bool) Standing {
 		return Standing{State: questionledgers.ReqMet}
 	case api.VerificationDecisionFailed:
 		return Standing{questionledgers.ReqBlocked, StandingCheckFailed}
+	case api.VerificationDecisionUnverified, api.VerificationDecisionSkipped:
 	}
 	return Standing{questionledgers.ReqOpen, StandingCheckPending}
 }

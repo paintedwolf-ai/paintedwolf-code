@@ -21,9 +21,7 @@ import (
 // The host says that a check's subject is as it was only where it read that
 // subject now, and it reads it once for a statement.
 func TestCheckContentIsWhatIsThereNow(t *testing.T) {
-	// Project roots are stored resolved.
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve the project root", err)
+	dir := t.TempDir()
 	write := func(name, content string) {
 		t.Helper()
 		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
@@ -41,7 +39,7 @@ func TestCheckContentIsWhatIsThereNow(t *testing.T) {
 	tctx.Identity.Agent, tctx.Identity.SessionID = toolprofiles.DefaultToolProfileID, "session"
 	tctx.Source.Roots = []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}
 	tctx.Source.ActiveRootID, tctx.Source.SourceWorkspaceKind = "r1", api.SourceWorkspaceKindProject
-	tctx.Source.WorkerBranchRoot, tctx.Source.Observations = dir, ledger.Inventory
+	tctx.Source.Observations = ledger.Inventory
 
 	revision, root := sourceledger.VerificationState(t.Context(), ledger.Inventory, dir)
 	if revision == "" || root == "" {
