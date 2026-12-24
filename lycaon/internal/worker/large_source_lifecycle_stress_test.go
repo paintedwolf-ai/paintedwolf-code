@@ -80,7 +80,7 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != name {
 		t.Fatal("checkpoint scope differs from the single authored file")
 	}
-	service := &MergeService{Queue: fixture.Queue.reads, Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.Db), Workspace: fixture.Manager}
+	service := &MergeService{Queue: fixture.Queue.reads, Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.DB), Workspace: fixture.Manager}
 	started = time.Now()
 	result, err := service.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
 	t.Logf("promotion elapsed=%s", time.Since(started))
@@ -129,7 +129,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 		t.Fatalf("checkpoint entries = %d, published = %v, want >= %d", len(manifest.Entries), published, fileCount)
 	}
 
-	service := &MergeService{Queue: fixture.Queue.reads, Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.Db), Workspace: fixture.Manager}
+	service := &MergeService{Queue: fixture.Queue.reads, Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: testbaseline.DataDir(t, fixture.DB), Workspace: fixture.Manager}
 
 	p1Start := time.Now()
 	prev1, err := service.PreviewForSession(t.Context(), "", completed.ID, "", nil)
@@ -171,7 +171,7 @@ func newLargeSourceWorkerFixture(t *testing.T, source string) *LayeredWorkerFixt
 	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(testbaseline.DataDir(t, database), "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	return &LayeredWorkerFixture{Db: database, Queue: queue, Promotions: services.Promotions, Manager: manager, Source: source, Branches: branches}
+	return &LayeredWorkerFixture{DB: database, Queue: queue, Promotions: services.Promotions, Manager: manager, Source: source, Branches: branches}
 }
 
 func claimLargeSourceWorker(t *testing.T, f *LayeredWorkerFixture, name string) *api.WorkerTask {

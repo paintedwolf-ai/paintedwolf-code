@@ -127,7 +127,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	}
 
 	// A failed commit restores the target before PromoteOverlay returns.
-	_, err = fixture.Db.ExecContext(t.Context(), `CREATE TRIGGER reject_stacked_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+	_, err = fixture.DB.ExecContext(t.Context(), `CREATE TRIGGER reject_stacked_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	testutil.FailErr(t, "install commit fault", err)
 	if _, err := svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}); err == nil {
 		t.Fatal("promotion ignored its commit failure")
@@ -136,7 +136,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	if task, ok := fixture.Queue.reads.Get(child.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed promotion left status %+v", task)
 	}
-	_, err = fixture.Db.ExecContext(t.Context(), `DROP TRIGGER reject_stacked_completion`)
+	_, err = fixture.DB.ExecContext(t.Context(), `DROP TRIGGER reject_stacked_completion`)
 	testutil.FailErr(t, "remove commit fault", err)
 
 	// A crash after every effect leaves a record that startup rolls back; nothing waits on a retry.
@@ -144,7 +144,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	testutil.CrashDuring(t, func() { _, _ = svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}) })
 	AssertFileHolds(t, filepath.Join(fixture.Source, "child.go"), "package child\n")
 	hook.crash = false
-	_, err = fixture.Db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
+	_, err = fixture.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
 	testutil.FailErr(t, "expire crashed lease", err)
 	restarted := &MergeService{Queue: fixture.Queue.reads, Branches: fixture.Queue.Branches, Store: fixture.Promotions, DataDir: dataDir, Workspace: fixture.Manager, Scans: hook}
 	testutil.FailErr(t, "startup recovery", restarted.RecoverOrphanedMergeApplies(t.Context()))

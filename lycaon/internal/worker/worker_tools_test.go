@@ -58,7 +58,7 @@ func NewWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 	testutil.FailErr(t, "insert child", err)
 	services := NewSQLServices(database, 1)
 	f := &workerToolsFixture{
-		Db: database, Queue: services.Queue, promotions: services.Promotions, Records: workerrecords.New(database),
+		DB: database, Queue: services.Queue, promotions: services.Promotions, Records: workerrecords.New(database),
 		decisions: sessiondecisions.NewSQL(database), reg: tools.NewDefaultRegistry(),
 		Coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
 		root:  t.TempDir(),
@@ -103,16 +103,16 @@ func (f *workerToolsFixture) DeliverWith(t *testing.T, jobID, checkpoint string)
 	testutil.FailErr(t, "admit", err)
 	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
 	now := timelayout.Format(time.Now().UTC())
-	_, err = f.Db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
+	_, err = f.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
 	testutil.FailErr(t, "complete job", err)
-	_, err = f.Db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
+	_, err = f.DB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result", err)
 	testutil.FailErr(t, "mark outcome delivered", f.Queue.MarkOutcomeDelivered(t.Context(), jobID))
 	if checkpoint != "" {
-		_, err = f.Db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
+		_, err = f.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
 		testutil.FailErr(t, "pending changes", err)
 	}
-	n, err := db.New(f.Db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+	n, err := db.New(f.DB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 		SettledAt: db.NullString(now), CheckpointID: checkpoint, JobID: jobID,
 	})
 	testutil.FailErr(t, "settle", err)
@@ -175,7 +175,7 @@ func TestInstructWorkerStartsTheNextRoundOnce(t *testing.T) {
 	if again != out {
 		t.Fatalf("replay = %s, first = %s", again, out)
 	}
-	if n := CountJobs(t, f.Db); n != 2 {
+	if n := CountJobs(t, f.DB); n != 2 {
 		t.Fatalf("jobs = %d, want 2", n)
 	}
 }
@@ -236,7 +236,7 @@ func TestWorkerToolRejections(t *testing.T) {
 
 	_, err = f.run(t, InstructWorkerTool, "call-5", map[string]any{"worker": "surveyor", "instructions": "keep going"})
 	testutil.FailErr(t, "start round", err)
-	job := latestJob(t, f.Db)
+	job := latestJob(t, f.DB)
 	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "which?"}))
 	_, err = f.run(t, InstructWorkerTool, "call-6", map[string]any{"worker": "surveyor", "instructions": "also this"})
 	WantReject(t, err, "INSTRUCT_WORKER_ASKING")
@@ -320,7 +320,7 @@ func TestJobOutcomeSettlesItsRound(t *testing.T) {
 			testutil.FailErr(t, "instruct", err)
 			claimed, err := f.Queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 			testutil.FailErr(t, "claim", err)
-			if claimed == nil || claimed.ID != latestJob(t, f.Db) {
+			if claimed == nil || claimed.ID != latestJob(t, f.DB) {
 				t.Fatalf("claimed %+v", claimed)
 			}
 			tc.end(t, f, claimed)
@@ -369,8 +369,8 @@ func TestShelvedChangesLeavePendingPromotion(t *testing.T) {
 		AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "fix", Brief: "fix", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, OverlayID: "job-1",
 	}))
-	root := filepath.Join(testbaseline.DataDir(t, f.Db), "worker-branches", "job-1")
-	bound, err := f.Queue.store.SetWorkerWorkspace(t.Context(), "job-1", root, testbaseline.Durable(t, "root", f.Db, "job-1", t.TempDir()))
+	root := filepath.Join(testbaseline.DataDir(t, f.DB), "worker-branches", "job-1")
+	bound, err := f.Queue.store.SetWorkerWorkspace(t.Context(), "job-1", root, testbaseline.Durable(t, "root", f.DB, "job-1", t.TempDir()))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace: bound=%v err=%v", bound, err)
 	}
@@ -378,11 +378,11 @@ func TestShelvedChangesLeavePendingPromotion(t *testing.T) {
 	testutil.FailErr(t, "admit", err)
 	now := timelayout.Format(time.Now().UTC())
 	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
-	_, err = f.Db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', merge_status = 'pending', result_json = ?, completed_at = ? WHERE id = 'job-1'`, string(report), now)
+	_, err = f.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', merge_status = 'pending', result_json = ?, completed_at = ? WHERE id = 'job-1'`, string(report), now)
 	testutil.FailErr(t, "complete", err)
-	_, err = f.Db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-job-1', 'job-1', 'complete', ?)`, now)
+	_, err = f.DB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-job-1', 'job-1', 'complete', ?)`, now)
 	testutil.FailErr(t, "result", err)
-	n, err := db.New(f.Db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+	n, err := db.New(f.DB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 		SettledAt: db.NullString(now), CheckpointID: "checkpoint-1", JobID: "job-1",
 	})
 	testutil.FailErr(t, "settle", err)
@@ -416,7 +416,7 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 	}))
 	next := func() string {
 		t.Helper()
-		row, err := db.New(f.Db).NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
+		row, err := db.New(f.DB).NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
 		if db.IsNoRows(err) {
 			return ""
 		}
@@ -428,7 +428,7 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 	}
 	_, err := f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "recheck the encoder"})
 	testutil.FailErr(t, "send back", err)
-	round2 := latestJob(t, f.Db)
+	round2 := latestJob(t, f.DB)
 	if got := next(); got != round2 {
 		t.Fatalf("consumer ran while its producer works: next = %q", got)
 	}
@@ -473,8 +473,8 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	started.JobID = effects.Dispatch.WorkerID
 	again, err := f.run(t, "task", "call-1", args)
 	testutil.FailErr(t, "replay", err)
-	if again != out || CountJobs(t, f.Db) != 1 {
-		t.Fatalf("replay = %s (jobs %d)", again, CountJobs(t, f.Db))
+	if again != out || CountJobs(t, f.DB) != 1 {
+		t.Fatalf("replay = %s (jobs %d)", again, CountJobs(t, f.DB))
 	}
 	w, err := f.Records.Resolve(t.Context(), f.Coord, "scout")
 	testutil.FailErr(t, "resolve", err)
@@ -487,7 +487,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	}
 
 	now := timelayout.Format(time.Now().UTC())
-	_, err = f.Db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+	_, err = f.DB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('scout-child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'repo-researcher', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child", err)
 	testutil.FailErr(t, "spawn child", f.Queue.store.SetChildSessionID(t.Context(), started.JobID, "scout-child"))
@@ -499,7 +499,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 
 	_, err = f.run(t, "task", "call-2", args)
 	WantReject(t, err, policycode.TaskWorkerNameTaken.String())
-	if CountJobs(t, f.Db) != 1 {
+	if CountJobs(t, f.DB) != 1 {
 		t.Fatal("a refused name enqueued a job")
 	}
 }
@@ -517,7 +517,7 @@ func TestAnswerDecisionByWorkerName(t *testing.T) {
 
 	_, err = f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
-	job := latestJob(t, f.Db)
+	job := latestJob(t, f.DB)
 	testutil.FailErr(t, "ask", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}))
 	out, err := f.run(t, "answer_decision", "call-2", map[string]any{"worker": "surveyor", "answer": "UTF-8 without a byte-order mark"})
 	testutil.FailErr(t, "answer", err)
@@ -541,12 +541,12 @@ func (f *workerToolsFixture) settleRound(t *testing.T, workerID, jobID string) {
 	t.Helper()
 	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
 	now := timelayout.Format(time.Now().UTC())
-	_, err := f.Db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
+	_, err := f.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
 	testutil.FailErr(t, "complete job", err)
-	_, err = f.Db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
+	_, err = f.DB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result", err)
 	testutil.FailErr(t, "mark outcome delivered", f.Queue.MarkOutcomeDelivered(t.Context(), jobID))
-	n, err := db.New(f.Db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: jobID})
+	n, err := db.New(f.DB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: jobID})
 	if err == nil && n != 1 {
 		t.Fatalf("settle %s touched %d rounds", jobID, n)
 	}
@@ -607,7 +607,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	WantReject(t, review("unknown", "result-missing", nil), "RESULT_HANDLE_UNKNOWN")
 	WantReject(t, review("write", "result-job-1", map[string]any{"agent_type": "implementer", "scope": map[string]any{"mode": "write"}}), "TOOL_ARGS_INVALID")
 	WantReject(t, review("stacked", "result-job-1", map[string]any{"scope": map[string]any{"mode": "read", "base_overlay_id": "result-job-1"}}), "TOOL_ARGS_INVALID")
-	if n := CountJobs(t, f.Db); n != 2 {
+	if n := CountJobs(t, f.DB); n != 2 {
 		t.Fatalf("a refused review enqueued work: %d jobs", n)
 	}
 
@@ -632,7 +632,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 
 	// The reviewer's next round reads the same result; its agent is sealed.
 	now := timelayout.Format(time.Now().UTC())
-	_, err = f.Db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+	_, err = f.DB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('checker-child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'repo-researcher', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert reviewer child", err)
 	testutil.FailErr(t, "spawn reviewer child", f.Queue.store.SetChildSessionID(t.Context(), rounds[0].JobID, "checker-child"))
@@ -658,7 +658,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	testutil.FailErr(t, "review while working", review("working", "result-job-1", nil))
 
 	// Rejected changes leave nothing to review.
-	_, err = f.Db.ExecContext(t.Context(), `UPDATE worker_result_dispositions SET change_state = 'rejected', change_operation_id = 'reject-1', changed_at = ? WHERE result_id = 'result-job-1'`, timelayout.Format(time.Now().UTC()))
+	_, err = f.DB.ExecContext(t.Context(), `UPDATE worker_result_dispositions SET change_state = 'rejected', change_operation_id = 'reject-1', changed_at = ? WHERE result_id = 'result-job-1'`, timelayout.Format(time.Now().UTC()))
 	testutil.FailErr(t, "reject result", err)
 	err = review("rejected", "result-job-1", nil)
 	WantReject(t, err, policycode.ReviewOfNotAdmitted.String())
@@ -678,15 +678,15 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 			"worker": "surveyor", "instructions": fmt.Sprintf("round %02d", i),
 		})
 		testutil.FailErr(t, "instruct", err)
-		created := latestJob(t, f.Db)
+		created := latestJob(t, f.DB)
 		_ = jobID
 		report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
 		now := timelayout.Format(time.Now().UTC())
-		_, err = f.Db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, created)
+		_, err = f.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, created)
 		testutil.FailErr(t, "complete job", err)
-		_, err = f.Db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+created, created, now)
+		_, err = f.DB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+created, created, now)
 		testutil.FailErr(t, "insert result", err)
-		_, err = db.New(f.Db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+		_, err = db.New(f.DB).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 			SettledAt: db.NullString(now), JobID: created,
 		})
 		testutil.FailErr(t, "settle round", err)
@@ -772,7 +772,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 	if _, err := reg.Run(t.Context(), InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "check retries"}, tctx); err == nil {
 		t.Fatal("expected compose failure to abort instruct_worker")
 	}
-	if n := CountJobs(t, f.Db); n != 1 {
+	if n := CountJobs(t, f.DB); n != 1 {
 		t.Fatalf("failed compose enqueued a job: count=%d", n)
 	}
 
@@ -977,7 +977,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		t.Parallel()
 		f := NewWorkerToolsFixture(t)
 		f.deliver(t, "job-1")
-		jobsBefore := CountJobs(t, f.Db)
+		jobsBefore := CountJobs(t, f.DB)
 		zeroCtx := tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-zero-roster"},
 			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
@@ -994,7 +994,7 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unreadable precedence"}, bothCtx); !errors.As(err, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundUnreadable) || staleErr.Data["actual_round"] != int64(1) {
 			t.Fatalf("both Unreadable+Known err = %v, want StaleRoundUnreadable(actual=1)", err)
 		}
-		if got := CountJobs(t, f.Db); got != jobsBefore {
+		if got := CountJobs(t, f.DB); got != jobsBefore {
 			t.Fatalf("zero roster rejection enqueued job: count=%d want %d", got, jobsBefore)
 		}
 		rounds, err := f.Records.Rounds(ctx, f.Coord, f.WorkerID)

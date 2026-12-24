@@ -325,7 +325,7 @@ func TestCoordinatorStopAccountsForItsResult(t *testing.T) {
 func TestStopRemovesTheWorkersQuestion(t *testing.T) {
 	f := NewWorkerToolsFixture(t)
 	f.claimRound(t, "job-1")
-	q := db.New(f.Db)
+	q := db.New(f.DB)
 	testutil.FailErr(t, "ask", q.UpsertWorkerDecision(t.Context(), db.UpsertWorkerDecisionParams{
 		ChildSessionID: "child", JobID: "job-1", DecisionJson: `{"question":"which parser?"}`, CreatedAt: "2026-11-14T00:00:00Z",
 	}))

@@ -31,7 +31,7 @@ func newMergeServiceForFixture(t *testing.T, f *LayeredWorkerFixture) *MergeServ
 		Queue:     f.Queue.reads,
 		Branches:  f.Queue.Branches,
 		Store:     f.Promotions,
-		DataDir:   testbaseline.DataDir(t, f.Db),
+		DataDir:   testbaseline.DataDir(t, f.DB),
 		Workspace: f.Manager,
 	}
 }

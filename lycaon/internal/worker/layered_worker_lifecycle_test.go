@@ -98,7 +98,7 @@ func NewLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *LayeredW
 	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	return &LayeredWorkerFixture{Db: sqlDB, Queue: queue, Promotions: services.Promotions, Manager: manager, Views: selector.Registry, Source: source, Branches: branches}
+	return &LayeredWorkerFixture{DB: sqlDB, Queue: queue, Promotions: services.Promotions, Manager: manager, Views: selector.Registry, Source: source, Branches: branches}
 }
 
 // claim runs the ordinary production path: enqueue, ClaimNext, ClaimWorkerBranch.

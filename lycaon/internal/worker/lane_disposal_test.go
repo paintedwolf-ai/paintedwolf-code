@@ -73,7 +73,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 		t.Fatalf("failed round = %+v", task)
 	}
 	var resultID string
-	testutil.FailErr(t, "read result", f.Db.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = 'job-1'`).Scan(&resultID))
+	testutil.FailErr(t, "read result", f.DB.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = 'job-1'`).Scan(&resultID))
 	_, err = f.run(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": resultID, "reason": "later"})
 	testutil.FailErr(t, "shelve the failed round's changes", err)
 

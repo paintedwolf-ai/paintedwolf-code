@@ -139,7 +139,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 	queue := queueServices.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(root, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	fixture := &LayeredWorkerFixture{Db: database, Queue: queue, Manager: manager, Source: source, Branches: branches}
+	fixture := &LayeredWorkerFixture{DB: database, Queue: queue, Manager: manager, Source: source, Branches: branches}
 	if phase == "prepare" {
 		runPrepareLifecyclePhase(t, fixture, root, mounted, trace)
 		return
@@ -231,7 +231,7 @@ func runPrepareLifecyclePhase(t *testing.T, fixture *LayeredWorkerFixture, root 
 	t.Helper()
 	source := fixture.Source
 	prepareLifecycleSource(t, source)
-	testdbseed.InsertProjectRootWithID(t, fixture.Db, testdbseed.DefaultProjectID, "root-id", source)
+	testdbseed.InsertProjectRootWithID(t, fixture.DB, testdbseed.DefaultProjectID, "root-id", source)
 	trace("claim-start")
 	task := fixture.Claim(t)
 	trace("claim-complete")

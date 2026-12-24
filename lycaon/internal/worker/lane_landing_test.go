@@ -578,7 +578,7 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	testutil.FailErr(t, "review started", f.Ops.ReviewStarted(t.Context(), f.Coord, workerrecords.Op{ID: "rev-start-2"}, subject))
 
 	// Create a reviewer worker with its own child session bound to result-job-2 so review evidence exists in worker_rounds.
-	_, err = f.Db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+	_, err = f.DB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child-rev', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'code-reviewer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'coord', NULL)`, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "insert reviewer child session", err)
 	reviewer, err := f.Records.CreateWorker(t.Context(), f.Coord, workerrecords.Op{ID: "create-rev"}, workerrecords.WorkerSpec{
@@ -596,13 +596,13 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 		JobID: "rev-job-1", ExecutionTarget: "local", ReviewSubject: rawSubj,
 	})
 	testutil.FailErr(t, "admit reviewer round", err)
-	_, err = f.Db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'rev-job-1'`)
+	_, err = f.DB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'rev-job-1'`)
 	testutil.FailErr(t, "finish reviewer job", err)
 
 	// Land round 1 first.
 	projDir := t.TempDir()
-	root1 := filepath.Join(testbaseline.DataDir(t, f.Db), "worker-branches", "lane.r1")
-	bound, err := f.Queue.store.SetWorkerWorkspace(t.Context(), "job-1", root1, testbaseline.Durable(t, "root1", f.Db, "job-1", projDir))
+	root1 := filepath.Join(testbaseline.DataDir(t, f.DB), "worker-branches", "lane.r1")
+	bound, err := f.Queue.store.SetWorkerWorkspace(t.Context(), "job-1", root1, testbaseline.Durable(t, "root1", f.DB, "job-1", projDir))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace job-1: bound=%v err=%v", bound, err)
 	}
@@ -615,8 +615,8 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	}))
 
 	// Land round 3, which carries round 2.
-	root3 := filepath.Join(testbaseline.DataDir(t, f.Db), "worker-branches", "lane.r3")
-	bound, err = f.Queue.store.SetWorkerWorkspace(t.Context(), "job-3", root3, testbaseline.Durable(t, "root3", f.Db, "job-3", projDir))
+	root3 := filepath.Join(testbaseline.DataDir(t, f.DB), "worker-branches", "lane.r3")
+	bound, err = f.Queue.store.SetWorkerWorkspace(t.Context(), "job-3", root3, testbaseline.Durable(t, "root3", f.DB, "job-3", projDir))
 	if err != nil || !bound {
 		t.Fatalf("bind workspace job-3: bound=%v err=%v", bound, err)
 	}
@@ -642,7 +642,7 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 
 	// No review record was copied to result-job-3: the only review subject in the DB still targets result-job-2.
 	var countFor3 int
-	err = f.Db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_rounds WHERE review_subject_json LIKE '%result-job-3%'`).Scan(&countFor3)
+	err = f.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_rounds WHERE review_subject_json LIKE '%result-job-3%'`).Scan(&countFor3)
 	testutil.FailErr(t, "query review subjects for job-3", err)
 	if countFor3 != 0 {
 		t.Fatalf("review subject copied to result-job-3: count=%d", countFor3)
