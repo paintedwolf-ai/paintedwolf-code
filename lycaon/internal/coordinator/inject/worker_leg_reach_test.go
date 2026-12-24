@@ -12,26 +12,34 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A worker is offered the shared findings relation only when it can read it.
-func TestPeerFindingsOfferOnlyReadableRelation(t *testing.T) {
-	leg := inject.WorkerLegContext{
-		LegID: "leg-1", LegTools: []string{"read"},
-		SiblingNotes: []inject.SiblingNote{{ID: 7, Agent: "worker-1", Summary: "auth token rotates", Ref: "src/auth.go", HasBody: true}},
-	}
-	for kind, readable := range map[recordrelations.Kind]bool{
-		recordrelations.CoordinationKind: true,
-		recordrelations.SessionKind:      false,
+// A worker is sent to the findings relation when it can read it, to the findings
+// tool when it has that instead, and to neither when it has none.
+func TestPeerFindingsOfferOnlyReachableDetail(t *testing.T) {
+	leg := inject.WorkerLegContext{LegID: "leg-1", HasPeerFindings: true}
+	for name, tc := range map[string]struct {
+		kind           recordrelations.Kind
+		withheld       bool
+		relation, tool bool
+	}{
+		"findings relation": {kind: recordrelations.CoordinationKind, relation: true},
+		"findings tool":     {kind: recordrelations.SessionKind, tool: true},
+		"neither":           {kind: recordrelations.SessionKind, withheld: true},
 	} {
-		reader := makeBoardScanReader(t, func(p *sandbox.ToolProfile) {
-			p.Records = []recordrelations.Kind{kind}
-		}, "", projectroot.RootRef{ID: "root", Label: "app", Variable: "app", Path: "/work/app"})
-		block, err := inject.RenderWorkerLegInject(t.Context(), promptstest.InjectRenderer(t), reader, "sess", leg)
-		testutil.FailErr(t, "render worker leg", err)
-		if !strings.Contains(block, leg.SiblingNotes[0].Summary) {
-			t.Fatalf("%s: peer finding missing from %q", kind, block)
-		}
-		if got := strings.Contains(block, string(recordrelations.SharedFindings)); got != readable {
-			t.Fatalf("%s: relation offered=%v, want %v", kind, got, readable)
-		}
+		t.Run(name, func(t *testing.T) {
+			reader := makeBoardScanReader(t, func(p *sandbox.ToolProfile) {
+				p.Records = []recordrelations.Kind{tc.kind}
+				if tc.withheld {
+					p.DenyTools = append(p.DenyTools, "read_findings")
+				}
+			}, "", projectroot.RootRef{ID: "root", Label: "app", Variable: "app", Path: "/work/app"})
+			block, err := inject.RenderWorkerLegInject(t.Context(), promptstest.InjectRenderer(t), reader, "sess", leg)
+			testutil.FailErr(t, "render worker leg", err)
+			if got := strings.Contains(block, string(recordrelations.SharedFindings)); got != tc.relation {
+				t.Fatalf("relation offered=%v, want %v", got, tc.relation)
+			}
+			if got := strings.Contains(block, "read_findings"); got != tc.tool {
+				t.Fatalf("tool offered=%v, want %v", got, tc.tool)
+			}
+		})
 	}
 }

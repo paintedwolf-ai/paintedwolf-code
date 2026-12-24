@@ -52,7 +52,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	for _, cell := range cells {
 		for _, variant := range stops {
 			tools := []string{"command"}
-			if cell.IsBoundary && variant.command != "" && variant.coded == nil {
+			if cell.IsBoundary && variant.command != "" {
 				tools = append(tools, "verify")
 			}
 			for _, tool := range tools {
@@ -157,6 +157,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 				}
 			}
 		}
+	}
+	if err := runScanRefusals(ctx, s, h, cells, sum); err != nil {
+		return err
 	}
 	return runDatabaseRedirects(ctx, s, h, cells, sum)
 }
