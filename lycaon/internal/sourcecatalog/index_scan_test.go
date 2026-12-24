@@ -103,7 +103,7 @@ func indexWalkFixture(t *testing.T, c *Catalog, root Root) (*indexStore, *indexW
 	release, err := s.writer.Write(t.Context(), s.writable)
 	testutil.FailErr(t, "writer gate", err)
 	s.mu.Lock()
-	err = loadStore(t.Context(), s)
+	s.status, err = readStoreStatus(t.Context(), s)
 	s.mu.Unlock()
 	release()
 	testutil.FailErr(t, "install schema", err)
@@ -202,33 +202,6 @@ func TestIndexAnswersFromAPartialGenerationBeforeDiscoveryEnds(t *testing.T) {
 	if !whole.Status.Complete || len(indexedPaths(t, whole, FileScope{Audience: HumanAudience, IncludeHidden: true})) != 9 {
 		t.Fatalf("complete=%v files=%v", whole.Status.Complete, indexedPaths(t, whole, FileScope{Audience: HumanAudience, IncludeHidden: true}))
 	}
-}
-
-// Index waiters wake on the first publication; summary waiters need complete coverage.
-func TestJoinWakesOnFirstGenerationOnlyForPartialProjections(t *testing.T) {
-	c, root := indexFixture(t)
-	writeIndexFile(t, root.Path, "src/main.go", "source")
-	index, err := c.Trees.indexStore(t.Context(), "p", root)
-	testutil.FailErr(t, "index store", err)
-	summary, err := c.Trees.summaryStore(t.Context(), "p", root, TreeScope{Key: "orientation"})
-	testutil.FailErr(t, "summary store", err)
-	if !index.partial() || summary.partial() {
-		t.Fatalf("partial: index=%v summary=%v", index.partial(), summary.partial())
-	}
-
-	testutil.FailErr(t, "load index", loadStore(t.Context(), index))
-	testutil.FailErr(t, "load summary", loadStore(t.Context(), summary))
-	for _, s := range []projectionStore{index, summary} {
-		core := s.core()
-		core.mu.Lock()
-		core.startRefresh(t.Context(), s, c.Trees.broker, core.epoch)
-		armed := core.readable != nil
-		core.mu.Unlock()
-		if armed != s.partial() {
-			t.Fatalf("%T armed=%v want %v", s, armed, s.partial())
-		}
-	}
-	testutil.FailErr(t, "drain passes", c.Drain(context.Background()))
 }
 
 // A cold root answers within the join rather than after the whole walk.

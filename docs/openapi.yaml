@@ -1517,7 +1517,7 @@ paths:
       operationId: stopBackgroundProcess
       x-person-action: record
       summary: Stop a running background process
-      description: Command endpoint that terminates a background command process, or cancels a held call, started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
+      description: Command endpoint that terminates a background command process started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - name: process_id
@@ -18489,7 +18489,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
+          description: Byte offset just past the process output this event reflects.
         running:
           type: boolean
         liveness:
@@ -34621,13 +34621,13 @@ components:
         - running
       additionalProperties: false
       description: |
-        A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
+        A background command job's handle, returned instead of an exit. The calling agent polls it with command_output and can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
       properties:
         handle:
           type: string
           minLength: 1
           pattern: ^[A-Za-z0-9_-]+$
-          description: Live background handle, a command job or a held call, to poll, wait on, or stop.
+          description: Live command job handle to poll, wait on, or stop.
         running:
           type: boolean
           description: |

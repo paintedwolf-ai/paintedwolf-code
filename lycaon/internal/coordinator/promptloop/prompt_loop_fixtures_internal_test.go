@@ -212,7 +212,6 @@ func drainTopic(t *testing.T, ch <-chan api.EventEnvelope) []api.EventEnvelope {
 }
 
 type fakeDoomLoop struct {
-	surveyOutcomeRecorder
 	allowed bool
 	count   int
 }
@@ -233,7 +232,6 @@ func loadCoordinatorTestHintConfig(t *testing.T) *guidance.HintConfig {
 }
 
 type memoryDoomLoopGuard struct {
-	surveyOutcomeRecorder
 	counts map[string]map[string]int // sessionID -> key -> count
 }
 
@@ -253,15 +251,6 @@ func (g *memoryDoomLoopGuard) RecordAttempt(_ context.Context, sessionID, _, too
 	}
 	g.counts[sessionID][key]++
 	return nil
-}
-
-type surveyOutcomeRecorder struct {
-	searchOutcomes []bool
-}
-
-func (g *surveyOutcomeRecorder) RecordSearchOutcome(_ context.Context, _, _ string, _ map[string]any, foundMaterial bool) (int, error) {
-	g.searchOutcomes = append(g.searchOutcomes, foundMaterial)
-	return 0, nil
 }
 
 func stableKey(tool string, args map[string]any) (string, error) {

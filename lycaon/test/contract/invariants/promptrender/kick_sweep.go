@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall/recallargs"
-	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -188,8 +187,7 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	}
 	if kick == "coordinator-process-finished" {
 		// The settled handle stays live, so its control tools stay projected.
-		_, held := envBase["held_call_handle"]
-		auth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{CommandJobs: !held, HeldCalls: held})
+		auth, err := hoststate.FreezeTurnAuthorityWithResources(ctx, cr.state, toolcontract.ResourcePresence{CommandJobs: true})
 		if err != nil {
 			return err
 		}
@@ -423,8 +421,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"command_external_shown":       true,
 		"offenders_omitted":            2,
 		"resume_work_allowed":          true,
-		"held_call_handle":             "held-1",
-		"held_result_call":             processcontrol.HeldResultCall("held-1"),
 		"command_completion":           "cmd-1 exited 0",
 		"command_refusal":              "SANDBOX_TRY_WRITE_ROOT on /opt",
 		"run_report":                   true,

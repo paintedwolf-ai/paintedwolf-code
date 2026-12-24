@@ -55,7 +55,7 @@ func TestToolBatchOptInsStayExplicitThroughTheRuntime(t *testing.T) {
 			if compiled.Batch != toolcontract.BatchSameTool || compiled.BatchOptInArg != optInArg {
 				t.Fatalf("%s compiled batch contract = (%v, %q), want (same_tool, %q)", tool, compiled.Batch, compiled.BatchOptInArg, optInArg)
 			}
-			if compiled.BatchConcurrencyLimit != cfg.BatchConcurrencyLimit[tool] || compiled.BatchSerialWhenArg != cfg.BatchSerialWhenArg[tool] {
+			if compiled.BatchConcurrencyLimit != cfg.BatchConcurrencyLimit[tool] {
 				t.Fatalf("%s compiled batch bounds drifted from the catalog — run ./task codegen:native-tool-contracts", tool)
 			}
 			if compiled.ConcurrentFor(nil) || compiled.ConcurrentFor(map[string]any{optInArg: false}) {
@@ -72,13 +72,6 @@ func TestToolBatchOptInsStayExplicitThroughTheRuntime(t *testing.T) {
 				t.Fatalf("%s groups an opted-in call with a serial sibling", tool)
 			}
 
-			if serialArg := cfg.BatchSerialWhenArg[tool]; serialArg != "" {
-				requireSchemaProperty(t, meta.ArgsSchema, tool, serialArg)
-				withSerialArg := map[string]any{optInArg: true, serialArg: nil}
-				if compiled.ConcurrentFor(withSerialArg) {
-					t.Fatalf("%s.%s presence must override the batch opt-in", tool, serialArg)
-				}
-			}
 		})
 	}
 	for i, leftName := range tools {

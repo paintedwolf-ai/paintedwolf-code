@@ -14,6 +14,8 @@ func main() {
 	_ = store.Load()
 	_ = store.Ledger()
 	store.Platform()
+	_ = store.Encode()
+	_ = store.Phase()
 	repo := store.NewLiveRepo()
 	repo.Put()
 	_ = repo.Get()

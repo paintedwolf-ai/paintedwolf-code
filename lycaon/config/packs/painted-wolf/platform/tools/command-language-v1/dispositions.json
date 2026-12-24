@@ -811,48 +811,6 @@
       "command_forms": []
     },
     {
-      "tool": "held_result",
-      "owner": "held_calls",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "ephemeral_control",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/held_result.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned held_calls state and lifecycle; see current description",
-      "implementing_issues": [
-        "P22",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
-      "tool": "held_stop",
-      "owner": "held_calls",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "ephemeral_control",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/held_stop.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain domain capability",
-      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
-      "existing_semantic_difference": "Host-owned held_calls state and lifecycle; see current description",
-      "implementing_issues": [
-        "P22",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "http_request",
       "owner": "outbound_http",
       "disposition": "replace-routine-schema",

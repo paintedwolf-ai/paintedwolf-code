@@ -93,6 +93,7 @@ func RefreshSuiteReport(path string) error {
 	if err != nil {
 		return err
 	}
+	ctx := context.Background()
 	report.PromptTokens = 0
 	for i := range report.Cases {
 		c := &report.Cases[i]
@@ -103,11 +104,11 @@ func RefreshSuiteReport(path string) error {
 			return fmt.Errorf("suite report names no application ledger; run the suite with --state-db")
 		}
 
-		if err := settleCapturedExecution(context.Background(), report.StateDB, report.CaptureDir, c); err != nil {
+		if err := settleCapturedExecution(ctx, report.StateDB, report.CaptureDir, c); err != nil {
 			return fmt.Errorf("settle case %s: %w", c.ID, err)
 		}
 
-		profile, err := ProfileFromCaptureSession(report.CaptureDir, c.SessionID)
+		profile, err := ProfileFromCaptureSession(ctx, report.CaptureDir, c.SessionID)
 		if err == nil && profile.Model != report.ExpectedModel {
 			err = fmt.Errorf("model %q differs from expected %q", profile.Model, report.ExpectedModel)
 		}

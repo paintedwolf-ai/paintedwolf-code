@@ -58,17 +58,12 @@ func validateNativeSelections(r *invariants.Run) {
 	r.Must(merged.ValidateFamilies())
 	r.Must(merged.ValidateMultiRoot(merged.KnownTool))
 	r.Must(merged.ValidateToolClasses(merged.KnownTool))
-	r.Must(merged.ValidateBoundedInProcess(merged.KnownTool))
-	r.Must(merged.ValidateDetachAfterBudget(merged.KnownTool))
 }
 
 func nativeToolSelections(r *invariants.Run, doc *yaml.Node) map[string][]string {
 	var tools nativemanifest.Config
 	r.Must(doc.Decode(&tools))
-	selections := map[string][]string{
-		"/bounded_in_process":  tools.BoundedInProcess,
-		"/detach_after_budget": tools.DetachAfterBudget,
-	}
+	selections := map[string][]string{}
 	bind := func(field string, groups map[string][]string) {
 		for name, members := range groups {
 			selections[invariants.YAMLChild(field, name)] = members

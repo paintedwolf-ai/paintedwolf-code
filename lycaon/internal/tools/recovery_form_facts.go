@@ -64,13 +64,6 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		}
 		return toolreach.Load(toolreach.ProgramTool).Text()
 	})
-	oar.RegisterRecoveryCall(gc, oar.KeyUncompressedReaderCall, func(*oar.GuardContext) hostsyntax.Value {
-		if request.Status("read") == toolreach.Callable && request.AcceptsField("read", "path") {
-			return (toolreach.Call{Tool: "read", Partial: true}).Text()
-		}
-		return nil
-	})
-
 	registerReadFormRecoveryFacts(gc, admittedIDs, admittedCalls, loaderOnly)
 	registerWriteAndArchiveFormRecoveryFacts(gc, admittedIDs, admittedCalls, admittedCall, loaderOnly, cmdFieldAdmitted, cmdLoaderOnly, request)
 	registerSingleProgramReachFacts(ctx, gc, cmdCallable, cmdFieldAdmitted, request)

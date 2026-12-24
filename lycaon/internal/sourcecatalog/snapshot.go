@@ -182,30 +182,22 @@ func (s Snapshot) Entry(rootID, rel string) (Entry, bool) {
 	return Entry{}, false
 }
 
-type snapshotOutcome struct {
-	snapshot      Snapshot
-	allReady      bool
-	allUnresolved bool
-	err           error
-}
-
 // Snapshot returns a ready generation, joining an in-flight build when needed.
 func (c *Catalog) Snapshot(ctx context.Context, projectID string, roots []Root) (Snapshot, error) {
-	out := c.snapshot(ctx, projectID, roots, rebuildAlways)
-	return out.snapshot, out.err
+	return c.snapshot(ctx, projectID, roots, rebuildAlways)
 }
 
 // snapshot returns a ready generation under the given rebuild policy.
-func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, policy rebuildPolicy) snapshotOutcome {
+func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, policy rebuildPolicy) (Snapshot, error) {
 	if c == nil {
-		return snapshotOutcome{err: errors.New("source catalog is nil")}
+		return Snapshot{}, errors.New("source catalog is nil")
 	}
 	cleaned, err := cleanRoots(roots)
 	if err != nil {
-		return snapshotOutcome{err: err}
+		return Snapshot{}, err
 	}
 	if len(cleaned) == 0 {
-		return snapshotOutcome{snapshot: combineSnapshots(cleaned, nil), allReady: true}
+		return combineSnapshots(cleaned, nil), nil
 	}
 	type result struct {
 		snapshot Snapshot
@@ -223,39 +215,20 @@ func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, 
 	wg.Wait()
 	parts := make([]Snapshot, 0, len(results))
 	var errs []error
-	allReady := true
-	allUnresolved := true
 	for i, result := range results {
 		part := result.snapshot
 		if part.State == "" {
 			part = Snapshot{State: StateWarming, Roots: []Root{cleaned[i]}}
 		}
-		if part.State != StateReady {
-			allReady = false
-		}
 		parts = append(parts, part)
 		if result.err != nil {
 			errs = append(errs, result.err)
-			if !errors.Is(result.err, ErrRefreshUnresolved) {
-				allUnresolved = false
-			}
 		}
 	}
-	var combined Snapshot
-	if len(parts) == 1 && len(cleaned) == 1 {
-		combined = parts[0]
-	} else {
-		combined = combineSnapshots(cleaned, parts)
+	if len(parts) == 1 {
+		return parts[0], errors.Join(errs...)
 	}
-	if len(errs) > 0 {
-		return snapshotOutcome{
-			snapshot:      combined,
-			allReady:      allReady,
-			allUnresolved: allUnresolved,
-			err:           errors.Join(errs...),
-		}
-	}
-	return snapshotOutcome{snapshot: combined, allReady: allReady}
+	return combineSnapshots(cleaned, parts), errors.Join(errs...)
 }
 
 // observedChanges drops the changed paths that fall below a boundary of the

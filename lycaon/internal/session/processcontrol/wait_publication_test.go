@@ -14,11 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t *testing.T) {
@@ -26,7 +24,6 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	service := newCompletionFixtureService(t, f)
 	service.Background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	service.Held = heldcall.New(nil, nil)
 	t.Cleanup(func() { _ = service.Background.Lifecycle.Close(context.Background()) })
 
 	var mu sync.Mutex
@@ -90,27 +87,6 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 		t.Fatalf("restarted completion = %+v, known=%v", got, known)
 	}
 
-	// Held call settlement also records publication phase.
-	releaseHeld := make(chan struct{})
-	outcome, err := service.Held.Run(t.Context(), heldcall.Spec{
-		SessionID: "session", Tool: "grep", Budget: time.Millisecond,
-	}, func(ctx context.Context) heldcall.Settled {
-		select {
-		case <-releaseHeld:
-		case <-ctx.Done():
-		}
-		return heldcall.Settled{Outcome: api.ToolResultOutcomeCompleted, Content: secretOutput}
-	})
-	close(releaseHeld)
-	testutil.FailErr(t, "run held call", err)
-	if outcome.Handle != "" {
-		testutil.WaitFor(t, "held call settles", func() bool {
-			st, sErr := service.Held.Status("session", outcome.Handle)
-			return sErr == nil && st.Settled != nil
-		})
-		service.HandleHeldCallSettled("session", outcome.Handle)
-	}
-
 	mu.Lock()
 	defer mu.Unlock()
 	if len(phases) == 0 {
@@ -125,4 +101,30 @@ func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t
 
 func ProgramJobResultZero() bgprocess.ProgramJobResult {
 	return bgprocess.ProgramJobResult{ExitCode: 0}
+}
+
+// A build that kept slow reads running stored their reports in this table. A
+// wait that named one before an upgrade still gets it.
+func TestReportStoredForAKeptReadIsDeliveredAfterAnUpgrade(t *testing.T) {
+	f := &completionFixture{}
+	service := newCompletionFixtureService(t, f)
+	service.Background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() { _ = service.Background.Lifecycle.Close(context.Background()) })
+	const digest = "handle=read-1 tool=find mode=held outcome=completed elapsed=12s"
+	_, err := service.database.ExecContext(t.Context(), `
+		INSERT INTO command_completions
+			(session_id, handle, occurrence_id, outcome, code, digest, finished_at, published_at)
+		VALUES ('session', 'read-1', 'held_done:read-1', 'completed', '', ?, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')
+	`, digest)
+	testutil.FailErr(t, "store the earlier build's report", err)
+
+	if known, running := service.HandleState("session", "read-1"); !known || running {
+		t.Fatalf("stored read = known %v, running %v", known, running)
+	}
+	if service.HandlesRunning("session", []string{"read-1"}) {
+		t.Fatal("a finished read holds the session open")
+	}
+	if report, ok := service.Report("session", "read-1"); !ok || report != digest {
+		t.Fatalf("report = %q, found %v", report, ok)
+	}
 }

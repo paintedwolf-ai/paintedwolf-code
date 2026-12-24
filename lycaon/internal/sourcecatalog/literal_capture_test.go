@@ -63,7 +63,7 @@ func TestCapturedContentSeparatesByteAndDecodedProjections(t *testing.T) {
 	if index.CanPruneBytes(root, req, entry, index.cache.versionOf(root, entry)) {
 		t.Fatal("byte filter lost the BOM")
 	}
-	if !index.CanPrune(root, req, entry) {
+	if bloom, searchable, cached := index.cache.cachedBloom(root, entry); !cached || !searchable || bloom.admitsRequirement(req) {
 		t.Fatal("decoded filter retained the BOM")
 	}
 	if read := index.BeginRead(root, entry, index.cache.versionOf(root, entry)); read != nil {

@@ -13,12 +13,12 @@ message: Tool {{ tool }} call ended at the completion token cap before its argum
 what: Tool {{ tool }} call ended at the completion token cap before its arguments closed, so none of it reached the tool.
 cause: The argument stream reached the provider completion cap before producing the complete call. {% if paintedwolf.tool_payload_chunkable %}The payload did not fit this response budget.{% else %}This result does not establish why the argument stream failed to finish.{% endif %}
 why: '{% if paintedwolf.tool_payload_chunkable %}Retrying the same call hits the same cap; the payload has to be split, not resent.{% else %}There is no second half to send. Splitting is not the recovery here, and neither is retrying the call unchanged.{% endif %}'
-fix: '{% if paintedwolf.tool_payload_chunkable %}Use smaller complete atomic changes, retaining valid intermediate source and the intended final content. A partially written file shell may fail syntax validation; do not use append chunks to bypass that boundary. For one indivisible large change, report the budget limitation or use an offered workflow capable of carrying it.{% else %}Reissue {{ tool }} with concise schema-valid arguments. Do not discard required values or split arguments across calls that cannot combine them.{% endif %}'
-instead: '{% if paintedwolf.tool_payload_chunkable %}Partition only where complete valid operations preserve the intended change.{% else %}Correct and bound one complete argument object before retrying.{% endif %}'
+fix: '{% if paintedwolf.tool_payload_chunkable %}Split the work into several {{ tool }} calls, each complete on its own. When the program writes a large file, make smaller complete changes that keep the source valid after each call; text appended in pieces can fail syntax validation. For one indivisible large change, report the budget limitation or use an offered workflow capable of carrying it.{% else %}Reissue {{ tool }} with concise schema-valid arguments. Do not discard required values or split arguments across calls that cannot combine them.{% endif %}'
+instead: '{% if paintedwolf.tool_payload_chunkable %}Split only where each call leaves the work valid.{% else %}Correct and bound one complete argument object before retrying.{% endif %}'
 x-paintedwolf-scenarios:
   - id: chunkable_payload
     vars:
-      tool: write
+      tool: command
       tool_payload_chunkable: true
   - id: small_args_runaway
     vars:

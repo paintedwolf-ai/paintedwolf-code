@@ -7,8 +7,8 @@ paths:
       x-person-action: record
       summary: Stop a running background process
       description: >-
-        Command endpoint that terminates a background command process, or cancels a
-        held call, started in the session. RPC-style, not a REST resource — background process
+        Command endpoint that terminates a background command process started in the
+        session. RPC-style, not a REST resource — background process
         lifecycle is a host control action, and generic tool invocation stays on
         the agent loop rather than the HTTP surface.
       parameters:

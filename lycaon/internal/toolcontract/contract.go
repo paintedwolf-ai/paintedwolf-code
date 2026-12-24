@@ -36,15 +36,12 @@ type TurnOrder uint8
 
 const (
 	TurnOrderNormal TurnOrder = iota
-	TurnOrderLate
 	TurnOrderTerminal
 )
 
 // String returns the catalog order value.
 func (o TurnOrder) String() string {
 	switch o {
-	case TurnOrderLate:
-		return nativemanifest.TurnOrderLate
 	case TurnOrderTerminal:
 		return nativemanifest.TurnOrderTerminal
 	default:
@@ -219,7 +216,6 @@ type Contract struct {
 	Batch                 BatchPolicy
 	BatchOptInArg         string
 	BatchConcurrencyLimit int
-	BatchSerialWhenArg    string
 	Order                 TurnOrder
 	Lifecycle             Lifecycle
 	AskAllowed            bool
@@ -228,23 +224,17 @@ type Contract struct {
 	ChunkablePayload bool
 	// SurveyNeutral preserves the read-only streak for bookkeeping calls.
 	SurveyNeutral bool
-	// DetachAfterBudget lets a call outlive its foreground wait as a held call.
-	DetachAfterBudget bool
 	// SessionScope is the session shape this tool belongs to. Empty admits both.
 	SessionScope SessionScope
 	// SocketArg names the argument whose AF_UNIX socket the tool dials itself;
 	// the executor reviews it as exact socket authority.
 	SocketArg string
-	// BoundedInProcess marks tools whose execution runs synchronously in-process.
-	BoundedInProcess bool
 	// SecretReferenceSurface is the outbound screen for resolved managed-secret
 	// references. Empty keeps references as literal text.
 	SecretReferenceSurface SecretSurface
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface
 	// is SecretSurfaceFile. Empty resolves across the entire argument tree.
 	SecretReferenceArgs []string
-	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
-	PaginatedArguments []string
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
 	KeystrokeArg string
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
@@ -331,18 +321,10 @@ func (c Contract) ConcurrentFor(args map[string]any) bool {
 		return false
 	}
 	if c.BatchOptInArg == "" {
-		return c.batchArgsAdmitConcurrency(args)
-	}
-	enabled, _ := args[c.BatchOptInArg].(bool)
-	return enabled && c.batchArgsAdmitConcurrency(args)
-}
-
-func (c Contract) batchArgsAdmitConcurrency(args map[string]any) bool {
-	if c.BatchSerialWhenArg == "" {
 		return true
 	}
-	_, present := args[c.BatchSerialWhenArg]
-	return !present
+	enabled, _ := args[c.BatchOptInArg].(bool)
+	return enabled
 }
 
 // Evidence returns the proof obligation implied by the subsystem-owner boundary.
@@ -391,17 +373,12 @@ func (c Contract) Digest() string {
 		"invocation-contract-v3", strings.TrimSpace(c.Owner),
 		strconv.Itoa(int(c.Reversibility)), strconv.Itoa(int(c.Batch)),
 		strings.TrimSpace(c.BatchOptInArg), strconv.Itoa(c.BatchConcurrencyLimit),
-		strings.TrimSpace(c.BatchSerialWhenArg),
 		strconv.Itoa(int(c.Order)), strconv.Itoa(int(c.Lifecycle)),
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
-		strconv.FormatBool(c.DetachAfterBudget),
 	}
 	if c.SocketArg != "" {
 		fields = append(fields, "socket_arg:"+c.SocketArg)
-	}
-	if c.BoundedInProcess {
-		fields = append(fields, "bounded_in_process:true")
 	}
 	if c.SecretReferenceSurface != SecretSurfaceNone {
 		fields = append(fields, "secret_reference_surface:"+string(c.SecretReferenceSurface))

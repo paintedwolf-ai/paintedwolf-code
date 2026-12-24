@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
 // RememberCommandSourceDelivery credits exact delivered lines and whole documents
@@ -143,50 +142,4 @@ func commandReadDocumentLocation(tc ToolContext, sourceID string) (rootID, path 
 		return "", "", false
 	}
 	return root.ID, rel, true
-}
-
-// RememberCommandDocumentWindow credits the conversational read basis only
-// when the exact whole shared-document window reached the model under its
-// authenticated source identity and matching document ID and revision.
-func RememberCommandDocumentWindow(ctx context.Context, tc ToolContext, window ProgramWindow) {
-	if window.StartLine != 1 || window.Body == "" {
-		return
-	}
-	if window.RootID == "" || window.ScopeRel == "" || window.ScopeRel == "." {
-		return
-	}
-	if window.DocumentID == "" || window.DocumentRevision <= 0 {
-		return
-	}
-	rootID := strings.TrimSpace(window.RootID)
-	found := false
-	for _, root := range tc.Source.Roots {
-		if strings.TrimSpace(root.ID) == rootID {
-			found = true
-			break
-		}
-	}
-	if !found || rootID == "" {
-		return
-	}
-	documents, ok := ProjectDocuments(tc)
-	if !ok {
-		return
-	}
-	branch, err := tc.SourceBranch(rootID)
-	if err != nil {
-		return
-	}
-	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, window.ScopeRel)
-	if err != nil || !open {
-		return
-	}
-	if doc.ID != window.DocumentID || doc.Revision != window.DocumentRevision {
-		return
-	}
-	lines := toolkit.SplitLines(doc.Text)
-	if !MatchesWholeDocumentWindow(doc, lines, window.StartLine, window.EndLine, window.Body) {
-		return
-	}
-	documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, doc)
 }

@@ -88,22 +88,16 @@ func reorderToolBatchExecution(reg tools.ToolRegistry, calls []api.ToolCall) []a
 	if len(calls) < 2 {
 		return calls
 	}
-	var normal, late, terminal []api.ToolCall
+	var normal, terminal []api.ToolCall
 	for i := range calls {
 		contract, _ := registryContract(reg, calls[i].Name)
-		switch contract.Order {
-		case toolcontract.TurnOrderLate:
-			late = append(late, calls[i])
-		case toolcontract.TurnOrderTerminal:
+		if contract.Order == toolcontract.TurnOrderTerminal {
 			terminal = append(terminal, calls[i])
-		default:
+		} else {
 			normal = append(normal, calls[i])
 		}
 	}
-	out := append([]api.ToolCall(nil), normal...)
-	out = append(out, late...)
-	out = append(out, terminal...)
-	return out
+	return append(normal, terminal...)
 }
 
 func concurrentRunLimit(reg tools.ToolRegistry, run []api.ToolCall) int {

@@ -423,16 +423,7 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 		t.Fatalf("WriteFile feature.go: %v", err)
 	}
 
-	eng, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID:           "view-session-promote",
-		Roots:            roots,
-		MountedRootPaths: map[string]string{"code": mountDir},
-		BackingDir:       backingDir,
-		Core:             core,
-	})
-	if err != nil {
-		t.Fatalf("NewEngine: %v", err)
-	}
+	eng := consumer.NewEngine(consumer.EngineConfig{Core: core, ViewPaths: []string{mountDir}})
 	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
 
 	task := &api.WorkerTask{

@@ -47,8 +47,6 @@ tools:
   terminal_close: sticky
   command_output: true
   command_stop: true
-  held_result: true
-  held_stop: true
   wait: sticky
 deny_tools:
   - plan_from_blueprint

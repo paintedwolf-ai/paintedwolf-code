@@ -4,16 +4,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 )
 
 func TestWorkerCitationsUseDeliveredContiguousSource(t *testing.T) {
-	obs, err := evidence.ConfirmNumberedWindow("catalog.py", "    12: def test_catalog():\n    13:     assert catalog() == expected", "response", "delivery")
-	if err != nil {
-		testutil.FailErr(t, "confirm delivered worker source", err)
-	}
-	rec := obs.Record()
-	rec.Handle = "read#2"
+	rec := evidencetest.NumberedRead(t, "read#2", "catalog.py", 12, "def test_catalog():", "    assert catalog() == expected")
 	ev := evidence.AssembleLedger([]evidence.Record{rec})
 	for _, tc := range []struct {
 		name    string

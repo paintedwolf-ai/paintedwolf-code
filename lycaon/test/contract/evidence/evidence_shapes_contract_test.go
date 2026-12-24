@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -272,10 +273,7 @@ func TestEvidenceSuppliedFieldsNeverWeakenToGroundedInvariant(t *testing.T) {
 
 	t.Run("contradicting_delivered_line_never_grounds", func(t *testing.T) {
 		t.Parallel()
-		obs, err := evidence.ConfirmNumberedWindow("internal/delivered.go", "1\tpackage delivered\n2\tfunc A() {}\n3\tfunc B() {}", "resp-1", "deliv-1")
-		testutil.FailErr(t, "ConfirmNumberedWindow", err)
-		rec := obs.Record()
-		rec.Handle = "read#1"
+		rec := evidencetest.NumberedRead(t, "read#1", "internal/delivered.go", 1, "package delivered", "func A() {}", "func B() {}")
 		ev := evidence.AssembleLedger([]evidence.Record{rec})
 		for _, outOfRange := range []int{4, 15, 90, 999} {
 			res := evidence.ResolveObservation(roots, ev, "read#1", evidence.Triple{

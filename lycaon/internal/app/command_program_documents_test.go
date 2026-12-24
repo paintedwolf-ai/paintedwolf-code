@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -174,6 +175,30 @@ func TestProgramWriteSavesThePersonsDraftWithIt(t *testing.T) {
 	}
 	if live.Dirty || live.Draft != "human unsaved\nagent line\n" {
 		t.Fatalf("document=%+v", live)
+	}
+}
+
+// Only text that reached the agent becomes its basis for replacing a file.
+func TestProgramReadEstablishesTheReadBasis(t *testing.T) {
+	const text = "alpha\nbeta\ngamma\n"
+	f, service, p := documentProgram(t)
+	testutil.FailErr(t, "saved file", os.WriteFile(filepath.Join(f.Dir, "a.txt"), []byte(text), 0o644))
+	doc, err := service.Open(t.Context(), p, "a.txt", "r1", "", "window", nil)
+	testutil.FailErr(t, "open", err)
+
+	if hidden := callDocumentProgram(t, f, "cat a.txt > /dev/null"); hidden.Status != 0 {
+		t.Fatalf("read without output=%+v", hidden)
+	}
+	if basis, err := service.AgentReadBase(t.Context(), p.ID, f.Session, doc.ID, nil); !errors.Is(err, editordoc.ErrAgentReadRequired) {
+		t.Fatalf("text the agent never saw became its basis: %+v, %v", basis, err)
+	}
+	if shown := callDocumentProgram(t, f, "cat a.txt"); shown.Status != 0 || shown.Stdout != text {
+		t.Fatalf("read=%+v", shown)
+	}
+	basis, err := service.AgentReadBase(t.Context(), p.ID, f.Session, doc.ID, nil)
+	testutil.FailErr(t, "read basis", err)
+	if !basis.ReadWhole || basis.Draft != text || basis.Revision != doc.Revision {
+		t.Fatalf("basis=%+v", basis)
 	}
 }
 

@@ -84,8 +84,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 		t.Fatal("expected ErrWriteNotAuthorized with nil session store")
 	}
 
-	// 2. Store implementing ResolveEffectiveMode: Ask root denies Agent worker,
-	// lookup error denies, Agent root allows.
+	// 2. An Ask root denies its Agent worker, a lookup error denies and an Agent root allows.
 	worker := &api.Session{ID: "worker-1", ParentSessionID: "root-1", Mode: api.SessionModeAgent}
 	askStore := stubResolverStore{
 		stubSessionStore: stubSessionStore{sessions: map[string]*api.Session{"worker-1": worker}},
@@ -117,31 +116,4 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 	tcAgent, err := svcAgent.Build(ctx, worker, "implementer", compiled)
 	testutil.FailErr(t, "Build under Agent root", err)
 	testutil.FailErr(t, "Agent root must allow scratch write", tcAgent.Host.AuthorizeScratchWrite(ctx, dest))
-
-	// 3. Fallback sessiontree.RootID path (store without ResolveEffectiveMode):
-	// Ask root denies, missing root denies, Agent root allows.
-	fallbackAsk := stubSessionStore{sessions: map[string]*api.Session{
-		"root-ask":   {ID: "root-ask", Mode: api.SessionModeAsk},
-		"child-ask":  {ID: "child-ask", ParentSessionID: "root-ask", Mode: api.SessionModeAgent},
-		"root-agent": {ID: "root-agent", Mode: api.SessionModeAgent},
-		"child-ok":   {ID: "child-ok", ParentSessionID: "root-agent", Mode: api.SessionModeAgent},
-	}}
-	svcFallback := New(fallbackAsk, nil, nil, limSvc, nil, nil, execMgr)
-	svcFallback.SetScratchExport(exportSvc)
-
-	tcChildAsk, err := svcFallback.Build(ctx, fallbackAsk.sessions["child-ask"], "implementer", compiled)
-	testutil.FailErr(t, "Build fallback child-ask", err)
-	if !errors.Is(tcChildAsk.Host.AuthorizeScratchWrite(ctx, dest), scratchexport.ErrWriteNotAuthorized) {
-		t.Fatal("expected fallback Ask root to deny child-ask")
-	}
-
-	tcMissing, err := svcFallback.Build(ctx, &api.Session{ID: "missing-sess", Mode: api.SessionModeAgent}, "implementer", compiled)
-	testutil.FailErr(t, "Build fallback missing", err)
-	if !errors.Is(tcMissing.Host.AuthorizeScratchWrite(ctx, dest), scratchexport.ErrWriteNotAuthorized) {
-		t.Fatal("expected fallback missing root to fail closed")
-	}
-
-	tcChildOK, err := svcFallback.Build(ctx, fallbackAsk.sessions["child-ok"], "implementer", compiled)
-	testutil.FailErr(t, "Build fallback child-ok", err)
-	testutil.FailErr(t, "fallback Agent root must allow child-ok", tcChildOK.Host.AuthorizeScratchWrite(ctx, dest))
 }

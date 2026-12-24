@@ -5,14 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"log/slog"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/configdir"
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -56,7 +56,7 @@ func publishGeneration(ctx context.Context, tx *sql.Tx, complete bool) (TreeStat
 	return status, tx.Commit()
 }
 
-// storeCore shares projection storage, one background reconciliation, and
+// storeCore holds an index's storage, one background reconciliation, and
 // watch state for full or incremental refreshes.
 type storeCore struct {
 	instance  uint64
@@ -91,27 +91,6 @@ type storeCore struct {
 	// policy is the initial walk policy and is immutable once the store opens.
 	policy walkPolicy
 }
-
-// projectionStore is one disk-backed view of a root: the shared lifecycle plus
-// the projection's own schema, reconciliation, and change filter.
-type projectionStore interface {
-	core() *storeCore
-	// schema is the complete DDL for this projection's file.
-	schema() string
-	// workKey names this projection's lane in the background broker.
-	workKey() string
-	// reconcile advances the projection toward the tree as it is now.
-	reconcile(ctx context.Context, epoch repochange.Epoch) error
-	// scopeChanges drops changed paths this projection does not represent.
-	scopeChanges(changed []string) ([]string, bool)
-	// contentBuilds lists the content builds included in a drain.
-	contentBuilds() []*contentBuild
-	// partial allows waiting callers to return after the first published generation.
-	// Other projections wait for reconciliation to finish.
-	partial() bool
-}
-
-func (s *storeCore) core() *storeCore { return s }
 
 const maxPendingTreePaths = 4096
 
@@ -228,23 +207,15 @@ func (c *TreeStores) treeDirPath() (string, error) {
 	return filepath.Join(enginepaths.SourceCatalogCacheRootUnder(base), treeGenerationDirName), nil
 }
 
-// A store without a published generation remains warming.
-func loadStore(ctx context.Context, s projectionStore) error {
-	status, err := readStoreStatus(ctx, s)
-	if err == nil {
-		s.core().status = status
-	}
-	return err
-}
-
-// readStoreStatus reads a store's published generation from its file.
-func readStoreStatus(ctx context.Context, s projectionStore) (TreeStatus, error) {
-	db, err := openTreeDB(ctx, s.core().file)
+// readStoreStatus reads a store's published generation from its file. A store
+// without one remains warming.
+func readStoreStatus(ctx context.Context, s *indexStore) (TreeStatus, error) {
+	db, err := openTreeDB(ctx, s.file)
 	if err != nil {
 		return TreeStatus{}, err
 	}
 	defer func() { _ = db.Close() }()
-	if _, err = db.ExecContext(ctx, s.schema()); err != nil {
+	if _, err = db.ExecContext(ctx, indexSchema); err != nil {
 		return TreeStatus{}, err
 	}
 	var revision uint64
@@ -284,40 +255,39 @@ func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sq
 	return db, tx, status, nil
 }
 
-// openStore refreshes a projection and reports whether a generation is readable.
+// openStore refreshes an index and reports whether a generation is readable.
 // Wait limits the caller's wait without canceling the shared build.
-func openStore(ctx context.Context, s projectionStore, wait time.Duration, broker *backgroundwork.Broker) (TreeStatus, error) {
-	core := s.core()
-	workcount.LockCounted(ctx, &core.mu)
+func openStore(ctx context.Context, s *indexStore, wait time.Duration) (TreeStatus, error) {
+	workcount.LockCounted(ctx, &s.mu)
 	// The first opener reads the store's file with the store unlocked; others
 	// see it warming, or wait for the read when they asked to wait.
 	for {
-		if core.retired {
-			core.mu.Unlock()
+		if s.retired {
+			s.mu.Unlock()
 			return TreeStatus{}, pagedview.ErrExpired
 		}
-		if core.status.State != "" {
+		if s.status.State != "" {
 			break
 		}
-		if core.loading == nil {
+		if s.loading == nil {
 			loading := make(chan struct{})
-			core.loading = loading
-			core.mu.Unlock()
+			s.loading = loading
+			s.mu.Unlock()
 			status, err := readStoreStatus(ctx, s)
-			core.mu.Lock()
-			core.loading = nil
+			s.mu.Lock()
+			s.loading = nil
 			close(loading)
 			if err != nil {
-				core.mu.Unlock()
+				s.mu.Unlock()
 				return TreeStatus{}, err
 			}
-			if core.status.State == "" {
-				core.status = status
+			if s.status.State == "" {
+				s.status = status
 			}
 			continue
 		}
-		loading, instance := core.loading, core.instance
-		core.mu.Unlock()
+		loading, instance := s.loading, s.instance
+		s.mu.Unlock()
 		if wait <= 0 {
 			return TreeStatus{State: StateWarming, Instance: instance, Refreshing: true}, nil
 		}
@@ -327,27 +297,27 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 			return TreeStatus{}, ctx.Err()
 		case <-loading:
 		}
-		core.mu.Lock()
+		s.mu.Lock()
 	}
-	epoch := repochange.CurrentEpoch(core.root.Path)
+	epoch := repochange.CurrentEpoch(s.root.Path)
 	touch := func() {}
-	if core.status.State == StateReady {
-		touch = core.touchLocked(time.Now())
+	if s.status.State == StateReady {
+		touch = s.touchLocked(time.Now())
 	}
 	// A settled pass still running its tail picks up the request before it exits.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 {
-		core.full = true
+	if !s.publishingLocked() && s.status.State == StateReady && !repochange.EpochCurrent(s.root.Path, s.epoch) && len(s.dirty) == 0 {
+		s.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.Coverage(core.root.watchRoot()).Complete &&
-		time.Since(core.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
-		core.full = true
+	if !s.publishingLocked() && s.status.State == StateReady && !repochange.Coverage(s.root.watchRoot()).Complete &&
+		time.Since(s.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
+		s.full = true
 	}
-	if !core.building && (core.full || len(core.dirty) > 0) {
-		core.startRefresh(ctx, s, broker, epoch)
+	if !s.building && (s.full || len(s.dirty) > 0) {
+		s.startRefresh(ctx, epoch)
 	}
-	done, readable, refreshing := core.done, core.readable, core.refreshingLocked()
-	core.mu.Unlock()
+	done, readable, refreshing := s.done, s.readable, s.refreshingLocked()
+	s.mu.Unlock()
 	touch()
 	if refreshing && wait > 0 && !closed(done) && !closed(readable) {
 		workcount.Waited(ctx, workcount.WaitCatalogReadiness)
@@ -362,15 +332,15 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		case <-timer.C:
 		}
 	}
-	core.mu.Lock()
-	status := core.status
-	status.Instance = core.instance
-	status.Refreshing = core.refreshingLocked()
-	core.mu.Unlock()
+	s.mu.Lock()
+	status := s.status
+	status.Instance = s.instance
+	status.Refreshing = s.refreshingLocked()
+	s.mu.Unlock()
 	return status, nil
 }
 
-func (s *storeCore) startRefresh(ctx context.Context, store projectionStore, broker *backgroundwork.Broker, epoch repochange.Epoch) {
+func (s *indexStore) startRefresh(ctx context.Context, epoch repochange.Epoch) {
 	if s.retired {
 		return
 	}
@@ -383,71 +353,48 @@ func (s *storeCore) startRefresh(ctx context.Context, store projectionStore, bro
 		if s.status.State != StateFailed {
 			s.status.State = StateWarming
 		}
-		if store.partial() {
-			s.readable = make(chan struct{})
-		}
+		s.readable = make(chan struct{})
 	}
-	go refreshStore(buildCtx, store, broker, epoch)
+	go s.refresh(buildCtx, epoch)
 }
 
-// refreshStore runs reconciliation passes until the store agrees with the tree
-// or the pass fails. Admission makes long discoveries yield their lane.
-func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork.Broker, epoch repochange.Epoch) {
-	core := s.core()
-	core.mu.Lock()
-	priority := backgroundwork.PriorityProactive
-	if core.status.State != StateReady {
-		priority = backgroundwork.PriorityInteractive
-	}
-	core.mu.Unlock()
-	var err error
-	index, indexed := s.(*indexStore)
-	// Index discovery uses shared directory observations, which admit each I/O quantum.
-	if !indexed {
-		var release func()
-		ctx, release, err = admitMetadata(ctx, broker, backgroundwork.Request{Key: s.workKey(), Epoch: epoch.Value, Lane: core.root.Path, Priority: priority, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
-		if err == nil {
-			defer release()
-		}
-	}
+// refresh runs reconciliation passes until the index agrees with the tree or a
+// pass fails. Shared directory observations admit each I/O quantum.
+func (s *indexStore) refresh(ctx context.Context, epoch repochange.Epoch) {
 	for {
-		if err == nil {
-			if indexed {
-				core.mu.Lock()
-				start := core.coverageLocked()
-				core.mu.Unlock()
-				index.stores.notifyCoverage(start)
-			}
-			err = s.reconcile(ctx, epoch)
-		}
-		core.mu.Lock()
-		if err == nil && ctx.Err() == nil && (core.full || len(core.dirty) > 0) {
-			core.settled = false
-			core.mu.Unlock()
-			epoch = repochange.CurrentEpoch(core.root.Path)
+		s.mu.Lock()
+		start := s.coverageLocked()
+		s.mu.Unlock()
+		s.stores.notifyCoverage(start)
+		err := s.reconcile(ctx, epoch)
+		s.mu.Lock()
+		if err == nil && ctx.Err() == nil && (s.full || len(s.dirty) > 0) {
+			s.settled = false
+			s.mu.Unlock()
+			epoch = repochange.CurrentEpoch(s.root.Path)
 			continue
 		}
 		failed := err != nil && ctx.Err() == nil
 		if err != nil {
-			core.full = true
-			core.swept = repochange.Epoch{}
-			core.status.Error = err.Error()
-			if core.status.State != StateReady {
-				core.status.State = StateFailed
+			s.full = true
+			s.swept = repochange.Epoch{}
+			s.status.Error = err.Error()
+			if s.status.State != StateReady {
+				s.status.State = StateFailed
 			}
 		}
-		core.building = false
-		change := core.coverageLocked()
-		core.releaseReadableLocked()
-		if core.cancel != nil {
-			core.cancel()
-			core.cancel = nil
+		s.building = false
+		change := s.coverageLocked()
+		s.releaseReadableLocked()
+		if s.cancel != nil {
+			s.cancel()
+			s.cancel = nil
 		}
-		close(core.done)
-		core.mu.Unlock()
+		close(s.done)
+		s.mu.Unlock()
 		// A canceled pass is drained or suspended, not failed.
-		if failed && indexed {
-			index.stores.notifyCoverage(change)
+		if failed {
+			s.stores.notifyCoverage(change)
 		}
 		return
 	}
@@ -484,43 +431,40 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, s := range c.trees {
-		core := s.core()
-		changed, relevant := treeChangesForRoot(rootPath, core.root.Path, paths)
+		changed, relevant := treeChangesForRoot(rootPath, s.root.Path, paths)
 		if !relevant {
 			continue
 		}
-		if index, ok := s.(*indexStore); ok {
-			policy := index.walkPolicy()
-			filtered := changed[:0]
-			for _, rel := range changed {
-				if policy.boundaryPath(rel, false) == "" {
-					filtered = append(filtered, rel)
-				}
+		policy := s.walkPolicy()
+		filtered := changed[:0]
+		for _, rel := range changed {
+			if policy.boundaryPath(rel, false) == "" {
+				filtered = append(filtered, rel)
 			}
-			if len(changed) > 0 && len(filtered) == 0 {
-				continue
-			}
-			changed = filtered
 		}
-		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
-		swept := len(changed) == 0 && core.sweptThrough(rootPath, through)
-		if index, ok := s.(*indexStore); ok && !swept {
-			index.invalidateObservationsLocked(changed)
+		if len(changed) > 0 && len(filtered) == 0 {
+			continue
+		}
+		changed = filtered
+		s.mu.Lock()
+		s.observed = repochange.CurrentEpoch(s.root.Path)
+		swept := len(changed) == 0 && s.sweptThrough(rootPath, through)
+		if !swept {
+			s.invalidateObservationsLocked(changed)
 		}
 		changed, relevant = s.scopeChanges(changed)
 		if !relevant || swept {
-			if !core.publishingLocked() && !core.full && len(core.dirty) == 0 {
-				core.epoch = core.observed
+			if !s.publishingLocked() && !s.full && len(s.dirty) == 0 {
+				s.epoch = s.observed
 			}
-			core.mu.Unlock()
+			s.mu.Unlock()
 			continue
 		}
-		core.recordChanges(changed)
-		if !core.building && core.status.State != "" {
-			core.startRefresh(context.Background(), s, c.broker, repochange.CurrentEpoch(core.root.Path))
+		s.recordChanges(changed)
+		if !s.building && s.status.State != "" {
+			s.startRefresh(context.Background(), repochange.CurrentEpoch(s.root.Path))
 		}
-		core.mu.Unlock()
+		s.mu.Unlock()
 	}
 }
 
@@ -531,22 +475,18 @@ func (c *TreeStores) observeTreeEpoch(rootPath string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, s := range c.trees {
-		core := s.core()
-		_, relevant := treeChangesForRoot(rootPath, core.root.Path, []string{"."})
+		_, relevant := treeChangesForRoot(rootPath, s.root.Path, []string{"."})
 		if !relevant {
 			continue
 		}
-		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
-		if !core.publishingLocked() && !core.full && len(core.dirty) == 0 {
-			core.epoch = core.observed
+		s.mu.Lock()
+		s.observed = repochange.CurrentEpoch(s.root.Path)
+		if !s.publishingLocked() && !s.full && len(s.dirty) == 0 {
+			s.epoch = s.observed
 		}
-		core.mu.Unlock()
+		s.mu.Unlock()
 	}
 }
-
-// Drain cancels catalog discovery, checkpoints, and content indexing and joins
-// their workers. Existing generation pins remain readable until released.
 
 func treeChangesForRoot(eventRoot, indexRoot string, paths []string) ([]string, bool) {
 	if out, ok := treeChangesBetweenCleaned(cleanAbs(eventRoot), cleanAbs(indexRoot), paths); ok {
@@ -648,5 +588,38 @@ func closed(ch <-chan struct{}) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// truncateTreeWAL checkpoints committed pages; pinned readers defer truncation.
+// A truncating checkpoint holds the writer lock while it waits for readers, so
+// it runs on its own connection that never waits: a reader pinned to an earlier
+// generation leaves the log for a later pass instead of stalling every writer
+// for the busy timeout.
+func truncateTreeWAL(ctx context.Context, file string) {
+	db, err := openTreeDBWaiting(ctx, file, 0)
+	if err != nil {
+		slog.DebugContext(ctx, "catalog wal checkpoint failed", "file", file, "err", err)
+		return
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	if err != nil {
+		slog.DebugContext(ctx, "catalog wal checkpoint failed", "file", file, "err", err)
+		return
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var busy, logFrames, checkpointed int
+		if err := rows.Scan(&busy, &logFrames, &checkpointed); err != nil {
+			return
+		}
+		if busy != 0 {
+			slog.DebugContext(ctx, "catalog wal checkpoint left frames pinned", "file", file,
+				"log_frames", logFrames, "checkpointed_frames", checkpointed)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.DebugContext(ctx, "catalog wal checkpoint failed", "file", file, "err", err)
 	}
 }

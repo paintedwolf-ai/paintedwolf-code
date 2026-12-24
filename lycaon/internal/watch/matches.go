@@ -193,12 +193,6 @@ type ProcessPresentationOutcome struct {
 	TransferredKick bool
 }
 
-// RecordProcessDone delivers a process_done completion to every matching live watch in the session.
-func (s *Store) RecordProcessDone(ctx context.Context, sessionID string, fact ProcessCompletionFact) ([]RecordedMatch, error) {
-	res, err := s.RecordProcessCompletion(ctx, sessionID, fact)
-	return res.Matches, err
-}
-
 // RecordProcessCompletion records process_done matches and coordinates presentation claims per owner.
 func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, fact ProcessCompletionFact) (ProcessPresentationOutcome, error) {
 	if !s.Configured() {

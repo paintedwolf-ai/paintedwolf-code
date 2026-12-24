@@ -50,48 +50,11 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 	}
 }
 
-func TestReorderToolBatchExecutionUsesCatalogOrder(t *testing.T) {
-	reg := batchTestRegistry(t, "read")
-	testutil.FailErr(t, "register late", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "late_tool", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.Contract{Owner: "test", Order: toolcontract.TurnOrderLate, Batch: toolcontract.BatchSameTool, BatchConcurrencyLimit: 4},
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	calls := []api.ToolCall{
-		{Name: "late_tool", Args: map[string]any{"path": "a.go"}},
-		{Name: "read", Args: map[string]any{"path": "b.go"}},
-		{Name: "late_tool", Args: map[string]any{"path": "c.go"}},
-	}
-	got := reorderToolBatchExecution(reg, calls)
-	want := []string{"read", "late_tool", "late_tool"}
-	if len(got) != len(want) {
-		t.Fatalf("len = %d want %d", len(got), len(want))
-	}
-	for i, name := range want {
-		if got[i].Name != name {
-			t.Fatalf("got[%d] = %q want %q", i, got[i].Name, name)
-		}
-	}
-}
-
-func TestReorderToolBatchExecution_lateBeforeWait(t *testing.T) {
-	reg := batchTestRegistry(t, "wait", "read")
-	testutil.FailErr(t, "register late", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "late_tool", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.Contract{Owner: "test", Order: toolcontract.TurnOrderLate, Batch: toolcontract.BatchSameTool, BatchConcurrencyLimit: 4},
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	calls := []api.ToolCall{
-		{Name: "wait", Args: map[string]any{"timeout_ms": 60_000}},
-		{Name: "late_tool", Args: map[string]any{"path": "a.go"}},
-		{Name: "read", Args: map[string]any{"path": "b.go"}},
-	}
-	got := reorderToolBatchExecution(reg, calls)
-	want := []string{"read", "late_tool", "wait"}
-	for i, name := range want {
-		if got[i].Name != name {
-			t.Fatalf("got[%d] = %q want %q (full=%v)", i, got[i].Name, name, toolCallNames(got))
-		}
+func TestReorderToolBatchExecutionRunsTerminalCallsLast(t *testing.T) {
+	reg := batchTestRegistry(t, "wait", "read", "grep")
+	got := toolCallNames(reorderToolBatchExecution(reg, []api.ToolCall{{Name: "wait"}, {Name: "read"}, {Name: "grep"}}))
+	if want := []string{"read", "grep", "wait"}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 }
 

@@ -335,12 +335,6 @@ func (p *testVerifyParking) lastLease() *testVerifyParkedLease {
 
 //nolint:funlen // End-to-end parked verify settlement, late failure, tamper refusal, and restart replay.
 func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T) {
-	// Verify declared contract keeps DetachAfterBudget == false (no blanket detach policy change).
-	contract, ok := toolcontract.Lookup("verify")
-	if !ok || contract.DetachAfterBudget {
-		t.Fatalf("verify contract DetachAfterBudget=%v (ok=%v), want false", contract.DetachAfterBudget, ok)
-	}
-
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
 	scratchDir := t.TempDir()

@@ -437,6 +437,14 @@
     "paintedwolf.turn_tools": {
       "version": 1,
       "summary": "Host-cycle closeout checks apply through shared assignment report eligibility gating regardless of whether tools ran in the turn."
+    },
+    "paintedwolf.missing_args": {
+      "version": 1,
+      "summary": "The list of bounding arguments a survey call left out is retired with the search and diff tools that declared them; the rejection for an oversized result asks for pagination or a tighter scope."
+    },
+    "paintedwolf.fruitless_search_run": {
+      "version": 1,
+      "summary": "The count of empty searches for one pattern across scopes is retired with the search tools that carried a pattern argument; each search states in its own result what it covered."
     }
   },
   "vocabularies": {
@@ -868,6 +876,14 @@
       "paintedwolf.turn_tools": {
         "content_contract": "paintedwolf.turn_tools",
         "version": 1
+      },
+      "paintedwolf.missing_args": {
+        "content_contract": "paintedwolf.missing_args",
+        "version": 1
+      },
+      "paintedwolf.fruitless_search_run": {
+        "content_contract": "paintedwolf.fruitless_search_run",
+        "version": 1
       }
     },
     "tools": {
@@ -939,6 +955,12 @@
       ],
       "grep": [
         "command"
+      ],
+      "held_result": [
+        "command_output"
+      ],
+      "held_stop": [
+        "command_stop"
       ],
       "http_request": [
         "command"

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -48,5 +49,27 @@ func TestHarvestAndEvaluateIndexedProjectSearch(t *testing.T) {
 		if c.Target != (c.File == "main.go") || c.Line != 2 {
 			t.Fatalf("wrong search target: %+v", c)
 		}
+	}
+}
+
+func TestHarvestKeepsToTheIncludedFolders(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"api/v1/a.go", "api/b.go", "apis/c.go", "d.go"} {
+		file := filepath.Join(root, filepath.FromSlash(name))
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(file), 0o700))
+		testutil.FailErr(t, "write source", os.WriteFile(file, []byte("package p\nfunc f() {}\n"), 0o600))
+	}
+	units := filepath.Join(t.TempDir(), "units.jsonl")
+	testutil.FailErr(t, "harvest definitions", runHarvest(t.Context(), []string{
+		"--repo", root, "--name", "corpus", "--out", units, "--include", "api/v1/, d.go",
+	}))
+	var defs []unit
+	testutil.FailErr(t, "read units", readJSONL(units, &defs))
+	var files []string
+	for _, def := range defs {
+		files = append(files, def.File)
+	}
+	if !slices.Equal(files, []string{"api/v1/a.go", "d.go"}) {
+		t.Fatalf("harvested %v", files)
 	}
 }

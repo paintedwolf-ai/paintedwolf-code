@@ -62,7 +62,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
 	}
 	if !gc.Workers.ProfileMutationCapable && !askMode(gc) &&
-		(request.ProgramMode("patch", "mutation") || request.ProgramMode("tee", "each-target") || request.Status("write") == toolreach.Callable) {
+		(request.ProgramMode("patch", "mutation") || request.ProgramMode("tee", "each-target")) {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	oar.RegisterRecoveryProvider(gc, oar.KeyOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })
@@ -88,16 +88,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	for _, fact := range oar.CanCallFacts() {
 		tool := strings.TrimPrefix(fact, "can_")
 		oar.RegisterCanCallProvider(gc, fact, func(*oar.GuardContext) bool {
-			if request.Status(tool) == toolreach.Callable {
-				return true
-			}
-			if !toolcontract.IsCommandOperation(tool) {
-				return false
-			}
-			if forms, ok := toolcontract.RetiredCommandForms(tool); ok && len(forms) > 0 {
-				return request.Program(forms[0])
-			}
-			return request.Program(tool)
+			return request.CanCall(tool)
 		})
 	}
 }

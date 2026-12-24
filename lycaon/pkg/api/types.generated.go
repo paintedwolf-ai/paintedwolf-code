@@ -1164,7 +1164,7 @@ type BackgroundProcessEvent struct {
 	SessionID string `json:"session_id"`
 	Stream    string `json:"stream"`
 	Text      string `json:"text,omitempty"`
-	// Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
+	// Byte offset just past the process output this event reflects.
 	EndOffset         int64                              `json:"end_offset"`
 	Running           bool                               `json:"running"`
 	Liveness          JobLiveness                        `json:"liveness,omitempty"`
@@ -12058,9 +12058,9 @@ type ToolFeedback struct {
 	Subject            *FeedbackSubject `json:"subject,omitempty"`
 }
 
-// ToolProcessHandle A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
+// ToolProcessHandle A background command job's handle, returned instead of an exit. The calling agent polls it with command_output and can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
 type ToolProcessHandle struct {
-	// Live background handle, a command job or a held call, to poll, wait on, or stop.
+	// Live command job handle to poll, wait on, or stop.
 	Handle string `json:"handle"`
 	// The host's view when the result was written. It never flips on exit; the session process mirror reports that.
 	Running           bool                               `json:"running"`

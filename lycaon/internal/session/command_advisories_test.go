@@ -64,7 +64,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 	sess := &api.Session{ID: "sess-outside-paths"}
 
 	t.Run("clean_python_and_ordinary_command_emit_nothing", func(t *testing.T) {
-		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python"}).WithPrograms(func(name string) bool {
 			return name == "cat"
 		}))
 		base := `{"exit_code":0,"stdout":"ok\n"}`
@@ -79,7 +79,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		}
 	})
 
-	t.Run("all_three_read_routes_and_measured_advisory_bytes", func(t *testing.T) {
+	t.Run("each_read_route_and_measured_advisory_bytes", func(t *testing.T) {
 		// Only tool reach varies across routes.
 		cases := []struct {
 			name      string
@@ -88,13 +88,8 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		}{
 			{
 				name:      "command_route",
-				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "cat" }),
+				reach:     toolreach.Offered([]string{"command", "python"}).WithPrograms(func(name string) bool { return name == "cat" }),
 				wantRoute: "command",
-			},
-			{
-				name:      "read_route",
-				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "python3" }),
-				wantRoute: "read",
 			},
 			{
 				name:      "attach_route",
@@ -144,9 +139,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 				}
 			})
 		}
-		if renderedByRoute["command"] == renderedByRoute["read"] ||
-			renderedByRoute["read"] == renderedByRoute["attach"] ||
-			renderedByRoute["command"] == renderedByRoute["attach"] {
+		if renderedByRoute["command"] == renderedByRoute["attach"] {
 			t.Fatal("distinct read routes must produce distinct rendered advisories")
 		}
 	})

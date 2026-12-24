@@ -206,19 +206,6 @@ export const TOOL_STRUCTURED_OUTPUT_FIXTURES: Record<string, string> = {
     running: false,
     exit_code: 0,
   }),
-  held_result: JSON.stringify({
-    handle: "held-1",
-    tool: "grep",
-    state: "settled",
-    elapsed_ms: 1840,
-    outcome: "ok",
-    result: { matches: [{ path: "main.go", line: 12, text: "func main() {" }] },
-  }),
-  held_stop: JSON.stringify({
-    handle: "held-1",
-    stop_requested: true,
-    running: true,
-  }),
   process_list: JSON.stringify({
     processes: [
       {

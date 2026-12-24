@@ -551,7 +551,7 @@ func runWorkerTwoTurnProperties(
 			rep.FailedProperty = "worker_turn_b_claim_authority"
 			return rep, fmt.Errorf("worker claim violation on %s: %v", stB.ID, viols[0])
 		}
-		jobBlock := inject.RenderCommandJobsBlock(ctx, bundle.injRender, authB.Reader, authB.Schemas["wait"], "sess-fuzz-w", jobs, nil, jobClock, "worker:"+stB.AgentID)
+		jobBlock := inject.RenderCommandJobsBlock(ctx, bundle.injRender, authB.Reader, authB.Schemas["wait"], "sess-fuzz-w", jobs, jobClock, "worker:"+stB.AgentID)
 		var blocks []string
 		if jobBlock != "" {
 			blocks = []string{jobBlock}
@@ -974,7 +974,7 @@ func runOARTwoTurnFuzzCheck(
 		}
 		data := map[string]any{
 			"need": "read", "command": "plain", "path": "vendor/sdk.7z", "target": "a.go",
-			"handle": "cmd-1", "handles_text": "held-1", "limit": int64(4), "worker": "impl-1",
+			"handle": "cmd-1", "handles_text": "cmd-2", "limit": int64(4), "worker": "impl-1",
 			"overlay_id": "ov-1", "workflow_work_id": "work-1", "state": "working", "phase": "work",
 			"url": "https://example.com", "query": "main", "symbol": "Run", "reason": "fixture",
 			"rejection_reason": "reset", "format": "toml", "kind": "comment", "line": "3",

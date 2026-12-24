@@ -19,8 +19,8 @@ func (c *Catalog) InvalidateProject(projectID string) {
 	roots := make(map[string]struct{})
 	c.Trees.mu.Lock()
 	for _, s := range c.Trees.trees {
-		if core := s.core(); core.projectID == projectID {
-			roots[core.root.Path] = struct{}{}
+		if s.projectID == projectID {
+			roots[s.root.Path] = struct{}{}
 		}
 	}
 	c.Trees.mu.Unlock()
@@ -277,16 +277,11 @@ func scopedRoots(roots []Root) bool {
 	return len(roots) > 0
 }
 
-func treeStoreEvictableLocked(store projectionStore) bool {
-	if store.core().building {
+func treeStoreEvictableLocked(store *indexStore) bool {
+	if store.building || store.holders > 0 || store.navigation.Active() || len(store.pins.held) > 0 || store.checkpoint.Active() || store.projections > 0 {
 		return false
 	}
-	if index, ok := store.(*indexStore); ok {
-		if index.holders > 0 || index.navigation.Active() || len(index.pins.held) > 0 || index.checkpoint.Active() || index.projections > 0 {
-			return false
-		}
-	}
-	for _, build := range store.contentBuilds() {
+	for _, build := range store.content {
 		select {
 		case <-build.done:
 		default:
@@ -298,27 +293,13 @@ func treeStoreEvictableLocked(store projectionStore) bool {
 
 // retireTreeStoreLocked rechecks all store-local admissions before retirement.
 // The returned release closes the store's structures after the caller unlocks.
-func retireTreeStoreLocked(store projectionStore) (bool, func()) {
-	core := store.core()
+func retireTreeStoreLocked(store *indexStore) (bool, func()) {
 	if !treeStoreEvictableLocked(store) {
 		return false, func() {}
 	}
-	core.retired = true
-	index, ok := store.(*indexStore)
-	if !ok {
-		return true, func() {}
-	}
-	if index.inventory.cancel != nil {
-		index.inventory.cancel()
-	}
-	if index.diagCancel != nil {
-		index.diagCancel()
-	}
-	_ = index.observations.CancelAll()
-	_ = index.checkpoint.Drain()
-	index.pins.drained = true
-	_ = index.navigation.Drain()
-	return true, index.detachStructuresLocked(true)
+	store.retired = true
+	_, release := store.stopLocked()
+	return true, release
 }
 
 // HoldRoot keeps a root's index store resident for an open view. Between reads

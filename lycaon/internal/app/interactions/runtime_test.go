@@ -18,11 +18,11 @@ func TestAcquiredResourcesDisposeWhenSessionBindingFails(t *testing.T) {
 	lifetime := testLifetime{registry: resourcelifecycle.New()}
 	runtime := New(&events.Publisher{}, lifetime)
 	failure := errors.New("session cleanup unavailable")
-	err := runtime.Build(nil, nil, nil, func(string, int, func(context.Context, string) error) error { return failure })
+	err := runtime.Build(nil, nil, func(string, int, func(context.Context, string) error) error { return failure })
 	if !errors.Is(err, failure) {
 		t.Fatalf("binding failure: %v", err)
 	}
-	if runtime.Processes == nil || runtime.Calls == nil || runtime.Pages == nil || runtime.Preview == nil {
+	if runtime.Processes == nil || runtime.Pages == nil || runtime.Preview == nil {
 		t.Fatal("expected acquired interaction resources")
 	}
 	if err := lifetime.registry.Dispose(context.Background(), resourcelifecycle.DeviceScope()); err != nil {

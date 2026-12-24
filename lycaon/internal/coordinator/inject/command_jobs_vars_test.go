@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -24,26 +23,22 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 	exited := bgprocess.JobSnapshot{Handle: "crashed", OriginTool: "command", StartedAt: now.Add(-time.Minute), Exited: true, ExitCode: 1}
 	refused := exited
 	refused.Handle, refused.Refusals = "refused", 2
-	held := heldcall.Running{Handle: "held", Tool: "find", Elapsed: time.Minute}
 	for _, tc := range []struct {
 		name                                   string
 		jobs                                   []bgprocess.JobSnapshot
-		held                                   []heldcall.Running
 		running, exits, hasWatched, unwatchedW bool
 	}{
-		{"running only", []bgprocess.JobSnapshot{running}, nil, true, false, false, true},
-		{"watched only", []bgprocess.JobSnapshot{watched}, nil, true, false, true, false},
-		{"watched and unwatched", []bgprocess.JobSnapshot{watched, running}, nil, true, false, true, true},
-		{"exited only", []bgprocess.JobSnapshot{exited}, nil, false, true, false, false},
-		{"exited with refusals", []bgprocess.JobSnapshot{refused}, nil, false, true, false, false},
-		{"running and exited", []bgprocess.JobSnapshot{running, exited}, nil, true, true, false, true},
-		{"held only", nil, []heldcall.Running{held}, false, false, false, true},
-		{"held and exited", []bgprocess.JobSnapshot{exited}, []heldcall.Running{held}, false, true, false, true},
+		{"running only", []bgprocess.JobSnapshot{running}, true, false, false, true},
+		{"watched only", []bgprocess.JobSnapshot{watched}, true, false, true, false},
+		{"watched and unwatched", []bgprocess.JobSnapshot{watched, running}, true, false, true, true},
+		{"exited only", []bgprocess.JobSnapshot{exited}, false, true, false, false},
+		{"exited with refusals", []bgprocess.JobSnapshot{refused}, false, true, false, false},
+		{"running and exited", []bgprocess.JobSnapshot{running, exited}, true, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			vars := commandJobsVars(tc.jobs, tc.held, now, true)
+			vars := commandJobsVars(tc.jobs, now, true)
 			if vars["has_running"] != tc.running || vars["has_exited"] != tc.exits || vars["wait_process_done_allowed"] != true ||
-				vars["has_held"] != (len(tc.held) > 0) || vars["has_watched"] != tc.hasWatched || vars["has_unwatched_wait"] != tc.unwatchedW {
+				vars["has_watched"] != tc.hasWatched || vars["has_unwatched_wait"] != tc.unwatchedW {
 				t.Fatalf("facts = %+v", vars)
 			}
 			rows := vars["jobs"].([]map[string]any)
@@ -69,10 +64,10 @@ func TestCommandJobsFactsFollowEachLedgerState(t *testing.T) {
 				PruneWaitConditions: true,
 				WaitConditions:      []string{"process_done"},
 			})
-			if RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, waitSchema, "session", tc.jobs, tc.held, now, "coordinator") == "" {
+			if RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, waitSchema, "session", tc.jobs, now, "coordinator") == "" {
 				t.Fatal("coordinator ledger did not render")
 			}
-			if RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, waitSchema, "session", tc.jobs, tc.held, now, "worker") == "" {
+			if RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), workerReader, waitSchema, "session", tc.jobs, now, "worker") == "" {
 				t.Fatal("worker ledger did not render")
 			}
 		})

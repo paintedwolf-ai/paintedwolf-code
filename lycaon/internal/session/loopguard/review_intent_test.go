@@ -35,18 +35,12 @@ func TestReviewIntentRenewsAllRepetitionCounters(t *testing.T) {
 	if check("blocked") {
 		t.Fatal("unchanged intent must remain blocked")
 	}
-	if _, err := g.RecordSearchOutcome(t.Context(), "worker", "search", map[string]any{"query": "missing"}, false); err != nil {
-		testutil.FailErr(t, "record fruitless search", err)
-	}
 	intent = "fresh direction"
 	if !check("renewed") {
 		t.Fatal("fresh direction remained blocked")
 	}
 	if got := g.CodeRejectResponses("worker", "command", "SANDBOX_READ_PATH_DENIED"); got != 0 {
 		t.Fatalf("rejection count = %d", got)
-	}
-	if got := g.FruitlessSearchRun("worker", "search", map[string]any{"query": "missing"}); got != 0 {
-		t.Fatalf("search count = %d", got)
 	}
 }
 

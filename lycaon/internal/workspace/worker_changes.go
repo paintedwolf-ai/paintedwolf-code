@@ -88,21 +88,18 @@ func ComputeWorkerTreeChanges(ctx context.Context, branchRoot string, roots []pr
 	var out WorkerTreeChangeSet
 	if eng, found := consumer.LookupBranchEngine(branchRoot); found && eng != nil {
 		workerDivergenceCalls.Add(1)
-		summary, err := eng.ComputeDivergence(ctx, "")
+		entries, err := eng.Divergence("")
 		if err != nil {
 			return WorkerTreeChangeSet{}, err
 		}
 		renamedSources := make(map[layeredfs.QualifiedPath]struct{})
-		for _, entry := range summary.Entries {
+		for _, entry := range entries {
 			if entry.Kind == consumer.DivergenceRenamed && entry.PreviousPath != nil {
 				renamedSources[*entry.PreviousPath] = struct{}{}
 			}
 		}
-		for _, entry := range summary.Entries {
+		for _, entry := range entries {
 			if entry.EntryKind == layeredfs.EntryDirectory {
-				continue
-			}
-			if consumer.IsInternalStoragePath(entry.Path.Rel) {
 				continue
 			}
 			rel := cleanWorkerRel(entry.Path.Rel)

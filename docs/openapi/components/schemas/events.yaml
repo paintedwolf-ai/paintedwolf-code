@@ -696,8 +696,7 @@ components:
           format: int64
           minimum: 0
           description: >-
-            Byte offset just past the process output this event reflects; 0 for
-            a held call, which has no byte stream.
+            Byte offset just past the process output this event reflects.
         running:
           type: boolean
         liveness:

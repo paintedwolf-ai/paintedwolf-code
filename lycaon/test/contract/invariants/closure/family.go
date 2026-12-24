@@ -9,7 +9,6 @@ import (
 	"go/token"
 	"go/types"
 	"os"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/summarize"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,14 +28,13 @@ import (
 var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
 	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
-	{Name: "summarize-caps-are-read", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
-		{Key: "Version", Reason: "the schema version LoadCaps checks"},
-	}, Check: summarizeCapsAreRead},
 	{Name: "event-topics-have-publish-sites", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "scanner-assets-live-where-the-host-reads-them", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
 	{Name: "launch-workflows-are-in-the-product-catalog", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
 	{Name: "ambient-attach-is-a-bijection", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
 	{Name: "harness-scripts-read-typed-closeout-observations", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
+	toolContractFactsRule,
+	toolReachRule,
 }}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)
@@ -92,62 +89,6 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
 	r.Diff("evidence-producing tools vs fingerprint arms", binding.DeclaredToolNames(), arms)
-}
-
-// Every summarize.yaml cap leaf is read by production code outside the
-// summarize package's cap loader.
-func summarizeCapsAreRead(r *invariants.Run) {
-	caps := r.TypedPackage("internal/summarize").Types.Scope().Lookup("Caps")
-	read := map[string]bool{}
-	for _, pkg := range r.TypedPackages("internal") {
-		for sel, s := range pkg.Info.Selections {
-			if s.Kind() == types.FieldVal && within(s.Recv(), caps.Type()) && !strings.HasSuffix(r.Types().Fset.Position(sel.Pos()).Filename, "/summarize/caps.go") {
-				read[s.Obj().Name()] = true
-			}
-		}
-	}
-	for _, name := range capLeaves(reflect.TypeOf(summarize.Caps{})) {
-		if !read[name] && !r.Exempt(name) {
-			r.Report("summarize cap field %s is defined but never read", name)
-		}
-	}
-}
-
-// within reports whether typ is root or a struct reachable through root's
-// fields.
-func within(typ, root types.Type) bool {
-	if ptr, ok := typ.(*types.Pointer); ok {
-		typ = ptr.Elem()
-	}
-	if types.Identical(typ, root) {
-		return true
-	}
-	st, ok := root.Underlying().(*types.Struct)
-	if !ok {
-		return false
-	}
-	for i := range st.NumFields() {
-		if _, ok := st.Field(i).Type().Underlying().(*types.Struct); ok && within(typ, st.Field(i).Type()) {
-			return true
-		}
-	}
-	return false
-}
-
-func capLeaves(typ reflect.Type) []string {
-	var out []string
-	for i := range typ.NumField() {
-		f := typ.Field(i)
-		if tag, _, _ := strings.Cut(f.Tag.Get("yaml"), ","); tag == "" || tag == "-" {
-			continue
-		}
-		if f.Type.Kind() == reflect.Struct {
-			out = append(out, capLeaves(f.Type)...)
-			continue
-		}
-		out = append(out, f.Name)
-	}
-	return out
 }
 
 // publishMethods take the topic as an argument: the event hub's Publish and

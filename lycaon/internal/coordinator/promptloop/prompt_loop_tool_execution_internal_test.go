@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -302,25 +301,6 @@ func TestExecuteToolCallTracksWhetherTheSubsystemOwnerRan(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1"}}, nil, 0, "", api.CoordinatorRunContext{})
 	if !run.invoked {
 		t.Fatal("subsystem-owner failure was not marked invoked")
-	}
-}
-
-func TestSurveyReceiptsReachDoomLoopObservers(t *testing.T) {
-	guard := &memoryDoomLoopGuard{}
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Nudges: NudgesDeps{
-			DoomLoop: guard,
-		},
-	})
-	args := map[string]any{"pattern": "result"}
-	loop.Nudges.recordSearchOutcome(t.Context(), "s1", "grep", args, "unstructured result")
-	for _, touched := range []int{0, 2} {
-		output := surveyreceipt.Attach("result", surveyreceipt.New("grep", ".", touched, 6, false))
-		loop.Nudges.recordSearchOutcome(t.Context(), "s1", "grep", args, output)
-	}
-	want := []bool{false, true}
-	if !reflect.DeepEqual(guard.searchOutcomes, want) {
-		t.Fatalf("survey observations = %v, want %v", guard.searchOutcomes, want)
 	}
 }
 

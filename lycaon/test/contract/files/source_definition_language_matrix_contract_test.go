@@ -29,7 +29,7 @@ func TestSourceDefinitionSupportedLanguageMatrix(t *testing.T) {
 		root,
 		"lycaon",
 		"internal",
-		"structrewrite",
+		"structmatch",
 		"language_matrix_test.go",
 	))
 	if len(fixtures) != len(filekind.SupportedLanguages()) {

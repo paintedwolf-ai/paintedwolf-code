@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/profiles"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -119,10 +118,7 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		}
 		if directories.Scratch != "" && directories.ExportMeta != "" {
 			tctx.Host.ScratchExport = m.scratchExport
-			// Always install an explicit write-door authorizer (never nil):
-			// verify root effective mode dynamically via sessionStore (not just
-			// the local session row) so a worker under an Ask root is denied
-			// even if its own row says Agent.
+			// The root session's mode decides, so a worker under an Ask root is denied.
 			sessionID := ""
 			if sess != nil {
 				sessionID = sess.ID
@@ -132,21 +128,8 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 				if sessionID == "" || sessionStore == nil {
 					return scratchexport.ErrWriteNotAuthorized
 				}
-				if resolver, ok := sessionStore.(interface {
-					ResolveEffectiveMode(context.Context, string) (sessionstore.RootAuthority, error)
-				}); ok && resolver != nil {
-					rootAuth, authErr := resolver.ResolveEffectiveMode(authCtx, sessionID)
-					if authErr != nil || rootAuth.RootSessionID == "" || rootAuth.Mode != api.SessionModeAgent {
-						return scratchexport.ErrWriteNotAuthorized
-					}
-					return nil
-				}
-				rootID := sessiontree.RootID(authCtx, sessionStore, sessionID)
-				if rootID == "" {
-					return scratchexport.ErrWriteNotAuthorized
-				}
-				rootSess, rootErr := sessionStore.Get(authCtx, rootID)
-				if rootErr != nil || rootSess == nil || rootSess.Mode != api.SessionModeAgent {
+				root, err := sessionStore.ResolveEffectiveMode(authCtx, sessionID)
+				if err != nil || root.RootSessionID == "" || root.Mode != api.SessionModeAgent {
 					return scratchexport.ErrWriteNotAuthorized
 				}
 				return nil

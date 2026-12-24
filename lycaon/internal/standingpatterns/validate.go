@@ -5,51 +5,22 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/structrewrite"
+	"github.com/lycaon/lycaon/internal/structmatch"
 )
 
-var patternSmokeSource = map[string][]byte{
-	"go":         []byte("package main\n\nfunc main() {}\n"),
-	"javascript": []byte("function main() {}\n"),
-	"typescript": []byte("function main(): void {}\n"),
-	"tsx":        []byte("function main(): void {}\n"),
-	"python":     []byte("def main():\n    pass\n"),
-	"rust":       []byte("fn main() {}\n"),
-}
-
+// validatePatternCompile accepts a pattern that compiles for at least one of its
+// languages.
 func validatePatternCompile(ctx context.Context, pattern string, langs []string) error {
-	tryLangs := langs
-	if len(tryLangs) == 0 {
-		tryLangs = []string{"go"}
+	if len(langs) == 0 {
+		langs = []string{"go"}
 	}
-	var lastErr error
-	ok := false
-	for _, lang := range tryLangs {
-		src, smokeOK := patternSmokeSource[lang]
-		if !smokeOK {
-			if _, supported := structrewrite.SupportedLanguage(lang, ""); !supported {
-				lastErr = fmt.Errorf("unknown grammar %q", lang)
-				continue
-			}
-			src = []byte("\n")
+	var err error
+	for _, lang := range langs {
+		if err = structmatch.ValidatePattern(ctx, lang, pattern); err == nil {
+			return nil
 		}
-		if _, err := structrewrite.Run(ctx, structrewrite.Request{
-			LangName: lang,
-			Source:   src,
-			Pattern:  pattern,
-		}); err != nil {
-			lastErr = err
-			continue
-		}
-		ok = true
 	}
-	if !ok {
-		if lastErr != nil {
-			return fmt.Errorf("pattern invalid: %w", lastErr)
-		}
-		return fmt.Errorf("pattern invalid for declared langs")
-	}
-	return nil
+	return fmt.Errorf("pattern invalid: %w", err)
 }
 
 func langAllowed(lang string, allowed []string) bool {

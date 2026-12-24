@@ -9,7 +9,7 @@ import (
 
 // SubjectTitle combines a screened owner-resolved target with the requested action.
 func SubjectTitle(tool string, args map[string]any, subject string) string {
-	tool = strings.ToLower(tool)
+	tool = PresentedName(strings.ToLower(tool))
 	subject = argLine(subject)
 	detail := Title(tool, args)
 	if subject == "" {

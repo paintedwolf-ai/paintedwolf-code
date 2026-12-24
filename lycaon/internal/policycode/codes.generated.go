@@ -156,7 +156,6 @@ var (
 	DesktopCaptureDisallowed                    = Code{"DESKTOP_CAPTURE_DISALLOWED", api.ToolResultUiVisibilityBenign}
 	DisallowedAgent                             = Code{"DISALLOWED_AGENT", api.ToolResultUiVisibilityNormal}
 	DoomLoopCodeRepeat                          = Code{"DOOM_LOOP_CODE_REPEAT", api.ToolResultUiVisibilityBenign}
-	DoomLoopFruitlessSearch                     = Code{"DOOM_LOOP_FRUITLESS_SEARCH", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeat                              = Code{"DOOM_LOOP_REPEAT", api.ToolResultUiVisibilityBenign}
 	DoomLoopRepeatWarn                          = Code{"DOOM_LOOP_REPEAT_WARN", api.ToolResultUiVisibilityBenign}
 	DraftVersionSuperseded                      = Code{"DRAFT_VERSION_SUPERSEDED", api.ToolResultUiVisibilityBenign}
@@ -206,9 +205,6 @@ var (
 	GrepMatchBudget                             = Code{"GREP_MATCH_BUDGET", api.ToolResultUiVisibilityBenign}
 	GrepRegexUnsupported                        = Code{"GREP_REGEX_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	GrepStoppedFiles                            = Code{"GREP_STOPPED_FILES", api.ToolResultUiVisibilityBenign}
-	HeldCallCapReached                          = Code{"HELD_CALL_CAP_REACHED", api.ToolResultUiVisibilityBenign}
-	HeldCallDuplicateRunning                    = Code{"HELD_CALL_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
-	HeldCallNotFound                            = Code{"HELD_CALL_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	HostApprovalPlanInvalid                     = Code{"HOST_APPROVAL_PLAN_INVALID", api.ToolResultUiVisibilityBenign}
 	HostResourcePolicyDenied                    = Code{"HOST_RESOURCE_POLICY_DENIED", api.ToolResultUiVisibilityBenign}
 	HttpRequestCookieJarFailed                  = Code{"HTTP_REQUEST_COOKIE_JAR_FAILED", api.ToolResultUiVisibilityBenign}

@@ -32,8 +32,6 @@ tools:
   terminal_send: true
   terminal_read: true
   terminal_close: sticky
-  held_result: true
-  held_stop: true
 deny_tools:
   - plan_from_blueprint
   - state_*

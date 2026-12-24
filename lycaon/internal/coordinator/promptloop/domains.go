@@ -3,8 +3,6 @@ package promptloop
 import (
 	"context"
 
-	"time"
-
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
@@ -138,8 +136,6 @@ type ToolsDeps struct {
 	ReloadHistory               func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error)
 	CompactOversizedToolResults func(ctx context.Context, sessionID string, sess *api.Session) error
 	CompactToolWire             func(ctx context.Context, sess *api.Session, toolName, content string, opts compaction.CompactToolWireOpts) (string, *api.CompactedChunkMeta)
-	HeldCalls                   HeldCallRunner
-	HeldCallBudget              time.Duration
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
 	ResolveEvidenceHandleFull   func(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool

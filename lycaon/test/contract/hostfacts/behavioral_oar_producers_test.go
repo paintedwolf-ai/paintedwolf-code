@@ -348,7 +348,7 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 }
 
 // TestOARCountersProducerToEvaluator exercises both host ledger CountersFacts
-// (4 distinct same-typed int siblings + string sibling) and live CounterStore
+// (3 distinct same-typed int siblings + string sibling) and live CounterStore
 // progression across consecutive occurrences through compiled OAR rules.
 func TestOARCountersProducerToEvaluator(t *testing.T) {
 	t.Parallel()
@@ -360,11 +360,10 @@ func TestOARCountersProducerToEvaluator(t *testing.T) {
 		rule := compileJSONRule(
 			t, loader, "HOST_COUNTERS_SIBLINGS",
 			oar.AnchorToolRejected,
-			`paintedwolf.repeated_rejection_code == "TOOL_LOOP" && paintedwolf.repeat_count == 2 && paintedwolf.fruitless_search_run == 3 && paintedwolf.code_reject_responses == 5 && paintedwolf.deferred_unactivated == 7`,
+			`paintedwolf.repeated_rejection_code == "TOOL_LOOP" && paintedwolf.repeat_count == 2 && paintedwolf.code_reject_responses == 5 && paintedwolf.deferred_unactivated == 7`,
 			[]string{
 				"paintedwolf.repeated_rejection_code",
 				"paintedwolf.repeat_count",
-				"paintedwolf.fruitless_search_run",
 				"paintedwolf.code_reject_responses",
 				"paintedwolf.deferred_unactivated",
 			},
@@ -375,7 +374,6 @@ func TestOARCountersProducerToEvaluator(t *testing.T) {
 		gc := oar.NewGuardContext()
 		gc.Counters.RepeatedRejectCode = "TOOL_LOOP"
 		gc.Counters.RepeatCount = 2
-		gc.Counters.FruitlessSearchRun = 3
 		gc.Counters.CodeRejectResponses = 5
 		gc.Counters.DeferredUnactivated = 7
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
@@ -384,12 +382,11 @@ func TestOARCountersProducerToEvaluator(t *testing.T) {
 			t.Fatalf("expected host counters rule to fire, got %+v", res.Decision)
 		}
 
-		// Swapping repeat_count <-> fruitless_search_run must not fire.
+		// Swapping repeat_count <-> code_reject_responses must not fire.
 		gcSwap := oar.NewGuardContext()
 		gcSwap.Counters.RepeatedRejectCode = "TOOL_LOOP"
-		gcSwap.Counters.RepeatCount = 3
-		gcSwap.Counters.FruitlessSearchRun = 2
-		gcSwap.Counters.CodeRejectResponses = 5
+		gcSwap.Counters.RepeatCount = 5
+		gcSwap.Counters.CodeRejectResponses = 2
 		gcSwap.Counters.DeferredUnactivated = 7
 		resSwap, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gcSwap)
 		contractcheck.FailErr(t, "evaluate swapped host counters", err)
@@ -488,7 +485,7 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 		ruleReadGrep := compileJSONRule(
 			t, loader, "RECOVERY_READ_GREP_RULE",
 			oar.AnchorToolRejected,
-			`paintedwolf.can_read == true && paintedwolf.can_grep == true && paintedwolf.can_write == false && paintedwolf.can_edit == false && "read" in paintedwolf.offered_tools`,
+			`paintedwolf.can_read == true && paintedwolf.can_grep == true && paintedwolf.can_write == false && paintedwolf.can_edit == false && "command" in paintedwolf.offered_tools`,
 			[]string{
 				"paintedwolf.can_read",
 				"paintedwolf.can_grep",
@@ -500,8 +497,10 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 		pipe := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{ruleReadGrep}), nil, oar.NewCounterStore())
 		pipe.EnableAnchor(oar.AnchorToolRejected)
 
-		// Snapshot A: read + grep offered (write/edit absent) -> fires.
-		ctxA := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"read", "grep"}))
+		// Snapshot A: command runs readers and searches but no writer -> fires.
+		ctxA := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool {
+			return name == "cat" || name == "grep"
+		}))
 		gcA := oar.NewGuardContext()
 		tools.RegisterRecoveryFacts(ctxA, gcA)
 		resA, err := pipe.EvaluateBlock(ctxA, oar.AnchorToolRejected, gcA)
@@ -510,8 +509,10 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 			t.Fatalf("expected recovery rule to fire for read+grep snapshot, got %+v", resA.Decision)
 		}
 
-		// Snapshot B: write + edit offered (read/grep absent) -> must not fire.
-		ctxB := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"write", "edit"}))
+		// Snapshot B: command runs only a writer -> must not fire.
+		ctxB := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool {
+			return name == "tee"
+		}))
 		gcB := oar.NewGuardContext()
 		tools.RegisterRecoveryFacts(ctxB, gcB)
 		resB, err := pipe.EvaluateBlock(ctxB, oar.AnchorToolRejected, gcB)

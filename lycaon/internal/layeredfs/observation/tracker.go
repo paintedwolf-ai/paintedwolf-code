@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io/fs"
 	"sync"
 	"time"
 
@@ -42,7 +41,6 @@ type obsState struct {
 	obsByID               map[string]int
 	heldByHandle          map[layeredfs.HandleID]HeldDescriptorObservation
 	heldByNode            map[nodeIdentityKey]HeldDescriptorObservation
-	negativeLookups       map[layeredfs.QualifiedPath]uint64
 }
 
 type coherenceState struct {
@@ -110,13 +108,12 @@ func NewTracker(cfg TrackerConfig) (*Tracker, error) {
 		rootsByID: rootsByID,
 		clock:     clock,
 		store: obsState{
-			sourceGen:       1,
-			rootGens:        rootGens,
-			obsByPath:       make(map[layeredfs.QualifiedPath][]int),
-			obsByID:         make(map[string]int),
-			heldByHandle:    make(map[layeredfs.HandleID]HeldDescriptorObservation),
-			heldByNode:      make(map[nodeIdentityKey]HeldDescriptorObservation),
-			negativeLookups: make(map[layeredfs.QualifiedPath]uint64),
+			sourceGen:    1,
+			rootGens:     rootGens,
+			obsByPath:    make(map[layeredfs.QualifiedPath][]int),
+			obsByID:      make(map[string]int),
+			heldByHandle: make(map[layeredfs.HandleID]HeldDescriptorObservation),
+			heldByNode:   make(map[nodeIdentityKey]HeldDescriptorObservation),
 		},
 		coherence: coherenceState{
 			trunkState:     make(map[layeredfs.QualifiedPath]recordedTrunkState),
@@ -216,7 +213,6 @@ func (t *Tracker) RecordServerFSObservation(ev layeredfs.ObservationEvent) Sourc
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	delete(t.store.negativeLookups, qpath)
 	obs := buildBaseObservationLocked(t, qpath, ev, ProvenanceServerFSRequest, t.facts.AttributionCompleteness)
 	return appendObservationLocked(t, obs)
 }
@@ -234,7 +230,6 @@ func (t *Tracker) RecordExactNativeObservation(
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	delete(t.store.negativeLookups, qpath)
 	ev := layeredfs.ObservationEvent{
 		ViewID:     t.viewID,
 		Path:       qpath,
@@ -263,34 +258,6 @@ func (t *Tracker) RecordIndexDerivedObservation(qpath layeredfs.QualifiedPath, s
 	}
 	obs := buildBaseObservationLocked(t, qpath, ev, ProvenanceIndexDerived, CompletenessPartialKernelCached)
 	return appendObservationLocked(t, obs)
-}
-
-// RecordNegativeLookup records that a lookup for qpath returned ENOENT.
-func (t *Tracker) RecordNegativeLookup(qpath layeredfs.QualifiedPath) {
-	qpath = normalizeQPath(qpath)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.store.negativeLookups[qpath] = rootGenLocked(t, qpath.RootID)
-}
-
-// ObserveLookupResult records either a negative lookup on fs.ErrNotExist or a positive lookup observation.
-func (t *Tracker) ObserveLookupResult(qpath layeredfs.QualifiedPath, attr layeredfs.EntryAttr, err error) {
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			t.RecordNegativeLookup(qpath)
-		}
-		return
-	}
-	t.RecordServerFSObservation(layeredfs.ObservationEvent{
-		ViewID:     t.viewID,
-		Path:       qpath,
-		Layer:      attr.Layer,
-		NodeID:     attr.NodeID,
-		Generation: attr.Generation,
-		Kind:       layeredfs.ObserveLookup,
-		Size:       attr.Size,
-		ModTimeNS:  attr.ModTime.UnixNano(),
-	})
 }
 
 // Observations returns a snapshot of all recorded observations in chronological order.

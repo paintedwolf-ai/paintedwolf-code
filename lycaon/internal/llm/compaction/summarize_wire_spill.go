@@ -7,34 +7,20 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const summarizeWireSpillStrategy = ChunkStrategySpillSummarize
 
-// summarizeWireEstimateSlackPct absorbs envelope overhead added at commit so
-// a wire-fitted pack remains inline.
-const summarizeWireEstimateSlackPct = 6
-
-// summarizeCommitInlineCeiling returns the token ceiling before spilling a summarize pack.
-func summarizeCommitInlineCeiling() int {
-	caps := summarize.DefaultCaps()
-	wb := caps.Pack.WireBudgetTokens
-	if wb <= 0 {
-		wb = caps.Pack.InputBudgetTokens
-	}
-	if wb <= 0 {
-		return DefaultCompactionConfig().ChunkTokenThreshold
-	}
-	return wb + wb*summarizeWireEstimateSlackPct/100
-}
+// summarizePackInlineTokens is the size up to which the retired summarize tool
+// stored a pack inline: its 2400-token budget plus the envelope around it.
+const summarizePackInlineTokens = 2544
 
 // compactSpillSummarize spills the full summarize payload to the host data dir
 // and returns a pointer residue.
 func (c *ChunkCompactor) compactSpillSummarize(ctx context.Context, chunk ContentChunk, content string, originalTokens int) (string, string, bool) {
-	if originalTokens <= summarizeCommitInlineCeiling() {
+	if originalTokens <= summarizePackInlineTokens {
 		return content, "", false
 	}
 	hostDataDir := strings.TrimSpace(chunk.HostDataDir)

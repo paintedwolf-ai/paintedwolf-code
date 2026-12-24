@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -43,7 +42,6 @@ type turnContextDeps struct {
 	CommandJobs       func(sessionID string) []bgprocess.JobSnapshot
 	CoordinatorFrame  inject.CoordinatorTurnFrameSource
 	GateFeedback      *feedback.GateFeedbackCatalog
-	HeldCalls         func(sessionID string) []heldcall.Running
 	Injects           *prompts.InjectRenderer
 	PeerReservations  PeerReservationSource
 	ReadMessageWindow inject.MessageWindowReader
@@ -118,7 +116,6 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		CommandJobs:       snapshot.CommandJobs,
 		CoordinatorFrame:  snapshot.CoordinatorFrame,
 		GateFeedback:      snapshot.GateFeedback,
-		HeldCalls:         snapshot.HeldCalls,
 		Injects:           snapshot.Injects,
 		PeerReservations:  snapshot.PeerReservations,
 		ReadMessageWindow: snapshot.ReadMessageWindow,

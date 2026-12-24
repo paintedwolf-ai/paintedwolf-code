@@ -86,34 +86,3 @@ func decodeBase64Run(run string) ([]byte, bool) {
 	decoded, err := encoding.DecodeString(raw)
 	return decoded, err == nil
 }
-
-// ReferenceEchoesIn applies ReferenceEchoes to every string in structured data.
-func (r *Resolution) ReferenceEchoesIn(value any) any {
-	if r == nil || len(r.values) == 0 {
-		return value
-	}
-	switch v := value.(type) {
-	case string:
-		return r.ReferenceEchoes(v)
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, child := range v {
-			out[key] = r.ReferenceEchoesIn(child)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, child := range v {
-			out[i] = r.ReferenceEchoesIn(child)
-		}
-		return out
-	case []string:
-		out := make([]string, len(v))
-		for i, child := range v {
-			out[i] = r.ReferenceEchoes(child)
-		}
-		return out
-	default:
-		return v
-	}
-}

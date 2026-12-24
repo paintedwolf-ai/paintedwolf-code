@@ -2,7 +2,6 @@ package promptloop
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,58 +30,14 @@ const (
 	batchReadOnly
 )
 
-type statusCursorInfo struct {
-	valid      bool
-	offset     int
-	nextOffset *int
-	paths      []string
-	groupDepth int
-}
-
-func parseStatusCursor(res *api.ToolResult) statusCursorInfo {
-	if res == nil {
-		return statusCursorInfo{}
-	}
-	info := statusCursorInfo{valid: true}
-	if res.ToolArgs != nil {
-		if off, ok := res.ToolArgs["offset"].(float64); ok {
-			info.offset = int(off)
-		} else if off, ok := res.ToolArgs["offset"].(int); ok {
-			info.offset = off
-		}
-		if depth, ok := res.ToolArgs["group_depth"].(float64); ok {
-			info.groupDepth = int(depth)
-		} else if depth, ok := res.ToolArgs["group_depth"].(int); ok {
-			info.groupDepth = depth
-		}
-		if pSlice, ok := res.ToolArgs["paths"].([]any); ok {
-			for _, p := range pSlice {
-				if s, ok := p.(string); ok {
-					info.paths = append(info.paths, s)
-				}
-			}
-		} else if pSlice, ok := res.ToolArgs["paths"].([]string); ok {
-			info.paths = append(info.paths, pSlice...)
-		}
-	}
-	var resp struct {
-		NextOffset *int `json:"next_offset"`
-	}
-	if err := json.Unmarshal([]byte(res.Content), &resp); err == nil {
-		info.nextOffset = resp.NextOffset
-	}
-	return info
-}
-
 // Rejected and errored calls do not affect the survey streak.
-func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageID string) (batchSurvey, []string, statusCursorInfo) {
+func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageID string) (batchSurvey, []string) {
 	assistantMessageID = strings.TrimSpace(assistantMessageID)
 	if assistantMessageID == "" {
-		return batchActed, nil, statusCursorInfo{}
+		return batchActed, nil
 	}
 	var names []string
 	sawRead := false
-	var statusResult *api.ToolResult
 	for _, msg := range history {
 		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
 			continue
@@ -98,29 +52,22 @@ func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageI
 		contract, ok := registryContract(reg, name)
 		switch {
 		case !ok:
-			return batchActed, nil, statusCursorInfo{}
+			return batchActed, nil
 		case contract.SurveyNeutral:
 			continue
 		case contract.Lifecycle != toolcontract.LifecycleReadOnly:
-			return batchActed, nil, statusCursorInfo{}
+			return batchActed, nil
 		}
 		sawRead = true
 		names = append(names, name)
-		if name == toolcontract.ToolGitStatus {
-			statusResult = msg.ToolResult
-		}
 	}
 	if !sawRead {
-		return batchNeutral, nil, statusCursorInfo{}
+		return batchNeutral, nil
 	}
-	var cursor statusCursorInfo
-	if len(names) == 1 && names[0] == toolcontract.ToolGitStatus && statusResult != nil {
-		cursor = parseStatusCursor(statusResult)
-	}
-	return batchReadOnly, names, cursor
+	return batchReadOnly, names
 }
 
-func (st *promptLoopTurnState) noteBatchLifecycle(verdict batchSurvey, names []string, cursor statusCursorInfo) {
+func (st *promptLoopTurnState) noteBatchLifecycle(verdict batchSurvey, names []string) {
 	if st == nil || verdict == batchNeutral {
 		return
 	}
@@ -128,27 +75,7 @@ func (st *promptLoopTurnState) noteBatchLifecycle(verdict batchSurvey, names []s
 		st.readOnlyBatches = 0
 		st.readOnlyStreakTools = nil
 		st.surveyStreakNudged = 0
-		st.statusCursorNextOffset = nil
-		st.statusCursorPaths = nil
-		st.statusCursorGroupDepth = 0
 		return
-	}
-	// Continuing an existing git_status offset does not increment read-only batches.
-	if cursor.valid && st.statusCursorNextOffset != nil &&
-		*st.statusCursorNextOffset == cursor.offset &&
-		st.statusCursorGroupDepth == cursor.groupDepth &&
-		slices.Equal(st.statusCursorPaths, cursor.paths) {
-		st.statusCursorNextOffset = cursor.nextOffset
-		return
-	}
-	if cursor.valid {
-		st.statusCursorNextOffset = cursor.nextOffset
-		st.statusCursorPaths = cursor.paths
-		st.statusCursorGroupDepth = cursor.groupDepth
-	} else {
-		st.statusCursorNextOffset = nil
-		st.statusCursorPaths = nil
-		st.statusCursorGroupDepth = 0
 	}
 	st.readOnlyBatches++
 	for _, name := range names {
@@ -182,18 +109,6 @@ func (l *turnNudges) maybeSurveyStreakNudge(
 		return history, nil
 	}
 	return l.appendHostNudge(ctx, sessionID, history, nudge, "", st)
-}
-
-// recordSearchOutcome records survey material from structured receipts.
-func (l *turnNudges) recordSearchOutcome(ctx context.Context, sessionID, tool string, args map[string]any, output string) {
-	if l.Deps.DoomLoop == nil {
-		return
-	}
-	receipt, ok := surveyreceipt.Parse(output)
-	if !ok {
-		return
-	}
-	_, _ = l.Deps.DoomLoop.RecordSearchOutcome(ctx, sessionID, tool, args, receipt.PathsTouched > 0)
 }
 
 func (l *turnNudges) checkDoomLoop(ctx context.Context, sessionID, responseID, tool string, args map[string]any, reads *tools.AgentReadBases, countOut *int) error {

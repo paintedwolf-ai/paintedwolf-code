@@ -45,8 +45,6 @@ tools:
   terminal_close: sticky
   command_output: sticky
   command_stop: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
   watch: sticky
   watch_control: true

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 )
 
 type userKey struct{}
@@ -21,8 +22,11 @@ func Tenant(ctx context.Context) string { s, _ := ctx.Value(tenantKey{}).(string
 
 // WithTenant is reached by no program.
 func WithTenant(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, tenantKey{}, id)
+	return context.WithValue(ctx, tenantKey{}, id[:tenantLimit])
 }
+
+// tenantLimit is named only by a function no program reaches.
+const tenantLimit = 8
 
 const insertAudit = "INSERT INTO audit (id) VALUES (?)"
 const pruneEvents = "DELETE FROM events WHERE id IN (SELECT id FROM archived)"
@@ -60,6 +64,26 @@ func NewLiveRepo() Repository { return &liveRepo{} }
 
 func (*liveRepo) Put()        {}
 func (*liveRepo) Get() string { return "" }
+
+// Stats is on a type the program holds in an interface, and nothing calls it.
+func (*liveRepo) Stats() {}
+
+// Shape has a method only the encoder calls.
+type Shape struct{}
+
+func (Shape) MarshalJSON() ([]byte, error) { return []byte("0"), nil }
+
+func Encode() string { out, _ := json.Marshal(Shape{}); return string(out) }
+
+type phase int
+
+const (
+	_ phase = iota
+	phaseOne
+	phaseTwo
+)
+
+func Phase() int { return int(phaseTwo) }
 
 type memoryRepo struct{}
 

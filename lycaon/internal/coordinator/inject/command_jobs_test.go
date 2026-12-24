@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -51,8 +50,8 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait")).ImmediateNames(),
+		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "wait"),
+		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "fullCoord reader", err)
 	workerReader, err := prompts.NewReader(prompts.HostFacts{
@@ -76,10 +75,10 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	timerOnlyWait := projectedWaitSchemaForTest(t, nil)
 
 	coordinator := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, fullCoord, processDoneWait, "sess-inject-test", jobs, nil, now, "coordinator",
+		context.Background(), renderer, fullCoord, processDoneWait, "sess-inject-test", jobs, now, "coordinator",
 	)
 	worker := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, workerReader, processDoneWait, "sess-inject-test", jobs, nil, now, "worker",
+		context.Background(), renderer, workerReader, processDoneWait, "sess-inject-test", jobs, now, "worker",
 	)
 	for name, block := range map[string]string{"coordinator": coordinator, "worker": worker} {
 		if !strings.Contains(block, "handle=command-1") || !strings.Contains(block, "command_output(handle=") || !strings.Contains(block, "command_stop(handle=") {
@@ -91,7 +90,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}
 
 	narrowedWorker := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, workerReader, timerOnlyWait, "sess-inject-test", jobs, nil, now, "worker",
+		context.Background(), renderer, workerReader, timerOnlyWait, "sess-inject-test", jobs, now, "worker",
 	)
 	if strings.Contains(narrowedWorker, "process_done") {
 		t.Fatalf("timer-only wait schema leaked process_done guidance:\n%s", narrowedWorker)
@@ -112,7 +111,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	})
 	testutil.FailErr(t, "floorCoord reader", err)
 	promotedBlock := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, floorCoord, processDoneWait, "sess-inject-test", jobs, nil, now, "coordinator",
+		context.Background(), renderer, floorCoord, processDoneWait, "sess-inject-test", jobs, now, "coordinator",
 	)
 	if !strings.Contains(promotedBlock, "command_output(handle=") || !strings.Contains(promotedBlock, "command_stop(handle=") || strings.Contains(promotedBlock, "request_tools") {
 		t.Fatalf("promoted witness must name the job controls directly:\n%s", promotedBlock)
@@ -136,7 +135,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	})
 	testutil.FailErr(t, "parkCoord reader", err)
 	parkBlock := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, parkCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
+		context.Background(), renderer, parkCoord, workerDoneOnlyWait, "sess-inject-test", jobs, now, "coordinator",
 	)
 	if !strings.Contains(parkBlock, "handle=command-1") || !strings.Contains(parkBlock, "command_output(handle=") || !strings.Contains(parkBlock, "command_stop(handle=") {
 		t.Fatalf("park ledger missing offered job controls:\n%s", parkBlock)
@@ -148,7 +147,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	waitOnly, err := parkCoord.Restricted([]string{"wait"})
 	testutil.FailErr(t, "wait-only park reader", err)
 	waitOnlyBlock := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, waitOnly, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
+		context.Background(), renderer, waitOnly, workerDoneOnlyWait, "sess-inject-test", jobs, now, "coordinator",
 	)
 	if !strings.Contains(waitOnlyBlock, "handle=command-1") {
 		t.Fatalf("wait-only park ledger lost the live job:\n%s", waitOnlyBlock)
@@ -169,60 +168,12 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	})
 	testutil.FailErr(t, "workflow compose reader", err)
 	closedBlock := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, closedCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
+		context.Background(), renderer, closedCoord, workerDoneOnlyWait, "sess-inject-test", jobs, now, "coordinator",
 	)
 	for _, name := range []string{"command_output", "command_stop", "request_tools", "process_done"} {
 		if strings.Contains(closedBlock, name) {
 			t.Fatalf("workflow compose ledger leaked unavailable %s:\n%s", name, closedBlock)
 		}
-	}
-}
-
-func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
-	now := time.Now().UTC()
-	renderer := promptstest.InjectRenderer(t)
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "LoadToolProfiles", err)
-	plans, err := surface.CompileToolPlans(1)
-	testutil.FailErr(t, "CompileToolPlans", err)
-	withHeld, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
-	}, prompts.TurnProjection{
-		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("held_result", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("held_result", "held_stop", "wait")).ImmediateNames(),
-	})
-	testutil.FailErr(t, "withHeld reader", err)
-	withoutHeld, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
-	}, prompts.TurnProjection{
-		ProfileID: "plan_write_only",
-		Offered:   []string{"command"},
-		Declared:  true,
-	})
-	testutil.FailErr(t, "withoutHeld reader", err)
-
-	held := []heldcall.Running{{Handle: "held-1", Tool: "find", Elapsed: 14 * time.Minute}}
-
-	processDoneWait := projectedWaitSchemaForTest(t, []string{"process_done"})
-	block := inject.RenderCommandJobsBlock(context.Background(), renderer, withHeld, processDoneWait, "sess-inject-test", nil, held, now, "coordinator")
-	for _, want := range []string{"handle=held-1", "mode=held", "tool=find", "held_result", "held_stop", `"kind":"process_done"`} {
-		if !strings.Contains(block, want) {
-			t.Fatalf("held ledger missing %q: %q", want, block)
-		}
-	}
-	if strings.Contains(block, "command_output") || strings.Contains(block, "command=") {
-		t.Fatalf("a held-only ledger names command controls: %q", block)
-	}
-
-	neg := inject.RenderCommandJobsBlock(context.Background(), renderer, withoutHeld, nil, "sess-inject-test", nil, held, now, "worker")
-	if strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
-		t.Fatalf("held ledger without held_result/held_stop leaked unoffered controls: %q", neg)
 	}
 }
 
@@ -243,7 +194,7 @@ func TestCommandJobsBoundCommandPreviewWithoutDroppingHandle(t *testing.T) {
 	block := inject.RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, projectedWaitSchemaForTest(t, []string{"process_done"}), "sess-inject-test", []bgprocess.JobSnapshot{{
 		Handle: "live-check", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: time.Now(),
 		Stages: []hostcmd.StageResult{{Command: strings.Repeat("long-command-", 100)}},
-	}}, nil, time.Now(), "coordinator")
+	}}, time.Now(), "coordinator")
 	if !strings.Contains(block, "handle=live-check") || !strings.Contains(block, "command_output") || strings.Contains(block, strings.Repeat("long-command-", 20)) {
 		t.Fatalf("unbounded preview or missing recovery handle: %q", block)
 	}
@@ -267,7 +218,7 @@ func TestRenderCommandJobsBlockBranchesOnWatchedJobs(t *testing.T) {
 	})
 	testutil.FailErr(t, "watched reader", err)
 	waitSchema := projectedWaitSchemaForTest(t, []string{"watch_match", "process_done"})
-	block := inject.RenderCommandJobsBlock(context.Background(), renderer, reader, waitSchema, "sess-watched", jobs, nil, now, "coordinator")
+	block := inject.RenderCommandJobsBlock(context.Background(), renderer, reader, waitSchema, "sess-watched", jobs, now, "coordinator")
 	for _, want := range []string{"handle=cmd-bg-1", "watch=watch-2", "watch_match", "watch_control", "next_cursor"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("watched ledger missing %q: %q", want, block)
@@ -282,7 +233,7 @@ func TestRenderCommandJobsBlockBranchesOnWatchedJobs(t *testing.T) {
 		Offered:   []string{"wait"},
 	})
 	testutil.FailErr(t, "reader without Watch controls", err)
-	narrowed := inject.RenderCommandJobsBlock(context.Background(), renderer, withoutControls, projectedWaitSchemaForTest(t, []string{"process_done"}), "sess-watched", jobs, nil, now, "coordinator")
+	narrowed := inject.RenderCommandJobsBlock(context.Background(), renderer, withoutControls, projectedWaitSchemaForTest(t, []string{"process_done"}), "sess-watched", jobs, now, "coordinator")
 	if !strings.Contains(narrowed, "watch=watch-2") || strings.Contains(narrowed, "watch_match") || strings.Contains(narrowed, "watch_control") {
 		t.Fatalf("narrowed Watch ledger = %q", narrowed)
 	}

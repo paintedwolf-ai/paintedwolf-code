@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 )
 
 type surfaceCitation struct {
@@ -100,10 +100,7 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 	roots := evidence.CitationRoots{ProjectDir: "/tmp/gb10-i1"}
 	surfaces := citationSurfaces()
 
-	obs, err := evidence.ConfirmNumberedWindow("src/app.go", "1\tpackage app\n2\tfunc Run() bool { return true }\n3\t", "resp-1", "deliv-1")
-	testutil.FailErr(t, "ConfirmNumberedWindow", err)
-	deliveredRec := obs.Record()
-	deliveredRec.Handle = "read#1"
+	deliveredRec := evidencetest.NumberedRead(t, "read#1", "src/app.go", 1, "package app", "func Run() bool { return true }", "")
 	deliveredLedger := evidence.AssembleLedger([]evidence.Record{deliveredRec})
 
 	commandLedger := evidence.AssembleLedger([]evidence.Record{{
@@ -184,11 +181,7 @@ func TestCitationSurfacesAgreeInvariant(t *testing.T) {
 		end := start + 2
 		path := fmt.Sprintf("internal/gen/s_%d.go", i)
 		tok := fmt.Sprintf("val_%d_%x", i, rng.Uint32())
-		numbered := fmt.Sprintf("%d\tpackage gen\n%d\tfunc Token_%s() {}\n%d\t", start, start+1, tok, end)
-		genObs, err := evidence.ConfirmNumberedWindow(path, numbered, fmt.Sprintf("resp-%d", i), fmt.Sprintf("deliv-%d", i))
-		testutil.FailErr(t, "ConfirmNumberedWindow", err)
-		genRec := genObs.Record()
-		genRec.Handle = "read#1"
+		genRec := evidencetest.NumberedRead(t, "read#1", path, start, "package gen", fmt.Sprintf("func Token_%s() {}", tok), "")
 		ev := evidence.AssembleLedger([]evidence.Record{genRec})
 		cases = append(cases,
 			agreementCase{

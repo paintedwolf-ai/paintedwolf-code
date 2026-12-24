@@ -115,25 +115,11 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 			want: "survey_neutral",
 		},
 		{
-			name: "bounded in process",
-			mutate: func(cfg *nativemanifest.Config) {
-				cfg.BoundedInProcess = append(cfg.BoundedInProcess, "missing_tool")
-			},
-			want: "bounded_in_process",
-		},
-		{
 			name: "chunkable payload",
 			mutate: func(cfg *nativemanifest.Config) {
 				cfg.Properties.ChunkablePayload = append(cfg.Properties.ChunkablePayload, "missing_tool")
 			},
 			want: "chunkable_payload",
-		},
-		{
-			name: "detach after budget",
-			mutate: func(cfg *nativemanifest.Config) {
-				cfg.DetachAfterBudget = append(cfg.DetachAfterBudget, "missing_tool")
-			},
-			want: "detach_after_budget",
 		},
 		{
 			name: "session scope",

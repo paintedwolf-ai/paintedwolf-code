@@ -136,18 +136,18 @@ func TestValidateCallArgumentsPreservesTypedRejectThroughBlockPlane(t *testing.T
 			return "", nil
 		},
 	}))
-	writeContract, ok := toolcontract.Lookup("write")
+	pythonContract, ok := toolcontract.Lookup("python")
 	if !ok {
-		t.Fatal("missing compiled write contract")
+		t.Fatal("missing compiled python contract")
 	}
-	testutil.FailErr(t, "register write", reg.RegisterDefinition(tools.Definition{
+	testutil.FailErr(t, "register python", reg.RegisterDefinition(tools.Definition{
 		Meta: tools.ToolMeta{
-			Name:       "write",
+			Name:       "python",
 			ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{"content": map[string]any{"type": "string"}}},
 		},
-		Contract: writeContract,
+		Contract: pythonContract,
 		Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-			t.Fatal("truncated write reached handler")
+			t.Fatal("truncated python reached handler")
 			return "", nil
 		},
 	}))
@@ -174,7 +174,7 @@ func TestValidateCallArgumentsPreservesTypedRejectThroughBlockPlane(t *testing.T
 		Posture:       api.SessionPostureBuild,
 		Mode:          api.SessionModeAsk,
 	}
-	offered := []string{"command", "write", "mcp_broken_schema"}
+	offered := []string{"command", "python", "mcp_broken_schema"}
 	prunedAskCommandSchema := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -227,18 +227,18 @@ func assertTruncatedAndMalformedCuration(
 		if run.receipt == nil || run.contract.Digest() != commandContract.Digest() {
 			t.Fatalf("lost receipt (%+v) or contract (%+v)", run.receipt, run.contract)
 		}
-		if obs := *observed; len(obs) == 0 || obs[len(obs)-1].Invocation.ToolPayloadChunkable {
-			t.Fatalf("command truncation observed chunkable payload: %+v", obs)
+		if obs := *observed; len(obs) == 0 || !obs[len(obs)-1].Invocation.ToolPayloadChunkable {
+			t.Fatalf("command truncation did not observe a chunkable payload: %+v", obs)
 		}
-		chunkRun := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
-			ID: "tc-trunc-write", Name: "write", Args: map[string]any{}, ArgsTruncated: true,
+		pythonRun := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
+			ID: "tc-trunc-python", Name: "python", Args: map[string]any{}, ArgsTruncated: true,
 		}, baseToolCtx, nil, 0, "msg-1b", api.CoordinatorRunContext{})
-		if chunkRun.reject == nil || chunkRun.reject.Code() != policycode.ToolArgsTruncated {
-			t.Fatalf("write reject = %+v, want TOOL_ARGS_TRUNCATED", chunkRun.reject)
+		if pythonRun.reject == nil || pythonRun.reject.Code() != policycode.ToolArgsTruncated {
+			t.Fatalf("python reject = %+v, want TOOL_ARGS_TRUNCATED", pythonRun.reject)
 		}
 		obs := *observed
-		if len(obs) == 0 || !obs[len(obs)-1].Invocation.ToolPayloadChunkable {
-			t.Fatalf("write truncation did not observe a chunkable payload: %+v", obs)
+		if len(obs) == 0 || obs[len(obs)-1].Invocation.ToolPayloadChunkable {
+			t.Fatalf("python truncation observed a chunkable payload: %+v", obs)
 		}
 		if len(obs) == 0 || !slices.Contains(obs[len(obs)-1].Invocation.ArgValidationErrors, "TOOL_ARGS_TRUNCATED") || !obs[len(obs)-1].Reach.Known() {
 			t.Fatalf("BlockPlane GuardContext missing pre-observation ArgumentValidation or Reach: %+v", obs)

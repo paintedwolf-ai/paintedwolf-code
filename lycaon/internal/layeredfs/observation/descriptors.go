@@ -25,7 +25,6 @@ func (d *DescriptorTracker) OpenHeldDescriptor(qpath layeredfs.QualifiedPath) (l
 
 	hid, attr, err := core.Open(qpath, layeredfs.OpenReadOnly, 0)
 	if err != nil {
-		t.ObserveLookupResult(qpath, layeredfs.EntryAttr{}, err)
 		return 0, HeldDescriptorObservation{}, err
 	}
 

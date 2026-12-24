@@ -18,7 +18,6 @@ import (
 
 // recordingDoomLoop captures what the repetition guard was charged for.
 type recordingDoomLoop struct {
-	surveyOutcomeRecorder
 	codes []string
 }
 

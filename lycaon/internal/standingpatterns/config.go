@@ -1,5 +1,5 @@
 // Package standingpatterns loads optional project anti-pattern rules from
-// <overlay>/standing-patterns.yaml and counts matches via structrewrite.WalkSearch.
+// <overlay>/standing-patterns.yaml and counts matches via structmatch.
 package standingpatterns
 
 import (

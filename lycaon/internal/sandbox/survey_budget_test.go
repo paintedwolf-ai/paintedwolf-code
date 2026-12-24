@@ -161,7 +161,7 @@ func TestSurveyWalkVisitsEntriesInNameOrder(t *testing.T) {
 }
 
 func TestWalkBudgetChargesTheShallowestExceededAncestor(t *testing.T) {
-	b := NewWalkBudget(SurveyBudgets{SubtreeEntries: 3, WalkEntries: 100})
+	b := newWalkBudget(SurveyBudgets{SubtreeEntries: 3, WalkEntries: 100})
 	if depth := b.EnterDir(); depth != 1 {
 		t.Fatalf("root depth = %d, want 1", depth)
 	}

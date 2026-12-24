@@ -32,8 +32,6 @@ tools:
   wait: sticky
   watch: sticky
   watch_control: true
-  held_result: true
-  held_stop: true
 deny_tools:
   - write
   - chmod

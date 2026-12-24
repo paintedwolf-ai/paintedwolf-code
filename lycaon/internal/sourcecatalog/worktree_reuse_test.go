@@ -73,11 +73,11 @@ func TestSubrootInvalidationMappingAndCollectionRefusal(t *testing.T) {
 	if req.Empty() {
 		t.Fatal("expected non-empty requirement")
 	}
-	if !c.Literals.CanPrune(root.Path, req, entry) || !c.Literals.CanPruneBytes(root.Path, req, entry, version) {
-		t.Fatal("expected CanPrune and CanPruneBytes true for absent literal")
+	if !c.Literals.CanPruneBytes(root.Path, req, entry, version) {
+		t.Fatal("an absent literal must exclude the file")
 	}
 	c.InvalidateRoot(subRoot, "item.go")
-	if c.Literals.CanPrune(root.Path, req, entry) {
+	if c.Literals.CanPruneBytes(root.Path, req, entry, version) {
 		t.Fatal("expected subroot invalidation to drop cached literal bloom")
 	}
 }

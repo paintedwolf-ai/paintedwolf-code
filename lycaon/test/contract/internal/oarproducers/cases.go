@@ -471,7 +471,6 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Facts: []string{
 					"paintedwolf.python_outside_read_route",
 					"paintedwolf.python_outside_route_command",
-					"paintedwolf.python_outside_route_read",
 				},
 				Values: p.outsideRoutes,
 			})

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tokenest"
 )
 
 func TestBuildMaterialReturnsImmediatePreviewAndBoundedPrompt(t *testing.T) {
@@ -34,7 +34,7 @@ func TestBuildMaterialReturnsImmediatePreviewAndBoundedPrompt(t *testing.T) {
 	if strings.Contains(material.Prompt, `"type":"evidence"`) {
 		t.Fatalf("prompt still spends context on navigation metadata: %s", material.Prompt)
 	}
-	if got := summarize.DefaultCaps().EstimateTokens(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
+	if got := tokenest.EstimateDefault(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
 		t.Fatalf("prompt estimate = %d, budget = %d", got, cfg.Material.PromptBudgetTokens)
 	}
 }
@@ -120,7 +120,7 @@ func TestBuildMaterialSamplesDeclarationsAcrossWholeFile(t *testing.T) {
 	if len(material.Locations) != cfg.Material.OutlineSymbols || material.Locations[len(material.Locations)-1].Name != "Function49" {
 		t.Fatalf("locations do not match the bounded whole-file inventory: %+v", material.Locations)
 	}
-	if got := summarize.DefaultCaps().EstimateTokens(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
+	if got := tokenest.EstimateDefault(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
 		t.Fatalf("whole-file prompt estimate = %d, budget = %d", got, cfg.Material.PromptBudgetTokens)
 	}
 }
@@ -140,7 +140,7 @@ func TestBuildMaterialBudgetsLongDeclarationInventory(t *testing.T) {
 	if !strings.Contains(material.Prompt, `"omitted_declarations":`) {
 		t.Fatalf("long declaration inventory was not bounded: %s", material.Prompt)
 	}
-	if got := summarize.DefaultCaps().EstimateTokens(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
+	if got := tokenest.EstimateDefault(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
 		t.Fatalf("long declaration prompt estimate = %d, budget = %d", got, cfg.Material.PromptBudgetTokens)
 	}
 }
@@ -165,7 +165,7 @@ func TestBuildMaterialBoundsMinifiedHeader(t *testing.T) {
 
 	material, err := BuildMaterial(context.Background(), Input{Path: "bundle.js", Presentation: "current", Source: source, SourceSHA256: "sha"}, cfg)
 	testutil.FailErr(t, "build material", err)
-	if got := summarize.DefaultCaps().EstimateTokens(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
+	if got := tokenest.EstimateDefault(material.Prompt); got > cfg.Material.PromptBudgetTokens+100 {
 		t.Fatalf("minified prompt estimate = %d, budget = %d", got, cfg.Material.PromptBudgetTokens)
 	}
 	if !strings.Contains(material.Prompt, "…") {

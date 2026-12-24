@@ -41,9 +41,6 @@ const LoaderTool = "request_tools"
 // ProgramTool runs native programs.
 const ProgramTool = "command"
 
-// ReadTool reads a file the host can reach.
-const ReadTool = "read"
-
 // Status classifies how a tool can enter the reader's next call.
 type Status uint8
 
@@ -207,6 +204,20 @@ func (r Request) CommandReadsFiles() bool {
 		}
 	}
 	return false
+}
+
+// CanCall reports whether this request can perform tool. The catalog answers for
+// an operation that runs only through command, so an extension tool with the
+// same name does not.
+func (r Request) CanCall(tool string) bool {
+	if tool == "read" {
+		return r.CommandReadsFiles()
+	}
+	forms, isOperation := toolcontract.RetiredCommandForms(tool)
+	if !isOperation {
+		return r.Status(tool) == Callable
+	}
+	return len(forms) > 0 && r.Program(forms[0]) || len(forms) == 0 && r.Program(tool)
 }
 
 // Known reports whether this value describes an actual request.
@@ -518,10 +529,7 @@ func (reach Request) CanReadOutputFile() bool {
 	if reach.outputAreaSet && !reach.hasOutputArea {
 		return false
 	}
-	if reach.Status("read") == Callable || reach.Status("python") == Callable {
-		return true
-	}
-	return reach.CommandReadsFiles()
+	return reach.Status("python") == Callable || reach.CommandReadsFiles()
 }
 
 // CanReadScratchFile reports whether an offered reader can read session scratch

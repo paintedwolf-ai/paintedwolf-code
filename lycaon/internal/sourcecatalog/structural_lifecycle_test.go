@@ -12,7 +12,7 @@ import (
 
 func TestStructuralDrainClosesUnpinnedHeadWhileKeepingPinnedPredecessor(t *testing.T) {
 	store := checkpointTestStore(t)
-	store.stores.trees = map[string]projectionStore{"lifecycle": store}
+	store.stores.trees = map[string]*indexStore{"lifecycle": store}
 	t.Cleanup(func() { testutil.FailErr(t, "drain lifecycle catalog", store.stores.Drain(t.Context())) })
 	first, firstSegment, firstPage := lifecycleGeneration(t, store, 1)
 	store.mu.Lock()
@@ -67,7 +67,7 @@ func TestClearTreeStoresLeavesPinnedSpilledGenerationReadable(t *testing.T) {
 	releases := store.installStructureLocked(generation)
 	store.mu.Unlock()
 	releases.run()
-	catalog.Trees.trees = map[string]projectionStore{"spill": store}
+	catalog.Trees.trees = map[string]*indexStore{"spill": store}
 	pin, err := store.retainGeneration(generation.id, false)
 	testutil.FailErr(t, "pin spilled generation", err)
 	defer pin.Release()

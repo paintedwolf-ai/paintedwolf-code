@@ -270,7 +270,7 @@ func TestProfileDisclosesMissingUsage(t *testing.T) {
 	missing, err := json.Marshal(record)
 	testutil.FailErr(t, "encode missing usage", err)
 	testutil.FailErr(t, "retain failed call", os.WriteFile(path, append(body, append(missing, '\n')...), 0o600))
-	profile, err := ProfileFromCaptureSession(capture, "s")
+	profile, err := ProfileFromCaptureSession(t.Context(), capture, "s")
 	testutil.FailErr(t, "profile incomplete usage", err)
 	if profile.TokenSpend.PromptTokens != 22 || profile.TokenSpend.MissingUsageCalls != 1 {
 		t.Fatalf("missing usage silently treated as free: %+v", profile.TokenSpend)

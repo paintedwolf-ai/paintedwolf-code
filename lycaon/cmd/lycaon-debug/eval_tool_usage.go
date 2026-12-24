@@ -43,7 +43,7 @@ func runEvalToolUsage(args []string) error {
 
 	var profile toolusage.Profile
 	if flags.from != "" {
-		profile, err = toolusage.ProfileFromCaptureDir(flags.from)
+		profile, err = toolusage.ProfileFromCaptureDir(context.Background(), flags.from)
 		if err != nil {
 			return err
 		}

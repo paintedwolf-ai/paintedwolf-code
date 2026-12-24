@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,11 +26,7 @@ type pathCreditLedger struct {
 
 func pathCreditRead(t *testing.T, handle, path string) evidence.Record {
 	t.Helper()
-	obs, err := evidence.ConfirmNumberedWindow(path, "1\tpackage app\n2\tfunc Run() bool { return true }\n3\t", "resp-"+handle, "deliv-"+handle)
-	testutil.FailErr(t, "ConfirmNumberedWindow", err)
-	rec := obs.Record()
-	rec.Handle = handle
-	return rec
+	return evidencetest.NumberedRead(t, handle, path, 1, "package app", "func Run() bool { return true }", "")
 }
 
 func pathCreditLedgers(t *testing.T) map[string]pathCreditLedger {

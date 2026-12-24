@@ -5,8 +5,8 @@ func (c *TreeStores) invalidateContent(rootPath string) {
 	c.mu.Lock()
 	var stores []*indexStore
 	for _, store := range c.trees {
-		if index, ok := store.(*indexStore); ok && cleanAbs(index.root.Path) == rootPath {
-			stores = append(stores, index)
+		if cleanAbs(store.root.Path) == rootPath {
+			stores = append(stores, store)
 		}
 	}
 	c.mu.Unlock()

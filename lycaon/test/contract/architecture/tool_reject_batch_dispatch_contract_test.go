@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -24,12 +23,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
-type fullHeldRegistry struct{}
-
-func (fullHeldRegistry) Run(context.Context, heldcall.Spec, heldcall.Func) (heldcall.Outcome, error) {
-	return heldcall.Outcome{}, &heldcall.CapacityError{Limit: 1}
-}
-
 func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	limits := settings.ApplyDerivedSessionLimits(settings.DefaultSessionLimits(), llm.CappedSessionLimits(compaction.DefaultCompactionConfig()))
@@ -38,9 +31,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 	handler := func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return strings.Repeat("x", limits.MaxToolSpillBytes+1), nil
 	}
-	for _, name := range []string{"read", "git_show"} {
-		contractcheck.FailErr(t, "register "+name, reg.Register(name, handler))
-	}
+	contractcheck.FailErr(t, "register read", reg.Register("read", handler))
 	hints, err := guidance.LoadHintConfigStock()
 	contractcheck.FailErr(t, "load refusal guidance", err)
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
@@ -50,7 +41,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 				return limits
 			},
 		},
-		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
+		Tools: promptloop.ToolsDeps{PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
 			return policycode.Resolve(id)
 		}},
 		Projection: promptloop.ProjectionDeps{
@@ -84,7 +75,6 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		{"read", policycode.ToolNotOffered.String(), binding, promptloop.ContractTurn{OfferedTools: turn.TurnOfferedToolNames}, "", dispatch("if bindingDenial")},
 		{"write", policycode.CoordinatorOrchestrateWriteDenied.String(), pkg + ".turnDenialCode", promptloop.ContractTurn{Plan: plan, OfferedTools: plan.ImmediateNames()}, surface.SurfaceImplementDispatch, nil},
 		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}, "", nil},
-		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}, "", nil},
 		{"read", policycode.ToolResultTooLarge.String(), "(*" + pkg + ".toolBatch).fitMeasuredToolOutput", promptloop.ContractTurn{}, "", nil},
 	} {
 		sess := &api.Session{ID: tc.code, AgentType: orchestration.ProfileCoordinator, Posture: api.SessionPostureBuild}

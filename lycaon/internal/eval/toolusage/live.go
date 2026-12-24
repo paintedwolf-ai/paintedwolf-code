@@ -98,7 +98,7 @@ func RunLive(ctx context.Context, opts LiveOptions) (Profile, error) {
 				return Profile{}, fmt.Errorf("run %d task %q: %w", run+1, task.ID, err)
 			}
 		}
-		prof, err := ProfileFromCaptureSessions(captureDir, rootSessionIDs)
+		prof, err := ProfileFromCaptureSessions(ctx, captureDir, rootSessionIDs)
 		if err != nil {
 			return Profile{}, fmt.Errorf("run %d profile capture: %w", run+1, err)
 		}

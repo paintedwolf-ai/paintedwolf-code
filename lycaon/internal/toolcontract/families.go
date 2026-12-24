@@ -12,7 +12,6 @@ type ResourcePresence struct {
 	CommandJobs bool
 	Terminals   bool
 	Pages       bool
-	HeldCalls   bool
 	Watches     bool
 }
 
@@ -128,9 +127,6 @@ func Implied(presence ResourcePresence) []string {
 	}
 	if presence.Pages {
 		facts = append(facts, nativemanifest.ResourceFactPages)
-	}
-	if presence.HeldCalls {
-		facts = append(facts, nativemanifest.ResourceFactHeldCalls)
 	}
 	if presence.Watches {
 		facts = append(facts, nativemanifest.ResourceFactWatches)

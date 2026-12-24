@@ -122,8 +122,7 @@ func (c MessageDietClass) SkipOversizedChunk(content string) bool {
 	case evidence.TranscriptDietShapeBounded:
 		return tokenest.EstimateDefault(content) < boundedReadTokenCeiling
 	case evidence.TranscriptDietAnchorResidue:
-		// Wire-fitted summarize packs stay inline; spill only above pack.wire_budget_tokens.
-		return tokenest.EstimateDefault(content) <= summarizeCommitInlineCeiling()
+		return tokenest.EstimateDefault(content) <= summarizePackInlineTokens
 	default:
 		return false
 	}

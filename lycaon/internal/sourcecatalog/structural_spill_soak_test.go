@@ -126,7 +126,7 @@ func TestStressStructuralSpillConvergence(t *testing.T) {
 	}
 	for i, s := range stores {
 		testutil.FailErr(t, "close view before joining root drain", views[i].Close())
-		s.stores.trees = map[string]projectionStore{"test": s}
+		s.stores.trees = map[string]*indexStore{"test": s}
 		testutil.FailErr(t, "drain retained root", s.stores.Drain(t.Context()))
 		checkCoverage(t, pins[i].value, int64(i+1), true)
 		checkCoverage(t, partial[i].value, int64(i+1+roots), false)

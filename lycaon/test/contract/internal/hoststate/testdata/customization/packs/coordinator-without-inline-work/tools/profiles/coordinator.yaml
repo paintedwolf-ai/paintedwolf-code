@@ -33,8 +33,6 @@ tools:
   wait: sticky
   web_search: sticky
   fetch_url: sticky
-  held_result: true
-  held_stop: true
   skills_read: sticky
   mcp_*: true
   render_view: sticky

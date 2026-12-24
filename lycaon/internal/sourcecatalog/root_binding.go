@@ -37,8 +37,7 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		for treeKey, store := range c.trees {
-			core := store.core()
-			if keys[rootBinding{core.projectID, filepath.Clean(core.root.Path)}] && core.retired {
+			if keys[rootBinding{store.projectID, filepath.Clean(store.root.Path)}] && store.retired {
 				delete(c.trees, treeKey)
 			}
 		}

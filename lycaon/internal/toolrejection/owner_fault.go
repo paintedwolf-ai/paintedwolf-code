@@ -11,10 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ConfinementUnavailableCode refuses an action whose required sandbox cannot
-// be applied on this host.
-const ConfinementUnavailableCode = "CONFINEMENT_UNAVAILABLE"
-
 // OwnerFault types an owner error that carries no code, so a failed effect
 // always settles with a stated reason. It returns nil for errors that already
 // settle on their own terms: typed refusals, producer domain failures and

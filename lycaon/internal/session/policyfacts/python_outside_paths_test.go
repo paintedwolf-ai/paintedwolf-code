@@ -220,27 +220,19 @@ func assertPythonOutsideFoldersDisplay(t *testing.T) {
 
 func assertPythonOutsideReadRouteSelection(t *testing.T) {
 	t.Helper()
-	cmdWithCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
-		return name == "cat"
-	}))
-	if got := pythonOutsideReadRoute(cmdWithCat); got != oar.PythonOutsideReadRouteCommand {
-		t.Fatalf("command+cat route = %q, want %q", got, oar.PythonOutsideReadRouteCommand)
-	}
-
-	cmdWithoutCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
-		return name == "python3"
-	}))
-	if got := pythonOutsideReadRoute(cmdWithoutCat); got != oar.PythonOutsideReadRouteRead {
-		t.Fatalf("command without cat + read route = %q, want %q", got, oar.PythonOutsideReadRouteRead)
-	}
-
-	readOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"read"}))
-	if got := pythonOutsideReadRoute(readOnly); got != oar.PythonOutsideReadRouteRead {
-		t.Fatalf("read route = %q, want %q", got, oar.PythonOutsideReadRouteRead)
-	}
-
-	attachOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"python"}))
-	if got := pythonOutsideReadRoute(attachOnly); got != oar.PythonOutsideReadRouteAttach {
-		t.Fatalf("attach route = %q, want %q", got, oar.PythonOutsideReadRouteAttach)
+	// An extension tool named read gives no route of its own.
+	for _, tc := range []struct {
+		tools   []string
+		program string
+		want    oar.PythonOutsideReadRoute
+	}{
+		{[]string{"command"}, "cat", oar.PythonOutsideReadRouteCommand},
+		{[]string{"command", "read"}, "python3", oar.PythonOutsideReadRouteAttach},
+		{[]string{"python"}, "cat", oar.PythonOutsideReadRouteAttach},
+	} {
+		request := toolreach.Offered(tc.tools).WithPrograms(func(name string) bool { return name == tc.program })
+		if got := pythonOutsideReadRoute(toolreach.WithRequest(t.Context(), request)); got != tc.want {
+			t.Fatalf("tools %v with %s: route = %q, want %q", tc.tools, tc.program, got, tc.want)
+		}
 	}
 }

@@ -53,18 +53,16 @@ func (c *CoherenceTracker) RecordTrunkChange(ev TrunkChangeEvent) []Invalidation
 }
 
 // RecordWorkerMutation records a worker-initiated mutation through the mount and dispatches
-// immediate cache invalidations for negative lookups, same-size changes, and directory listings.
+// immediate cache invalidations for names, attributes and directory listings.
 func (c *CoherenceTracker) RecordWorkerMutation(qpath layeredfs.QualifiedPath, kind TrunkChangeKind) []InvalidationEvent {
 	t := c.tr
 	qpath = normalizeQPath(qpath)
 	t.mu.Lock()
-	_, wasNegative := t.store.negativeLookups[qpath]
-	delete(t.store.negativeLookups, qpath)
 	gen := rootGenLocked(t, qpath.RootID)
 	var events []InvalidationEvent
 	if t.facts.SupportsInvalidation {
 		parentDir, childName := splitParentAndName(qpath)
-		if (wasNegative || kind == TrunkCreate) && t.facts.SupportsNegativeLookupInvalidation {
+		if kind == TrunkCreate && t.facts.SupportsNegativeLookupInvalidation {
 			events = append(events, InvalidationEvent{
 				Kind:             InvalidateNegativeName,
 				ViewID:           t.viewID,

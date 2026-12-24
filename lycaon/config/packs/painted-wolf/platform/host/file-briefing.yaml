@@ -28,6 +28,7 @@ material:
   minimum_pack_tokens: 200
   header_lines: 48
   symbol_window_lines: 14
+  ranked_share_pct: 25 # budget share for ranking declarations before quoting source
   outline_symbols: 32
 
 generation:

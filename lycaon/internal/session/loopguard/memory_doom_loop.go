@@ -55,8 +55,6 @@ type MemoryDoomLoopGuard struct {
 	pageTarget func(sessionID, pageID string) string
 	// states counts responses with identical invocations per session.
 	states scopedstore.LRU[map[string]*doomLoopState]
-	// fruitless groups empty searches by question across scope changes.
-	fruitless scopedstore.LRU[map[string]int]
 	// codeRuns counts rejected responses by tool and code across argument changes.
 	codeRuns scopedstore.LRU[map[string]rejectedResponses]
 	// effects distinguishes repetition from calls made after another mutation.
@@ -337,41 +335,4 @@ func (g *MemoryDoomLoopGuard) recordCodeRejectLocked(sessionID, responseID, tool
 	entry[responseID] = struct{}{}
 	totals[key] = entry
 	g.codeRuns.Store(sessionID, totals)
-}
-
-// RecordSearchOutcome counts fruitless searches by question, excluding scope changes.
-func (g *MemoryDoomLoopGuard) RecordSearchOutcome(ctx context.Context, sessionID, tool string, args map[string]any, foundMaterial bool) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	question, ok := doomLoopQuestionKey(tool, args)
-	if !ok {
-		return 0, nil
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	runs, ok := g.fruitless.Load(sessionID)
-	if !ok || runs == nil {
-		runs = make(map[string]int)
-	}
-	if foundMaterial {
-		delete(runs, question)
-		g.fruitless.Store(sessionID, runs)
-		return 0, nil
-	}
-	runs[question]++
-	g.fruitless.Store(sessionID, runs)
-	return runs[question], nil
-}
-
-// FruitlessSearchRun reads the question's current count without recording an attempt.
-func (g *MemoryDoomLoopGuard) FruitlessSearchRun(sessionID, tool string, args map[string]any) int {
-	question, ok := doomLoopQuestionKey(tool, args)
-	if !ok {
-		return 0
-	}
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	runs, _ := g.fruitless.Load(sessionID)
-	return runs[question]
 }

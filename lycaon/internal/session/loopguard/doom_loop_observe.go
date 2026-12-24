@@ -48,23 +48,6 @@ func ObserveDoomLoopRepeat(gc *oar.GuardContext, count int, tool, repeatedCode s
 	gc.PutRejectData(policycode.DoomLoopRepeat.String(), data)
 }
 
-// ObserveFruitlessSearch publishes the consecutive-fruitless-search run for the
-// question the current args ask. run is the count the guard returned; tool and
-// pattern go into the reject data so the banner can name what came up empty.
-func ObserveFruitlessSearch(gc *oar.GuardContext, run int, tool, pattern string) {
-	if gc == nil || run <= 0 {
-		return
-	}
-	gc.Invocation.Tool = tool
-	gc.DeriveToolClassFacts()
-	gc.SetFruitlessSearchRun(int64(run))
-	gc.PutRejectData(policycode.DoomLoopFruitlessSearch.String(), map[string]any{
-		"tool":    tool,
-		"pattern": pattern,
-		"count":   run,
-	})
-}
-
 // ObserveDoomLoopWarn publishes soft doom-loop warn facts.
 func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool string, args map[string]any) {
 	if gc == nil {

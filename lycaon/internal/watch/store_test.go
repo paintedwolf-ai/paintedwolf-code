@@ -92,25 +92,25 @@ func TestSelectOrParkImmediateParkAndTerminalReceiptReference(t *testing.T) {
 		t.Fatalf("expected parked lease, got %+v", parked)
 	}
 
-	matches, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
+	completed, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "occ-cmd-1",
 		Handle:       "cmd-1",
 		Outcome:      "satisfied",
 		Report:       "exit=0",
 	})
 	testutil.FailErr(t, "record process done", err)
-	if len(matches) != 1 || len(woke) != 1 || woke[0].lease.ID != parked.Lease.ID {
-		t.Fatalf("expected parked lease to settle once: matches=%d woke=%+v", len(matches), woke)
+	if len(completed.Matches) != 1 || len(woke) != 1 || woke[0].lease.ID != parked.Lease.ID {
+		t.Fatalf("expected parked lease to settle once: matches=%d woke=%+v", len(completed.Matches), woke)
 	}
 
 	// Duplicate producer occurrence is ignored.
-	dup, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
+	dup, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: "occ-cmd-1",
 		Handle:       "cmd-1",
 		Outcome:      "satisfied",
 	})
 	testutil.FailErr(t, "record duplicate process done", err)
-	if len(dup) != 0 {
+	if len(dup.Matches) != 0 {
 		t.Fatalf("duplicate occurrence matched: %+v", dup)
 	}
 
@@ -254,7 +254,7 @@ func TestProcessWatchEvidenceIsIndependentOfRegistrationTiming(t *testing.T) {
 		})
 		testutil.FailErr(t, "register watch", err)
 		if !done {
-			_, err := store.RecordProcessDone(t.Context(), owner.SessionID, fact)
+			_, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, fact)
 			testutil.FailErr(t, "complete after registration", err)
 		}
 		got, err := store.SelectOrPark(t.Context(), SelectRequest{Owner: owner, Handles: []string{rcpt.Handle}})

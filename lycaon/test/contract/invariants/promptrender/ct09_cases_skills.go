@@ -365,7 +365,6 @@ func coordinatorResourcePresenceForCase(tools map[string]int) toolcontract.Resou
 	return toolcontract.ResourcePresence{
 		CommandJobs: wantsAny(toolcontract.ResourcePresence{CommandJobs: true}),
 		Terminals:   wantsAny(toolcontract.ResourcePresence{Terminals: true}),
-		HeldCalls:   wantsAny(toolcontract.ResourcePresence{HeldCalls: true}),
 		Watches:     wantsAny(toolcontract.ResourcePresence{Watches: true}),
 	}
 }

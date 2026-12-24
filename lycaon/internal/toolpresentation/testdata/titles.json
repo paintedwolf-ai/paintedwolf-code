@@ -27,7 +27,7 @@
     "args": {
       "handle": "held-2"
     },
-    "title": "Held tool call"
+    "title": "Output from a command"
   },
   {
     "tool": "preview_overlay",
@@ -245,7 +245,7 @@
     "args": {
       "handle": "held-1"
     },
-    "title": "Held tool call"
+    "title": "Command process"
   },
   {
     "tool": "delete",

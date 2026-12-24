@@ -55,7 +55,7 @@ func (m *Projection) Build() promptloop.ProjectionDeps {
 			m.Stash.Put(sessionID, toolCallID, code, content)
 		}
 		if m != nil {
-			m.Rejections.RecordForChild(ctx, sessionID, code, content, facts)
+			m.Rejections.RecordForChild(ctx, sessionID, code, facts)
 		}
 	}
 	deps.AnnouncePendingToolAsk = func(ctx context.Context, sessionID string) {

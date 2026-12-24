@@ -38,7 +38,7 @@ func TestContentFactsFollowFilesAcrossSearchScopes(t *testing.T) {
 				learned++
 			}
 			for _, require := range []litprefilter.Requirement{litprefilter.AnyOf("unrelated-absent-token"), litprefilter.AllOf("other-missing-value", "never-present")} {
-				if !catalog.Literals.CanPruneBytes(root, require, entry, version) || !catalog.Literals.CanPrune(root, require, entry) {
+				if !catalog.Literals.CanPruneBytes(root, require, entry, version) {
 					t.Fatalf("current facts unavailable for %s", path)
 				}
 			}

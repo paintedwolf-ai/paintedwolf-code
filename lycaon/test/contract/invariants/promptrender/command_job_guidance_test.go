@@ -9,14 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -41,7 +39,7 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 		block := inject.RenderCommandJobsBlock(
 			t.Context(), prompts.NewInjectRenderer(s.Engine()),
 			rep.auth.Reader, rep.auth.Schemas["wait"],
-			"sess-worker-job", jobs, nil, jobClock, "worker:"+rep.workerState.AgentID,
+			"sess-worker-job", jobs, jobClock, "worker:"+rep.workerState.AgentID,
 		)
 		if strings.TrimSpace(block) == "" {
 			return nil
@@ -216,19 +214,14 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 	}
 	implementer := pickWorkerRep(t, workerStates, "implementer", api.SessionPostureBuild)
 	injR := prompts.NewInjectRenderer(s.Engine())
-	held := []heldcall.Running{{Handle: "held-1", Tool: "command", Elapsed: 8 * time.Second}}
 	for _, rep := range []jobWaitAuthorityRep{callableRep, implementer} {
 		surface := "coordinator"
 		if rep.isWorker {
 			surface = "worker:" + rep.workerState.AgentID
 		}
-		runBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-stop", fixedJobSnapshots(occRunning, jobClock), nil, jobClock, surface)
+		runBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-stop", fixedJobSnapshots(occRunning, jobClock), jobClock, surface)
 		if got, want := len(parsedCallsForTool(s.Names, []string{runBlock}, "command_stop")) > 0, slices.Contains(rep.auth.Offered, "command_stop"); got != want {
 			t.Errorf("%s: command_stop call=%t, offered=%t", rep.label, got, want)
-		}
-		heldBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-held", nil, held, jobClock, surface)
-		if got, want := len(parsedCallsForTool(s.Names, []string{heldBlock}, "held_result")) > 0, slices.Contains(rep.auth.Offered, "held_result"); got != want {
-			t.Errorf("%s: held_result call=%t, offered=%t", rep.label, got, want)
 		}
 	}
 }

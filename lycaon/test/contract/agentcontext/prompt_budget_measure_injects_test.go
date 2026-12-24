@@ -163,11 +163,11 @@ func measureCoordinatorInjectBlock(
 		if spec.ID == "worker_command_jobs" {
 			workerReader, err := prompts.DeclaredReader(nil, "implement")
 			contractcheck.FailErr(t, "DeclaredReader worker_command_jobs", err)
-			return inject.RenderCommandJobsBlock(ctx, renderer, workerReader, waitSchema, "sess-inject-test", jobs, nil, now, "worker")
+			return inject.RenderCommandJobsBlock(ctx, renderer, workerReader, waitSchema, "sess-inject-test", jobs, now, "worker")
 		}
 		fullReader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
 		contractcheck.FailErr(t, "DeclaredReader command_jobs", err)
-		direct := inject.RenderCommandJobsBlock(ctx, renderer, fullReader, waitSchema, "sess-inject-test", jobs, nil, now, "coordinator")
+		direct := inject.RenderCommandJobsBlock(ctx, renderer, fullReader, waitSchema, "sess-inject-test", jobs, now, "coordinator")
 		floorPlan, err := prompts.CompileSurfacePlan("implement_investigate", 1)
 		contractcheck.FailErr(t, "CompileSurfacePlan command_jobs", err)
 		profiles, err := sandbox.LoadToolProfiles()
@@ -183,7 +183,7 @@ func measureCoordinatorInjectBlock(
 			Offered:   (floorPlan.Promote("wait")).ImmediateNames(),
 		})
 		contractcheck.FailErr(t, "NewReader floor command_jobs", err)
-		deferred := inject.RenderCommandJobsBlock(ctx, renderer, floorReader, waitSchema, "sess-inject-test", jobs, nil, now, "coordinator")
+		deferred := inject.RenderCommandJobsBlock(ctx, renderer, floorReader, waitSchema, "sess-inject-test", jobs, now, "coordinator")
 		if len(deferred) > len(direct) {
 			return deferred
 		}

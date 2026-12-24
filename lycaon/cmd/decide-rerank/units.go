@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,35 +62,46 @@ func runHarvest(ctx context.Context, args []string) error {
 	if *repo == "" || *name == "" || *out == "" {
 		return errors.New("harvest needs --repo, --name, and --out")
 	}
-	var subpaths []string
+	var folders []string
 	for _, dir := range strings.Split(*include, ",") {
 		if dir = strings.TrimSpace(dir); dir != "" {
-			subpaths = append(subpaths, dir)
+			folders = append(folders, path.Clean(filepath.ToSlash(dir)))
 		}
 	}
-	units, stats, err := harvestUnits(ctx, *repo, *name, subpaths, *maxFiles)
+	units, files, err := harvestUnits(ctx, *repo, *name, folders, *maxFiles)
 	if err != nil {
 		return err
 	}
 	if err := writeJSONL(*out, units); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "harvested %d units from %d files (%s)\n", len(units), stats.FilesScanned, *name)
+	fmt.Fprintf(os.Stderr, "harvested %d units from %d files (%s)\n", len(units), files, *name)
 	return nil
 }
 
-func harvestUnits(ctx context.Context, root, name string, subpaths []string, maxFiles int) ([]unit, repomap.SourceWalkStats, error) {
-	var units []unit
-	stats, err := repomap.WalkSourceFiles(ctx, repomap.SourceWalkOptions{
-		Root: root, Subpaths: subpaths, Recursive: true, MaxFiles: maxFiles, MaxFileBytes: harvestFileBytes,
+func harvestUnits(ctx context.Context, root, name string, folders []string, maxFiles int) (units []unit, files int, err error) {
+	_, err = repomap.WalkSourceFiles(ctx, repomap.SourceWalkOptions{
+		Root: root, MaxFiles: maxFiles, MaxFileBytes: harvestFileBytes, PathIncluded: withinFolders(folders),
 	}, func(rel, abs string) error {
+		files++
 		units = append(units, fileUnits(ctx, name, rel, abs)...)
 		return ctx.Err()
 	})
 	if err != nil {
-		return nil, stats, fmt.Errorf("walk %s: %w", root, err)
+		return nil, files, fmt.Errorf("walk %s: %w", root, err)
 	}
-	return units, stats, nil
+	return units, files, nil
+}
+
+// withinFolders admits the named folders and the way down to them. No names
+// admit the whole root.
+func withinFolders(folders []string) func(rel string, isDir bool) bool {
+	return func(rel string, isDir bool) bool {
+		return len(folders) == 0 || slices.ContainsFunc(folders, func(folder string) bool {
+			return folder == "." || rel == folder || strings.HasPrefix(rel, folder+"/") ||
+				isDir && (rel == "." || strings.HasPrefix(folder, rel+"/"))
+		})
+	}
 }
 
 // fileUnits returns a file's rankable definitions. A file that cannot be read

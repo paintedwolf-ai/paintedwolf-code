@@ -347,17 +347,6 @@ func (gc *GuardContext) SetCodeRejectResponses(n int64) {
 	gc.Counters.CodeRejectResponses = n
 }
 
-// SetFruitlessSearchRun records the host-observed consecutive-fruitless-search
-// run as the fruitless_search_run fact.
-func (gc *GuardContext) SetFruitlessSearchRun(n int64) {
-	if gc == nil {
-		return
-	}
-	gc.lazy.mu.Lock()
-	defer gc.lazy.mu.Unlock()
-	gc.Counters.FruitlessSearchRun = n
-}
-
 // SetRepeatCount records an authoritative host repeat count.
 func (gc *GuardContext) SetRepeatCount(n int64) {
 	if gc == nil {

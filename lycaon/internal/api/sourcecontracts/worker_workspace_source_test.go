@@ -391,7 +391,7 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 	})
 }
 
-func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testing.T) {
+func TestMountedWorkerReadRecordsNoObservations(t *testing.T) {
 	srv, p, sess, primary, branchRoot, _, workspaceKey := setupWorkerSourceFixture(t)
 	rootID := p.Roots[0].ID
 	testutil.FailErr(t, "write trunk file", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package trunk\n"), 0o644))
@@ -399,9 +399,6 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 	testutil.FailErr(t, "write worker png", os.WriteFile(filepath.Join(branchRoot, "img.png"), tinyPNG, 0o644))
 
 	roots := []layeredfs.RootSpec{{ID: rootID, Label: p.Roots[0].Label, TrunkPath: primary, IsPrimary: true}}
-	core, err := layeredfs.New(layeredfs.Config{ViewID: "view-h4", BackingDir: t.TempDir(), Roots: roots})
-	testutil.FailErr(t, "new core", err)
-	t.Cleanup(func() { _ = core.ReleaseView() })
 	tracker, err := observation.NewTracker(observation.TrackerConfig{
 		ViewID: "view-h4",
 		Facts: observation.VisibilityFacts{
@@ -413,11 +410,10 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 		},
 	})
 	testutil.FailErr(t, "new tracker", err)
-	engine, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID: "view-h4", Roots: roots, MountedRootPaths: map[string]string{rootID: branchRoot},
-		BackingDir: t.TempDir(), Core: core, Tracker: tracker,
-	})
-	testutil.FailErr(t, "new engine", err)
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "view-h4", BackingDir: t.TempDir(), Roots: roots, ObservationSink: tracker})
+	testutil.FailErr(t, "new core", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	engine := consumer.NewEngine(consumer.EngineConfig{Core: core, ViewPaths: []string{branchRoot}})
 	t.Cleanup(func() { consumer.UnregisterEngine(engine) })
 
 	// Issue hits, misses, and raw reads against the mounted worker workspace.
@@ -442,37 +438,10 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 	if obs := len(tracker.Observations()); obs != 0 {
 		t.Fatalf("human reads polluted worker observations: count=%d", obs)
 	}
-	// Prove zero negative lookups via the existing production CoherenceTracker
-	// reader embedded on Tracker: RecordWorkerMutation(TrunkWriteInPlace) emits
-	// InvalidateNegativeName if and only if the path was recorded as a negative lookup.
-	for _, missingPath := range []string{"does-not-exist.go", "missing.png"} {
-		events := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: missingPath}, observation.TrunkWriteInPlace)
-		for _, ev := range events {
-			if ev.Kind == observation.InvalidateNegativeName {
-				t.Fatalf("human miss for %q polluted worker negative lookups: %+v", missingPath, ev)
-			}
-		}
-	}
-
-	// Positive control (H4): prove the tracker is wired and records observations
-	// and negative lookups when the agent itself reads through ReadEvidence.
-	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "app.go"}); err != nil {
-		t.Fatalf("agent ReadEvidence(app.go) failed: %v", err)
-	}
-	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}); err == nil {
-		t.Fatal("agent ReadEvidence(agent-missing.go) unexpectedly succeeded")
-	}
-	if obs := len(tracker.Observations()); obs != 1 {
-		t.Fatalf("positive control: agent ReadEvidence observations = %d, want 1", obs)
-	}
-	negEvents := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}, observation.TrunkWriteInPlace)
-	negCount := 0
-	for _, ev := range negEvents {
-		if ev.Kind == observation.InvalidateNegativeName {
-			negCount++
-		}
-	}
-	if negCount != 1 {
-		t.Fatalf("positive control: agent ReadEvidence negative lookup invalidations = %d, want 1 (events=%+v)", negCount, negEvents)
+	// The tracker is wired: a read through the worker's own view is recorded.
+	_, err = core.ReadFile(layeredfs.QualifiedPath{RootID: rootID, Rel: "app.go"})
+	testutil.FailErr(t, "worker read", err)
+	if obs := len(tracker.Observations()); obs == 0 {
+		t.Fatal("a worker read recorded no observation")
 	}
 }

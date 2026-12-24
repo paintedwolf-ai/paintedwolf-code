@@ -14,7 +14,7 @@ import (
 func TestStressStructuralDirectoryMetadataBeyondResidentThreshold(t *testing.T) {
 	const directories = (128<<20)/256 + 1
 	store := checkpointTestStore(t)
-	store.stores.trees = map[string]projectionStore{"large-directories": store}
+	store.stores.trees = map[string]*indexStore{"large-directories": store}
 	t.Cleanup(func() { testutil.FailErr(t, "drain large directory fixture", store.stores.Drain(t.Context())) })
 	builder, err := newStructuralBuilder(store, nil)
 	testutil.FailErr(t, "create large directory builder", err)

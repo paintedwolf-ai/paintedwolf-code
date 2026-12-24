@@ -616,8 +616,8 @@ func resolveCoordinatorSeed(
 		id += "/bind=" + seed.binding.WorkflowID + ":" + seed.binding.PhaseID
 	}
 	if seed.resources != (toolcontract.ResourcePresence{}) {
-		id += fmt.Sprintf("/res=j%t,t%t,h%t,w%t,p%t",
-			seed.resources.CommandJobs, seed.resources.Terminals, seed.resources.HeldCalls,
+		id += fmt.Sprintf("/res=j%t,t%t,w%t,p%t",
+			seed.resources.CommandJobs, seed.resources.Terminals,
 			seed.resources.Watches, seed.resources.Pages)
 	}
 	pyHost, pyClass := PythonHostForClass(seed.pythonHost, len(roots))
