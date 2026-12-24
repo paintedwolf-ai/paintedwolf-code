@@ -102,6 +102,24 @@ func TestSurveyFindsAFileTheMovingListLacks(t *testing.T) {
 	}
 }
 
+// A change that is known but has not reached the catalog yet leaves the list
+// unsettled for every scope: survey finds the new file on the disk.
+func TestSurveyFindsAFileWhoseChangeIsUnderWay(t *testing.T) {
+	for _, scope := range []string{".", "dir"} {
+		t.Run(scope, func(t *testing.T) {
+			catalog, root := watchedCatalog(t)
+			writeInventoryTree(t, root.Path, "dir/late.go")
+			repochange.NotifyWorktreeDebounced(t.Context(), root.Path, []string{"dir/late.go"}, repochange.SourceWatcher)
+
+			inventory, err := sourceInventoryForScope(t.Context(), catalog, root.Path, root, filepath.Join(root.Path, scope))
+			testutil.FailErr(t, "survey", err)
+			if got := inventoryPaths(t, inventory); got["dir/late.go"] == 0 {
+				t.Fatalf("survey = %v, want dir/late.go", got)
+			}
+		})
+	}
+}
+
 // diskBackAfterObserve returns the root to its place once the catalog has answered.
 type diskBackAfterObserve struct {
 	*sourcecatalog.Catalog

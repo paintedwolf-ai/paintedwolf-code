@@ -19,7 +19,7 @@ import (
 )
 
 type sourceInventoryCatalog interface {
-	Current(context.Context, string, []sourcecatalog.Root) sourcecatalog.Snapshot
+	CurrentSettled(context.Context, string, []sourcecatalog.Root) (sourcecatalog.Snapshot, bool)
 	ObserveWithin(context.Context, string, []sourcecatalog.Root, time.Duration) (sourcecatalog.Snapshot, bool, error)
 	BoundaryPath(context.Context, string, string, bool) string
 	ObserveDependencyScope(context.Context, sourcecatalog.Root) (sourcecatalog.Snapshot, error)
@@ -233,9 +233,9 @@ func sourceInventoryForScope(
 	}
 	if base != "." {
 		// Reuse ready parent snapshot to avoid re-crawling subtrees.
-		current := svc.Current(ctx, projectID, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
+		current, settled := svc.CurrentSettled(ctx, projectID, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
 		if current.State == sourcecatalog.StateReady {
-			return reportedInventory(whole, current, current.Refreshing), nil
+			return reportedInventory(whole, current, !settled), nil
 		}
 		// Scoped generations avoid full-root reconciliation when parent is cold.
 		scoped := sourceInventory{catalog: svc, rootPath: root.Path, catalogRoot: root.ID + "\x00" + base, catalogDir: ".", rootID: root.ID, base: base, rebased: true}
@@ -251,15 +251,10 @@ func snapshotInventory(
 	root sourcecatalog.Root,
 	scope sourceInventory,
 ) (sourceInventory, error) {
-	roots := []sourcecatalog.Root{root}
-	snapshot, settled, err := catalog.ObserveWithin(ctx, projectID, roots, safecmd.SurveyCatalogJoin)
+	snapshot, settled, err := catalog.ObserveWithin(ctx, projectID, []sourcecatalog.Root{root}, safecmd.SurveyCatalogJoin)
 	if err != nil {
 		if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, sourcecatalog.ErrRefreshUnresolved)) {
-			// Serve the last complete generation as stale under continuous write churn.
-			current := catalog.Current(ctx, projectID, roots)
-			if current.State == sourcecatalog.StateReady {
-				return reportedInventory(scope, current, true), nil
-			}
+			// No complete generation yet.
 			scope.live = true
 			return scope, nil
 		}
