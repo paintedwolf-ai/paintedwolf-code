@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -69,6 +70,8 @@ type owedModel struct {
 	// work holds the work back until the test lets it finish; turn holds a
 	// busy session's turn open.
 	work, turn *holdPoint
+	// parts is how many rounds the worker still ends with a part.
+	parts atomic.Int32
 }
 
 func newOwedModel(kind owedKind, state owedState) *owedModel {
@@ -101,7 +104,18 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		}
 		return owedCall("wait-1", "wait", map[string]any{"conditions": []any{map[string]any{"kind": condition}}}), nil
 	}
+	// The turn that was shown the finish uses a tool before it answers, so it
+	// can also end between the two.
+	if shownFinish(req.Messages) && !calledTool(req.Messages, "command") {
+		return owedCall("look-1", "command", map[string]any{"command": "cat main.go"}), nil
+	}
 	return &modelcall.Completion{Content: "Noted."}, nil
+}
+
+func shownFinish(messages []wire.Message) bool {
+	return calledTool(messages, "wait") || slices.ContainsFunc(messages, func(msg wire.Message) bool {
+		return slices.Contains(owedSignals, msg.HostSignalID) || msg.HostSignalID == anchor.LoopWake.String()
+	})
 }
 
 func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -110,6 +124,9 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 	}
 	if m.kind == owedQuestion && !calledTool(req.Messages, "request_decision") {
 		return owedCall("ask-1", "request_decision", map[string]any{"question": "Which file?", "options": []any{"main.go", "none"}}), nil
+	}
+	if m.parts.Add(-1) >= 0 {
+		return &modelcall.Completion{Content: MockWorkerCompletionJSON("partial", "Read half of main.go.", []string{"main.go half read"})}, nil
 	}
 	return &modelcall.Completion{Content: MockWorkerCompletionJSON("complete", "Read main.go.", []string{"main.go read"})}, nil
 }
