@@ -37,6 +37,17 @@ func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
 	return task, err
 }
 
+// Ended gives the readable part of a damaged job that failed or was stopped, and passes on every other
+// answer. Its round is settled, so nothing is left to decide about it unless its landing state is what
+// cannot be read.
+func Ended(task *api.WorkerTask, found bool, err error) (*api.WorkerTask, bool, error) {
+	var damaged *DamagedError
+	if errors.As(err, &damaged) && damaged.Task.Status.IsUnsuccessful() && damaged.Task.MergeStatus != "" {
+		return damaged.Task, true, nil
+	}
+	return task, found, err
+}
+
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
 	task := api.WorkerTask{
@@ -68,18 +79,24 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
-	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	scope, damage := scopeFromRow(r.ScopeJson)
+	scopeKnown := damage == nil
 	task.Scope = scope
-	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
-	var failure api.WorkerFailure
-	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
-		task.Failure = &failure
+	for _, stored := range []struct {
+		name string
+		raw  sql.NullString
+		into any
+	}{
+		{"files", r.FilesJson, &task.Files}, {"result", r.ResultJson, &task.Result}, {"failure", r.FailureJson, &task.Failure},
+	} {
+		if err := db.UnmarshalJSON(stored.raw, stored.into); err != nil {
+			damage = errors.Join(damage, fmt.Errorf("worker %s: %w", stored.name, err))
+		}
 	}
 	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
 		return nil, err
 	}
-	references, err := reader.resolveWorkerWorkspace(r, &task, damage == nil)
+	references, err := reader.resolveWorkerWorkspace(r, &task, scopeKnown)
 	if err != nil {
 		return nil, err
 	}

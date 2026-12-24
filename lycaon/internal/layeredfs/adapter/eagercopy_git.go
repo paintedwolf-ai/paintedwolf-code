@@ -238,27 +238,25 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (string, string, []string, 
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(worktreeDir, target)
 		}
-		linfo, err := os.Lstat(target)
-		if err != nil || !linfo.IsDir() || linfo.Mode()&fs.ModeSymlink != 0 {
-			return "", "", nil, unauthorizedGitError("unresolved or invalid gitlink target")
+		if err := requireGitDir(target, "unresolved or invalid gitlink target"); err != nil {
+			return "", "", nil, err
 		}
 		gitDir = canonicalGitPath(target)
 		if !isPathUnderAllowed(gitDir, allowed) {
 			common, proofErr := privategit.ProveLinkedWorktree(spec.SourceGitPath, gitDir)
-			if proofErr != nil && claimsLinkedWorktree(gitDir) {
-				return "", "", nil, unauthorizedGitError("linked worktree gitlink is not structurally linked")
+			if errors.Is(proofErr, privategit.ErrUnauthorizedGitTarget) || errors.Is(proofErr, fs.ErrPermission) {
+				return "", "", nil, unprovenGitlinkError(gitDir)
 			}
 			if proofErr != nil {
-				return "", "", nil, externalGitlinkError()
+				return "", "", nil, proofErr
 			}
 			// The worktree's shared repository is authorized by that linkage, and its
 			// alternates still answer to the same check as any other.
 			allowed = append(allowed, gitDir, common)
 		}
 	} else {
-		linfo, err := os.Lstat(spec.SourceGitPath)
-		if err != nil || !linfo.IsDir() || linfo.Mode()&fs.ModeSymlink != 0 {
-			return "", "", nil, unauthorizedGitError("invalid .git directory")
+		if err := requireGitDir(spec.SourceGitPath, "invalid .git directory"); err != nil {
+			return "", "", nil, err
 		}
 	}
 
@@ -279,7 +277,10 @@ func resolveValidatedCommonDir(gitDir string, allowed []string) (string, error) 
 	if errors.Is(err, fs.ErrNotExist) {
 		return gitDir, nil
 	}
-	if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
+	if err != nil {
+		return "", err
+	}
+	if linfo.Mode()&fs.ModeSymlink != 0 {
 		return "", unauthorizedGitError("invalid commondir")
 	}
 	raw, err := os.ReadFile(p)
@@ -293,9 +294,8 @@ func resolveValidatedCommonDir(gitDir string, allowed []string) (string, error) 
 	if !filepath.IsAbs(val) {
 		val = filepath.Join(gitDir, val)
 	}
-	st, err := os.Lstat(val)
-	if err != nil || !st.IsDir() || st.Mode()&fs.ModeSymlink != 0 {
-		return "", unauthorizedGitError("unresolved commondir target")
+	if err := requireGitDir(val, "unresolved commondir target"); err != nil {
+		return "", err
 	}
 	commonDir := canonicalGitPath(val)
 	if !isPathUnderAllowed(commonDir, allowed) {

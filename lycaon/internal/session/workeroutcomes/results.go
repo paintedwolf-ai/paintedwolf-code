@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -190,7 +191,7 @@ func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, boo
 	if m == nil || m.tasks == nil {
 		return SummaryInput{}, false, nil
 	}
-	task, ok, err := m.tasks.ReadTask(ctx, jobID)
+	task, ok, err := jobstate.Ended(m.tasks.ReadTask(ctx, jobID))
 	if err != nil {
 		return SummaryInput{}, false, fmt.Errorf("read worker job %s: %w", jobID, err)
 	}

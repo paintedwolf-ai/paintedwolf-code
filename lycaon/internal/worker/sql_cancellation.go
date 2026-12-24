@@ -38,14 +38,9 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 
 	completedAt := timelayout.Format(time.Now().UTC())
-	task, err := jobstate.Readable(s.jobs.FromRow(ctx, tx, job))
+	keepWorkspace, err := s.keepsUnreadWorkspace(ctx, tx, job)
 	if err != nil {
 		return false, err
-	}
-	// A workspace the damaged job does not make sure of was not looked at, so its row keeps naming it.
-	var keepWorkspace int64
-	if db.StringFromNull(job.WorkspaceRelpath) != "" && task.WorkspaceRoot == "" {
-		keepWorkspace = 1
 	}
 	n, err := q.CancelWorkerJob(ctx, db.CancelWorkerJobParams{
 		ResultJson:     resultJSON,
@@ -98,6 +93,19 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 	s.notify()
 	return true, nil
+}
+
+// keepsUnreadWorkspace is 1 when a damaged job does not make sure which workspace it names: that was
+// not looked at, so the ended job's row keeps naming it.
+func (s *SQLStore) keepsUnreadWorkspace(ctx context.Context, tx *sql.Tx, job db.WorkerJobs) (int64, error) {
+	task, err := jobstate.Readable(s.jobs.FromRow(ctx, tx, job))
+	if err != nil {
+		return 0, err
+	}
+	if db.StringFromNull(job.WorkspaceRelpath) != "" && task.WorkspaceRoot == "" {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, jobID, claimToken string, resultJSON sql.NullString, createdAt string) error {
