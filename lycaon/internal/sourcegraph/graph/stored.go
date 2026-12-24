@@ -327,7 +327,11 @@ func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 	if unscoped && !a.request["definitions"] {
 		return
 	}
-	decls := s.decls(s.facts.Decls(file.id))
+	read := s.facts.Module
+	if a.request["definitions"] {
+		read = s.facts.Decls
+	}
+	decls := s.decls(read(file.id))
 	if len(decls) == 0 {
 		return
 	}
@@ -343,10 +347,10 @@ func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 
 // calls binds the calls of a file that belong to the question.
 func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
-	if file.problem != "" || q.named() && q.mentions[file.id] == 0 {
+	if file.problem != "" || q.named() && len(q.mentions[file.id]) == 0 {
 		return
 	}
-	sites, err := s.facts.Sites(file.id)
+	sites, err := q.sitesOf(s.facts, file)
 	if err != nil {
 		s.fail(err)
 	}
@@ -362,7 +366,7 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 		}
 		options, basis := s.options(a, file, site, decls)
 		found := proven(options, basis)
-		if !q.takes(site, options, found) {
+		if !q.takes(options, found) {
 			continue
 		}
 		if !found && !q.sites {

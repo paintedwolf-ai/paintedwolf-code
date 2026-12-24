@@ -21,9 +21,9 @@ type storedQuestion struct {
 	// sites is set when every open call is wanted, not only how many there are.
 	sites bool
 	// spellings are the names that the asked declaration can be called by, and
-	// mentions counts the calls of each file that say one of them or no name.
+	// mentions are the calls of each file that say one of them or no name.
 	spellings map[string]bool
-	mentions  map[int64]int
+	mentions  map[int64][]int
 }
 
 func (q *storedQuestion) named() bool { return q.Callee != "" }
@@ -42,16 +42,18 @@ func (q *storedQuestion) loses(file *storedFile) bool {
 	return false
 }
 
-// takes reports whether a call belongs to the answer, or can belong to it when
-// nothing proves what it runs.
-func (q *storedQuestion) takes(site filefacts.Site, options []decl, found bool) bool {
-	if !q.named() {
-		return true
+// takes reports whether a call that says a spelling, or no name, belongs to the
+// answer or can belong to it when nothing proves what it runs.
+func (q *storedQuestion) takes(options []decl, found bool) bool {
+	return !q.named() || !found || options[0].qualified == q.Callee
+}
+
+// sitesOf reads the calls of a file that have to be bound.
+func (q *storedQuestion) sitesOf(facts *filefacts.Reader, file *storedFile) ([]filefacts.Site, error) {
+	if q.named() {
+		return facts.SitesAt(file.id, q.mentions[file.id])
 	}
-	if found {
-		return options[0].qualified == q.Callee
-	}
-	return site.Says(q.spellings)
+	return facts.Sites(file.id)
 }
 
 // question finds the files and calls that a question can touch.
@@ -108,7 +110,7 @@ func (s *Stored) spell(q *storedQuestion) error {
 // calls is how many calls have to be bound for the question.
 func (q *storedQuestion) calls(file *storedFile) int {
 	if q.named() {
-		return q.mentions[file.id]
+		return len(q.mentions[file.id])
 	}
 	return file.calls
 }

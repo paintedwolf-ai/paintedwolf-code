@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 )
 
 // Queryer is a database or a transaction.
@@ -239,6 +240,11 @@ func (r *Reader) Decls(file int64) ([]Placed, error) {
 	return r.placed(declSelect+" WHERE d.file=? ORDER BY d.slot", file)
 }
 
+// Module is the declaration that stands for a file as a whole.
+func (r *Reader) Module(file int64) ([]Placed, error) {
+	return r.placed(declSelect+" WHERE d.file=? AND d.slot=0", file)
+}
+
 // Qualified are the declarations that their file calls name in full.
 func (r *Reader) Qualified(name string) ([]Placed, error) {
 	return r.placed(declSelect+" WHERE d.qualified="+nameID+" AND d.idx<>0 ORDER BY d.file, d.slot", name)
@@ -291,13 +297,26 @@ func (r *Reader) Changed(visit func(file int64, m Module)) error {
 	}, "SELECT c.file, n.name, c.anchor, c.own FROM fact_changed_modules c JOIN fact_names n ON n.id=c.module")
 }
 
-// Sites are the calls of one file in the order they are written.
-func (r *Reader) Sites(file int64) (out []Site, err error) {
+// Sites are the calls of one file.
+func (r *Reader) Sites(file int64) ([]Site, error) {
+	return r.sites(" WHERE s.file=? ORDER BY s.ord", file)
+}
+
+// SitesAt are the calls at these positions of a file.
+func (r *Reader) SitesAt(file int64, at []int) ([]Site, error) {
+	list, err := json.Marshal(at)
+	if err != nil {
+		return nil, err
+	}
+	return r.sites(" WHERE s.file=? AND s.ord IN (SELECT value FROM json_each(?)) ORDER BY s.ord", file, string(list))
+}
+
+func (r *Reader) sites(which string, args ...any) (out []Site, err error) {
 	err = r.each(func(rows *sql.Rows) error {
 		_, s, err := scanSite(rows)
 		out = append(out, s)
 		return err
-	}, siteSelect+" WHERE s.file=? ORDER BY s.ord", file)
+	}, siteSelect+which, args...)
 	return out, err
 }
 
@@ -331,26 +350,30 @@ func (r *Reader) Spellings(name string) ([]string, error) {
 	return names, nil
 }
 
-// Mentions says how many calls each file has that can run a declaration by
-// one of its spellings.
-func (r *Reader) Mentions(spellings []string) (map[int64]int, error) {
-	files := map[int64]int{}
+// Mentions are the calls of each file, by position, that can run a declaration
+// by one of its spellings.
+func (r *Reader) Mentions(spellings []string) (map[int64][]int, error) {
+	files := map[int64][]int{}
 	for _, name := range spellings {
 		for _, column := range []string{"want", "word"} {
-			query := "SELECT file, count(*) FROM fact_sites WHERE " + column + "=" + nameID
+			query := "SELECT file, ord FROM fact_sites WHERE " + column + "=" + nameID
 			if column == "word" {
 				query += " AND word<>want"
 			}
 			if err := r.each(func(rows *sql.Rows) error {
 				var file int64
-				var n int
-				err := rows.Scan(&file, &n)
-				files[file] += n
+				var ord int
+				err := rows.Scan(&file, &ord)
+				files[file] = append(files[file], ord)
 				return err
-			}, query+" GROUP BY file", name); err != nil {
+			}, query, name); err != nil {
 				return nil, err
 			}
 		}
+	}
+	for file, sites := range files {
+		slices.Sort(sites)
+		files[file] = slices.Compact(sites)
 	}
 	return files, nil
 }

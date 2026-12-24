@@ -107,13 +107,6 @@ type Reference struct {
 	Arguments           Shape
 }
 
-// Says reports whether an open call can mean a declaration by one of names. A
-// call that shows no name can mean any.
-func (s Site) Says(names map[string]bool) bool {
-	want := s.wanted(nil)
-	return want == "" || names[want] || names[s.Word]
-}
-
 // wanted is the name that the declaration a call runs is found by.
 func (s Site) wanted(decls []Decl) string {
 	if s.Target >= 0 && s.Target < len(decls) {
