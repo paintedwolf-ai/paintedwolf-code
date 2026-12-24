@@ -112,8 +112,9 @@ type jobExit struct {
 	publish func()
 }
 
-// settle records a job's end and then, in one step, lets every reader find it
-// ended. The caller has written all of its output, and announces the end after.
+// settle takes over once a job's writers have ended. It releases the last
+// output, records the end and then, in one step, lets every reader find the job
+// ended. The caller announces the end after.
 func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	r.jobs.mu.Lock()
 	if proc.settling {
@@ -135,6 +136,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	}
 	confinement := proc.confinementLocked()
 	r.jobs.mu.Unlock()
+	r.finishOutput(ctx, proc)
 
 	end := processruns.Exited(exit.code == 0 && exit.failure == nil)
 	failure := ""

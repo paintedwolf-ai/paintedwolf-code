@@ -201,7 +201,6 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 		finalStages = hostcmd.StageResultsFromRun(res.Stages)
 	}
 
-	r.Output.finishOutput(ctx, proc)
 	r.Output.settle(ctx, proc, jobExit{
 		code: exitCode, signal: exitSignal, timedOut: res != nil && res.TimedOut, failure: failure, at: time.Now().UTC(),
 		publish: func() {

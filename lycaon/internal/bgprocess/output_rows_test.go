@@ -37,6 +37,7 @@ func outputProcess(t *testing.T, reg *Registry, handle string) *Process {
 
 func endOutput(reg *Registry, proc *Process) {
 	proc.buffer.Close()
+	proc.buffer.Append("stdout", []byte("after the end"))
 	reg.jobs.mu.Lock()
 	proc.running, proc.hasExit = false, true
 	reg.jobs.mu.Unlock()

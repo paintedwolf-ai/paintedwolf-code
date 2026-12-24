@@ -117,7 +117,6 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		settled, err := spec.Run(runCtx, stdout, stderr)
 		exitCode := settled.ExitCode
 		cancel(nil)
-		r.Output.finishOutput(context.WithoutCancel(ctx), proc)
 		finishedAt := settled.FinishedAt
 		if finishedAt.IsZero() {
 			finishedAt = time.Now().UTC()
