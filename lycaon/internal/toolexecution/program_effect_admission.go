@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -102,7 +103,7 @@ func ProgramFilter(tc tools.ToolContext) platform.ToolFilter {
 	return platform.ToolFilter{
 		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, Rootless: tc.Source.Rootless(),
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
-		RecordsDatabase: tc.Host.Databases.RecordsOperand(),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
 	}
 }
 
@@ -195,14 +196,14 @@ type turnRecords struct{ reach recordrelations.Reach }
 
 func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter, scope recordrelations.CommandScope) (turnRecords, error) {
 	policy, ok := e.policy.(interface {
-		TurnRecordsReach(context.Context, string, recordrelations.CommandScope, hitl.ActionScope) (recordrelations.Reach, error)
+		TurnRecordsReach(context.Context, string, recordrelations.CommandScope, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error)
 	})
 	if !ok {
 		return turnRecords{}, fmt.Errorf("host records authority required")
 	}
 	reach, err := policy.TurnRecordsReach(ctx, filter.ProfileID, scope, hitl.ActionScope{
 		ProjectID: filter.ProjectID, ProjectDir: filter.ProjectDir, SessionID: sandbox.SessionIDFromContext(ctx),
-	})
+	}, filter.RecordTopology)
 	if errors.Is(err, recordrelations.ErrUnavailable) {
 		return noTurnRecords, nil
 	}

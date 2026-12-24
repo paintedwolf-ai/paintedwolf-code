@@ -46,7 +46,7 @@ func (p *ProfilePolicyEngine) RecordsReach(
 }
 
 // TurnRecordsReach withholds host records: a profile alone names no approval rules.
-func (p *ProfilePolicyEngine) TurnRecordsReach(context.Context, string, recordrelations.CommandScope, hitl.ActionScope) (recordrelations.Reach, error) {
+func (p *ProfilePolicyEngine) TurnRecordsReach(context.Context, string, recordrelations.CommandScope, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error) {
 	return recordrelations.Reach{}, recordrelations.ErrUnavailable
 }
 

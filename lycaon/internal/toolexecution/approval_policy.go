@@ -58,7 +58,7 @@ func (p *ApprovalPolicyEngine) CommandAuthority(ctx context.Context, profileID s
 
 // TurnRecordsReach is what a turn under profileID may read of the host records,
 // by the same rules and profile that decide the read itself.
-func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID string, limit recordrelations.CommandScope, scope hitl.ActionScope) (recordrelations.Reach, error) {
+func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID string, limit recordrelations.CommandScope, scope hitl.ActionScope, topology recordrelations.Topology) (recordrelations.Reach, error) {
 	if p == nil || p.profile == nil {
 		return recordrelations.Reach{}, recordaccess.ErrUnavailable
 	}
@@ -66,7 +66,7 @@ func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID s
 	if err != nil {
 		return recordrelations.Reach{}, err
 	}
-	reach, ok := p.profile.RecordsReach(ctx, scope.SessionID, profileID, limit, denied, asked, recordrelations.Topology{SessionID: scope.SessionID})
+	reach, ok := p.profile.RecordsReach(ctx, scope.SessionID, profileID, limit, denied, asked, topology)
 	if !ok {
 		return recordrelations.Reach{}, recordaccess.ErrUnavailable
 	}

@@ -12,11 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -330,12 +332,25 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 		cmdOnly.Reader = r
 	}
 	cmdOnly.Digest = "oar-cmd-only"
+	// Rules can deny every record kind to a turn that keeps its programs.
+	noRecords := cmdOnly
+	denied := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
+	noRecords.ProgramTable = base.ProgramTable.
+		WithRecordRelations(func(relation, _ string) bool { return denied.CanRead(recordrelations.Name(relation)) }).
+		WithDatabaseCommands(func(ctx context.Context, words []string) bool { return shell.CanRun(ctx, words, denied) })
+	noRecords.Reach = cmdOnly.Reach.WithProgramTable(noRecords.ProgramTable)
+	noRecords.Digest = "oar-cmd-only-no-records"
 	for _, surf := range []string{"implement_investigate", "implement_synthesis"} {
-		extra = append(extra, oarproducers.AuthCell{
-			Label: "boundary:command-only:" + surf, Role: "coordinator", SurfaceID: surf,
-			ProfileID: prompts.CoordinatorProfileID, Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
-			Auth: cmdOnly, Reach: cmdOnly.Reach, IsBoundary: true,
-		})
+		for _, only := range []struct {
+			label string
+			auth  hoststate.TurnAuthority
+		}{{"command-only", cmdOnly}, {"records-denied", noRecords}} {
+			extra = append(extra, oarproducers.AuthCell{
+				Label: "boundary:" + only.label + ":" + surf, Role: "coordinator", SurfaceID: surf,
+				ProfileID: prompts.CoordinatorProfileID, Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
+				Auth: only.auth, Reach: only.auth.Reach, IsBoundary: true,
+			})
+		}
 	}
 
 	mpMeta, _ := s.Schemas.ToolMeta("measure_page")

@@ -486,13 +486,12 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch(policycode.SandboxTerminalOperationRefused.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
-	const dbDiscoveryReach = "BlockPlane sets database_discovery and database_relation only when gc.Reach.AcceptsField(\"command\", \"command\") && gc.Reach.ProgramMode(\"sqlite3\", \"query\"), which structurally implies Sequence(command, sqlite3 -readonly ...) == true"
+	const dbDiscoveryReach = "BlockPlane sets database_discovery and database_relation only when gc.Reach.AcceptsField(\"command\", \"command\") && gc.Reach.ProgramMode(\"sqlite3\", \"query\"), and these steps only list tables or schemas, which any reader of the database may run"
 	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
-	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_FILTER_REQUIRED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch(policycode.CommandRecordsNotAvailable.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
-	tracker.ExpectZeroRuleBranch(policycode.ScanNotFound.String(), "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(policycode.CommandDatabaseOperandProtected.String(), "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
 	tracker.ExpectZeroRuleBranch(policycode.PythonDatabaseProtected.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,

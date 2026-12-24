@@ -39,6 +39,12 @@ const (
 	ApprovalInTransaction = "approval_in_transaction"
 )
 
+// Reasons a worker was refused a relation it can never have rows of.
+const (
+	OnlyCoordinatorRows = "only_coordinator_rows"
+	OnlyReviewerRows    = "only_reviewer_rows"
+)
+
 // ErrAskDenied reports that a person refused the requested records.
 var ErrAskDenied = errors.New("reading these records was denied")
 
@@ -273,6 +279,14 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 			Reason:   "required_tool",
 		}
 	}
+	if reason := r.Topology.withoutRows(rel); reason != "" {
+		return false, &NotAvailableError{
+			Relation: rel.Name,
+			Kind:     rel.Kind,
+			Reader:   r.ReaderRole(),
+			Reason:   reason,
+		}
+	}
 	// Effectful producer-starting relations require their declared capability.
 	switch rel.ExecutionCapability {
 	case ExecutionNone:
@@ -317,6 +331,24 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 		}
 	}
 	return true, nil
+}
+
+// withoutRows names why the actor can never have rows of rel, or "".
+func (top Topology) withoutRows(rel Relation) string {
+	if !top.IsWorker {
+		return ""
+	}
+	switch rel.WorkerRows {
+	case WorkerRowsAny:
+		return ""
+	case WorkerRowsReviewAssignment:
+		if len(top.ReviewAssignments) > 0 {
+			return ""
+		}
+		return OnlyReviewerRows
+	default:
+		return OnlyCoordinatorRows
+	}
 }
 
 // CanRead reports whether the actor may read relation name in the database that
@@ -405,6 +437,9 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		root:       slices.Index(meta.Columns, "root_id"),
 		assignment: slices.Index(meta.Columns, "assignment_id"),
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
+	}
+	if r.Topology.withoutRows(meta) != "" {
+		return nil
 	}
 	width, _ := r.Topology.Width(rel, scopeVal)
 	widened := width == WidthProject || width == WidthAll
