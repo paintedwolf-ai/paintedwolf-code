@@ -8,41 +8,33 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Signal delivers sig to inc only if the kernel confirms that inc.PID still
-// has start timestamp inc.Start. Opening a pidfd before reading StartTime pins
-// the kernel task_struct across the identity check and signal delivery.
+// Signal delivers sig to inc only if the kernel confirms that inc.PID still has
+// start timestamp inc.Start. It answers os.ErrProcessDone only when inc has
+// provably ended.
 func Signal(inc Incarnation, sig syscall.Signal) error {
-	if inc.PID <= 0 || inc.Start <= 0 {
-		return syscall.ESRCH
+	return inc.whileHeld(func(pidfd int) error { return unix.PidfdSendSignal(pidfd, sig, nil, 0) })
+}
+
+// SignalGroup delivers sig to the process group led by leader under the same
+// conditions as Signal. Once the leader is reaped or replaced, callers must
+// signal surviving members individually.
+func SignalGroup(leader Incarnation, sig syscall.Signal) error {
+	return leader.whileHeld(func(int) error { return syscall.Kill(-leader.PID, sig) })
+}
+
+// whileHeld sends once inc is identified. Opening the pidfd before that pins the
+// kernel task_struct, so the PID names no other process until send returns.
+func (inc Incarnation) whileHeld(send func(pidfd int) error) error {
+	if inc.PID <= 0 {
+		return inc.refusal(PhaseUnknown)
 	}
 	pidfd, err := unix.PidfdOpen(inc.PID, 0)
 	if err != nil {
-		return err
+		return delivery(err)
 	}
 	defer func() { _ = unix.Close(pidfd) }()
-	start, ok := StartTime(inc.PID)
-	if !ok || start != inc.Start {
-		return syscall.ESRCH
-	}
-	return unix.PidfdSendSignal(pidfd, sig, nil, 0)
-}
-
-// SignalGroup delivers sig to the process group led by leader only while an
-// open pidfd on leader.PID confirms its start timestamp still matches. Once
-// the leader is reaped or replaced, callers must signal surviving member
-// incarnations individually.
-func SignalGroup(leader Incarnation, sig syscall.Signal) error {
-	if leader.PID <= 0 || leader.Start <= 0 {
-		return syscall.ESRCH
-	}
-	pidfd, err := unix.PidfdOpen(leader.PID, 0)
-	if err != nil {
+	if err := inc.refusal(inc.Phase()); err != nil {
 		return err
 	}
-	defer func() { _ = unix.Close(pidfd) }()
-	start, ok := StartTime(leader.PID)
-	if !ok || start != leader.Start {
-		return syscall.ESRCH
-	}
-	return syscall.Kill(-leader.PID, sig)
+	return delivery(send(pidfd))
 }

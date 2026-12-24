@@ -1,5 +1,11 @@
 package osprocess
 
+import "errors"
+
+// ErrUnidentified means that a process may answer at the recorded PID and could
+// not be compared with the recorded one. It proves nothing about either.
+var ErrUnidentified = errors.New("the recorded process could not be identified")
+
 // Phase is where a process stands between its start and its removal from the
 // process table.
 type Phase int

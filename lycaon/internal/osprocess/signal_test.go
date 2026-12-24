@@ -55,14 +55,16 @@ func TestSignalVerifiesIncarnationBeforeDelivery(t *testing.T) {
 		t.Fatalf("incarnation of %d unavailable", cmd.Process.Pid)
 	}
 
-	for _, invalid := range []Incarnation{
-		{},
-		{PID: 0, Start: inc.Start},
-		{PID: inc.PID, Start: 0},
-		{PID: inc.PID, Start: inc.Start + 1},
+	for target, want := range map[Incarnation]error{
+		{}:                                   syscall.EINVAL,
+		{PID: 0, Start: inc.Start}:           syscall.EINVAL,
+		{PID: inc.PID, Start: 0}:             syscall.EINVAL,
+		{PID: inc.PID, Start: inc.Start + 1}: os.ErrProcessDone,
 	} {
-		if err := Signal(invalid, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
-			t.Fatalf("Signal(%+v) = %v, want ESRCH", invalid, err)
+		for name, send := range map[string]func(Incarnation, syscall.Signal) error{"Signal": Signal, "SignalGroup": SignalGroup} {
+			if err := send(target, syscall.SIGKILL); !errors.Is(err, want) {
+				t.Fatalf("%s(%+v) = %v, want %v", name, target, err, want)
+			}
 		}
 	}
 	if !inc.Alive() {
@@ -77,8 +79,24 @@ func TestSignalVerifiesIncarnationBeforeDelivery(t *testing.T) {
 	if inc.Alive() {
 		t.Fatalf("reaped incarnation %+v reported alive", inc)
 	}
-	if err := Signal(inc, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("Signal on reaped incarnation = %v, want ESRCH", err)
+	if err := Signal(inc, 0); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("Signal on reaped incarnation = %v, want os.ErrProcessDone", err)
+	}
+}
+
+// Only a proven end is an answer about the process; a failed look at it is not.
+func TestSignalSaysProcessDoneOnlyOnProof(t *testing.T) {
+	inc := Incarnation{PID: 7, Start: 1}
+	for phase, want := range map[Phase]error{
+		PhaseGone: os.ErrProcessDone, PhaseUnknown: ErrUnidentified,
+		PhaseRunning: nil, PhaseStopped: nil, PhaseExited: nil,
+	} {
+		if got := inc.refusal(phase); !errors.Is(got, want) {
+			t.Errorf("a process found in phase %d is refused with %v, want %v", phase, got, want)
+		}
+		if got := (Incarnation{PID: 7}).refusal(phase); !errors.Is(got, syscall.EINVAL) {
+			t.Errorf("a process without a start time is refused with %v in phase %d", got, phase)
+		}
 	}
 }
 
@@ -106,8 +124,8 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 	}
 
 	mismatched := Incarnation{PID: leader.PID, Start: leader.Start + 1}
-	if err := SignalGroup(mismatched, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("SignalGroup(%+v) = %v, want ESRCH", mismatched, err)
+	if err := SignalGroup(mismatched, syscall.SIGKILL); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("SignalGroup(%+v) = %v, want os.ErrProcessDone", mismatched, err)
 	}
 	if !leader.Alive() {
 		t.Fatal("mismatched SignalGroup killed live leader")
@@ -118,7 +136,7 @@ func TestSignalGroupRequiresLiveVerifiedLeader(t *testing.T) {
 	}
 	_ = cmd.Wait()
 
-	if err := SignalGroup(leader, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("SignalGroup on reaped leader = %v, want ESRCH", err)
+	if err := SignalGroup(leader, 0); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("SignalGroup on reaped leader = %v, want os.ErrProcessDone", err)
 	}
 }
