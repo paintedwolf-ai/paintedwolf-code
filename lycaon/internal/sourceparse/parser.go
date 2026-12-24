@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -136,11 +135,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
 			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
 		if faulty {
-			var above callform.Damage
-			if parent >= 0 {
-				above = out.Nodes[parent].Damage
-			}
-			out.Nodes[idx].Damage = repomap.DamageOf(n, above, lang)
+			out.Nodes[idx].Damage = repomap.DamageOf(n, lang)
 		}
 		return cursor{n: n, idx: idx}
 	}

@@ -194,7 +194,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 	}
 	slots := make(map[int]int, len(d.definitions))
 	for i := range d.unit.nodes {
-		if d.unit.unread(i) {
+		if d.unit.fault(i) {
 			continue
 		}
 		d.formImport(i)

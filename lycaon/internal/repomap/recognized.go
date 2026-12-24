@@ -1,7 +1,7 @@
 package repomap
 
 import (
-	"slices"
+	"iter"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/callform"
@@ -9,9 +9,9 @@ import (
 )
 
 // recognized decides which definitions and calls of a file with a parse error
-// count. Recovery can assemble a declaration from unrelated text, so its name
-// must stand outside every error node and nothing may be wrong in its header.
-// An error in its body takes away only what the error node holds.
+// count. One counts when its own header is whole. An error around it says
+// nothing about it: one missing brace can put a whole file inside an error. An
+// error in a body takes away only what the error node holds.
 func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
 	var definition, reference, name *gotreesitter.Node
 	for _, c := range m.Captures {
@@ -29,35 +29,45 @@ func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
 		if name == nil {
 			name = definition
 		}
-		return !lost(name) && !lost(definition) && !headerBroken(definition, name, lang)
+		for node := range upTo(name, definition) {
+			if fault(node) {
+				return false
+			}
+		}
+		return !fault(definition) && !headerBroken(definition, name, lang)
 	case reference != nil:
 		if name == nil {
 			name = reference
 		}
-		return callform.Counts(slices.Values(way(name, reference, lang)))
+		return callform.Counts(func(yield func(callform.Damage) bool) {
+			for node := range upTo(name, reference) {
+				if !yield(DamageOf(node, lang)) {
+					return
+				}
+			}
+			yield(DamageOf(reference, lang))
+		})
 	}
 	return true
 }
 
-// way is the damage of each node from a name up to its call. A name that stands
-// beside its call has no node between them.
-func way(name, call *gotreesitter.Node, lang *gotreesitter.Language) []callform.Damage {
-	above := within(call)
-	out := []callform.Damage{DamageOf(call, above, lang)}
-	for n := name; n != call; n = n.Parent() {
-		if n == nil {
-			return []callform.Damage{out[0], DamageOf(name, within(name), lang)}
+// upTo walks from a name to the last node that does not hold the whole
+// declaration or call. The name can stand beside its call.
+func upTo(name, whole *gotreesitter.Node) iter.Seq[*gotreesitter.Node] {
+	return func(yield func(*gotreesitter.Node) bool) {
+		for n := name; n != nil && (n.StartByte() > whole.StartByte() || n.EndByte() < whole.EndByte()); n = n.Parent() {
+			if !yield(n) {
+				return
+			}
 		}
-		out = append(out, DamageOf(n, above, lang))
 	}
-	return out
 }
 
-// DamageOf finds what recovery did to a node, given the damage of its parent.
-func DamageOf(node *gotreesitter.Node, parent callform.Damage, lang *gotreesitter.Language) callform.Damage {
-	damage := parent & callform.Lost
+// DamageOf finds what recovery did to a node.
+func DamageOf(node *gotreesitter.Node, lang *gotreesitter.Language) callform.Damage {
+	var damage callform.Damage
 	if fault(node) {
-		damage |= callform.Lost
+		damage = callform.Lost
 	}
 	if !node.HasErrorOrMissing() {
 		return damage
@@ -80,18 +90,6 @@ func DamageOf(node *gotreesitter.Node, parent callform.Damage, lang *gotreesitte
 }
 
 func fault(node *gotreesitter.Node) bool { return node.IsError() || node.IsMissing() }
-
-func lost(node *gotreesitter.Node) bool { return within(node) != 0 }
-
-// within is the damage that a node takes from itself and what it stands in.
-func within(node *gotreesitter.Node) callform.Damage {
-	for ; node != nil; node = node.Parent() {
-		if fault(node) {
-			return callform.Lost
-		}
-	}
-	return 0
-}
 
 // parameters is the last child that declares parameters. Swift has no list
 // around them.

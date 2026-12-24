@@ -148,7 +148,9 @@ func definitionNames(t *testing.T, s callSource) (out []definitionName) {
 	text := map[string]string{}
 	cols := schemaCols(t, "nodes")
 	for _, row := range snap.Tables["nodes"] {
-		text[reqString(t, row, cols, "id")] = s.text[reqInt64(t, row, cols, "start_byte"):reqInt64(t, row, cols, "end_byte")]
+		// The name of an XML prefix stands before the value it names.
+		start := strings.LastIndexByte(s.text[:reqInt64(t, row, cols, "start_byte")], '\n') + 1
+		text[reqString(t, row, cols, "id")] = s.text[start:reqInt64(t, row, cols, "end_byte")]
 	}
 	cols = schemaCols(t, "definitions")
 	for _, row := range snap.Tables["definitions"] {

@@ -66,7 +66,9 @@ func (l *loss) bytes() int64 {
 }
 
 // readLoss collects the text that the parser could not read. The name in a
-// broken header is part of it, because no declaration has it.
+// broken header and the callee of a call that does not count are part of it. A
+// declaration or call inside an error is known, but what surrounds it is not,
+// so all text of an error is lost.
 func (u *unit) readLoss(unread [][2]int) {
 	if !u.malformed {
 		return
@@ -75,14 +77,17 @@ func (u *unit) readLoss(unread [][2]int) {
 	for _, span := range unread {
 		u.loss.read(u.text[span[0]:span[1]])
 	}
+	calls, end := providers[u.file.Lang], 0
 	for i, n := range u.nodes {
 		switch {
-		case u.unread(i):
-			if n.Parent < 0 || !u.unread(n.Parent) {
-				u.loss.read(u.raw(i))
-			}
+		case n.Start < end:
+		case u.fault(i):
+			u.loss.read(u.raw(i))
+			end = n.End
 		case n.Damage&callform.Header != 0:
 			u.loss.read(u.header(i))
+		case calls.call(n.Kind) && !u.recognizedCall(i):
+			u.loss.read(u.raw(max(i, u.callee(i))))
 		}
 	}
 }
@@ -95,8 +100,8 @@ func (u *unit) header(i int) string {
 	return u.raw(i)
 }
 
-// unread reports a node inside an error.
-func (u *unit) unread(i int) bool { return u.nodes[i].Damage&callform.Lost != 0 }
+// fault reports a node that is an error itself.
+func (u *unit) fault(i int) bool { return u.nodes[i].Damage&callform.Lost != 0 }
 
 // recognizedCall gives callform the way from the last word of the callee up to
 // the call.
@@ -115,24 +120,34 @@ func (u *unit) recognizedCall(i int) bool {
 }
 
 // calledNode is the last word of a callee, or the call itself when the callee
-// is computed.
+// ends in something else.
 func (u *unit) calledNode(i int) int {
+	calls := providers[u.file.Lang]
 	j := u.callee(i)
-	if j <= 0 || u.computed(j) {
+	if j <= 0 {
 		return i
 	}
 	for {
+		if kind := u.nodes[j].Kind; calls.call(kind) || calls.function(kind) {
+			return i
+		}
 		last := 0
 		for c := u.first[j]; c != 0; c = u.next[c] {
-			if u.nodes[c].End == u.nodes[j].End {
+			next := u.next[c]
+			generic := next != 0 && u.nodes[next].End == u.nodes[j].End && strings.Contains(u.nodes[next].Kind, "argument")
+			if generic || u.nodes[c].End == u.nodes[j].End && last == 0 {
 				last = c
 			}
 		}
 		if last == 0 {
-			return j
+			break
 		}
 		j = last
 	}
+	if u.computed(j) {
+		return i
+	}
+	return j
 }
 
 // argumentsUnread reports a call whose arguments cannot be counted.

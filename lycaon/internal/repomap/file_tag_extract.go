@@ -102,7 +102,7 @@ func leadingComment(lines []string, line int) string {
 }
 
 func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
-	out := make([]DefinitionSpan, 0, len(raw))
+	var out []DefinitionSpan
 	for _, tag := range raw {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue

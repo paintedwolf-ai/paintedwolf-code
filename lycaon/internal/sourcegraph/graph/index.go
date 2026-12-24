@@ -190,7 +190,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
-	if d.unit.unread(i) {
+	if d.unit.fault(i) {
 		return false
 	}
 	// A function whose header is broken still holds what is inside it. Its name
@@ -232,7 +232,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	}
 	if name == "" && !unnamed {
 		j := d.unit.field(i, "name", "declarator", "operator")
-		if j < 0 {
+		if j < 0 && !has(functionValues, v.Kind) {
 			j = d.unit.firstName(i)
 		}
 		if j >= 0 && d.unit.nodes[j].Kind == "function_declarator" {
@@ -281,9 +281,13 @@ func (d *document) define(i int, kind, name, qualified string) {
 	}
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)
 }
+
+// functionValues are the functions that are written without a name.
+const functionValues = "lambda lambda_expression lambda_literal arrow_function function_expression func_literal anonymous_function closure_expression fun_expression"
+
 func (u *unit) firstName(i int) int {
 	for j := u.first[i]; j != 0; j = u.next[j] {
-		if isName(u.nodes[j].Kind) {
+		if isName(u.nodes[j].Kind) && u.nodes[j].Field != "body" {
 			return j
 		}
 	}

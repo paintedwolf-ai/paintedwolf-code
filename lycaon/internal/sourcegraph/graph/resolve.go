@@ -26,7 +26,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if d.unit.unread(i) {
+			if d.unit.fault(i) {
 				continue
 			}
 			if d.unit.file.Lang == "circom" && d.unit.nodes[i].Kind == "signal_declaration_statement" {

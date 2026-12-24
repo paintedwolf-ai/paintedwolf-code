@@ -220,3 +220,36 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	}
 	return out, nil
 }
+
+// NamedCall is a call that counts and the span of the name it calls.
+type NamedCall struct {
+	Start, End int
+	Name       string
+}
+
+// KnownCalls returns the calls that count in one file, and which names a call
+// the parser could not read can have. The last result is nil in a file without
+// a syntax error.
+func KnownCalls(ctx context.Context, p Parser, f File, src []byte) ([]NamedCall, func(string) bool, error) {
+	syn, err := p.Parse(ctx, f, src)
+	if err != nil {
+		return nil, nil, err
+	}
+	u, err := compact(f, src, syn)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out []NamedCall
+	for i, n := range u.nodes {
+		if !providers[f.Lang].call(n.Kind) || !u.recognizedCall(i) || !u.formSite(i) {
+			continue
+		}
+		if at := u.calledNode(i); at != i {
+			out = append(out, NamedCall{u.nodes[at].Start, u.nodes[at].End, u.name(at)})
+		}
+	}
+	if !u.malformed {
+		return out, nil, nil
+	}
+	return out, u.loss.hides, nil
+}

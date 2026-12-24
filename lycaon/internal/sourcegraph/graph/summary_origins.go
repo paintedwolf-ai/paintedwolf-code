@@ -390,5 +390,5 @@ func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, 
 	if len(candidates) != 1 || v.writes[module] {
 		return pythonUnknown, certain, ""
 	}
-	return candidates[0].py, certain, ""
+	return moduleKind(candidates[0].py, candidates[0].recovered)
 }

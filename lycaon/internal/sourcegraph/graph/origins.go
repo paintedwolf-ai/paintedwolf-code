@@ -470,7 +470,16 @@ func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, str
 	if len(candidates) != 1 || a.writes[module] {
 		return pythonUnknown, certain, ""
 	}
-	return candidates[0].py, certain, ""
+	return moduleKind(candidates[0].py, candidates[0].unit.malformed)
+}
+
+// moduleKind leaves the kind of a Python module open that a syntax error can
+// hide.
+func moduleKind(kind pythonModule, malformed bool) (pythonModule, certainty, string) {
+	if malformed && kind == pythonUnknown {
+		return kind, uncertainLeftOut, "*"
+	}
+	return kind, certain, ""
 }
 
 func (a *analysis) bindingOf(dec decl) (binding, bool) {

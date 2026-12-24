@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 )
 
 // partialFiles are projects in which one file has a syntax error. Each wanted
@@ -88,16 +89,20 @@ func TestSyntaxErrorNeverChangesACall(t *testing.T) {
 		t.Run(lang, func(t *testing.T) {
 			t.Parallel()
 			for _, s := range sources[lang] {
-				whole := boundCalls(t, s.path, s.text, len(s.text))
+				whole := boundCalls(t, s.path, s.text)
 				if len(whole) == 0 {
 					continue
 				}
-				for _, at := range tokenStarts(s.text) {
-					broken := s.text[:at] + brokenText + s.text[at:]
-					for start, names := range boundCalls(t, s.path, broken, at) {
-						for _, name := range names {
-							if !slices.Contains(whole[start], name) {
-								t.Fatalf("%s: with an error at %d the call at %d runs %q and not %q\n%s", s.name, at, start, name, whole[start], broken)
+				for _, broken := range grammar.Breaks(lang, s.text) {
+					now := boundCalls(t, s.path, broken.Text)
+					for at, was := range whole {
+						start, kept := broken.Now(at, at+1)
+						if !kept {
+							continue
+						}
+						for _, name := range now[start] {
+							if !slices.Contains(was, name) {
+								t.Fatalf("%s: the call at %d runs %q and not %q\n%s", s.name, start, name, was, broken.Text)
 							}
 						}
 					}
@@ -107,36 +112,14 @@ func TestSyntaxErrorNeverChangesACall(t *testing.T) {
 	}
 }
 
-const brokenText = " ) ] = } "
-
-// tokenStarts spreads at most sixteen places over a source.
-func tokenStarts(text string) (out []int) {
-	var all []int
-	for i := 1; i < len(text); i++ {
-		if strings.ContainsRune(" \n(){};", rune(text[i-1])) {
-			all = append(all, i)
-		}
-	}
-	step := max(1, len(all)/16)
-	for i := 0; i < len(all); i += step {
-		out = append(out, all[i])
-	}
-	return out
-}
-
-// boundCalls lists what the bound calls that start at a byte run. Bytes are
-// those of the source before brokenText was added at a place.
-func boundCalls(t *testing.T, path, text string, at int) map[int][]string {
+// boundCalls lists what the bound calls that start at a byte run.
+func boundCalls(t *testing.T, path, text string) map[int][]string {
 	t.Helper()
 	snap := loadTables(t, workspace{path: text}, "calls", "nodes")
 	starts := map[string]int{}
 	cols := schemaCols(t, "nodes")
 	for _, row := range snap.Tables["nodes"] {
-		start := int(reqInt64(t, row, cols, "start_byte"))
-		if start > at {
-			start -= len(brokenText)
-		}
-		starts[reqString(t, row, cols, "id")] = start
+		starts[reqString(t, row, cols, "id")] = int(reqInt64(t, row, cols, "start_byte"))
 	}
 	out := map[int][]string{}
 	cols = schemaCols(t, "calls")

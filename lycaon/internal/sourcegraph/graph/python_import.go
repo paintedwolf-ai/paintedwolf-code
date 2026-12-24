@@ -20,12 +20,15 @@ const (
 )
 
 func (u *unit) pythonModule() pythonModule {
-	if u.file.Lang != "python" || u.malformed || !strings.HasSuffix(u.file.Path, ".py") ||
+	if u.file.Lang != "python" || !strings.HasSuffix(u.file.Path, ".py") ||
 		strings.Contains(strings.TrimSuffix(u.file.Path, ".py"), ".") {
 		return pythonUnknown
 	}
 	if !strings.HasSuffix(u.file.Path, "/__init__.py") {
 		return pythonSource
+	}
+	if u.malformed {
+		return pythonUnknown
 	}
 	for i := u.first[0]; i != 0; i = u.next[i] {
 		// A bare literal may be the direct child or the sole child of

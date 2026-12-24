@@ -2,6 +2,7 @@ package sourceparse
 
 import (
 	"context"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -24,7 +25,8 @@ func regionField(r repomap.EmbeddedRegion) string {
 
 // regions parses the scripts and event handlers of a Vue file. The original
 // nodes stay, and parsed children are inserted with parent and file
-// coordinates. A region that cannot be read is a gap and keeps its siblings.
+// coordinates. A syntax error in a region is one of the file. A region without
+// a parser is a gap and keeps its siblings.
 func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, listed []repomap.EmbeddedRegion) (graph.Syntax, error) {
 	held := cap(outer.Nodes) + cap(outer.Comments) + cap(outer.Declarations)
 	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)); err != nil {
@@ -75,7 +77,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)+nodes+decls); err != nil {
 		return graph.Syntax{}, err
 	}
-	out := graph.Syntax{Malformed: outer.Malformed, Unread: outer.Unread, Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
+	out := graph.Syntax{Malformed: outer.Malformed, Unread: slices.Clone(outer.Unread), Gaps: gaps, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
 	copy(out.Declarations, outer.Declarations)
 	positions := make([]int, len(outer.Nodes))
 	for i, n := range outer.Nodes {
@@ -105,6 +107,10 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, li
 			child.Line += n.Line - 1
 			out.Nodes = append(out.Nodes, child)
 		}
+		out.Malformed = out.Malformed || parsed.Malformed
+		for _, span := range parsed.Unread {
+			out.Unread = append(out.Unread, [2]int{span[0] + n.Start, span[1] + n.Start})
+		}
 		for _, decl := range parsed.Declarations {
 			decl.Start += n.Start
 			decl.End += n.Start
@@ -126,9 +132,6 @@ func (p *Parser) region(ctx context.Context, src []byte, r repomap.EmbeddedRegio
 	parsed, err := p.project(ctx, *grammar, src, held, nil)
 	if err != nil {
 		return graph.Syntax{}, "", err
-	}
-	if parsed.Malformed {
-		return graph.Syntax{}, repomap.EmbedMalformed, nil
 	}
 	return parsed, "", nil
 }

@@ -156,22 +156,22 @@ func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certain
 	}
 	k := moduleKey("python", module)
 	var kind pythonModule
-	count := 0
+	count, malformed := 0, false
 	for _, candidate := range c.local.modules[k] {
 		count++
-		kind = candidate.py
+		kind, malformed = candidate.py, candidate.unit.malformed
 	}
 	for _, ef := range c.index.modules[k] {
 		if relation.MatchesPrefix(ef.file.Path, c.prefix) {
 			continue
 		}
 		count++
-		kind = ef.py
+		kind, malformed = ef.py, ef.recovered
 	}
 	if count != 1 {
 		return pythonUnknown, certain, ""
 	}
-	return kind, certain, ""
+	return moduleKind(kind, malformed)
 }
 
 // moduleConfinedToPrefix reports whether every file path that can produce

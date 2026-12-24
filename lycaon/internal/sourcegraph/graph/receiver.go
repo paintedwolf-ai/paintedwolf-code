@@ -208,8 +208,9 @@ func (u *unit) receiverOf(j int) (int, int) {
 }
 
 // Expressions that produce a callee value at run time: a parenthesized or
-// dereferenced expression, an element, an expansion or an optional chain.
-const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain array_literal dictionary_literal simple_expansion expansion command_substitution"
+// dereferenced expression, an operator, a number, an element, an expansion or
+// an optional chain.
+const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain array_literal dictionary_literal simple_expansion expansion command_substitution tuple_expression comparison_expression additive_expression multiplicative_expression equality_expression conjunction_expression disjunction_expression infix_expression nil_coalescing_expression range_expression ternary_expression numeric_literal"
 
 // computed reports a callee whose value its own syntax produces at run time:
 // a call result, a variable, a function literal, an expression of

@@ -238,8 +238,11 @@ func (u *unit) rustMacroExported(i int, name string) bool {
 func (u *unit) macroCallee(i int) (name, module int) {
 	module = -1
 	for j := u.first[i]; j != 0; j = u.next[j] {
-		if u.nodes[j].Kind == "macro_identifier" {
+		switch u.nodes[j].Kind {
+		case "macro_identifier":
 			return j, module
+		case "field_expression":
+			return u.macroCallee(j)
 		}
 		module = j
 	}

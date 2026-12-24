@@ -34,7 +34,8 @@ func TestStreamedCallsRebindImports(t *testing.T) {
 		{"lib.py", "def f(): return 1\ndef f(): return 2\n", ""},
 		{"lib.py", "def f(): return 1\nf=other\n", ""},
 		{"lib.py", "def f(): return 1\nfrom other import f\n", ""},
-		{"lib.py", "def f(): return 1\ninvalid = (\n", ""},
+		{"lib.py", "def f(): return 1\ninvalid = (\n", target},
+		{"lib.py", "def f(): return 1\ndef f(: return 2\n", ""},
 		{"lib.py", w["lib.py"], target},
 		{other, w[other], target},
 	} {

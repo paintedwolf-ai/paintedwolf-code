@@ -142,7 +142,7 @@ var providers = map[string]descriptor{
 	"rust":       {"function_item closure_expression", "call_expression macro_invocation", "mod_item impl_item", true, "module_use", lexical, nameSyntaxOnly, pathModule},
 	"scala":      {"function_definition lambda_expression", "call_expression instance_expression", "class_definition object_definition", true, "renamed_import", specialized, nameSyntaxOnly, declaredPackage},
 	"scheme":     {"", "list", "", true, "letrec", specialized, nameSyntaxOnly, declaredPackage},
-	"solidity":   {"function_definition constructor_definition", "call_expression emit_statement", "contract_declaration library_declaration", false, "library_call", specialized, nameSyntaxOnly, pathModule},
+	"solidity":   {"function_definition constructor_definition", "call_expression emit_statement", "contract_declaration library_declaration interface_declaration", false, "library_call", specialized, nameSyntaxOnly, pathModule},
 	"swift":      {"function_declaration lambda_literal", "call_expression", "class_declaration", true, "argument_label", specialized, nameSyntaxOnly, declaredPackage},
 	"typescript": web,
 	"vue":        {functions: web.functions, calls: web.calls, containers: web.containers, construct: "script", scope: specialized, names: web.names},

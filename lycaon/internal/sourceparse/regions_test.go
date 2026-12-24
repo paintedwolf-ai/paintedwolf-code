@@ -2,6 +2,7 @@ package sourceparse
 
 import (
 	"maps"
+	"slices"
 	"testing"
 )
 
@@ -41,7 +42,6 @@ func TestVueScriptsHaveTheFactsOfAScriptFile(t *testing.T) {
 		"ordinary":                `<script>` + code + `</script>`,
 		"ordinary typescript":     `<script lang="ts">` + code + `</script>`,
 		"setup":                   `<script setup>` + code + `</script>`,
-		"beside a broken script":  `<script>` + code + `</script><script setup>function (</script>`,
 		"beside another language": `<script setup>` + code + `</script><script lang="coffee">f = 1</script>`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -55,4 +55,20 @@ func TestVueScriptsHaveTheFactsOfAScriptFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A script with a syntax error keeps what is whole in it, and what it lost can
+// be what another script calls.
+func TestVueScriptWithASyntaxError(t *testing.T) {
+	t.Parallel()
+	files := workspace{"a.vue": "<script>\nfunction f(){ return 1 }\nfunction g(){ return f() }\nlet = = lost(;\n</script>\n<script setup>\nfunction h(){ return lost() }\nfunction k(){ return f() }\n</script>\n"}
+	want := []string{
+		"a.vue:3 function a.vue:2",
+		"a.vue:7 parse_recovery",
+		"a.vue:8 function a.vue:2",
+	}
+	if got := callTargets(t, files); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	assertDocAndSummaryParity(t, "vue with an error", files)
 }

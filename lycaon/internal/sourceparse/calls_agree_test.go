@@ -137,8 +137,8 @@ func TestNotesAndGraphAgreeOnCalls(t *testing.T) {
 			compared := 0
 			for _, s := range sources[lang] {
 				texts := []string{s.text}
-				for _, at := range tokenStarts(s.text) {
-					texts = append(texts, s.text[:at]+brokenText+s.text[at:])
+				for _, broken := range grammar.Breaks(lang, s.text) {
+					texts = append(texts, broken.Text)
 				}
 				for _, text := range texts {
 					sites := graphCalls(t, callSource{s.name, s.path, text})
