@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ActionDescriptor, ActionFact, CommandActivity } from "../../api/types.ts";
+import type { ActionDescriptor, ActionFact, CommandActivity, CommandProgramReceipt } from "../../api/types.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
+import { createCommandActivityProjection } from "../tool/command-activity-model.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
 import { mergeActions } from "./action-merge.ts";
 import { foldActionEntries, partAction } from "./part-action.ts";
@@ -28,6 +29,17 @@ describe("mergeActions", () => {
     const only = action();
     expect(mergeActions([only])).toBe(only);
     expect(mergeActions([])).toBeUndefined();
+  });
+
+  it("draws the card the host chose once a query settled", () => {
+    const project = createCommandActivityProjection();
+    const at = (state: CommandActivity["state"], label: string) => partAction((project([tool({
+      ...part("q"), tool: "command", commandProgram: { id: "p", state, activities: [
+        { id: "a", group: "Running commands", headline_tier: 1, label, subject: "records.db", outcome: "", state, execution_ids: ["a"], spans: [], action: action({ label }) },
+      ] } as unknown as CommandProgramReceipt,
+    })])[0] as Extract<ActivitySpanEntry, { kind: "tool" }>).part)?.label;
+    expect(at("running", "Run command")).toBe("Run command");
+    expect(at("completed", "Recall")).toBe("Recall");
   });
 
   it("never lets the number of one read speak for the reads it was folded with", () => {
