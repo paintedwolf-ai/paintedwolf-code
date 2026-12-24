@@ -130,16 +130,16 @@ func TestDatabaseListReportsFailedRead(t *testing.T) {
 	testutil.FailErr(t, "budget", err)
 	open := func() (*workspace.Frame, error) { return dir.Capture(ctx, registry, registry.scope) }
 	registry.failure = errors.New("project store busy")
-	if out, err := listDatabases(ctx, frame, open, budget); !errors.Is(err, registry.failure) || len(out.Entries) != 0 {
+	if out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true}); !errors.Is(err, registry.failure) || len(out.Entries) != 0 {
 		t.Fatal("failed read listed as empty", out, err)
 	}
 	registry.failure = nil
-	out, err := listDatabases(ctx, frame, open, budget)
+	out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true})
 	if err != nil || len(out.Entries) != 1 || len(out.Entries[0].Plans) != 1 || len(out.Coverage.Gaps) != 0 {
 		t.Fatal("lost waiting approval", out, err)
 	}
 	registry.hidden = true
-	if out, err := listDatabases(ctx, frame, open, budget); err != nil || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
+	if out, err := listDatabases(ctx, frame, open, budget, databaseReviewer{decides: true}); err != nil || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
 		t.Fatal("withdrawn database blocked the list", out, err)
 	}
 }
