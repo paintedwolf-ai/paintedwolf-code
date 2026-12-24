@@ -3,7 +3,6 @@ package fileoutline
 import (
 	"encoding/json"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -33,7 +32,7 @@ func enrichJSONOutline(res *Result, text string) {
 		return
 	}
 	lines := strings.Split(text, "\n")
-	addConfigKeys(res, obj, lines, true)
+	addConfigKeys(res, obj, lines)
 }
 
 func enrichYAMLOutline(res *Result, text string) {
@@ -46,7 +45,7 @@ func enrichYAMLOutline(res *Result, text string) {
 		return
 	}
 	lines := strings.Split(text, "\n")
-	addConfigKeys(res, obj, lines, true)
+	addConfigKeys(res, obj, lines)
 }
 
 func enrichTOMLOutline(res *Result, text string) {
@@ -83,20 +82,14 @@ func enrichTOMLOutline(res *Result, text string) {
 	}
 }
 
-func addConfigKeys(res *Result, obj map[string]any, lines []string, nested bool) {
+// addConfigKeys names top-level keys and the first nested ones in file order.
+func addConfigKeys(res *Result, obj map[string]any, lines []string) {
 	seen := symbolNameSet(res.Symbols)
-	var extra []Symbol
+	var top, nested []Symbol
 	for key, val := range obj {
-		line := findConfigKeyLine(lines, key)
-		if line <= 0 {
-			line = 1
-		}
+		line := max(1, findConfigKeyLine(lines, key))
 		if !seen[key] {
-			seen[key] = true
-			extra = append(extra, Symbol{Kind: "field", Name: key, Line: line})
-		}
-		if !nested {
-			continue
+			top = append(top, Symbol{Kind: "field", Name: key, Line: line})
 		}
 		child, ok := val.(map[string]any)
 		if !ok {
@@ -107,18 +100,16 @@ func addConfigKeys(res *Result, obj map[string]any, lines []string, nested bool)
 			if seen[name] {
 				continue
 			}
-			seen[name] = true
 			childLine := findConfigKeyLine(lines, childKey)
 			if childLine <= 0 {
 				childLine = line
 			}
-			extra = append(extra, Symbol{Kind: "field", Name: name, Line: childLine})
-			if len(extra) >= maxConfigNestedKeys {
-				res.Symbols = appendConfigSymbols(res.Symbols, extra)
-				return
-			}
+			nested = append(nested, Symbol{Kind: "field", Name: name, Line: childLine})
 		}
 	}
+	// Map order varies, so the limit applies to the sorted keys.
+	sortSymbols(nested)
+	extra := append(top, nested[:min(len(nested), maxConfigNestedKeys)]...)
 	if len(extra) > 0 {
 		res.Symbols = appendConfigSymbols(res.Symbols, extra)
 	}
@@ -136,12 +127,7 @@ func appendConfigSymbols(primary, extra []Symbol) []Symbol {
 		seen[s.Name] = true
 		out = append(out, s)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Line != out[j].Line {
-			return out[i].Line < out[j].Line
-		}
-		return out[i].Name < out[j].Name
-	})
+	sortSymbols(out)
 	return out
 }
 
