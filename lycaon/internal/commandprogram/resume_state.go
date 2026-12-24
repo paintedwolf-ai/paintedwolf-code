@@ -2,49 +2,47 @@ package commandprogram
 
 import (
 	"context"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// heldWords are argument words a live command gives a new text if the program
-// is interrupted: the time left, or the exact job a reference stood for.
+// heldWords are argument words that read differently once their command is
+// repeated: the time left, or the exact job a reference stood for.
 type heldWords struct {
 	unit   string
 	fields Fields
-	texts  func(now time.Time) []string
+	texts  []ResumePart
+	jobs   bool
 }
 
 // HoldDuration marks words that together give a duration ending at until, so
-// that an interrupted program resumes with the time left. The returned
-// function ends the mark. unit is the suffix of whole seconds in the command's
-// syntax.
+// that a resumed program waits for the time left. The returned function ends
+// the mark. unit is the suffix of whole seconds in the command's syntax.
 func (r OperationRequest) HoldDuration(words Fields, until time.Time, unit string) func() {
 	return r.Wait.holdDuration(r.Invocation.SourceUnitID, words, until, unit)
 }
 
-// HoldTexts marks words that mean texts whichever program runs the command.
-func (r OperationRequest) HoldTexts(words Fields, texts []string) func() {
-	return r.Wait.hold(&heldWords{unit: r.Invocation.SourceUnitID, fields: words, texts: func(time.Time) []string { return texts }})
+// HoldJobs marks words that name the jobs with these handles.
+func (r OperationRequest) HoldJobs(words Fields, handles []string) func() {
+	texts := make([]ResumePart, len(handles))
+	for i, handle := range handles {
+		texts[i] = ResumePart{Text: handle}
+	}
+	return r.Wait.hold(&heldWords{unit: r.Invocation.SourceUnitID, fields: words, texts: texts, jobs: true})
 }
 
 func (a *ExecutionWait) holdDuration(source string, words Fields, until time.Time, unit string) func() {
-	return a.hold(&heldWords{unit: source, fields: words, texts: func(now time.Time) []string {
-		texts := make([]string, len(words))
-		for i := range texts {
-			texts[i] = "0" + unit
-		}
-		if len(texts) > 0 {
-			// Never 0, which turns a timeout off.
-			left := max(1, int64(math.Ceil(until.Sub(now).Seconds())))
-			texts[0] = strconv.FormatInt(left, 10) + unit
-		}
-		return texts
-	}})
+	texts := make([]ResumePart, len(words))
+	for i := range texts {
+		texts[i] = ResumePart{Text: "0" + unit}
+	}
+	if len(texts) > 0 {
+		texts[0] = ResumePart{Until: until, Unit: unit}
+	}
+	return a.hold(&heldWords{unit: source, fields: words, texts: texts})
 }
 
 func (a *ExecutionWait) hold(entry *heldWords) func() {

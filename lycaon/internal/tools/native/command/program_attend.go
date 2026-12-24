@@ -2,11 +2,10 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -243,9 +241,16 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		wakeUntil = blocked.state.Until
 		claim = func() bool { return e.park.claim(blocked) }
 	}
+	planCtx := context.WithoutCancel(callCtx)
+	e.park.planWith(func(state commandprogram.WaitState) json.RawMessage { return r.storedResume(planCtx, run, state) })
+	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: reason,
-		Claim:     claim,
+		Claim: claim,
+		Resume: func() json.RawMessage {
+			stored = e.park.currentResume()
+			return stored
+		},
 		Interrupt: func(ctx context.Context) string { return r.interruptProgram(ctx, run, ending) },
 	})
 	if err != nil {
@@ -260,6 +265,11 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
+	e.park.keepWith(stored, func(resume json.RawMessage) {
+		if err := parked.KeepResume(settleCtx, resume); err != nil {
+			slog.WarnContext(settleCtx, "parked program's lease keeps an older resume command", "program_id", programID, "error", err)
+		}
+	})
 	go func() {
 		<-ending.done
 		r.settleParked(settleCtx, run, ending, parked)
@@ -352,6 +362,23 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 // a program whose live result the host no longer holds, such as one a restart
 // interrupted.
 func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (string, error) {
+	return r.receiptResult(ctx, sessionID, programID, nil)
+}
+
+// LostResult is ReceiptResult for a parked program a restart ended. stored is
+// what storedResume returned when it parked.
+func (r *ProgramRuntime) LostResult(ctx context.Context, sessionID, programID string, stored json.RawMessage) (string, error) {
+	if r == nil || r.Recorder == nil {
+		return "", fmt.Errorf("command program runtime is not configured")
+	}
+	resume, err := r.lostResume(ctx, programID, stored)
+	if err != nil {
+		return "", err
+	}
+	return r.receiptResult(ctx, sessionID, programID, resume)
+}
+
+func (r *ProgramRuntime) receiptResult(ctx context.Context, sessionID, programID string, resume *commandprogram.Resume) (string, error) {
 	if r == nil || r.Recorder == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
 	}
@@ -398,6 +425,9 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	}
 	if outcome.StopCode == "" && outcome.State != api.CommandProgramStateCompleted {
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
+	}
+	if outcome.State == api.CommandProgramStateInterrupted {
+		outcome.Resume = resume
 	}
 	content, err := literaljson.Marshal(outcome)
 	return string(content), err
@@ -499,21 +529,6 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
-}
-
-// screenResume withholds a resume command that carries text the program's own
-// output would have been screened for.
-func (r *ProgramRuntime) screenResume(ctx context.Context, run *programRun, resume *commandprogram.Resume) *commandprogram.Resume {
-	if resume == nil || resume.Command == "" {
-		return resume
-	}
-	screening := run.capture.Screening
-	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
-	screened, err := r.Projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(resume.Command), io.Discard, screening)
-	if err != nil || screened.Redacted {
-		return &commandprogram.Resume{Unavailable: commandprogram.ResumeGapWithheld}
-	}
-	return resume
 }
 
 // programLifetime releases a program's plan and frame once both the tool call

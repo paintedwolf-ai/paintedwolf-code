@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -22,6 +23,8 @@ type executionWaits struct {
 	unblock    func()
 	// held keeps the words of the commands an interruption ended.
 	held []*heldWords
+	// plan is the evaluation's resume plan for a program held by its waits.
+	plan func(held []*heldWords) ResumePlan
 }
 
 type blockedActivity struct {
@@ -180,6 +183,7 @@ func (w *executionWaits) publish(ctx context.Context) error {
 		}
 	}
 	foregroundReason := ""
+	processes := false
 	for activity, head := range w.live {
 		if head == nil {
 			return nil
@@ -189,6 +193,7 @@ func (w *executionWaits) publish(ctx context.Context) error {
 				continue
 			}
 			fact := blocked.state
+			processes = processes || fact.process && activity.job == ""
 			if fact.process && fact.Until.IsZero() && !jobs[activity.job] {
 				return nil
 			}
@@ -216,6 +221,15 @@ func (w *executionWaits) publish(ctx context.Context) error {
 		state.Jobs = append(state.Jobs, job)
 	}
 	sort.Strings(state.Jobs)
+	if plan, held := w.plan, slices.Clone(w.held); plan != nil {
+		state.Resume = func() ResumePlan {
+			if processes {
+				// A launched program is still running, so its effects are not known.
+				return ResumePlan{Unavailable: ResumeGapEffects}
+			}
+			return plan(held)
+		}
+	}
 	unblock, err := w.port.Block(ctx, state)
 	if err == nil {
 		w.unblock = unblock

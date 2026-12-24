@@ -1,7 +1,9 @@
 package command
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -47,6 +49,11 @@ type programPark struct {
 	parked    bool
 	settled   bool
 	stopTimer func() bool
+	// plan records how to continue the program from a wait; resume is the
+	// latest record and keep puts a newer one on the lease.
+	plan   func(commandprogram.WaitState) json.RawMessage
+	resume json.RawMessage
+	keep   func(json.RawMessage)
 }
 
 // blockedWait is one reported wait; its identity is the claim token.
@@ -62,6 +69,9 @@ func (p *programPark) Block(_ context.Context, state commandprogram.WaitState) (
 	blocked := &blockedWait{state: state}
 	p.mu.Lock()
 	p.blocked = blocked
+	if p.parked {
+		p.planLocked()
+	}
 	p.considerLocked(blocked)
 	p.mu.Unlock()
 	return func() {
@@ -124,6 +134,7 @@ func (p *programPark) claim(blocked *blockedWait) bool {
 		return false
 	}
 	p.parked = true
+	p.planLocked()
 	p.stopTimerLocked()
 	return true
 }
@@ -137,15 +148,58 @@ func (p *programPark) claimProgram() bool {
 		return false
 	}
 	p.parked = true
+	p.planLocked()
 	p.stopTimerLocked()
 	return true
+}
+
+// planLocked records how to continue the program from its current wait. The
+// lock keeps the program in that wait meanwhile.
+func (p *programPark) planLocked() {
+	if p.plan == nil {
+		return
+	}
+	var resume json.RawMessage
+	if p.blocked != nil {
+		resume = p.plan(p.blocked.state)
+	}
+	if bytes.Equal(resume, p.resume) {
+		return
+	}
+	p.resume = resume
+	if p.keep != nil {
+		p.keep(resume)
+	}
+}
+
+// planWith sets how waits are recorded once the call parks.
+func (p *programPark) planWith(plan func(commandprogram.WaitState) json.RawMessage) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.plan = plan
+}
+
+func (p *programPark) currentResume() json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.resume
+}
+
+// keepWith puts every record newer than stored on the lease.
+func (p *programPark) keepWith(stored json.RawMessage, keep func(json.RawMessage)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.keep = keep
+	if !bytes.Equal(stored, p.resume) {
+		keep(p.resume)
+	}
 }
 
 // release returns a claim whose park did not happen; later waits signal again.
 func (p *programPark) release() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.parked = false
+	p.parked, p.resume = false, nil
 }
 
 func (p *programPark) stopTimerLocked() {

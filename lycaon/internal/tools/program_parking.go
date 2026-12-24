@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/fileedit"
@@ -31,6 +32,10 @@ type ProgramPark struct {
 	// Claim takes the park if the program still waits where it asked to park.
 	// The park arms nothing once Claim refuses.
 	Claim func() bool
+	// Resume is the program owner's own record, after Claim, of how to continue
+	// the program if the host loses it. The lease keeps it for that owner, and
+	// ParkedProgram.KeepResume replaces it as the program goes on.
+	Resume func() json.RawMessage
 	// Interrupt stops the program at its waiting statement and returns its
 	// result, interrupted or, when it ended first, complete.
 	Interrupt func(context.Context) string
@@ -39,6 +44,8 @@ type ProgramPark struct {
 // ParkedProgram is the lease a parked program resumes its turn through.
 type ParkedProgram interface {
 	LeaseID() string
+	// KeepResume replaces the lease's record of how to continue the program.
+	KeepResume(ctx context.Context, resume json.RawMessage) error
 	// Settle delivers the program's end: its result, or the host error that
 	// kept one from being produced.
 	Settle(ctx context.Context, result string, err error)

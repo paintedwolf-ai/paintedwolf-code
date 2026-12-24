@@ -18,7 +18,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 		commands.SetProgramParking(loopwake.ProgramParking{Subscriptions: subscriptions})
 		commands.SetProgramEffects(b.sessions.Manager.Runner.Transcript)
 		commands.SetProgramPostTool(b.sessions.Manager.ToolPolicy.AfterTool)
-		subscriptions.SetLostProgramResult(commands.ProgramReceiptResult)
+		subscriptions.SetLostProgramResult(commands.LostProgramResult)
 		publications := bootrecovery.Entry{
 			Name: "command-output-publications", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			After: []string{"tool-invocations"},

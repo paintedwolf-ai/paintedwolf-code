@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
@@ -153,9 +154,13 @@ func (p ProgramParking) ParkProgram(ctx context.Context, tctx tools.ToolContext,
 		l.parkedPrograms.CompareAndDelete(sessionID, parked)
 		return nil, tools.ErrWaitEnded
 	}
+	condition := awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: park.ProgramID}
+	if park.Resume != nil {
+		condition.ProgramResume = park.Resume()
+	}
 	lease, err := l.park(ctx, tctx, parkRequest{
 		operation: "command", reason: park.Reason, untilComplete: true,
-		conditions: []awaitstore.Condition{{Kind: string(WaitTriggerProgramDone), ProgramID: park.ProgramID}},
+		conditions: []awaitstore.Condition{condition},
 		// Only the program's own end settles the lease, so it arms no timer.
 		triggers: []WaitTrigger{WaitTriggerProgramDone},
 	})
@@ -171,6 +176,14 @@ func (p *parkedProgram) LeaseID() string {
 	p.armed.Lock()
 	defer p.armed.Unlock()
 	return p.leaseID
+}
+
+func (p *parkedProgram) KeepResume(ctx context.Context, resume json.RawMessage) error {
+	store := p.loop.durableWaitStore()
+	if store == nil {
+		return tools.ErrParkUnavailable
+	}
+	return store.KeepProgramResume(ctx, p.LeaseID(), resume)
 }
 
 type parkedEvent struct {
@@ -409,8 +422,9 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 }
 
 // SetLostProgramResult installs the program owner's account of a program the
-// host lost, composed from its durable receipts after a restart.
-func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context, sessionID, programID string) (string, error)) {
+// host lost, composed from its durable receipts after a restart and from what
+// the lease kept of how to continue it.
+func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context, sessionID, programID string, resume json.RawMessage) (string, error)) {
 	if l == nil {
 		return
 	}
@@ -421,29 +435,29 @@ func (l *WaitSubscriptions) SetLostProgramResult(result func(ctx context.Context
 
 // recoverParkedProgram resolves the lease of a program the host lost: the
 // program is never replayed, and the turn resumes with its partial result.
-func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, store *awaitstore.Store, lease awaitstore.Lease, programID string) error {
+func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, store *awaitstore.Store, lease awaitstore.Lease, program awaitstore.Condition) error {
 	l.depsMu.RLock()
 	lost := l.lostProgramResult
 	l.depsMu.RUnlock()
 	report := ""
 	if lost != nil {
 		var err error
-		if report, err = lost(ctx, lease.SessionID, programID); err != nil {
+		if report, err = lost(ctx, lease.SessionID, program.ProgramID, program.ProgramResume); err != nil {
 			// The lease still resolves, so the turn resumes without its receipts.
-			slog.WarnContext(ctx, "parked program receipts unavailable", "session_id", lease.SessionID, "program_id", programID, "error", err)
+			slog.WarnContext(ctx, "parked program receipts unavailable", "session_id", lease.SessionID, "program_id", program.ProgramID, "error", err)
 			report = ""
 		}
 	}
-	_, err := l.resolveLease(ctx, store, lease, programWinner(programID, awaitstore.OutcomeInterrupted, report))
+	_, err := l.resolveLease(ctx, store, lease, programWinner(program.ProgramID, awaitstore.OutcomeInterrupted, report))
 	return err
 }
 
-// leaseProgram returns the program a lease parks, if it parks one.
-func leaseProgram(lease awaitstore.Lease) (string, bool) {
+// leaseProgram returns the condition of the program a lease parks, if any.
+func leaseProgram(lease awaitstore.Lease) (awaitstore.Condition, bool) {
 	for _, condition := range lease.Conditions {
 		if condition.Kind == string(WaitTriggerProgramDone) && condition.ProgramID != "" {
-			return condition.ProgramID, true
+			return condition, true
 		}
 	}
-	return "", false
+	return awaitstore.Condition{}, false
 }

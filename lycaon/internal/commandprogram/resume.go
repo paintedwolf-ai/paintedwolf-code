@@ -2,8 +2,11 @@ package commandprogram
 
 import (
 	"context"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -27,6 +30,10 @@ const (
 	ResumeGapLength ResumeGap = "too_long"
 	// ResumeGapWithheld is a command that holds text the host may not show.
 	ResumeGapWithheld ResumeGap = "withheld"
+	// ResumeGapJobs is a remainder that needs jobs a restart ended.
+	ResumeGapJobs ResumeGap = "jobs_ended"
+	// ResumeGapProgress is a program that went on after its last recorded wait.
+	ResumeGapProgress ResumeGap = "went_on_after_wait"
 )
 
 // Resume is the command that continues an interrupted program: the command it
@@ -35,6 +42,43 @@ const (
 type Resume struct {
 	Command     string    `json:"command,omitempty"`
 	Unavailable ResumeGap `json:"unavailable,omitempty"`
+}
+
+// ResumePlan is a resume command whose durations are kept as the moments they
+// end, so that it can be stated at any later time.
+type ResumePlan struct {
+	Parts []ResumePart `json:"parts,omitempty"`
+	// Jobs reports a command that names jobs of this host process.
+	Jobs        bool      `json:"jobs,omitempty"`
+	Unavailable ResumeGap `json:"unavailable,omitempty"`
+}
+
+// ResumePart is literal text, or the whole seconds left until Until with Unit
+// after them.
+type ResumePart struct {
+	Text  string    `json:"text,omitempty"`
+	Until time.Time `json:"until,omitzero"`
+	Unit  string    `json:"unit,omitempty"`
+}
+
+// At states the plan as of now.
+func (p ResumePlan) At(now time.Time) *Resume {
+	if p.Unavailable != "" {
+		return &Resume{Unavailable: p.Unavailable}
+	}
+	return &Resume{Command: renderParts(p.Parts, now)}
+}
+
+func renderParts(parts []ResumePart, now time.Time) string {
+	var out strings.Builder
+	for _, part := range parts {
+		out.WriteString(part.Text)
+		if !part.Until.IsZero() {
+			// Never 0, which turns a timeout off.
+			out.WriteString(strconv.FormatInt(max(1, int64(math.Ceil(part.Until.Sub(now).Seconds()))), 10) + part.Unit)
+		}
+	}
+	return out.String()
 }
 
 // maximumResumeBytes keeps the command short enough to deliver whole beside
@@ -75,56 +119,67 @@ func (f *frame) atRootCommand(s commandsurface.Statement) (*frame, func()) {
 	}
 }
 
-// resume writes the command that continues an interrupted program, or why
-// there is none.
+// resume states how to continue an interrupted program.
 func (e *evaluation) resume(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot) *Resume {
 	stop, stopped := root.state.latch.Stop()
 	if !stopped || stop.Kind != StopInterrupted || e.ports.Source == "" {
 		return nil
 	}
-	command, gap := e.resumeCommand(context.WithoutCancel(ctx), root, plan)
-	if gap != "" {
-		return &Resume{Unavailable: gap}
-	}
-	return &Resume{Command: command}
+	return e.planResume(ctx, root, plan, e.waits.heldWords()).At(e.clock().Now())
 }
 
-func (e *evaluation) resumeCommand(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot) (string, ResumeGap) {
+// planResume writes the command that continues the program from the root
+// command it is at, or why there is none. The program must not be running.
+func (e *evaluation) planResume(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot, held []*heldWords) ResumePlan {
+	//nolint:contextcheck // An interrupted program still states how to continue.
+	parts, jobs, gap := e.resumeParts(context.WithoutCancel(ctx), root, plan, held)
+	if gap != "" {
+		return ResumePlan{Unavailable: gap}
+	}
+	return ResumePlan{Parts: parts, Jobs: jobs}
+}
+
+func (e *evaluation) resumeParts(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot, held []*heldWords) ([]ResumePart, bool, ResumeGap) {
 	if e.position == nil {
-		return "", ResumeGapPosition
+		return nil, false, ResumeGapPosition
 	}
 	tail, release := e.parseTail(ctx, plan)
 	defer release()
 	if tail == nil {
-		return "", ResumeGapSource
+		return nil, false, ResumeGapSource
 	}
-	edits, prelude, gap := e.resumeWait(root, tail)
+	edits, prelude, gap := e.resumeWait(root, tail, held)
 	if gap != "" {
-		return "", gap
+		return nil, false, gap
 	}
 	jobs, gap := e.resumeJobs(root, tail, edits)
 	if gap != "" {
-		return "", gap
+		return nil, false, gap
 	}
 	statements, ok := e.restoreState(ctx, root)
 	if !ok {
-		return "", ResumeGapState
+		return nil, false, ResumeGapState
 	}
-	statements = append(statements, prelude...)
-	statements = append(statements, strings.TrimSpace(applyEdits(tail.source, append(edits, jobs...))))
-	command := strings.Join(statements, "; ")
+	var parts []ResumePart
+	for _, statement := range statements {
+		parts = append(parts, ResumePart{Text: statement + "; "})
+	}
+	parts = append(parts, prelude...)
+	parts = append(parts, applyEdits(strings.TrimRight(tail.source, " \t\r\n"), append(edits, jobs...))...)
+	command := renderParts(parts, e.clock().Now())
 	switch {
 	case len(command) > maximumResumeBytes:
-		return "", ResumeGapLength
+		return nil, false, ResumeGapLength
 	case toolcontract.SecretReferenceTokenPattern.MatchString(command):
-		return "", ResumeGapWithheld
+		return nil, false, ResumeGapWithheld
 	}
 	parsed, err := commandsurface.ParseAdmitted(ctx, e.ports.Memory, []byte(command), commandsurface.ParseOptions{SourceName: e.programName})
 	if err != nil {
-		return "", ResumeGapSource
+		return nil, false, ResumeGapSource
 	}
 	_ = parsed.Close()
-	return command, ""
+	named := len(jobs) > 0 || slices.ContainsFunc(held, func(entry *heldWords) bool { return entry.jobs })
+	return parts, named, ""
 }
 
 // programTail is the submitted source from the interrupted command on, parsed
@@ -192,19 +247,21 @@ func rootCommands(statements []commandsurface.Statement, source string) []rootCo
 
 // resumeWait restates the interrupted command so that running it again waits
 // only for what was left. prelude is the rest of a sleep a loop was in.
-func (e *evaluation) resumeWait(root *frame, tail *programTail) (edits []sourceEdit, prelude []string, gap ResumeGap) {
+func (e *evaluation) resumeWait(root *frame, tail *programTail, held []*heldWords) (edits []sourceEdit, prelude []ResumePart, gap ResumeGap) {
 	at := tail.commands[0]
 	if strings.Contains(at.text, "$?") || strings.Contains(at.text, "${?") || strings.Contains(at.text, "PIPESTATUS") {
 		return nil, nil, ResumeGapState
 	}
-	held := e.waits.heldWords()
-	now := e.clock().Now()
 	if loop, ok := at.statement.Command.(commandsurface.WhileLoop); ok {
 		sleep, ok := e.resumeLoop(loop, tail, held)
 		if !ok {
 			return nil, nil, ResumeGapPosition
 		}
-		return nil, []string{"sleep " + strings.Join(sleep.texts(now), " ")}, ""
+		prelude = append(prelude, ResumePart{Text: "sleep"})
+		for _, part := range sleep.texts {
+			prelude = append(prelude, ResumePart{Text: " "}, part)
+		}
+		return nil, append(prelude, ResumePart{Text: "; "}), ""
 	}
 	switch at.statement.Command.(type) {
 	case commandsurface.SimpleCommand, commandsurface.BinaryCommand, commandsurface.TimedCommand, commandsurface.TestExpression:
@@ -219,7 +276,7 @@ func (e *evaluation) resumeWait(root *frame, tail *programTail) (edits []sourceE
 	}
 	words := onceRunWords(at.statement)
 	for _, entry := range held {
-		restated, ok := e.restate(entry, tail, words, entry.texts(now))
+		restated, ok := e.restate(entry, tail, words)
 		if !ok {
 			return nil, nil, ResumeGapPosition
 		}
@@ -243,13 +300,13 @@ func (e *evaluation) resumeLoop(loop commandsurface.WhileLoop, tail *programTail
 	if name, literal := commandsurface.StaticWordText(command.Words[0]); !literal || name != "sleep" {
 		return nil, false
 	}
-	_, ok := e.restate(held[0], tail, command.Words[1:], held[0].texts(e.clock().Now()))
+	_, ok := e.restate(held[0], tail, command.Words[1:])
 	return held[0], ok
 }
 
 // restate turns the new texts of a live command's words into edits of the
 // words they came from. A word that expanded to several takes all their texts.
-func (e *evaluation) restate(held *heldWords, tail *programTail, words []commandsurface.DeferredWord, texts []string) ([]sourceEdit, bool) {
+func (e *evaluation) restate(held *heldWords, tail *programTail, words []commandsurface.DeferredWord) ([]sourceEdit, bool) {
 	if held.unit != e.ports.Invocation.SourceUnitID {
 		return nil, false
 	}
@@ -268,12 +325,11 @@ func (e *evaluation) restate(held *heldWords, tail *programTail, words []command
 		if !ok {
 			return nil, false
 		}
-		text := option + texts[i]
 		if last := len(edits) - 1; last >= 0 && edits[last].span == span {
-			edits[last].text += " " + text
+			edits[last].parts = append(edits[last].parts, ResumePart{Text: " " + option}, held.texts[i])
 			continue
 		}
-		edits = append(edits, sourceEdit{span: span, text: text})
+		edits = append(edits, sourceEdit{span: span, parts: []ResumePart{{Text: option}, held.texts[i]}})
 	}
 	return edits, true
 }
@@ -347,13 +403,13 @@ func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourc
 	startsJobs := false
 	for _, command := range tail.commands {
 		startsJobs = startsJobs || startsJob(command.text)
-		lastJob, unresolved := 0, false
+		before, lastJob, unresolved := len(edits), 0, false
 		commandsurface.WalkSimpleCommands([]commandsurface.Statement{command.statement}, func(simple commandsurface.SimpleCommand) {
 			for i, word := range simple.Words {
 				for _, span := range lastJobSpans(word.Parts) {
 					lastJob++
 					if !slices.ContainsFunc(restated, func(edit sourceEdit) bool { return within(edit.span, span) }) {
-						edits = append(edits, sourceEdit{span: span, text: root.state.lastJob})
+						edits = append(edits, sourceEdit{span: span, parts: []ResumePart{{Text: root.state.lastJob}}})
 					}
 				}
 				if name, literal := commandsurface.StaticWordText(word); !literal || name != "wait" || waitNamesJob(simple.Words[i+1:]) {
@@ -364,7 +420,7 @@ func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourc
 					continue
 				}
 				// A wait without operands is status 0 whatever its jobs returned.
-				edits = append(edits, sourceEdit{span: word.Span, text: "{ wait " + strings.Join(jobs, " ") + " || true; }"})
+				edits = append(edits, sourceEdit{span: word.Span, parts: []ResumePart{{Text: "{ wait " + strings.Join(jobs, " ") + " || true; }"}}})
 				unresolved = unresolved || startsJobs
 			}
 		})
@@ -374,9 +430,7 @@ func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourc
 				return nil, ResumeGapState
 			}
 			// $! is a job the remainder starts itself.
-			edits = slices.DeleteFunc(edits, func(edit sourceEdit) bool {
-				return edit.text == root.state.lastJob && within(command.statement.Span, edit.span)
-			})
+			edits = edits[:before]
 		}
 		if unresolved || reads > lastJob {
 			return nil, ResumeGapState
@@ -441,16 +495,19 @@ func (e *evaluation) hadEffects(span toolcontract.SourceSpan) bool {
 }
 
 type sourceEdit struct {
-	span toolcontract.SourceSpan
-	text string
+	span  toolcontract.SourceSpan
+	parts []ResumePart
 }
 
-func applyEdits(source string, edits []sourceEdit) string {
-	slices.SortFunc(edits, func(a, b sourceEdit) int { return b.span.StartByte - a.span.StartByte })
+func applyEdits(source string, edits []sourceEdit) []ResumePart {
+	slices.SortFunc(edits, func(a, b sourceEdit) int { return a.span.StartByte - b.span.StartByte })
+	var parts []ResumePart
+	at := 0
 	for _, edit := range edits {
-		source = source[:edit.span.StartByte] + edit.text + source[edit.span.EndByte:]
+		parts = append(append(parts, ResumePart{Text: source[at:edit.span.StartByte]}), edit.parts...)
+		at = edit.span.EndByte
 	}
-	return source
+	return append(parts, ResumePart{Text: source[at:]})
 }
 
 func within(outer, inner toolcontract.SourceSpan) bool {

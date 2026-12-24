@@ -189,7 +189,7 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 				exact[i] = handle
 			}
 			if named {
-				defer request.HoldTexts(request.Argv[1:], exact)()
+				defer request.HoldJobs(request.Argv[1:], exact)()
 			}
 			last := readResult(0)
 			for _, handle := range exact {

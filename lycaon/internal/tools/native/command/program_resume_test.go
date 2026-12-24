@@ -1,7 +1,9 @@
 package command_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"os"
@@ -250,4 +252,69 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 			}
 		})
 	}
+}
+
+// After a restart the command comes from what the lease kept at the program's
+// latest wait, with the time left then.
+func TestLostProgramResumesFromItsLatestWait(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		waits  int
+		want   commandprogram.Resume
+	}{
+		{`x=1; sleep 600; echo "$x"`, 1, commandprogram.Resume{Command: `x=1; sleep 500s; echo "$x"`}},
+		{`timeout 900 sleep 600; true`, 1, commandprogram.Resume{Command: `timeout 800s sleep 500s; true`}},
+		{`sleep 600; echo between; sleep 600; echo end`, 2, commandprogram.Resume{Command: `sleep 500s; echo end`}},
+		{`until test -e made; do sleep 600; done; echo made`, 3, commandprogram.Resume{Command: `sleep 500s; until test -e made; do sleep 600; done; echo made`}},
+		{`sleep 900 & wait $!`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
+		{`{ sleep 600; echo in; }`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapPosition}},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			t.Parallel()
+			f := newResumeFixture(t)
+			start := f.clock.Now()
+			parked, state := f.park(t, tc.source)
+			for wait := 1; wait < tc.waits; wait++ {
+				kept := parked.kept()
+				start = state.Until
+				f.clock.Advance(state.Until.Sub(f.clock.Now()))
+				testutil.WaitFor(t, "the next wait on the lease", func() bool {
+					next, waiting := f.waits.current()
+					reached := waiting && next.Until.After(state.Until) && !bytes.Equal(parked.kept(), kept)
+					if reached {
+						state = next
+					}
+					return reached
+				})
+			}
+			f.clock.Advance(start.Add(100 * time.Second).Sub(f.clock.Now()))
+			if got := f.lost(t, parked, parked.kept()); got == nil || *got != tc.want {
+				t.Fatalf("after a restart: %+v, want %+v", got, tc.want)
+			}
+			parked.park.Interrupt(t.Context())
+		})
+	}
+}
+
+// A record older than the program's last execution would repeat what it did.
+func TestLostProgramPastItsRecordedWaitHasNoCommand(t *testing.T) {
+	f := newResumeFixture(t)
+	parked, state := f.park(t, `sleep 600; echo between; sleep 600`)
+	first := parked.kept()
+	f.clock.Advance(state.Until.Sub(f.clock.Now()))
+	testutil.WaitFor(t, "the next wait on the lease", func() bool { return !bytes.Equal(parked.kept(), first) })
+	if got := f.lost(t, parked, first); got == nil || got.Unavailable != commandprogram.ResumeGapProgress {
+		t.Fatalf("resume %+v", got)
+	}
+	parked.park.Interrupt(t.Context())
+}
+
+// lost reports the parked program as the next host does after a restart.
+func (f *resumeFixture) lost(t *testing.T, parked *recordedPark, stored json.RawMessage) *commandprogram.Resume {
+	t.Helper()
+	_, err := f.Recorder.InterruptRunning(t.Context())
+	testutil.FailErr(t, "end the program as a restart does", err)
+	raw, err := f.Runtime.LostResult(t.Context(), f.Session, parked.park.ProgramID, stored)
+	testutil.FailErr(t, "report the lost program", err)
+	return decodeOutcome(t, raw).Resume
 }

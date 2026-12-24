@@ -216,3 +216,13 @@ var programCountsSQL string
 
 //go:embed execution_projection_sites.sql
 var executionProjectionSitesSQL string
+
+// StartedProgramExecutions counts the executions the program has begun.
+func (r *SQLRecorder) StartedProgramExecutions(ctx context.Context, programID string) (int64, error) {
+	if r == nil || r.database == nil {
+		return 0, fmt.Errorf("invocation recorder is not configured")
+	}
+	var started int64
+	err := r.database.QueryRowContext(ctx, `SELECT COALESCE(MAX(ordinal),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&started)
+	return started, err
+}

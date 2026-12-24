@@ -248,12 +248,14 @@ func TestRestartResolvesAParkedProgramFromItsReceipts(t *testing.T) {
 	before := newParkFixture(t)
 	call := before.park(t, "program-1", "")
 	leaseID := call.parked.LeaseID()
+	const resume = `{"plan":{"parts":[{"text":"true"}]},"executions":2}`
+	testutil.FailErr(t, "replace the first wait's record", call.parked.KeepResume(t.Context(), json.RawMessage(resume)))
 
 	after := newParkFixtureOn(t, before.database)
 	const receipts = `{"program_id":"program-1","state":"interrupted","status":130,"stop_code":"TOOL_OWNER_INTERRUPTED"}`
-	after.loop.Subscriptions.SetLostProgramResult(func(_ context.Context, sessionID, programID string) (string, error) {
-		if sessionID != parkSession || programID != "program-1" {
-			t.Errorf("lost program %s/%s", sessionID, programID)
+	after.loop.Subscriptions.SetLostProgramResult(func(_ context.Context, sessionID, programID string, stored json.RawMessage) (string, error) {
+		if sessionID != parkSession || programID != "program-1" || string(stored) != resume {
+			t.Errorf("lost program %s/%s with %s", sessionID, programID, stored)
 		}
 		return receipts, nil
 	})
@@ -288,7 +290,7 @@ func TestRestartResolvesAParkedProgramWhoseReceiptsAreUnreadable(t *testing.T) {
 	before := newParkFixture(t)
 	leaseID := before.park(t, "program-1", "").parked.LeaseID()
 	after := newParkFixtureOn(t, before.database)
-	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) {
+	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string, json.RawMessage) (string, error) {
 		return "", errors.New("receipts unavailable")
 	})
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
@@ -441,7 +443,7 @@ func TestRecoveryKeepsUnacknowledgedProgramDelivery(t *testing.T) {
 	// Hold the first admission open as recovery proceeds to the second program.
 	var programs int
 	var first WaitDelivery
-	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) {
+	after.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string, json.RawMessage) (string, error) {
 		programs++
 		if programs == 2 {
 			first = testutil.Receive(t, "first parked program's admission", started)

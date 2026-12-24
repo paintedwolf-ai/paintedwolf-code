@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,7 +41,7 @@ type WaitSubscriptions struct {
 	cacheRefresh *cacherefresh.Manager
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms            sync.Map
-	lostProgramResult         func(ctx context.Context, sessionID, programID string) (string, error)
+	lostProgramResult         func(ctx context.Context, sessionID, programID string, resume json.RawMessage) (string, error)
 	recoveredRecheckBaseDelay time.Duration
 	Nudges                    *Nudges
 	Facts                     *SessionFacts

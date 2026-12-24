@@ -16,6 +16,9 @@ type WaitState struct {
 	Until time.Time
 	// Jobs are the session job handles whose settlement wakes the program.
 	Jobs []string
+	// Resume plans how to continue the program if the host loses it in this
+	// wait. It may be called only while the wait still holds the program.
+	Resume func() ResumePlan
 }
 
 // ProgramWaits receives a program's wait states. Block records that the

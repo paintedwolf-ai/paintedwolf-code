@@ -191,6 +191,9 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 		cancelWait(cause)
 	}
 	e.directory, root.resumable = root.state.directory, true
+	if ports.Source != "" {
+		e.waits.plan = func(held []*heldWords) ResumePlan { return e.planResume(ctx, root, plan, held) }
+	}
 	_, err = root.statements(ctx, plan.Statements)
 	root.resumable = false
 	resume := e.resume(ctx, root, plan)

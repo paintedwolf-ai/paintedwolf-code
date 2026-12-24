@@ -78,8 +78,8 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		return err
 	}
 	for _, lease := range leases {
-		if programID, parked := leaseProgram(lease); parked {
-			if err := loop.recoverParkedProgram(ctx, store, lease, programID); err != nil {
+		if program, parked := leaseProgram(lease); parked {
+			if err := loop.recoverParkedProgram(ctx, store, lease, program); err != nil {
 				return err
 			}
 			continue
