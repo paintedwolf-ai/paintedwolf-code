@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -97,6 +98,10 @@ func readTaskAndFinishes(t *testing.T, database *db.Store, id string) (recordrel
 	reader := questionrelations.ReaderContext{Tx: tx, Reach: recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+	}, Guards: questionrelations.GuardFacts{
+		ResultCarriesOn: func(_ context.Context, _ *sql.Tx, _ []string) (map[string]bool, error) {
+			return map[string]bool{id: false}, nil
+		},
 	}}
 	tasks, err := questionrelations.ReadTasks(t.Context(), reader, recordrelations.Request{Equal: map[string]any{"id": id}})
 	testutil.FailErr(t, "read task", err)
