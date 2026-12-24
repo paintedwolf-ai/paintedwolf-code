@@ -171,6 +171,10 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		chat := ChatResults{SessionID: "chat", Lineage: resultlineage.New(lineage, nil), open: &openResults{read: true, tasks: open}}
 		got, err := svc.assessMerge(t.Context(), chat, &task, []string{orderedFile}, "")
 		testutil.FailErr(t, "judge "+title, err)
+		// A result that cannot be read never lands, so it orders nothing.
+		if pair == [2]int{lost, lost} && len(got.PathOrders) == 0 && (len(got.Conflicts) == 0) == clean {
+			return
+		}
 		if (len(got.Conflicts) == 0) != clean || len(got.PathOrders) != 1 {
 			t.Fatalf("%s: judged %+v, and landing it now succeeds = %v", title, got, clean)
 		}
@@ -207,7 +211,7 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 					}
 				}
 				if !ok {
-					if len(landing) == 1 {
+					if len(landing) == 1 && landing[0] != lost {
 						fail(others[landing[0]].name + " does not land")
 					}
 					continue

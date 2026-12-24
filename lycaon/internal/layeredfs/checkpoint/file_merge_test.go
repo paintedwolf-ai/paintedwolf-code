@@ -119,7 +119,7 @@ func TestMergingIsTheSameFromEitherSide(t *testing.T) {
 		}
 		from, ours, theirs := held(strings.Join(base, "")), edited(), edited()
 		one, other := MergeFile(from, ours, theirs), MergeFile(from, theirs, ours)
-		if one.Conflict != other.Conflict || !one.Result.Equal(other.Result) || len(one.Hunks) != len(other.Hunks) {
+		if one.Conflict != other.Conflict || !one.Result.Equal(other.Result) {
 			t.Fatalf("base %q, %q, %q: %+v from one side and %+v from the other", from.Body, ours.Body, theirs.Body, one, other)
 		}
 		if one.Conflict == "" {

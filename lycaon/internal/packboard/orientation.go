@@ -214,15 +214,6 @@ func inFlightWorkerTasks(tasks []api.WorkerTask) []api.WorkerTask {
 	return out
 }
 
-// WorkerJobIDPrefix returns a short job id prefix for roster lines (e.g. 8a3f…).
-func WorkerJobIDPrefix(id string) string {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "????"
-	}
-	return runeclamp.ClampBytes(id, shortIDBytes)
-}
-
 // FormatScansLines renders compact inject or full per-kind scan summaries.
 func FormatScansLines(scans *api.BoardScansSlice, gitHeadShort string, now time.Time, full bool) []string {
 	if scans == nil || (scans.CurrentAssessment == nil && scans.LatestAttempt == nil) {
