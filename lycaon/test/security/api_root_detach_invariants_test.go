@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -179,10 +180,10 @@ func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
 					}
 				}
 				rootPath := "/v1/projects/" + project.ID + "/roots/" + project.Roots[0].ID
-				sess := OpenAPIPostJSON[wire.Session](t, httpSrv.URL, "/v1/sessions", nil,
-					`{"project_id":"`+project.ID+`","posture":"build"}`, http.StatusAccepted)
+				sess, err := h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, project.ID)
+				testutil.FailErr(t, "create session", err)
 				jobID := fmt.Sprintf("job-%s-%d", merge, folders)
-				_, err := h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
+				_, err = h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
 					Prompt:          "fixture",
 					Brief:           "fixture",
 					ID:              jobID,
@@ -190,12 +191,16 @@ func TestDetachHeedsEveryUnsettledWorkersChange(t *testing.T) {
 					ProjectID:       project.ID,
 					WorkspaceRootID: project.Roots[0].ID,
 					WorkspacePath:   dir,
-					WorkspaceRoot:   t.TempDir(),
 					AgentType:       "implementer",
 					Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"note.txt"}},
 					Status:          wire.WorkerStatusComplete,
 				})
 				testutil.FailErr(t, "enqueue", err)
+				bound, err := jobs.SetWorkerWorkspace(t.Context(), jobID, filepath.Join(testbaseline.DataDir(t, h.Store.DB()), "worker-branches", jobID),
+					testbaseline.Durable(t, "root", h.Store.DB(), jobID, dir))
+				if err != nil || !bound {
+					t.Fatalf("bind the worker's workspace = %v, %v", bound, err)
+				}
 				testutil.FailErr(t, "set merge status", jobs.SetMergeStatus(t.Context(), jobID, merge))
 
 				guarded := detach(t, rootPath)
