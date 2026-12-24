@@ -23,6 +23,7 @@ import {
 } from "../walk/walk-store.ts";
 import {
   deletedPathsInScope,
+  changeIsRevertableInScope,
   isAddedInScope,
   isDeletedInScope,
   isInScope,
@@ -275,6 +276,22 @@ describe("scope resolution", () => {
     await resolveScope(PROJECT, client, SUBJECT);
     expect(isInScope(PROJECT, "r1", "older.ts")).toBe(true);
     expect(client.listProjectSourceWalk).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [false, false, true],
+    [true, false, true],
+    [false, true, false],
+    [true, true, false],
+  ])("reverts to the range start only (newest lost %s, oldest lost %s)", async (newestLost, oldestLost, revertable) => {
+    const changed = file("a.ts", { changeId: "a" });
+    changed.effects = changed.effects.map((effect, index, all) => ({
+      ...effect,
+      before_content_not_kept: (index === all.length - 1 ? oldestLost : newestLost) || undefined,
+    }));
+    await resolveScope(PROJECT, stub(() => ok([changed])), SUBJECT);
+    expect(changed.effects.length).toBeGreaterThan(1);
+    expect(changeIsRevertableInScope(PROJECT, "r1", "a.ts")).toBe(revertable);
   });
 
   it("joins one file split across ledger pages", async () => {

@@ -204,7 +204,11 @@ func (w commandWindow) fact() *hostcmd.SourceWindow {
 		}
 		return nil
 	}
-	return &hostcmd.SourceWindow{ID: w.open.ID, Settled: w.open.PrepareReceipt(), Coverage: coverageFact(w.open.Coverage()), EarlierContentNotKept: w.open.UnkeptContent()}
+	fact := &hostcmd.SourceWindow{ID: w.open.ID, Settled: w.open.PrepareReceipt(), Coverage: coverageFact(w.open.Coverage())}
+	if unkept := w.open.UnkeptContent(); len(unkept.Paths) > 0 {
+		fact.EarlierContentNotKept = &hostcmd.EarlierContentNotKept{Paths: unkept.Paths, Omitted: unkept.Omitted}
+	}
+	return fact
 }
 
 // closeOnExit ends the window when a promoted or background process exits.
@@ -270,7 +274,7 @@ func observationFact(window *hostcmd.SourceWindow) *api.ActionFact {
 	if window == nil {
 		return nil
 	}
-	fact := api.ActionFact{Kind: api.ActionFactSourceObservation, EarlierContentNotKept: window.EarlierContentNotKept}
+	fact := api.ActionFact{Kind: api.ActionFactSourceObservation}
 	for _, folder := range window.Coverage {
 		if folder.Coverage != api.SourceWindowCoverageComplete {
 			fact.SourceCoverage = append(fact.SourceCoverage, folder)
@@ -279,7 +283,7 @@ func observationFact(window *hostcmd.SourceWindow) *api.ActionFact {
 	if window.ID != "" && !window.Settled {
 		fact.SourceWindows = []string{window.ID}
 	}
-	if len(fact.SourceCoverage) == 0 && len(fact.SourceWindows) == 0 && fact.EarlierContentNotKept == nil {
+	if len(fact.SourceCoverage) == 0 && len(fact.SourceWindows) == 0 {
 		return nil
 	}
 	return &fact

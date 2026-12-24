@@ -13,6 +13,7 @@ import {
 } from "../source/worker-workspaces.ts";
 import type { createFilesEditorActions } from "../editor/files-editor-actions.ts";
 import type { createFileMutationCommands } from "../commands/file-mutation-commands.ts";
+import { changeIsRevertableInScope } from "../tree/scope-resolution.ts";
 import type { createFilesTreeReveal } from "../tree/files-tree-reveal.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
 import { EditorView } from "@codemirror/view";
@@ -243,6 +244,7 @@ export function createFileContextActions(options: FileContextDependencies) {
     revertChangedFile: (rootId, path) => {
       void options.runFileRevert(rootId, path);
     },
+    changeIsRevertable: (rootId, path) => changeIsRevertableInScope(options.projectId(), rootId, path),
     addTabToChat: (bufferKey) => {
       const buf = bufferForKey(bufferKey);
       if (buf) void options.addPathToChat(buf.rootId, buf.path, false);

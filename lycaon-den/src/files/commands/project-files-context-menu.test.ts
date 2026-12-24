@@ -44,6 +44,7 @@ const actions = {
   copyTabPath: vi.fn(),
   copyTabRelativePath: vi.fn(),
   addTabToChat: vi.fn(),
+  changeIsRevertable: () => true,
   copyPathLine: vi.fn(),
   copyRelativePathLine: vi.fn(),
   addPathLineToChat: vi.fn(),
@@ -897,6 +898,15 @@ describe("filesContextMenuItems", () => {
       ),
     ).toBeUndefined();
     el.remove();
+  });
+
+  it.each([true, false])("offers a revert only for a change that can go back (%s)", (revertable) => {
+    const offering = { ...actions, revertChangedFile: vi.fn(), changeIsRevertable: () => revertable };
+    const file = { rootId: "r1", path: "a.ts", name: "a.ts" };
+    const changed = filesContextMenuItems({ surface: "changed-file", ...file }, offering)!;
+    const removed = filesContextMenuItems({ surface: "tree-row", ...file, isDir: false, deleted: true }, offering)!;
+    expect(changed.some((item) => item.testId === "files-ctx-changed-revert")).toBe(revertable);
+    expect(removed.some((item) => item.testId === "files-ctx-tree-revert")).toBe(revertable);
   });
 
   it("omits rows whose actions are unavailable", () => {

@@ -1080,6 +1080,16 @@ FROM source_effect_authors a
 WHERE a.project_id=sqlc.arg(project_id) AND a.effect_id IN (SELECT id FROM requested)
 ORDER BY a.effect_id,a.created_ts,a.contribution_id;
 
+-- Named effects that replaced content history does not hold.
+-- name: ListSourceEffectsWithoutPriorContent :many
+WITH page AS (SELECT CAST(sqlc.arg(effect_ids) AS TEXT) AS ids),
+requested(id) AS (SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.ids) AS entry)
+SELECT e.id
+FROM source_effects e
+JOIN source_versions b ON b.id = e.before_version_id
+WHERE e.project_id = sqlc.arg(project_id) AND e.id IN (SELECT id FROM requested)
+  AND b.capture_state = 'metadata_only';
+
 -- ListSourceEffectsByIDs reads named effects of one project; callers bound
 -- the id list.
 -- name: ListSourceEffectsByIDs :many

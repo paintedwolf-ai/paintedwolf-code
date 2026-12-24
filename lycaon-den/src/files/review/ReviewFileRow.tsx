@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import type { SourceWalkEffect } from "../../api/types.ts";
-import { isSourceContentAvailabilityRestorable, isSourceContentAvailabilityTextComparable } from "../../api/vocab-groups.generated.ts";
+import { isSourceContentAvailabilityTextComparable } from "../../api/vocab-groups.generated.ts";
 import {
   SOURCE_CHANGE_OP,
   SOURCE_CHANGE_ORIGIN,
@@ -202,7 +202,7 @@ export function ReviewFileRow(props: Props) {
           </button>
         </Show>
 
-        <Show when={props.onRevert && !props.row.liveVerb && (!props.row.commit || (props.row.headMatch !== SOURCE_HEAD_MATCH.SAME && isSourceContentAvailabilityRestorable(props.row.commit.availability)))}>
+        <Show when={props.onRevert && !props.row.liveVerb && props.row.revertable}>
           <button
             type="button"
             class={["den-review-revert den-icon-target", { "den-review-revert--ready": props.row.op === SOURCE_CHANGE_OP.DELETE }]}

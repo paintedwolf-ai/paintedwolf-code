@@ -5,7 +5,7 @@ import { isApiErrorCodeSourceObservationMissing } from "../../api/vocab-groups.g
 import type { ActionFact, CommandObservationStatus } from "../../api/types.ts";
 import { subscribeSourceHistoryInvalidation } from "../../files/source/source-invalidation.ts";
 import { BOUNDARY_REASONS, GAP_REASONS } from "../../files/source/source-command-window.ts";
-import { combineUnkeptContent, withSourceObservation, type CardAction } from "./action-merge.ts";
+import { withSourceObservation, type CardAction } from "./action-merge.ts";
 import {
   ACTION_FACT_KIND,
   SOURCE_WINDOW_COVERAGE,
@@ -13,7 +13,6 @@ import {
 } from "../../api/vocab.generated.ts";
 
 type FolderCoverage = NonNullable<ActionFact["source_coverage"]>[number];
-type UnkeptContent = ActionFact["earlier_content_not_kept"];
 
 // A lookup belongs to the chat and connection, across every mounted card.
 type Observation = CommandObservationStatus | null;
@@ -49,14 +48,14 @@ export function useActionCoverage(
     const ids = windows();
     return client && projectId && sessionId && ids ? { client, projectId, sessionId, ids } : null;
   });
-  const [loaded, setLoaded] = createSignal<{ address: ReturnType<typeof address>; coverage: FolderCoverage[]; unkept: UnkeptContent[]; unavailable: boolean }>();
+  const [loaded, setLoaded] = createSignal<{ address: ReturnType<typeof address>; coverage: FolderCoverage[]; unavailable: boolean }>();
   createEffect(address, (requested) => {
     if (!requested) return;
     const { client, projectId, sessionId, ids } = requested;
     let disposed = false;
     let unavailable = false;
     const pending = new Set(ids.split(","));
-    const states = new Map<string, CommandObservationStatus>();
+    const coverage = new Map<string, FolderCoverage[]>();
     let refreshing = false;
     let again = false;
     const refresh = async () => {
@@ -70,7 +69,7 @@ export function useActionCoverage(
         await Promise.all([...pending].map(async (id) => {
           try {
             const state = await readObservation(client, projectId, sessionId, id);
-            if (state) states.set(id, state);
+            if (state) coverage.set(id, state.coverage);
             else unavailable = true;
             if (!state?.settling) pending.delete(id);
           } catch {
@@ -78,11 +77,7 @@ export function useActionCoverage(
           }
         }));
         if (disposed) return;
-        const read = [...states.values()];
-        setLoaded({
-          address: requested, unavailable,
-          coverage: read.flatMap((state) => state.coverage), unkept: read.map((state) => state.earlier_content_not_kept),
-        });
+        setLoaded({ address: requested, coverage: [...coverage.values()].flat(), unavailable });
       } while (again && pending.size);
       refreshing = false;
     };
@@ -101,23 +96,12 @@ export function useActionCoverage(
     if (!fact?.source_windows?.length) return current;
     const resolved = loaded();
     const coverage = [...(fact.source_coverage ?? []), ...(resolved && resolved.address === address() ? resolved.coverage : [])];
-    const unkept = combineUnkeptContent([
-      fact.earlier_content_not_kept, ...(resolved && resolved.address === address() ? resolved.unkept : []),
-    ]);
     const unavailable = resolved?.address === address() && resolved?.unavailable;
-    return withSourceObservation(current, coverage.length || unkept || unavailable ? {
-      ...fact, source_coverage: coverage, earlier_content_not_kept: unkept,
+    return withSourceObservation(current, coverage.length || unavailable ? {
+      ...fact, source_coverage: coverage,
       caption: unavailable ? "File observation unavailable for a recorded command." : undefined,
     } : undefined);
   });
-}
-
-/** The changed files of a command that cannot be put back. */
-export function unkeptContentNotice(unkept: UnkeptContent): string | undefined {
-  if (!unkept) return undefined;
-  const files = [...unkept.paths];
-  if (unkept.omitted) files.push(`${unkept.omitted.toLocaleString()} more`);
-  return `Earlier content was not kept, so changes to these files can’t be undone: ${files.join(", ")}.`;
 }
 
 export function activityCoverageNotices(coverage: readonly FolderCoverage[] = []): string[] {

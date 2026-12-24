@@ -1,0 +1,39 @@
+spec_version: "1.0"
+id: COMMAND_OBSERVATION_INCOMPLETE
+kind: policy
+on: coordinator.post_turn
+selector: {}
+requires_facts: [paintedwolf.command, paintedwolf.earlier_content_unread, paintedwolf.uncompared_folders, paintedwolf.unrestorable_files, paintedwolf.unrestorable_files_omitted]
+when: size(paintedwolf.uncompared_folders) > 0 || size(paintedwolf.unrestorable_files) > 0 || paintedwolf.earlier_content_unread
+effect: nudge
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:command_window
+message: The file comparison of an earlier command is finished
+what: 'After `{{ paintedwolf.command }}` returned, the host finished comparing the files it changed.{% if paintedwolf.unrestorable_files %} The earlier content of these changed files was not kept: {{ paintedwolf.unrestorable_files }}{% if paintedwolf.unrestorable_files_omitted %} and {{ paintedwolf.unrestorable_files_omitted }} more{% endif %}.{% endif %}{% if paintedwolf.earlier_content_unread %} Whether the earlier content of every changed file was kept could not be read.{% endif %}{% if paintedwolf.uncompared_folders %} These folders were not compared completely: {{ paintedwolf.uncompared_folders }}.{% endif %}'
+why: '{% if paintedwolf.unrestorable_files %}File history cannot restore content that was not kept.{% endif %}{% if paintedwolf.uncompared_folders %} File history can lack changes in folders that were not compared completely.{% endif %}'
+fix: '{% if paintedwolf.unrestorable_files %}If one of these files has to go back, take it from Git or create it again.{% endif %}{% if paintedwolf.earlier_content_unread %} Do not rely on file history to undo this command until you have seen the earlier version there.{% endif %}{% if paintedwolf.uncompared_folders %} Look at the folder itself before saying what the command changed there.{% endif %}'
+x-paintedwolf-scenarios:
+  - id: unrestorable
+    vars:
+      command: make generate
+      unrestorable_files: [/work/data/table.csv, /work/data/index.bin]
+      unrestorable_files_omitted: 3
+      uncompared_folders: []
+      earlier_content_unread: false
+      session_role: coordinator
+  - id: uncompared
+    vars:
+      command: make generate
+      unrestorable_files: []
+      unrestorable_files_omitted: 0
+      uncompared_folders: [/work]
+      earlier_content_unread: false
+      session_role: coordinator
+  - id: unread
+    vars:
+      command: make generate
+      unrestorable_files: []
+      unrestorable_files_omitted: 0
+      uncompared_folders: []
+      earlier_content_unread: true
+      session_role: coordinator

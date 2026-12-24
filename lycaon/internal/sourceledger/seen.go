@@ -151,7 +151,7 @@ func (s *History) seenFile(ctx context.Context, projectID string, row seenRow, w
 			r.Origin, r.Cause, r.ActorLabel, r.SessionID, r.JobID, r.Turn,
 			r.ToolCallID, r.ToolName, r.BatchID, r.CaptureQuality, r.GitTransitionID, r.CommandWindowID)))
 	}
-	if err := s.walk.hydrateEffectAuthors(ctx, projectID, file.Effects); err != nil {
+	if err := s.walk.hydrateEffects(ctx, projectID, file.Effects); err != nil {
 		return SeenFile{}, false, err
 	}
 	if withoutUserEdits {

@@ -361,7 +361,7 @@ func MapSourceEffect(c sourceledger.Effect) wire.SourceWalkEffect {
 		AfterVersionID: c.AfterVersionID,
 		WorkspaceKind:  c.BranchID.Kind(), RootID: c.RootID, Path: c.Path,
 		EntryKind: c.EntryKind,
-		Op:        c.Op, Origin: c.Origin, Turn: c.Turn, ObservedAt: c.TS,
+		Op:        c.Op, BeforeContentNotKept: c.BeforeContentNotKept, Origin: c.Origin, Turn: c.Turn, ObservedAt: c.TS,
 		Ordinal: c.Ordinal, Cause: c.Cause,
 		CaptureQuality: c.CaptureQuality, Contributors: mapSourceContributors(c.Contributors),
 	}

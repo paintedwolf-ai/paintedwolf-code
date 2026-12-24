@@ -9249,7 +9249,6 @@ export interface components {
             source_coverage?: components["schemas"]["CommandFolderCoverage"][];
             /** @description source_observation: windows still settling when the result was published. */
             source_windows?: string[];
-            earlier_content_not_kept?: components["schemas"]["EarlierContentNotKept"];
             /** @description result: how the action ended. */
             outcome?: components["schemas"]["ActionResultOutcome"];
             /** @description result: process exit status. */
@@ -12402,13 +12401,6 @@ export interface components {
             reason?: components["schemas"]["SourceWindowGapReason"];
             boundaries?: components["schemas"]["SourceWindowBoundary"][];
             omitted_boundaries?: number;
-        };
-        /** @description Files a command changed whose earlier content the host does not hold, so the change cannot be undone. */
-        EarlierContentNotKept: {
-            /** @description Host paths. */
-            paths: string[];
-            /** @description Files past the listed ones. */
-            omitted: number;
         };
         ChatContentRow: {
             index: number;
@@ -16384,7 +16376,6 @@ export interface components {
         };
         CommandObservationStatus: {
             settling: boolean;
-            earlier_content_not_kept?: components["schemas"]["EarlierContentNotKept"];
             coverage: components["schemas"]["CommandFolderCoverage"][];
         };
         /** @enum {string} */
@@ -35520,7 +35511,6 @@ export type SourceWindowGapReason = components["schemas"]["SourceWindowGapReason
 export type SourceWindowBoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
 export type SourceWindowBoundary = components["schemas"]["SourceWindowBoundary"];
 export type CommandFolderCoverage = components["schemas"]["CommandFolderCoverage"];
-export type EarlierContentNotKept = components["schemas"]["EarlierContentNotKept"];
 export type ChatContentRow = components["schemas"]["ChatContentRow"];
 export type ChatContentReference = components["schemas"]["ChatContentReference"];
 export type CommandActivity = components["schemas"]["CommandActivity"];

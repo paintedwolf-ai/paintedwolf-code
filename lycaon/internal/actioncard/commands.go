@@ -144,7 +144,7 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 
 func commandObservationRow(row []api.ActionFactKind, facts []api.ActionFact) []api.ActionFactKind {
 	for _, fact := range facts {
-		if fact.Kind == api.ActionFactSourceObservation && (len(fact.SourceCoverage) > 0 || fact.EarlierContentNotKept != nil) {
+		if fact.Kind == api.ActionFactSourceObservation && len(fact.SourceCoverage) > 0 {
 			if slices.Contains(row, fact.Kind) {
 				return row
 			}

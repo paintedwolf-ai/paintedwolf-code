@@ -26,7 +26,7 @@ import { visualFromPart } from "../../chat/visual/visual-artifact-model.ts";
 import { visualProducerEntryKey } from "../../chat/visual/visual-artifact-canonical.ts";
 import { TranscriptVisualSlot } from "../transcript/TranscriptVisualSlot.tsx";
 import { ActionPreview } from "./ActionPreview.tsx";
-import { activityCoverageNotices, unkeptContentNotice, useActionCoverage } from "../../chat/action/action-source-coverage.ts";
+import { activityCoverageNotices, useActionCoverage } from "../../chat/action/action-source-coverage.ts";
 import { ACTION_FACT_KIND, EXTERNAL_ACCESS_DECISION } from "../../api/vocab.generated.ts";
 
 const RAN_FIELD = "ran.text";
@@ -181,7 +181,6 @@ function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: Readon
                 <Show when={fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION} fallback={formatFact(fact)}>
                   <ul class="den-action-card__observation">
                     <Show when={fact.caption}>{(notice) => <li>{notice()}</li>}</Show>
-                    <Show when={unkeptContentNotice(fact.earlier_content_not_kept)}>{(notice) => <li>{notice()}</li>}</Show>
                     <For each={activityCoverageNotices(fact.source_coverage)}>{(notice) => <li>{notice}</li>}</For>
                   </ul>
                 </Show>

@@ -10,8 +10,10 @@ import type {
 import {
   SOURCE_CHANGE_OP,
   SOURCE_CHANGE_ORIGIN,
+  SOURCE_HEAD_MATCH,
   SOURCE_TIP_STATE,
 } from "../../api/vocab.generated.ts";
+import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
 import type {
   DenReviewLensProjectState,
   DenReviewLensState,
@@ -296,6 +298,7 @@ export type ReviewFileRow = {
   tip: SourceTip;
   /** Host comparison of the tip against HEAD; "unknown" whenever git cannot answer. */
   headMatch: SourceHeadMatch;
+  revertable: boolean;
   unpresentedAgentEffects: number;
   presentationEffectId: string | null;
   presentationOrdinal: number | null;
@@ -365,6 +368,14 @@ export function contributorsLabel(contributors: readonly ReviewContributor[]): s
   return [...new Set(contributors.map(contributorLabel))].join(" + ") || "This project";
 }
 
+/** Reverting needs the content the file had where the range starts. */
+export function changeIsRevertable(f: Pick<SourceWalkFile, "commit" | "effects" | "head_match">): boolean {
+  if (f.commit) {
+    return f.head_match !== SOURCE_HEAD_MATCH.SAME && isSourceContentAvailabilityRestorable(f.commit.availability);
+  }
+  return !oldestEffect(f.effects)?.before_content_not_kept;
+}
+
 function toFileRow(f: SourceWalkFile): ReviewFileRow {
   const effects = f.effects;
   const contributors = contributorsOf(effects);
@@ -384,6 +395,7 @@ function toFileRow(f: SourceWalkFile): ReviewFileRow {
     // Tip can include history outside the selected range.
     tip: f.tip,
     headMatch: f.head_match,
+    revertable: changeIsRevertable(f),
     unpresentedAgentEffects: f.unpresented_agent_effects,
     presentationEffectId: f.presentation_effect_id?.trim() || null,
     presentationOrdinal: f.presentation_ordinal ?? null,
@@ -418,6 +430,7 @@ export function buildSeenRows(files: readonly SourceSeenFile[]): ReviewSeenRow[]
       steps: f.effects,
       tip: f.tip,
       headMatch: "unknown",
+      revertable: false,
       unpresentedAgentEffects: 0,
       presentationEffectId: null,
       presentationOrdinal: null,
@@ -541,6 +554,7 @@ function liveOnlyRow(live: ShownLiveRow): ReviewListRow {
     steps: [],
     tip: { state: "content" },
     headMatch: "unknown",
+    revertable: false,
     unpresentedAgentEffects: 0,
     presentationEffectId: null,
     presentationOrdinal: null,

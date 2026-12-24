@@ -89,6 +89,7 @@ type openCommandWindow struct {
 	turn           int
 	toolCallID     string
 	toolName       string
+	commandLine    string
 	// startSnapshotID anchors subsequent changes. It moves when the window
 	// re-anchors and when a pass settles drift the window did not claim.
 	startSnapshotID string
@@ -219,7 +220,7 @@ func (s *Commands) openCommandWindow(ctx context.Context, in CommandWindowInput)
 		sessionID:      strings.TrimSpace(in.SessionID),
 		jobID:          strings.TrimSpace(in.JobID),
 		sessionScratch: strings.TrimSpace(in.SessionScratch),
-		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
+		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName, commandLine: in.CommandLine,
 		startSnapshotID: snapshotID,
 		settled:         make(chan struct{}),
 		active:          true,
@@ -374,12 +375,6 @@ func (o *OpenCommandWindow) PrepareReceipt() bool {
 	return false
 }
 
-func (w *openCommandWindow) unkeptKnown() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return !w.unkeptUnread
-}
-
 // SessionWindow is one of a session's windows that has not settled.
 type SessionWindow struct {
 	ID string
@@ -506,7 +501,10 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 // attributing, and makes the row final. A failure anywhere leaves the window
 // listed as incomplete until the next completed pass.
 func (s *Commands) settleCommandWindow(ctx context.Context, w *openCommandWindow, ended time.Time) error {
-	defer close(w.settled)
+	defer func() {
+		close(w.settled)
+		s.reportLate(ctx, &OpenCommandWindow{ID: w.id, store: s, window: w})
+	}()
 	release, passErr, lockErr := s.settleWindowObservations(ctx, w)
 	if release != nil {
 		defer release()
@@ -515,14 +513,9 @@ func (s *Commands) settleCommandWindow(ctx context.Context, w *openCommandWindow
 	w.active = false
 	s.windowsMu.Unlock()
 	attached := w.attachedCoverage(passErr)
-	unkept, unkeptErr := s.UnkeptContent(ctx, w.id)
-	if unkeptErr != nil {
-		// The receipt keeps the window's ID, so a later reader asks again.
-		slog.WarnContext(ctx, "command window unkept content", "window_id", w.id, "err", unkeptErr)
-	}
+	s.settleUnkeptContent(ctx, w)
 	w.mu.Lock()
 	w.coverage = attached
-	w.unkept, w.unkeptUnread = unkept, unkeptErr != nil
 	admission := w.admissionMode
 	w.mu.Unlock()
 	var finishErr error
@@ -709,6 +702,8 @@ type Commands struct {
 	queries     *db.Queries
 	recordMu    *sync.Mutex
 	retention   *startRetention
+	// lateObservation receives what settles after a result. Guarded by windowsMu.
+	lateObservation func(context.Context, LateObservation)
 	// startQuietWait bounds a window start's watcher barrier settle.
 	startQuietWait   time.Duration
 	sqlDB            db.Handle

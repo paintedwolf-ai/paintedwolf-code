@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,10 +44,19 @@ func TestAResultNamesExactlyTheChangesThatCannotBeUndone(t *testing.T) {
 			for _, effect := range file.Effects {
 				compared, err := store.Comparisons.CompareEffect(ctx, "p1", effect.ID)
 				testutil.FailErr(t, "compare a change", err)
-				if effect.BeforeVersionID == "" || compared.Before.SHA256 == compared.After.SHA256 {
+				if effect.BeforeVersionID == "" {
+					if effect.BeforeContentNotKept {
+						t.Fatalf("budget %d: a file that began here has lost content: %+v", budget, effect)
+					}
 					continue
 				}
 				_, err = store.History.ReadRestorableVersion(ctx, "p1", effect.BeforeVersionID)
+				if lost := errors.Is(err, ErrVersionUnavailable); effect.BeforeContentNotKept != lost {
+					t.Fatalf("budget %d: lost content is %v, the change says %v: %+v", budget, lost, effect.BeforeContentNotKept, effect)
+				}
+				if compared.Before.SHA256 == compared.After.SHA256 {
+					continue
+				}
 				if errors.Is(err, ErrVersionUnavailable) {
 					path := filepath.Join(root, effect.Path)
 					if effect.RootID == outsideID {
@@ -59,9 +69,7 @@ func TestAResultNamesExactlyTheChangesThatCannotBeUndone(t *testing.T) {
 			}
 		}
 		var got []string
-		if fact := window.UnkeptContent(); fact != nil {
-			got = append(got, fact.Paths...)
-		}
+		got = append(got, window.UnkeptContent().Paths...)
 		slices.Sort(want)
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
@@ -74,5 +82,38 @@ func TestAResultNamesExactlyTheChangesThatCannotBeUndone(t *testing.T) {
 	}
 	if !partial {
 		t.Fatal("no budget kept some files and not others")
+	}
+}
+
+// A finding reaches the agent exactly once: in the result when the comparison
+// ended before it, and as a late report when the result was published first.
+func TestAFindingReachesTheAgentInItsResultOrLate(t *testing.T) {
+	for _, publishedFirst := range []bool{false, true} {
+		for _, lost := range []bool{false, true} {
+			ledger := openDiskLedger(t)
+			store, ctx, root := ledger.store, context.Background(), ledger.root
+			writeRootFile(t, root, "a.txt", "before\n")
+			var late []LateObservation
+			store.Commands.SetLateObservation(func(_ context.Context, found LateObservation) { late = append(late, found) })
+			if lost {
+				store.Commands.retention.files = 0
+			}
+			window := openTestWindow(t, store, ctx, root, "make")
+			if publishedFirst && window.PrepareReceipt() {
+				t.Fatal("a running command's comparison counts as finished")
+			}
+			writeRootFile(t, root, "a.txt", "after\n")
+			deliverWrites(ctx, root, "a.txt")
+			testutil.FailErr(t, "settle", store.Commands.settleCommandWindow(ctx, window.window, time.Now()))
+
+			if !publishedFirst && !window.PrepareReceipt() {
+				t.Fatal("a finished comparison counts as open")
+			}
+			inResult := !publishedFirst && len(window.UnkeptContent().Paths) > 0
+			reported := len(late) == 1 && len(late[0].Unkept.Paths) == 1 && late[0].CommandLine == "make"
+			if len(late) > 1 || inResult != (lost && !publishedFirst) || reported != (lost && publishedFirst) {
+				t.Fatalf("published first %v, lost %v: in the result %v, late %+v", publishedFirst, lost, inResult, late)
+			}
+		}
 	}
 }
