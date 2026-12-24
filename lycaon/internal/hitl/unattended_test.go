@@ -50,7 +50,7 @@ func TestUnattendedWorkNeverReachesAPerson(t *testing.T) {
 	}
 	pending, err := mgr.ListPending(ctx, sessionID, nil)
 	testutil.FailErr(t, "list pending cards", err)
-	if len(pending) != 1 || pending[0].CheckpointID != open.CheckpointID {
+	if len(pending) != 1 || pending[0].ID != open.CheckpointID {
 		t.Fatalf("pending cards = %+v, want only the one opened before", pending)
 	}
 }
