@@ -47,6 +47,7 @@ func Entries() []Entry {
 		{Name: "session-output", IsDir: true, Preserve: true},
 		{Name: "action-work", IsDir: true},
 		{Name: "egress-broker.json"},
+		{Name: "refusal-watch.json"},
 		{Name: "restore.pending.json"},
 		{Name: "app-state-v1", IsDir: true, Preserve: true, Backup: true},
 		{Name: "document-outbox", IsDir: true, Preserve: true, Backup: true},

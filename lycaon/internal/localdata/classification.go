@@ -145,6 +145,7 @@ var configRootRegistry = []ConfigRootEntry{
 	// Runtime
 	{Name: "action-work", IsDir: true, Class: ClassRuntime, Reason: "private staging folders of running tool calls"},
 	{Name: "egress-broker.json", IsDir: false, Class: ClassRuntime, Reason: "ports of the running network broker"},
+	{Name: "refusal-watch.json", IsDir: false, Class: ClassRuntime, Reason: "process that streams the kernel's sandbox reports on macOS"},
 	{Name: "restore.pending.json", IsDir: false, Class: ClassRuntime, Reason: "a staged restore the next start applies"},
 	{Name: clisocket.CompletionCacheName, IsDir: false, Class: ClassRuntime, Reason: "project names cache for CLI shell completion, rewritten as projects change"},
 	{Name: enginepaths.SSHDirName, IsDir: true, Class: ClassRuntime, Reason: "host-managed SSH mirror and per-project host keys"},
