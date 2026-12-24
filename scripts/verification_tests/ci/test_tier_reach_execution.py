@@ -305,7 +305,9 @@ class TierReachTests(unittest.TestCase):
                 "steps": [{"name": "go", "run": step}]}}},
             "manual.yml": {True: {"workflow_dispatch": None}, "jobs": {}},
             "verification.yml": {True: {"workflow_call": None},
-                                 "jobs": {"verify": {"env": {"PW_X": "${{ inputs.x }}"}}}},
+                                 "jobs": {"verify": {"env": {"PW_X": "${{ inputs.x }}"}, "steps": [
+                                     {"name": "prepare", "env": {"PW_OTHER": "1"}},
+                                     {"name": "lane", "env": {"LANE": "${{ matrix.lane }}", "PW_STAGED": "1"}}]}}},
         }
         self.assertEqual(tier_runs.tier_workflows(workflows), ["ci.yml", "platform.yml"])
         mac = tier_runs.workflow_runs(workflows, MODULE, {})
@@ -314,6 +316,11 @@ class TierReachTests(unittest.TestCase):
         lanes = tier_runs.lane_runs(workflows, MODULE, {})
         self.assertTrue(lanes)
         self.assertTrue(all(r.environment["PW_X"] is None for r in lanes), "an expression's value is unknown")
+        self.assertTrue(all(r.environment.get("PW_STAGED") == "1" and "PW_OTHER" not in r.environment for r in lanes),
+                        "a lane sees the variables of its own step")
+        workflows["verification.yml"]["jobs"]["verify"]["steps"].pop()
+        with self.assertRaises(ValueError):
+            tier_runs.lane_runs(workflows, MODULE, {})
 
     def test_catalog_requires_a_reason_for_every_exemption(self):
         good = copy.deepcopy(planning.catalog())
