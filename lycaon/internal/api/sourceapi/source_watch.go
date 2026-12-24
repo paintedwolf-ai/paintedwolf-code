@@ -62,7 +62,8 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 // ScheduleDegradedWatchRecovery re-schedules workspace watch enrollment only
 // when the project binding is current (not suspended or detached) and at least
 // one attached root currently reports degraded coverage (such as watch-limit
-// exhaustion or truncation), avoiding redundant work on live or retired roots.
+// exhaustion or truncation) or has unregistered folders, avoiding redundant work
+// on live or retired roots.
 func (s *Watch) ScheduleDegradedWatchRecovery(parent context.Context, p *project.Project) bool {
 	if s == nil || p == nil || len(p.Roots) == 0 || parent.Err() != nil {
 		return false
@@ -76,7 +77,8 @@ func (s *Watch) ScheduleDegradedWatchRecovery(parent context.Context, p *project
 	}
 	degraded := false
 	for _, r := range p.Roots {
-		if watchCoverageDegraded(SourceWatchCoverageDTO(coverageOf(r.Path))) {
+		coverage := coverageOf(r.Path)
+		if coverage.Unregistered || watchCoverageDegraded(SourceWatchCoverageDTO(coverage)) {
 			degraded = true
 			break
 		}
@@ -307,10 +309,13 @@ func (s *Watch) seedSourceWatch(ctx context.Context, p *project.Project) {
 	if snapshot == nil {
 		snapshot = sourcecatalog.Process().Snapshot
 	}
-	// Seed each root once with its complete directory list.
+	// The list only orders the registration, so a failed one leaves it empty.
 	catalog, err := snapshot(ctx, p.ID, catalogRoots)
-	if err != nil {
+	if ctx.Err() != nil {
 		return
+	}
+	if err != nil {
+		s.responses.Logger.WarnContext(ctx, "list folders for the source watch", "project_id", p.ID, "err", err)
 	}
 	seeds := make([]sourcefeed.RootSeed, 0, len(pending))
 	for _, r := range pending {

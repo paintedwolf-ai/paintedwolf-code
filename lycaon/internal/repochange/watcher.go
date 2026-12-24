@@ -45,6 +45,11 @@ type worktreeWatcher struct {
 	closed          bool
 	startup         watchStartup
 	opened          Epoch
+	// openingDelivered closes once every observer has the resync at opened.
+	openingDelivered <-chan struct{}
+	folders          folderRegistration
+	// registering lets one registration pass run at a time.
+	registering sync.Mutex
 	// overflowed holds between a dropped event window and the resync that
 	// closes it; overflows counts the windows for diagnostics.
 	overflowed bool
@@ -103,6 +108,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
 	}
+	w.markUnreadLocked(root)
 	w.refs.arm(w.addRefDir)
 	return w, nil
 }
@@ -253,6 +259,7 @@ func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	_ = w.watcher.Remove(watched)
 	delete(w.watched, watched)
 	delete(w.watchOwners, watched)
+	delete(w.folders.unread, watched)
 	w.cred.deleteWatchedInfo(watched)
 	w.refs.forget(watched)
 	w.spent -= cost
@@ -473,8 +480,9 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
-		Complete:  w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
-		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
+		Unregistered: w.unregisteredLocked(),
+		Complete:     w.truncated == 0 && !w.unregisteredLocked() && w.openingDeliveredLocked() && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
+		Recursive:    w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
 		Incarnation: w.incarnation, Opened: w.opened,
 	}
 }
@@ -672,6 +680,7 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
 	w.overflowed = true
 	w.overflows++
+	w.markAllUnreadLocked()
 	count := w.overflows
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)
@@ -680,6 +689,7 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
 	w.overflowed = false
 	w.mu.Unlock()
+	w.registerRemaining()
 }
 
 func classifyWatcherChange(op fsnotify.Op, isDir bool, statErr error) WorktreeChangeKind {
