@@ -27,7 +27,7 @@ const (
 	WaitTriggerPortReady      WaitTrigger = "port_ready"
 	// WaitTriggerProgramDone ends a parked command call's wait. Only the host
 	// arms it; a wait call cannot subscribe to it.
-	WaitTriggerProgramDone WaitTrigger = "program_done"
+	WaitTriggerProgramDone WaitTrigger = awaitstore.ConditionProgramDone
 )
 
 // DefaultCoordinatorWaitTriggers selects implicit coordinator subscriptions.

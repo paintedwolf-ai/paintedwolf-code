@@ -551,8 +551,16 @@ SET status = 'timed_out', winner_json = '{"kind":"timer"}',
 WHERE status = 'armed' AND worker_job_id IS NOT NULL
   AND deadline_at <= sqlc.arg(expired_before);
 
--- name: ListReadyWaitingWorkerJobIDs :many
-SELECT DISTINCT wl.worker_job_id
+-- name: ListParkedWorkerWaits :many
+-- The armed waits of jobs that are parked on them. A job still running is not parked yet.
+SELECT wl.id, wl.session_id, w.id AS worker_job_id, wl.conditions_json
+FROM wait_leases wl
+JOIN worker_jobs w ON w.id = wl.worker_job_id
+WHERE wl.status = 'armed' AND w.status = 'waiting'
+ORDER BY wl.id;
+
+-- name: ListReadyWaitingWorkerJobs :many
+SELECT DISTINCT w.id AS worker_job_id, wl.session_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
 WHERE wl.status IN (
@@ -562,7 +570,7 @@ WHERE wl.status IN (
 )
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
-ORDER BY wl.worker_job_id;
+ORDER BY w.id;
 
 -- name: ResumeWaitingWorkerJob :execrows
 UPDATE worker_jobs SET status = 'pending'

@@ -28,6 +28,7 @@ type WaitSubscriptionsDeps struct {
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerName                func(ctx context.Context, jobID string) string
 	ObserveCompletion         func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error)
+	HasMessage                func(ctx context.Context, sessionID, messageID string) (bool, error)
 }
 type WaitSubscriptions struct {
 	Policy *HostWakePolicy
@@ -40,8 +41,8 @@ type WaitSubscriptions struct {
 	cacheRefresh *cacherefresh.Manager
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms            sync.Map
+	endings                   waitEndings
 	lostProgramResult         func(ctx context.Context, sessionID, programID string) (string, error)
-	unreadInstruction         func(ctx context.Context, jobID string) (bool, error)
 	recoveredRecheckBaseDelay time.Duration
 	Nudges                    *Nudges
 	Facts                     *SessionFacts
@@ -178,7 +179,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
 				return true, true
 			}
-			if _, parksProgram := leaseProgram(lease); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
+			if _, parksProgram := lease.Program(); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
 				// The wake proceeds; its turn receives the interrupted program's result.
 				return false, false
 			}

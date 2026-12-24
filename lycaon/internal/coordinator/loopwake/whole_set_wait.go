@@ -344,6 +344,7 @@ func runRecoveredWholeSetRecheck(
 			LeaseID:   lease.ID,
 			Condition: winner,
 			Err:       lookupErr,
+			Armed:     true,
 		})
 		return
 	}
@@ -360,6 +361,7 @@ func runRecoveredWholeSetRecheck(
 			LeaseID:   lease.ID,
 			Condition: winner,
 			Err:       settleErr,
+			Armed:     true,
 		})
 		return
 	}

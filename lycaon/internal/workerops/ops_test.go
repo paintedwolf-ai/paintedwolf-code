@@ -47,7 +47,7 @@ type fixture struct {
 	coord          workerrecords.Actor
 	workerID       string
 	enqueued       []workerops.RoundJob
-	woken          []string
+	asked          int
 	released       []string
 	observedRounds map[string]int64
 }
@@ -66,9 +66,9 @@ func newFixture(t *testing.T) *fixture {
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
-		WakeParked: func(_ context.Context, jobID string) error {
-			f.woken = append(f.woken, jobID)
-			return nil
+		ResumeReadyWaits: func(context.Context) (int, error) {
+			f.asked++
+			return 0, nil
 		},
 		Release: func(_ context.Context, jobID string) error {
 			f.released = append(f.released, jobID)
@@ -240,8 +240,8 @@ func TestEveryQueuedInstructionAsksForTheWake(t *testing.T) {
 			testutil.FailErr(t, "admit", err)
 			receipt, err := f.instruct(t, "send", workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
 			testutil.FailErr(t, "instruct", err)
-			if receipt.Outcome != api.WorkerInstructOutcomeQueued || !reflect.DeepEqual(f.woken, []string{"job-1"}) {
-				t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
+			if receipt.Outcome != api.WorkerInstructOutcomeQueued || f.asked != 1 {
+				t.Fatalf("receipt = %+v, asked for ready waits %d times", receipt, f.asked)
 			}
 		})
 	}
@@ -378,8 +378,8 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
 	}
 	// The first call may have stopped before it asked.
-	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
-		t.Fatalf("woken = %v", f.woken)
+	if f.asked != 2 {
+		t.Fatalf("asked for ready waits %d times", f.asked)
 	}
 }
 

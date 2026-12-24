@@ -406,18 +406,7 @@ func (s *Store) NotApplied(ctx context.Context, actor Actor, workerID string, or
 	if !r.SettledAt.Valid {
 		return nil, nil
 	}
-	return s.unreadInstructions(ctx, r.JobID)
-}
-
-// HasUnreadInstruction reports whether the round a job runs holds an
-// instruction its worker has not been shown.
-func (s *Store) HasUnreadInstruction(ctx context.Context, jobID string) (bool, error) {
-	unread, err := s.unreadInstructions(ctx, strings.TrimSpace(jobID))
-	return len(unread) > 0, err
-}
-
-func (s *Store) unreadInstructions(ctx context.Context, jobID string) ([]Message, error) {
-	rows, err := s.q.ListUnreadRoundInstructions(ctx, jobID)
+	rows, err := s.q.ListUnreadRoundInstructions(ctx, r.JobID)
 	if err != nil {
 		return nil, err
 	}

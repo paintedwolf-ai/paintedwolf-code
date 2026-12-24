@@ -222,17 +222,6 @@ func wireCoordinatorWatchDelivery(
 	}
 }
 
-// wakeParkedWorker makes a worker job runnable when it is parked with an
-// unread instruction.
-func (b *serveBuilder) wakeParkedWorker(ctx context.Context, jobID string) error {
-	woken, err := b.server.Coordinator.CoordinatorLoop().Subscriptions.WakeParkedWorker(ctx, jobID)
-	if err != nil || !woken {
-		return err
-	}
-	_, err = b.workerRuntime.Queue.ResumeReadyWaits(ctx)
-	return err
-}
-
 func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := b.workerRuntime.RegisterPlanTools(b.execution.Host.Registry); err != nil {
 		return fmt.Errorf("blueprint worker plan tools: %w", err)
@@ -240,7 +229,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	workerOps := &workerops.Service{
 		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
 		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
-		WakeParked: b.wakeParkedWorker,
+		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
 	taskDeps := taskToolDeps(b)
 	taskDeps.Reviews = workerOps

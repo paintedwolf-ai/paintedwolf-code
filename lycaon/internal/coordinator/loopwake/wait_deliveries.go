@@ -4,9 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -24,6 +27,24 @@ type RecoveredWaitFailure struct {
 	LeaseID   string
 	Condition awaitstore.Condition
 	Err       error
+	// Armed means the wait itself has not ended; only this reading of it failed.
+	Armed bool
+}
+
+// EndedWait is a wait's end that the session's next turn opens with.
+type EndedWait struct {
+	// MessageID is the wait's ID, so the chat itself shows that it has the
+	// result.
+	MessageID string
+	Condition awaitstore.Condition
+}
+
+func (f RecoveredWaitFailure) endedWait() EndedWait {
+	if f.Armed {
+		// The wait's own end still comes and needs its ID.
+		return EndedWait{MessageID: uuid.NewString(), Condition: f.Condition}
+	}
+	return EndedWait{MessageID: f.LeaseID, Condition: f.Condition}
 }
 
 type WaitDeliveriesDeps struct {
@@ -43,10 +64,10 @@ type WaitDeliveries struct {
 	deliveryMu   sync.Mutex
 	waitWinners  sync.Map
 	batchResumes sync.Map
-	// endedWaits holds wait ends that no resume turn delivers; the session's
-	// next turn opens with them.
+	// endedWaits holds wait ends that no resume turn delivers, until the
+	// session's next turn has stored them.
 	endedMu       sync.Mutex
-	endedWaits    map[string][]awaitstore.Condition
+	endedWaits    map[string][]EndedWait
 	Admission     *Admission
 	Turns         *HostTurns
 	Subscriptions *WaitSubscriptions
@@ -284,10 +305,10 @@ func (l *WaitDeliveries) surfaceRecoveredWaitFailure(ctx context.Context, failur
 				"error", err)
 			return err
 		}
-		l.rememberEndedWait(failure.SessionID, failure.Condition)
+		l.rememberEndedWait(failure.SessionID, failure.endedWait())
 		return nil
 	}
-	l.rememberEndedWait(failure.SessionID, failure.Condition)
+	l.rememberEndedWait(failure.SessionID, failure.endedWait())
 	slog.ErrorContext(ctx, "recovered whole-set wait surfaced host failure",
 		"component", "coordinator_loop",
 		"session_id", failure.SessionID,
@@ -475,7 +496,7 @@ func (l *WaitDeliveries) scheduleWaitResumeRetry(ctx context.Context, sessionID 
 	})
 }
 
-func (l *WaitDeliveries) rememberEndedWait(sessionID string, winner awaitstore.Condition) {
+func (l *WaitDeliveries) rememberEndedWait(sessionID string, ended EndedWait) {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
 		return
@@ -483,30 +504,47 @@ func (l *WaitDeliveries) rememberEndedWait(sessionID string, winner awaitstore.C
 	l.endedMu.Lock()
 	defer l.endedMu.Unlock()
 	if l.endedWaits == nil {
-		l.endedWaits = map[string][]awaitstore.Condition{}
+		l.endedWaits = map[string][]EndedWait{}
 	}
-	l.endedWaits[sessionID] = append(l.endedWaits[sessionID], winner)
+	l.endedWaits[sessionID] = append(l.endedWaits[sessionID], ended)
 }
 
-// TakeEndedWaits returns, once, the wait ends the session's next turn opens
-// with, oldest first.
-func (l *WaitDeliveries) TakeEndedWaits(ctx context.Context, sessionID string) []awaitstore.Condition {
-	if l == nil {
-		return nil
-	}
+// DeliverEndedWaits hands the session's opening turn the wait ends it has not
+// had, oldest first. Each stays held until show has stored its message.
+func (l *WaitDeliveries) DeliverEndedWaits(ctx context.Context, sessionID string, show func(EndedWait) error) error {
 	sessionID = strings.TrimSpace(sessionID)
-	l.endedMu.Lock()
-	ended := l.endedWaits[sessionID]
-	delete(l.endedWaits, sessionID)
-	l.endedMu.Unlock()
-	for i, winner := range ended {
-		presented, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", winner)
-		if err != nil {
-			winner.Report = ""
-			ended[i] = winner
-			continue
+	for {
+		l.endedMu.Lock()
+		held := l.endedWaits[sessionID]
+		l.endedMu.Unlock()
+		if len(held) == 0 {
+			return nil
 		}
-		ended[i] = presented
+		ended := held[0]
+		presented, err := l.Subscriptions.WatchStore().PresentWait(ctx, sessionID, "", ended.Condition)
+		if err != nil {
+			return err
+		}
+		if err := show(EndedWait{MessageID: ended.MessageID, Condition: presented}); err != nil {
+			return err
+		}
+		l.dropEndedWait(sessionID, ended.MessageID)
 	}
-	return ended
+}
+
+func (l *WaitDeliveries) dropEndedWait(sessionID, messageID string) {
+	l.endedMu.Lock()
+	defer l.endedMu.Unlock()
+	rest := slices.DeleteFunc(slices.Clone(l.endedWaits[sessionID]), func(ended EndedWait) bool { return ended.MessageID == messageID })
+	if len(rest) == 0 {
+		delete(l.endedWaits, sessionID)
+		return
+	}
+	l.endedWaits[sessionID] = rest
+}
+
+func (l *WaitDeliveries) forgetEndedWaits(sessionID string) {
+	l.endedMu.Lock()
+	delete(l.endedWaits, strings.TrimSpace(sessionID))
+	l.endedMu.Unlock()
 }

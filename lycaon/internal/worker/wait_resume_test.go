@@ -238,26 +238,32 @@ func (parkingExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext
 
 func (parkingExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
 
-// The poller reports a parked job only once its parked state is stored, so
-// what it finds unread was not found by the instruction's sender.
-func TestPollerReportsAJobOnceItIsParked(t *testing.T) {
+// askedWaitLoop notes how the queue's jobs stand each time it is asked for endings.
+type askedWaitLoop struct{ asked func() }
+
+func (l askedWaitLoop) RecordEndings(context.Context)        { l.asked() }
+func (askedWaitLoop) StopCommands(context.Context, []string) {}
+func (askedWaitLoop) Resumed(context.Context, []string)      {}
+
+// The poller asks which waits are over once a job's parked state is stored, so
+// an instruction that came before it is not left to the next maintenance.
+func TestPollerAsksForReadyWaitsOnceAJobIsParked(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	poller := NewLocalWorkerPoller(queue, parkingExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
-	reported := map[string]api.WorkerStatus{}
-	poller.Parked = func(_ context.Context, jobID string) error {
-		if task, ok := queue.Get(jobID); ok {
-			reported[jobID] = task.Status
-		}
-		return nil
-	}
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt: "wait", Brief: "Wait", AgentType: "implementer", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "enqueue", err)
+	var seen []api.WorkerStatus
+	queue.SetWaitLoop(askedWaitLoop{asked: func() {
+		if task, found, err := queue.ReadTask(t.Context(), jobID); err == nil && found {
+			seen = append(seen, task.Status)
+		}
+	}})
 	poller.claimAvailable(t.Context())
 	poller.inflight.Wait()
-	if len(reported) != 1 || reported[jobID] != api.WorkerStatusWaiting {
-		t.Fatalf("reported %v, want %s waiting", reported, jobID)
+	if len(seen) != 1 || seen[0] != api.WorkerStatusWaiting {
+		t.Fatalf("asked with the job %v, want once and waiting", seen)
 	}
 }

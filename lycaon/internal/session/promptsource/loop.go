@@ -82,6 +82,13 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		GetSession: func(ctx context.Context, sessionID string) (*api.Session, error) {
 			return m.SessionStore.Get(ctx, sessionID)
 		},
+		HasMessage: func(ctx context.Context, sessionID, messageID string) (bool, error) {
+			_, err := m.TranscriptStore.GetMessage(ctx, sessionID, messageID)
+			if errors.Is(err, store.ErrMessageNotFound) {
+				return false, nil
+			}
+			return err == nil, err
+		},
 		Limits:         m.Limits.Effective,
 		WorkflowSource: m.Workflow,
 		QueueInform: func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {

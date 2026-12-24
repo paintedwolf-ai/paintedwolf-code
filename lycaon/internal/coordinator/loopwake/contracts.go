@@ -35,8 +35,11 @@ type LoopDeps struct {
 	GetSession             func(ctx context.Context, sessionID string) (*api.Session, error)
 	Limits                 func(context.Context, *api.Session) settings.SessionLimits
 	WorkflowSource         *WorkflowDomains
-	QueueInform            func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
-	IsCoordinatorSession   func(ctx context.Context, sess *api.Session) bool
+	// HasMessage reports whether a chat holds a message. An error means it could
+	// not be read.
+	HasMessage           func(ctx context.Context, sessionID, messageID string) (bool, error)
+	QueueInform          func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
+	IsCoordinatorSession func(ctx context.Context, sess *api.Session) bool
 	// ParentWorkerReading is the only worker-state source; without it every
 	// worker read is unknown.
 	ParentWorkerReading ParentWorkerReading
