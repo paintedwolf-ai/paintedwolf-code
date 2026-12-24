@@ -181,7 +181,14 @@ func reconcileStoreCoupledStorage(b *serveBuilder, ctx context.Context) error {
 			residualErr = errors.Join(residualErr, fmt.Errorf("reconcile promotion residual %s: %w", projects[i].ID, err))
 		}
 	}
-	removedCheckpoints, checkpointErr := sessioncheckpoint.ReconcileRoots(b.storage.Directory, roots)
+	var removedCheckpoints int
+	var checkpointErr error
+	if folders, err := project.RootFolders(projects); err != nil {
+		// A root that cannot be resolved may name any of the stored folders.
+		slog.WarnContext(ctx, "keep all checkpoint folders", "err", err)
+	} else {
+		removedCheckpoints, checkpointErr = sessioncheckpoint.ReconcileRoots(b.storage.Directory, folders)
+	}
 	removedCatalogs, catalogErr := sourcecatalog.Process().Trees.ReconcileTreeStores(ctx)
 	var removedSandboxes int
 	var sandboxErr error
