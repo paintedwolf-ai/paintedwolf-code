@@ -219,7 +219,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		s.attachSourceEvidence(ctx, task, &out, entries)
 	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
-	s.recordPreview(ctx, chat, task, &out, assessment, len(paths) == 0)
+	s.recordPreview(ctx, chat, task, &out, assessment, composed.paths)
 	return out, nil
 }
 

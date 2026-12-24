@@ -33,12 +33,13 @@ func observedTarget(content []byte, exists bool, mode fs.FileMode) previewTarget
 }
 
 // recordPreview keeps what a preview of a result found, with what it found it
-// against. A preview of some of the result's files says nothing of the others,
-// so it changes only the status of its paths.
-func (s *MergeService) recordPreview(ctx context.Context, chat ChatResults, task *api.WorkerTask, out *api.WorkerMergeResult, assessment PromoteAssessment, whole bool) {
+// against. A preview of some of the files the result changes says nothing of the
+// others, so it changes only the status of its paths.
+func (s *MergeService) recordPreview(ctx context.Context, chat ChatResults, task *api.WorkerTask, out *api.WorkerMergeResult, assessment PromoteAssessment, changed []string) {
 	if s.Reconcile == nil {
 		return
 	}
+	whole := assessment.covers(changed)
 	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
 		s.Reconcile.RecordPromotePathStatus(chat.SessionID, task.ID, rows, whole)
 	}
@@ -55,6 +56,18 @@ func (s *MergeService) recordPreview(ctx context.Context, chat ChatResults, task
 	project := projectUnchanged(task, assessment, s.taskRootRefs(ctx, task))
 	rivals := s.rivalsUnchanged(ctx, chat, task, slices.Collect(maps.Keys(assessment.primary)))
 	s.Reconcile.RecordPreview(chat.SessionID, task.ID, found, func(ctx context.Context) bool { return project() && rivals(ctx) })
+}
+
+// covers reports whether each of paths was assessed.
+func (a PromoteAssessment) covers(paths []string) bool {
+	assessed := make(map[string]bool, len(a.CleanPaths)+len(a.Conflicts))
+	for _, path := range a.CleanPaths {
+		assessed[path] = true
+	}
+	for _, conflict := range a.Conflicts {
+		assessed[conflict.Path] = true
+	}
+	return !slices.ContainsFunc(paths, func(path string) bool { return !assessed[path] })
 }
 
 // rivalsUnchanged reports, whenever it is asked, whether the open results that

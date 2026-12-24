@@ -132,7 +132,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		if work.review == nil {
 			s.reviews.replace(work.overlayID, assessment.checkpointPreview)
 		}
-		s.recordPreview(ctx, work.chat, work.task, &out, assessment, len(callerResolutions) == 0)
+		s.recordPreview(ctx, work.chat, work.task, &out, assessment, work.paths)
 		return promotePlans{}, nil, out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
 	}
 	return s.buildValidatedPromotePlans(ctx, work, assessment, resolutions, resolutionByPath)

@@ -338,8 +338,15 @@ func TestAPreviewCountsWhileWhatItReadHolds(t *testing.T) {
 	if again := want("part of it later", overlayplan.PreviewCurrent); first == nil || again == nil || *first != *again {
 		t.Fatalf("a preview of part of a result replaced %v with %v", first, again)
 	}
-	edit("apart", "apart.go")
+	apart := edit("apart", "sub/apart.go")
 	want("an unrelated result arrived", overlayplan.PreviewCurrent)
+	for _, named := range []string{"sub/apart.go", "sub"} {
+		preview(apart, named)
+		if row := h.order(t)[h.handle(t, apart)]; row.Preview != string(overlayplan.PreviewCurrent) {
+			t.Fatalf("a preview of %s covers all the result changes: %+v", named, row)
+		}
+		h.merge.Reconcile.ClearPromotePathStatus(coordinator, apart.task.ID)
+	}
 	rival := edit("rival", "main.go")
 	want("a rival arrived", overlayplan.PreviewStale)
 	preview(one)
