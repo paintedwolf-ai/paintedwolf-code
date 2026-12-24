@@ -98,11 +98,22 @@ func replaceWithLink(parent *os.Root, name string, req LinkRequest) error {
 	if err := parent.Symlink(req.Target, tmp); err != nil {
 		return err
 	}
-	defer func() { _ = parent.Remove(tmp) }()
-	if req.BeforeCommit != nil {
-		if err := req.BeforeCommit(rootLinkTarget{root: parent, name: name}); err != nil {
-			return err
+	staged := true
+	defer func() {
+		if staged {
+			_ = parent.Remove(tmp)
 		}
+	}()
+	if req.BeforeCommit == nil {
+		return parent.Rename(tmp, name)
 	}
-	return parent.Rename(tmp, name)
+	noted, err := Note(parent, name)
+	if err != nil {
+		return err
+	}
+	if err := req.BeforeCommit(rootLinkTarget{root: parent, name: name}); err != nil {
+		return err
+	}
+	staged = false // From here the staged name can hold another program's file.
+	return ReplaceNoted(parent, tmp, name, noted)
 }
