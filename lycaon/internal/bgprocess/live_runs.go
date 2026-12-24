@@ -22,8 +22,7 @@ func (r *Registry) LiveRuns(sessionID string) (map[string]processruns.Live, time
 		if proc.kind == processKindPTY {
 			continue
 		}
-		refusals := proc.confinementLocked().Refusals()
-		run := processruns.Live{Refusals: len(refusals.Refusals) + refusals.Omitted}
+		run := processruns.Live{Refusals: proc.confinementLocked().Refusals().Counted()}
 		proc.buffer.mu.Lock()
 		run.LastWrite = proc.buffer.lastWrite
 		proc.buffer.mu.Unlock()

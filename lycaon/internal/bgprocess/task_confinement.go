@@ -19,6 +19,8 @@ type TaskConfinement struct {
 	// NetworkOmitted counts connections that Network does not name.
 	NetworkOmitted int
 	Report         confine.Report
+	// RefusalsLost means reports of refusals broke off or could not be read.
+	RefusalsLost bool
 	// SettledProcesses counts processes the host ended with the job.
 	SettledProcesses int
 }
@@ -45,7 +47,8 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 			settled = confinement.MergedObservation(refusal.Observation).SettledProcesses
 		}
 		task := TaskConfinement{TaskID: job.ID, Network: network, NetworkOmitted: omitted, SettledProcesses: settled}
-		task.Report = confinement.Report.WithSandboxRefusals(confinement.Refusals())
+		refusals := confinement.Refusals()
+		task.Report, task.RefusalsLost = confinement.Report.WithSandboxRefusals(refusals), refusals.Lost
 		task.Report.BoundaryRefusal = string(refusal.Attribution)
 		if err := screen.confinement(ctx, &task); err != nil {
 			return nil, fmt.Errorf("read confinement of %s: %w", job.ID, err)

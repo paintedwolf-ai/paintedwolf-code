@@ -83,8 +83,9 @@ type End struct {
 	// ExitCode is nil without an exit status.
 	ExitCode *int
 	// Signal names the signal that ended the process.
-	Signal   string
-	Refusals int
+	Signal string
+	// Refusals is nil when reports of them were lost.
+	Refusals *int
 	At       time.Time
 	// UnshownRefusals counts the refusals no result or notice has shown.
 	UnshownRefusals int
@@ -121,7 +122,7 @@ func Stopped(reason Reason) End {
 
 // Unavailable ends a run whose start failed.
 func Unavailable(reason Reason) End {
-	return End{SubState: SubStateUnavailable, Outcome: OutcomeFailed, Reason: reason}
+	return End{SubState: SubStateUnavailable, Outcome: OutcomeFailed, Reason: reason, Refusals: new(0)}
 }
 
 // Recorder commits each record before it returns.

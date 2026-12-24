@@ -92,10 +92,10 @@ func (s *Store) end(ctx context.Context, run Run, end End, thisBoot bool) (bool,
 	if end.ExitCode != nil {
 		exitCode = sql.NullInt64{Int64: int64(*end.ExitCode), Valid: true}
 	}
-	at, refusals := sql.NullString{String: timelayout.Format(end.At), Valid: true}, sql.NullInt64{Int64: int64(end.Refusals), Valid: true}
+	at, refusals := sql.NullString{String: timelayout.Format(end.At), Valid: true}, end.Refusals
 	if end.SubState == SubStateLost {
 		// At is when the app found the run lost.
-		at, refusals = sql.NullString{}, sql.NullInt64{}
+		at, refusals = sql.NullString{}, nil
 	}
 	wrote := false
 	err := db.InTx(ctx, s.database, db.New(s.database), nil, func(_ *db.Queries, tx *sql.Tx) error {

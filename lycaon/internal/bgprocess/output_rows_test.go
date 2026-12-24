@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
 func outputRegistry(t *testing.T, ringBytes int, mono func() time.Duration) *Registry {
@@ -193,6 +196,56 @@ func TestOutputRowsAreContinuousAndScreenedInEverySchedule(t *testing.T) {
 				at += found + len(part)
 			}
 		}
+	}
+}
+
+// What a job writes while a read is under way belongs to the next read, for
+// every task alike, and is neither delivered nor called held back.
+func TestOutputWrittenDuringAReadBelongsToTheNext(t *testing.T) {
+	reg := newTestRegistry(t, Config{RingBufferBytes: DefaultRingBufferBytes}, Hooks{})
+	var during func()
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		if write := during; write != nil {
+			during = nil
+			write()
+		}
+		return []secretmatch.HarvestedValue{{
+			Secret: projectionSecret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true,
+		}}
+	})
+	reg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+	procs := []*Process{outputProcess(t, reg, "a"), outputProcess(t, reg, "b"), outputProcess(t, reg, "c")}
+	for _, proc := range procs[:2] {
+		proc.buffer.Append("stdout", []byte("before\n"))
+	}
+	during = func() {
+		for _, proc := range procs {
+			proc.buffer.Append("stdout", []byte("during\n"))
+		}
+	}
+	for read, want := range []struct {
+		rows int
+		end  []int64
+	}{{2, []int64{7, 7, 0}}, {5, []int64{14, 14, 7}}} {
+		got, err := reg.Output.Rows(t.Context(), "s1")
+		if err != nil {
+			t.Fatalf("read rows: %v", err)
+		}
+		for _, view := range []OutputRows{got, got.ByNumber()} {
+			if len(view.Rows) != want.rows {
+				t.Fatalf("read %d: rows = %+v, want %d", read, view.Rows, want.rows)
+			}
+			for i, task := range view.Tasks {
+				if task.End != want.end[i] || task.Held != task.End || task.HeldSeq != 0 {
+					t.Fatalf("read %d: task %+v, want it whole to %d", read, task, want.end[i])
+				}
+			}
+		}
+	}
+	if during != nil {
+		t.Fatal("nothing was written during the read")
 	}
 }
 
