@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -147,13 +148,14 @@ func sendReaper(op, kind byte, payload string) bool {
 	return true
 }
 
-// reaperDrainTimeout bounds the wait for killed processes to exit before the
-// directories they may still be writing are removed.
+// reaperDrainTimeout bounds the wait for killed processes to exit. Directories
+// they may still be writing go only when all of them have ended.
 const reaperDrainTimeout = 5 * time.Second
 
 // RunReaper is the companion's main loop. It records what the engine tracks and,
 // once the engine is gone, kills each entry whose process or session member
-// matches its registered incarnation, then removes each directory still tracked.
+// matches its registered incarnation, then removes each directory still tracked
+// if all of them are proven to have ended.
 func RunReaper(in io.Reader) int {
 	// Only the engine's exit ends reaping, so stray signals are ignored.
 	signal.Ignore(syscall.SIGINT, syscall.SIGHUP, syscall.SIGTERM)
@@ -223,48 +225,50 @@ func closeInheritedDescriptor(fd int) {
 }
 
 // reap blocks until in closes, then kills what is still tracked and removes
-// tracked directories once the killed processes are gone.
+// tracked directories once the killed processes have ended.
 func reap(in io.Reader) {
 	reapWithOps(in, defaultReaperOps())
 }
 
 func reapWithOps(in io.Reader, ops reaperOps) {
-	entries := readReaperEntriesWithOps(in, ops)
-	var killed []osprocess.Incarnation
-	var sessions []*sessionEnd
 	var dirs, marks []string
-	for _, entry := range entries {
+	var sessions []*sessionEnd
+	// Each look says why something that was tracked may still use a directory.
+	var looks []func() error
+	for _, entry := range readReaperEntriesWithOps(in, ops) {
 		switch entry.kind {
 		case reaperDir:
 			dirs = append(dirs, entry.path)
 		case reaperMark:
 			marks = append(marks, entry.path)
-			marked, _ := ops.markedProcesses(entry.path)
-			for _, inc := range marked {
-				if ops.signalProcess(inc, syscall.SIGKILL) == nil {
-					killed = appendIncarnation(killed, inc)
-				}
-			}
+			looks = append(looks, func() error { return ops.killMarked(entry.path) })
 		case reaperSupervisor:
-			if ops.phase(entry.leader).MayRun() && signalSupervisor(entry.leader.PID, entry.leader.Start, true) {
-				killed = appendIncarnation(killed, entry.leader)
-			}
+			// It ends the programs below it by itself. Should it be gone, its session
+			// shows who is left, except programs that started a session of their own.
+			ops.signalSupervisor(entry.leader, true)
+			looks = append(looks, ops.newSessionEnd(entry.leader, false, []osprocess.Incarnation{entry.leader}).lookAgain)
 		case reaperProcess:
-			if ops.signalProcess(entry.leader, syscall.SIGKILL) == nil {
-				killed = appendIncarnation(killed, entry.leader)
-			}
+			_ = ops.signalProcess(entry.leader, syscall.SIGKILL)
+			looks = append(looks, func() error {
+				if ops.phase(entry.leader).MayRun() {
+					return fmt.Errorf("process %d may still run", entry.leader.PID)
+				}
+				return nil
+			})
 		case reaperGroup:
 			known := append([]osprocess.Incarnation{entry.leader}, entry.members...)
-			sessions = append(sessions, ops.newSessionEnd(entry.leader, false, known))
+			end := ops.newSessionEnd(entry.leader, false, known)
+			sessions, looks = append(sessions, end), append(looks, end.lookAgain)
 		}
 	}
-	for _, inc := range reapSessions(sessions) {
-		killed = appendIncarnation(killed, inc)
+	if len(sessions) > 0 {
+		_ = sessions[0].run(sessions[1:]...) // lookAgain has the last word on each
 	}
-	if len(dirs) == 0 && len(marks) == 0 {
+	if err := awaitEnd(looks, ops.drainLimit); err != nil {
+		// Nobody is left to tell, and what still runs may use any of the directories.
+		slog.Warn("the engine's companion could not end every program and keeps their directories", "err", err)
 		return
 	}
-	awaitSignalledGone(killed, ops.phase, reaperDrainTimeout)
 	for _, dir := range dirs {
 		_ = os.RemoveAll(dir)
 	}
@@ -273,31 +277,36 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	}
 }
 
-// reapSessions ends the sessions beside each other. Nobody is left to tell what
-// remains, so that goes to the log.
-func reapSessions(sessions []*sessionEnd) []osprocess.Incarnation {
-	if len(sessions) == 0 {
-		return nil
+// killMarked kills what runs under mark. A child can start before its parent's
+// kill arrives, so only a search that finds nobody is the end.
+func (ops reaperOps) killMarked(mark string) error {
+	marked, err := ops.markedProcesses(mark)
+	for _, inc := range marked {
+		_ = ops.signalProcess(inc, syscall.SIGKILL)
 	}
-	_ = sessions[0].run(sessions[1:]...)
-	var killed []osprocess.Incarnation
-	for _, session := range sessions {
-		killed = append(killed, session.killed...)
-		if err := session.err(); err != nil {
-			slog.Warn("the engine's companion could not end a command", "err", err)
-		}
+	if len(marked) > 0 {
+		return errors.Join(fmt.Errorf("%d processes ran under sandbox mark %s", len(marked), mark), err)
 	}
-	return killed
+	return err
 }
 
-// awaitSignalledGone waits, within one shared bound, until no killed process
-// incarnation may still run.
-func awaitSignalledGone(targets []osprocess.Incarnation, phase func(osprocess.Incarnation) osprocess.Phase, within time.Duration) {
+// awaitEnd repeats the looks, within one shared bound, until none has anything
+// to report, and returns what the last ones reported.
+func awaitEnd(looks []func() error, within time.Duration) error {
 	deadline := time.Now().Add(within)
-	for _, target := range targets {
-		for phase(target).MayRun() && time.Now().Before(deadline) {
-			workcount.Polled(context.Background(), "exec.awaitSignalledGone")
-			time.Sleep(20 * time.Millisecond)
+	for {
+		var left []error
+		looks = slices.DeleteFunc(looks, func(look func() error) bool {
+			err := look()
+			if err != nil {
+				left = append(left, err)
+			}
+			return err == nil
+		})
+		if len(looks) == 0 || time.Now().After(deadline) {
+			return errors.Join(left...)
 		}
+		workcount.Polled(context.Background(), "exec.awaitEnd")
+		time.Sleep(20 * time.Millisecond)
 	}
 }

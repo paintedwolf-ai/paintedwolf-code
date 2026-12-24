@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -171,11 +172,14 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	ops := defaultReaperOps()
 	ops.markedProcesses = func(dir string) ([]osprocess.Incarnation, error) {
 		asked = append(asked, dir)
+		if !marked.Phase().MayRun() {
+			return nil, nil
+		}
 		return []osprocess.Incarnation{marked}, nil
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)
-	if len(asked) != 1 || asked[0] != mark {
+	if slices.ContainsFunc(asked, func(dir string) bool { return dir != mark }) {
 		t.Fatalf("reaper asked for marked processes under %q, want only %q", asked, mark)
 	}
 	if !osprocess.Alive(leader) {

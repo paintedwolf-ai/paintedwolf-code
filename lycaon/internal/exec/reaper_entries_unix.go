@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
@@ -17,13 +18,18 @@ import (
 
 type reaperOps struct {
 	sessionOps
-	markedProcesses func(string) ([]osprocess.Incarnation, error)
+	markedProcesses  func(string) ([]osprocess.Incarnation, error)
+	signalSupervisor func(osprocess.Incarnation, bool) bool
+	drainLimit       time.Duration
 }
 
 func defaultReaperOps() reaperOps {
+	platform := platformOps()
 	return reaperOps{
-		sessionOps:      platformOps().sessionOps,
-		markedProcesses: sandboxmark.Processes,
+		sessionOps:       platform.sessionOps,
+		markedProcesses:  sandboxmark.Processes,
+		signalSupervisor: platform.signalSupervisor,
+		drainLimit:       reaperDrainTimeout,
 	}
 }
 
