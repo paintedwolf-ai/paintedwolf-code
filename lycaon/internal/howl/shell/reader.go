@@ -57,6 +57,7 @@ func OpenSession(ctx context.Context, in Invocation, readOnly bool) (*Reader, er
 	if err != nil {
 		return nil, &diagnostic{err}
 	}
+	s.deadlineAfter = in.DeadlineAfter
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
 	}
@@ -129,7 +130,7 @@ func (r *Reader) Prepare(text string) (*Prepared, error) {
 	case ".", ";", "attach", "detach":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
-	p, err := r.s.store.policy.Compile(r.s.store.c, text, toks)
+	p, err := r.s.store.policy.Compile(r.ctx, r.s.store.c, text, toks)
 	if err != nil {
 		return nil, &diagnostic{prepareError(toks, err)}
 	}
@@ -245,9 +246,12 @@ func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
 			return
 		}
 		start := len(s.result.Evidence)
-		err := sqlconn.MeterWithClock(r.ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
-			return s.executePlan(ctx, p.plan)
-		})
+		err := s.askPlan(r.ctx, p.plan)
+		if err == nil {
+			err = sqlconn.MeterWithClock(r.ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
+				return s.executePlan(ctx, p.plan)
+			})
+		}
 		if err == nil {
 			err = s.advancePrefix("sql", p.text, s.result.Evidence[start:])
 		}

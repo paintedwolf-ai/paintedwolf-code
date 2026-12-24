@@ -356,6 +356,19 @@ func TestAnalyzeChangeKeysSnapshotScopedAndImmutable(t *testing.T) {
 		t.Fatalf("KeyStability = %q, want stable", ana.KeyStability)
 	}
 
+	// A key that the result does not show under its own name cannot tell its rows
+	// apart.
+	for _, statement := range []string{"SELECT state FROM scan_findings", "SELECT id AS finding, state FROM scan_findings", "SELECT state AS id FROM scan_findings"} {
+		_, ref = Analyze(
+			AnalyzeRequest{SQL: statement, Mode: ModeChange, On: []Transition{TransitionAdded}, Keys: []string{"id"}},
+			cat,
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}, {Schema: "main", Relation: "scan_findings", Column: "state"}}},
+		)
+		if ref == nil || ref.Reason != RefusalTransitionKey {
+			t.Fatalf("%s with the key id gives %+v", statement, ref)
+		}
+	}
+
 	// updated without --key refused with transition_key
 	_, ref = Analyze(
 		AnalyzeRequest{

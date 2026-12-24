@@ -5,16 +5,25 @@ package queryengine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
 const (
-	MaxEvaluationRows     = 10_000
+	MaxEvaluationRows = 10_000
+	// OccurrencePageSize is how many occurrences one evaluation reads.
 	OccurrencePageSize    = 1_000
 	MaxConcurrentAgentPer = 2
 	MaxConsecutiveSQLFail = 3
+	// MaxLiveSubscriptions is how many live subscriptions one session may hold.
+	MaxLiveSubscriptions = 8
+	// MaxFireBytes bounds the rows of one fire. A larger single row is told alone.
+	MaxFireBytes = 1 << 20
+	// MaxUnreadBytes is where the rows of a session's unread fires stop its
+	// subscriptions from collecting more until some are read.
+	MaxUnreadBytes = 8 << 20
 	// RetainedRowsLifetime is how long the rows of a fire are kept.
 	RetainedRowsLifetime = 7 * 24 * time.Hour
 	// MaxGeneratedDays is how far ahead a generated relation is searched for its
@@ -102,7 +111,6 @@ const (
 	StateReconciling            SubscriptionState = "reconciling"
 	StateWaitingForCompleteness SubscriptionState = "waiting_for_completeness"
 	StateArmed                  SubscriptionState = "armed"
-	StatePaused                 SubscriptionState = "paused"
 	StateTerminal               SubscriptionState = "terminal"
 )
 
@@ -119,6 +127,8 @@ const (
 	TerminalRelationRemoved  TerminalReason = "relation_removed"
 	TerminalBudget           TerminalReason = "budget"
 	TerminalSQLError         TerminalReason = "sql_error"
+	// TerminalSessionStopped is the end that a person's stop of the session gives.
+	TerminalSessionStopped TerminalReason = "session_stopped"
 )
 
 // withdrawsFires reports whether a subscription that ends for this reason takes
@@ -174,6 +184,12 @@ type Row struct {
 	DueInstant      *time.Time            `json:"due_instant,omitempty"`
 }
 
+// size is what the values of the row take when they are stored or printed.
+func (r Row) size() int64 {
+	encoded, _ := json.Marshal(r.Values)
+	return int64(len(encoded))
+}
+
 // BranchResult holds one branch's rows and completeness for UNION/UNION ALL in satisfied mode.
 type BranchResult struct {
 	Complete bool
@@ -193,7 +209,10 @@ type EvalSnapshot struct {
 	AttachmentIDs         map[string]string
 	WallClock             time.Time
 	// Occurrence metadata at this snapshot.
-	OccurrenceEpoch     string
+	OccurrenceEpoch string
+	// OnlyLaterRows is true when a write during the read can only add later rows,
+	// so the snapshot stands although its source moved on.
+	OnlyLaterRows       bool
 	OldestRetainedSeq   int64
 	LatestOccurrenceSeq int64
 	HasMorePages        bool
@@ -240,25 +259,22 @@ type RouteContext struct {
 // scan relations, SD24 root relations, etc.).
 type SourceEvaluator interface {
 	Authorize(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error)
-	// OpenWatermark opens the sources a registration watermark reads. It runs
-	// before the registration transaction, which holds the host's only writer.
+	// OpenWatermark opens the sources a registration watermark reads.
 	OpenWatermark(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error)
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
 }
 
-// WatermarkSource reads one registration watermark. Read runs inside the
-// registration transaction tx, or with a nil tx when the engine has no store,
-// so host revisions and the retention pin come from one transaction.
+// WatermarkSource reads one registration watermark.
 type WatermarkSource interface {
-	Read(ctx context.Context, tx *sql.Tx) (PositionVector, OccurrenceWatermark, error)
+	Read(ctx context.Context) (PositionVector, OccurrenceWatermark, error)
 	Close() error
 }
 
 // HostKeyProvider supplies the host watch root key from the credential store.
 // It is never persisted beside row hashes.
 type HostKeyProvider interface {
-	HostWatchKey() ([]byte, error)
+	HostWatchKey(ctx context.Context) ([]byte, error)
 }
 
 // ChangeDescription reports exact multiset or keyed transition counts.
@@ -295,10 +311,15 @@ type OccurrenceKeyRef struct {
 	Seq   int64  `json:"seq"`
 }
 
+// Execer is the transaction that stores rows with the fire they belong to.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // RetainedBodyStore persists screened persistable row payloads through the
 // host retained-result store with explicit lifetime (SD21 §13).
 type RetainedBodyStore interface {
-	StoreRetainedRows(ctx context.Context, watchID, refID string, rows []Row, expiresAt time.Time) (handle string, err error)
+	StoreRetainedRows(ctx context.Context, tx Execer, watchID, refID string, rows []Row, expiresAt time.Time) (handle string, err error)
 	LoadRetainedRows(ctx context.Context, handle string) ([]Row, error)
 	DeleteRetainedRows(ctx context.Context, handle string) error
 }
@@ -308,27 +329,40 @@ type RetainedBodyStore interface {
 // duplicate recipient-visible effect (SD22 §5).
 type PresentationArbiter interface {
 	Present(ctx context.Context, reservationID string, env DeliveryEnvelope) error
+	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
+	// holds the fire.
+	TakeBack(reservationID string) bool
+	// OnRelease sets what runs when a wait of a session is done with a fire.
+	OnRelease(func(sessionID string))
 }
 
 // DeliveryEnvelope is the structured output of a subscription fire or notice (SD21 §13).
 type DeliveryEnvelope struct {
-	Handle                string             `json:"handle"`
-	WatchID               string             `json:"watch_id"`
-	StatementHash         string             `json:"statement_hash"`
-	Mode                  sqlshape.Mode      `json:"mode"`
-	Reason                DeliveryReason     `json:"reason"`
-	VisibilityReason      VisibilityReason   `json:"visibility_reason,omitempty"`
-	TerminalReason        TerminalReason     `json:"terminal_reason,omitempty"`
-	PositionToken         string             `json:"position_token"`
-	Complete              bool               `json:"complete"`
-	TotalCount            int                `json:"total_count"`
-	DeliveredCount        int                `json:"delivered_count"`
-	CompactedCount        int                `json:"compacted_count,omitempty"`
-	EvidenceExpired       bool               `json:"evidence_expired,omitempty"`
-	Change                *ChangeDescription `json:"change,omitempty"`
-	Overflow              *OverflowNotice    `json:"overflow,omitempty"`
-	Missed                *MissedInstants    `json:"missed,omitempty"`
-	Rows                  []Row              `json:"rows,omitempty"`
+	Handle           string           `json:"handle"`
+	WatchID          string           `json:"watch_id"`
+	StatementHash    string           `json:"statement_hash"`
+	Mode             sqlshape.Mode    `json:"mode"`
+	Reason           DeliveryReason   `json:"reason"`
+	VisibilityReason VisibilityReason `json:"visibility_reason,omitempty"`
+	TerminalReason   TerminalReason   `json:"terminal_reason,omitempty"`
+	PositionToken    string           `json:"position_token"`
+	Complete         bool             `json:"complete"`
+	TotalCount       int              `json:"total_count"`
+	DeliveredCount   int              `json:"delivered_count"`
+	CompactedCount   int              `json:"compacted_count,omitempty"`
+	// OmittedCount is how many rows did not fit into the fire.
+	OmittedCount int `json:"omitted_count,omitempty"`
+	// CollectingStopped says that the session's subscriptions collect nothing more
+	// until its unread fires are read.
+	CollectingStopped bool               `json:"collecting_stopped,omitempty"`
+	EvidenceExpired   bool               `json:"evidence_expired,omitempty"`
+	Change            *ChangeDescription `json:"change,omitempty"`
+	Overflow          *OverflowNotice    `json:"overflow,omitempty"`
+	Missed            *MissedInstants    `json:"missed,omitempty"`
+	Columns           []string           `json:"columns,omitempty"`
+	Rows              []Row              `json:"rows,omitempty"`
+	// RowBytes is the size of the rows as they were made, also once they are gone.
+	RowBytes              int64              `json:"-"`
 	OccurrenceKeys        []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
 	Untrusted             bool               `json:"untrusted,omitempty"`
 	RetainedBodyHandle    string             `json:"retained_body_handle,omitempty"`

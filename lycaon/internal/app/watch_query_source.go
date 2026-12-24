@@ -209,6 +209,9 @@ func watchReadError(ctx context.Context, err error) error {
 	if evalErr := (*queryengine.EvalError)(nil); errors.As(err, &evalErr) || errors.Is(err, queryengine.ErrAuthorityOutage) || errors.Is(err, queryengine.ErrAuthorityRevoked) {
 		return err
 	}
+	if denied, ok := shell.RecordsDenied(err); ok {
+		return fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, denied)
+	}
 	if errors.Is(err, shell.ErrUnknownName) {
 		return fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, err)
 	}

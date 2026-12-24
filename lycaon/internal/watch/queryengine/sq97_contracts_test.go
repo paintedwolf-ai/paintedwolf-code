@@ -2,10 +2,8 @@ package queryengine
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"math"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,7 +73,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 				Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}},
 			}
 		},
-		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			return PositionVector{Entries: map[StoreKey]int64{{Database: "$db/records.db", Store: "main", Table: "scan_findings"}: rev}}, OccurrenceWatermark{}, nil
@@ -219,7 +217,7 @@ func TestSQ97SerializeInitialEvalAgainstRegistration(t *testing.T) {
 				Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "items", Column: "id"}},
 			}
 		},
-		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			return PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "items"}: 1}}, OccurrenceWatermark{}, nil
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
@@ -308,7 +306,7 @@ func TestSQ97ContinueAfterOverflowAndEpochResetWithoutSilentLoss(t *testing.T) {
 				Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "events", Column: "seq"}, {Schema: "main", Relation: "events", Column: "epoch"}},
 			}
 		},
-		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			return PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "events"}: 1}}, OccurrenceWatermark{Epoch: "ep1", LatestSeq: 1, OldestRetainedSeq: 1}, nil
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
@@ -413,7 +411,7 @@ func TestSQ97NestedExistsDatabaseIdentityAndAttachedOnlyChanges(t *testing.T) {
 	eval := &mockEvaluator{
 		validateOK: true,
 		authFn:     func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts { return auth },
-		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			return PositionVector{Entries: map[StoreKey]int64{
 				{Database: "$db/root-a.db", Store: "main", Table: "items"}: 1,
 				{Database: "$db/root-b.db", Store: "main", Table: "items"}: revB,
@@ -491,21 +489,6 @@ func TestSQ97NonFiniteValuesAndResumeMetacharacters(t *testing.T) {
 		t.Fatalf("expected canonical NaN encoding to match across NaN payloads")
 	}
 
-	// Resume command must single-quote metacharacters so zero shell expansion occurs.
-	cmd := BuildResumeCommand(ParsedBuiltin{
-		Kind:     BuiltinQueryWait,
-		Mode:     sqlshape.ModeSatisfied,
-		Database: `$db/root-$(id).db`,
-		SQL:      `SELECT name FROM items WHERE val = '$HOME' AND tag = "$(rm -rf /)" AND tick = ` + "`uname`",
-		Attached: map[string]string{"b": `$db/other;touch /tmp/pwn.db`},
-		Params:   []sqlshape.ParamValue{sqlshape.TextParam(`$(whoami)`)},
-	}, 30*time.Second, "", false)
-	if strings.Contains(cmd, `"$db/`) || strings.Contains(cmd, `"SELECT`) {
-		t.Fatalf("resume command must not use double quotes that allow shell expansion: %s", cmd)
-	}
-	if !strings.Contains(cmd, `'$db/root-$(id).db'`) {
-		t.Fatalf("expected single-quoted database operand in resume command: %s", cmd)
-	}
 }
 
 func TestSQ97WaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
@@ -548,7 +531,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 
 	// 1. Strict retained store MUST fail closed when screening authority is missing.
 	strictNoScreen := NewSQLRetainedBodyStoreStrict(database, nil, nil)
-	if _, err := strictNoScreen.StoreRetainedRows(ctx, "w-noscreen", "r1", []Row{{
+	if _, err := strictNoScreen.StoreRetainedRows(ctx, database, "w-noscreen", "r1", []Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("secret")},
 		Persistable: true,
 	}}, time.Now().UTC().Add(time.Hour)); err != ErrScreeningUnavailable {
@@ -571,7 +554,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 				Reads:    []sqlshape.AuthorizerRead{{Schema: "main", Relation: "events", Column: "seq"}, {Schema: "main", Relation: "events", Column: "epoch"}},
 			}
 		},
-		wmFn: func(_ context.Context, _ *sql.Tx, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+		wmFn: func(_ context.Context, _ RouteContext, _ *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 			return PositionVector{Entries: map[StoreKey]int64{{Store: "main", Table: "events"}: 1}}, OccurrenceWatermark{Epoch: "ep1", LatestSeq: 1, OldestRetainedSeq: 1}, nil
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
@@ -619,7 +602,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	sub, _ := eng.Subscription("w-park")
 
 	insert := func(id string) DeliveryEnvelope {
-		if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at) VALUES (?1, 'w-park', 'w_park', '{}', '')`, id); err != nil {
+		if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, session_id, envelope_json, created_at) VALUES (?1, 'w-park', 'w_park', ?2, '{}', '')`, id, route.SessionID); err != nil {
 			t.Fatal(err)
 		}
 		return DeliveryEnvelope{

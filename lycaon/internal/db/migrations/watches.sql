@@ -266,22 +266,6 @@ CREATE TABLE watch_session_state (
     queued_wake_batch_id TEXT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE watch_presentation_claims (
-    claim_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
-    producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
-    claim_kind TEXT NOT NULL CHECK (claim_kind IN ('direct_wait','watch_evidence','collected_frame','fallback_kick')),
-    state TEXT NOT NULL CHECK (state IN ('queued','admitted')),
-    receipt_id TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    UNIQUE (session_id, destination_scope, producer_occurrence_id)
-) STRICT;
-
-CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
-CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
-
 CREATE TABLE IF NOT EXISTS watch_table_revisions (
     table_name TEXT PRIMARY KEY CHECK (table_name != ''),
     revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
@@ -305,7 +289,7 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     handle TEXT NOT NULL CHECK (handle != ''),
     invocation_id TEXT NOT NULL DEFAULT '',
     project_id TEXT NOT NULL CHECK (project_id != ''),
-    session_id TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     owner_id TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
@@ -326,7 +310,10 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN ('collect', 'wake')),
     expires_at TEXT NOT NULL DEFAULT '',
     standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
-    state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'paused', 'terminal')),
+    state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'terminal')),
+    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    -- Set when a turn was held back because the session has too much unread.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
     terminal_reason TEXT NOT NULL DEFAULT '',
     position_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(position_json)),
     complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
@@ -347,10 +334,11 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_project ON watch_query_subscriptions(project_id, state);
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_session ON watch_query_subscriptions(session_id);
 
 CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
     handle TEXT PRIMARY KEY CHECK (handle != ''),
-    watch_id TEXT NOT NULL CHECK (watch_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
     body_json TEXT NOT NULL CHECK (json_valid(body_json)),
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -367,6 +355,7 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
     owner_id TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
     envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    row_bytes INTEGER NOT NULL DEFAULT 0 CHECK (row_bytes >= 0),
     created_at TEXT NOT NULL,
     -- Null until the engine offered it to its reader.
     offered_at TEXT,
@@ -378,5 +367,6 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_deliveries(handle, id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_unread ON watch_query_deliveries(session_id) WHERE shown_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;

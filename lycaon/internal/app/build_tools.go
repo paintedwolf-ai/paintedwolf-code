@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
@@ -11,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -120,6 +121,9 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	if err != nil {
 		return fmt.Errorf("watch query engine: %w", err)
 	}
+	if watchStore != nil && b.sessions.Manager.Stops != nil {
+		b.sessions.Manager.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore, queries: watchQueryEngine})
+	}
 	if err := b.wireWaitRecovery(subscriptions, waitStore, watchQueryEngine); err != nil {
 		return err
 	}
@@ -205,21 +209,11 @@ func wireCoordinatorWatchDelivery(
 			},
 		})
 	}
-	if mgr.Coordinator.Guidance != nil {
-		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
-			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				_ = watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
-			}
-		})
-	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {
 		gate := mgr.Submissions.Gate
 		watchStore.SetTreeStoppingFunc(func(sessionID string) bool {
 			return gate.InProgress(context.Background(), sessionID)
 		})
-	}
-	if mgr.Stops != nil {
-		mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watchStore})
 	}
 	if mgr.Runner != nil && mgr.Runner.Instructions != nil {
 		mgr.Runner.Instructions.SetWatchFenceClearer(watchStore.ClearSessionStopFence)
@@ -405,13 +399,14 @@ func (b *serveBuilder) wireMCP() error {
 	if matcher, err := b.security.LoadMatcher(b.startup.ctx, b.startup.cfg.TestSecretMatcher); err != nil {
 		return err
 	} else {
+		capabilities := b.security.Capabilities()
 		var capturePrimer captureprojection.ManagedSecretPrimer
-		if b.security.Capabilities != nil {
-			capturePrimer = b.security.Capabilities.RememberProjectValues
+		if capabilities != nil {
+			capturePrimer = capabilities.RememberProjectValues
 		}
 		captureProjector := captureprojection.New(matcher, capturePrimer)
-		if b.security.Capabilities != nil {
-			captureProjector.SetManagedSecretGeneration(b.security.Capabilities.ScreeningGeneration)
+		if capabilities != nil {
+			captureProjector.SetManagedSecretGeneration(capabilities.ScreeningGeneration)
 		}
 		if b.interactions.Processes != nil {
 			b.interactions.Processes.Output.SetCaptureProjector(captureProjector)
@@ -451,7 +446,7 @@ func (b *serveBuilder) wireMCP() error {
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))
-			if b.security.Capabilities != nil {
+			if capabilities != nil {
 				screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
 					return b.security.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
 						ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
@@ -461,7 +456,7 @@ func (b *serveBuilder) wireMCP() error {
 					return b.security.ModelScreeningValuesIfCurrent(ctx, projectID, rootSessionID)
 				})
 				screen.SetManagedSecretAdopter(func(ctx context.Context, req llm.ManagedSecretAdoptRequest) (string, error) {
-					put, putErr := b.security.Capabilities.Put(ctx, secretcap.PutRequest{
+					put, putErr := capabilities.Put(ctx, secretcap.PutRequest{
 						ProjectID: req.ProjectID, ChatSessionID: req.RootSessionID, SessionID: req.SessionID,
 						OperationID: req.OperationID, Name: req.Name, Purpose: req.Purpose,
 						Scope: secretcap.ScopeChat, Origin: secretcap.OriginDetected, Value: req.Value,
@@ -484,16 +479,28 @@ func (b *serveBuilder) wireMCP() error {
 	return nil
 }
 
+// watchTreeStopAdapter ends both kinds of watch when a person stops a session.
 type watchTreeStopAdapter struct {
-	store *watch.Store
+	store   *watch.Store
+	queries *queryengine.Engine
 }
 
 func (a watchTreeStopAdapter) FenceWatches(ctx context.Context, sessionIDs []string) error {
-	return a.store.FenceSessions(ctx, sessionIDs)
+	if a.queries == nil {
+		return a.store.FenceSessions(ctx, sessionIDs)
+	}
+	if err := a.store.FenceSessions(ctx, sessionIDs, a.queries.EndStoppedSessionsTx); err != nil {
+		return err
+	}
+	return a.queries.SessionsStopped(ctx, sessionIDs)
 }
 
 func (a watchTreeStopAdapter) ReconcileStoppedWatches(ctx context.Context, sessionIDs []string) (int, error) {
 	summary, err := a.store.ReconcileStoppedSessions(ctx, sessionIDs...)
+	if a.queries != nil {
+		// A registration that committed just before the stop is indexed by now.
+		err = errors.Join(err, a.queries.SessionsStopped(ctx, sessionIDs))
+	}
 	return summary.CanceledCount, err
 }
 

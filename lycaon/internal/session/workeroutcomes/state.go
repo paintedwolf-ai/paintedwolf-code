@@ -488,37 +488,6 @@ func TxWorkerCycleIsIdle(ctx context.Context, tx *sql.Tx, sessionID string) (boo
 	return idle, rows.Err()
 }
 
-// ShouldNudge decides whether a terminal job wakes coordination.
-// A result wakes the coordinator when the worker needs the coordinator or the
-// assignment is complete, for read and write workers alike, regardless of what
-// other workers are doing.
-func (m *State) ShouldNudge(
-	ctx context.Context,
-	parentID, projectID, completingJobID string,
-) bool {
-	if m == nil {
-		return false
-	}
-	completingJobID = strings.TrimSpace(completingJobID)
-	if completingJobID != "" && m.workers != nil {
-		if task, ok := m.workers.Get(completingJobID); ok && task != nil {
-			return TaskResultStanding(task).StartsCoordinatorTurn()
-		}
-		return true
-	}
-	if m.workers == nil && m.workerFacts.Records == nil {
-		return true
-	}
-	reading, err := ReadParent(ctx, ReadParentRequest{
-		ProjectID:            projectID,
-		CoordinatorSessionID: parentID,
-		Ledger:               m.workers,
-		BoundedLedger:        m.boundedLedger,
-		Facts:                m.workerFacts,
-	})
-	return err == nil && reading.WholeSetWait("").Satisfied
-}
-
 // HasWakeablePendingOverlay reports whether any worker with no round running or
 // queued has open changes waiting to land, including changes from an earlier
 // part once the worker has stopped or finished.

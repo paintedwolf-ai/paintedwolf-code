@@ -10,25 +10,76 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
-// ErrSubscriptionTerminal is returned by CommitEvaluationAtomic when the
-// durable subscription row is already terminal (e.g. concurrently canceled),
-// preventing a stale evaluation from overwriting durable cancellation.
+// ErrSubscriptionTerminal is returned for a subscription that has ended in the
+// store, so that a late write cannot bring it back.
 var ErrSubscriptionTerminal = errors.New("subscription is already terminal in durable store")
+
+// endedError is ErrSubscriptionTerminal with the reason the store holds.
+type endedError struct{ reason TerminalReason }
+
+func (e *endedError) Error() string { return ErrSubscriptionTerminal.Error() + ": " + string(e.reason) }
+func (e *endedError) Unwrap() error { return ErrSubscriptionTerminal }
+
+// notLiveError says why a write that needs a live subscription changed no row.
+func notLiveError(ctx context.Context, q rowReader, watchID string) error {
+	var reason string
+	err := q.QueryRowContext(ctx, `SELECT terminal_reason FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrSubscriptionGone
+	}
+	if err != nil {
+		return err
+	}
+	return &endedError{reason: TerminalReason(reason)}
+}
+
+// ErrSubscriptionGone is returned for a subscription whose row was deleted with
+// its session.
+var ErrSubscriptionGone = errors.New("subscription was deleted with its session")
+
+// ErrFireShown is returned when a message showed a fire before it could be taken
+// back.
+var ErrFireShown = errors.New("subscription fire was shown before it could be taken back")
+
+// ErrTooManySubscriptions is returned when a session holds MaxLiveSubscriptions.
+var ErrTooManySubscriptions = errors.New("session holds the most live subscriptions it may")
+
+// EvaluationSettles is what an evaluation closes besides its own state: the fires
+// it replaces, and a stop of collecting that it goes on after.
+type EvaluationSettles struct {
+	TakenBack []string
+	Held      bool
+}
 
 // DurableStore persists query subscription state and pending deliveries in
 // SQLite using single-transaction owner operations so a fresh Engine recovers
 // cleanly across restarts.
 type DurableStore interface {
-	// RegisterAtomic reads the watermark (inside tx so retention cannot interleave),
-	// applies it to sub via applyWM, and inserts the subscription in ONE atomic
-	// transaction.
-	RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error
+	// RegisterAtomic inserts a subscription as its first evaluation left it, with
+	// the fire of that evaluation, unless its session was stopped or holds
+	// MaxLiveSubscriptions already.
+	RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error
 	// CommitEvaluationAtomic persists the updated cursor, baseline and pending
 	// delivery envelopes in ONE transaction, guarded by WHERE state != 'terminal'.
-	// Returns ErrSubscriptionTerminal if the row is already terminal in SQLite.
-	CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope) error
+	// It deletes the taken-back fires with them, and returns ErrFireShown when a
+	// message has shown one of them meanwhile.
+	// Returns ErrSubscriptionTerminal if the row has ended, and
+	// ErrSubscriptionGone if it was deleted.
+	CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error
+	// Unread returns the bytes of the rows that no message of the session has
+	// shown, and whether they had stopped watchID from collecting.
+	Unread(ctx context.Context, sessionID, watchID string) (int64, bool, error)
+	// Hold records that watchID stopped collecting.
+	Hold(ctx context.Context, watchID string) error
+	// FiresUnderOtherVisibility loads the fires of watchID that no message has
+	// shown and that were captured under another visibility than fingerprint.
+	FiresUnderOtherVisibility(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error)
+	// ReplaceFireWithNotice puts a notice without rows in the place of a fire that
+	// no message has shown, and deletes the rows of the fire.
+	ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnvelope) error
 	// CommitPresentation drops the delivery of presentationID, which the engine is
 	// done with, unless it was offered to its reader.
 	CommitPresentation(ctx context.Context, presentationID string) error
@@ -37,13 +88,17 @@ type DurableStore interface {
 	CancelAtomic(ctx context.Context, watchID string, reason TerminalReason) error
 	// CancelWithNoticeAtomic marks watchID terminal, withdraws the deliveries that
 	// its reason takes back, and durably persists the owed terminal notice in ONE
-	// transaction.
+	// transaction. The working state of the evaluation goes with it. Returns
+	// ErrSubscriptionGone, and stores no notice, when the row was deleted.
 	CancelWithNoticeAtomic(ctx context.Context, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error
-	// UpdateControlAtomic durably updates subscription state (paused/armed) and
-	// delivery_mode (collect/wake) for a non-terminal watch.
-	UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error
-	// DeleteSubscription removes a registration on failed registration rollback.
-	DeleteSubscription(ctx context.Context, watchID string) error
+	// EndSessionsTx ends the live subscriptions of sessionIDs inside tx, each with
+	// the notice that it owes. Fires that were not offered yet stay owed.
+	EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error
+	// SetPaused holds back or releases the evaluations of a live subscription.
+	SetPaused(ctx context.Context, watchID string, paused bool) error
+	// SetDeliveryMode stores whether a live subscription's fires wake their reader
+	// or wait to be collected.
+	SetDeliveryMode(ctx context.Context, watchID, deliveryMode string) error
 	// LoadSubscriptions loads the live subscriptions and those that ended with a
 	// delivery no message has shown, failing closed on malformed durable JSON.
 	LoadSubscriptions(ctx context.Context) ([]*Subscription, error)
@@ -83,57 +138,122 @@ func (s *SQLStore) Retained() RetainedBodyStore {
 	return s.retained
 }
 
-func (s *SQLStore) RegisterAtomic(ctx context.Context, sub *Subscription, applyWM func(tx *sql.Tx) error) error {
+func (s *SQLStore) RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	return s.saveWithFires(ctx, sub, owed, func(tx *sql.Tx) error {
+		stopped, err := watch.SessionStoppedTx(ctx, tx, sub.Route.SessionID)
+		if err != nil {
+			return err
+		}
+		if stopped {
+			return watch.ErrSessionStopped
+		}
+		if sub.State != StateTerminal {
+			var live int
+			if err := tx.QueryRowContext(ctx, `
+SELECT count(*) FROM watch_query_subscriptions WHERE session_id = ?1 AND state != 'terminal'`, sub.Route.SessionID).Scan(&live); err != nil {
+				return err
+			}
+			if live >= MaxLiveSubscriptions {
+				return ErrTooManySubscriptions
+			}
+		}
+		return insertSubscriptionTx(ctx, tx, sub)
+	})
+}
+
+func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.saveWithFires(ctx, sub, pending, func(tx *sql.Tx) error {
+		if err := updateNonTerminalSubscriptionTx(ctx, tx, sub); err != nil {
+			return err
+		}
+		if settles.Held {
+			if _, err := tx.ExecContext(ctx, `UPDATE watch_query_subscriptions SET held = 0 WHERE watch_id = ?1`, sub.WatchID); err != nil {
+				return err
+			}
+		}
+		for _, id := range settles.TakenBack {
+			if err := dropFireRowsTx(ctx, tx, id); err != nil {
+				return err
+			}
+			res, err := tx.ExecContext(ctx, `DELETE FROM watch_query_deliveries WHERE presentation_id = ?1 AND shown_at IS NULL`, id)
+			if err != nil {
+				return err
+			}
+			if gone, err := res.RowsAffected(); err != nil {
+				return err
+			} else if gone == 0 {
+				return ErrFireShown
+			}
+		}
+		return nil
+	})
+}
+
+// saveWithFires commits what save writes together with the fires of sub. A fire
+// that brings the session's unread rows to MaxUnreadBytes says so.
+func (s *SQLStore) saveWithFires(ctx context.Context, sub *Subscription, fires []DeliveryEnvelope, save func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if applyWM != nil {
-		if err := applyWM(tx); err != nil {
-			_ = tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
+	if err := save(tx); err != nil {
+		return err
+	}
+	unread, err := unreadBytes(ctx, tx, sub.Route.SessionID)
+	if err != nil {
+		return err
+	}
+	for i := range fires {
+		if fires[i].RowBytes > 0 {
+			unread += fires[i].RowBytes
+			fires[i].CollectingStopped = unread >= MaxUnreadBytes
+		}
+		env := fires[i]
+		kept, err := prepareEnvelopeForPersistence(ctx, tx, env, s.retained)
+		if err != nil {
 			return err
 		}
-	}
-	if err := insertSubscriptionTx(ctx, tx, sub); err != nil {
-		_ = tx.Rollback()
-		return err
+		if err := insertPendingDeliveryTx(ctx, tx, kept); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope) error {
+type rowReader interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func unreadBytes(ctx context.Context, q rowReader, sessionID string) (unread int64, err error) {
+	err = q.QueryRowContext(ctx, `
+SELECT coalesce(sum(row_bytes), 0) FROM watch_query_deliveries WHERE session_id = ?1 AND shown_at IS NULL`, sessionID).Scan(&unread)
+	return unread, err
+}
+
+func (s *SQLStore) Unread(ctx context.Context, sessionID, watchID string) (unread int64, held bool, err error) {
 	if s == nil || s.db == nil {
-		return nil
+		return 0, false, nil
 	}
-	// Prepare persistable row bodies through RetainedBodyStore (when wired)
-	// before opening the SQLite write transaction so screening/storage cannot
-	// fail mid-commit or bypass the retained-result store.
-	preparedPending := make([]DeliveryEnvelope, len(pending))
-	for i, env := range pending {
-		prep, err := prepareEnvelopeForPersistence(ctx, env, s.retained)
-		if err != nil {
-			return err
-		}
-		preparedPending[i] = prep
+	if unread, err = unreadBytes(ctx, s.db, sessionID); err != nil {
+		return 0, false, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+	err = s.db.QueryRowContext(ctx, `SELECT held FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
 	}
-	if err := updateNonTerminalSubscriptionTx(ctx, tx, sub); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	for _, env := range preparedPending {
-		if err := insertPendingDeliveryTx(ctx, tx, env); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-	}
-	return tx.Commit()
+	return unread, held, err
+}
+
+func (s *SQLStore) Hold(ctx context.Context, watchID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE watch_query_subscriptions SET held = 1 WHERE watch_id = ?1`, watchID)
+	return err
 }
 
 func (s *SQLStore) CommitPresentation(ctx context.Context, presentationID string) error {
@@ -158,51 +278,38 @@ func (s *SQLStore) CancelWithNoticeAtomic(ctx context.Context, watchID string, r
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `
-UPDATE watch_query_subscriptions
-SET state = 'terminal', terminal_reason = ?1, updated_at = ?2
-WHERE watch_id = ?3`, string(reason), now, watchID); err != nil {
+	if err := endSubscriptionTx(ctx, tx, watchID, reason, notice); err != nil {
 		_ = tx.Rollback()
 		return err
-	}
-	if reason.withdrawsFires() {
-		if _, err := tx.ExecContext(ctx, `
-DELETE FROM watch_query_deliveries
-WHERE watch_id = ?1 AND offered_at IS NULL`, watchID); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-	}
-	if notice != nil {
-		if err := insertPendingDeliveryTx(ctx, tx, *notice); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
 	}
 	return tx.Commit()
 }
 
-func (s *SQLStore) DeleteSubscription(ctx context.Context, watchID string) error {
+func (s *SQLStore) EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM watch_query_subscriptions WHERE watch_id = ?`, watchID)
-	return err
+	for _, sessionID := range sessionIDs {
+		subs, err := querySubscriptions(ctx, tx, `s.session_id = ?1 AND s.state != 'terminal'`, sessionID)
+		if err != nil {
+			return err
+		}
+		for _, sub := range subs {
+			owed := notice(sub)
+			if err := endSubscriptionTx(ctx, tx, sub.WatchID, reason, &owed); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-func (s *SQLStore) UpdateControlAtomic(ctx context.Context, watchID string, state SubscriptionState, deliveryMode string) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	if deliveryMode == "" {
-		deliveryMode = "wake"
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := s.db.ExecContext(ctx, `
+func endSubscriptionTx(ctx context.Context, tx *sql.Tx, watchID string, reason TerminalReason, notice *DeliveryEnvelope) error {
+	res, err := tx.ExecContext(ctx, `
 UPDATE watch_query_subscriptions
-SET state = ?1, delivery_mode = ?2, updated_at = ?3
-WHERE watch_id = ?4 AND state != 'terminal'`, string(state), deliveryMode, now, watchID)
+SET state = 'terminal', terminal_reason = ?1, updated_at = ?2,
+    position_json = '[]', multiset_json = '{}', keyed_json = '{}', pending_occ_json = '[]'
+WHERE watch_id = ?3 AND state != 'terminal'`, string(reason), time.Now().UTC().Format(time.RFC3339Nano), watchID)
 	if err != nil {
 		return err
 	}
@@ -211,26 +318,112 @@ WHERE watch_id = ?4 AND state != 'terminal'`, string(state), deliveryMode, now, 
 		return err
 	}
 	if affected == 0 {
-		return ErrSubscriptionTerminal
+		return notLiveError(ctx, tx, watchID)
+	}
+	if reason.withdrawsFires() {
+		if _, err := tx.ExecContext(ctx, `
+DELETE FROM watch_query_deliveries
+WHERE watch_id = ?1 AND offered_at IS NULL`, watchID); err != nil {
+			return err
+		}
+	}
+	if notice == nil {
+		return nil
+	}
+	return insertPendingDeliveryTx(ctx, tx, *notice)
+}
+
+func (s *SQLStore) SetPaused(ctx context.Context, watchID string, paused bool) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.updateLive(ctx, `paused = ?1`, boolToInt(paused), watchID)
+}
+
+func (s *SQLStore) SetDeliveryMode(ctx context.Context, watchID, deliveryMode string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.updateLive(ctx, `delivery_mode = ?1`, deliveryMode, watchID)
+}
+
+func (s *SQLStore) updateLive(ctx context.Context, set string, value any, watchID string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE watch_query_subscriptions SET `+set+`, updated_at = ?2
+WHERE watch_id = ?3 AND state != 'terminal'`, value, time.Now().UTC().Format(time.RFC3339Nano), watchID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return notLiveError(ctx, s.db, watchID)
 	}
 	return nil
+}
+
+func (s *SQLStore) FiresUnderOtherVisibility(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	return s.queryFires(ctx, `watch_id = ?1 AND shown_at IS NULL AND visibility_fingerprint != ?2`, watchID, fingerprint)
+}
+
+func (s *SQLStore) ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnvelope) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	envelope, err := json.Marshal(notice)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := dropFireRowsTx(ctx, tx, notice.PresentationID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE watch_query_deliveries SET envelope_json = ?1, row_bytes = 0, visibility_fingerprint = ?2
+WHERE presentation_id = ?3 AND shown_at IS NULL`, string(envelope), notice.VisibilityFingerprint, notice.PresentationID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// dropFireRowsTx deletes the rows kept for a fire that no message has shown.
+func dropFireRowsTx(ctx context.Context, tx *sql.Tx, presentationID string) error {
+	_, err := tx.ExecContext(ctx, `
+DELETE FROM watch_query_retained_bodies WHERE handle IN (
+    SELECT json_extract(envelope_json, '$.retained_body_handle') FROM watch_query_deliveries
+    WHERE presentation_id = ?1 AND shown_at IS NULL)`, presentationID)
+	return err
 }
 
 func (s *SQLStore) LoadSubscriptions(ctx context.Context) ([]*Subscription, error) {
 	if s == nil || s.db == nil {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	return querySubscriptions(ctx, s.db, `s.state != 'terminal'
+   OR EXISTS (SELECT 1 FROM watch_query_deliveries d WHERE d.watch_id = s.watch_id AND d.shown_at IS NULL)`)
+}
+
+func querySubscriptions(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, where string, args ...any) ([]*Subscription, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT watch_id, handle, invocation_id,
        project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, included_results_json, catalog_version,
        sql_text, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
        repeat, delivery_mode, expires_at, standing, state, terminal_reason,
        position_json, complete, armed, multiset_json, keyed_json, result_digest,
        occurrence_epoch, examined_through, delivered_through, pending_occ_json,
-       consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id
+       consecutive_sql_failures, contention_retry_idx, anchor_time, last_eval_id, last_boot_id, paused
 FROM watch_query_subscriptions s
-WHERE s.state != 'terminal'
-   OR EXISTS (SELECT 1 FROM watch_query_deliveries d WHERE d.watch_id = s.watch_id AND d.shown_at IS NULL)`)
+WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -250,8 +443,12 @@ func (s *SQLStore) LoadPendingDeliveries(ctx context.Context) ([]DeliveryEnvelop
 	if s == nil || s.db == nil {
 		return nil, nil
 	}
+	return s.queryFires(ctx, `offered_at IS NULL`)
+}
+
+func (s *SQLStore) queryFires(ctx context.Context, where string, args ...any) ([]DeliveryEnvelope, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT presentation_id, envelope_json FROM watch_query_deliveries WHERE offered_at IS NULL ORDER BY id`)
+SELECT presentation_id, envelope_json, row_bytes FROM watch_query_deliveries WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -259,13 +456,15 @@ SELECT presentation_id, envelope_json FROM watch_query_deliveries WHERE offered_
 	var out []DeliveryEnvelope
 	for rows.Next() {
 		var id, stored string
-		if err := rows.Scan(&id, &stored); err != nil {
+		var size int64
+		if err := rows.Scan(&id, &stored, &size); err != nil {
 			return nil, err
 		}
 		var env DeliveryEnvelope
 		if err := json.Unmarshal([]byte(stored), &env); err != nil {
 			return nil, fmt.Errorf("malformed pending delivery envelope %s: %w", id, err)
 		}
+		env.RowBytes = size
 		out = append(out, env)
 	}
 	return out, rows.Err()
@@ -375,7 +574,7 @@ WHERE watch_id = ?24 AND state != 'terminal'`,
 		return err
 	}
 	if affected == 0 {
-		return ErrSubscriptionTerminal
+		return notLiveError(ctx, tx, sub.WatchID)
 	}
 	return nil
 }
@@ -391,9 +590,9 @@ func insertPendingDeliveryTx(ctx context.Context, tx *sql.Tx, env DeliveryEnvelo
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO watch_query_deliveries (
-    presentation_id, watch_id, handle, session_id, owner_id, visibility_fingerprint, envelope_json, created_at
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+    presentation_id, watch_id, handle, session_id, owner_id, visibility_fingerprint, envelope_json, row_bytes, created_at
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 ON CONFLICT(presentation_id) DO NOTHING`,
-		env.PresentationID, env.WatchID, env.Handle, env.RecipientSessionID, env.RecipientOwnerID, env.VisibilityFingerprint, string(b), now)
+		env.PresentationID, env.WatchID, env.Handle, env.RecipientSessionID, env.RecipientOwnerID, env.VisibilityFingerprint, string(b), env.RowBytes, now)
 	return err
 }

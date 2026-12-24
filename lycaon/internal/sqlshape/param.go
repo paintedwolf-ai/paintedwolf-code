@@ -323,25 +323,3 @@ func FormatSQLLiteral(p ParamValue) string {
 		return "NULL"
 	}
 }
-
-// FormatParamFlag renders a --param value for shell command display: SQL
-// quoting first, then POSIX shell single-quoting when needed.
-func FormatParamFlag(p ParamValue) string {
-	sqlLit := FormatSQLLiteral(p)
-	if p.Type == ParamInteger || p.Type == ParamReal || p.Type == ParamNull {
-		return sqlLit
-	}
-	return ShellQuote(sqlLit)
-}
-
-// ShellQuote wraps s in safe POSIX shell single quotes, escaping embedded
-// single quotes as '\” so every character survives shell parsing verbatim.
-func ShellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	if !strings.ContainsAny(s, " \t\n\r'\"\\$`!&|;<>()*?[]{}#~") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}

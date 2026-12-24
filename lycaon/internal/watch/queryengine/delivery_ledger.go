@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -20,6 +21,8 @@ type SQLDeliveryArbiter struct {
 	db       db.Handle
 	retained RetainedBodyStore
 	onEffect func(DeliveryEnvelope)
+	// released is told which session's wait is done with a fire.
+	released func(sessionID string)
 
 	mu        sync.Mutex
 	nextToken int64
@@ -95,6 +98,28 @@ WHERE presentation_id = ?5 AND offered_at IS NULL`,
 	return nil
 }
 
+// OnRelease sets what runs when a wait of a session is done with a fire.
+func (a *SQLDeliveryArbiter) OnRelease(released func(sessionID string)) { a.released = released }
+
+// TakeBack forgets the rows held in memory for a fire that is withdrawn. It
+// returns false while a wait holds the fire.
+func (a *SQLDeliveryArbiter) TakeBack(reservationID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reserved[reservationID] {
+		return false
+	}
+	delete(a.unstored, reservationID)
+	return true
+}
+
+// ForgetSession drops the rows held in memory for a deleted session.
+func (a *SQLDeliveryArbiter) ForgetSession(sessionID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.unstored, func(_ string, env DeliveryEnvelope) bool { return env.RecipientSessionID == sessionID })
+}
+
 // RegisterWaiter subscribes to offers for a subscription handle. Several waits
 // on one handle coexist; cancel removes only this one.
 func (a *SQLDeliveryArbiter) RegisterWaiter(handle string) (<-chan struct{}, func()) {
@@ -129,8 +154,8 @@ func (a *SQLDeliveryArbiter) wake(handle string) {
 }
 
 // Reserve holds the oldest fire of handle that caller may see and no message
-// has shown. It returns false when none waits, and ErrAuthorityUnavailable when
-// the only ones waiting were captured under another visibility; they stay.
+// has shown. It returns false when none waits, and ErrVisibilityChanged when the
+// only ones waiting were captured under another visibility; they stay.
 func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller RouteContext) (Fire, bool, error) {
 	if a == nil || a.db == nil {
 		return Fire{}, false, errors.New("delivery arbiter database is nil")
@@ -144,7 +169,7 @@ func (a *SQLDeliveryArbiter) Reserve(ctx context.Context, handle string, caller 
 	}
 	if !found {
 		if withheld {
-			return Fire{}, false, ErrAuthorityUnavailable
+			return Fire{}, false, ErrVisibilityChanged
 		}
 		return Fire{}, false, nil
 	}
@@ -190,13 +215,13 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 			env = whole
 		}
 		a.reserved[id] = true
-		release := func() { a.release(context.WithoutCancel(ctx), id, handle) }
+		release := func() { a.release(context.WithoutCancel(ctx), id, handle, caller.SessionID) }
 		return Fire{ID: id, Envelope: env, Release: release}, true, false, nil
 	}
 	return Fire{}, false, withheld, rows.Err()
 }
 
-func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle string) {
+func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID string) {
 	a.mu.Lock()
 	held := a.reserved[id]
 	delete(a.reserved, id)
@@ -207,7 +232,11 @@ func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle string) {
 		}
 	}
 	a.mu.Unlock()
-	if held {
-		a.wake(handle)
+	if !held {
+		return
+	}
+	a.wake(handle)
+	if a.released != nil {
+		a.released(sessionID)
 	}
 }

@@ -19,9 +19,9 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
-	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -486,22 +487,30 @@ func TestNudgeCoordinatorScanDoneWakesOnlyTheSessionThatRequestedTheScan(t *test
 	sameProject, err := store.Sessions.Create(context.Background(), api.CreateSessionRequest{ProjectID: "p1"}, "p1")
 	testutil.FailErr(t, "create same-project session", err)
 
-	mgr.Coordinator.Scans.Wait = coordinatorcontrol.ScanWaitState{
-		Requested: func(_ context.Context, sessionID, scanID string) bool {
-			return sessionID == requester.ID && scanID == "scan-1"
-		},
+	finished := api.CodeScan{ID: "scan-1", CanonicalPath: "/tmp/project-a", Status: api.CodeScanStatusComplete, Trigger: api.ScanTriggerScanPack}
+	settledAt := timelayout.Format(time.Now().UTC())
+	_, err = store.DB().ExecContext(t.Context(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, trigger, created_at, reuse_key)
+		VALUES (?, ?, '["security"]', ?, ?, ?, 'scan-1')`, finished.ID, finished.CanonicalPath, finished.Status, finished.Trigger, settledAt)
+	testutil.FailErr(t, "seed the finished scan", err)
+	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES (?, ?, ?)`, requester.ID, finished.ID, settledAt)
+	testutil.FailErr(t, "bind the scan to the session that requested it", err)
+	tx, err := store.DB().BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin settlement", err)
+	testutil.FailErr(t, "record the owed scan", owedresults.OpenScanTx(t.Context(), tx, finished.ID, time.Now().UTC()))
+	testutil.FailErr(t, "commit settlement", tx.Commit())
+	mgr.Coordinator.Scans.OwedSessions = func(ctx context.Context, scanID string) ([]string, error) {
+		return owedresults.SessionsOwedScan(ctx, store.DB(), scanID)
 	}
+	mgr.Coordinator.Owed.Scan = func(context.Context, string) (*api.CodeScan, error) { return &finished, nil }
+
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	deadline := time.Now().UTC().Add(10 * time.Minute)
 	scanTriggers := []loopwake.WaitTrigger{loopwake.WaitTriggerTimer, loopwake.WaitTriggerScanDone}
 	loop.Waits.EnterSleep(context.Background(), requester.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	loop.Waits.EnterSleep(context.Background(), sameProject.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 
-	mgr.Coordinator.Scans.Finished(context.Background(), api.CodeScan{
-		ID:            "scan-1",
-		CanonicalPath: "/tmp/project-a",
-		Status:        api.CodeScanStatusComplete,
-	})
+	mgr.Coordinator.Scans.Finished(context.Background(), finished)
 
 	if loop.Waits.IsSleeping(requester.ID) {
 		t.Fatal("scan completion must wake the session that requested the scan")
@@ -571,10 +580,10 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 		if !errors.Is(err, provider) || failures != attempt {
 			t.Fatalf("explicit attempt %d: failures=%d error=%v", attempt, failures, err)
 		}
-		status, err := st.Turns.LatestTurnStatus(t.Context(), sess.ID)
+		last, err := st.Turns.LatestTurnState(t.Context(), sess.ID)
 		testutil.FailErr(t, "read failed turn", err)
-		if status != store.TurnStatusFailed {
-			t.Fatalf("turn status=%s", status)
+		if last.Status != store.TurnStatusFailed {
+			t.Fatalf("turn status=%s", last.Status)
 		}
 		loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 		loop.Nudges.Nudge(t.Context(), sess.ID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})

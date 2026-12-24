@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -155,9 +157,8 @@ func (r *watchReader) query(prepared *shell.Prepared, args ...any) ([]string, []
 	}
 }
 
-// positions reads the revision of every input. tx is the registration
-// transaction, or nil to read the host store directly.
-func (e *appWatchQueryEvaluator) positions(ctx context.Context, tx *sql.Tx, sessionID string, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
+// positions reads the revision of every input.
+func (e *appWatchQueryEvaluator) positions(ctx context.Context, sessionID string, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
 	pos := queryengine.NewPositionVector()
 	for _, input := range inputs {
 		key := queryengine.StoreKey{Database: input.Database, Store: input.Store, Table: input.Table}
@@ -166,7 +167,7 @@ func (e *appWatchQueryEvaluator) positions(ctx context.Context, tx *sql.Tx, sess
 		case input.Contract == sqlshape.ContractObserved:
 			pos.Entries[key] = e.observedRevision(input.Store, sessionID)
 		case input.Database == queryengine.HostStoreDatabase:
-			revision, err := e.hostRevision(ctx, tx, input.Table)
+			revision, err := e.hostRevision(ctx, input.Table)
 			if err != nil {
 				return pos, err
 			}
@@ -186,14 +187,8 @@ func (e *appWatchQueryEvaluator) observedRevision(store, sessionID string) int64
 	return e.obsRevisions[observedStore{store: store}] + e.obsRevisions[observedStore{store: store, session: sessionID}]
 }
 
-func (e *appWatchQueryEvaluator) hostRevision(ctx context.Context, tx *sql.Tx, table string) (int64, error) {
-	const query = `SELECT revision FROM watch_table_revisions WHERE table_name = ?1`
-	var row *sql.Row
-	if tx != nil {
-		row = tx.QueryRowContext(ctx, query, table)
-	} else {
-		row = e.hostDB.QueryRowContext(ctx, query, table)
-	}
+func (e *appWatchQueryEvaluator) hostRevision(ctx context.Context, table string) (int64, error) {
+	row := e.hostDB.QueryRowContext(ctx, `SELECT revision FROM watch_table_revisions WHERE table_name = ?1`, table)
 	var revision int64
 	if err := row.Scan(&revision); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("read revision of %s: %w", table, err)
@@ -310,8 +305,8 @@ func (e *appWatchQueryEvaluator) OpenWatermark(ctx context.Context, route querye
 	return mark, nil
 }
 
-func (m *watchWatermark) Read(ctx context.Context, tx *sql.Tx) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
-	pos, err := m.evaluator.positions(ctx, tx, m.sessionID, m.analysis.RevisionInputs)
+func (m *watchWatermark) Read(ctx context.Context) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
+	pos, err := m.evaluator.positions(ctx, m.sessionID, m.analysis.RevisionInputs)
 	if err != nil || m.reader == nil {
 		return pos, queryengine.OccurrenceWatermark{}, err
 	}
@@ -379,7 +374,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		return queryengine.EvalSnapshot{}, fmt.Errorf("executed statement refused: %w", refusal)
 	}
 	snap := queryengine.EvalSnapshot{AttachmentIDs: reader.attachments, WallClock: clock.Now.UTC()}
-	if snap.Position, err = e.positions(ctx, nil, sub.Route.SessionID, sub.Analysis.RevisionInputs); err != nil {
+	if snap.Position, err = e.positions(ctx, sub.Route.SessionID, sub.Analysis.RevisionInputs); err != nil {
 		return snap, err
 	}
 	var occurrence occurrenceSource
@@ -395,6 +390,12 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	}
 	if snap.ClockValues, err = reader.clockValues(sub.Analysis.ClockComparisons); err != nil {
 		return snap, err
+	}
+	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
+		after, owed := sub.OccurrencesToRead(snap.OccurrenceEpoch)
+		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence, after, owed)); err != nil {
+			return snap, err
+		}
 	}
 	args := make([]any, len(req.Params))
 	for i, param := range req.Params {
@@ -412,12 +413,15 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		return snap, err
 	}
 	snap.Columns = columns
+	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(columns, rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
 	if occurrence.zone != nil {
 		if err := nextGenerated(reader, clock, prepared, args, occurrence, sub.ExpiresAt, &snap); err != nil {
 			return snap, err
 		}
 	}
+	snap.OnlyLaterRows = sub.Analysis.Mode == sqlshape.ModeOccurrence &&
+		!slices.ContainsFunc(snap.Rows, func(r queryengine.Row) bool { return r.OccurrenceEpoch != snap.OccurrenceEpoch })
 	if snap.Complete = !reader.IncompleteEvidence(); !snap.Complete {
 		snap.IncompleteReason = "incomplete_evidence"
 	}
@@ -448,15 +452,31 @@ func nextGenerated(reader *watchReader, clock *questionrelations.Clock, prepared
 	return nil
 }
 
+// occurrencePage limits an occurrence statement to its owed rows and the next
+// ones after a sequence number, in order.
+func occurrencePage(statement, sequence string, after int64, owed []int64) string {
+	column := quoteSQLIdent(sequence)
+	wanted := fmt.Sprintf("%s > %d", column, after)
+	if len(owed) > 0 {
+		numbers := make([]string, len(owed))
+		for i, seq := range owed {
+			numbers[i] = strconv.FormatInt(seq, 10)
+		}
+		wanted += " OR " + column + " IN (" + strings.Join(numbers, ", ") + ")"
+	}
+	statement = strings.TrimRight(statement, "; \t\r\n")
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) WHERE %s ORDER BY %s LIMIT %d", statement, wanted, column, queryengine.OccurrencePageSize)
+}
+
 // watchRows types result rows. Provenance and persistence are facts of the
 // whole statement, because SQL does not say which input a value came from.
 func watchRows(columns []string, rows [][]any, occurrence occurrenceSource, untrusted, persistable bool) []queryengine.Row {
 	sequence, epoch := -1, -1
 	for i, column := range columns {
-		if occurrence.sequence != "" && strings.EqualFold(column, occurrence.sequence) {
+		if sequence < 0 && occurrence.sequence != "" && strings.EqualFold(column, occurrence.sequence) {
 			sequence = i
 		}
-		if occurrence.epoch != "" && strings.EqualFold(column, occurrence.epoch) {
+		if epoch < 0 && occurrence.epoch != "" && strings.EqualFold(column, occurrence.epoch) {
 			epoch = i
 		}
 	}
@@ -479,7 +499,8 @@ func watchRows(columns []string, rows [][]any, occurrence occurrenceSource, untr
 
 // ValidateBasis reports whether a snapshot still describes the recipient's
 // current authority, databases and source revisions. Record readers do not
-// share one host snapshot, so an advance during the read rejects it.
+// share one host snapshot, so an advance during the read rejects it unless it can
+// only have added later rows.
 func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route queryengine.RouteContext, snap queryengine.EvalSnapshot) (bool, error) {
 	if snap.VisibilityFingerprint == "" || snap.VisibilityFingerprint != route.VisibilityFingerprint {
 		return false, nil
@@ -504,10 +525,13 @@ func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route querye
 			return false, err
 		}
 	}
+	if snap.OnlyLaterRows {
+		return true, nil
+	}
 	for key, read := range snap.Position.Entries {
 		current := e.observedRevision(key.Store, route.SessionID)
 		if key.Database == queryengine.HostStoreDatabase {
-			if current, err = e.hostRevision(ctx, nil, key.Table); err != nil {
+			if current, err = e.hostRevision(ctx, key.Table); err != nil {
 				return false, err
 			}
 		}

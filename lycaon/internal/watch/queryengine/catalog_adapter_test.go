@@ -75,16 +75,4 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 	if ref == nil || ref.Reason != sqlshape.RefusalRelationNotWatchable {
 		t.Fatalf("expected relation_not_watchable for messages, got %+v", ref)
 	}
-
-	// 3. DiscoverySnapshot returns deterministic watch_relations, watch_keys, watch_refusals.
-	rels, keys, refusals := cat.DiscoverySnapshot()
-	if len(rels) != 2 {
-		t.Fatalf("expected 2 discovery relations, got %d", len(rels))
-	}
-	if len(keys) != 1 || keys[0].Relation != "scan_findings" {
-		t.Fatalf("expected 1 discovery key for scan_findings, got %+v", keys)
-	}
-	if len(refusals) != len(sqlshape.RefusalReasons()) {
-		t.Fatalf("expected full closed refusal vocabulary (%d), got %d", len(sqlshape.RefusalReasons()), len(refusals))
-	}
 }

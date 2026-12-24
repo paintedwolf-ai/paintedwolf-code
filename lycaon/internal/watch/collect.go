@@ -82,7 +82,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, owner.SessionID); err != nil || stopped || isTreeStopping(s, owner.SessionID) {
+	if stopped, err := SessionStoppedTx(ctx, tx, owner.SessionID); err != nil || stopped || isTreeStopping(s, owner.SessionID) {
 		return CollectedBatch{}, false, err
 	}
 	if existing, ok, err := findRequestBatchTx(ctx, tx, owner, requestKey); err != nil || ok {
@@ -108,7 +108,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	var matchIDs, watchIDs []string
 	var overflow *OverflowSummary
 	var decisionStatus map[string]map[string]string
-	retiredAdmitted := false
+	retiredShown := false
 	usedBytes := 0
 
 	for _, reg := range regs {
@@ -128,19 +128,19 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		}
 		tookFromWatch := false
 		for _, m := range pending {
-			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
+			shownBy, shown, err := shownTx(ctx, tx, owner, m)
 			if err != nil {
 				return CollectedBatch{}, false, err
 			}
-			if alreadyAdmitted {
-				if err := retireAdmittedPendingMatchTx(ctx, tx, &reg, m.MatchID, existingReceipt, nowStr); err != nil {
+			if shown {
+				if err := retireShownMatchTx(ctx, tx, &reg, m.MatchID, shownBy, nowStr); err != nil {
 					return CollectedBatch{}, false, err
 				}
-				retiredAdmitted = true
+				retiredShown = true
 				continue
 			}
 			m.Handle = reg.Handle
-			m.SharedPresentation = hasClaim
+			m.SharedPresentation = tellsOfFinish(m)
 			if !allowed || m.Restricted {
 				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
 			}
@@ -167,7 +167,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		}
 	}
 	if len(claimed) == 0 {
-		if retiredAdmitted {
+		if retiredShown {
 			if err := tx.Commit(); err != nil {
 				return CollectedBatch{}, false, err
 			}
@@ -214,13 +214,6 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		string(mJSON), string(wJSON), string(pJSON), nowStr); err != nil {
 		return CollectedBatch{}, false, err
 	}
-	for _, m := range claimed {
-		if m.SharedPresentation {
-			if err := promoteExistingPresentationClaimTx(ctx, tx, owner, m.OccurrenceID, ClaimCollectedFrame, deliveryID); err != nil {
-				return CollectedBatch{}, false, err
-			}
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return CollectedBatch{}, false, err
 	}
@@ -239,7 +232,7 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if stopped, err := isStoppedTx(ctx, tx, sessionID); err != nil || stopped || isTreeStopping(s, sessionID) {
+	if stopped, err := SessionStoppedTx(ctx, tx, sessionID); err != nil || stopped || isTreeStopping(s, sessionID) {
 		return err
 	}
 	var watchIDsJSON, payloadJSON, workerJobID, state string
@@ -289,10 +282,6 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 			}
 		}
 	}
-	owner := SessionOwner(sessionID)
-	if workerJobID != "" {
-		owner = JobOwner(sessionID, workerJobID)
-	}
 	var batch CollectedBatch
 	if err := json.Unmarshal([]byte(payloadJSON), &batch); err != nil {
 		return err
@@ -300,10 +289,8 @@ func CommitCollectBatch(ctx context.Context, s *Store, sessionID, deliveryID str
 	if err := acknowledgeOverflowTx(ctx, tx, batch.Overflow); err != nil {
 		return err
 	}
-	for _, m := range batch.Matches {
-		if err := admitPresentation(ctx, tx, owner, m.OccurrenceID, deliveryID); err != nil {
-			return err
-		}
+	if err := closeOwedByDeliveryTx(ctx, tx, strings.TrimSpace(sessionID), strings.TrimSpace(deliveryID)); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err

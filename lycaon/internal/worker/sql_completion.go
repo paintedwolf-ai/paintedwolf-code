@@ -109,7 +109,11 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	if alreadyOrphaned {
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
-	if !suspended {
+	if suspended {
+		if err := openQuestionTx(ctx, q, tx, id); err != nil {
+			return JobCompletion{}, err
+		}
+	} else {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 			ID: resultID, WorkerJobID: id, Status: "complete", ResultJson: resultJSON,
@@ -138,6 +142,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 			if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
 				return JobCompletion{}, err
 			}
+		}
+		if err := openResultTx(ctx, q, tx, id, next); err != nil {
+			return JobCompletion{}, err
 		}
 	}
 	if mergeStatus != "" {
@@ -255,6 +262,9 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		return false, err
 	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
+		return false, err
+	}
+	if err := openResultTx(ctx, q, tx, claimed.ID, settlementOutcome{}); err != nil {
 		return false, err
 	}
 	if alreadyOrphaned {

@@ -196,34 +196,6 @@ func EffectiveLegStatus(env WorkerCompletionEnvelope) string {
 	return strings.ToLower(strings.TrimSpace(env.State))
 }
 
-// CompleteActionableResults selects committed results whose completed,
-// decision-free structured envelopes appear after the latest user intent boundary.
-func CompleteActionableResults(messages []api.Message) []api.WorkerResultRef {
-	since := api.UserIntentBoundary(messages)
-	var ids []api.WorkerResultRef
-	seen := map[string]struct{}{}
-	for i := since; i < len(messages); i++ {
-		msg := messages[i]
-		if msg.WorkerSummary == nil || msg.WorkerSummary.DecisionRequest != nil || msg.WorkerSummary.Status != api.WorkerSummaryStatusComplete {
-			continue
-		}
-		env, ok := ParseMessageEnvelope(msg)
-		if !ok || EffectiveLegStatus(env) != LegStatusComplete {
-			continue
-		}
-		id := strings.TrimSpace(msg.WorkerSummary.ResultHandle)
-		if id == "" || strings.TrimSpace(env.JobID) == "" {
-			continue
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, api.WorkerResultRef{JobID: env.JobID, ResultID: id})
-	}
-	return ids
-}
-
 func defaultWorkerCompletionSummary(state, agentType string) string {
 	agent := strings.TrimSpace(agentType)
 	if agent == "" {
@@ -254,46 +226,4 @@ func defaultWorkerCompletionSummary(state, agentType string) string {
 func parsedEnvelopeState(raw string) string {
 	status, _ := api.ParseWorkerSummaryStatus(strings.TrimSpace(raw))
 	return string(status)
-}
-
-// CurrentWorkerNotices selects host data retained in this decision's request.
-func CurrentWorkerNotices(messages []api.Message) []string {
-	boundary := api.LastHistoricalKickBoundaryBy(len(messages), func(i int) api.Message { return messages[i] })
-	deliveredJobs := make(map[string]struct{})
-	for _, msg := range messages {
-		if jobID := api.TerminalCompletionRecordJobID(msg); jobID != "" {
-			deliveredJobs[jobID] = struct{}{}
-		}
-	}
-	seen := make(map[string]struct{})
-	var ids []string
-	addID := func(id string) {
-		if id == "" {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	for _, msg := range messages[boundary+1:] {
-		if msg.Kind != api.MessageKindHostKick {
-			continue
-		}
-		if msg.ID != "" {
-			for _, part := range msg.ContentParts {
-				if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority.Effective() == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
-					addID(msg.ID)
-					break
-				}
-			}
-		}
-		if noticeID := strings.TrimSpace(msg.RequestAssembly.NoticeMessageID); noticeID != "" {
-			if _, ok := deliveredJobs[strings.TrimSpace(msg.WorkerID)]; ok {
-				addID(noticeID)
-			}
-		}
-	}
-	return ids
 }

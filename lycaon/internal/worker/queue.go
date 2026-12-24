@@ -65,6 +65,9 @@ type WorkerQueue interface {
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
 	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	// TurnLostAgain reports a job whose recovered turn the app lost a second
+	// time. Its turn does not run again by itself.
+	TurnLostAgain(ctx context.Context, jobID string) (bool, error)
 	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
@@ -175,14 +178,17 @@ type RunnableNotifier interface {
 	NotifyRunnable()
 }
 
-// RunnableWakeSource exposes process-local runnable notifications to a claimer.
-type RunnableWakeSource interface {
-	RunnableWake() <-chan struct{}
+// QueueWakes are a queue's process-local notifications. Runnable follows new
+// claimable work. Outcomes follows every commit that leaves an outcome to
+// deliver, whichever operation ended the job.
+type QueueWakes struct {
+	Runnable <-chan struct{}
+	Outcomes <-chan struct{}
 }
 
-// OutcomeWakeSource exposes process-local notifications of committed worker outcomes.
-type OutcomeWakeSource interface {
-	OutcomeWake() <-chan struct{}
+// WakeSource exposes a queue's notifications to its poller.
+type WakeSource interface {
+	Wakes() QueueWakes
 }
 
 // wakeSignal tells one reader that durable state changed. Raises coalesce, so

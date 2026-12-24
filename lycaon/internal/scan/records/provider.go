@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -59,8 +58,8 @@ type SessionSummaryScope struct {
 // queries, per-pass scan inventories, and direct scan-to-pass resolution.
 // In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
-	ListPassesForProject(ctx context.Context, projectID string) ([]PassRecord, error)
-	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]PassRecord, error)
+	ListPassesForProject(ctx context.Context, projectID string) ([]scanbase.PassRecord, error)
+	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]scanbase.PassRecord, error)
 	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error)
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
@@ -110,9 +109,6 @@ type Provider struct {
 	Coordinator scanbase.ScanCoordinator
 	Passes      PassStore
 	Accounting  AccountingPreviewer
-	// AccountingWrites counts any mutation triggered by scan_accounting().
-	// Pure read-only evaluation must leave this counter at zero.
-	AccountingWrites atomic.Int64
 	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
 	// held it, or "" when that content can no longer be identified. It is never
 	// the file's digest today: a finding joins current facts only when equal.
@@ -173,7 +169,7 @@ type resolvedScanPass struct {
 type statementScopeCache struct {
 	mu            sync.Mutex
 	stmt          *recordrelations.StatementScope
-	passes        []PassRecord
+	passes        []scanbase.PassRecord
 	allowedPasses map[string]bool
 	passesLoaded  bool
 	scanPass      map[string]resolvedScanPass
@@ -181,13 +177,15 @@ type statementScopeCache struct {
 
 // BindSession attaches the session-level scan_status reader for records.db
 // authorized by session and project scope independently of root mounting.
-func (p *Provider) BindSession(readers *recordrelations.Readers, scope SessionSummaryScope) {
-	if readers == nil || p == nil {
+func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(context.Context) (SessionSummaryScope, error)) {
+	if readers == nil || p == nil || readScope == nil {
 		return
 	}
-	scope.ProjectID = strings.TrimSpace(scope.ProjectID)
-	scope.SessionID = strings.TrimSpace(scope.SessionID)
 	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
+		scope, err := readScope(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
 		return p.readScanStatus(ctx, scope, req)
 	}
 }

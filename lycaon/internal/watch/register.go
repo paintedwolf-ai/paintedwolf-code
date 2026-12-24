@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -118,7 +117,7 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		}
 	}
 	if !replayed && len(initialMatches) > 0 {
-		receipt = reconcileInitialProcessClaims(s, ctx, reg, receipt, initialMatches)
+		takeOverProcessNotices(s, reg, initialMatches)
 		if receipt.PendingMatches > 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
 			s.OfferAmbientWake(reg.Owner.SessionID)
 		}
@@ -140,38 +139,17 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 	return receipt, nil
 }
 
-func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registration, receipt RegisterReceipt, initial []MatchInput) RegisterReceipt {
+// takeOverProcessNotices leaves the notice of a command that already finished
+// to the watch that matched it.
+func takeOverProcessNotices(s *Store, reg Registration, initial []MatchInput) {
 	for _, m := range initial {
-		if m.SourceKind != ConditionProcessDone {
-			continue
-		}
 		handle, _ := m.Evidence["handle"].(string)
-		decision, err := ClaimPresentation(ctx, s, reg.Owner, m.OccurrenceID, ClaimWatchEvidence, false, "")
-		if err != nil {
+		if m.SourceKind != ConditionProcessDone || handle == "" {
 			continue
 		}
-		if decision.TransferredKick && handle != "" {
-			notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
-		}
-		if handle != "" {
-			notifyProcessObserve(s, reg.Owner.SessionID, handle)
-		}
-		if decision.AlreadyAdmitted && decision.ExistingReceiptID != "" {
-			if _, err := s.db.ExecContext(ctx, `UPDATE watch_matches
-				SET reservation_state = 'delivered', retained_ref = ?
-				WHERE watch_id = ? AND source_occurrence_id = ? AND reservation_state = 'pending'`,
-				decision.ExistingReceiptID, reg.WatchID, m.OccurrenceID); err != nil {
-				slog.WarnContext(ctx, "mark initial watch match delivered", "watch_id", reg.WatchID, "err", err)
-			}
-			if _, err := s.db.ExecContext(ctx, releaseTerminalInitialWatchSlotSQL, reg.WatchID); err != nil {
-				slog.WarnContext(ctx, "release terminal initial watch slot", "watch_id", reg.WatchID, "err", err)
-			}
-			if receipt.PendingMatches > 0 {
-				receipt.PendingMatches--
-			}
-		}
+		notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
+		notifyProcessObserve(s, reg.Owner.SessionID, handle)
 	}
-	return receipt
 }
 
 func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterRequest, error) {
@@ -393,31 +371,15 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	}
 
 	for _, match := range initial {
-		alreadyAdmitted := false
-		existingReceipt := ""
-		if match.ClaimPresentation {
-			decision, err := claimPresentationTx(ctx, tx, now, req.Owner, match.OccurrenceID, ClaimWatchEvidence, false, "")
-			if err != nil {
-				return RegisterReceipt{}, Registration{}, false, err
-			}
-			if decision.AlreadyAdmitted {
-				alreadyAdmitted = true
-				existingReceipt = decision.ExistingReceiptID
-				match.RetainedRef = existingReceipt
-			} else if !decision.Granted {
-				continue
-			}
-		}
 		recorded, inserted, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
 		if err != nil {
 			return RegisterReceipt{}, Registration{}, false, err
 		}
-		if inserted && alreadyAdmitted {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
-				existingReceipt, recorded.MatchID); err != nil {
-				return RegisterReceipt{}, Registration{}, false, err
-			}
+		if !inserted {
+			continue
+		}
+		if _, _, err := retireIfShownTx(ctx, tx, watchID, recorded, nowStr); err != nil {
+			return RegisterReceipt{}, Registration{}, false, err
 		}
 	}
 	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)

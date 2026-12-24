@@ -1,103 +1,24 @@
 package queryengine
 
 import (
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sqlshape"
-	_ "modernc.org/sqlite"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 )
 
-func openQueryEngineTestDB(t *testing.T) *sql.DB {
+// openQueryEngineTestDB opens the host's store with the sessions the tests use.
+func openQueryEngineTestDB(t *testing.T) *db.Store {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "queryengine.db")
-	database, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=foreign_keys(on)")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
-	database.SetMaxOpenConns(1)
-	_, err = database.ExecContext(t.Context(), `
-CREATE TABLE watch_wake_work (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store TEXT NOT NULL CHECK (store != ''),
-    table_name TEXT NOT NULL CHECK (table_name != ''),
-    revision INTEGER NOT NULL CHECK (revision >= 1),
-    advance_kind TEXT NOT NULL DEFAULT 'data' CHECK (advance_kind IN ('data', 'visibility', 'catalog')),
-    causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
-    created_at TEXT NOT NULL
-) STRICT;
-CREATE TABLE watch_query_subscriptions (
-    watch_id TEXT PRIMARY KEY CHECK (watch_id != ''),
-    handle TEXT NOT NULL CHECK (handle != ''),
-    invocation_id TEXT NOT NULL DEFAULT '',
-    project_id TEXT NOT NULL CHECK (project_id != ''),
-    session_id TEXT NOT NULL DEFAULT '',
-    owner_id TEXT NOT NULL DEFAULT '',
-    role TEXT NOT NULL DEFAULT '',
-    visibility_fingerprint TEXT NOT NULL DEFAULT '',
-    workspace_id TEXT NOT NULL DEFAULT '',
-    baseline_id TEXT NOT NULL DEFAULT '',
-    included_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(included_results_json)),
-    catalog_version INTEGER NOT NULL DEFAULT 0 CHECK (catalog_version >= 0),
-    sql_text TEXT NOT NULL CHECK (sql_text != ''),
-    normalized_sql TEXT NOT NULL CHECK (normalized_sql != ''),
-    database_operand TEXT NOT NULL DEFAULT '',
-    mode TEXT NOT NULL CHECK (mode IN ('satisfied', 'change', 'occurrence')),
-    params_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(params_json)),
-    attached_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attached_json)),
-    on_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(on_json)),
-    keys_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(keys_json)),
-    since TEXT NOT NULL DEFAULT '',
-    repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0, 1)),
-    delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN ('collect', 'wake')),
-    expires_at TEXT NOT NULL DEFAULT '',
-    standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
-    state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'paused', 'terminal')),
-    terminal_reason TEXT NOT NULL DEFAULT '',
-    position_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(position_json)),
-    complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
-    armed INTEGER NOT NULL DEFAULT 1 CHECK (armed IN (0, 1)),
-    multiset_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(multiset_json)),
-    keyed_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(keyed_json)),
-    result_digest TEXT NOT NULL DEFAULT '',
-    occurrence_epoch TEXT NOT NULL DEFAULT '',
-    examined_through INTEGER NOT NULL DEFAULT 0 CHECK (examined_through >= 0),
-    delivered_through INTEGER NOT NULL DEFAULT 0 CHECK (delivered_through >= 0),
-    pending_occ_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(pending_occ_json)),
-    consecutive_sql_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_sql_failures >= 0),
-    contention_retry_idx INTEGER NOT NULL DEFAULT 0 CHECK (contention_retry_idx >= 0),
-    anchor_time TEXT NOT NULL,
-    last_eval_id INTEGER NOT NULL DEFAULT 0 CHECK (last_eval_id >= 0),
-    last_boot_id TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-CREATE TABLE watch_query_retained_bodies (
-    handle TEXT PRIMARY KEY CHECK (handle != ''),
-    watch_id TEXT NOT NULL CHECK (watch_id != ''),
-    body_json TEXT NOT NULL CHECK (json_valid(body_json)),
-    expires_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-CREATE TABLE watch_query_deliveries (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    presentation_id TEXT NOT NULL UNIQUE CHECK (presentation_id != ''),
-    watch_id TEXT NOT NULL CHECK (watch_id != ''),
-    handle TEXT NOT NULL CHECK (handle != ''),
-    session_id TEXT NOT NULL DEFAULT '',
-    owner_id TEXT NOT NULL DEFAULT '',
-    visibility_fingerprint TEXT NOT NULL DEFAULT '',
-    envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
-    created_at TEXT NOT NULL,
-    offered_at TEXT, shown_at TEXT, shown_ref TEXT
-) STRICT;`)
-	if err != nil {
-		t.Fatalf("create tables: %v", err)
+	database := testdbfixture.Open(t, "queryengine.db")
+	for _, id := range []string{"s", "s1", "s2", "s-drain", "sess-1"} {
+		testdbseed.InsertSession(t, database, id, testdbseed.DefaultProjectID)
 	}
 	return database
 }
@@ -135,8 +56,8 @@ func TestRegistrationRejectsTwoConsecutiveInvalidBasesWithoutPublishing(t *testi
 	if err != nil || ref != nil {
 		t.Fatalf("Register: ref=%+v err=%v", ref, err)
 	}
-	if res.Fire != nil || len(deliveries) != 0 {
-		t.Fatalf("unvalidated candidate was published: res.Fire=%+v deliveries=%+v", res.Fire, deliveries)
+	if len(res.Fires) != 0 || len(deliveries) != 0 {
+		t.Fatalf("unvalidated candidate was published: res.Fires=%+v deliveries=%+v", res.Fires, deliveries)
 	}
 	if res.State != StateReconciling {
 		t.Fatalf("state = %q, want reconciling", res.State)

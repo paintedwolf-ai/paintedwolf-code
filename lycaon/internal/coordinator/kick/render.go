@@ -163,6 +163,21 @@ func (k *KickEngine) resolveHintTarget(ctx context.Context, sessionID, kickID st
 	}
 }
 
+// RenderNow renders a template for the turn opening being written, without
+// queueing it.
+func (k *KickEngine) RenderNow(ctx context.Context, sessionID, templateID string, live CoordinatorKickRenderContext, opts ...KickOption) (RenderedKick, error) {
+	templateID = strings.TrimSpace(templateID)
+	var meta kickMeta
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&meta)
+		}
+	}
+	return renderKickParts(templateID, meta, live, func(live CoordinatorKickRenderContext) (string, error) {
+		return k.renderCoordinatorKick(ctx, sessionID, templateID, meta, live)
+	})
+}
+
 func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickID string, meta kickMeta, live CoordinatorKickRenderContext) (string, error) {
 	if text, handled, err := k.resolveHintTarget(ctx, sessionID, kickID, meta.renderTarget); handled {
 		return text, err

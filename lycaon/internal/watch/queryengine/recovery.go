@@ -13,7 +13,7 @@ import (
 // Engine. It returns the number of live ones.
 //
 // It fails closed when evaluator or catalog bindings are missing, when durable
-// state is malformed, and when re-authorization fails: a revoked subscription
+// state is malformed, and when an end cannot be stored. A revoked subscription
 // ends in the store with its owed notice and shows nothing else.
 func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	if e.store == nil {
@@ -59,56 +59,84 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 }
 
 // restoreSubscription reauthorizes a live subscription and schedules one
-// evaluation. One that has ended is only indexed, so that a wait finds the fires
-// it still owes; taking one rechecks authority.
+// evaluation. One whose authority cannot be read stays and is asked about again
+// before it evaluates, so it holds up no other. One that has ended is only
+// indexed, so that a wait finds the fires it still owes; taking one rechecks
+// authority.
 func (e *Engine) restoreSubscription(ctx context.Context, sub *Subscription) error {
-	if sub.State == StateTerminal {
-		e.mu.Lock()
-		e.indexLocked(sub)
-		e.mu.Unlock()
-		return nil
-	}
-	route, err := e.resolveLiveRoute(ctx, sub)
-	if err == nil {
-		sub.Analysis, err = e.readmit(ctx, route, sub.Request)
-	}
-	if errors.Is(err, ErrAuthorityRevoked) {
-		reason := TerminalAuthorityLost
-		if errors.Is(err, errRelationRemoved) {
-			reason = TerminalRelationRemoved
-		}
-		notice := e.buildOwedTerminalNotice(sub, reason)
-		if err := e.store.CancelWithNoticeAtomic(ctx, sub.WatchID, reason, &notice); err != nil {
-			return err
-		}
-		e.mu.Lock()
-		sub.State, sub.Terminal = StateTerminal, reason
-		e.indexLocked(sub)
-		e.mu.Unlock()
-		return nil
-	}
-	if err != nil {
-		// Nothing says that the authority is gone, so the subscription stays.
-		return err
-	}
-	sub.StatementHash = StatementHashWithDB(sub.Request.Database, sub.Analysis.NormalizedSQL, sub.Analysis.Mode, sub.Request.Params, sub.Request.Attached)
-
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.indexLocked(sub)
+	if sub.State == StateTerminal {
+		e.mu.Unlock()
+		return nil
+	}
 	if !sub.ExpiresAt.IsZero() {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
-	if sub.State == StatePaused {
-		return nil
-	}
 	sub.PendingEval = true
 	sub.HasExternalAdvance = true
-	if route.VisibilityFingerprint != "" && route.VisibilityFingerprint != sub.Route.VisibilityFingerprint {
-		sub.PendingVisReason = VisReadGrantChanged
-		sub.PendingNewRoute = &route
+	e.mu.Unlock()
+
+	err := e.admit(ctx, sub)
+	switch {
+	case errors.Is(err, ErrAuthorityRevoked):
+		_, err := e.endWithNotice(ctx, sub, revocationReason(err))
+		return err
+	case err != nil:
+		e.postpone(sub)
 	}
 	return nil
+}
+
+// admitRestored readmits a restored subscription whose authority could not be
+// read before. It returns false while that lasts and when the authority is gone.
+func (e *Engine) admitRestored(ctx context.Context, watchID string) bool {
+	e.mu.Lock()
+	sub := e.subsByID[watchID]
+	admitted := sub != nil && sub.Analysis != nil
+	e.mu.Unlock()
+	if sub == nil || admitted {
+		return admitted
+	}
+	err := e.admit(ctx, sub)
+	if err == nil {
+		return true
+	}
+	// Set first, so that an end that cannot be stored is not tried at once.
+	e.postpone(sub)
+	e.handleAuthorityFailure(ctx, sub, err)
+	return false
+}
+
+// admit rechecks a restored subscription against its live route.
+func (e *Engine) admit(ctx context.Context, sub *Subscription) error {
+	route, err := e.resolveLiveRoute(ctx, sub)
+	if err != nil {
+		return err
+	}
+	analysis, err := e.readmit(ctx, route, sub.Request)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sub.Analysis = analysis
+	sub.StatementHash = StatementHashWithDB(sub.Request.Database, analysis.NormalizedSQL, analysis.Mode, sub.Request.Params, sub.Request.Attached)
+	return nil
+}
+
+// postpone leaves sub as it is until its authority may be readable again.
+func (e *Engine) postpone(sub *Subscription) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sub.RetryAt = e.clock.Now().Add(retryDelays[len(retryDelays)-1])
+}
+
+func revocationReason(err error) TerminalReason {
+	if errors.Is(err, errRelationRemoved) {
+		return TerminalRelationRemoved
+	}
+	return TerminalAuthorityLost
 }
 
 func (e *Engine) resolveLiveRoute(ctx context.Context, sub *Subscription) (RouteContext, error) {

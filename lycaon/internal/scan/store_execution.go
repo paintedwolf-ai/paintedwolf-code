@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -239,6 +240,10 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		if err := recordScanTaskTx(ctx, qtx, tx, id, api.CodeScanStatusSuperseded); err != nil {
 			return err
 		}
+		waiting, err := qtx.ListScanSessionIDs(ctx, id)
+		if err != nil {
+			return err
+		}
 		if err := qtx.TransferSessionScanBindings(ctx, db.TransferSessionScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
 		}); err != nil {
@@ -246,6 +251,16 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		}
 		if err := attachTransferredScanAudienceTx(ctx, qtx, tx, replacementScanID); err != nil {
 			return err
+		}
+		// A replacement that already ended has no transition of its own left.
+		if replacement.CompletedAt.Valid {
+			for _, sessionID := range waiting {
+				if err := owedresults.OpenTx(ctx, tx, sessionID, owedresults.Occurrence{
+					Kind: owedresults.KindScan, SourceID: replacementScanID,
+				}, time.Now().UTC()); err != nil {
+					return err
+				}
+			}
 		}
 		if err := qtx.TransferAssessmentScanBindings(ctx, db.TransferAssessmentScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,

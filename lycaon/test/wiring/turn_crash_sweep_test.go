@@ -621,7 +621,7 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	project := h.ProjectDir(t, "project")
 	// The project's settle capability is the fixture's, not the host's: a
 	// controlled stream proves order on every platform.
-	repochangetest.ControlStream(t, project)
+	repochangetest.ControlStream(t, project, repochange.SettleQuiet)
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
@@ -759,8 +759,14 @@ type crashChild struct {
 // runCrashChild runs this binary in mode on dir; it is safe to call from any
 // goroutine.
 func runCrashChild(mode, dir, killAt string) (crashChild, error) {
-	child := exec.Command(os.Args[0], "-test.run=^TestTurnSurvivesKillAtEveryCommitPoint$", "-test.count=1", "-test.v")
-	child.Env = append(os.Environ(), crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
+	return runChildTest("TestTurnSurvivesKillAtEveryCommitPoint", mode+" at "+killAt,
+		crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
+}
+
+// runChildTest runs one test of this binary in a process of its own.
+func runChildTest(test, step string, env ...string) (crashChild, error) {
+	child := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.count=1", "-test.v")
+	child.Env = append(os.Environ(), env...)
 	output, err := child.CombinedOutput()
 	var exited *exec.ExitError
 	switch {
@@ -769,7 +775,7 @@ func runCrashChild(mode, dir, killAt string) (crashChild, error) {
 	case errors.As(err, &exited):
 		return crashChild{code: exited.ExitCode(), output: string(output)}, nil
 	}
-	return crashChild{}, fmt.Errorf("%s child at %q: %w\n%s", mode, killAt, err, output)
+	return crashChild{}, fmt.Errorf("child %s: %w\n%s", step, err, output)
 }
 
 func readCommitPoints(t *testing.T, dir string) []string {

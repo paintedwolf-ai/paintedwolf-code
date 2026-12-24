@@ -150,7 +150,8 @@ func (sub *sqlSubmissions) InterruptRunningPromptSubmissionsBySession(ctx contex
 	return nil
 }
 
-// RecoverPromptSubmissions returns runnable queued user turns.
+// RecoverPromptSubmissions returns the person prompts and host turns that run
+// again after a restart.
 func (sub *sqlSubmissions) RecoverPromptSubmissions(ctx context.Context) ([]string, error) {
 	return recoverPromptSubmissionsSQL(ctx, sub.core)
 }
@@ -166,13 +167,19 @@ func recoverPromptSubmissionsSQL(ctx context.Context, s *sqlCore) ([]string, err
 	if err := interruptUnpublishedAttempts(ctx, q, "", now); err != nil {
 		return nil, err
 	}
+	if err := q.InterruptLostTurnSubmissions(ctx, db.NullString(now)); err != nil {
+		return nil, fmt.Errorf("interrupt prompts of lost turns: %w", err)
+	}
 	if err := q.RequeueRunningUserPromptSubmissions(ctx); err != nil {
 		return nil, fmt.Errorf("requeue interrupted user prompts: %w", err)
+	}
+	if err := q.RequeueRecoveringHostPromptSubmissions(ctx); err != nil {
+		return nil, fmt.Errorf("requeue recovering host prompts: %w", err)
 	}
 	if err := q.InterruptRecoveringHostPromptSubmissions(ctx, db.NullString(now)); err != nil {
 		return nil, fmt.Errorf("interrupt host prompts: %w", err)
 	}
-	ids, err := q.ListQueuedUserPromptSubmissionIDs(ctx)
+	ids, err := q.ListRunnablePromptSubmissionIDs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list queued prompt submissions: %w", err)
 	}

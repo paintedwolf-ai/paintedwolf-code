@@ -1,6 +1,7 @@
 package resultlineage_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -289,6 +290,7 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		{JobID: "b", CheckpointID: "cp-b", Status: api.WorkerMergeStatusPending},
 		{JobID: "c", StartsFrom: []string{"cp-a"}},
 		{JobID: "d", CheckpointID: "cp-d", Status: api.WorkerMergeStatusApplying},
+		{JobID: "e", Status: api.WorkerMergeStatusPending},
 	}, func(id string) (resultlineage.Checkpoint, error) {
 		parents, ok := stored[id]
 		if !ok {
@@ -301,6 +303,14 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		if err != nil || line.Obstacle == nil || line.Obstacle.Block != resultlineage.BlockUnknown {
 			t.Errorf("%s: %+v, %v", job, line, err)
 		}
+	}
+	for _, job := range []string{"c", "e"} {
+		if start, err := lineage.BuildOn(job); !errors.Is(err, resultlineage.ErrNotStored) {
+			t.Errorf("building on %s, whose changes are not stored, starts from %q: %v", job, start, err)
+		}
+	}
+	if start, err := lineage.BuildOn("a"); !errors.Is(err, resultlineage.ErrUnaccounted) {
+		t.Errorf("building on a, which carries an unaccounted checkpoint, starts from %q: %v", start, err)
 	}
 	if line, err := lineage.Of("b"); err == nil {
 		t.Errorf("an unreadable start answered %+v", line)
@@ -317,4 +327,64 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 	if landings, err := lineage.Landed("d").Landings("b"); err != nil || len(landings) != 0 {
 		t.Errorf("landings in the way while nothing lands: %v, %v", landings, err)
 	}
+}
+
+// A worker starts with everything below it that was not rejected, or it does not
+// start. The chains take every status a result can have, at every depth, and a
+// checkpoint published under the id of no result.
+func TestAStartLeavesOutOnlyRejectedWork(t *testing.T) {
+	const depth, elsewhere = 4, api.WorkerMergeStatus("published under another id")
+	layers := append(api.AllWorkerMergeStatusValues(), elsewhere)
+	chain := make([]api.WorkerMergeStatus, depth)
+	var each func(at int)
+	each = func(at int) {
+		if at < depth {
+			for _, chain[at] = range layers {
+				each(at + 1)
+			}
+			return
+		}
+		var results []resultlineage.Result
+		for i, status := range chain {
+			if status != elsewhere {
+				results = append(results, resultlineage.Result{JobID: fmt.Sprint("job-", i), Status: status})
+			}
+		}
+		lineage := resultlineage.New(results, func(id string) (resultlineage.Checkpoint, error) {
+			var i int
+			if _, err := fmt.Sscanf(id, "cp-%d", &i); err != nil {
+				return resultlineage.Checkpoint{}, err
+			}
+			made := resultlineage.Checkpoint{Publisher: fmt.Sprint("job-", i)}
+			if i+1 < depth {
+				made.Parents = []string{fmt.Sprint("cp-", i+1)}
+			}
+			return made, nil
+		})
+		// The project holds what landed and everything below it.
+		open := chain
+		if landed := slices.Index(chain, api.WorkerMergeStatusMerged); landed >= 0 {
+			open = chain[:landed]
+		}
+		start, _, err := lineage.RestartPoint("cp-0")
+		if slices.Contains(open, elsewhere) {
+			if !errors.Is(err, resultlineage.ErrUnaccounted) {
+				t.Fatalf("%q starts from %q: %v", chain, start, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("%q does not start: %v", chain, err)
+		}
+		from := len(open)
+		if start != "" {
+			if _, err := fmt.Sscanf(start, "cp-%d", &from); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if from > len(open) || from > 0 && !open[from-1].IsRefused() || slices.ContainsFunc(open[from:], api.WorkerMergeStatus.IsRefused) {
+			t.Fatalf("%q starts from %q", chain, start)
+		}
+	}
+	each(0)
 }

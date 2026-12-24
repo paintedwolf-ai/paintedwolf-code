@@ -167,7 +167,7 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 			failErr(rt, "rename", sessStore.Sessions.UpdateSession(ctx, sess.ID, func(s *api.Session) { s.Title = "Renamed after restart" }))
 		}
 		if c.progressed {
-			turn, err := sessStore.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+			turn, err := sessStore.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, sessStore.DB(), sess.ID, string(store.TurnOriginUser))}})
 			failErr(rt, "begin turn", err)
 			_, err = sessStore.Turns.FinishTurn(ctx, turn.Turn.ID, turn.Attempt.ID, store.TurnStatusComplete, "", "", "")
 			failErr(rt, "finish turn", err)

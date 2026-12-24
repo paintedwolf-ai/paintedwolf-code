@@ -47,6 +47,7 @@ func seedParityCapture(t *testing.T) parityFixture {
 	history.SetDataDir(configDir)
 	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{
 		SessionID: rootID, ProjectID: projectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, history.DB(), rootID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	_, err = history.Turns.SettleModelOutput(t.Context(), store.ModelOutput{

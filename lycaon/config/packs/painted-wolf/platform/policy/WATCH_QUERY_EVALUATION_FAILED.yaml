@@ -10,15 +10,20 @@ when: paintedwolf.rejection_code == "WATCH_QUERY_EVALUATION_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
-message: Subscription evaluation failed ({{ paintedwolf.rejection_reason }})
-what: Evaluating the subscription query failed with reason {{ paintedwolf.rejection_reason }}.
-cause: The query either exceeded an evaluation or lifetime resource budget, or failed with repeated runtime SQL errors.
-why: Over-budget or failing subscriptions commit no state and are stopped to protect host scheduling.
-fix: Narrow the query predicate or projection so it stays within the evaluation row and instruction limits, then register a new subscription.
-instead: Do not retry an over-budget subscription unchanged
+message: The query has no first answer ({{ paintedwolf.rejection_reason }})
+what: Nothing was started, because the first answer of the query could not be read ({{ paintedwolf.rejection_reason }}).
+cause: budget means the query went over the limit on rows or work. unsettled_inputs means its records changed during every read of the first answer.
+why: Later changes are compared with the first answer, so without one a change could be missed.
+fix: Narrow the query so that it reads fewer records. After unsettled_inputs, running the same command again can be enough.
+instead: Do not assume that the query is being watched
 x-paintedwolf-scenarios:
   - id: default
     vars:
       reason: budget
+      profile: coordinator
+      tool: command
+  - id: unsettled_inputs
+    vars:
+      reason: unsettled_inputs
       profile: coordinator
       tool: command

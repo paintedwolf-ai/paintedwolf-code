@@ -321,6 +321,7 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	execution, err := st.Turns.BeginTurn(t.Context(), store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	finished, err := st.Turns.FinishTurn(t.Context(), execution.Turn.ID, execution.Attempt.ID, store.TurnStatusComplete, "", "{}", "")

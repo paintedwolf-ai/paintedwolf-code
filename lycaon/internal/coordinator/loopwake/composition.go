@@ -17,6 +17,7 @@ type LoopEngine struct {
 	Waits         *Waits
 	Nudges        *Nudges
 	Admission     *Admission
+	Owed          *OwedTurns
 }
 
 func NewLoopEngine() *LoopEngine {
@@ -31,6 +32,7 @@ func NewLoopEngine() *LoopEngine {
 		Waits:         &Waits{},
 		Nudges:        &Nudges{},
 		Admission:     &Admission{},
+		Owed:          &OwedTurns{},
 	}
 	l.Subscriptions.Nudges = l.Nudges
 	l.Subscriptions.Facts = l.Facts
@@ -79,17 +81,24 @@ func NewLoopEngine() *LoopEngine {
 	l.Admission.Facts = l.Facts
 	l.Admission.Waits = l.Waits
 	l.Subscriptions.Policy = l.Policy
+	l.Owed.Nudges = l.Nudges
+	l.Owed.Subscriptions = l.Subscriptions
+	l.Owed.Deliveries = l.Deliveries
+	l.Turns.Owed = l.Owed
+	l.Nudges.Owed = l.Owed
+	l.Admission.Owed = l.Owed
 	return l
 }
 func (l *LoopEngine) SetDeps(deps LoopDeps) {
 	if l == nil {
 		return
 	}
-	l.Subscriptions.setDeps(WaitSubscriptionsDeps{GetSession: deps.GetSession, HostWakeOverlayPromoteDue: deps.HostWakeOverlayPromoteDue, ProcessReport: deps.ProcessReport, ObserveProcess: deps.ObserveProcess, ProcessRunning: deps.ProcessRunning, ProcessState: deps.ProcessState, ProcessSubject: deps.ProcessSubject, ScanCycleOpen: deps.ScanCycleOpen, WorkerName: deps.WorkerName, ObserveCompletion: deps.ObserveCompletion})
+	l.Subscriptions.setDeps(WaitSubscriptionsDeps{GetSession: deps.GetSession, HostWakeOverlayPromoteDue: deps.HostWakeOverlayPromoteDue, ProcessReport: deps.ProcessReport, ObserveProcess: deps.ObserveProcess, ProcessRunning: deps.ProcessRunning, ProcessState: deps.ProcessState, ProcessSubject: deps.ProcessSubject, ScanCycleOpen: deps.ScanCycleOpen, WorkerName: deps.WorkerName})
+	l.Owed.setDeps(deps.OwedResults)
 	l.Deliveries.setDeps(WaitDeliveriesDeps{RunWaitResume: deps.RunWaitResume, OnRecoveredWaitFailure: deps.OnRecoveredWaitFailure})
 	l.Policy.setDeps(HostWakePolicyDeps{DropPendingKicksBeforeBatchSeq: deps.DropPendingKicksBeforeBatchSeq, DropPendingKicksForBatchSeq: deps.DropPendingKicksForBatchSeq, HostWakeActionable: deps.HostWakeActionable, WorkflowSource: deps.WorkflowSource})
 	l.Facts.setDeps(SessionFactsDeps{GetSession: deps.GetSession, Limits: deps.Limits, WorkflowObligationsOpen: deps.WorkflowObligationsOpen, WorkflowSource: deps.WorkflowSource})
-	l.Cycles.setDeps(WorkerCyclesDeps{GetSession: deps.GetSession, ParentWorkerReading: deps.ParentWorkerReading})
+	l.Cycles.setDeps(WorkerCyclesDeps{GetSession: deps.GetSession, ParentWorkerReading: deps.ParentWorkerReading, JobOwed: deps.JobOwed})
 	l.Turns.setDeps(HostTurnsDeps{DetachDispatch: deps.DetachDispatch, HostTurnBlocked: deps.HostTurnBlocked, HostTurnBlockedStatus: deps.HostTurnBlockedStatus, RunPrompt: deps.RunPrompt})
 	l.Waits.setDeps(WaitsDeps{PublishWaitLease: deps.PublishWaitLease})
 	l.Nudges.setDeps(NudgesDeps{BoardWillForceInject: deps.BoardWillForceInject, CoordinatorFrame: deps.CoordinatorFrame, GetSession: deps.GetSession, HasQueuedKick: deps.HasQueuedKick, OnLoopQuiescent: deps.OnLoopQuiescent, OnReadRecoveryExhausted: deps.OnReadRecoveryExhausted, QueueInform: deps.QueueInform})

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -536,7 +537,7 @@ func TestOccurrenceWatermarkComesFromTheManagedRead(t *testing.T) {
 		source, err := f.evaluator.OpenWatermark(t.Context(), f.route, f.request("$db/records.db", ""), analysis)
 		testutil.FailErr(t, "open watermark", err)
 		defer func() { testutil.FailErr(t, "close watermark", source.Close()) }()
-		_, mark, err := source.Read(t.Context(), nil)
+		_, mark, err := source.Read(t.Context())
 		return mark, err
 	}
 	mark, err := read()
@@ -547,5 +548,55 @@ func TestOccurrenceWatermarkComesFromTheManagedRead(t *testing.T) {
 	partial = true
 	if mark, err := read(); !errors.Is(err, queryengine.ErrAuthorityOutage) {
 		t.Fatalf("partial watermark = %+v, %v", mark, err)
+	}
+}
+
+// A backlog of any length is read in pages: first what is still owed, then the
+// occurrences after the ones examined, in order and through the statement's own
+// condition.
+func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
+	const last = 2*queryengine.OccurrencePageSize + 10
+	f := newWatchReadFixture(t, func(rowIdentity) *recordrelations.Readers {
+		return &recordrelations.Readers{SharedFindings: func(context.Context, recordrelations.Request) ([]recordrelations.SharedFindingsRow, []recordrelations.Incomplete, error) {
+			var rows []recordrelations.SharedFindingsRow
+			for seq := int64(last); seq > 0; seq-- {
+				rows = append(rows, recordrelations.SharedFindingsRow{FindingId: strconv.FormatInt(seq, 10), Seq: seq, Summary: "s"})
+			}
+			return rows, nil, nil
+		}}
+	}, recordrelations.Kinds()...)
+	f.catalog = occurrenceCatalog{CatalogView: f.catalog, relation: "shared_findings", sequence: "seq"}
+	f.evaluator = f.newEvaluator()
+	req := f.request("$db/records.db", "SELECT seq, summary FROM shared_findings WHERE seq <> ?; ")
+	req.Mode, req.Params = sqlshape.ModeOccurrence, []sqlshape.ParamValue{sqlshape.IntParam(15)}
+	sub := f.subscription(t, req)
+	sub.ExaminedThrough = 10
+	sub.PendingOccRows = []queryengine.Row{{OccurrenceSeq: 3}}
+
+	want := []int64{3}
+	for seq := int64(11); seq <= last; seq++ {
+		if seq != 15 {
+			want = append(want, seq)
+		}
+	}
+	var got []int64
+	for more := true; more; {
+		snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
+		testutil.FailErr(t, "read a page", err)
+		// A later occurrence does not take back what this page holds.
+		_, err = f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision) VALUES ('findings', 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`)
+		testutil.FailErr(t, "advance the source", err)
+		if ok, err := f.evaluator.ValidateBasis(t.Context(), f.route, snap); err != nil || !ok {
+			t.Fatalf("basis after a later occurrence = %v, %v", ok, err)
+		}
+		for _, row := range snap.Rows {
+			got = append(got, row.OccurrenceSeq)
+		}
+		if more = snap.HasMorePages; more {
+			sub.ExaminedThrough, sub.PendingOccRows = got[len(got)-1], nil
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("read %d occurrences, want %d in order: %v", len(got), len(want), got)
 	}
 }

@@ -18,7 +18,6 @@ func TestWorkflowReleasePreservesPendingOwners(t *testing.T) {
 	deps.GetSession = func(ctx context.Context, id string) (*api.Session, error) {
 		return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, ctx.Err()
 	}
-	deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return true, nil })
 	var mu sync.Mutex
 	seen := map[anchor.ID]int{}
 	deps.RunPrompt = func(ctx context.Context, input HostWakeActionableInput) (*promptresult.Result, error) {
@@ -30,11 +29,12 @@ func TestWorkflowReleasePreservesPendingOwners(t *testing.T) {
 		seen[input.Wake]++
 		return &promptresult.Result{}, nil
 	}
+	owed := trackOwed(&deps)
 	h.loop.SetDeps(deps)
 	ctx, id := t.Context(), h.sessionID
 	l := h.loop.Nudges
 	h.loop.Waits.OnTurnComplete(ctx, id, HostTurnFacts())
-	l.NudgeAfterWorkerJobTerminal(ctx, id, "job", anchor.WorkerTaskFinished, "", "", anchor.Envelope{})
+	owed.finish(t, h.loop, id, finishedWorker("job"))
 	l.deferNudge(ctx, id, newSettlementWake("run"))
 	q := l.sessionPendingQueue(id)
 	if !q.hasHeld() || !q.hasDeferred() || !h.loop.Waits.IsSleeping(id) {

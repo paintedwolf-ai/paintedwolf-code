@@ -2,7 +2,6 @@ package queryengine
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"sync"
 	"testing"
@@ -44,7 +43,7 @@ func (c *manualClock) AdvanceWallOnly(d time.Duration) {
 
 type staticKeyProvider struct{ key []byte }
 
-func (k staticKeyProvider) HostWatchKey() ([]byte, error) { return k.key, nil }
+func (k staticKeyProvider) HostWatchKey(context.Context) ([]byte, error) { return k.key, nil }
 
 type mockCatalog struct {
 	rels map[string]sqlshape.RelationSpec
@@ -62,7 +61,7 @@ func (m *mockCatalog) DeliveryEffects(_ string) []sqlshape.DeliveryEffect { retu
 type mockEvaluator struct {
 	mu         sync.Mutex
 	authFn     func(route RouteContext, req sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts
-	wmFn       func(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
+	wmFn       func(ctx context.Context, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
 	evalFn     func(route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	validateOK bool
 	wm         PositionVector
@@ -86,10 +85,10 @@ func (m *mockEvaluator) OpenWatermark(_ context.Context, route RouteContext, _ s
 
 func (mockWatermark) Close() error { return nil }
 
-func (w mockWatermark) Read(ctx context.Context, tx *sql.Tx) (PositionVector, OccurrenceWatermark, error) {
+func (w mockWatermark) Read(ctx context.Context) (PositionVector, OccurrenceWatermark, error) {
 	m := w.eval
 	if m.wmFn != nil {
-		return m.wmFn(ctx, tx, w.route, w.analysis)
+		return m.wmFn(ctx, w.route, w.analysis)
 	}
 	if m.wm.Entries == nil {
 		return NewPositionVector(), m.occWM, nil
@@ -400,7 +399,7 @@ func TestDueTimeIsTheFirstChangeOfAComparison(t *testing.T) {
 	}
 }
 
-func TestBuiltinParsingResumeAndEarlyWake(t *testing.T) {
+func TestBuiltinParsing(t *testing.T) {
 	// Bash 5.1 wait -n -p won 12 34 preserved
 	b, ref, err := ParseWaitArgs([]string{"-n", "-p", "won", "12", "34"}, true)
 	if err != nil || ref != nil || b.Kind != BuiltinBashJobWait || !b.WaitNext || b.WaitVar != "won" || len(b.JobIDs) != 2 {
@@ -413,51 +412,9 @@ func TestBuiltinParsingResumeAndEarlyWake(t *testing.T) {
 		t.Fatalf("ParseWaitArgs query: %+v ref=%+v err=%v", q, ref, err)
 	}
 
-	// Parked reason facts derived strictly from typed facts (Den/packs own UI prose)
-	facts := BuildParkedReasonFacts(BuiltinQueryWait, "$db/records.db", []string{"tasks"}, "", 0, nil)
-	if facts.Kind != BuiltinQueryWait || facts.DatabaseName != "records.db" || len(facts.Relations) != 1 || facts.Relations[0] != "tasks" {
-		t.Fatalf("BuildParkedReasonFacts = %+v", facts)
-	}
-
-	// Resume command preserves timeout, params, and remainder using literal single-quoting; screened omits SQL
-	resumed := BuildResumeCommand(q, 6*time.Minute, "&& npm test", false)
-	if resumed != `timeout 360s wait --param 1 '$db/records.db' 'SELECT count(*) FROM tasks WHERE kind = '\''worker'\'' HAVING count(*) >= ?' && npm test` {
-		t.Fatalf("BuildResumeCommand = %q", resumed)
-	}
-	screened := BuildResumeCommand(q, 6*time.Minute, "&& npm test", true)
-	if screened != `timeout 360s wait '$db/records.db' && npm test` {
-		t.Fatalf("screened BuildResumeCommand = %q", screened)
-	}
-
-	// Early wake structural classifier (SD21 §1c)
-	if p := ClassifyEarlyWakeLoop(LoopSpec{
-		Kind:          LoopUntil,
-		BodyCommands:  [][]string{{"sleep", "30"}},
-		ConditionArgv: []string{"test", "-e", "dist/app.js"},
-	}); !p.Qualifies || p.Trigger != TriggerFileTest || !p.WakeOnCondTrue {
-		t.Fatalf("file test loop should qualify: %+v", p)
-	}
-	if p := ClassifyEarlyWakeLoop(LoopSpec{
-		Kind:          LoopUntil,
-		BodyCommands:  [][]string{{"sleep", "1"}},
-		ConditionArgv: []string{"curl", "-sf", "http://localhost:3000/health"},
-	}); p.Qualifies {
-		t.Fatalf("curl loop must NOT qualify for early wake: %+v", p)
-	}
-	if p := ClassifyEarlyWakeLoop(LoopSpec{
-		Kind:              LoopUntil,
-		BodyCommands:      [][]string{{"sleep", "30"}},
-		ConditionArgv:     []string{"sqlite3", "$db/records.db", "SELECT 1"},
-		ConditionPipeline: true,
-	}); p.Qualifies {
-		t.Fatalf("pipeline sqlite3 | grep loop must NOT qualify for early wake: %+v", p)
-	}
-	if p := ClassifyEarlyWakeLoop(LoopSpec{
-		Kind:           LoopWhile,
-		BodyCommands:   [][]string{{"sleep", "30"}},
-		ConditionArgv:  []string{"[", "-z", "x", "]"},
-		SubCommandArgv: []string{"sqlite3", "$db/records.db", "SELECT 1 FROM tasks"},
-	}); !p.Qualifies || p.Trigger != TriggerSQLite || p.WakeOnCondTrue || p.ExpectNonEmpty {
-		t.Fatalf("while [ -z \"$(sqlite3 ...)\" ] should qualify: %+v", p)
+	for on, valid := range map[string]bool{"added,became_empty": true, "adde": false} {
+		if _, _, err := ParseWaitArgs([]string{"--change", "--on", on, "$db/records.db", "SELECT 1"}, true); (err == nil) != valid {
+			t.Errorf("--on %s: %v", on, err)
+		}
 	}
 }

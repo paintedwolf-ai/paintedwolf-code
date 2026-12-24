@@ -627,14 +627,18 @@ SELECT CAST(EXISTS(
       AND message_attachment_refs.blob_id = sqlc.arg(target_blob_id)
 ) AS INTEGER) AS retained;
 
--- name: ListQueuedUserPromptSubmissionsBySession :many
+-- What the session's queue runs next: person prompts, and host turns that
+-- recovery runs again.
+-- name: ListRunnablePromptSubmissionsBySession :many
 SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
        COALESCE(claim_token, '') AS claim_token,
        COALESCE(result_json, '') AS result_json,
        error, error_code, created_at, started_at, completed_at, origin,
        COALESCE(submitted_by, '') AS submitted_by
 FROM prompt_submissions
-WHERE session_id = ? AND status = 'queued' AND origin = 'user'
+WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'queued' AND (prompt_submissions.origin = 'user' OR (prompt_submissions.origin = 'loop_wake' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id AND turn.status = 'recovering')))
 ORDER BY admission_seq;
 
 -- Human prompts admitted and not yet terminal, whether waiting or claimed.
@@ -686,6 +690,27 @@ SET status = 'queued', claim_token = NULL, started_at = NULL,
     error = '', completed_at = NULL
 WHERE status = 'running' AND origin = 'user';
 
+-- The prompts of a turn that recovery left to the person do not run again.
+-- name: InterruptLostTurnSubmissions :exec
+UPDATE prompt_submissions
+SET status = 'interrupted', completed_at = ?, error = 'host stopped during prompt execution'
+WHERE status IN ('queued', 'running') AND origin = 'user' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.status = 'interrupted' AND turn.stopped_by = 'app_loss'
+);
+
+-- A recovering host turn runs again from the receipt that started it.
+-- name: RequeueRecoveringHostPromptSubmissions :exec
+UPDATE prompt_submissions
+SET status = 'queued', claim_token = NULL, started_at = NULL,
+    error = '', error_code = '', completed_at = NULL
+WHERE origin = 'loop_wake' AND status IN ('queued', 'running', 'interrupted') AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+);
+
 -- name: InterruptRecoveringHostPromptSubmissions :exec
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
@@ -694,11 +719,18 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:start
     'queued', 'running'
     -- codegen:PromptSubmissionStatus.pending:end
-) AND origin != 'user';
+) AND origin != 'user' AND NOT EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id
+      AND turn.origin = 'loop_wake' AND turn.status = 'recovering'
+);
 
--- name: ListQueuedUserPromptSubmissionIDs :many
+-- Person prompts, and host turns that recovery runs again.
+-- name: ListRunnablePromptSubmissionIDs :many
 SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
+WHERE prompt_submissions.status = 'queued' AND (prompt_submissions.origin = 'user' OR (prompt_submissions.origin = 'loop_wake' AND EXISTS (
+    SELECT 1 FROM turn_submissions link JOIN turns turn ON turn.id = link.turn_id
+    WHERE link.submission_id = prompt_submissions.id AND turn.status = 'recovering')))
 ORDER BY session_id, admission_seq;
 
 -- name: PrepareRewindOperation :execrows

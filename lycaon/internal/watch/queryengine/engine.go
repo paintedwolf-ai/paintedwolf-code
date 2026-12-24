@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -36,7 +35,7 @@ type RegisterResult struct {
 	WatchID  string
 	Handle   string
 	State    SubscriptionState
-	Fire     *DeliveryEnvelope
+	Fires    []DeliveryEnvelope
 	Replayed bool
 	Analysis *sqlshape.Analysis
 	DueAt    *time.Time
@@ -86,6 +85,10 @@ type Subscription struct {
 	Standing      bool
 	State         SubscriptionState
 	Terminal      TerminalReason
+	// Paused holds back evaluations and leaves the state as it was.
+	Paused bool
+	// Full holds back evaluations while the session has too much unread.
+	Full bool
 
 	// Committed evaluation state (SD21 §8).
 	Position             PositionVector
@@ -114,6 +117,7 @@ type Subscription struct {
 	RetryAt                time.Time
 
 	// Pending evaluation & causal ancestry (SD21 §12).
+	evaluating               bool // has its turn now
 	Registering              bool // serializes initial reconciling eval against StepScheduler
 	PendingEval              bool
 	PendingVisReason         VisibilityReason
@@ -189,7 +193,7 @@ func NewEngine(cfg Config) *Engine {
 	if cfg.Store != nil {
 		retained = cfg.Store.Retained()
 	}
-	return &Engine{
+	e := &Engine{
 		bootID:            boot,
 		clock:             clk,
 		deadlines:         heap,
@@ -206,6 +210,10 @@ func NewEngine(cfg Config) *Engine {
 		subsByHandle:      map[string]*Subscription{},
 		byInvocation:      map[string]string{},
 	}
+	if cfg.Arbiter != nil {
+		cfg.Arbiter.OnRelease(e.collectAgain)
+	}
+	return e
 }
 
 // Preview runs admission and one evaluation without registering state or
@@ -407,80 +415,36 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}
 	defer func() { _ = watermark.Close() }()
 
-	applyWatermark := func(tx *sql.Tx) error {
-		wmPos, occWM, wErr := watermark.Read(ctx, tx)
-		if wErr != nil {
-			return wErr
-		}
-		sub.Position = wmPos
-		if analysis.Mode == sqlshape.ModeOccurrence {
-			sub.OccurrenceEpoch = occWM.Epoch
-			switch req.Since {
-			case sqlshape.SinceRetained:
-				sub.ExaminedThrough = occWM.LatestSeq
-				if occWM.OldestRetainedSeq > 0 {
-					sub.ExaminedThrough = occWM.OldestRetainedSeq - 1
-				}
-				sub.DeliveredThrough = sub.ExaminedThrough
-			case sqlshape.SinceOpen:
-				sub.ExaminedThrough = occWM.LatestSeq
-				sub.DeliveredThrough = occWM.LatestSeq
-				for _, seq := range occWM.OpenSeqs {
-					sub.PendingOccRows = append(sub.PendingOccRows, Row{
-						OccurrenceEpoch: occWM.Epoch,
-						OccurrenceSeq:   seq,
-					})
-				}
-			default: // SinceStart
-				sub.ExaminedThrough = occWM.LatestSeq
-				sub.DeliveredThrough = occWM.LatestSeq
-			}
-		}
-		return nil
+	position, mark, err := watermark.Read(ctx)
+	if err != nil {
+		return RegisterResult{}, nil, err
 	}
+	sub.startAt(position, mark)
 
-	// Step 1b: ONE atomic store transaction reads watermark, acquires pin, and
-	// persists registration in StateReconciling BEFORE reconciliation so
-	// retention cannot interleave and advances during reconciliation are preserved.
-	if e.store != nil {
-		if err := e.store.RegisterAtomic(ctx, sub, applyWatermark); err != nil {
-			return RegisterResult{}, nil, err
-		}
-	} else {
-		if err := applyWatermark(nil); err != nil {
-			return RegisterResult{}, nil, err
-		}
-	}
-
+	// Findable from here, so an advance during the first evaluation is not missed.
 	e.mu.Lock()
 	e.indexLocked(sub)
 	e.mu.Unlock()
 
-	// Step 2: initial reconciling evaluation (every candidate validates before publication).
-	fire, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
+	fires, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
 	if evalRefusal != nil || evalErr != nil {
 		e.forget(sub)
-		if e.store != nil {
-			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
-		}
 		return RegisterResult{}, evalRefusal, evalErr
 	}
 
-	// Commit the evaluation cursor and the pending fire atomically.
-	var regPending []DeliveryEnvelope
-	if fire != nil {
-		regPending = []DeliveryEnvelope{*fire}
-	}
+	// The subscription is first stored with its first answer, so whatever ends the
+	// registration before leaves nothing that a restart could bring back.
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, sub, regPending); err != nil {
-			// Do not expose success ahead of durable persistence; roll back registration.
+		if err := e.store.RegisterAtomic(ctx, sub, fires); err != nil {
 			e.forget(sub)
-			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
 			return RegisterResult{}, nil, err
 		}
 	}
 	e.mu.Lock()
 	sub.Registering = false
+	if sub.State == StateTerminal {
+		e.unscheduleLocked(sub.WatchID)
+	}
 	if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
@@ -490,18 +454,39 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	e.mu.Unlock()
 	e.scheduled()
 
-	if fire != nil {
-		e.deliverOrRetry(ctx, sub, *fire)
-	}
+	e.deliverOrRetry(ctx, sub, fires...)
 
 	return RegisterResult{
 		WatchID:  sub.WatchID,
 		Handle:   sub.Handle,
 		State:    sub.State,
-		Fire:     fire,
+		Fires:    fires,
 		Analysis: analysis,
 		DueAt:    sub.DueAt,
 	}, nil, nil
+}
+
+// startAt places a new subscription where its source stands.
+func (s *Subscription) startAt(position PositionVector, mark OccurrenceWatermark) {
+	s.Position = position
+	if s.Analysis.Mode != sqlshape.ModeOccurrence {
+		return
+	}
+	s.OccurrenceEpoch = mark.Epoch
+	from := mark.LatestSeq
+	switch s.Request.Since {
+	case sqlshape.SinceRetained:
+		from = 0
+		if mark.OldestRetainedSeq > 0 {
+			from = mark.OldestRetainedSeq - 1
+		}
+	case sqlshape.SinceOpen:
+		for _, seq := range mark.OpenSeqs {
+			s.PendingOccRows = append(s.PendingOccRows, Row{OccurrenceEpoch: mark.Epoch, OccurrenceSeq: seq})
+		}
+	case sqlshape.SinceStart:
+	}
+	s.ExaminedThrough, s.DeliveredThrough = from, from
 }
 
 // indexLocked makes sub findable and, while it lives, gives it a turn.
@@ -516,16 +501,47 @@ func (e *Engine) indexLocked(sub *Subscription) {
 	}
 }
 
-// forget takes back a registration that did not commit.
+// forget drops a subscription that has no row: a registration that did not
+// commit, or one whose session was deleted.
 func (e *Engine) forget(sub *Subscription) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.forgetLocked(sub)
+}
+
+func (e *Engine) forgetLocked(sub *Subscription) {
+	sub.end(TerminalCanceled)
+	sub.Undelivered = nil
+	e.unscheduleLocked(sub.WatchID)
+	e.deadlines.Remove(watch.KindSubscriptionDelivery, sub.WatchID)
 	delete(e.subsByID, sub.WatchID)
 	delete(e.subsByHandle, sub.Handle)
 	if sub.InvocationID != "" {
 		delete(e.byInvocation, invocationKey(sub.Route.SessionID, sub.InvocationID))
 	}
-	e.order = slices.DeleteFunc(e.order, func(id string) bool { return id == sub.WatchID })
+}
+
+// ForgetSession drops the subscriptions of a deleted session.
+func (e *Engine) ForgetSession(sessionID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, sub := range e.subsByID {
+		if sub.Route.SessionID == sessionID {
+			e.forgetLocked(sub)
+		}
+	}
+}
+
+// unscheduleLocked takes away a subscription's turn and deadlines.
+func (e *Engine) unscheduleLocked(watchID string) {
+	e.deadlines.Remove(watch.KindWatchExpiry, watchID)
+	e.deadlines.Remove(watch.KindSubscriptionDue, watchID)
+	if i := slices.Index(e.order, watchID); i >= 0 {
+		e.order = slices.Delete(e.order, i, i+1)
+		if i < e.nextTurn {
+			e.nextTurn--
+		}
+	}
 }
 
 func invocationKey(sessionID, invocationID string) string {
@@ -544,7 +560,15 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Unlock()
 
 	if e.store != nil {
-		if err := e.store.CancelAtomic(ctx, watchID, TerminalCanceled); err != nil {
+		err := e.store.CancelAtomic(ctx, watchID, TerminalCanceled)
+		if errors.Is(err, ErrSubscriptionGone) {
+			e.forget(sub)
+			return nil
+		}
+		if e.adoptStoredEnd(sub, err) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -552,7 +576,25 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
 	e.terminateLocked(sub, TerminalCanceled)
 	e.mu.Unlock()
+	e.collectAgain(sub.Route.SessionID)
 	return nil
+}
+
+// collectAgain gives the subscriptions of a session their turn after some of its
+// unread fires may have gone. One that is still full finds that out itself.
+func (e *Engine) collectAgain(sessionID string) {
+	e.mu.Lock()
+	any := false
+	for _, sub := range e.subsByID {
+		if sub.Full && sub.Route.SessionID == sessionID {
+			sub.Full = false
+			any = true
+		}
+	}
+	e.mu.Unlock()
+	if any {
+		e.scheduled()
+	}
 }
 
 // SignalHostAdvance signals one durable advance of a table in the host store.
@@ -580,7 +622,7 @@ func (e *Engine) markAdvanced(ev AdvanceEvent) bool {
 
 	matched := false
 	for _, sub := range e.subsByID {
-		if sub.State == StateTerminal || sub.State == StatePaused {
+		if sub.State == StateTerminal || sub.Paused {
 			continue
 		}
 		if !subscriptionMatchesAdvance(sub, ev) {
@@ -618,6 +660,10 @@ func (e *Engine) markAdvanced(ev AdvanceEvent) bool {
 }
 
 func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
+	if sub.Analysis == nil {
+		// Not readmitted yet; its evaluation is pending and reads everything.
+		return true
+	}
 	if ev.Kind == AdvanceVisibility || ev.Kind == AdvanceCatalog {
 		if ev.NewRoute != nil && ev.NewRoute.SessionID != "" && sub.Route.SessionID != "" && ev.NewRoute.SessionID != sub.Route.SessionID {
 			return false
@@ -664,7 +710,12 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			if ok && sub.State != StateTerminal {
 				e.mu.Unlock()
 				if e.store != nil {
-					if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired); err != nil {
+					err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired)
+					if errors.Is(err, ErrSubscriptionGone) {
+						e.forget(sub)
+						continue
+					}
+					if err != nil {
 						e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, now.Add(retryDelays[len(retryDelays)-1]))
 						continue
 					}
@@ -678,7 +729,7 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			e.mu.Unlock()
 		case watch.KindSubscriptionDue:
 			e.mu.Lock()
-			if sub, ok := e.subsByID[entry.Key.ID]; ok && sub.State != StateTerminal && sub.State != StatePaused {
+			if sub, ok := e.subsByID[entry.Key.ID]; ok && sub.State != StateTerminal {
 				sub.PendingEval = true
 				sub.PendingDueReached = true
 				sub.HasExternalAdvance = true
@@ -693,38 +744,80 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 	return triggered
 }
 
-// StepScheduler runs one fair round over the pending subscriptions, at most
-// MaxConcurrentAgentPer of each project.
+// StepScheduler runs one fair round over the pending subscriptions, one after
+// the other.
 func (e *Engine) StepScheduler(ctx context.Context) int {
-	e.mu.Lock()
-	picked := e.pickPendingLocked(e.clock.Now())
-	e.mu.Unlock()
-	for _, id := range picked {
-		e.evaluateByID(ctx, id)
+	picked := e.takeTurns()
+	for _, sub := range picked {
+		e.takeTurn(ctx, sub)
 	}
 	return len(picked)
 }
 
-func (e *Engine) pickPendingLocked(now time.Time) []string {
-	n := len(e.order)
-	if n == 0 {
-		return nil
+// StartEvaluations starts the evaluations whose turn it is and returns, so a
+// slow statement holds up no other session. The end of one calls OnScheduled.
+func (e *Engine) StartEvaluations(ctx context.Context, running *sync.WaitGroup) {
+	for _, sub := range e.takeTurns() {
+		running.Go(func() {
+			e.takeTurn(ctx, sub)
+			e.scheduled()
+		})
 	}
-	perProject := map[string]int{}
-	var picked []string
-	first := e.nextTurn
-	for i := 0; i < n; i++ {
+}
+
+func (e *Engine) takeTurn(ctx context.Context, sub *Subscription) {
+	defer func() {
+		e.mu.Lock()
+		sub.evaluating = false
+		e.mu.Unlock()
+	}()
+	if e.admitRestored(ctx, sub.WatchID) {
+		e.evaluateByID(ctx, sub.WatchID)
+	}
+}
+
+// turns counts the evaluations that run: at most MaxConcurrentAgentPer in a
+// project, and one in a session, whose evaluations share a limit of unread rows.
+type turns struct {
+	projects map[string]int
+	sessions map[string]bool
+}
+
+func (e *Engine) turnsLocked() turns {
+	t := turns{projects: map[string]int{}, sessions: map[string]bool{}}
+	for _, sub := range e.subsByID {
+		if sub.evaluating {
+			t.add(sub)
+		}
+	}
+	return t
+}
+
+func (t turns) add(sub *Subscription) {
+	t.projects[sub.Route.ProjectID]++
+	t.sessions[sub.Route.SessionID] = true
+}
+
+func (t turns) allow(sub *Subscription) bool {
+	return sub.runnable() && !t.sessions[sub.Route.SessionID] && t.projects[sub.Route.ProjectID] < MaxConcurrentAgentPer
+}
+
+// takeTurns marks the subscriptions that may evaluate now, in turn.
+func (e *Engine) takeTurns() []*Subscription {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now, running := e.clock.Now(), e.turnsLocked()
+	var picked []*Subscription
+	first, n := e.nextTurn, len(e.order)
+	for i := range n {
 		idx := (first + i) % n
-		id := e.order[idx]
-		sub := e.subsByID[id]
-		if sub == nil || !sub.runnable() || sub.RetryAt.After(now) {
+		sub := e.subsByID[e.order[idx]]
+		if sub == nil || sub.RetryAt.After(now) || !running.allow(sub) {
 			continue
 		}
-		if perProject[sub.Route.ProjectID] >= MaxConcurrentAgentPer {
-			continue
-		}
-		perProject[sub.Route.ProjectID]++
-		picked = append(picked, id)
+		running.add(sub)
+		sub.evaluating = true
+		picked = append(picked, sub)
 		e.nextTurn = (idx + 1) % n
 	}
 	return picked
@@ -732,11 +825,11 @@ func (e *Engine) pickPendingLocked(now time.Time) []string {
 
 // runnable reports work that waits only for its turn or its retry time.
 func (s *Subscription) runnable() bool {
-	return s.PendingEval && !s.Registering && s.State != StateTerminal && s.State != StatePaused
+	return s.PendingEval && !s.Registering && s.State != StateTerminal && !s.Paused && !s.Full
 }
 
-// NextStep returns when the engine next has work, or false when only an advance
-// or a registration can bring it any.
+// NextStep returns when the engine next has work, or false when only an advance,
+// a registration or the end of an evaluation can bring it any.
 func (e *Engine) NextStep() (time.Time, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -750,8 +843,9 @@ func (e *Engine) NextStep() (time.Time, bool) {
 	if entry, ok := e.deadlines.Peek(); ok {
 		consider(entry.DueAt)
 	}
+	running := e.turnsLocked()
 	for _, sub := range e.subsByID {
-		if sub.runnable() {
+		if running.allow(sub) {
 			consider(sub.RetryAt)
 		}
 	}
@@ -790,6 +884,15 @@ func (s *Subscription) cloneForCandidate() *Subscription {
 		cp.DueAt = &d
 	}
 	return &cp
+}
+
+// end marks the subscription as ended and drops the working state that only its
+// evaluations need.
+func (s *Subscription) end(reason TerminalReason) {
+	s.State, s.Terminal = StateTerminal, reason
+	s.PendingEval = false
+	s.Position = NewPositionVector()
+	s.Multiset, s.Keyed, s.PendingOccRows = nil, nil, nil
 }
 
 // applyCandidateCommit publishes a durably-persisted candidate onto the live
@@ -892,61 +995,55 @@ func (e *Engine) CancelForRoute(ctx context.Context, caller RouteContext, handle
 	return e.Cancel(ctx, watchID)
 }
 
-// PauseForRoute pauses a live subscription owned by caller, persisting StatePaused.
+// PauseForRoute stops the evaluations of a live subscription owned by caller. It
+// keeps its place, so nothing that changes meanwhile is lost.
 func (e *Engine) PauseForRoute(ctx context.Context, caller RouteContext, handle string) error {
 	if caller.SessionID == "" || caller.OwnerID == "" {
 		return ErrAuthorityUnavailable
 	}
 	e.mu.Lock()
 	sub, ok := e.subsByHandle[handle]
-	if !ok || sub == nil || sub.State == StateTerminal || sub.Route.SessionID != caller.SessionID || sub.Route.OwnerID != caller.OwnerID {
-		e.mu.Unlock()
+	owned := ok && sub.State != StateTerminal && sub.Route.SessionID == caller.SessionID && sub.Route.OwnerID == caller.OwnerID
+	e.mu.Unlock()
+	if !owned {
 		return ErrAuthorityUnavailable
 	}
-	watchID := sub.WatchID
-	mode := sub.DeliveryMode
-	e.mu.Unlock()
-
-	if e.store != nil {
-		if err := e.store.UpdateControlAtomic(ctx, watchID, StatePaused, mode); err != nil {
-			return err
-		}
-	}
-	e.mu.Lock()
-	sub.State = StatePaused
-	sub.PendingEval = false
-	e.deadlines.Remove(watch.KindSubscriptionDue, watchID)
-	e.mu.Unlock()
-	return nil
+	return e.setPaused(ctx, sub, true)
 }
 
 // ResumeForRoute resumes a paused subscription owned by caller after rechecking
-// authority, persisting StateArmed and scheduling one evaluation.
+// authority, and schedules one evaluation.
 func (e *Engine) ResumeForRoute(ctx context.Context, caller RouteContext, handle string) error {
 	sub, err := e.AuthorizeHandle(ctx, caller, handle)
 	if err != nil {
 		return err
 	}
 	e.mu.Lock()
-	if sub.State == StateTerminal {
-		e.mu.Unlock()
+	ended := sub.State == StateTerminal
+	e.mu.Unlock()
+	if ended {
 		return ErrSubscriptionTerminal
 	}
-	watchID := sub.WatchID
-	mode := sub.DeliveryMode
-	e.mu.Unlock()
+	if err := e.setPaused(ctx, sub, false); err != nil {
+		return err
+	}
+	e.scheduled()
+	return nil
+}
 
+func (e *Engine) setPaused(ctx context.Context, sub *Subscription, paused bool) error {
 	if e.store != nil {
-		if err := e.store.UpdateControlAtomic(ctx, watchID, StateArmed, mode); err != nil {
+		if err := e.store.SetPaused(ctx, sub.WatchID, paused); err != nil {
 			return err
 		}
 	}
 	e.mu.Lock()
-	sub.State = StateArmed
-	sub.PendingEval = true
-	sub.HasExternalAdvance = true
-	e.mu.Unlock()
-	e.scheduled()
+	defer e.mu.Unlock()
+	sub.Paused = paused
+	if !paused {
+		sub.PendingEval = true
+		sub.HasExternalAdvance = true
+	}
 	return nil
 }
 
@@ -965,12 +1062,10 @@ func (e *Engine) SetDeliveryModeForRoute(ctx context.Context, caller RouteContex
 		e.mu.Unlock()
 		return ErrAuthorityUnavailable
 	}
-	watchID := sub.WatchID
-	state := sub.State
 	e.mu.Unlock()
 
 	if e.store != nil {
-		if err := e.store.UpdateControlAtomic(ctx, watchID, state, deliveryMode); err != nil {
+		if err := e.store.SetDeliveryMode(ctx, sub.WatchID, deliveryMode); err != nil {
 			return err
 		}
 	}
@@ -980,9 +1075,17 @@ func (e *Engine) SetDeliveryModeForRoute(ctx context.Context, caller RouteContex
 	return nil
 }
 
-// Arbiter returns the presentation arbiter wired into this engine.
-func (e *Engine) Arbiter() PresentationArbiter {
-	return e.arbiter
+// LiveHandles lists the live subscriptions of a session in the order they began.
+func (e *Engine) LiveHandles(sessionID string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var handles []string
+	for _, id := range e.order {
+		if sub := e.subsByID[id]; sub != nil && sub.Route.SessionID == sessionID {
+			handles = append(handles, sub.Handle)
+		}
+	}
+	return handles
 }
 
 func opaquePositionToken(pos PositionVector, evalID int64) string {

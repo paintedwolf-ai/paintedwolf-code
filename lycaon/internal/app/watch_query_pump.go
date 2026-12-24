@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
@@ -26,9 +28,11 @@ type watchQueryPump struct {
 	engine    *queryengine.Engine
 	store     *queryengine.SQLStore
 	evaluator *appWatchQueryEvaluator
+	arbiter   *queryengine.SQLDeliveryArbiter
 	hub       events.ReplayHub
 	wake      chan struct{}
 	sequence  int64
+	running   sync.WaitGroup
 }
 
 func (p *watchQueryPump) signal() {
@@ -41,6 +45,9 @@ func (p *watchQueryPump) signal() {
 // Run steps the engine until ctx ends. A lost event subscription ends the run;
 // the next one counts every observed store as changed, since events were missed.
 func (p *watchQueryPump) Run(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer p.running.Wait()
+	defer stop()
 	var observed <-chan wire.EventEnvelope
 	if p.hub != nil {
 		ch, unsubscribe, err := p.hub.Subscribe(ctx, events.Subscription{
@@ -71,6 +78,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 			if !ok {
 				return errWatchEventsClosed
 			}
+			p.forgetDeleted(event)
 			p.observe(observedStoresForEvent(event.Topic))
 		case <-p.wake:
 			if err := p.drainAndStep(ctx); err != nil {
@@ -89,9 +97,23 @@ func (p *watchQueryPump) observe(stores []string) {
 	}
 }
 
+// forgetDeleted drops what the engine holds for a deleted session. A missed
+// event leaves subscriptions that the store ends at their next write.
+func (p *watchQueryPump) forgetDeleted(event wire.EventEnvelope) {
+	if event.Topic != wire.EventTopicSession {
+		return
+	}
+	var session wire.SessionEvent
+	if json.Unmarshal(event.Data, &session) != nil || session.Action != wire.SessionEventActionDeleted {
+		return
+	}
+	p.engine.ForgetSession(session.ID)
+	p.arbiter.ForgetSession(session.ID)
+}
+
 func (p *watchQueryPump) step(ctx context.Context) {
 	p.engine.StepDueDeadlines(ctx)
-	p.engine.StepScheduler(ctx)
+	p.engine.StartEvaluations(ctx, &p.running)
 }
 
 func (p *watchQueryPump) drainAndStep(ctx context.Context) error {

@@ -25,6 +25,11 @@ type GuardFacts struct {
 	// inside tx (including pending terminal outcome deliveries). Required for
 	// workers_idle; nil returns ErrGuardUnavailable.
 	WorkerCycleIsIdle func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error)
+	// ResultCarriesOn reports, inside tx, whether the worker of each finished
+	// job works on by itself, so nothing waits on that result. A job absent
+	// from the answer has not finished. Required for worker tasks; nil returns
+	// ErrGuardUnavailable.
+	ResultCarriesOn func(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]bool, error)
 	// HasPendingUserInput reports whether user input is waiting to be handled
 	// in sessionID, as tx sees it. Required for user_input; nil returns
 	// ErrGuardUnavailable.

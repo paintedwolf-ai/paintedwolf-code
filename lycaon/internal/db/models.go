@@ -607,8 +607,6 @@ type EventLog struct {
 	RequirementState sql.NullString `json:"requirement_state"`
 	Reason           sql.NullString `json:"reason"`
 	PayloadJson      string         `json:"payload_json"`
-	IsVerification   int64          `json:"is_verification"`
-	AuditReferenced  int64          `json:"audit_referenced"`
 	CreatedAt        string         `json:"created_at"`
 }
 
@@ -620,15 +618,6 @@ type EventLogAudience struct {
 type EventLogEpochs struct {
 	Epoch     string `json:"epoch"`
 	CreatedAt string `json:"created_at"`
-}
-
-type EventLogSeen struct {
-	Epoch          string `json:"epoch"`
-	Kind           string `json:"kind"`
-	TaskIDKey      string `json:"task_id_key"`
-	Round          int64  `json:"round"`
-	SourceRecordID string `json:"source_record_id"`
-	GlobalSeq      int64  `json:"global_seq"`
 }
 
 type EventLogState struct {
@@ -1343,6 +1332,18 @@ type ModelOutputs struct {
 	FinishReason      string `json:"finish_reason"`
 	CreatedAt         string `json:"created_at"`
 	SettledAt         string `json:"settled_at"`
+}
+
+type OwedResults struct {
+	SessionID  string         `json:"session_id"`
+	Kind       string         `json:"kind"`
+	SourceID   string         `json:"source_id"`
+	Attempt    int64          `json:"attempt"`
+	OpenedAt   string         `json:"opened_at"`
+	StartsTurn int64          `json:"starts_turn"`
+	ClosedAt   sql.NullString `json:"closed_at"`
+	ClosedBy   sql.NullString `json:"closed_by"`
+	ClosedRef  sql.NullString `json:"closed_ref"`
 }
 
 type PendingCheckpointScopes struct {
@@ -2516,6 +2517,8 @@ type Turns struct {
 	UpdatedAt       string         `json:"updated_at"`
 	CompletedAt     sql.NullString `json:"completed_at"`
 	ProgressedAt    string         `json:"progressed_at"`
+	StoppedBy       string         `json:"stopped_by"`
+	LossRecovered   int64          `json:"loss_recovered"`
 }
 
 type VaultUnlocks struct {
@@ -2619,18 +2622,6 @@ type WatchMatches struct {
 	ReceiptHandle      sql.NullString `json:"receipt_handle"`
 }
 
-type WatchPresentationClaims struct {
-	ClaimID              string         `json:"claim_id"`
-	SessionID            string         `json:"session_id"`
-	WorkerJobID          sql.NullString `json:"worker_job_id"`
-	DestinationScope     string         `json:"destination_scope"`
-	ProducerOccurrenceID string         `json:"producer_occurrence_id"`
-	ClaimKind            string         `json:"claim_kind"`
-	State                string         `json:"state"`
-	ReceiptID            string         `json:"receipt_id"`
-	CreatedAt            string         `json:"created_at"`
-}
-
 type WatchProjectSequences struct {
 	ProjectID string `json:"project_id"`
 	Sequence  int64  `json:"sequence"`
@@ -2645,6 +2636,7 @@ type WatchQueryDeliveries struct {
 	OwnerID               string         `json:"owner_id"`
 	VisibilityFingerprint string         `json:"visibility_fingerprint"`
 	EnvelopeJson          string         `json:"envelope_json"`
+	RowBytes              int64          `json:"row_bytes"`
 	CreatedAt             string         `json:"created_at"`
 	OfferedAt             sql.NullString `json:"offered_at"`
 	ShownAt               sql.NullString `json:"shown_at"`
@@ -2686,6 +2678,8 @@ type WatchQuerySubscriptions struct {
 	ExpiresAt              string `json:"expires_at"`
 	Standing               int64  `json:"standing"`
 	State                  string `json:"state"`
+	Paused                 int64  `json:"paused"`
+	Held                   int64  `json:"held"`
 	TerminalReason         string `json:"terminal_reason"`
 	PositionJson           string `json:"position_json"`
 	Complete               int64  `json:"complete"`
@@ -3015,18 +3009,6 @@ type WorkerResultDispositions struct {
 	ShelveReason         string         `json:"shelve_reason"`
 	ChangedAt            sql.NullString `json:"changed_at"`
 	CriteriaOutcomesJson string         `json:"criteria_outcomes_json"`
-}
-
-type WorkerResultNotices struct {
-	MessageID string `json:"message_id"`
-	ResultID  string `json:"result_id"`
-}
-
-type WorkerResultPresentations struct {
-	ResultID string         `json:"result_id"`
-	OutputID sql.NullString `json:"output_id"`
-	NoticeID string         `json:"notice_id"`
-	LeaseID  string         `json:"lease_id"`
 }
 
 type WorkerResults struct {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -28,6 +29,15 @@ type serializedSubFields struct {
 	paramsJSON, attachedJSON, onJSON, keysJSON string
 	posJSON, msJSON, keyedJSON, pendingJSON    string
 	expiresAt, normalized, now                 string
+}
+
+// countsWithinOneBoot reports whether key is a store in memory. Its revision
+// starts again with the host, so a stored one would outrank every later read.
+func countsWithinOneBoot(analysis *sqlshape.Analysis, key StoreKey) bool {
+	return analysis != nil && slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
+		return input.Contract == sqlshape.ContractObserved &&
+			key == StoreKey{Database: input.Database, Store: input.Store, Table: input.Table}
+	})
 }
 
 func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
@@ -64,6 +74,9 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 
 	posList := make([]persistedPositionEntry, 0, len(sub.Position.Entries))
 	for k, rev := range sub.Position.Entries {
+		if countsWithinOneBoot(sub.Analysis, k) {
+			continue
+		}
 		posList = append(posList, persistedPositionEntry{Database: k.Database, Store: k.Store, Table: k.Table, Revision: rev})
 	}
 	b, err = json.Marshal(posList)
@@ -131,7 +144,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 //     from Rows, DeliveredCount reflects only actual rows, CompactedCount
 //     records how many rows were compacted, and occurrence keys are preserved
 //     separately in OccurrenceKeys.
-func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, retained RetainedBodyStore) (DeliveryEnvelope, error) {
+func prepareEnvelopeForPersistence(ctx context.Context, tx Execer, env DeliveryEnvelope, retained RetainedBodyStore) (DeliveryEnvelope, error) {
 	out := env
 	if len(env.Rows) == 0 {
 		return out, nil
@@ -165,7 +178,7 @@ func prepareEnvelopeForPersistence(ctx context.Context, env DeliveryEnvelope, re
 		if retained == nil {
 			return DeliveryEnvelope{}, ErrRetainedStoreRequired
 		}
-		refHandle, err := retained.StoreRetainedRows(ctx, env.WatchID, env.PresentationID, persistableRows, env.DeliveredAt.Add(RetainedRowsLifetime))
+		refHandle, err := retained.StoreRetainedRows(ctx, tx, env.WatchID, env.PresentationID, persistableRows, env.DeliveredAt.Add(RetainedRowsLifetime))
 		if err != nil {
 			return DeliveryEnvelope{}, err
 		}
@@ -192,7 +205,7 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 		&repeatInt, &sub.DeliveryMode, &expiresRaw, &standingInt, &stateStr, &termStr,
 		&posRaw, &completeInt, &armedInt, &msRaw, &keyedRaw, &digestHex,
 		&sub.OccurrenceEpoch, &sub.ExaminedThrough, &sub.DeliveredThrough, &pendingRaw,
-		&sub.ConsecutiveSQLFailures, &sub.ContentionRetryIdx, &anchorRaw, &sub.LastEvalID, &sub.LastBootID,
+		&sub.ConsecutiveSQLFailures, &sub.ContentionRetryIdx, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &sub.Paused,
 	}
 	if err := rows.Scan(dest...); err != nil {
 		return nil, fmt.Errorf("scan subscription: %w", err)

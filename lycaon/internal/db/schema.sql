@@ -1543,7 +1543,14 @@ CREATE TABLE IF NOT EXISTS turns (
     -- When the turn last did durable work: its start, a checkpoint, or its
     -- finish. Recovery and resume fence the head without moving it, so an
     -- abandoned turn clock stops where the work stopped.
-    progressed_at TEXT NOT NULL
+    progressed_at TEXT NOT NULL,
+    -- What stopped an interrupted turn; '' when it was something else or is not known.
+    stopped_by TEXT NOT NULL DEFAULT '' CHECK (stopped_by = '' OR stopped_by IN (
+        -- values:internal/session/store.TurnStop
+        'person', 'app_exit', 'app_loss'
+    )),
+    -- 1 once the turn was recovered from an app that ended without exiting.
+    loss_recovered INTEGER NOT NULL DEFAULT 0 CHECK (loss_recovered IN (0, 1))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_turns_session_created
@@ -6560,29 +6567,6 @@ CREATE TABLE watch_session_state (
     queued_wake_batch_id TEXT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE watch_presentation_claims (
-    claim_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
-    producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
-    claim_kind TEXT NOT NULL CHECK (claim_kind IN (
-        -- values:internal/watch.PresentationKind
-        'direct_wait', 'watch_evidence', 'collected_frame', 'fallback_kick'
-    )),
-    state TEXT NOT NULL CHECK (state IN (
-        -- codegen:WatchPresentationState:start
-        'queued', 'admitted'
-        -- codegen:WatchPresentationState:end
-    )),
-    receipt_id TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    UNIQUE (session_id, destination_scope, producer_occurrence_id)
-) STRICT;
-
-CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
-CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
-
 -- Home submissions: the reserved project, chat and first prompt of each launch.
 CREATE TABLE IF NOT EXISTS home_starts (
     launch_id TEXT PRIMARY KEY,
@@ -6805,25 +6789,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_session_token
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_pending
     ON mid_turn_note_repairs(session_id) WHERE status = 'pending';
 
--- Only the originating transcript row can present a staged notice.
-CREATE TABLE worker_result_notices (
-    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-    result_id TEXT NOT NULL UNIQUE REFERENCES worker_results(id) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID;
-
--- Route identifiers survive pruning of the input history and wait lease.
-CREATE TABLE worker_result_presentations (
-    result_id TEXT PRIMARY KEY REFERENCES worker_results(id) ON DELETE CASCADE,
-    output_id TEXT REFERENCES model_outputs(id) ON DELETE SET NULL,
-    notice_id TEXT NOT NULL DEFAULT '',
-    lease_id TEXT NOT NULL DEFAULT '',
-    CHECK ((notice_id != '') != (lease_id != ''))
-) STRICT, WITHOUT ROWID;
-CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
-
 -- Unified durable event store across all sessions. Internal global_seq is the
--- single stable private occurrence identity used by retention and
--- delivery; it never leaves the host.
+-- single stable private occurrence identity used by delivery; it never leaves
+-- the host. An event lives as long as a session that may read it.
 CREATE TABLE IF NOT EXISTS event_log_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     epoch TEXT NOT NULL CHECK (epoch != ''),
@@ -6849,8 +6817,6 @@ CREATE TABLE IF NOT EXISTS event_log (
     requirement_state TEXT,
     reason TEXT,
     payload_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(payload_json)),
-    is_verification INTEGER NOT NULL DEFAULT 0 CHECK (is_verification IN (0, 1)),
-    audit_referenced INTEGER NOT NULL DEFAULT 0 CHECK (audit_referenced IN (0, 1)),
     created_at TEXT NOT NULL
 ) STRICT;
 
@@ -6872,6 +6838,11 @@ CREATE TABLE IF NOT EXISTS event_log_audience (
 
 CREATE INDEX IF NOT EXISTS idx_event_log_audience_session
     ON event_log_audience(session_id, global_seq);
+CREATE TRIGGER IF NOT EXISTS event_log_ends_with_its_audience AFTER DELETE ON event_log_audience
+WHEN NOT EXISTS (SELECT 1 FROM event_log_audience WHERE global_seq = OLD.global_seq)
+BEGIN
+    DELETE FROM event_log WHERE global_seq = OLD.global_seq;
+END;
 
 -- Distinct opaque visible_epoch per (session_id, ledger_epoch, basis_key),
 -- where basis_key is derived dynamically from the catalog's permission kinds.
@@ -6896,18 +6867,6 @@ CREATE TABLE IF NOT EXISTS event_log_visible_seq (
 CREATE INDEX IF NOT EXISTS idx_event_log_visible_seq_global
     ON event_log_visible_seq(global_seq);
 
--- Durable idempotency record surviving settled-row pruning so a repeated
--- producer callback after eviction never re-inserts or widens visibility.
-CREATE TABLE IF NOT EXISTS event_log_seen (
-    epoch TEXT NOT NULL CHECK (epoch != ''),
-    kind TEXT NOT NULL CHECK (kind != ''),
-    task_id_key TEXT NOT NULL DEFAULT '',
-    round INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),
-    source_record_id TEXT NOT NULL CHECK (source_record_id != ''),
-    global_seq INTEGER NOT NULL CHECK (global_seq > 0),
-    PRIMARY KEY (epoch, kind, task_id_key, round, source_record_id)
-) STRICT, WITHOUT ROWID;
-
 -- Durable private global high-water marks captured once at actual task start
 -- and actual task settlement inside the owning transactions.
 CREATE TABLE IF NOT EXISTS task_event_watermarks (
@@ -6923,8 +6882,8 @@ CREATE TABLE IF NOT EXISTS task_event_watermarks (
 CREATE INDEX IF NOT EXISTS idx_task_event_watermarks_session
     ON task_event_watermarks(session_id);
 
--- Per-visible-epoch captured high-water bounds so pruning never alters
--- started_seq or settled_seq within a visibility basis.
+-- Per-visible-epoch captured high-water bounds, so started_seq and settled_seq
+-- stay what they were within a visibility basis.
 CREATE TABLE IF NOT EXISTS task_visible_watermarks (
     task_id TEXT NOT NULL CHECK (task_id != ''),
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -6963,6 +6922,35 @@ CREATE INDEX IF NOT EXISTS idx_worker_decision_log_child
 CREATE INDEX IF NOT EXISTS idx_worker_decision_log_job
     ON worker_decision_log(job_id, created_at);
 
+-- One finished result a session has not been shown. The row opens with the
+-- fact and closes with the message that shows it; the result itself stays in
+-- its own record.
+CREATE TABLE owed_results (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/owedresults.Kind
+        'worker_result', 'worker_question', 'scan', 'process'
+    )),
+    source_id TEXT NOT NULL CHECK (source_id != ''),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    opened_at TEXT NOT NULL,
+    -- 0 for a command's end and for a row an upgrade or a rewind left owed: only
+    -- a turn that starts for another reason shows it.
+    starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
+    closed_at TEXT,
+    closed_by TEXT CHECK (closed_by IN (
+        -- values:internal/owedresults.ClosedBy
+        'opening', 'wait', 'read', 'subscription'
+    )),
+    -- The message or response that showed the result.
+    closed_ref TEXT CHECK (closed_ref != ''),
+    PRIMARY KEY (session_id, kind, source_id, attempt),
+    CHECK ((closed_at IS NULL) = (closed_by IS NULL) AND (closed_at IS NULL) = (closed_ref IS NULL))
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;
+CREATE INDEX idx_owed_results_closed_ref ON owed_results(session_id, closed_ref) WHERE closed_ref IS NOT NULL;
+
 -- Transactional revision tracking and durable wake work for query subscriptions.
 CREATE TABLE IF NOT EXISTS watch_table_revisions (
     table_name TEXT PRIMARY KEY CHECK (table_name != ''),
@@ -6987,7 +6975,7 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     handle TEXT NOT NULL CHECK (handle != ''),
     invocation_id TEXT NOT NULL DEFAULT '',
     project_id TEXT NOT NULL CHECK (project_id != ''),
-    session_id TEXT NOT NULL DEFAULT '',
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     owner_id TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
@@ -7008,7 +6996,10 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN ('collect', 'wake')),
     expires_at TEXT NOT NULL DEFAULT '',
     standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
-    state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'paused', 'terminal')),
+    state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'terminal')),
+    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    -- Set when a turn was held back because the session has too much unread.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
     terminal_reason TEXT NOT NULL DEFAULT '',
     position_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(position_json)),
     complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
@@ -7029,10 +7020,11 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_project ON watch_query_subscriptions(project_id, state);
+CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_session ON watch_query_subscriptions(session_id);
 
 CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
     handle TEXT PRIMARY KEY CHECK (handle != ''),
-    watch_id TEXT NOT NULL CHECK (watch_id != ''),
+    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
     body_json TEXT NOT NULL CHECK (json_valid(body_json)),
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -7049,6 +7041,7 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
     owner_id TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
     envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    row_bytes INTEGER NOT NULL DEFAULT 0 CHECK (row_bytes >= 0),
     created_at TEXT NOT NULL,
     -- Null until the engine offered it to its reader.
     offered_at TEXT,
@@ -7060,5 +7053,6 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_deliveries(handle, id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_unread ON watch_query_deliveries(session_id) WHERE shown_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;

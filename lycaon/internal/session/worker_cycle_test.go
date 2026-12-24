@@ -255,36 +255,7 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 	}
 }
 
-func TestShouldNudgeCoordinatorLoopAfterWorkerTask(t *testing.T) {
-	ctx := context.Background()
-	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
-	dir := t.TempDir()
-	parent := "parent-1"
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
-
-	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, "") {
-		t.Fatal("expected true when worker cycle is idle")
-	}
-
-	jobID, err := q.Enqueue(ctx, api.WorkerTask{
-		ParentSessionID: parent,
-		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "implementer",
-		Prompt:    "work",
-		Brief:     "fixture",
-	})
-	testutil.FailErr(t, "Enqueue", err)
-
-	if mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, "") {
-		t.Fatal("expected false while jobs pending without completing job id")
-	}
-	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, jobID) {
-		t.Fatal("expected true when excluding completing job before queue.Complete")
-	}
-}
-
-func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteWakesWithSiblingPending(t *testing.T) {
+func TestFinishedWriterLeavesCycleBusyWhileSiblingPending(t *testing.T) {
 	ctx := context.Background()
 	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
 	dir := t.TempDir()
@@ -311,43 +282,8 @@ func TestShouldNudgeCoordinatorLoopAfterWorkerTaskWriteWakesWithSiblingPending(t
 	})
 	testutil.FailErr(t, "Enqueue write B", err)
 
-	// I23 / D20: A completed write worker wakes the coordinator regardless of
-	// sibling activity, while ParentSessionWorkerCycleIdle stays false.
-	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, writeA) {
-		t.Fatal("expected true for write worker wake even while sibling write is pending")
-	}
 	if idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(ctx, qReads, testdbseed.DefaultProjectID, parent, writeA); err != nil || idle {
 		t.Fatalf("ParentSessionWorkerCycleIdle = (%v, %v), want (false, nil)", idle, err)
-	}
-}
-
-func TestShouldNudgeCoordinatorLoopAfterWorkerTaskPerJobWakeWhileSiblingsInFlight(t *testing.T) {
-	ctx := context.Background()
-	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "parent-1")
-	dir := t.TempDir()
-	parent := "parent-1"
-	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
-
-	jobA, err := q.Enqueue(ctx, api.WorkerTask{
-		ParentSessionID: parent,
-		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "path-explorer",
-		Prompt:    "a",
-		Brief:     "fixture",
-	})
-	testutil.FailErr(t, "Enqueue A", err)
-	_, err = q.Enqueue(ctx, api.WorkerTask{
-		ParentSessionID: parent,
-		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		AgentType: "repo-researcher",
-		Prompt:    "b",
-		Brief:     "fixture",
-	})
-	testutil.FailErr(t, "Enqueue B", err)
-
-	if !mgr.Workers.State.ShouldNudge(ctx, parent, testdbseed.DefaultProjectID, jobA) {
-		t.Fatal("expected true for per-job wake while sibling job still pending")
 	}
 }
 

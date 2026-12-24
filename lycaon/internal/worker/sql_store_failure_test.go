@@ -160,9 +160,9 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	}
 	projection := &partialSummarySink{}
 	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: q.reads, Summaries: projection})
-	in, ok := outcomes.TaskByID(id)
-	if !ok {
-		t.Fatal("missing failed task")
+	in, ok, err := outcomes.TaskByID(t.Context(), id)
+	if err != nil || !ok {
+		t.Fatalf("missing failed task: %v", err)
 	}
 	testutil.FailErr(t, "project failed result", outcomes.ProjectFailure(t.Context(), in, errors.New("fixture provider unavailable")))
 	if projection.last.Status != "failed" || !strings.Contains(projection.last.Report.Brief, "second committed observation") {

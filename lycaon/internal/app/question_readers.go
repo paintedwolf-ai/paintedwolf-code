@@ -42,6 +42,7 @@ func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Rea
 	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle:   workeroutcomes.TxWorkerCycleIsIdle,
+		ResultCarriesOn:     resultCarriesOn,
 		HasPendingUserInput: pendingUserInput,
 	}
 	return func(reach recordrelations.Reach, readers *recordrelations.Readers) {
@@ -59,6 +60,20 @@ func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Rea
 			}, nil
 		})
 	}
+}
+
+// resultCarriesOn reports of each finished job whether its worker works on by
+// itself, from the derivation that decides the coordinator's own wake.
+func resultCarriesOn(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]bool, error) {
+	standings, err := workeroutcomes.ResultStandings(ctx, tx, jobIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(standings))
+	for jobID, standing := range standings {
+		out[jobID] = standing.CarriesOn()
+	}
+	return out, nil
 }
 
 // pendingUserInput reports whether the session's governing run awaits the user.

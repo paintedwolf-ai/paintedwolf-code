@@ -43,13 +43,6 @@ const (
 	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
 )
 
-// WorkerResultStatusReactable reports whether a terminal result wakes the
-// coordinator. A result that declares no status wakes it too.
-func WorkerResultStatusReactable(status string) bool {
-	status = strings.TrimSpace(status)
-	return status == "" || WorkerSummaryStatus(status).IsReactable()
-}
-
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
 	SharedContext string             `json:"shared_context,omitempty"`
@@ -302,10 +295,15 @@ type OverlayRejectOutcome struct {
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
 	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
-	// Worker and WorkerStoppedWithWorkLeft report when the worker whose result
-	// was rejected is stopped with work left (P32).
+	ResultWorkerState
+}
+
+// ResultWorkerState tells a coordinator that acted on a result whether its worker stopped before
+// finishing. WorkerStateUnavailable means that the worker could not be read.
+type ResultWorkerState struct {
 	Worker                    string `json:"worker,omitempty"`
 	WorkerStoppedWithWorkLeft bool   `json:"worker_stopped_with_work_left,omitempty"`
+	WorkerStateUnavailable    bool   `json:"worker_state_unavailable,omitempty"`
 }
 
 // WorkspaceNotClonableReason says why a worker branch cannot clone its source.

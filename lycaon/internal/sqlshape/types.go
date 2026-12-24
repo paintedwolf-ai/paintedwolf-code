@@ -46,6 +46,9 @@ var allTransitions = []Transition{
 	TransitionBecameNonEmpty,
 }
 
+// Known reports whether t is a transition that a watch can select.
+func (t Transition) Known() bool { return slices.Contains(allTransitions, t) }
+
 // defaultKeylessTransitions is the default set when --key is omitted in change mode.
 var defaultKeylessTransitions = []Transition{
 	TransitionAdded,
@@ -139,6 +142,9 @@ const (
 	RefusalUnstableOrder         RefusalReason = "unstable_order"
 	RefusalTransitionKey         RefusalReason = "transition_key"
 	RefusalBudget                RefusalReason = "budget"
+	// RefusalUnsettledInputs refuses a registration whose sources changed during
+	// every read of its first answer.
+	RefusalUnsettledInputs RefusalReason = "unsettled_inputs"
 )
 
 // refusalPrecedence orders overlapping refusals, first match wins.
@@ -171,10 +177,8 @@ var refusalPrecedence = []RefusalReason{
 	RefusalUnstableOrder,
 	RefusalTransitionKey,
 	RefusalBudget,
+	RefusalUnsettledInputs,
 }
-
-// RefusalReasons lists every refusal in precedence order.
-func RefusalReasons() []RefusalReason { return slices.Clone(refusalPrecedence) }
 
 // RefusalRank returns the precedence rank of r (lower wins).
 func RefusalRank(r RefusalReason) int {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -82,16 +84,22 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		}
 		return b.security.Matcher.RedactString(c, s), nil
 	})
-	if _, err := strictStore.StoreRetainedRows(ctx, "w-1", "r-1", []queryengine.Row{{
+	if _, err := strictStore.StoreRetainedRows(ctx, store, "w-1", "r-1", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("ghp_1234567890abcdefghijklmnopqrstuvwxyz1234")},
 		Persistable: true,
 	}}, time.Now().UTC().Add(time.Hour)); !errors.Is(err, queryengine.ErrScreeningUnavailable) {
 		t.Fatalf("expected ErrScreeningUnavailable when Matcher is nil, got %v", err)
 	}
 
+	testutil.FailErr(t, "store the subscription whose rows are kept", queryengine.NewSQLStore(store).RegisterAtomic(ctx, &queryengine.Subscription{
+		WatchID: "w-1", Handle: "w_1", State: queryengine.StateArmed,
+		Route:    queryengine.RouteContext{ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID},
+		Request:  sqlshape.AnalyzeRequest{SQL: "SELECT 1", Mode: sqlshape.ModeSatisfied},
+		Analysis: &sqlshape.Analysis{NormalizedSQL: "SELECT 1", Mode: sqlshape.ModeSatisfied},
+	}, nil))
 	b.security.Matcher = matcher
 	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
-	rh, err := strictStore.StoreRetainedRows(ctx, "w-1", "r-2", []queryengine.Row{{
+	rh, err := strictStore.StoreRetainedRows(ctx, store, "w-1", "r-2", []queryengine.Row{{
 		Values:      []sqlshape.ParamValue{sqlshape.TextParam("token=" + secret)},
 		Persistable: true,
 	}}, time.Now().UTC().Add(time.Hour))
@@ -153,5 +161,19 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	cancelNow()
 	if _, err := b.resolveLiveWatchRouteForBase(canceledCtx, baseRoute); !errors.Is(err, queryengine.ErrAuthorityOutage) {
 		t.Fatalf("expected ErrAuthorityOutage on canceled DB lookup, got %v", err)
+	}
+}
+
+// The hashes a watch keeps are compared after a restart, so their key stays.
+func TestTheWatchKeyOutlivesTheHost(t *testing.T) {
+	directory := t.TempDir()
+	first, err := (&watchKeys{directory: directory}).HostWatchKey(t.Context())
+	testutil.FailErr(t, "first host", err)
+	second, err := (&watchKeys{directory: directory}).HostWatchKey(t.Context())
+	testutil.FailErr(t, "second host", err)
+	other, err := (&watchKeys{directory: t.TempDir()}).HostWatchKey(t.Context())
+	testutil.FailErr(t, "another profile", err)
+	if !slices.Equal(first, second) || slices.Equal(first, other) {
+		t.Fatal("the key does not belong to the profile")
 	}
 }

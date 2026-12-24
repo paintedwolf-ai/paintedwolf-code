@@ -172,10 +172,9 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
 				cursors[decisionStatusCursorKey(handle)] = decisionStatusOpen
 				out = append(out, MatchInput{
-					SourceKind:        "worker_decision_needed",
-					OccurrenceID:      occ,
-					Outcome:           awaitstore.OutcomeNeedsDecision,
-					ClaimPresentation: true,
+					SourceKind:   "worker_decision_needed",
+					OccurrenceID: occ,
+					Outcome:      awaitstore.OutcomeNeedsDecision,
 					Evidence: map[string]any{
 						"kind":            "worker_decision_needed",
 						"worker":          handle,
@@ -329,7 +328,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
 				continue
 			}
-			_, ok, rErr := recordObservation(ctx, s, reg.WatchID, MatchInput{
+			_, ok, rErr := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 				SourceKind:   cond.Kind,
 				OccurrenceID: occ,
 				Outcome:      awaitstore.OutcomeNeedsDecision,
@@ -342,7 +341,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 					"blocker_class":   string(req.BlockerClass),
 					"decision_status": decisionStatusOpen,
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}, &PresentationDecision{})
+			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen})
 			if rErr != nil {
 				return claimedAny, rErr
 			}
@@ -397,7 +396,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if outcome == "" {
 						return false, fmt.Errorf("watch: worker event outcome required for %s", occ)
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+					if _, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 						SourceKind:   "next_worker_done",
 						OccurrenceID: occ,
 						Outcome:      outcome,
@@ -409,7 +408,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"status":  ev.Status,
 							"summary": ev.Summary,
 						},
-					}); err != nil {
+					}, nil); err != nil {
 						return claimed, err
 					} else if ok {
 						claimed = true
@@ -422,7 +421,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if failOcc == "" {
 						failOcc = "worker_failed:" + ev.JobID
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+					if _, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 						SourceKind:   "worker_failed",
 						OccurrenceID: failOcc,
 						Outcome:      awaitstore.OutcomeFailed,
@@ -432,7 +431,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"job_id":  ev.JobID,
 							"summary": ev.Summary,
 						},
-					}); err != nil {
+					}, nil); err != nil {
 						return claimed, err
 					} else if ok {
 						claimed = true
@@ -488,11 +487,6 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	return ok, err
 }
 
-func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (bool, error) {
-	_, ok, err := recordObservation(ctx, s, watchID, input, nil, &PresentationDecision{})
-	return ok, err
-}
-
 // RecordScanDone delivers a finished code scan to matching live watches in sessionID.
 func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanDoneFact) (bool, error) {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(scan.ScanID) == "" {
@@ -515,7 +509,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		if !hasScan {
 			continue
 		}
-		ok, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+		_, ok, rErr := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
 			Outcome:      awaitstore.OutcomeSatisfied,
@@ -526,7 +520,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 				"categories":     scan.Categories,
 				"findings_count": scan.FindingsCount,
 			},
-		})
+		}, nil)
 		if rErr != nil {
 			return claimed, rErr
 		}

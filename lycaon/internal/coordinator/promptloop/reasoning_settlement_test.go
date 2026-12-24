@@ -38,7 +38,7 @@ func TestSettlementPreservesReasoningAndPresentationBoundaries(t *testing.T) {
 			messages := store.NewSQL(db)
 			sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
-			execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+			execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, messages.DB(), sess.ID, string(store.TurnOriginUser))}})
 			testutil.FailErr(t, "begin turn", err)
 			message := api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, CreatedAt: time.Now().UTC()}
 			testutil.FailErr(t, "append placeholder", messages.Transcript.AppendMessages(ctx, sess.ID, message))

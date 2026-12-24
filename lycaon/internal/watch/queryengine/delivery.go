@@ -26,6 +26,10 @@ var ErrAuthorityRevoked = errors.New("subscription authority revoked")
 // errRelationRemoved is the revocation of a statement whose relation is gone.
 var errRelationRemoved = fmt.Errorf("%w: relation removed", ErrAuthorityRevoked)
 
+// ErrVisibilityChanged is returned when the fires that wait were captured under
+// another visibility than their reader has now.
+var ErrVisibilityChanged = errors.New("waiting fires were captured under another visibility")
+
 // ErrScreeningUnavailable is returned when secret screening authority is
 // missing; persistable rows must never be retained unscreened.
 var ErrScreeningUnavailable = errors.New("secret screening authority unavailable")
@@ -58,8 +62,8 @@ func (e *Engine) readmit(ctx context.Context, route RouteContext, req sqlshape.A
 	}
 }
 
-// buildEnvelope describes one fire with every row it is about. The caller
-// commits it together with the evaluation that produced it.
+// buildEnvelope describes one fire with the rows it is about, as many as fit. The
+// caller commits it together with the evaluation that produced it.
 func (e *Engine) buildEnvelope(
 	sub *Subscription,
 	snap EvalSnapshot,
@@ -69,7 +73,16 @@ func (e *Engine) buildEnvelope(
 	overflow *OverflowNotice,
 	causalSet []string,
 ) DeliveryEnvelope {
+	told, size := fittingRows(rows)
+	var columns []string
+	if told > 0 {
+		columns = snap.Columns
+	}
+	total := len(rows)
+	rows = rows[:told]
 	return DeliveryEnvelope{
+		RowBytes:              size,
+		OmittedCount:          total - told,
 		Handle:                sub.Handle,
 		WatchID:               sub.WatchID,
 		StatementHash:         sub.StatementHash,
@@ -77,10 +90,11 @@ func (e *Engine) buildEnvelope(
 		Reason:                reason,
 		PositionToken:         opaquePositionToken(snap.Position, sub.LastEvalID),
 		Complete:              snap.Complete,
-		TotalCount:            len(rows),
+		TotalCount:            total,
 		DeliveredCount:        len(rows),
 		Change:                change,
 		Overflow:              overflow,
+		Columns:               columns,
 		Rows:                  rows,
 		Untrusted:             slices.ContainsFunc(rows, func(r Row) bool { return r.Untrusted }),
 		VisibilityFingerprint: sub.Route.VisibilityFingerprint,
@@ -121,33 +135,74 @@ func (e *Engine) prepareDelivery(ctx context.Context, sub *Subscription, env Del
 	return env, true, nil
 }
 
-// withholdNarrowed drops the rows of a fire captured under a wider visibility.
-// A live subscription evaluates again; one that has ended says that its basis
-// changed.
+// withholdNarrowed keeps back a fire captured under another visibility. A live
+// subscription evaluates again and replaces it; one that has ended says that its
+// basis changed.
 func (e *Engine) withholdNarrowed(ctx context.Context, sub *Subscription, env DeliveryEnvelope, route RouteContext) (DeliveryEnvelope, bool, error) {
-	e.mu.Lock()
-	ended := sub.State == StateTerminal
-	e.mu.Unlock()
-	if !ended {
-		if err := e.withdraw(ctx, env); err != nil {
-			return env, false, err
-		}
-		e.mu.Lock()
-		sub.PendingEval = true
-		sub.PendingVisReason = VisReadGrantChanged
-		sub.PendingNewRoute = &route
-		e.mu.Unlock()
-		e.scheduled()
+	if e.reconsider(sub) {
 		return env, false, nil
 	}
-	if err := e.dropRows(ctx, env); err != nil {
-		return env, false, err
+	notice := basisChangedInPlace(env, route)
+	if e.store != nil {
+		if err := e.store.ReplaceFireWithNotice(ctx, notice); err != nil {
+			return env, false, err
+		}
 	}
-	env.Reason = DeliveryBasisChanged
-	env.VisibilityReason = VisReadGrantChanged
-	env.Rows, env.RetainedBodyHandle, env.DeliveredCount = nil, "", 0
+	return notice, true, nil
+}
+
+// reconsider has a live subscription evaluate again under what its reader may
+// see now. It returns false for one that has ended.
+func (e *Engine) reconsider(sub *Subscription) bool {
+	e.mu.Lock()
+	live := sub.State != StateTerminal
+	if live {
+		sub.PendingEval = true
+		sub.HasExternalAdvance = true
+		sub.PendingVisReason = VisReadGrantChanged
+		sub.Full = false
+	}
+	e.mu.Unlock()
+	if live {
+		e.scheduled()
+	}
+	return live
+}
+
+func basisChangedInPlace(env DeliveryEnvelope, route RouteContext) DeliveryEnvelope {
+	env.Reason, env.VisibilityReason = DeliveryBasisChanged, VisReadGrantChanged
+	env.Columns, env.Rows, env.RetainedBodyHandle, env.OccurrenceKeys = nil, nil, "", nil
+	env.TotalCount, env.DeliveredCount, env.CompactedCount, env.OmittedCount, env.RowBytes = 0, 0, 0, 0, 0
+	env.Change, env.Overflow, env.Missed = nil, nil, nil
 	env.VisibilityFingerprint = route.VisibilityFingerprint
-	return env, true, nil
+	return env
+}
+
+// ReconsiderFires replaces the waiting fires of handle that its reader may no
+// longer see as they are: a live subscription evaluates again, and one that has
+// ended says that its basis changed.
+func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handle string) error {
+	sub, err := e.AuthorizeHandle(ctx, reader, handle)
+	if err != nil {
+		return err
+	}
+	if e.reconsider(sub) || e.store == nil {
+		return nil
+	}
+	fires, err := e.store.FiresUnderOtherVisibility(ctx, sub.WatchID, reader.VisibilityFingerprint)
+	if err != nil {
+		return err
+	}
+	for _, env := range fires {
+		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID) {
+			continue
+		}
+		if err := e.store.ReplaceFireWithNotice(ctx, basisChangedInPlace(env, reader)); err != nil {
+			return err
+		}
+	}
+	e.collectAgain(reader.SessionID)
+	return nil
 }
 
 // withholdRevoked drops a fire that its reader may no longer see. A live

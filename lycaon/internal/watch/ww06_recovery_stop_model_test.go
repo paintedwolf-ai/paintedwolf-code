@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -43,18 +44,6 @@ func ww06RestartStore(t *testing.T, database db.Handle, clock Clock) *Store {
 	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	testutil.FailErr(t, "recover restarted watch store", restarted.Recover(t.Context()))
 	return restarted
-}
-
-func ww06QueryPresentationClaim(t *testing.T, database db.Handle, sessionID, scope, occID string) (claimKind, state, receiptID string, found bool) {
-	t.Helper()
-	err := database.QueryRowContext(t.Context(),
-		`SELECT claim_kind, state, COALESCE(receipt_id, '') FROM watch_presentation_claims
-		 WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
-		sessionID, scope, occID).Scan(&claimKind, &state, &receiptID)
-	if err != nil {
-		return "", "", "", false
-	}
-	return claimKind, state, receiptID, true
 }
 
 func ww06CountCommittedDeliveriesForMatch(t *testing.T, database db.Handle, watchID string) int {
@@ -125,14 +114,14 @@ func checkWW06RestartAtSourcePublication(t *testing.T, base time.Time) {
 
 	// Publish source completion fact.
 	occID := "occ-c19-pub-1"
-	pubOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	pubOut, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
 		Handle:       "cmd-pub-1",
 		Outcome:      "satisfied",
 		Report:       "exit_code=0",
 	})
 	testutil.FailErr(t, "publish process completion", err)
-	if !pubOut.Claimed || len(pubOut.Matches) != 1 {
+	if len(pubOut) != 1 {
 		t.Fatalf("expected 1 published match, got %+v", pubOut)
 	}
 
@@ -140,14 +129,14 @@ func checkWW06RestartAtSourcePublication(t *testing.T, base time.Time) {
 	store = ww06RestartStore(t, database, clock)
 
 	// Duplicate publication after restart must be ignored.
-	dupOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	dupOut, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
 		Handle:       "cmd-pub-1",
 		Outcome:      "satisfied",
 		Report:       "exit_code=0",
 	})
 	testutil.FailErr(t, "duplicate publish after restart", err)
-	if len(dupOut.Matches) != 0 {
+	if len(dupOut) != 0 {
 		t.Fatalf("duplicate publication matched after restart: %+v", dupOut)
 	}
 
@@ -159,10 +148,6 @@ func checkWW06RestartAtSourcePublication(t *testing.T, base time.Time) {
 	}
 	testutil.FailErr(t, "commit after post-pub restart", CommitCollectBatch(t.Context(), store, owner.SessionID, batch.DeliveryID))
 
-	_, state, receiptID, found := ww06QueryPresentationClaim(t, database, owner.SessionID, "session", occID)
-	if !found || state != "admitted" || receiptID != batch.DeliveryID {
-		t.Fatalf("presentation claim parity mismatch: found=%v state=%q receipt=%q want=%q", found, state, receiptID, batch.DeliveryID)
-	}
 	if got := ww06CountCommittedDeliveriesForMatch(t, database, rec.WatchID); got != 1 {
 		t.Fatalf("committed deliveries = %d, want 1", got)
 	}
@@ -238,15 +223,15 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 	testutil.FailErr(t, "register watch", err)
 
 	occID := "occ-c19-claim-1"
-	pubOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	matches, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
 		Handle:       "cmd-claim-1",
 		Outcome:      "satisfied",
 		Report:       "exit_code=0",
 	})
 	testutil.FailErr(t, "record process completion", err)
-	if len(pubOut.Matches) != 1 || pubOut.Matches[0].WatchID != rec.WatchID {
-		t.Fatalf("expected 1 published match for watch %q, got %+v", rec.WatchID, pubOut)
+	if len(matches) != 1 || matches[0].WatchID != rec.WatchID {
+		t.Fatalf("expected 1 published match for watch %q, got %+v", rec.WatchID, matches)
 	}
 
 	// The reservation belongs to a running provider attempt, so recovery holds it.
@@ -289,10 +274,6 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 	testutil.FailErr(t, "reserve after commit", err)
 	if okAfter || len(afterCommit.Matches) != 0 {
 		t.Fatalf("duplicate delivery available after commit: %+v", afterCommit)
-	}
-	_, state, receiptID, found := ww06QueryPresentationClaim(t, database, owner.SessionID, "session", occID)
-	if !found || state != "admitted" || receiptID != batch1.DeliveryID {
-		t.Fatalf("claim parity after post-claim restart: found=%v state=%q receipt=%q want=%q", found, state, receiptID, batch1.DeliveryID)
 	}
 }
 
@@ -353,13 +334,6 @@ func checkWW06RestartAtAdmission(t *testing.T, base time.Time) {
 	}
 	if got := ww06CountCommittedDeliveriesForMatch(t, database, rec.WatchID); got != 1 {
 		t.Fatalf("committed deliveries = %d, want 1", got)
-	}
-	_, state, receiptID, found := ww06QueryPresentationClaim(t, database, owner.SessionID, "session", occID)
-	if !found || state != "admitted" || receiptID != admittedIDs[0] {
-		// Ensure admission parity if presentation claim was created on collect/process path.
-		if found && (state != "admitted" || receiptID != admittedIDs[0]) {
-			t.Fatalf("presentation claim mismatch: state=%q receipt=%q want=%q", state, receiptID, admittedIDs[0])
-		}
 	}
 }
 
@@ -1037,7 +1011,6 @@ type ww06RefWatch struct {
 	SlotReleased bool
 	PendingOccs  []string
 	SeenOccs     map[string]bool
-	DeliveredOcc map[string]bool
 }
 
 type ww06RefLease struct {
@@ -1049,6 +1022,7 @@ type ww06RefLease struct {
 type ww06RefSession struct {
 	Stopped        bool
 	NextSeq        int
+	Told           map[string]bool // finishes a delivery already showed, by any watch
 	Watches        []*ww06RefWatch
 	Lease          ww06RefLease
 	WakeAdmissions []time.Time
@@ -1064,9 +1038,34 @@ func newWW06RefModel(start time.Time) *ww06RefModel {
 	return &ww06RefModel{
 		Now: start.UTC(),
 		Sessions: map[string]*ww06RefSession{
-			"session-1": {NextSeq: 1},
-			"session-2": {NextSeq: 1},
+			"session-1": {NextSeq: 1, Told: map[string]bool{}},
+			"session-2": {NextSeq: 1, Told: map[string]bool{}},
 		},
+	}
+}
+
+// deliver settles what w holds and returns how many finishes were news.
+func (sess *ww06RefSession) deliver(w *ww06RefWatch) int {
+	news := 0
+	for _, occ := range w.PendingOccs {
+		if !sess.Told[occ] {
+			sess.Told[occ] = true
+			news++
+		}
+	}
+	w.PendingOccs = nil
+	if w.State == StateTerminal {
+		w.SlotReleased = true
+	}
+	return news
+}
+
+// retireTold drops what w holds that the session was already told.
+func (sess *ww06RefSession) retireTold(w *ww06RefWatch) {
+	before := len(w.PendingOccs)
+	w.PendingOccs = slices.DeleteFunc(w.PendingOccs, func(occ string) bool { return sess.Told[occ] })
+	if before > 0 && len(w.PendingOccs) == 0 && w.State == StateTerminal {
+		w.SlotReleased = true
 	}
 }
 
@@ -1118,16 +1117,15 @@ func (m *ww06RefModel) tryAmbientWake(sess *ww06RefSession) int {
 	}
 	claimed := 0
 	for _, w := range sess.Watches {
-		if len(w.PendingOccs) == 0 {
-			continue
+		if w.Delivery == DeliveryWake && len(w.PendingOccs) > 0 {
+			claimed += sess.deliver(w)
 		}
-		for _, occ := range w.PendingOccs {
-			w.DeliveredOcc[occ] = true
-			claimed++
-		}
-		w.PendingOccs = nil
-		if w.State == StateTerminal {
-			w.SlotReleased = true
+	}
+	if claimed > 0 {
+		for _, w := range sess.Watches {
+			if len(w.PendingOccs) > 0 {
+				sess.deliver(w)
+			}
 		}
 	}
 	if claimed > 0 {
@@ -1150,14 +1148,7 @@ func (m *ww06RefModel) settleSelectedLeaseIfReady(sess *ww06RefSession) bool {
 	}
 	claimed := 0
 	for _, w := range regs {
-		for _, occ := range w.PendingOccs {
-			w.DeliveredOcc[occ] = true
-			claimed++
-		}
-		w.PendingOccs = nil
-		if w.State == StateTerminal {
-			w.SlotReleased = true
-		}
+		claimed += sess.deliver(w)
 	}
 	if claimed > 0 {
 		sess.Lease = ww06RefLease{}
@@ -1334,17 +1325,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 				}
 			}
 			wantParked := false
-			if len(w.PendingOccs) > 0 {
-				for _, occ := range w.PendingOccs {
-					w.DeliveredOcc[occ] = true
-				}
-				w.PendingOccs = nil
-				if w.State == StateTerminal {
-					w.SlotReleased = true
-				}
-			} else if w.State == StateTerminal {
-				// Immediate terminal selection.
-			} else if op.AllowPark {
+			if news := sess.deliver(w); news == 0 && w.State != StateTerminal && op.AllowPark {
 				wantParked = true
 				sess.Lease = ww06RefLease{
 					Active:          true,
@@ -1459,15 +1440,14 @@ func (r ww06ReplayStep) register(ctx context.Context, store *Store, owner Owner,
 			return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("handle=%q want=%q", rcpt.Handle, wantHandle), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
 		}
 		sess.Watches = append(sess.Watches, &ww06RefWatch{
-			Handle:       rcpt.Handle,
-			WatchID:      rcpt.WatchID,
-			SessionID:    sid,
-			Delivery:     DeliveryMode(op.Delivery),
-			Repeat:       op.Repeat,
-			ExpiresAt:    model.Now.Add(time.Duration(op.LifetimeSec) * time.Second),
-			State:        StateLive,
-			SeenOccs:     map[string]bool{},
-			DeliveredOcc: map[string]bool{},
+			Handle:    rcpt.Handle,
+			WatchID:   rcpt.WatchID,
+			SessionID: sid,
+			Delivery:  DeliveryMode(op.Delivery),
+			Repeat:    op.Repeat,
+			ExpiresAt: model.Now.Add(time.Duration(op.LifetimeSec) * time.Second),
+			State:     StateLive,
+			SeenOccs:  map[string]bool{},
 		})
 	}
 	return nil
@@ -1491,11 +1471,13 @@ func (r ww06ReplayStep) publish(ctx context.Context, store *Store, model *ww06Re
 	}
 	if wantInsert {
 		w.SeenOccs[op.OccurrenceID] = true
-		w.PendingOccs = append(w.PendingOccs, op.OccurrenceID)
 		if !w.Repeat {
 			w.State = StateTerminal
 			w.Outcome = OutcomeCompleted
 		}
+		told := sess.Told[op.OccurrenceID]
+		w.PendingOccs = append(w.PendingOccs, op.OccurrenceID)
+		sess.retireTold(w)
 		settledLease := false
 		if sess.Lease.Active {
 			for _, h := range sess.Lease.SelectedHandles {
@@ -1505,7 +1487,7 @@ func (r ww06ReplayStep) publish(ctx context.Context, store *Store, model *ww06Re
 				}
 			}
 		}
-		if !settledLease && w.Delivery == DeliveryWake {
+		if !told && !settledLease && w.Delivery == DeliveryWake {
 			model.tryAmbientWake(sess)
 		}
 	}
@@ -1520,10 +1502,8 @@ func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, 
 	}
 	wantHasPending := false
 	for _, w := range sess.Watches {
-		if len(w.PendingOccs) > 0 {
-			wantHasPending = true
-			break
-		}
+		sess.retireTold(w)
+		wantHasPending = wantHasPending || len(w.PendingOccs) > 0
 	}
 	if ok != wantHasPending {
 		return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("ReserveCollectBatch ok=%v want=%v", ok, wantHasPending), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
@@ -1534,13 +1514,7 @@ func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, 
 				return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("CommitCollectBatch error: %v", err), Choices: r.ops, SourceFacts: map[string]any{"delivery": batch.DeliveryID}}
 			}
 			for _, w := range sess.Watches {
-				for _, occ := range w.PendingOccs {
-					w.DeliveredOcc[occ] = true
-				}
-				w.PendingOccs = nil
-				if w.State == StateTerminal {
-					w.SlotReleased = true
-				}
+				sess.deliver(w)
 			}
 		} else {
 			if err := ReleaseCollectBatch(ctx, store, sid, batch.DeliveryID); err != nil {
