@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -93,9 +94,22 @@ func AuditObservedImports(observed []WasmImportSpec, policy []WasmImportSpec) *I
 	return report
 }
 
+var (
+	ErrInvalidWasmModule = errors.New("invalid wasm module")
+	ErrImportAuditFailed = errors.New("wasm import audit failed")
+)
+
 // ParseWasmImportedFunctions parses the Wasm binary Import Section (section ID 2)
 // and returns every imported function without compiling the module.
 func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
+	imports, err := readWasmImports(wasmBytes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidWasmModule, err)
+	}
+	return imports, nil
+}
+
+func readWasmImports(wasmBytes []byte) ([]WasmImportSpec, error) {
 	if len(wasmBytes) < 8 || !bytes.Equal(wasmBytes[:8], []byte{0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0}) {
 		return nil, fmt.Errorf("invalid wasm binary header")
 	}
@@ -103,6 +117,9 @@ func ParseWasmImportedFunctions(wasmBytes []byte) ([]WasmImportSpec, error) {
 	pos := 8
 	for pos < len(wasmBytes) {
 		secID := wasmBytes[pos]
+		if secID > 13 {
+			return nil, fmt.Errorf("unknown wasm section %d", secID)
+		}
 		pos++
 		secSize, next, err := readWasmULEB128(wasmBytes, pos)
 		if err != nil {

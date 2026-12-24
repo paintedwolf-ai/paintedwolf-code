@@ -147,7 +147,7 @@ func TestFilesystemReplicaUsesExactSavedCheckpointAfterRestart(t *testing.T) {
 	_, err = f.service.Save(t.Context(), f.project, d.ID, "window", uuid.NewString(), "", 0, pinned.Revision)
 	testutil.FailErr(t, "publish earlier snapshot", err)
 	testutil.FailErr(t, "stop service", f.service.Close(t.Context()))
-	f.service = New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project})
+	f.service = New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project}, documentcore.New)
 	closeServiceAtCleanup(t, f.service)
 	for _, outside := range []string{"ONE\nTWO\nthree\n", "FIRST\nTWO\nthree\n"} {
 		f.write(t, "a.txt", outside)
