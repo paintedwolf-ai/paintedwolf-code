@@ -1447,14 +1447,16 @@ type PythonSettlementSteps struct {
 	OperationsJson string         `json:"operations_json"`
 	ExpectedJson   string         `json:"expected_json"`
 	PublishedJson  sql.NullString `json:"published_json"`
+	FailureJson    sql.NullString `json:"failure_json"`
 	Finished       int64          `json:"finished"`
 }
 
 type PythonSettlements struct {
-	ExecutionID  string `json:"execution_id"`
-	SessionID    string `json:"session_id"`
-	Outcome      string `json:"outcome"`
-	DecisionJson string `json:"decision_json"`
+	ExecutionID string `json:"execution_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallID  string `json:"tool_call_id"`
+	Outcome     string `json:"outcome"`
+	RecordJson  string `json:"record_json"`
 }
 
 type RecoveryStorage struct {

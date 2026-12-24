@@ -250,7 +250,6 @@ var generatedDTOs = map[string]any{
 	"DatabaseArchiveResult":                 api.DatabaseArchiveResult{},
 	"DatabaseImpact":                        api.DatabaseImpact{},
 	"DatabasePlan":                          api.DatabasePlan{},
-	"DatabaseReviewFileEffect":              api.DatabaseReviewFileEffect{},
 	"DatabaseReviewRequest":                 api.DatabaseReviewRequest{},
 	"DatabaseReviewResult":                  api.DatabaseReviewResult{},
 	"DatabaseReviewSampleTable":             api.DatabaseReviewSampleTable{},

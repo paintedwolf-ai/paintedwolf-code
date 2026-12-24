@@ -9697,14 +9697,6 @@ export interface components {
             sampled_rows: number;
             truncated: boolean;
         };
-        DatabaseReviewFileEffect: {
-            op: string;
-            root_id: string;
-            path: string;
-            old_path?: string;
-            bytes: number;
-            screened: boolean;
-        };
         DatabaseStagedReview: {
             /** @description The database's key in this session, as used in invocation_bases. It is not the project root's UUID. */
             root_id: string;
@@ -9717,7 +9709,7 @@ export interface components {
             digest: string;
             screened_count: number;
             sample: components["schemas"]["DatabaseReviewSampleTable"][];
-            file_effects: components["schemas"]["DatabaseReviewFileEffect"][];
+            file_changes: components["schemas"]["ApprovalFileChange"][];
         };
         DatabasePlan: {
             proposal_id: string;
@@ -35632,7 +35624,6 @@ export type SessionDatabases = components["schemas"]["SessionDatabases"];
 export type SessionDatabase = components["schemas"]["SessionDatabase"];
 export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
 export type DatabaseReviewSampleTable = components["schemas"]["DatabaseReviewSampleTable"];
-export type DatabaseReviewFileEffect = components["schemas"]["DatabaseReviewFileEffect"];
 export type DatabaseStagedReview = components["schemas"]["DatabaseStagedReview"];
 export type DatabasePlan = components["schemas"]["DatabasePlan"];
 export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];

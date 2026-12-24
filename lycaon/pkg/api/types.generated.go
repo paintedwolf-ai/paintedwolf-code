@@ -3764,16 +3764,6 @@ func (v DatabasePlan) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
-// DatabaseReviewFileEffect
-type DatabaseReviewFileEffect struct {
-	Op       string `json:"op"`
-	RootID   string `json:"root_id"`
-	Path     string `json:"path"`
-	OldPath  string `json:"old_path,omitempty"`
-	Bytes    int    `json:"bytes"`
-	Screened bool   `json:"screened"`
-}
-
 // DatabaseReviewRequest
 type DatabaseReviewRequest struct {
 	RootID     string `json:"root_id"`
@@ -3831,7 +3821,7 @@ type DatabaseStagedReview struct {
 	Digest          string                      `json:"digest"`
 	ScreenedCount   int                         `json:"screened_count"`
 	Sample          []DatabaseReviewSampleTable `json:"sample"`
-	FileEffects     []DatabaseReviewFileEffect  `json:"file_effects"`
+	FileChanges     []ApprovalFileChange        `json:"file_changes"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -3841,8 +3831,8 @@ func (v DatabaseStagedReview) MarshalJSON() ([]byte, error) {
 	if value.Sample == nil {
 		value.Sample = []DatabaseReviewSampleTable{}
 	}
-	if value.FileEffects == nil {
-		value.FileEffects = []DatabaseReviewFileEffect{}
+	if value.FileChanges == nil {
+		value.FileChanges = []ApprovalFileChange{}
 	}
 	return literaljson.Marshal(value)
 }
