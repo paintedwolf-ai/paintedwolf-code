@@ -119,7 +119,8 @@ func (v *projectView) FilesAt(ctx context.Context, paths ...string) ([]graph.Fil
 	each(ctx, len(paths), func(i int) {
 		text, err := v.text(paths[i])
 		if err == nil {
-			files[i] = graph.File{Path: paths[i], Lang: filekind.LanguageForPath(paths[i]), Digest: textfile.StringSHA256(text), Size: int64(len(text))}
+			lang := filekind.Language(ctx, filekind.DetectReq{Filename: paths[i], HeadSample: []byte(text[:min(len(text), filekind.HeadBytes)]), Mode: filekind.DepthDeep})
+			files[i] = graph.File{Path: paths[i], Lang: lang, Digest: textfile.StringSHA256(text), Size: int64(len(text))}
 		}
 		errs[i] = err
 	})
