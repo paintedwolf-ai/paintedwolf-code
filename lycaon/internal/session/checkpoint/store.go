@@ -446,12 +446,32 @@ func (s *Store) DropSession(ctx context.Context, sessionID string) error {
 	return bloblifecycle.RemoveTree(s.stateRoot, dir)
 }
 
-// RemoveProjectCheckpoints deletes all checkpoint data for one source root.
-func RemoveProjectCheckpoints(stateRoot, projectDir string) error {
-	if strings.TrimSpace(stateRoot) == "" || strings.TrimSpace(projectDir) == "" {
+// RootKeys names what the checkpoints of a root were saved under: the key of its
+// path as stored, whose letters may differ from the name on disk. While the
+// folder behind a link is away that key names the link, so the folder's own key
+// comes with it. It is false when the path cannot be resolved.
+func RootKeys(projectDir string) ([]string, bool) {
+	keys := []string{enginepaths.ProjectKey(projectDir)}
+	folder, resolved := fspath.CanonicalPathOrMissing(projectDir)
+	if !resolved {
+		return keys, false
+	}
+	if key := enginepaths.ProjectKey(folder); key != keys[0] {
+		keys = append(keys, key)
+	}
+	return keys, true
+}
+
+// RemoveRootCheckpoints deletes the checkpoint files saved under keys.
+func RemoveRootCheckpoints(stateRoot string, keys []string) error {
+	if strings.TrimSpace(stateRoot) == "" {
 		return nil
 	}
-	return bloblifecycle.RemoveTree(stateRoot, enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), filepath.Clean(projectDir)))
+	var errs []error
+	for _, key := range keys {
+		errs = append(errs, bloblifecycle.RemoveTree(stateRoot, filepath.Join(enginepaths.SessionCheckpointsRootUnder(stateRoot), key)))
+	}
+	return errors.Join(errs...)
 }
 
 // ReconcileRoots removes checkpoint trees for source roots that are
@@ -474,12 +494,14 @@ func ReconcileRoots(stateRoot string, liveProjectDirs []string) (int, error) {
 		if strings.TrimSpace(dir) == "" {
 			continue
 		}
-		folder, resolved := fspath.CanonicalPathOrMissing(dir)
+		keys, resolved := RootKeys(dir)
 		if !resolved {
 			slog.Warn("orphan checkpoints kept: a project root cannot be resolved", "path", dir)
 			return 0, nil
 		}
-		live[enginepaths.ProjectKey(folder)] = struct{}{}
+		for _, key := range keys {
+			live[key] = struct{}{}
+		}
 	}
 	var removed int
 	var errs []error
