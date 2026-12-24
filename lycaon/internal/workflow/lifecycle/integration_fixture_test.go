@@ -36,7 +36,7 @@ func testManager(t *testing.T) (*workflow.RunManager, *store.Repositories, *blue
 	return testManagerOn(t, testdbfixture.Open(t, "store.db"))
 }
 
-func testManagerOn(t *testing.T, sqlDB db.Handle) (*workflow.RunManager, *store.Repositories, *blueprint.Manager, string) {
+func testManagerOn(t *testing.T, sqlDB *db.Store) (*workflow.RunManager, *store.Repositories, *blueprint.Manager, string) {
 	t.Helper()
 	projectDir := t.TempDir()
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "sess-1", testdbseed.DefaultProjectID, projectDir)
