@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/processfixture"
 )
 
 // Memory cards and USB sticks often use filesystems that have neither exclusive
@@ -17,7 +18,7 @@ func TestCreateOnlyOnVolumesWithoutExclusiveRenames(t *testing.T) {
 		t.Run(filesystem, func(t *testing.T) {
 			volume := filepath.Join(t.TempDir(), "volume")
 			testutil.FailErr(t, "create mount point", os.Mkdir(volume, 0o700))
-			testutil.MountDiskImage(t, volume, filesystem)
+			processfixture.MountDiskImage(t, volume, filesystem)
 			save := func(name, content string, at func(string) error) (Result, error) {
 				target := filepath.Join(volume, name)
 				return replace(ReplaceRequest{
