@@ -37,6 +37,15 @@ func (p *ProgramPaths) directoryBinding(ctx context.Context, bound BoundPath) (B
 	return bound, info, nil
 }
 
+// CheckLaunchFolder refuses to start a program in the database folder, which
+// has no place on disk.
+func (p *ProgramPaths) CheckLaunchFolder() error {
+	if dir := DatabaseDir(p.context); dir != "" && p.cwd.Resolved.Abs == dir {
+		return databaseRefusal(p, dir, DatabaseLaunch)
+	}
+	return nil
+}
+
 // OpenCwd returns a held directory only after checking the invocation's captured
 // cwd identity. Launch adapters retain this handle while freezing launch inputs.
 func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
@@ -46,8 +55,8 @@ func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 	if p.cwd.Resolved.Abs == "" {
 		return nil, errors.New("invocation directory is not bound")
 	}
-	if p.cwd.Resolved.Abs == DatabaseDir(p.context) {
-		return nil, databaseRefusal(p, p.cwd.Resolved.Abs, DatabaseLaunch)
+	if err := p.CheckLaunchFolder(); err != nil {
+		return nil, err
 	}
 	file, err := p.bindAuthority(ctx, p.cwd, false).OpenLaunchMetadata(true)
 	if err != nil {

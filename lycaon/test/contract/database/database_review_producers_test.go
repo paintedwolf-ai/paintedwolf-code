@@ -121,6 +121,7 @@ func (w reviewWorld) decide(t *testing.T, around func(workspace.Publish) workspa
 }
 
 const (
+	renameRequest  = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NEW' FROM definitions d CROSS JOIN snapshot s WHERE d.name='OLD'"
 	reviewedSource = "package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"
 	retargetCall   = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='Other'"
 )

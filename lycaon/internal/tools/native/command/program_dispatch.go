@@ -344,6 +344,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if word, ok := externalDatabaseWord(d.paths, request.Argv, argv); ok {
 		return d.refuseArgv(ctx, spec, request, projectpaths.DatabaseRejection(d.paths, word, projectpaths.DatabaseLaunch), streams)
 	}
+	if err := d.paths.CheckLaunchFolder(); err != nil {
+		return d.refuseArgv(ctx, spec, request, err, streams)
+	}
 	if err := d.paths.CheckDeviceDatabase(ctx, argv); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
