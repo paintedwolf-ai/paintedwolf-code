@@ -79,13 +79,13 @@ func (inv *invocation) buildRequestArgs(cookieHeader string) (map[string]any, er
 		if method == "" {
 			method = "HEAD"
 		}
-	case o.upload != "":
+	case o.upload.path() != "":
 		body, err := inv.uploadBody()
 		if err != nil {
 			return nil, err
 		}
 		args["body_text"] = body
-		args["url"] = uploadURL(o.url, o.upload)
+		args["url"] = uploadURL(o.url, o.upload.path())
 		if method == "" {
 			method = "PUT"
 		}
@@ -153,9 +153,9 @@ func (inv *invocation) buildRequestArgs(cookieHeader string) (map[string]any, er
 	return args, nil
 }
 
-// readFile reads an @file operand through the invocation's read authority.
-func (inv *invocation) readFile(operand string) ([]byte, error) {
-	bound, err := inv.program.Paths.Bind(inv.ctx, operand, false)
+// readFile reads a file operand through the invocation's read authority.
+func (inv *invocation) readFile(file *fileOperand) ([]byte, error) {
+	bound, err := inv.program.Paths.Bind(inv.ctx, file.path(), false)
 	if err != nil {
 		return nil, err
 	}
@@ -184,9 +184,9 @@ func (inv *invocation) uploadBody() (string, error) {
 
 // readInput reads a data, form or upload operand: "-" is stdin, read once as
 // curl does, and anything else is a file read through read authority.
-func (inv *invocation) readInput(operand string) ([]byte, error) {
-	if operand != "-" {
-		return inv.readFile(operand)
+func (inv *invocation) readInput(file *fileOperand) ([]byte, error) {
+	if file.path() != "-" {
+		return inv.readFile(file)
 	}
 	maximum := inv.owners.limits["stream_bytes"]
 	data, err := io.ReadAll(io.LimitReader(inv.stdin, maximum+1))
@@ -218,25 +218,23 @@ func uploadURL(raw, upload string) string {
 func (inv *invocation) dataBody() (string, error) {
 	parts := make([]string, 0, len(inv.opts.data))
 	for _, part := range inv.opts.data {
-		value := part.value
-		switch part.kind {
-		case "data", "binary":
-			if file, ok := strings.CutPrefix(value, "@"); ok {
-				data, err := inv.readInput(file)
-				if err != nil {
-					return "", err
-				}
-				value = string(data)
-				if part.kind == "data" {
-					value = strings.NewReplacer("\r", "", "\n", "").Replace(value)
-				}
-			}
-		case "urlencode":
-			encoded, err := inv.urlencoded(value)
+		value := part.text
+		switch {
+		case part.kind == "urlencode":
+			encoded, err := inv.urlencoded(part.inlineOrFile)
 			if err != nil {
 				return "", err
 			}
 			value = encoded
+		case part.file != nil:
+			data, err := inv.readInput(part.file)
+			if err != nil {
+				return "", err
+			}
+			value = string(data)
+			if part.kind == "data" {
+				value = strings.NewReplacer("\r", "", "\n", "").Replace(value)
+			}
 		}
 		parts = append(parts, value)
 	}
@@ -247,15 +245,16 @@ func (inv *invocation) dataBody() (string, error) {
 // @file values are read as exact bytes.
 func (inv *invocation) jsonBody() (string, error) {
 	var b strings.Builder
-	for _, value := range inv.opts.json {
-		if file, ok := strings.CutPrefix(value, "@"); ok {
-			data, err := inv.readInput(file)
-			if err != nil {
-				return "", err
-			}
-			value = string(data)
+	for _, part := range inv.opts.json {
+		if part.file == nil {
+			b.WriteString(part.text)
+			continue
 		}
-		b.WriteString(value)
+		data, err := inv.readInput(part.file)
+		if err != nil {
+			return "", err
+		}
+		b.Write(data)
 	}
 	return b.String(), nil
 }
@@ -276,66 +275,52 @@ func withQuery(raw, query string) string {
 
 // urlencoded applies curl's --data-urlencode forms: content, =content,
 // name=content, @file and name@file.
-func (inv *invocation) urlencoded(value string) (string, error) {
-	eq := strings.IndexByte(value, '=')
-	at := strings.IndexByte(value, '@')
-	if at >= 0 && (eq < 0 || at < eq) {
-		data, err := inv.readInput(value[at+1:])
+func (inv *invocation) urlencoded(part inlineOrFile) (string, error) {
+	if part.file != nil {
+		data, err := inv.readInput(part.file)
 		if err != nil {
 			return "", err
 		}
 		encoded := url.QueryEscape(string(data))
-		if at == 0 {
+		if part.text == "" {
 			return encoded, nil
 		}
-		return value[:at] + "=" + encoded, nil
+		return part.text + "=" + encoded, nil
 	}
+	name, content, ok := strings.Cut(part.text, "=")
 	switch {
-	case eq == 0:
-		return url.QueryEscape(value[1:]), nil
-	case eq > 0:
-		return value[:eq] + "=" + url.QueryEscape(value[eq+1:]), nil
+	case !ok:
+		return url.QueryEscape(part.text), nil
+	case name == "":
+		return url.QueryEscape(content), nil
 	}
-	return url.QueryEscape(value), nil
+	return name + "=" + url.QueryEscape(content), nil
 }
 
-// formParts maps -F name=value, name=@path[;type=T][;filename=F] and
-// name=<path to the owner's multipart parts; @path is read by the owner.
+// formParts maps -F parts to the owner's multipart parts; an uploaded file is
+// read by the owner.
 func (inv *invocation) formParts() ([]any, error) {
 	parts := make([]any, 0, len(inv.opts.forms))
 	for _, form := range inv.opts.forms {
-		name, value, ok := strings.Cut(form, "=")
-		if !ok || name == "" {
-			return nil, usage(form, "a form part as name=value, name=@file or name=<file")
-		}
 		switch {
-		case strings.HasPrefix(value, "@"):
-			fields := strings.Split(value[1:], ";")
-			bound, err := inv.program.Paths.Bind(inv.ctx, fields[0], false)
+		case form.upload:
+			bound, err := inv.program.Paths.Bind(inv.ctx, form.file.path(), false)
 			if err != nil {
 				return nil, err
 			}
-			part := map[string]any{"name": name, "path": bound.Resolved.Abs}
-			for _, field := range fields[1:] {
-				key, v, _ := strings.Cut(field, "=")
-				switch key {
-				case "type":
-					part["content_type"] = v
-				case "filename":
-					part["filename"] = v
-				default:
-					return nil, usage(field, "type= or filename= form part attributes")
-				}
+			part := map[string]any{"name": form.name, "path": bound.Resolved.Abs}
+			for key, value := range form.attributes {
+				part[key] = value
 			}
 			parts = append(parts, part)
-		case strings.HasPrefix(value, "<"):
-			data, err := inv.readInput(value[1:])
+		case form.file != nil:
+			data, err := inv.readInput(form.file)
 			if err != nil {
 				return nil, err
 			}
-			parts = append(parts, map[string]any{"name": name, "value": string(data)})
+			parts = append(parts, map[string]any{"name": form.name, "value": string(data)})
 		default:
-			parts = append(parts, map[string]any{"name": name, "value": value})
+			parts = append(parts, map[string]any{"name": form.name, "value": form.text})
 		}
 	}
 	return parts, nil

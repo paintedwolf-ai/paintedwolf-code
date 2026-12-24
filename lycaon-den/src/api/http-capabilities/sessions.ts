@@ -119,10 +119,10 @@ export interface SessionsClient {
   /** Stamps the session read as of now, clearing its finished attention row. */
   markSessionSeen(sessionId: string): Promise<Session>;
   previewSessionRewind(sessionId: string, req: RewindPreviewRequest): Promise<RewindPreviewResponse>;
-  /** Reverses the reviewed source suffix and removes its transcript rows. */
   reviewSessionDatabaseArchive(sessionId: string, req: DatabaseArchiveRequest): Promise<DatabaseArchiveResult>;
   listSessionInvestigations(sessionId: string, rootId: string, cursor?: string): Promise<InvestigationOptions>;
   transferSessionInvestigation(sessionId: string, req: InvestigationTransfer): Promise<InvestigationReceipt>;
+  /** Reverses the reviewed source suffix and removes its transcript rows. */
   rewindSession(
     sessionId: string,
     req: RewindSessionRequest,
@@ -137,9 +137,9 @@ export interface SessionsClient {
   listDraftVersions(sessionId: string, slotId: string): Promise<DraftVersionsResponse>;
   getSessionProgress(sessionId: string): Promise<ProgressDigest>;
   getSessionArtifact(sessionId: string, artifactId: string): Promise<Blob>;
-  /** Every artifact of the session tree, following pages. */
   listSessionDatabases(sessionId: string): Promise<SessionDatabases>;
   reviewSessionDatabase(sessionId: string, request: DatabaseReviewRequest): Promise<DatabaseReviewResult>;
+  /** Every artifact of the session tree, following pages. */
   listSessionArtifacts(sessionId: string): Promise<ArtifactListResponse>;
   listSessionInvocations(sessionId: string, opts?: { limit?: number; cursor?: string }): Promise<InvocationReceiptList>;
   /** One bounded page of a command program's host child receipts. */

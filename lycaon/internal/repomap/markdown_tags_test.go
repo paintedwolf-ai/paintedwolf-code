@@ -45,7 +45,7 @@ func TestMarkdownDefinitionBlockMatrix(t *testing.T) {
 func TestMarkdownDefinitionsHandleProseAndTables(t *testing.T) {
 	src := []byte("# First\n\n" + strings.Repeat("A paragraph with a [reference](target.md), `inline code`, and ordinary prose.\n\n", 400) +
 		"## Last\n\n| Field | Description |\n|---|---|\n" + strings.Repeat("| Value | A description with **emphasis**. |\n", 300))
-	out := navigationTags(t.Context(), "guide.md", src)
+	out := sourceTags(t.Context(), "guide.md", src)
 	if out.Skip.ParseIncomplete != 0 || out.Skip.ParseFailed != 0 || len(out.Definitions) != 2 {
 		t.Fatalf("Markdown outline incomplete: skip=%+v definitions=%+v", out.Skip, out.Definitions)
 	}
@@ -64,7 +64,7 @@ func FuzzMarkdownDefinitionRanges(f *testing.F) {
 		}
 		src := []byte(source)
 		previousEnd := 0
-		parsed := markdownTags(src, NavigationFacts)
+		parsed := markdownTags(src)
 		if parsed.failure != nil {
 			testutil.FailErr(t, "parse bounded Markdown input", parsed.failure)
 		}
