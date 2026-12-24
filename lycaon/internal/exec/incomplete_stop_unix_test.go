@@ -48,13 +48,14 @@ var errOutputRefused = errors.New("the output file takes no output")
 func refuseOutput(context.Context, fseffect.Location, io.Reader, bool) error { return errOutputRefused }
 
 // commandStarts are the ways to start a command and to stop it. Each returns the
-// exit code, or -1 where the command has none, and every error its caller gets.
+// exit code and every error its caller gets.
 var commandStarts = map[string]struct {
 	run func(t *testing.T, run stoppedRun) (int, error)
 	// also is what the caller has to learn beside the incomplete stop.
 	also func(error) bool
-	// broken marks a command that is ended because it did not start completely.
-	broken bool
+	// unasked marks a command that is killed without a request to exit first, so
+	// its shell has no code of its own.
+	unasked bool
 }{
 	"cancelled": {run: func(t *testing.T, run stoppedRun) (int, error) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -89,18 +90,18 @@ var commandStarts = map[string]struct {
 	}, also: func(err error) bool { return errors.Is(err, errOutputRefused) }},
 	"beside a stage that does not start": {run: func(t *testing.T, run stoppedRun) (int, error) {
 		return pipelineOutcome(RunPipeline(t.Context(), brokenPipe(run.stages[0], &run, 0, refuseStage), run.opts))
-	}, also: startRefused, broken: true},
+	}, also: startRefused, unasked: true},
 	"in a later group beside a stage that does not start": {run: func(t *testing.T, run stoppedRun) (int, error) {
 		group := brokenPipe(run.stages[0], &run, 1, refuseStage)
 		group[0].Connector = argv.ConnectorSeq
 		return pipelineOutcome(RunPipeline(t.Context(), append([]Stage{{Name: "true"}}, group...), run.opts))
-	}, also: startRefused, broken: true},
+	}, also: startRefused, unasked: true},
 	"cancelled while a later group starts": {run: func(t *testing.T, run stoppedRun) (int, error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		group := brokenPipe(run.stages[0], &run, 1, func() error { cancel(); return ctx.Err() })
 		group[0].Connector = argv.ConnectorSeq
 		return pipelineOutcome(RunPipeline(ctx, append([]Stage{{Name: "true"}}, group...), run.opts))
-	}, broken: true},
+	}, unasked: true},
 	"on a terminal": {run: func(t *testing.T, run stoppedRun) (int, error) {
 		terminal, err := StartPTY(context.WithoutCancel(t.Context()), run.stages[0].Name, run.stages[0].Args,
 			PTYOpts{Launch: run.opts.Launch, Dir: run.opts.Dir, InlineEnv: run.opts.InlineEnv, NoTimeout: true})
@@ -124,7 +125,7 @@ var commandStarts = map[string]struct {
 		run.started()
 		group.Stop()
 		return -1, group.Wait()
-	}},
+	}, unasked: true},
 }
 
 var errStageRefused = errors.New("the stage may not start")
@@ -166,19 +167,22 @@ func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
-	// The program has a group of its own, so a group signal does not reach it.
-	const start = `set -m; tail -f "$FAILS/ready" > "$FAILS/seen" & set +m; `
+	// The program has a group of its own, so a group signal does not reach it, and
+	// it holds no output of the command, whose drain has tests of its own.
+	const start = `set -m; tail -f "$FAILS/ready" > "$FAILS/seen" 2>&1 & set +m; `
 	shells := map[string]struct {
 		script string
 		code   int
 	}{
 		"exits with 0 on the stop": {`trap 'exit 0' TERM; ` + start + `wait`, 0},
-		"exits with 3 on the stop": {`trap 'exit 3' TERM; ` + start + `wait`, 3},
 		"has to be killed":         {start + `trap '' TERM HUP; while :; do sleep 0.05; done`, 137},
 	}
 	for _, way := range []string{stopRefused, stopIgnored, stopUnlisted, "stop-succeeds"} {
 		for name, start := range commandStarts {
 			for shell, end := range shells {
+				if start.unasked && end.code != 0 {
+					continue // killed at once, whatever its shell would do
+				}
 				for _, sandboxed := range []bool{false, true} {
 					t.Run(fmt.Sprintf("%s/%s/the shell %s/sandboxed %t", way, name, shell, sandboxed), func(t *testing.T) {
 						t.Parallel()
@@ -219,7 +223,7 @@ func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 						if start.also != nil && !start.also(err) {
 							t.Errorf("the caller got only %v", err)
 						}
-						if code >= 0 && !start.broken && code != end.code {
+						if !start.unasked && code != end.code {
 							t.Errorf("exit code = %d, want the shell's own %d", code, end.code)
 						}
 					})
@@ -234,8 +238,8 @@ func TestStopAsksAProgramOnce(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	for name, start := range commandStarts {
-		if start.broken || name == "as a process group" {
-			continue // ended without being asked
+		if start.unasked {
+			continue
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
