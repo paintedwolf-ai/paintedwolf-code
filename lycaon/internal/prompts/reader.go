@@ -535,6 +535,13 @@ func readableTables(reach recordrelations.Reach, present map[recordrelations.Dat
 	return out
 }
 
+// CanRequestHostResources reports whether a projected tool accepts host
+// resources.
+func (r Reader) CanRequestHostResources() bool {
+	tools, _ := r.view.Facts[ReaderFactRunnerHostResourcesTools.Name].([]string)
+	return len(tools) > 0
+}
+
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {
 	return toolcontract.CommandLanguageReachable(name, r.view.Held)
