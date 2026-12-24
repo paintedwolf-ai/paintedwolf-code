@@ -230,8 +230,8 @@ func (r DecisionDetailsRow) isUntrusted() bool { return r.RowUntrusted }
 // DeliveriesRow is one row of deliveries.
 type DeliveriesRow struct {
 	TaskId            string
-	LegStatus         *string
-	Summary           *string
+	LegStatus         string
+	Summary           string
 	Findings          *string
 	CoverageGaps      *string
 	CoverageReview    *string
@@ -247,7 +247,7 @@ type DeliveriesRow struct {
 }
 
 func (r DeliveriesRow) values() []any {
-	return []any{r.TaskId, text(r.LegStatus), text(r.Summary), text(r.Findings), text(r.CoverageGaps), text(r.CoverageReview), text(r.Verification), text(r.CitedUrls), text(r.CitedResults), text(r.ObjectivesMet), text(r.RemainingRisk), text(r.SuggestedNextTask), r.DeliveredAt}
+	return []any{r.TaskId, r.LegStatus, r.Summary, text(r.Findings), text(r.CoverageGaps), text(r.CoverageReview), text(r.Verification), text(r.CitedUrls), text(r.CitedResults), text(r.ObjectivesMet), text(r.RemainingRisk), text(r.SuggestedNextTask), r.DeliveredAt}
 }
 func (r DeliveriesRow) isUntrusted() bool { return r.RowUntrusted }
 
