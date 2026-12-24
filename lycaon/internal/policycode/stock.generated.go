@@ -618,6 +618,7 @@ var stock = map[string]Code{
 	"TERMINAL_COMMAND_TOO_LONG":                        {"TERMINAL_COMMAND_TOO_LONG", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_CONTROL_UNKNOWN":                         {"TERMINAL_CONTROL_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_ID_REQUIRED":                             {"TERMINAL_ID_REQUIRED", api.ToolResultUiVisibilityBenign},
+	"TERMINAL_LINE_UNKNOWN":                            {"TERMINAL_LINE_UNKNOWN", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_NOT_FOUND":                               {"TERMINAL_NOT_FOUND", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_NOT_RUNNING":                             {"TERMINAL_NOT_RUNNING", api.ToolResultUiVisibilityBenign},
 	"TERMINAL_UNSUPPORTED":                             {"TERMINAL_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
