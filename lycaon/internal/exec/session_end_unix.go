@@ -186,6 +186,18 @@ func (e *sessionEnd) vacant() bool {
 	return len(strangers) == 0
 }
 
+// lookAgain asks once more who may still run and reports what the end left. An
+// end that ran out of time is complete if its last kill has reached everyone.
+func (e *sessionEnd) lookAgain() error {
+	e.overdue = nil
+	if members := e.live(); len(members) > 0 {
+		e.overdue = fmt.Errorf("%d programs of session %d may still run", len(members), e.leader.PID)
+	} else {
+		e.vacant()
+	}
+	return e.err()
+}
+
 // nobodyLeft settles an end that knows no live member. The kernel's own word,
 // where it can be had, stands above the process table. A program that refused
 // its signal is reported and not waited for.
