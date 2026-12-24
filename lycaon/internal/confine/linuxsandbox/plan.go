@@ -79,6 +79,9 @@ type Filesystem struct {
 	// ReadOnlyNames are basenames protected at any depth below a directory,
 	// including entries created after launch.
 	ReadOnlyNames []NamedFloor `json:"read_only_names,omitempty"`
+	// HiddenNames are files refused for reading by their names, wherever they
+	// lie and whenever they appear.
+	HiddenNames HiddenNames `json:"hidden_names,omitzero"`
 	// PinnedAncestors hold directory entries against unlink and rename.
 	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
 }
@@ -291,9 +294,19 @@ func (p Plan) Validate() error {
 	return nil
 }
 
+// HiddenNames refuse reading regular files whose path matches one of the
+// Patterns below one of the folders. Such a file cannot be moved or linked to
+// another name either, where it could be read. A folder of that name is not
+// held, and neither is a file that lies in or at one of the Open paths.
+type HiddenNames struct {
+	Below    []string `json:"below"`
+	Patterns []string `json:"patterns"`
+	Open     []string `json:"open,omitempty"`
+}
+
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors, &f.HiddenNames.Below, &f.HiddenNames.Patterns, &f.HiddenNames.Open} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {

@@ -34,7 +34,7 @@ func (f creationFloors) read(dirfd int, call pathCall) (pathResult, int) {
 		}
 		return errnoResult(err), -1
 	}
-	if f.refusesRead(where) && !isPlaceholder(object) {
+	if f.refusesRead(where, isRegular(object)) && !isPlaceholder(object) {
 		_ = unix.Close(object)
 		return pathResult{Errno: int(unix.EACCES), Refusal: &Refusal{Operation: refusalRead, Target: where}}, -1
 	}
@@ -95,6 +95,11 @@ func callersOwn(where string, call pathCall) (string, bool) {
 		return strings.TrimSuffix(own+"/task/"+strconv.Itoa(call.SelfThread)+"/"+below, "/"), true
 	}
 	return own + rest, true
+}
+
+func isRegular(object int) bool {
+	var st unix.Stat_t
+	return unix.Fstat(object, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG
 }
 
 // isPlaceholder reports whether an object belongs to a mask, which holds nothing.

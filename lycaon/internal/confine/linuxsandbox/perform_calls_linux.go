@@ -265,7 +265,7 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	writes := call.Flags&unix.O_ACCMODE != unix.O_RDONLY || call.Flags&unix.O_TRUNC != 0
 	if call.Flags&unix.O_CREAT == 0 && !writes {
 		// An openat2 that neither creates nor writes is the caller's own open.
-		if len(f.unreadable) > 0 {
+		if len(f.unreadable) > 0 || len(f.hidden.patterns) > 0 {
 			return f.read(dirfd, call)
 		}
 		fd, wait, err := openOrWait(dirfd, call.Path, &how)
@@ -295,7 +295,8 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	if (!exists || writes) && f.refuses(createEntry, p.path) {
 		return refusal(refusalCreate, p), -1
 	}
-	if f.refusesRead(p.path) {
+	regular := !exists || st.Mode&unix.S_IFMT == unix.S_IFREG
+	if call.Flags&unix.O_ACCMODE != unix.O_WRONLY && f.refusesRead(p.path, regular) {
 		return refusal(refusalRead, p), -1
 	}
 	// The final component was resolved above; a symlink swapped in since then
@@ -351,7 +352,7 @@ func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 		if err != nil {
 			return errnoResult(err)
 		}
-		if f.refuses(renameSource, where) {
+		if f.refuses(renameSource, where) || isRegular(olddir) && f.hidden.hold(where) {
 			return pathResult{Errno: int(unix.EACCES), Refusal: &Refusal{Operation: refusalCreate, Target: strings.TrimSuffix(where, " (deleted)")}}
 		}
 	} else {
@@ -363,7 +364,7 @@ func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 			return errnoResult(err)
 		}
 		defer func() { old.close() }()
-		if f.refuses(renameSource, old.path) {
+		if f.refuses(renameSource, old.path) || f.hidesFile(old) {
 			return refusal(refusalCreate, old)
 		}
 		linkDir, linkName = old.fd, old.base
@@ -373,7 +374,7 @@ func (f creationFloors) link(olddir, newdir int, call pathCall) pathResult {
 				return errnoResult(err)
 			}
 			old = resolved
-			if f.refuses(renameSource, old.path) {
+			if f.refuses(renameSource, old.path) || f.hidesFile(old) {
 				return refusal(refusalCreate, old)
 			}
 			var st unix.Stat_t
@@ -429,7 +430,8 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 	}
 	crosses := f.crossesNamedFloor(old.path, target.path)
 	switch {
-	case f.refuses(renameSource, old.path), exchange && f.refuses(renameSource, target.path):
+	case f.refuses(renameSource, old.path), exchange && f.refuses(renameSource, target.path),
+		f.hidesFile(old), exchange && f.hidesFile(target):
 		return refusal(refusalUnlink, old)
 	case f.refuses(renameTarget, target.path), exchange && f.refuses(renameTarget, old.path):
 		return refusal(refusalCreate, target)
@@ -443,6 +445,12 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 	}
 	err = unix.Renameat2(old.fd, old.base, target.fd, target.base, uint(call.Flags))
 	return f.writeResult(err, refusalCreate, target, old)
+}
+
+// hidesFile reports whether p is a file hidden by its name.
+func (f creationFloors) hidesFile(p parent) bool {
+	var st unix.Stat_t
+	return f.hidden.hold(p.path) && unix.Fstatat(p.fd, p.base, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG
 }
 
 // dirHoldsNamedFloor reports whether p names an existing directory containing

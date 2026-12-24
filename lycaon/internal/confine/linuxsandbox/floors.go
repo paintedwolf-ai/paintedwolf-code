@@ -2,6 +2,7 @@ package linuxsandbox
 
 import (
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -34,6 +35,7 @@ type creationFloors struct {
 	sensitive map[string]bool
 	// unreadable are the read-floor locations decided when something is opened.
 	unreadable []string
+	hidden     hiddenNames
 }
 
 func newCreationFloors(fs Filesystem) creationFloors {
@@ -41,7 +43,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 		writeRoots: append(append([]string(nil), fs.WriteRoots...), fs.Restored...),
 		writeFiles: fs.WriteFiles,
 		names:      fs.ReadOnlyNames, sensitive: map[string]bool{},
-		pinned: fs.PinnedAncestors, unreadable: fs.readsDecidedAtOpen(),
+		pinned: fs.PinnedAncestors, unreadable: fs.unmaskedReads(), hidden: compileHiddenNames(fs.HiddenNames),
 	}
 	f.protected = append(append(f.protected, fs.ReadOnly...), fs.Hidden...)
 	f.grants = append(append(append(f.grants, fs.Restored...), fs.WriteFiles...), fs.WriteRoots...)
@@ -68,10 +70,10 @@ func newCreationFloors(fs Filesystem) creationFloors {
 // one that another process has created since is held here. Any other entry is
 // changed as the caller asked.
 func (f creationFloors) mayRefuse(dir, base string) bool {
-	if f.sensitive[strings.ToLower(base)] {
+	dir = strings.TrimSuffix(dir, " (deleted)")
+	if f.sensitive[strings.ToLower(base)] || f.hidden.hold(filepath.Join(dir, base)) {
 		return true
 	}
-	dir = strings.TrimSuffix(dir, " (deleted)")
 	return slices.ContainsFunc(f.protected, func(p string) bool { return atOrUnderFold(dir, p) })
 }
 
@@ -185,10 +187,10 @@ func atOrUnderFold(path, root string) bool {
 	return len(path) == len(root) || root == "/" || path[len(root)] == '/'
 }
 
-// readsDecidedAtOpen lists the hidden locations a write root's read grant
+// unmaskedReads lists the hidden locations a write root's read grant
 // covers. A mask holds the object that was there at launch, but the floor holds
 // the name, whatever another program puts there while this one runs.
-func (fs Filesystem) readsDecidedAtOpen() []string {
+func (fs Filesystem) unmaskedReads() []string {
 	var out []string
 	for _, hidden := range fs.Hidden {
 		if slices.ContainsFunc(fs.WriteRoots, func(root string) bool { return atOrUnderFold(hidden, root) }) {
@@ -198,8 +200,38 @@ func (fs Filesystem) readsDecidedAtOpen() []string {
 	return out
 }
 
+// hiddenNames is a compiled HiddenNames.
+type hiddenNames struct {
+	below, open []string
+	patterns    []*regexp.Regexp
+}
+
+// compileHiddenNames holds every file below the folders for a pattern it
+// cannot compile.
+func compileHiddenNames(names HiddenNames) hiddenNames {
+	out := hiddenNames{below: names.Below, open: names.Open}
+	for _, pattern := range names.Patterns {
+		compiled, err := regexp.Compile(pattern)
+		if err != nil {
+			compiled = regexp.MustCompile("")
+		}
+		out.patterns = append(out.patterns, compiled)
+	}
+	return out
+}
+
+// hold reports whether a regular file at path is hidden by its name.
+func (h hiddenNames) hold(path string) bool {
+	within := func(root string) bool { return atOrUnderFold(path, root) }
+	return len(h.patterns) > 0 && slices.ContainsFunc(h.below, within) && !slices.ContainsFunc(h.open, within) &&
+		slices.ContainsFunc(h.patterns, func(p *regexp.Regexp) bool { return p.MatchString(path) })
+}
+
 // refusesRead reports whether the floors hold the content at path.
-func (f creationFloors) refusesRead(path string) bool {
+func (f creationFloors) refusesRead(path string, regular bool) bool {
 	path = filepath.Clean(strings.TrimSuffix(path, " (deleted)"))
+	if regular && f.hidden.hold(path) {
+		return true
+	}
 	return slices.ContainsFunc(f.unreadable, func(p string) bool { return atOrUnderFold(path, p) && !f.granted(path, p) })
 }
