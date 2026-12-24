@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -64,13 +65,17 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, host prompts.HostFacts, profile sandbox.ToolProfile, denied recordrelations.Kind) {
 	t.Helper()
 	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
-	table := app.Sessions.Manager.Coordinator.Guards.ProgramTable(ctx, profile.ID, "")
+	surface := ""
+	if profile.ID == toolcontract.CoordinatorProfileID {
+		surface = "implement_investigate"
+	}
+	table := app.Sessions.Manager.Coordinator.Guards.ProgramTable(ctx, profile.ID, surface)
 	if table == nil {
 		t.Fatalf("%s: no program table", profile.ID)
 	}
 	turn := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(table)
 
-	reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile.ID, Declared: true})
+	reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile.ID, SurfaceID: surface, Declared: true})
 	testutil.FailErr(t, "build the profile's reader", err)
 
 	granted := profile.Records
