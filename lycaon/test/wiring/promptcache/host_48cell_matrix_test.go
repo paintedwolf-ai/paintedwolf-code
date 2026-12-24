@@ -1843,21 +1843,40 @@ func TestHostWorkloadMatrix(t *testing.T) {
 		host48Workloads = append(host48Workloads, script.ID)
 	}
 
+	report := os.Getenv(hostCellReportEnv)
+	beside := func(t *testing.T) {
+		if report == "" {
+			t.Parallel()
+		}
+	}
 	var mu sync.Mutex
-	inventories := make([]HostWorkloadCellInventory, 0, len(host48Workloads)*len(host48WindowSpecs)*len(host48Routes))
+	inventories := map[string]HostWorkloadCellInventory{}
+	var order []string
 
 	for _, script := range scripts {
+		for _, winSpec := range host48WindowSpecs {
+			for _, routeKind := range host48Routes {
+				order = append(order, script.ID+"/"+winSpec.ID+"/"+routeKind)
+			}
+		}
 		t.Run(script.ID, func(t *testing.T) {
+			beside(t)
 			for _, winSpec := range host48WindowSpecs {
 				t.Run(winSpec.ID, func(t *testing.T) {
+					beside(t)
 					for _, routeKind := range host48Routes {
 						t.Run(routeKind, func(t *testing.T) {
-							inv := runHost48Cell(t, cfg, script, winSpec, routeKind)
+							beside(t)
+							if report != "" {
+								writeHostCellReport(t, report, runHost48Cell(t, cfg, script, winSpec, routeKind))
+								return
+							}
+							inv := runHostCellProcess(t)
 							if inv.Outcome != HostCellOutcomePassedPositive {
 								t.Fatalf("%s outcome = %q, want %q", inv.CellID, inv.Outcome, HostCellOutcomePassedPositive)
 							}
 							mu.Lock()
-							inventories = append(inventories, inv)
+							inventories[inv.CellID] = inv
 							mu.Unlock()
 						})
 					}
@@ -1865,11 +1884,24 @@ func TestHostWorkloadMatrix(t *testing.T) {
 			}
 		})
 	}
+	if report != "" {
+		return
+	}
+	// The cells finish after this function returns and before its cleanup.
+	t.Cleanup(func() {
+		var ran []HostWorkloadCellInventory
+		for _, id := range order {
+			if inv, ok := inventories[id]; ok {
+				ran = append(ran, inv)
+			}
+		}
+		checkHostInventory(t, ran, host48Workloads, host48WindowSpecs, outPath)
+	})
+}
 
-	mu.Lock()
-	summary := BuildHost48CellInventorySummary(inventories)
-	mu.Unlock()
-
+func checkHostInventory(t *testing.T, ran []HostWorkloadCellInventory, workloads []string, windows []host48WindowSpec, outPath string) {
+	t.Helper()
+	summary := BuildHost48CellInventorySummary(ran)
 	rawJSON, err := summary.MarshalJSONSummary()
 	testutil.FailErr(t, "marshal 48-cell host inventory", err)
 	t.Logf("Host workload inventory summary:\n%s", rawJSON)
@@ -1879,13 +1911,13 @@ func TestHostWorkloadMatrix(t *testing.T) {
 	}
 
 	// Enforce exact completeness and exact per-route counts on full runs.
-	cells := len(host48Workloads) * len(host48WindowSpecs) * len(host48Routes)
+	cells := len(workloads) * len(windows) * len(host48Routes)
 	if summary.TotalCells == cells {
-		windowIDs := make([]string, len(host48WindowSpecs))
-		for i, w := range host48WindowSpecs {
+		windowIDs := make([]string, len(windows))
+		for i, w := range windows {
 			windowIDs[i] = w.ID
 		}
-		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(host48Workloads, windowIDs, host48Routes))
+		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(workloads, windowIDs, host48Routes))
 		if summary.PassedPositive != cells || summary.Failed != 0 {
 			t.Fatalf("host matrix counts = (positive=%d failed=%d), want (%d, 0)", summary.PassedPositive, summary.Failed, cells)
 		}
