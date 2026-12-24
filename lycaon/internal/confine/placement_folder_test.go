@@ -160,6 +160,18 @@ func TestUnreadableMarkerKeepsWorkerFolderProtected(t *testing.T) {
 	}
 }
 
+func TestWorkerReadsOnlyItsOwnCopyInAPlacementFolder(t *testing.T) {
+	f := newPlacementGrantFixture(t)
+	rules := confine.BoundaryOf(&confine.Confinement{
+		Roots: []string{f.branch}, ReadRoots: []string{f.branch}, ReadDenyPaths: confine.WorkerReadDenyRoots(true),
+	}).Filesystem
+	for path, want := range map[string]bool{filepath.Join(f.branch, "a.go"): true, filepath.Join(f.other, "a.go"): false} {
+		if verdict := rules.Verdict(confine.AccessRead, path); verdict.Allowed != want {
+			t.Errorf("read %s: %+v, want allowed=%v", path, verdict, want)
+		}
+	}
+}
+
 func requireWorkerFolderClosed(t *testing.T, f placementGrantFixture) {
 	t.Helper()
 	for name, path := range map[string]string{"marker": f.marker, "branch": filepath.Join(f.other, "a.go")} {

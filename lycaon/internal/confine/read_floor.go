@@ -197,7 +197,7 @@ func WorkerReadDenyRoots(writeLeg bool) []string {
 	if err != nil || strings.TrimSpace(dir) == "" {
 		return nil
 	}
-	out := []string{enginepaths.WorkerBranchesRootUnder(dir)}
+	out := append([]string{enginepaths.WorkerBranchesRootUnder(dir)}, reachablePlacementBranches(dir)...)
 	if writeLeg {
 		out = append(out, enginepaths.SessionWorktreesRootUnder(dir), enginepaths.DraftsRootUnder(dir))
 	}
@@ -306,9 +306,15 @@ func agentWorkspaceRootsUnderControlPlane() []string {
 	if err != nil || strings.TrimSpace(dir) == "" {
 		return nil
 	}
-	roots := enginepaths.AgentWorkspaceRootsUnder(dir)
-	// A list that only reopens may stay short: that is the stricter side.
-	folders, _ := workerplacement.AvailableFolders(dir)
+	return append(enginepaths.AgentWorkspaceRootsUnder(dir), reachablePlacementBranches(dir)...)
+}
+
+// reachablePlacementBranches lists the branch folders on other volumes that are
+// reopened inside the control plane. While they cannot be listed none is
+// reopened, so the empty list is the stricter side.
+func reachablePlacementBranches(stateRoot string) []string {
+	folders, _ := workerplacement.AvailableFolders(stateRoot)
+	var roots []string
 	for _, folder := range folders {
 		roots = append(roots, folder.BranchesRoot())
 	}
