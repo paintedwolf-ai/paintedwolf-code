@@ -199,6 +199,28 @@ class RealGoTests(support.GoFixture):
                                     "-o", str(self.root / "importer.a"), "importer/importer.go"],
                                    cwd=self.module, env=self.env, check=True)
 
+    def test_a_build_admitted_while_an_eviction_removes_entries_keeps_what_it_uses(self):
+        remove = cache.remove_unused
+        for minutes in (59, 91, 600):
+            with self.subTest(minutes_since_last_use=minutes), running(self.queue) as operation:
+                unused = self.export("unused")
+                self.export("held")
+                self.age(minutes * 60)
+                held = []
+
+                def build_first(entry, held=held, operation=operation):
+                    if not held:
+                        self.assertTrue(operation.try_acquire())
+                        held.append(self.export("held"))
+                    return remove(entry)
+
+                # The eviction has already read which operations run and listed the entries.
+                with patch.object(cache, "remove_unused", build_first):
+                    cache.trim(self.cache, EVERYTHING)
+                    self.assertEqual(bool(held), minutes > 90)
+                self.assertEqual(unused.exists(), minutes < 90)
+                self.assertTrue(all(path.exists() for path in held))
+
     def test_go_renews_an_old_output_that_a_new_action_reproduces(self):
         export = self.export("held")
         for action in self.cache.glob("[0-9a-f][0-9a-f]/*-a"):
