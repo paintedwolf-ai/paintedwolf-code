@@ -39,6 +39,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"home_starts":           {Class: lifetimeForever, Reason: "Home submission identity and retirement prevent replay after project or session removal"},
 	"home_start_operations": cascadeOwnedBy("home_starts"),
 	"recovery_storage":      {Class: lifetimeForever, Reason: "recovery storage format and conversion markers"},
+	"removed_records":       {Class: lifetimeForever, Reason: "proof that files outside the store belong to a removed record"},
 	"person_actions":        {Class: lifetimeForever, Reason: "record of API operations people invoked"},
 
 	"approval_operations":          {Class: lifetimeReceiptWithRetention, Reason: "human approval decision receipts"},

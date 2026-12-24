@@ -136,8 +136,8 @@ type Sandboxes struct {
 	WorkerBranchRoot string
 	Workers          worker.WorkerQueue
 	SettleWorker     workspace.SandboxSettler
-	// LaneRoots lists every open worker's current lane, which reconciliation keeps.
-	LaneRoots               func(context.Context) ([]string, error)
+	// EndedBranches names the trees of removed jobs and of lanes left behind.
+	EndedBranches           workspace.EndedBranches
 	background              *taskgroup.Group
 	sandboxReconcileLast    map[string]time.Time
 	sandboxReconcileMu      sync.Mutex

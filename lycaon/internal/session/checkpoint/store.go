@@ -408,27 +408,6 @@ func (s *Store) DropAnchor(ctx context.Context, sessionID, anchorMessageID strin
 	return bloblifecycle.RemoveTree(s.stateRoot, dir)
 }
 
-// ListSessions returns the session ids that have a checkpoint directory.
-func (s *Store) ListSessions() ([]string, error) {
-	if s == nil {
-		return nil, nil
-	}
-	entries, err := os.ReadDir(s.anchorsRoot())
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, e.Name())
-		}
-	}
-	return out, nil
-}
-
 // DropSession removes every checkpoint for a session.
 func (s *Store) DropSession(ctx context.Context, sessionID string) error {
 	if s == nil {
@@ -452,40 +431,57 @@ func RemoveProjectCheckpoints(stateRoot, projectDir string) error {
 	return bloblifecycle.RemoveTree(stateRoot, enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(stateRoot), filepath.Clean(projectDir)))
 }
 
-// ReconcileRoots removes checkpoint trees for source roots that are
-// no longer attached to any durable project.
-func ReconcileRoots(stateRoot string, liveProjectDirs []string) (int, error) {
+// ReconcileSessions removes the checkpoint trees of sessions that
+// removedSessions names, under every source root, attached or not.
+func ReconcileSessions(stateRoot string, removedSessions func(ids []string) (map[string]struct{}, error)) (int, error) {
 	if strings.TrimSpace(stateRoot) == "" {
 		return 0, fmt.Errorf("checkpoint reconciliation requires state root")
 	}
 	root := enginepaths.SessionCheckpointsRootUnder(stateRoot)
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
+	sourceRoots, err := readDirIfPresent(root)
 	if err != nil {
 		return 0, err
 	}
-	live := make(map[string]struct{}, len(liveProjectDirs))
-	for _, dir := range liveProjectDirs {
-		if strings.TrimSpace(dir) != "" {
-			live[enginepaths.ProjectKey(dir)] = struct{}{}
+	var trees, ids []string
+	for _, sourceRoot := range sourceRoots {
+		anchors := filepath.Join(root, sourceRoot.Name(), checkpointAnchorsDirName)
+		sessions, err := readDirIfPresent(anchors)
+		if err != nil {
+			return 0, err
 		}
+		for _, session := range sessions {
+			trees = append(trees, filepath.Join(anchors, session.Name()))
+			ids = append(ids, session.Name())
+		}
+	}
+	if len(trees) == 0 {
+		return 0, nil
+	}
+	gone, err := removedSessions(ids)
+	if err != nil {
+		return 0, err
 	}
 	var removed int
 	var errs []error
-	for _, entry := range entries {
-		if _, ok := live[entry.Name()]; ok {
+	for i, tree := range trees {
+		if _, ok := gone[ids[i]]; !ok {
 			continue
 		}
-		path := filepath.Join(root, entry.Name())
-		if err := bloblifecycle.RemoveTree(stateRoot, path); err != nil {
-			errs = append(errs, fmt.Errorf("remove orphan checkpoint root %s: %w", path, err))
+		if err := bloblifecycle.RemoveTree(stateRoot, tree); err != nil {
+			errs = append(errs, fmt.Errorf("remove checkpoints of removed session %s: %w", ids[i], err))
 			continue
 		}
 		removed++
 	}
 	return removed, errors.Join(errs...)
+}
+
+func readDirIfPresent(dir string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return entries, err
 }
 
 func (s *Store) ProjectDir() string { return s.projectDir }
