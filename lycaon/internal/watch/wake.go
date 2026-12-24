@@ -304,7 +304,7 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 				continue
 			}
 			m.Handle = reg.Handle
-			m.SharedPresentation = tellsOfFinish(m.SourceKind)
+			m.SharedPresentation = tellsOfFinish(m)
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
 				break
