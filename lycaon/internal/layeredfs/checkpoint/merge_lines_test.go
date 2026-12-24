@@ -117,7 +117,7 @@ func editWithoutACertainPlace(random *rand.Rand) (base, edited []string) {
 	} else {
 		// A replacement holds the lines before it again, between others.
 		before := repeated(period, period)
-		base, edited = append(before, "old\n"), slices.Clone(before)
+		base, edited = slices.Concat(before, []string{"old\n"}), slices.Clone(before)
 		for _, line := range before {
 			edited = append(edited, "new\n", line)
 		}
