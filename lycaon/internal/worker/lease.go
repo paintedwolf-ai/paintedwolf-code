@@ -4,39 +4,63 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const workerClaimLease = 45 * time.Second
-const workerClaimExpiredError = "worker interrupted after its host lease expired"
+const workerInterruptedError = "worker was interrupted before its result was recorded"
 
 var ErrClaimLost = fmt.Errorf("worker claim lost")
 
-func (s *SQLStore) RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error) {
-	now := time.Now().UTC()
-	rows, err := s.queries.RenewWorkerClaim(ctx, db.RenewWorkerClaimParams{
-		HeartbeatAt: db.NullString(timelayout.Format(now)), LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(workerClaimLease))),
-		ID: jobID, ClaimToken: db.NullString(claimToken),
-	})
-	if err != nil {
-		return false, err
-	}
-	return rows == 1, nil
+// heldClaims are the claims this engine works under. A store has one engine at
+// a time, so a recorded claim that is not held belongs to an earlier engine, or
+// to an execution that ended without recording a result.
+type heldClaims struct {
+	mu     sync.Mutex
+	tokens map[string]struct{}
 }
 
-// Lease recovery uses ordinary queue transitions, including session admission. A damaged job fails
-// with its damage as the reason: no later attempt reads it whole. A lease that does not say when it
-// ends counts as expired, since an execution that still runs writes a new one.
-func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []string) ([]api.WorkerTask, error) {
+func (h *heldClaims) hold(token string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.tokens == nil {
+		h.tokens = make(map[string]struct{})
+	}
+	h.tokens[token] = struct{}{}
+}
+
+func (h *heldClaims) letGo(token string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.tokens, token)
+}
+
+func (h *heldClaims) holds(token string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, held := h.tokens[token]
+	return held
+}
+
+// ClaimCurrent reports whether a running job is still worked on under this claim.
+func (s *SQLStore) ClaimCurrent(ctx context.Context, jobID, claimToken string) (bool, error) {
+	n, err := s.queries.CountCurrentWorkerClaims(ctx, db.CountCurrentWorkerClaimsParams{
+		ID: jobID, ClaimToken: db.NullString(claimToken),
+	})
+	return n == 1, err
+}
+
+// Recovery uses ordinary queue transitions, including session admission. A damaged job fails
+// with its damage as the reason: no later attempt reads it whole.
+func recoverUnheldWorkerJobs(ctx context.Context, queue WorkerQueue, claims []db.ListRunningWorkerClaimsRow) ([]api.WorkerTask, error) {
 	var recovered []api.WorkerTask
 	var errs []error
-	for _, id := range ids {
+	for _, claim := range claims {
+		id := claim.ID
 		task, ok, damage := queue.ReadTask(ctx, id)
 		task, err := jobstate.Readable(task, damage)
 		if err != nil {
@@ -49,15 +73,14 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 			errs = append(errs, fmt.Errorf("read worker %s cancellation: %w", id, err))
 			continue
 		}
-		if !ok || task.Status != api.WorkerStatusRunning || canceled || (task.LeaseExpiresAt == nil && damage == nil) ||
-			(task.LeaseExpiresAt != nil && task.LeaseExpiresAt.After(time.Now())) {
+		if !ok || task.Status != api.WorkerStatusRunning || canceled || task.ClaimToken != claim.ClaimToken.String {
 			continue
 		}
 		var won bool
 		if damage != nil {
-			won, err = queue.Fail(ctx, task, fmt.Errorf("%s: %w", workerClaimExpiredError, damage))
+			won, err = queue.Fail(ctx, task, fmt.Errorf("%s: %w", workerInterruptedError, damage))
 		} else {
-			won, _, err = settleFailedClaim(ctx, queue, task, errors.New(workerClaimExpiredError))
+			won, _, err = settleFailedClaim(ctx, queue, task, errors.New(workerInterruptedError))
 		}
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
@@ -85,9 +108,15 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, ids []stri
 
 // A persisted stop still joins any surviving local runtime before cleanup.
 func (q *SQLQueue) recoverCancellations(ctx context.Context) ([]api.WorkerTask, error) {
-	ids, err := q.store.queries.ListInterruptedWorkerCancellationIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
+	stopped, err := q.store.queries.ListWorkerCancellationsToSettle(ctx)
 	if err != nil {
 		return nil, err
+	}
+	ids := make([]string, 0, len(stopped))
+	for _, job := range stopped {
+		if !q.store.claims.holds(job.ClaimToken.String) {
+			ids = append(ids, job.ID)
+		}
 	}
 	return recoverCancellationJobs(ctx, q, ids)
 }
@@ -162,18 +191,28 @@ func isJobCancellationRequested(ctx context.Context, queue WorkerQueue, jobID st
 	}
 }
 
-func (q *SQLQueue) RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error) {
-	return q.store.RenewClaim(ctx, jobID, claimToken)
+func (q *SQLQueue) ClaimCurrent(ctx context.Context, jobID, claimToken string) (bool, error) {
+	return q.store.ClaimCurrent(ctx, jobID, claimToken)
 }
 
-// RecoverExpiredClaims tears down workspaces for terminal recoveries.
-func (q *SQLQueue) RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error) {
+func (q *SQLQueue) LetGo(claimToken string) {
+	q.store.claims.letGo(claimToken)
+}
+
+// RecoverUnheldClaims tears down workspaces for terminal recoveries.
+func (q *SQLQueue) RecoverUnheldClaims(ctx context.Context) ([]api.WorkerTask, error) {
 	canceled, cancelErr := q.recoverCancellations(ctx)
-	ids, err := q.store.queries.ListExpiredWorkerJobIDs(ctx, db.NullString(timelayout.Format(time.Now().UTC())))
+	running, err := q.store.queries.ListRunningWorkerClaims(ctx)
 	if err != nil {
 		return canceled, errors.Join(cancelErr, err)
 	}
-	recovered, err := recoverExpiredWorkerJobs(ctx, q, ids)
+	unheld := running[:0]
+	for _, claim := range running {
+		if claim.ClaimToken.Valid && !q.store.claims.holds(claim.ClaimToken.String) {
+			unheld = append(unheld, claim)
+		}
+	}
+	recovered, err := recoverUnheldWorkerJobs(ctx, q, unheld)
 	return append(canceled, recovered...), errors.Join(cancelErr, err)
 }
 

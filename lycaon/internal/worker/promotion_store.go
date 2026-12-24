@@ -7,27 +7,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PromotionStore persists leased promotion outcomes and announces committed changes.
+// PromotionStore persists claimed promotion outcomes and announces committed changes.
 type PromotionStore struct {
 	store    *SQLStore
 	changes  *jobChanges
 	runnable *runnableSignal
 }
 
-// BeginMergeApply atomically leases a pending branch for apply.
+// BeginMergeApply atomically claims a pending branch for apply.
 func (p *PromotionStore) BeginMergeApply(ctx context.Context, jobID string) (string, bool, error) {
 	if p == nil || p.store == nil {
 		return "", false, fmt.Errorf("promotion store not configured")
 	}
 	return p.store.BeginMergeApply(ctx, jobID)
-}
-
-// RenewMergeApply extends a live merge-apply lease.
-func (p *PromotionStore) RenewMergeApply(ctx context.Context, jobID, claimToken string) (bool, error) {
-	if p == nil || p.store == nil {
-		return false, fmt.Errorf("promotion store not configured")
-	}
-	return p.store.RenewMergeApply(ctx, jobID, claimToken)
 }
 
 // ReleaseMergeApply returns an applying branch to pending under its claim.
@@ -43,12 +35,12 @@ func (p *PromotionStore) ReleaseMergeApply(ctx context.Context, jobID, claimToke
 	return nil
 }
 
-// ReclaimExpiredMergeApply takes over an orphaned applying row whose lease lapsed.
-func (p *PromotionStore) ReclaimExpiredMergeApply(ctx context.Context, jobID string) (string, bool, error) {
+// ReclaimMergeApply takes over a landing that ended without a result, under the promote lock.
+func (p *PromotionStore) ReclaimMergeApply(ctx context.Context, jobID string) (string, bool, error) {
 	if p == nil || p.store == nil {
 		return "", false, fmt.Errorf("promotion store not configured")
 	}
-	return p.store.ReclaimExpiredMergeApply(ctx, jobID)
+	return p.store.ReclaimMergeApply(ctx, jobID)
 }
 
 // ListPendingOverlays returns completed jobs whose overlays await promotion.
@@ -103,7 +95,7 @@ func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]strin
 	return p.store.LaterRounds(ctx, jobID)
 }
 
-// CommitPromotion finalizes one landed promotion under its lease.
+// CommitPromotion finalizes one landed promotion under its claim.
 func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error {
 	if p == nil || p.store == nil {
 		return fmt.Errorf("promotion store not configured")

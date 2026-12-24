@@ -7,13 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -133,7 +131,7 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 	guidancetestsetup.Install()
 	const edit = "unpromoted edit\n"
 	columns := damageableColumns(t)
-	for _, column := range []string{"files_json", "result_json", "failure_json", "scope_json", "lease_expires_at"} {
+	for _, column := range []string{"files_json", "result_json", "failure_json", "scope_json"} {
 		if columns[column] == "" {
 			t.Errorf("an unusable %s is read as if nothing were stored", column)
 		}
@@ -144,9 +142,8 @@ func TestTheLostClaimOfADamagedJobEndsAndIsTold(t *testing.T) {
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", edit)
 			testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
-			past := timelayout.Format(time.Now().UTC().Add(-time.Hour))
-			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord', lease_expires_at = ? WHERE id = ?`, past, task.ID)
-			testutil.FailErr(t, "let the claim expire", err)
+			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord' WHERE id = ?`, task.ID)
+			testutil.FailErr(t, "give the worker a session", err)
 			_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET `+column+` = ? WHERE id = ?`, value, task.ID)
 			testutil.FailErr(t, "damage the job", err)
 

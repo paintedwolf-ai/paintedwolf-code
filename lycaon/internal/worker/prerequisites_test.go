@@ -77,7 +77,7 @@ func TestPrerequisitesWaitForPromotedSuccessfulOutput(t *testing.T) {
 		}
 		// An unusable producer leaves its consumers waiting for the
 		// coordinator to replace or withdraw them; nothing cancels them.
-		_, err = q.RecoverExpiredClaims(t.Context())
+		_, err = q.RecoverUnheldClaims(t.Context())
 		testutil.FailErr(t, "recover", err)
 		if claim, err := q.ClaimNext(t.Context(), ClaimRequest{}); !errors.Is(err, ErrNoPendingJobs) || claim != nil {
 			t.Fatalf("claimed a blocked consumer: %+v, %v", claim, err)

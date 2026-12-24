@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// recoverInterruptedPromote rolls back an expired promotion.
+// recoverInterruptedPromote rolls back a promotion that ended without a result.
 func (s *MergeService) recoverInterruptedPromote(ctx context.Context, task *api.WorkerTask, jobID string) error {
 	reclaimed, err := s.reclaimOrphanedApply(ctx, task, jobID)
 	if err != nil {
@@ -31,12 +31,13 @@ func (s *MergeService) recoverInterruptedPromote(ctx context.Context, task *api.
 	return nil
 }
 
-// reclaimOrphanedApply restores one expired promotion.
+// reclaimOrphanedApply restores one promotion that ended without a result.
+// The caller holds the promote lock.
 func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.WorkerTask, jobID string) (bool, error) {
 	if s.Store == nil {
 		return false, fmt.Errorf("recover interrupted promote: merge store not configured")
 	}
-	token, ok, err := s.Store.ReclaimExpiredMergeApply(ctx, jobID)
+	token, ok, err := s.Store.ReclaimMergeApply(ctx, jobID)
 	if err != nil {
 		return false, err
 	}
@@ -58,7 +59,7 @@ func (s *MergeService) reclaimOrphanedApply(ctx context.Context, task *api.Worke
 }
 
 // failPromoteTransaction rolls the target back before the job returns to pending. If rollback
-// cannot finish the job stays applying, so its expired lease brings recovery back to the record.
+// cannot finish the job stays applying, and the next promotion of it or the next start recovers from the record.
 func failPromoteTransaction(ctx context.Context, tx *promoteTransaction, revertPending func() error, cause error) error {
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()

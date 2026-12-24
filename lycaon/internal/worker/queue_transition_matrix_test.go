@@ -70,8 +70,8 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"ReleaseAdmitted": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
 		return false, q.ReleaseAdmitted(ctx, jobID)
 	},
-	"RecoverExpiredClaims": func(ctx context.Context, q worker.WorkerQueue, _ string, _ *api.WorkerTask) (bool, error) {
-		recovered, err := q.RecoverExpiredClaims(ctx)
+	"RecoverUnheldClaims": func(ctx context.Context, q worker.WorkerQueue, _ string, _ *api.WorkerTask) (bool, error) {
+		recovered, err := q.RecoverUnheldClaims(ctx)
 		return len(recovered) > 0, err
 	},
 }
@@ -92,7 +92,8 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"GetLatestByChildSessionID": "read",
 	"SetChildSessionID":         "binds the child session only",
 	"PublishWorkerProgress":     "progress snapshot only",
-	"RenewClaim":                "extends a running lease only",
+	"ClaimCurrent":              "read",
+	"LetGo":                     "ends a hold in memory only",
 	"ListPendingOutcomes":       "read",
 	"AttemptsSpent":             "read",
 	"MarkOutcomeDelivered":      "delivery ledger only",

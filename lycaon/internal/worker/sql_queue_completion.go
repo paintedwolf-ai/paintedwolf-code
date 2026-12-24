@@ -77,12 +77,8 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	// An attempt that lost its claim shares its workspace with the one that replaced it, so it must not
-	// publish from it. Renewing asks and holds the claim until the failure commits.
-	var current bool
-	err := q.Branches.retryOnFullDisk(func() (err error) {
-		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
-		return err
-	})
+	// publish from it.
+	current, err := q.store.ClaimCurrent(ctx, claimed.ID, claimed.ClaimToken)
 	if err != nil || !current {
 		return false, err
 	}
@@ -162,7 +158,7 @@ func (q *SQLQueue) handBackAdmitted(ctx context.Context, claimed *api.WorkerTask
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	// The workspace belongs to the round only while its claim is current.
-	current, err := q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
+	current, err := q.store.ClaimCurrent(ctx, claimed.ID, claimed.ClaimToken)
 	if err != nil || !current {
 		return false, err
 	}

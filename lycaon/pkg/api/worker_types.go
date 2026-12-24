@@ -353,12 +353,10 @@ type WorkerTask struct {
 	RunnerID          string                  `json:"runner_id,omitempty"`
 	ClaimedBy         string                  `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
-	ClaimToken     string      `json:"-"`
-	Attempt        int         `json:"-"`
-	HeartbeatAt    *time.Time  `json:"-"`
-	LeaseExpiresAt *time.Time  `json:"-"`
-	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
-	Prompt         string      `json:"-"`
+	ClaimToken  string      `json:"-"`
+	Attempt     int         `json:"-"`
+	SpawnReason SpawnReason `json:"spawn_reason,omitempty"`
+	Prompt      string      `json:"-"`
 	// Brief is the worker card title.
 	Brief         string            `json:"brief,omitempty"`
 	Scope         *TaskScope        `json:"scope,omitempty"`

@@ -7,11 +7,11 @@
 -- name: InsertWorkerJob :exec
 INSERT INTO worker_jobs (
     id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
-    execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
+    execution_target, runner_id, claimed_by, claim_token, attempt,
     agent_type, status, spawn_reason,
     prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at,
     overlay_id, tool_loops_used, tool_calls_used
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorkerJob :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
@@ -103,8 +103,7 @@ ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1;
 -- name: ClaimWorkerJob :one
 UPDATE worker_jobs
 SET status = 'running', started_at = COALESCE(started_at, sqlc.arg(started_at)), claimed_by = sqlc.arg(claimed_by),
-    claim_token = sqlc.arg(claim_token), attempt = attempt + 1,
-    heartbeat_at = sqlc.arg(heartbeat_at), lease_expires_at = sqlc.arg(lease_expires_at)
+    claim_token = sqlc.arg(claim_token), attempt = attempt + 1
 WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_at IS NULL
   AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
@@ -159,15 +158,15 @@ WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:end
 );
 
--- name: ListInterruptedWorkerCancellationIDs :many
-SELECT id FROM worker_jobs
+-- ListWorkerCancellationsToSettle names stopped jobs with the claim of those that still run.
+-- name: ListWorkerCancellationsToSettle :many
+SELECT id, claim_token FROM worker_jobs
 WHERE cancel_requested_at IS NOT NULL
   AND (status IN (
       -- codegen:WorkerStatus.unleased:start
       'pending', 'waiting', 'held'
       -- codegen:WorkerStatus.unleased:end
-  ) OR
-       (status = 'running' AND (lease_expires_at IS NULL OR julianday(lease_expires_at) IS NULL OR lease_expires_at < sqlc.arg(expired_before))))
+  ) OR status = 'running')
 ORDER BY created_at, id LIMIT 256;
 
 -- name: InsertWorkerAttempt :exec
@@ -212,7 +211,7 @@ ON CONFLICT(worker_job_id) DO NOTHING;
 UPDATE worker_jobs
 SET status = 'complete', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+    claim_token = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
@@ -221,7 +220,7 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 UPDATE worker_jobs
 SET status = 'held', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+    claim_token = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
@@ -231,10 +230,10 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 UPDATE worker_jobs
 SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
+    claim_token = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' OR CAST(sqlc.arg(keep_workspace) AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
@@ -242,15 +241,14 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 -- name: RetryWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'pending', error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
-    claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+    claimed_by = NULL, claim_token = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
 -- HandBackWorkerJob gives up a claim whose engine ends; the job keeps its child session and workspace.
 -- name: HandBackWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'pending', claimed_by = NULL, claim_token = NULL,
-    heartbeat_at = NULL, lease_expires_at = NULL
+SET status = 'pending', claimed_by = NULL, claim_token = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
@@ -260,10 +258,10 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 UPDATE worker_jobs
 SET status = 'canceled', result_json = sqlc.arg(result_json), error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
+    claim_token = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' OR CAST(sqlc.arg(keep_workspace) AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
     'complete', 'failed', 'canceled'
@@ -283,9 +281,9 @@ UPDATE worker_jobs SET status = 'pending' WHERE id = ? AND status = 'held' AND c
 UPDATE worker_jobs
 SET status = 'pending', result_json = NULL, error = NULL, failure_json = NULL,
     started_at = NULL, completed_at = NULL,
-    claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
+    claimed_by = NULL, claim_token = NULL,
     merge_status = NULL,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = sqlc.arg(id) AND child_session_id = sqlc.arg(child_session_id)
   AND status = 'held' AND cancel_requested_at IS NULL;
 
@@ -425,48 +423,37 @@ WHERE id != sqlc.arg(id) AND merge_status = 'aborted' AND status IN ('failed', '
 -- status set exits a merge-apply claim, so the claim fields clear with it.
 -- name: SetWorkerJobMergeStatus :execrows
 UPDATE worker_jobs SET merge_status = ?,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ?;
 
 -- SetLiveWorkerJobMergeStatus changes pending or rebasing overlays.
 -- name: SetLiveWorkerJobMergeStatus :execrows
 UPDATE worker_jobs SET merge_status = ?,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ? AND merge_status IN (
     -- codegen:WorkerMergeStatus.unclaimed:start
     'pending', 'rebasing'
     -- codegen:WorkerMergeStatus.unclaimed:end
 );
 
--- BeginWorkerJobMergeApply leases a pending branch with a workspace for apply.
+-- BeginWorkerJobMergeApply claims a pending branch with a workspace for apply.
 -- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
-    merge_claim_token = sqlc.arg(claim_token), merge_heartbeat_at = sqlc.arg(heartbeat_at),
-    merge_lease_expires_at = sqlc.arg(lease_expires_at)
+    merge_claim_token = sqlc.arg(claim_token)
 WHERE id = sqlc.arg(id) AND merge_status = 'pending'
   AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != '';
-
--- name: RenewWorkerJobMergeClaim :execrows
-UPDATE worker_jobs
-SET merge_heartbeat_at = sqlc.arg(heartbeat_at), merge_lease_expires_at = sqlc.arg(lease_expires_at)
-WHERE id = sqlc.arg(id) AND merge_status = 'applying' AND merge_claim_token = sqlc.arg(claim_token);
 
 -- ReleaseWorkerJobMergeApply requires the active claim token.
 -- name: ReleaseWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'pending',
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = sqlc.arg(id) AND merge_status = 'applying' AND merge_claim_token = sqlc.arg(claim_token);
 
--- ReclaimExpiredWorkerJobMergeApply takes over an orphaned applying row whose
--- lease lapsed (host crash mid-apply). A live apply keeps its lease renewed and
--- is never reclaimed.
--- name: ReclaimExpiredWorkerJobMergeApply :execrows
-UPDATE worker_jobs
-SET merge_claim_token = sqlc.arg(claim_token), merge_heartbeat_at = sqlc.arg(heartbeat_at),
-    merge_lease_expires_at = sqlc.arg(lease_expires_at)
-WHERE id = sqlc.arg(id) AND merge_status = 'applying'
-  AND (merge_claim_token IS NULL OR merge_lease_expires_at IS NULL
-       OR merge_lease_expires_at < sqlc.arg(expired_before));
+-- ReclaimWorkerJobMergeApply takes over a landing that ended without a result.
+-- The caller holds the promote lock, so no landing is at work under the claim.
+-- name: ReclaimWorkerJobMergeApply :execrows
+UPDATE worker_jobs SET merge_claim_token = sqlc.arg(claim_token)
+WHERE id = sqlc.arg(id) AND merge_status = 'applying';
 
 -- name: ListMergeApplyingWorkerJobIDs :many
 SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, id;
@@ -484,15 +471,13 @@ UPDATE worker_jobs SET tool_loops_used = ?, tool_calls_used = ? WHERE id = ?;
 -- name: CountRunningWorkerJobs :one
 SELECT COUNT(*) FROM worker_jobs WHERE status = 'running' AND execution_target = ?;
 
--- name: RenewWorkerClaim :execrows
-UPDATE worker_jobs
-SET heartbeat_at = sqlc.arg(heartbeat_at), lease_expires_at = sqlc.arg(lease_expires_at)
+-- name: CountCurrentWorkerClaims :one
+SELECT COUNT(*) FROM worker_jobs
 WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
--- name: ListExpiredWorkerJobIDs :many
-SELECT id FROM worker_jobs
-WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND (julianday(lease_expires_at) IS NULL OR lease_expires_at < sqlc.arg(expired_before))
+-- name: ListRunningWorkerClaims :many
+SELECT id, claim_token FROM worker_jobs
+WHERE status = 'running' AND cancel_requested_at IS NULL
 ORDER BY created_at, id;
 
 -- name: ListPendingWorkerOutcomeIDs :many
@@ -569,7 +554,7 @@ SELECT id FROM landed_changes WHERE worker_job_id = ?;
 -- name: SetWorkerJobMergedFromApplying :execrows
 UPDATE worker_jobs
 SET merge_status = 'merged',
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = sqlc.arg(id) AND merge_status = 'applying'
   AND merge_claim_token = sqlc.arg(claim_token);
 
@@ -582,8 +567,7 @@ INSERT INTO landed_changes (
 -- ParkWorkerJob releases a worker claim while a durable wait lease owns its wakeup.
 -- name: ParkWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'waiting', claimed_by = NULL, claim_token = NULL,
-    heartbeat_at = NULL, lease_expires_at = NULL
+SET status = 'waiting', claimed_by = NULL, claim_token = NULL
 WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 
 -- name: SuspendWorkerAttempt :execrows

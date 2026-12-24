@@ -81,11 +81,8 @@ type stubMergeStore struct{ commits int }
 func (s *stubMergeStore) BeginMergeApply(context.Context, string) (string, bool, error) {
 	return "claim-1", true, nil
 }
-func (s *stubMergeStore) RenewMergeApply(context.Context, string, string) (bool, error) {
-	return true, nil
-}
 func (s *stubMergeStore) ReleaseMergeApply(context.Context, string, string) error { return nil }
-func (s *stubMergeStore) ReclaimExpiredMergeApply(context.Context, string) (string, bool, error) {
+func (s *stubMergeStore) ReclaimMergeApply(context.Context, string) (string, bool, error) {
 	return "claim-1", true, nil
 }
 func (s *stubMergeStore) ListMergeApplying(context.Context) ([]string, error) { return nil, nil }

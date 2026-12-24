@@ -890,18 +890,3 @@ func TestADamagedWorkerDoesNotBlockAStopOfSeveral(t *testing.T) {
 		})
 	}
 }
-
-// Maintenance finishes a recorded stop when the job's lease does not say when it ends.
-func TestARecordedStopFinishesWithADamagedLease(t *testing.T) {
-	f := newEngineFixture(t)
-	task := f.claimMaterializedWorker()
-	_, err := f.engine.Queue.RequestCancellation(t.Context(), task.ID)
-	testutil.FailErr(t, "record the stop", err)
-	_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = 'soon' WHERE id = ?`, task.ID)
-	testutil.FailErr(t, "damage the lease", err)
-	_, err = f.engine.Queue.RecoverExpiredClaims(t.Context())
-	testutil.FailErr(t, "recover", err)
-	if got, _ := f.engine.Queue.Get(task.ID); got == nil || got.Status != api.WorkerStatusCanceled {
-		t.Fatalf("the worker is %+v", got)
-	}
-}

@@ -5,14 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,10 +42,9 @@ func TestEveryReaderReportsTheWorkspacePathsThatWereBound(t *testing.T) {
 	if !bound {
 		t.Fatal("worker workspace was not bound")
 	}
-	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), first.ID)
-	testutil.FailErr(t, "expire claim", err)
-	_, err = queue.RecoverExpiredClaims(t.Context())
-	testutil.FailErr(t, "recover expired claim", err)
+	queue.LetGo(first.ClaimToken)
+	_, err = queue.RecoverUnheldClaims(t.Context())
+	testutil.FailErr(t, "recover the claim", err)
 
 	readers := map[string]func() *api.WorkerTask{
 		"claim in a transaction": claim,

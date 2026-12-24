@@ -194,7 +194,6 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	if !ok || during.Status != api.WorkerStatusRunning || !stopRequested(t, q, id) {
 		t.Fatalf("worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
-	expireCancellationClaim(t, q, id)
 	testutil.FailErr(t, "maintain while worker still active", poller.maintain(t.Context()))
 	if got := exec.abortedCount.Load(); got != 0 {
 		t.Fatalf("AbortWorkerRuntime called %d times before execution exited", got)

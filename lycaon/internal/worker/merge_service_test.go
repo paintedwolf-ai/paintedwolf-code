@@ -65,17 +65,13 @@ func (s *mergeStoreStub) BeginMergeApply(context.Context, string) (string, bool,
 	return "stub-claim", true, nil
 }
 
-func (s *mergeStoreStub) RenewMergeApply(context.Context, string, string) (bool, error) {
-	return true, nil
-}
-
 func (s *mergeStoreStub) ReleaseMergeApply(_ context.Context, _ string, _ string) error {
 	s.released = true
 	s.status = api.WorkerMergeStatusPending
 	return nil
 }
 
-func (s *mergeStoreStub) ReclaimExpiredMergeApply(context.Context, string) (string, bool, error) {
+func (s *mergeStoreStub) ReclaimMergeApply(context.Context, string) (string, bool, error) {
 	return "stub-reclaim", true, nil
 }
 

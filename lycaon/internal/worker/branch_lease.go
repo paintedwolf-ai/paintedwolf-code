@@ -7,13 +7,10 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -272,133 +269,64 @@ func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus,
 	return false
 }
 
-// RecoverOrphanedMergeApplies repairs expired promotion leases. It lists again
-// at once after a pass that repaired one and waits a lease interval only when
-// the remaining leases are still live.
+// RecoverOrphanedMergeApplies repairs landings that an earlier engine left
+// unfinished. One that cannot be repaired now stays applying; the next promotion
+// of it and the next start try again.
 func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 	if s == nil || s.Store == nil || s.Queue == nil {
 		return fmt.Errorf("merge apply sweep requires queue and store")
 	}
 	settleCommittedPromotes(ctx, s.Queue, s.DataDir)
-	for {
-		ids, err := s.Store.ListMergeApplying(ctx)
-		if err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		repaired := false
-		for _, id := range ids {
-			task, ok := s.Queue.Get(id)
-			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
-				continue
-			}
-			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
-			if lockErr != nil {
-				return lockErr
-			}
-			reclaimed, err := s.reclaimOrphanedApply(ctx, task, id)
-			if err != nil {
-				slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
-			}
-			repaired = repaired || (reclaimed && err == nil)
-			lock.release()
-		}
-		if repaired {
+	ids, err := s.Store.ListMergeApplying(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		task, ok := s.Queue.Get(id)
+		if !ok || task == nil {
 			continue
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(mergeApplyLease / 3):
+		if err := s.repairOrphanedApply(ctx, task); err != nil {
+			slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
 		}
 	}
+	return ctx.Err()
 }
 
-// mergeApplyClaim holds one promotion lease.
+func (s *MergeService) repairOrphanedApply(ctx context.Context, task *api.WorkerTask) error {
+	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+	if err != nil {
+		return err
+	}
+	defer lock.release()
+	_, err = s.reclaimOrphanedApply(ctx, task, task.ID)
+	return err
+}
+
+// mergeApplyClaim is one promotion's claim on its branch.
 type mergeApplyClaim struct {
-	jobID         string
-	token         string
-	cancel        context.CancelCauseFunc
-	heartbeatStop context.CancelFunc
-	heartbeatDone chan struct{}
-	stopOnce      sync.Once
+	jobID string
+	token string
 }
 
 var errMergeApplyClaimLost = errors.New("merge apply claim lost")
 
-var mergeApplyHeartbeatInterval = mergeApplyLease / 3
-
-func (s *MergeService) beginMergeClaim(ctx context.Context, jobID string) (*mergeApplyClaim, context.Context, error) {
+func (s *MergeService) beginMergeClaim(ctx context.Context, jobID string) (mergeApplyClaim, error) {
 	if s == nil || s.Store == nil {
-		return nil, nil, fmt.Errorf("overlay promote requires a configured merge store")
+		return mergeApplyClaim{}, fmt.Errorf("overlay promote requires a configured merge store")
 	}
 	token, claimed, err := s.Store.BeginMergeApply(ctx, jobID)
 	if err != nil {
-		return nil, nil, err
+		return mergeApplyClaim{}, err
 	}
 	if !claimed {
-		return nil, nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID})
+		return mergeApplyClaim{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID})
 	}
-	claimCtx, cancel := context.WithCancelCause(ctx)
-	claim := &mergeApplyClaim{jobID: jobID, token: token, cancel: cancel}
-	s.startMergeHeartbeat(ctx, claim)
-	return claim, claimCtx, nil
-}
-
-// startMergeHeartbeat renews the apply lease for the duration of the apply.
-func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeApplyClaim) {
-	hbCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	done := make(chan struct{})
-	claim.heartbeatStop = cancel
-	claim.heartbeatDone = done
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(mergeApplyHeartbeatInterval)
-		defer ticker.Stop()
-		tick := workcount.StartPeriodic("worker.MergeService.startMergeHeartbeat", mergeApplyHeartbeatInterval)
-		defer tick.Stop()
-		for {
-			select {
-			case <-hbCtx.Done():
-				return
-			case <-ticker.C:
-				tick.Wake()
-				renewed, err := s.Store.RenewMergeApply(hbCtx, claim.jobID, claim.token)
-				if err != nil || !renewed {
-					slog.WarnContext(hbCtx, "merge apply lease renewal lost", "job_id", claim.jobID, "err", err)
-					claim.cancel(errMergeApplyClaimLost)
-					return
-				}
-			}
-		}
-	}()
-}
-
-func (claim *mergeApplyClaim) stop() {
-	if claim == nil {
-		return
-	}
-	claim.stopOnce.Do(func() {
-		claim.heartbeatStop()
-		<-claim.heartbeatDone
-		claim.cancel(nil)
-	})
-}
-
-// stopOnPanic, deferred by a promotion, stops renewing the lease of one that
-// panicked, so the lease expires and recovery reclaims it as after a crash.
-func (claim *mergeApplyClaim) stopOnPanic() {
-	if recovered := recover(); recovered != nil {
-		claim.stop()
-		panic(recovered)
-	}
+	return mergeApplyClaim{jobID: jobID, token: token}, nil
 }
 
 // releaseMergeClaim returns the branch to pending under the claim.
-func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyClaim) error {
-	claim.stop()
+func (s *MergeService) releaseMergeClaim(ctx context.Context, claim mergeApplyClaim) error {
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
 	return s.Store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)

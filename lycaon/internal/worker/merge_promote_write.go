@@ -170,7 +170,7 @@ type promoteFinishInput struct {
 	dropped       []string
 	landed        []string
 	detail        string
-	claim         *mergeApplyClaim
+	claim         mergeApplyClaim
 	facts         promotionSourceFacts
 	childStatuses []MergeStatusUpdate
 }
@@ -208,7 +208,6 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 		return cause
 	}
 	in.facts.stageDocuments(ctx)
-	in.claim.stop()
 	commitCtx, cancel := promoteCleanupContext(ctx)
 	err := s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, PromotionCommit{
 		Plan: plan, Recorder: s.SourceLedger, Documents: in.facts.documentWriter(),

@@ -79,8 +79,13 @@ type WorkerQueue interface {
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
 	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
 	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
-	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
-	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
+	// ClaimCurrent reports whether a job still runs under a claim and has no recorded stop.
+	ClaimCurrent(ctx context.Context, jobID, claimToken string) (bool, error)
+	// LetGo ends the hold ClaimNext took: the execution under the claim is over.
+	LetGo(claimToken string)
+	// RecoverUnheldClaims settles jobs that run under a claim this engine does not
+	// hold, and returns those that ended.
+	RecoverUnheldClaims(ctx context.Context) ([]api.WorkerTask, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
 	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }

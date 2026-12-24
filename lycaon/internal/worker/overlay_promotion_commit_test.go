@@ -601,8 +601,8 @@ func TestOverlappingOpaqueBinaryConflictNeverSilentlyDropped(t *testing.T) {
 	}
 }
 
-// Promotion lease expiry and reclaim prevents duplicate landing and fences stale claims.
-func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
+// A promotion takes over one that ended without a result, never one at work, and lands once.
+func TestPromotionTakesOverOnlyAnEndedPromotion(t *testing.T) {
 	ctx := t.Context()
 	f := overlayNewSQLFixture(t, map[string][]byte{
 		"app.go": []byte("package app\nconst Ver = 1\n"),
@@ -614,19 +614,30 @@ func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 		nil,
 	)
 
-	// Acquire a real apply lease on the pending job to simulate an in-flight writer.
+	// Claim the pending job as a promotion at work does, under the promote lock.
+	pending, ok := f.svcs.Queue.Get("overlay-lease-job")
+	if !ok {
+		t.Fatal("missing overlay-lease-job")
+	}
+	lock, err := acquirePromoteFileLock(ctx, f.merge.hostDataDirFor(pending))
+	testutil.FailErr(t, "take the promote lock", err)
 	staleToken, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "overlay-lease-job")
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !ok || staleToken == "" {
 		t.Fatalf("BeginMergeApply = (%q, %v), want claim", staleToken, ok)
 	}
 
-	// While the lease is live (unexpired), another PromoteOverlay must be refused.
-	_, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-lease-job", api.PromoteOverlayInput{})
-	overlayRequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
+	// While it is at work, another promotion waits for the lock and leaves the claim alone.
+	ended, end := context.WithCancel(ctx)
+	end()
+	if _, err := f.merge.PromoteOverlay(ended, f.parent, "overlay-lease-job", api.PromoteOverlayInput{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("promotion beside one at work = %v", err)
+	}
+	if task, _ := f.svcs.Queue.Get("overlay-lease-job"); task.MergeStatus != api.WorkerMergeStatusApplying {
+		t.Fatalf("merge status = %s, want applying", task.MergeStatus)
+	}
 
-	// Simulate an interrupted promotion that wrote partial primary bytes via a real promoteTransaction
-	// and then stalled until its lease expired.
+	// It writes partial primary bytes via a real promoteTransaction and ends without a result.
 	task, ok := f.svcs.Queue.Get("overlay-lease-job")
 	if !ok {
 		t.Fatal("missing overlay-lease-job")
@@ -643,10 +654,7 @@ func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 	testutil.FailErr(t, "beginPromoteTransaction", err)
 	testutil.FailErr(t, "partial apply", tx.apply(ctx, promote, task))
 
-	// Expire the stalled claim's lease in SQLite.
-	_, err = f.sqlDB.ExecContext(ctx, `
-		UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, "overlay-lease-job")
-	testutil.FailErr(t, "expire lease", err)
+	lock.release()
 
 	// Reclaim via PromoteOverlay rolls back the interrupted transaction, restores original, and lands once.
 	out, err := f.merge.PromoteOverlay(ctx, f.parent, "overlay-lease-job", api.PromoteOverlayInput{})
@@ -958,8 +966,6 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 		if overlayCountWorkerResults(t, f.sqlDB, id) != 0 {
 			t.Fatal("unexpected worker_results row before validation persisted")
 		}
-		_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
-		testutil.FailErr(t, "expire claim lease", err)
 		f.reopen(t)
 
 		// After restart, no accepted report exists in the reopened child transcript.
@@ -970,9 +976,9 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 			t.Fatal("pre-persist crash unexpectedly persisted an accepted report")
 		}
 
-		// Recover expired claim, re-claim, validate+persist report, finalize via workercloseout, and commit once.
-		_, err = f.svcs.Queue.RecoverExpiredClaims(ctx)
-		testutil.FailErr(t, "RecoverExpiredClaims", err)
+		// Recover the claim, re-claim, validate+persist report, finalize via workercloseout, and commit once.
+		_, err = f.svcs.Queue.RecoverUnheldClaims(ctx)
+		testutil.FailErr(t, "RecoverUnheldClaims", err)
 		claimed2, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 			ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-2", ExecutionTarget: api.ExecutionTargetLocal,
 		})
@@ -1041,15 +1047,13 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 0 {
 		t.Fatalf("worker_results count before Queue.Complete = %d, want 0", n)
 	}
-	_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
-	testutil.FailErr(t, "expire claim lease", err)
 	f.reopen(t)
 
-	// After restart, recover expired claim and finalize using the reopened SQLite transcript.
+	// After restart, recover the claim and finalize using the reopened SQLite transcript.
 	// overlayPoisonReportHost guarantees FinalizeWorkerSummaryForChild reuses the persisted
 	// WorkerReportAcceptance without re-evaluating or running a host closeout turn.
-	_, err = f.svcs.Queue.RecoverExpiredClaims(ctx)
-	testutil.FailErr(t, "RecoverExpiredClaims", err)
+	_, err = f.svcs.Queue.RecoverUnheldClaims(ctx)
+	testutil.FailErr(t, "RecoverUnheldClaims", err)
 	claimed2, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-2", ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -1260,7 +1264,7 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		beforeHash := overlayHashTree(t, f.primary)
 
 		// Simulate crash after filesystem apply, before CommitPromotion commits:
-		// acquire apply lease, apply promoteTransaction to primary, expire lease, and restart without closing tx.
+		// claim the apply, apply promoteTransaction to primary, and restart without closing tx.
 		token, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "overlay-prom-before")
 		testutil.FailErr(t, "BeginMergeApply", err)
 		if !ok || token == "" {
@@ -1281,8 +1285,6 @@ func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 		}})
 		testutil.FailErr(t, "beginPromoteTransaction", err)
 		testutil.FailErr(t, "tx.apply before crash", tx.apply(ctx, promote, task))
-		_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, task.ID)
-		testutil.FailErr(t, "expire merge lease", err)
 
 		// Restart: reopen DB and run startup recovery.
 		f.reopen(t)

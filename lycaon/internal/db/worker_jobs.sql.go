@@ -12,27 +12,19 @@ import (
 
 const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
-    merge_claim_token = ?1, merge_heartbeat_at = ?2,
-    merge_lease_expires_at = ?3
-WHERE id = ?4 AND merge_status = 'pending'
+    merge_claim_token = ?1
+WHERE id = ?2 AND merge_status = 'pending'
   AND workspace_relpath IS NOT NULL AND TRIM(workspace_relpath) != ''
 `
 
 type BeginWorkerJobMergeApplyParams struct {
-	ClaimToken     sql.NullString `json:"claim_token"`
-	HeartbeatAt    sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt sql.NullString `json:"lease_expires_at"`
-	ID             string         `json:"id"`
+	ClaimToken sql.NullString `json:"claim_token"`
+	ID         string         `json:"id"`
 }
 
-// BeginWorkerJobMergeApply leases a pending branch with a workspace for apply.
+// BeginWorkerJobMergeApply claims a pending branch with a workspace for apply.
 func (q *Queries) BeginWorkerJobMergeApply(ctx context.Context, arg BeginWorkerJobMergeApplyParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, beginWorkerJobMergeApply,
-		arg.ClaimToken,
-		arg.HeartbeatAt,
-		arg.LeaseExpiresAt,
-		arg.ID,
-	)
+	result, err := q.db.ExecContext(ctx, beginWorkerJobMergeApply, arg.ClaimToken, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -43,10 +35,10 @@ const cancelWorkerJob = `-- name: CancelWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'canceled', result_json = ?1, error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, ?2),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
+    claim_token = NULL,
     merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' OR CAST(?4 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ?5 AND status NOT IN (
     -- codegen:WorkerStatus.terminal:start
     'complete', 'failed', 'canceled'
@@ -102,10 +94,9 @@ func (q *Queries) CancelWorkerWaitLeases(ctx context.Context, arg CancelWorkerWa
 const claimWorkerJob = `-- name: ClaimWorkerJob :one
 UPDATE worker_jobs
 SET status = 'running', started_at = COALESCE(started_at, ?1), claimed_by = ?2,
-    claim_token = ?3, attempt = attempt + 1,
-    heartbeat_at = ?4, lease_expires_at = ?5
-WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
-  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?7 AS INTEGER)
+    claim_token = ?3, attempt = attempt + 1
+WHERE worker_jobs.id = ?4 AND status = 'pending' AND cancel_requested_at IS NULL
+  AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(?5 AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
                                  ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
@@ -117,7 +108,7 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
        ) AND probe.cancel_requested_at IS NULL
          AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
          AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
-    ), 0) <= CAST(?7 AS INTEGER))
+    ), 0) <= CAST(?5 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
     -- A long-lived producer is ready on its latest round, not the one named.
@@ -144,21 +135,19 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerMergeStatus=merged:end
       ))
   )
-  AND (CAST(?8 AS INTEGER) <= 0 OR
+  AND (CAST(?6 AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
-        WHERE active.status = 'running' AND active.execution_target = worker_jobs.execution_target) < ?8)
+        WHERE active.status = 'running' AND active.execution_target = worker_jobs.execution_target) < ?6)
 RETURNING worker_jobs.id
 `
 
 type ClaimWorkerJobParams struct {
-	StartedAt      sql.NullString `json:"started_at"`
-	ClaimedBy      sql.NullString `json:"claimed_by"`
-	ClaimToken     sql.NullString `json:"claim_token"`
-	HeartbeatAt    sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt sql.NullString `json:"lease_expires_at"`
-	ID             string         `json:"id"`
-	EligibleMs     int64          `json:"eligible_ms"`
-	MaxRunning     int64          `json:"max_running"`
+	StartedAt  sql.NullString `json:"started_at"`
+	ClaimedBy  sql.NullString `json:"claimed_by"`
+	ClaimToken sql.NullString `json:"claim_token"`
+	ID         string         `json:"id"`
+	EligibleMs int64          `json:"eligible_ms"`
+	MaxRunning int64          `json:"max_running"`
 }
 
 // Admission holds the session gate before the claim transaction starts.
@@ -167,8 +156,6 @@ func (q *Queries) ClaimWorkerJob(ctx context.Context, arg ClaimWorkerJobParams) 
 		arg.StartedAt,
 		arg.ClaimedBy,
 		arg.ClaimToken,
-		arg.HeartbeatAt,
-		arg.LeaseExpiresAt,
 		arg.ID,
 		arg.EligibleMs,
 		arg.MaxRunning,
@@ -234,7 +221,7 @@ const completeWorkerJob = `-- name: CompleteWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'complete', result_json = ?1, error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, ?2),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+    claim_token = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
 `
@@ -258,6 +245,23 @@ func (q *Queries) CompleteWorkerJob(ctx context.Context, arg CompleteWorkerJobPa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const countCurrentWorkerClaims = `-- name: CountCurrentWorkerClaims :one
+SELECT COUNT(*) FROM worker_jobs
+WHERE id = ?1 AND status = 'running' AND claim_token = ?2 AND cancel_requested_at IS NULL
+`
+
+type CountCurrentWorkerClaimsParams struct {
+	ID         string         `json:"id"`
+	ClaimToken sql.NullString `json:"claim_token"`
+}
+
+func (q *Queries) CountCurrentWorkerClaims(ctx context.Context, arg CountCurrentWorkerClaimsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countCurrentWorkerClaims, arg.ID, arg.ClaimToken)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countRunningWorkerJobs = `-- name: CountRunningWorkerJobs :one
@@ -314,10 +318,10 @@ const failWorkerJob = `-- name: FailWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'failed', result_json = ?1, error = ?2, failure_json = ?3,
     completed_at = COALESCE(completed_at, ?4),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
+    claim_token = NULL,
     merge_status = CASE WHEN CAST(?5 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(?5 AS TEXT) != '' OR CAST(?6 AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ?7 AND status = 'running'
   AND claim_token = ?8 AND cancel_requested_at IS NULL
 `
@@ -571,8 +575,7 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 
 const handBackWorkerJob = `-- name: HandBackWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'pending', claimed_by = NULL, claim_token = NULL,
-    heartbeat_at = NULL, lease_expires_at = NULL
+SET status = 'pending', claimed_by = NULL, claim_token = NULL
 WHERE id = ?1 AND status = 'running'
   AND claim_token = ?2 AND cancel_requested_at IS NULL
 `
@@ -706,11 +709,11 @@ const insertWorkerJob = `-- name: InsertWorkerJob :exec
 
 INSERT INTO worker_jobs (
     id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
-    execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
+    execution_target, runner_id, claimed_by, claim_token, attempt,
     agent_type, status, spawn_reason,
     prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at,
     overlay_id, tool_loops_used, tool_calls_used
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerJobParams struct {
@@ -733,8 +736,6 @@ type InsertWorkerJobParams struct {
 	ClaimedBy        sql.NullString `json:"claimed_by"`
 	ClaimToken       sql.NullString `json:"claim_token"`
 	Attempt          int64          `json:"attempt"`
-	HeartbeatAt      sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt   sql.NullString `json:"lease_expires_at"`
 	AgentType        string         `json:"agent_type"`
 	Status           string         `json:"status"`
 	SpawnReason      sql.NullString `json:"spawn_reason"`
@@ -779,8 +780,6 @@ func (q *Queries) InsertWorkerJob(ctx context.Context, arg InsertWorkerJobParams
 		arg.ClaimedBy,
 		arg.ClaimToken,
 		arg.Attempt,
-		arg.HeartbeatAt,
-		arg.LeaseExpiresAt,
 		arg.AgentType,
 		arg.Status,
 		arg.SpawnReason,
@@ -985,36 +984,6 @@ func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlo
 	return items, nil
 }
 
-const listExpiredWorkerJobIDs = `-- name: ListExpiredWorkerJobIDs :many
-SELECT id FROM worker_jobs
-WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND (julianday(lease_expires_at) IS NULL OR lease_expires_at < ?1)
-ORDER BY created_at, id
-`
-
-func (q *Queries) ListExpiredWorkerJobIDs(ctx context.Context, expiredBefore sql.NullString) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listExpiredWorkerJobIDs, expiredBefore)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listFailedWorkerFindingNotes = `-- name: ListFailedWorkerFindingNotes :many
 WITH RECURSIVE ancestors(id,parent_session_id) AS (
     SELECT s.id,s.parent_session_id FROM sessions s
@@ -1053,41 +1022,6 @@ func (q *Queries) ListFailedWorkerFindingNotes(ctx context.Context, jobID string
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listInterruptedWorkerCancellationIDs = `-- name: ListInterruptedWorkerCancellationIDs :many
-SELECT id FROM worker_jobs
-WHERE cancel_requested_at IS NOT NULL
-  AND (status IN (
-      -- codegen:WorkerStatus.unleased:start
-      'pending', 'waiting', 'held'
-      -- codegen:WorkerStatus.unleased:end
-  ) OR
-       (status = 'running' AND (lease_expires_at IS NULL OR julianday(lease_expires_at) IS NULL OR lease_expires_at < ?1)))
-ORDER BY created_at, id LIMIT 256
-`
-
-func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expiredBefore sql.NullString) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listInterruptedWorkerCancellationIDs, expiredBefore)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1544,6 +1478,40 @@ func (q *Queries) ListReadyWaitingWorkerJobs(ctx context.Context) ([]ListReadyWa
 	return items, nil
 }
 
+const listRunningWorkerClaims = `-- name: ListRunningWorkerClaims :many
+SELECT id, claim_token FROM worker_jobs
+WHERE status = 'running' AND cancel_requested_at IS NULL
+ORDER BY created_at, id
+`
+
+type ListRunningWorkerClaimsRow struct {
+	ID         string         `json:"id"`
+	ClaimToken sql.NullString `json:"claim_token"`
+}
+
+func (q *Queries) ListRunningWorkerClaims(ctx context.Context) ([]ListRunningWorkerClaimsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRunningWorkerClaims)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunningWorkerClaimsRow
+	for rows.Next() {
+		var i ListRunningWorkerClaimsRow
+		if err := rows.Scan(&i.ID, &i.ClaimToken); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionFamilyWorkerPage = `-- name: ListSessionFamilyWorkerPage :many
 WITH RECURSIVE family(id) AS (
     SELECT CAST(?7 AS TEXT)
@@ -1845,6 +1813,46 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerCancellationsToSettle = `-- name: ListWorkerCancellationsToSettle :many
+SELECT id, claim_token FROM worker_jobs
+WHERE cancel_requested_at IS NOT NULL
+  AND (status IN (
+      -- codegen:WorkerStatus.unleased:start
+      'pending', 'waiting', 'held'
+      -- codegen:WorkerStatus.unleased:end
+  ) OR status = 'running')
+ORDER BY created_at, id LIMIT 256
+`
+
+type ListWorkerCancellationsToSettleRow struct {
+	ID         string         `json:"id"`
+	ClaimToken sql.NullString `json:"claim_token"`
+}
+
+// ListWorkerCancellationsToSettle names stopped jobs with the claim of those that still run.
+func (q *Queries) ListWorkerCancellationsToSettle(ctx context.Context) ([]ListWorkerCancellationsToSettleRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerCancellationsToSettle)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkerCancellationsToSettleRow
+	for rows.Next() {
+		var i ListWorkerCancellationsToSettleRow
+		if err := rows.Scan(&i.ID, &i.ClaimToken); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2325,8 +2333,7 @@ func (q *Queries) NextPendingWorkerJob(ctx context.Context, arg NextPendingWorke
 
 const parkWorkerJob = `-- name: ParkWorkerJob :execrows
 UPDATE worker_jobs
-SET status = 'waiting', claimed_by = NULL, claim_token = NULL,
-    heartbeat_at = NULL, lease_expires_at = NULL
+SET status = 'waiting', claimed_by = NULL, claim_token = NULL
 WHERE id = ?1 AND status = 'running' AND claim_token = ?2 AND cancel_requested_at IS NULL
 `
 
@@ -2344,34 +2351,20 @@ func (q *Queries) ParkWorkerJob(ctx context.Context, arg ParkWorkerJobParams) (i
 	return result.RowsAffected()
 }
 
-const reclaimExpiredWorkerJobMergeApply = `-- name: ReclaimExpiredWorkerJobMergeApply :execrows
-UPDATE worker_jobs
-SET merge_claim_token = ?1, merge_heartbeat_at = ?2,
-    merge_lease_expires_at = ?3
-WHERE id = ?4 AND merge_status = 'applying'
-  AND (merge_claim_token IS NULL OR merge_lease_expires_at IS NULL
-       OR merge_lease_expires_at < ?5)
+const reclaimWorkerJobMergeApply = `-- name: ReclaimWorkerJobMergeApply :execrows
+UPDATE worker_jobs SET merge_claim_token = ?1
+WHERE id = ?2 AND merge_status = 'applying'
 `
 
-type ReclaimExpiredWorkerJobMergeApplyParams struct {
-	ClaimToken     sql.NullString `json:"claim_token"`
-	HeartbeatAt    sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt sql.NullString `json:"lease_expires_at"`
-	ID             string         `json:"id"`
-	ExpiredBefore  sql.NullString `json:"expired_before"`
+type ReclaimWorkerJobMergeApplyParams struct {
+	ClaimToken sql.NullString `json:"claim_token"`
+	ID         string         `json:"id"`
 }
 
-// ReclaimExpiredWorkerJobMergeApply takes over an orphaned applying row whose
-// lease lapsed (host crash mid-apply). A live apply keeps its lease renewed and
-// is never reclaimed.
-func (q *Queries) ReclaimExpiredWorkerJobMergeApply(ctx context.Context, arg ReclaimExpiredWorkerJobMergeApplyParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, reclaimExpiredWorkerJobMergeApply,
-		arg.ClaimToken,
-		arg.HeartbeatAt,
-		arg.LeaseExpiresAt,
-		arg.ID,
-		arg.ExpiredBefore,
-	)
+// ReclaimWorkerJobMergeApply takes over a landing that ended without a result.
+// The caller holds the promote lock, so no landing is at work under the claim.
+func (q *Queries) ReclaimWorkerJobMergeApply(ctx context.Context, arg ReclaimWorkerJobMergeApplyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reclaimWorkerJobMergeApply, arg.ClaimToken, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -2406,7 +2399,7 @@ func (q *Queries) ReleaseCarriedWorkerJobWorkspaces(ctx context.Context, id stri
 
 const releaseWorkerJobMergeApply = `-- name: ReleaseWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'pending',
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ?1 AND merge_status = 'applying' AND merge_claim_token = ?2
 `
 
@@ -2418,58 +2411,6 @@ type ReleaseWorkerJobMergeApplyParams struct {
 // ReleaseWorkerJobMergeApply requires the active claim token.
 func (q *Queries) ReleaseWorkerJobMergeApply(ctx context.Context, arg ReleaseWorkerJobMergeApplyParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, releaseWorkerJobMergeApply, arg.ID, arg.ClaimToken)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const renewWorkerClaim = `-- name: RenewWorkerClaim :execrows
-UPDATE worker_jobs
-SET heartbeat_at = ?1, lease_expires_at = ?2
-WHERE id = ?3 AND status = 'running' AND claim_token = ?4 AND cancel_requested_at IS NULL
-`
-
-type RenewWorkerClaimParams struct {
-	HeartbeatAt    sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt sql.NullString `json:"lease_expires_at"`
-	ID             string         `json:"id"`
-	ClaimToken     sql.NullString `json:"claim_token"`
-}
-
-func (q *Queries) RenewWorkerClaim(ctx context.Context, arg RenewWorkerClaimParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, renewWorkerClaim,
-		arg.HeartbeatAt,
-		arg.LeaseExpiresAt,
-		arg.ID,
-		arg.ClaimToken,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const renewWorkerJobMergeClaim = `-- name: RenewWorkerJobMergeClaim :execrows
-UPDATE worker_jobs
-SET merge_heartbeat_at = ?1, merge_lease_expires_at = ?2
-WHERE id = ?3 AND merge_status = 'applying' AND merge_claim_token = ?4
-`
-
-type RenewWorkerJobMergeClaimParams struct {
-	HeartbeatAt    sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt sql.NullString `json:"lease_expires_at"`
-	ID             string         `json:"id"`
-	ClaimToken     sql.NullString `json:"claim_token"`
-}
-
-func (q *Queries) RenewWorkerJobMergeClaim(ctx context.Context, arg RenewWorkerJobMergeClaimParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, renewWorkerJobMergeClaim,
-		arg.HeartbeatAt,
-		arg.LeaseExpiresAt,
-		arg.ID,
-		arg.ClaimToken,
-	)
 	if err != nil {
 		return 0, err
 	}
@@ -2516,9 +2457,9 @@ const resumeWorkerJobDecision = `-- name: ResumeWorkerJobDecision :execrows
 UPDATE worker_jobs
 SET status = 'pending', result_json = NULL, error = NULL, failure_json = NULL,
     started_at = NULL, completed_at = NULL,
-    claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
+    claimed_by = NULL, claim_token = NULL,
     merge_status = NULL,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ?1 AND child_session_id = ?2
   AND status = 'held' AND cancel_requested_at IS NULL
 `
@@ -2540,7 +2481,7 @@ func (q *Queries) ResumeWorkerJobDecision(ctx context.Context, arg ResumeWorkerJ
 const retryWorkerJob = `-- name: RetryWorkerJob :execrows
 UPDATE worker_jobs
 SET status = 'pending', error = ?1, failure_json = ?2,
-    claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+    claimed_by = NULL, claim_token = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
 `
@@ -2568,7 +2509,7 @@ func (q *Queries) RetryWorkerJob(ctx context.Context, arg RetryWorkerJobParams) 
 
 const setLiveWorkerJobMergeStatus = `-- name: SetLiveWorkerJobMergeStatus :execrows
 UPDATE worker_jobs SET merge_status = ?,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ? AND merge_status IN (
     -- codegen:WorkerMergeStatus.unclaimed:start
     'pending', 'rebasing'
@@ -2637,7 +2578,7 @@ func (q *Queries) SetWorkerJobChildSession(ctx context.Context, arg SetWorkerJob
 
 const setWorkerJobMergeStatus = `-- name: SetWorkerJobMergeStatus :execrows
 UPDATE worker_jobs SET merge_status = ?,
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ?
 `
 
@@ -2659,7 +2600,7 @@ func (q *Queries) SetWorkerJobMergeStatus(ctx context.Context, arg SetWorkerJobM
 const setWorkerJobMergedFromApplying = `-- name: SetWorkerJobMergedFromApplying :execrows
 UPDATE worker_jobs
 SET merge_status = 'merged',
-    merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
+    merge_claim_token = NULL
 WHERE id = ?1 AND merge_status = 'applying'
   AND merge_claim_token = ?2
 `
@@ -2765,7 +2706,7 @@ const suspendWorkerJobForDecision = `-- name: SuspendWorkerJobForDecision :execr
 UPDATE worker_jobs
 SET status = 'held', result_json = ?1, error = NULL, failure_json = NULL,
     completed_at = COALESCE(completed_at, ?2),
-    claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+    claim_token = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
 `

@@ -261,8 +261,6 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	crashDuring(t, func() { _, _ = svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}) })
 	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
 	hook.crash = false
-	_, err = fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
-	testutil.FailErr(t, "expire crashed lease", err)
 	restarted := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	testutil.FailErr(t, "startup recovery", restarted.RecoverOrphanedMergeApplies(t.Context()))
 	assertOriginalTarget(t)

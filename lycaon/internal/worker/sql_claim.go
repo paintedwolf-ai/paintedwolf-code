@@ -65,16 +65,16 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, maxRunning int) (*api.WorkerTask, error) {
 	now := time.Now().UTC()
 	claimToken := uuid.NewString()
+	// Held before it is recorded, so that recovery never finds it without its holder.
+	s.claims.hold(claimToken)
 	var task *api.WorkerTask
 	claimErr := s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		claimed, err := q.ClaimWorkerJob(ctx, db.ClaimWorkerJobParams{
 			EligibleMs: s.now().UnixMilli(),
 			ID:         id, MaxRunning: int64(maxRunning),
-			StartedAt:      db.NullString(timelayout.Format(now)),
-			ClaimedBy:      db.NullString(req.ClaimedBy),
-			ClaimToken:     db.NullString(claimToken),
-			HeartbeatAt:    db.NullString(timelayout.Format(now)),
-			LeaseExpiresAt: db.NullString(timelayout.Format(now.Add(workerClaimLease))),
+			StartedAt:  db.NullString(timelayout.Format(now)),
+			ClaimedBy:  db.NullString(req.ClaimedBy),
+			ClaimToken: db.NullString(claimToken),
 		})
 		if err != nil {
 			return err
@@ -97,6 +97,9 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		task, err = s.jobs.FromRow(ctx, tx, row)
 		return err
 	})
+	if claimErr != nil {
+		s.claims.letGo(claimToken)
+	}
 	if db.IsNoRows(claimErr) {
 		return nil, ErrNoPendingJobs
 	}

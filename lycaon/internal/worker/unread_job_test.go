@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	jobRead      = "FROM worker_jobs"
-	claimRenewal = "-- name: RenewWorkerClaim "
+	jobRead    = "FROM worker_jobs"
+	claimCheck = "-- name: CountCurrentWorkerClaims "
 )
 
 // eachFailedRead repeats attempt with a different one of its job reads failing
@@ -196,7 +196,6 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 
 				during(func() { executeClaimed(t, poller, task) })
 				if got := jobStatus(t, q, id); got == api.WorkerStatusRunning {
-					expireCancellationClaim(t, q, id)
 					testutil.FailErr(t, "maintain", poller.maintain(t.Context()))
 				} else if got != c.want {
 					t.Fatalf("round ended as %s, want %s", got, c.want)
@@ -209,7 +208,7 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 	}
 }
 
-// A heartbeat ends an execution only for a reason it has read.
+// Maintenance ends an execution only for a reason it has read.
 func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 	for name, c := range map[string]struct {
 		arrange func(*testing.T, *SQLQueue, string)
@@ -225,7 +224,7 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 			testutil.FailErr(t, "take the claim over", err)
 		}},
 	} {
-		for _, statement := range []string{claimRenewal, jobRead} {
+		for _, statement := range []string{claimCheck, jobRead} {
 			t.Run(name+"/"+statement, func(t *testing.T) {
 				q, database := queueThatFailsOnce(t)
 				id := enqueueCancellationWorker(t, q)
@@ -235,11 +234,11 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 				c.arrange(t, q, id)
 
 				database.Arm(statement, 1)
-				poller.renewActiveClaims(t.Context())
+				poller.endLostExecutions(t.Context())
 				if cause := context.Cause(ctx); database.Fired() && cause != nil {
 					t.Fatalf("an unchecked claim ended with %v", cause)
 				}
-				poller.renewActiveClaims(t.Context())
+				poller.endLostExecutions(t.Context())
 				if cause := context.Cause(ctx); !errors.Is(cause, c.want) {
 					t.Fatalf("claim ended with %v, want %v", cause, c.want)
 				}
@@ -248,9 +247,9 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 	}
 }
 
-// A round whose claim expired is given back or stopped only from what was read about it. Until then
+// A round whose claim nobody holds is given back or stopped only from what was read about it. Until then
 // it stays as it is, and the pass says so.
-func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
+func TestAnUnheldClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 	for name, c := range map[string]struct {
 		stopped bool
 		want    api.WorkerStatus
@@ -266,14 +265,14 @@ func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 					_, err := q.RequestCancellation(t.Context(), id)
 					testutil.FailErr(t, "request stop", err)
 				}
-				expireCancellationClaim(t, q, id)
+				abandonClaim(t, q, id)
 
 				var err error
-				during(func() { _, err = q.RecoverExpiredClaims(t.Context()) })
+				during(func() { _, err = q.RecoverUnheldClaims(t.Context()) })
 				if got := jobStatus(t, q, id); got != c.want && (got != api.WorkerStatusRunning || err == nil) {
 					t.Fatalf("the pass left the round %s and answered %v", got, err)
 				}
-				_, err = q.RecoverExpiredClaims(t.Context())
+				_, err = q.RecoverUnheldClaims(t.Context())
 				testutil.FailErr(t, "recover again", err)
 				if got := jobStatus(t, q, id); got != c.want {
 					t.Fatalf("the round is %s, want %s", got, c.want)
@@ -283,19 +282,18 @@ func TestAnExpiredClaimIsLeftWhileItsJobCannotBeRead(t *testing.T) {
 	}
 }
 
-func TestARoundWhoseClaimCannotBeRenewedAtItsStartIsNotEnded(t *testing.T) {
+func TestARoundWhoseClaimCannotBeCheckedAtItsStartIsNotEnded(t *testing.T) {
 	q, database := queueThatFailsOnce(t)
 	id := enqueueCancellationWorker(t, q)
 	task := claimCancellationWorker(t, q)
 	executor := &steppedExecutor{step: func() {}}
 	poller := NewLocalWorkerPoller(q, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 
-	database.Arm(claimRenewal, 1)
+	database.Arm(claimCheck, 1)
 	executeClaimed(t, poller, task)
 	if got := jobStatus(t, q, id); got != api.WorkerStatusRunning || executor.runs != 0 {
 		t.Fatalf("status=%s runs=%d", got, executor.runs)
 	}
-	expireCancellationClaim(t, q, id)
 	testutil.FailErr(t, "maintain", poller.maintain(t.Context()))
 	executeClaimed(t, poller, claimCancellationWorker(t, q))
 	if got := jobStatus(t, q, id); got != api.WorkerStatusComplete || executor.runs != 1 {

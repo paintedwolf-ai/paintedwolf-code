@@ -152,13 +152,6 @@ func roundsAssertRejectCode(t *testing.T, err error, wantCode string) {
 	}
 }
 
-func roundsExpireClaim(t *testing.T, database *db.Store, jobID string) {
-	t.Helper()
-	past := time.Now().UTC().Add(-2 * time.Minute)
-	_, err := database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, past.Format(time.RFC3339Nano), jobID)
-	testutil.FailErr(t, "expire claim", err)
-}
-
 // Slot 1: Cancel before claim.
 func TestCancelBeforeClaim(t *testing.T) {
 	database, q := roundsOpenQueue(t, 1)
@@ -1179,7 +1172,6 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		if !fenced {
 			t.Fatal("expected cancellation fence to succeed")
 		}
-		roundsExpireClaim(t, database, jobID)
 
 		// Restart: new SQLQueue + new LocalWorkerPoller backed by the same SQLite database.
 		qAfterRestart := NewSQLServices(database, 1).Queue
