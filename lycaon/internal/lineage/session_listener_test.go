@@ -3,6 +3,7 @@ package lineage
 import (
 	"errors"
 	"net/netip"
+	"os"
 	"syscall"
 	"testing"
 )
@@ -44,7 +45,7 @@ func TestWalkEndpointHoldersDecidesWhatAnUnreadProcessLeavesOpen(t *testing.T) {
 				case denied, unexplained:
 					return nil, syscall.EPERM
 				case gone:
-					return nil, syscall.ESRCH
+					return nil, os.ErrProcessDone
 				}
 				return tc.sockets[pid], nil
 			}

@@ -2,7 +2,9 @@ package lineage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 )
 
 // OwnedSockets observes TCP resources held by a current inherited-descriptor
@@ -41,11 +43,17 @@ func OwnedSockets(ctx context.Context, id ID) ([]SocketObservation, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		identity, ok := processIdentity(pid)
-		if !ok {
+		identity, err := processIdentity(pid)
+		if errors.Is(err, os.ErrProcessDone) {
 			continue
 		}
+		if err != nil {
+			return nil, fmt.Errorf("identify lineage socket holder: %w", err)
+		}
 		sockets, err := SocketsOf(pid)
+		if errors.Is(err, os.ErrProcessDone) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("observe lineage socket holder: %w", err)
 		}

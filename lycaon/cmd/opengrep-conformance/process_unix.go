@@ -3,8 +3,6 @@
 package main
 
 import (
-	"errors"
-	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -88,5 +86,3 @@ func (p *evaluationProcess) snapshotSessionLocked() {
 		}
 	}
 }
-
-func vanishedProcess(err error) bool { return os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) }

@@ -38,8 +38,8 @@ func TestInspectLoopbackPeerPositiveAndNegativeControls(t *testing.T) {
 	testutil.FailErr(t, "symlink retired pipe fd", os.Symlink(fmt.Sprintf("pipe:[%d]", retiredHdl), filepath.Join(fdDir, "198")))
 	testutil.FailErr(t, "symlink live pipe fd", os.Symlink(fmt.Sprintf("pipe:[%d]", liveHandle), filepath.Join(fdDir, "199")))
 
-	stableID := func(pid int) (ProcessIdentity, bool) {
-		return ProcessIdentity{PID: pid, Started: 12345}, true
+	stableID := func(pid int) (ProcessIdentity, error) {
+		return ProcessIdentity{PID: pid, Started: 12345}, nil
 	}
 	allWritable := func(int, string) bool { return true }
 	fakeProc := procFS{root: root, identity: stableID}
@@ -65,9 +65,9 @@ func TestInspectLoopbackPeerPositiveAndNegativeControls(t *testing.T) {
 	calls := 0
 	racyProc := procFS{
 		root: root,
-		identity: func(pid int) (ProcessIdentity, bool) {
+		identity: func(pid int) (ProcessIdentity, error) {
 			calls++
-			return ProcessIdentity{PID: pid, Started: int64(calls)}, true
+			return ProcessIdentity{PID: pid, Started: int64(calls)}, nil
 		},
 	}
 	if pid, hdl, ok := inspectLoopbackPeer(racyProc, 9999, local, remote, []uint64{liveHandle}, allWritable); ok {

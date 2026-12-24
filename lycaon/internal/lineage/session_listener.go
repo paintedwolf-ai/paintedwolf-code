@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
-	"syscall"
 )
 
 // ErrObservationIncomplete means the kernel did not expose enough holder facts
@@ -104,7 +104,7 @@ func walkEndpointHolders(
 			return endpointHolders{}, err
 		}
 		sockets, err := observe(pid)
-		if errors.Is(err, syscall.ESRCH) {
+		if errors.Is(err, os.ErrProcessDone) {
 			continue
 		}
 		if err != nil {

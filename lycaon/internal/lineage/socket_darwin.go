@@ -11,8 +11,11 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/netip"
+	"os"
 	"syscall"
 	"unsafe"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // SocketsOf reads native TCP identities, never a tool's stdout or requested ports.
@@ -27,18 +30,25 @@ func SocketsOf(pid int) ([]SocketObservation, error) {
 
 // observeSockets reads every TCP and UDP socket one current incarnation holds.
 func observeSockets(pid int) ([]SocketObservation, error) {
-	holder, ok := processIdentity(pid)
-	if !ok {
-		return nil, syscall.ESRCH
+	holder, err := processIdentity(pid)
+	if err != nil {
+		return nil, err
 	}
 	var rows *C.struct_pw_socket_row
 	var count C.int
 	if code := C.pw_socket_rows(C.int(pid), &rows, &count); code != 0 {
+		if osprocess.Ended(pid) {
+			return nil, os.ErrProcessDone
+		}
 		return nil, syscall.Errno(code)
 	}
 	defer C.free(unsafe.Pointer(rows))
-	if !holder.Current() {
-		return nil, syscall.ESRCH
+	current, err := processIdentity(pid)
+	if err != nil {
+		return nil, err
+	}
+	if current != holder {
+		return nil, os.ErrProcessDone
 	}
 	result := make([]SocketObservation, 0, int(count))
 	for _, row := range unsafe.Slice(rows, int(count)) {

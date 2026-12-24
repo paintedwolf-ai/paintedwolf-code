@@ -2,6 +2,11 @@
 
 package osprocess
 
+import (
+	"errors"
+	"os"
+)
+
 // Phase reads the recorded process's identity and state in one lookup.
 func (inc Incarnation) Phase() Phase {
 	if inc.PID <= 0 || inc.Start <= 0 {
@@ -11,16 +16,15 @@ func (inc Incarnation) Phase() Phase {
 	return phaseOf(inc, record, err, Alive)
 }
 
-// phaseOf judges what a look at inc's record found. A /proc that hides other
-// users' processes has no record of a process that still answers.
+// phaseOf judges what a look at inc's record found.
 func phaseOf(inc Incarnation, record LinuxStat, err error, answers func(pid int) bool) Phase {
-	if processGone(err) && !answers(inc.PID) {
+	current, err := identityOf(record, err, func() bool { return answers(inc.PID) })
+	switch {
+	case errors.Is(err, os.ErrProcessDone):
 		return PhaseGone
-	}
-	if err != nil {
+	case err != nil:
 		return PhaseUnknown
-	}
-	if record.StartTime != uint64(inc.Start) {
+	case current != inc:
 		return PhaseGone
 	}
 	switch record.State {

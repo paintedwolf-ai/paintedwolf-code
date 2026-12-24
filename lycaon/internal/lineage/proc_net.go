@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 // procTCPListen is the kernel's TCP_LISTEN state as /proc/net/tcp prints it.
@@ -37,12 +36,12 @@ type procSocket struct {
 type procFS struct {
 	root string
 	// identity reads a process incarnation; nil reads the host kernel's.
-	identity func(pid int) (ProcessIdentity, bool)
+	identity func(pid int) (ProcessIdentity, error)
 	// ipv6Only reads per-socket IPV6_V6ONLY by inode when available.
 	ipv6Only func(protocol Protocol) map[uint64]bool
 }
 
-func (p procFS) processIdentity(pid int) (ProcessIdentity, bool) {
+func (p procFS) processIdentity(pid int) (ProcessIdentity, error) {
 	if p.identity != nil {
 		return p.identity(pid)
 	}
@@ -98,16 +97,20 @@ func (p procFS) sockets(protocols []Protocol) ([]procSocket, error) {
 // the kernel table rows. Inaccessible descriptor tables are failures, never
 // empty ownership evidence.
 func (p procFS) socketsOf(pid int, table []procSocket) ([]SocketObservation, error) {
-	holder, ok := p.processIdentity(pid)
-	if !ok {
-		return nil, syscall.ESRCH
-	}
-	inodes, err := p.socketInodes(pid)
+	holder, err := p.processIdentity(pid)
 	if err != nil {
 		return nil, err
 	}
-	if current, ok := p.processIdentity(pid); !ok || current != holder {
-		return nil, syscall.ESRCH
+	inodes, readErr := p.socketInodes(pid)
+	current, err := p.processIdentity(pid)
+	if err != nil {
+		return nil, err // also why the descriptors could not be read
+	}
+	if current != holder {
+		return nil, os.ErrProcessDone
+	}
+	if readErr != nil {
+		return nil, readErr
 	}
 	var result []SocketObservation
 	for _, socket := range table {

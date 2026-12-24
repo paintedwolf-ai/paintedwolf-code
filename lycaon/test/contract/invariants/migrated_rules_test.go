@@ -164,6 +164,32 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 	}
 }
 
+func TestProcessEndRule(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "only-osprocess-says-that-a-process-has-ended"))
+	check.Exempt = []invariants.Exemption{{Key: "internal/osprocess", Reason: "decides whether a process has ended"}}
+	files := map[string]string{
+		"lycaon/unixstub/go.mod":       "module golang.org/x/sys\n\ngo 1.26\n",
+		"lycaon/unixstub/unix/unix.go": "package unix\n\nimport \"syscall\"\n\nconst ESRCH = syscall.Errno(3)\n",
+		"lycaon/go.mod":                invariantstest.FixtureModule + "\nrequire golang.org/x/sys v0.0.0\n\nreplace golang.org/x/sys => ./unixstub\n",
+		"lycaon/internal/osprocess/signal_linux.go": `package osprocess
+import ("errors"; "syscall")
+func gone(err error) bool { return errors.Is(err, syscall.ESRCH) }
+`,
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
+		"lycaon/internal/app/stop_linux.go": `package app
+import (
+	"errors"
+	sys "syscall"
+	"golang.org/x/sys/unix"
+)
+func stopped(err error) bool { return errors.Is(err, sys.ESRCH) || err == unix.ESRCH }
+`,
+	})), check), invariantstest.Violates, 2)
+}
+
 func TestRawSignalsRule(t *testing.T) {
 	t.Parallel()
 	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "raw-process-signals-stay-in-platform-adapters"))
