@@ -36,6 +36,8 @@ type programProvenanceState struct {
 	pipedExternalOutput  bool
 	externalURLs         []string
 	origins              fileOrigins
+	areasOnce            sync.Once
+	areas                [2]projectroot.SessionAreas
 	activeTrackers       []*opProvenanceTracker
 	custodyErr           error
 	printedPages         []evidence.DeliveredPage
@@ -126,11 +128,27 @@ func (r *programRun) normalizeProvenancePath(root, path string) string {
 			}
 		}
 	}
+	// Readers name the session's own folders by area, wherever these are.
+	for _, areas := range r.sessionAreas() {
+		if address, ok := areas.DisplayAbs(display, "@"); ok {
+			return address
+		}
+	}
 	roots := r.tc.Source.Roots
 	if abs, ref, err := projectroot.ResolveAbs(roots, r.tc.Source.ActiveRootID, display); err == nil && !ref.External {
 		return projectroot.Qualify(roots, r.tc.Source.ActiveRootID, ref, abs)
 	}
 	return filepath.ToSlash(filepath.Clean(path))
+}
+
+// sessionAreas is the session's folders as given and with links resolved. A
+// path itself is not resolved, because it may name a link.
+func (r *programRun) sessionAreas() [2]projectroot.SessionAreas {
+	r.provenance.areasOnce.Do(func() {
+		given := projectroot.SessionAreas{Scratch: r.tc.Host.SessionScratchDir, Output: r.tc.Host.SessionOutputDir}
+		r.provenance.areas = [2]projectroot.SessionAreas{given, canonicalSessionAreas(r.tc)}
+	})
+	return r.provenance.areas
 }
 
 func (r *programRun) observeProvenanceFileRead(ctx context.Context, root, path string) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
@@ -65,12 +66,12 @@ func (r *programRun) transferObserver(ctx context.Context) func(evidence.FileTra
 			}
 			stored = lookup
 		}
-		return r.beginFileTransfer(transfer, stored)
+		return r.beginFileTransfer(ctx, transfer, stored)
 	}
 }
 
-func (r *programRun) beginFileTransfer(transfer evidence.FileTransfer, stored evidence.CustodyLookup) (func(done ...evidence.FileTransfer), error) {
-	items, err := transferredItems(transfer)
+func (r *programRun) beginFileTransfer(ctx context.Context, transfer evidence.FileTransfer, stored evidence.CustodyLookup) (func(done ...evidence.FileTransfer), error) {
+	items, err := transferredItems(ctx, transfer)
 	if err != nil {
 		return nil, err
 	}
@@ -129,28 +130,38 @@ type transferredItem struct {
 
 // transferredItems lists the source and all it holds, each folder right before
 // its content.
-func transferredItems(transfer evidence.FileTransfer) ([]transferredItem, error) {
-	var items []transferredItem
-	err := filepath.WalkDir(transfer.From, func(path string, entry fs.DirEntry, err error) error {
-		if path == transfer.From && errors.Is(err, fs.ErrNotExist) {
-			return nil // The operation reports a missing source in its own words.
-		}
-		if err != nil {
-			return err
-		}
-		item := transferredItem{from: path, folder: entry.IsDir()}
-		if transfer.To != "" {
-			item.to = filepath.Join(transfer.To, strings.TrimPrefix(path, transfer.From))
-			_, err := os.Lstat(item.to)
-			item.fresh = errors.Is(err, fs.ErrNotExist)
-		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			item.content, _ = filepath.EvalSymlinks(path) // A dangling link has no content.
-		}
-		items = append(items, item)
-		return nil
+func transferredItems(ctx context.Context, transfer evidence.FileTransfer) ([]transferredItem, error) {
+	source, err := os.Lstat(transfer.From)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil // The operation reports a missing source in its own words.
+	}
+	if err != nil {
+		return nil, err
+	}
+	items := []transferredItem{newTransferredItem(transfer, ".", source.Mode())}
+	if !source.IsDir() {
+		return items, nil
+	}
+	options := sandbox.HumanFilesSurveyOptions()
+	options.OnReadError = func(_ string, err error) error { return err }
+	err = sandbox.SurveyWalk(ctx, transfer.From, options, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		items = append(items, newTransferredItem(transfer, entry.Rel, entry.DirEntry.Type()))
+		return sandbox.SurveyContinue, nil
 	})
 	return items, err
+}
+
+func newTransferredItem(transfer evidence.FileTransfer, rel string, mode fs.FileMode) transferredItem {
+	item := transferredItem{from: filepath.Join(transfer.From, rel), folder: mode.IsDir()}
+	if transfer.To != "" {
+		item.to = filepath.Join(transfer.To, rel)
+		_, err := os.Lstat(item.to)
+		item.fresh = errors.Is(err, fs.ErrNotExist)
+	}
+	if mode&fs.ModeSymlink != 0 {
+		item.content, _ = filepath.EvalSymlinks(item.from) // A dangling link has no content.
+	}
+	return item
 }
 
 // heldItems counts the first item and everything in it.
