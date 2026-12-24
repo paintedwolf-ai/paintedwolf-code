@@ -131,6 +131,11 @@ func (u *unit) argumentsUnread(i int) bool {
 	return false
 }
 
+// obscures reports whether the lost text can change what a name refers to.
+func (u *unit) obscures(target string) bool {
+	return u.malformed && (u.loss.rebinds() || slices.ContainsFunc(strings.Split(target, "."), u.loss.hides))
+}
+
 // settle keeps a reference of a file with a syntax error only when the lost
 // text cannot change what it names.
 func (d *document) settle(i int, c callReference) callReference {
@@ -138,13 +143,8 @@ func (d *document) settle(i int, c callReference) callReference {
 	if !u.malformed || c.deferred.kind == deferNone && len(c.options) == 0 && c.basis != relation.ReasonUnresolvedTarget {
 		return c
 	}
-	if c.basis == relation.ReasonUnresolvedTarget || u.loss.rebinds() || u.argumentsUnread(i) || slices.ContainsFunc(strings.Split(c.target, "."), u.loss.hides) {
+	if c.basis == relation.ReasonUnresolvedTarget || u.argumentsUnread(i) || u.obscures(c.target) {
 		return callReference{target: c.target, args: c.args, basis: relation.ReasonParseRecovery}
 	}
 	return c
-}
-
-// lastSegment is the member that a dotted module path ends in.
-func lastSegment(module string) string {
-	return module[strings.LastIndexByte(module, '.')+1:]
 }

@@ -24,6 +24,7 @@ func (v *summaryView) recordOmission(ctx context.Context, s *Source, o omission)
 type pass1Stream struct {
 	s       *Source
 	v       *summaryView
+	files   []File
 	defs    *pass1DefCollector
 	pending []pendingSummary
 	scratch int64
@@ -77,7 +78,7 @@ func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
 }
 
 func (p *pass1Stream) readSequential(ctx context.Context, f File) error {
-	e, err := p.s.readSummaryPass(ctx, key{p.s.id.RootID, p.s.id.Visibility, p.s.version, f}, p.v.layout, false)
+	e, err := p.s.readSummaryPass(ctx, key{p.s.version, f}, p.v.layout, false)
 	return p.consume(ctx, f, acquired{e, err})
 }
 
@@ -163,7 +164,7 @@ func (p *pass1Stream) run(ctx context.Context) error {
 		}
 	}()
 
-	for ord, f := range s.inventory {
+	for ord, f := range p.files {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
@@ -192,7 +193,7 @@ func (p *pass1Stream) run(ctx context.Context) error {
 			continue
 		}
 		if len(p.pending) == 0 {
-			if e, ok, err := s.readSummaryHit(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.layout); ok || err != nil {
+			if e, ok, err := s.readSummaryHit(ctx, key{s.version, f}, v.layout); ok || err != nil {
 				if err := p.consume(ctx, f, acquired{e, err}); err != nil {
 					return err
 				}
@@ -203,7 +204,7 @@ func (p *pass1Stream) run(ctx context.Context) error {
 		job := pendingSummary{f, cost, make(chan acquired, 1)}
 		p.pending = append(p.pending, job)
 		go func() {
-			e, err := s.readSummaryPass(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.layout, false)
+			e, err := s.readSummaryPass(ctx, key{s.version, f}, v.layout, false)
 			job.result <- acquired{e, err}
 		}()
 	}

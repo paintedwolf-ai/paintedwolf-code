@@ -23,18 +23,6 @@ func TestSourceSymbolsReportsIncompleteInsteadOfEmpty(t *testing.T) {
 	if !errors.Is(err, repomap.ErrDefinitionIncomplete) || len(symbols) != 0 {
 		t.Fatalf("source symbols = %v, %v; want typed incomplete", symbols, err)
 	}
-	dir := t.TempDir()
-	p := fixtureProject(dir)
-	search := func(context.Context, DeclarationSearchQuery) ([]DeclarationSearchHit, DeclarationCoverage, error) {
-		return []DeclarationSearchHit{{RootID: p.Roots[0].ID, Path: "unavailable.go"}}, DeclarationCoverage{}, nil
-	}
-	result, err := ResolveProjectSourceDefinitions(t.Context(), p, SourceDefinitionRequest{
-		RootID: p.Roots[0].ID, Path: "unavailable.go", Symbol: "missing",
-	}, search)
-	testutil.FailErr(t, "resolve incomplete definitions", err)
-	if !result.Truncated || len(result.Candidates) != 0 {
-		t.Fatalf("incomplete definition search = %+v; want truncated", result)
-	}
 }
 
 func TestPatchOutlineProjectsFileBoundariesIntoSourceSymbols(t *testing.T) {
@@ -163,12 +151,12 @@ func TestSourceSymbolKindCoversDefinitionVocabulary(t *testing.T) {
 		"section":     SourceSymbolKindHeading,
 	}
 	for definitionKind, wantKind := range want {
-		got, ok := sourceSymbolKind(definitionKind)
+		got, ok := SymbolKindOf(definitionKind)
 		if !ok || got != wantKind {
-			t.Errorf("sourceSymbolKind(%q) = %q, %v; want %q, true", definitionKind, got, ok, wantKind)
+			t.Errorf("SymbolKindOf(%q) = %q, %v; want %q, true", definitionKind, got, ok, wantKind)
 		}
 	}
-	if got, ok := sourceSymbolKind("reference.call"); ok || got != "" {
+	if got, ok := SymbolKindOf("reference.call"); ok || got != "" {
 		t.Fatalf("reference kind must not become a declaration: got %q, %v", got, ok)
 	}
 }

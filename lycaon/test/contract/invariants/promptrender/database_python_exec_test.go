@@ -156,9 +156,7 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		}},
 	})
 	contractcheck.FailErr(t, "execute taught program", err)
-	for _, e := range entries {
-		cache.Revoke(e.Key)
-	}
+	contractcheck.FailErr(t, "close cache", cache.Close())
 	if held, kept := budget.held.Load(), retained.held.Load(); held != 0 || kept != 0 {
 		t.Fatalf("%d query and %d retained bytes still charged", held, kept)
 	}

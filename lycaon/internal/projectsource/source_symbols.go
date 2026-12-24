@@ -99,7 +99,7 @@ func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, err
 	out := make([]SourceSymbol, 0, len(spans))
 	for _, span := range spans {
 		name := strings.TrimSpace(span.Name)
-		kind, known := sourceSymbolKind(span.Kind)
+		kind, known := SymbolKindOf(span.Kind)
 		if name == "" || !known {
 			continue
 		}
@@ -112,7 +112,7 @@ func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, err
 	if len(out) == 0 && symbolsStandIn(analysis) {
 		for _, symbol := range analysis.Symbols {
 			name := strings.TrimSpace(symbol.Name)
-			kind, known := sourceSymbolKind(symbol.Kind)
+			kind, known := SymbolKindOf(symbol.Kind)
 			if name == "" || !known || symbol.Line < 1 {
 				continue
 			}
@@ -130,8 +130,9 @@ func symbolsStandIn(analysis fileoutline.Result) bool {
 	return analysis.Source == "diff" || analysis.Language == "" || filekind.EmbedsScripts(analysis.Language)
 }
 
-// Symbol categories are coarser than parser definition kinds.
-func sourceSymbolKind(kind string) (SourceSymbolKind, bool) {
+// SymbolKindOf returns the category of a parser's definition kind. Categories
+// are coarser.
+func SymbolKindOf(kind string) (SourceSymbolKind, bool) {
 	switch strings.TrimSpace(kind) {
 	case "function":
 		return SourceSymbolKindFunction, true

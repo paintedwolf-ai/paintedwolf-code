@@ -139,7 +139,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	var releases []func()
 	defer rollbackSlice(&releases, 0)
 	for _, f := range sorted {
-		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: f}
+		k := key{parser: p.Version(), file: f}
 		e, err := s.readSummaryPass(ctx, k, layout, false)
 		if err != nil {
 			return SummaryBindOut{}, err
@@ -153,7 +153,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	out := SummaryBindOut{Unresolved: map[string]int{}}
 	note := func(string, string) {}
 	for _, ef := range v.files {
-		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: ef.file}
+		k := key{parser: p.Version(), file: ef.file}
 		e, err := s.readSummaryPass(ctx, k, layout, true)
 		if err != nil {
 			return SummaryBindOut{}, err

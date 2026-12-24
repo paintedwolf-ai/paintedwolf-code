@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -35,10 +36,8 @@ func TestStressDatabaseScopedQueries(t *testing.T) {
 		tc.Source.AskMode = true
 		tc.Source.ReadOnly = true
 	}
-	retained, err := databaseCacheBudget()
-	testutil.FailErr(t, "retention", err)
-	cache, err := frame.SyntaxCache(retained)
-	testutil.FailErr(t, "cache", err)
+	cache := sourcecatalog.Process().Syntax
+	start := cache.Stats()
 	query := func(source, want string) {
 		raw, err := f.Call(t, t.Context(), source)
 		testutil.FailErr(t, "query", err)
@@ -49,13 +48,13 @@ func TestStressDatabaseScopedQueries(t *testing.T) {
 		}
 	}
 	query(`sqlite3 "$db/root.db" 'SELECT path FROM files' | wc -l`, fmt.Sprint(files))
-	if cache.Stats().Misses != 0 {
+	if cache.Stats().Misses != start.Misses {
 		t.Fatal("file inventory parsed source")
 	}
 	const scoped = `sqlite3 "$db/root.db" "SELECT name,kind FROM definitions WHERE path='p0017.go' ORDER BY name"`
 	query(scoped, "Item17|function\np0017.go|module")
 	cold := cache.Stats()
-	if cold.Misses != 1 {
+	if cold.Misses != start.Misses+1 {
 		t.Fatalf("path query parsed unrelated files %+v", cold)
 	}
 	query(scoped, "Item17|function\np0017.go|module")

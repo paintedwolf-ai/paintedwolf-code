@@ -117,9 +117,7 @@ func openPrefixSession(t *testing.T, view prefixView) *prefixSession {
 	})
 	testutil.FailErr(t, "workspace broker", err)
 	s.close = func() {
-		for _, entry := range f.Entries() {
-			s.cache.Revoke(entry.Key)
-		}
+		testutil.FailErr(t, "close cache", s.cache.Close())
 		testutil.FailErr(t, "release directory", directory.Close())
 	}
 	return s
@@ -206,9 +204,7 @@ func openIndexRefusedSession(t *testing.T, view prefixView) *prefixSession {
 	})
 	testutil.FailErr(t, "workspace broker", err)
 	s.close = func() {
-		for _, entry := range f.Entries() {
-			s.cache.Revoke(entry.Key)
-		}
+		testutil.FailErr(t, "close cache", s.cache.Close())
 		testutil.FailErr(t, "release directory", directory.Close())
 	}
 	return s

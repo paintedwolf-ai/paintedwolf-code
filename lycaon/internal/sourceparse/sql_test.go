@@ -39,8 +39,8 @@ type command struct {
 	generation int
 }
 
-func (c *command) Reserve(ctx context.Context, root string, n int64) (func(), error) {
-	if n < 0 || root == "" {
+func (c *command) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	if n < 0 {
 		return nil, graph.ErrLimit
 	}
 	if c.bytes.Add(n) > 64<<20 {
@@ -92,9 +92,7 @@ func managedRoots(t *testing.T, w, peer workspace) *command {
 	})
 	testutil.FailErr(t, "workspace broker", err)
 	t.Cleanup(func() {
-		for _, entry := range f.Entries() {
-			c.cache.Revoke(entry.Key)
-		}
+		testutil.FailErr(t, "close cache", c.cache.Close())
 		if after := directoryState(t, dir); before != after {
 			t.Errorf("read-only query modified private storage: before=%s after=%s", before, after)
 		}

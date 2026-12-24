@@ -159,7 +159,7 @@ func TestCapturedGapsAreNotCompleteZero(t *testing.T) {
 			if r.Complete || r.Reason == "" || len(r.Resolved) > 0 {
 				t.Fatal(r)
 			}
-			cache.Revoke(v.Identity().RootID)
+			testutil.FailErr(t, "close cache", cache.Close())
 			if err := s.ValidateCalls(t.Context(), v.Identity()); !errors.Is(err, graph.ErrRevoked) {
 				t.Fatal("revoked capture remained valid")
 			}

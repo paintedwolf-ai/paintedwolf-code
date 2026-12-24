@@ -21,10 +21,10 @@ func TestSymbolSearchUsesIndexedDeclarationsAndPreservesCapsAndRanking(t *testin
 	// Build >60 files with >250 matching declarations to verify that:
 	// 1. IndexedDeclarations serves ranked results matching live discovery.
 	// 2. symbolsearch.MaxLimit (200) and symbolsearch.OutlineFileCap (48) stay enforced.
-	// 3. projectsource.DefinitionSearchHitCap (200) remains independent and intact.
-	if OutlineFileCap != 48 || MaxLimit != 200 || projectsource.DefinitionSearchHitCap != 200 {
-		t.Fatalf("unexpected caps: OutlineFileCap=%d MaxLimit=%d DefinitionSearchHitCap=%d",
-			OutlineFileCap, MaxLimit, projectsource.DefinitionSearchHitCap)
+	// 3. projectsource.DeclarationSearchHitCap (200) remains independent and intact.
+	if OutlineFileCap != 48 || MaxLimit != 200 || projectsource.DeclarationSearchHitCap != 200 {
+		t.Fatalf("unexpected caps: OutlineFileCap=%d MaxLimit=%d DeclarationSearchHitCap=%d",
+			OutlineFileCap, MaxLimit, projectsource.DeclarationSearchHitCap)
 	}
 
 	files := make(map[string]string, 64)

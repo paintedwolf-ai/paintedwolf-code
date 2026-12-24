@@ -29,7 +29,7 @@ type SymbolLegBudget func(ctx context.Context, budget search.SearchBudget) (cont
 
 // SymbolExecutor is search federation's symbol leg. In each project, content
 // discovery nominates files, their cached outlines confirm declarations, and
-// names rank by how they match, the pipeline Go to definition shares.
+// names rank by how they match.
 type SymbolExecutor struct {
 	registry      project.Registry
 	progress      symbolProgressCache
@@ -188,33 +188,19 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		})
 	}
 	result, err := symbolsearch.Run(ctx, p, symbolsearch.Request{
-		Query:               leg.Name,
-		RootIDs:             target.rootIDs,
-		Limit:               leg.Cap,
-		CaseSensitive:       leg.Flags.CaseSensitive,
-		Exact:               leg.Flags.WholeWord,
-		ExcludeDirs:         leg.ExcludeDirs,
-		Admits:              admits,
-		Wall:                allocation.Discovery,
-		AbbreviationWall:    allocation.Abbreviation,
-		OutlineWall:         outlineLeft,
-		Progress:            &entry.state,
-		IndexedDeclarations: indexedLookup,
-		VerifyIndexedRevision: func(rootPath, relPath, revisionKey string) bool {
-			if rootPath == "" || relPath == "" || revisionKey == "" {
-				return false
-			}
-			r, err := os.OpenRoot(rootPath)
-			if err != nil {
-				return false
-			}
-			defer func() { _ = r.Close() }()
-			info, err := r.Lstat(filepath.FromSlash(relPath))
-			if err != nil {
-				return false
-			}
-			return sourcecatalog.FileRevisionKey(info) == revisionKey
-		},
+		Query:                 leg.Name,
+		RootIDs:               target.rootIDs,
+		Limit:                 leg.Cap,
+		CaseSensitive:         leg.Flags.CaseSensitive,
+		Exact:                 leg.Flags.WholeWord,
+		ExcludeDirs:           leg.ExcludeDirs,
+		Admits:                admits,
+		Wall:                  allocation.Discovery,
+		AbbreviationWall:      allocation.Abbreviation,
+		OutlineWall:           outlineLeft,
+		Progress:              &entry.state,
+		IndexedDeclarations:   indexedLookup,
+		VerifyIndexedRevision: indexedRevisionCurrent,
 	}, entry.discovery)
 	if err != nil {
 		return symbolProjectResult{err: err}
@@ -231,14 +217,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		entry.reset("", nil)
 		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}}
 	}
-	if len(pendingWarm) > 0 {
-		if trees := sourcecatalog.Process().Trees; trees != nil {
-			ext := projectsource.DefaultDeclarationExtractor()
-			for _, catRoot := range pendingWarm {
-				trees.WarmDeclarations(ctx, p.ID, catRoot, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, ext)
-			}
-		}
-	}
+	warmDeclarations(ctx, p.ID, pendingWarm)
 	if hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
 		entry.reset("", nil)
 		gaps := make([]projectsource.DeclarationGap, 0, len(result.Coverage.Gaps))
@@ -288,6 +267,30 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		}, len(out.hits)))
 	}
 	return out
+}
+
+// indexedRevisionCurrent reports whether an indexed file is still the one on disk.
+func indexedRevisionCurrent(rootPath, relPath, revisionKey string) bool {
+	if rootPath == "" || relPath == "" || revisionKey == "" {
+		return false
+	}
+	r, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = r.Close() }()
+	info, err := r.Lstat(filepath.FromSlash(relPath))
+	if err != nil {
+		return false
+	}
+	return sourcecatalog.FileRevisionKey(info) == revisionKey
+}
+
+func warmDeclarations(ctx context.Context, projectID string, roots []sourcecatalog.Root) {
+	extractor := projectsource.DefaultDeclarationExtractor()
+	for _, root := range roots {
+		sourcecatalog.Process().Trees.WarmDeclarations(ctx, projectID, root, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, extractor)
+	}
 }
 
 func hasDeclarationGap(gaps []projectsource.DeclarationGap, reason projectsource.DeclarationGapReason) bool {

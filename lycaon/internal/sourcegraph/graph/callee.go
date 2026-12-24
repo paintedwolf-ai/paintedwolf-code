@@ -95,10 +95,8 @@ func (v *summaryView) releaseAllCallees() {
 	}
 }
 
-func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) error {
-	if s.compact != nil {
-		return nil
-	}
+// newSummaryView starts an empty index whose names follow the layout of files.
+func (s *Source) newSummaryView(ctx context.Context, files []File, partial bool) *summaryView {
 	var visible func(File) bool
 	if pv, ok := s.view.(PathVisibility); ok {
 		visible = pv.PathVisible
@@ -106,17 +104,26 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 	v := &summaryView{
 		room:        relation.Room(ctx),
 		root:        fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version),
-		inventory:   s.inventory,
-		partial:     s.partial,
+		inventory:   files,
+		partial:     partial,
 		charge:      s.chargeTo,
 		liveCallees: map[*calleeProjection]bool{},
-		collected:   defs != nil,
 		byPath:      map[string]*exportFile{},
 		modules:     map[namespace][]*exportFile{},
 		pkgEntries:  map[namespace][]pkgDeclEntry{},
 		goFuncs:     map[goFunction][]pkgDeclEntry{},
-		layout:      layoutOf(s.inventory),
+		layout:      layoutOf(files),
 	}
+	v.leftOut.init(partial, visible)
+	return v
+}
+
+func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) error {
+	if s.compact != nil {
+		return nil
+	}
+	v := s.newSummaryView(ctx, s.inventory, s.partial)
+	v.collected = defs != nil
 	defer func() {
 		if s.compact == nil {
 			rollbackSlice(&v.releases, 0)
@@ -128,8 +135,7 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 	if err := s.chargeTo(ctx, &v.releases, summaryFileChargeBytes*int64(len(s.inventory))); err != nil {
 		return err
 	}
-	v.leftOut.init(s.partial, visible)
-	pass1 := pass1Stream{s: s, v: v, defs: defs, workers: MaxWorkers}
+	pass1 := pass1Stream{s: s, v: v, files: s.inventory, defs: defs, workers: MaxWorkers}
 	if err := pass1.run(ctx); err != nil {
 		return err
 	}
@@ -362,7 +368,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
+		k := key{s.version, ef.file}
 		e, err := s.readSummaryPass(ctx, k, v.layout, true)
 		if err != nil {
 			if errors.Is(err, ErrSourceChanged) {

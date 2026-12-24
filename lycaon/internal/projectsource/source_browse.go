@@ -41,7 +41,7 @@ func resolveSourceBrowseRoot(p ProjectSource, rootID string) (sourceBrowseRoot, 
 	if p == nil || len(p.SourceRoots()) == 0 {
 		return sourceBrowseRoot{}, ErrSourceNoRoot
 	}
-	root, err := selectSingleSourceRoot(p, rootID)
+	root, err := SelectSourceRoot(p, rootID)
 	if err != nil {
 		return sourceBrowseRoot{}, err
 	}
@@ -125,8 +125,8 @@ func normalizeSourceBrowseDir(dir string) (string, error) {
 	return normalizeSourceDir(trimmed), nil
 }
 
-// selectSingleSourceRoot returns one explicit or primary destination.
-func selectSingleSourceRoot(p ProjectSource, rootID string) (projectroot.RootRef, error) {
+// SelectSourceRoot returns one explicit or primary destination.
+func SelectSourceRoot(p ProjectSource, rootID string) (projectroot.RootRef, error) {
 	if strings.TrimSpace(rootID) != "" {
 		for _, root := range p.SourceRoots() {
 			if root.ID == rootID {
