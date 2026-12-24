@@ -81,7 +81,7 @@ func TestDeniedRootLeavesAttachmentUnknown(t *testing.T) {
 		{"asked for a denied folder without roots", nil, denied, false, true},
 	} {
 		attached, err := HasFolder([]Project{projectWithRoots("p", tc.roots...)}, tc.asked)
-		if attached != tc.want || (err == nil) != tc.answered {
+		if attached != tc.want || errors.Is(err, ErrFolderUnknown) == tc.answered {
 			t.Errorf("%s: attached = %v, err = %v", tc.name, attached, err)
 		}
 	}

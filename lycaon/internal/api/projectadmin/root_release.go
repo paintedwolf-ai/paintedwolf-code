@@ -58,8 +58,15 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 	return errors.Join(retireErr, s.sourceWorkspace.SourceLedger.Snapshots.ReleaseRoots(ctx, []sourcesnapshot.Root{{Path: path}}))
 }
 
+// rootStillAttached keeps a root while a project may have its folder. That a
+// root cannot be read must not stop promotion recovery, and with it the start.
 func (s *Roots) rootStillAttached(ctx context.Context, root string) (bool, error) {
-	return project.RootAttached(ctx, s.Registry, root)
+	attached, err := project.RootAttached(ctx, s.Registry, root)
+	if errors.Is(err, project.ErrFolderUnknown) {
+		slog.WarnContext(ctx, "source root kept: it may still be attached", "path", root, "err", err)
+		return true, nil
+	}
+	return attached, err
 }
 
 func rootPathsOf(p *project.Project) []string {

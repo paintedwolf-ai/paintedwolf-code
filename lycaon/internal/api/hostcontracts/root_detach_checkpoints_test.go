@@ -21,8 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// movedFolder is a folder that moved and left a link at its old path, with
-// saved checkpoints and a host whose projects reach it by either path.
+// movedFolder is a folder with saved checkpoints that moves and leaves a link at
+// its old path. A path is stored resolved, so the old one is attached before.
 type movedFolder struct {
 	sessions          *store.Repositories
 	registry          project.Registry
@@ -36,10 +36,9 @@ func newMovedFolder(t *testing.T) *movedFolder {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve base", err)
 	f := &movedFolder{old: filepath.Join(base, "old"), moved: filepath.Join(base, "moved"), other: filepath.Join(base, "other")}
-	for _, dir := range []string{f.moved, f.other} {
+	for _, dir := range []string{f.old, f.other} {
 		testutil.FailErr(t, "create "+filepath.Base(dir), os.Mkdir(dir, 0o700))
 	}
-	testutil.FailErr(t, "link the old path", os.Symlink(f.moved, f.old))
 	dataDir := t.TempDir()
 	f.files = filepath.Join(enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(dataDir), f.moved), "saved")
 	testutil.FailErr(t, "create checkpoint folder", os.MkdirAll(filepath.Dir(f.files), 0o700))
@@ -56,16 +55,17 @@ func newMovedFolder(t *testing.T) *movedFolder {
 	return f
 }
 
-// project attaches paths beside a root of its own.
-func (f *movedFolder) project(t *testing.T, name string, paths ...string) *project.Project {
+func (f *movedFolder) move(t *testing.T) {
 	t.Helper()
-	p, err := f.registry.Create(t.Context(), project.CreateParams{Name: name, Roots: []project.AttachRootParams{{Path: f.other}}})
+	testutil.FailErr(t, "move the folder", os.Rename(f.old, f.moved))
+	testutil.FailErr(t, "link the old path", os.Symlink(f.moved, f.old))
+}
+
+// project attaches path beside a root of its own.
+func (f *movedFolder) project(t *testing.T, name, path string) *project.Project {
+	t.Helper()
+	p, err := f.registry.Create(t.Context(), project.CreateParams{Name: name, Roots: []project.AttachRootParams{{Path: f.other}, {Path: path}}})
 	testutil.FailErr(t, "create "+name, err)
-	for _, path := range paths {
-		change, err := f.registry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: path})
-		testutil.FailErr(t, "attach "+filepath.Base(path), err)
-		p = change.After
-	}
 	return p
 }
 
@@ -96,7 +96,9 @@ func (f *movedFolder) hasFiles() bool {
 // the path.
 func TestCheckpointsOfASharedFolderOutliveTheFirstDetach(t *testing.T) {
 	f := newMovedFolder(t)
-	first, second := f.project(t, "first", f.old), f.project(t, "second", f.moved)
+	first := f.project(t, "first", f.old)
+	f.move(t)
+	second := f.project(t, "second", f.moved)
 	snapshots := func(path string) (count int) {
 		t.Helper()
 		key := fmt.Sprintf("%x", sha256.Sum256([]byte(path)))
@@ -130,19 +132,23 @@ func TestCheckpointsOfASharedFolderOutliveTheFirstDetach(t *testing.T) {
 // path. The new one keeps everything saved before.
 func TestDetachingTheOldPathKeepsTheProjectsCheckpoints(t *testing.T) {
 	f := newMovedFolder(t)
-	p := f.project(t, "moved", f.old, f.moved)
+	p := f.project(t, "moved", f.old)
+	f.move(t)
+	change, err := f.registry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: f.moved})
+	testutil.FailErr(t, "attach the new path", err)
+	p = change.After
 	testdbseed.InsertSession(t, f.sessions.DB(), "chat", p.ID)
 	key := enginepaths.ProjectKey(f.moved)
 	testutil.FailErr(t, "publish checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, "chat", "message", "2020-01-01T00:00:00Z", "{}", nil))
 
 	f.detach(t, p, f.old)
-	_, err := f.sessions.Checkpoints.ReadCheckpoint(t.Context(), key, "chat", "message")
+	_, err = f.sessions.Checkpoints.ReadCheckpoint(t.Context(), key, "chat", "message")
 	testutil.FailErr(t, "read checkpoint after detaching the old path", err)
 	if !f.hasFiles() {
 		t.Fatal("the attached folder lost its checkpoint files")
 	}
 	f.detach(t, p, f.moved)
-	if _, err := f.sessions.Checkpoints.ReadCheckpoint(t.Context(), key, "chat", "message"); !errors.Is(err, checkpointrefs.ErrMissing) || f.hasFiles() {
+	if _, err = f.sessions.Checkpoints.ReadCheckpoint(t.Context(), key, "chat", "message"); !errors.Is(err, checkpointrefs.ErrMissing) || f.hasFiles() {
 		t.Fatalf("a detached folder kept its checkpoints: %v", err)
 	}
 }
