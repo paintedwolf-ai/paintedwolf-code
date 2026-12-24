@@ -165,8 +165,8 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.UnknownObject:  {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
 	shell.AttachRefused:  {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
 	shell.ReviewRequired: {script: `sqlite3 "$db/root.db" 'DELETE FROM kept'`},
-	// A review shows at most 8 KiB of names.
-	shell.ReviewDenied: {script: strings.ReplaceAll(`sqlite3 "$db/root.db" 'CREATE TABLE NAME(i); INSERT INTO NAME VALUES(1); DROP TABLE NAME'`, "NAME", `"`+strings.Repeat("n", 9000)+`"`)},
+	// A review shows at most 64 tables. One deletion here reaches 65.
+	shell.ReviewDenied: {script: `sqlite3 "$db/root.db" 'BEGIN; CREATE TABLE owner(id INTEGER PRIMARY KEY); ` + ownedTables(64) + `COMMIT; INSERT INTO owner VALUES(1); DELETE FROM owner'`},
 	shell.Admission:    {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
 	// The source has a call that resolves to no definition.
 	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,c.callee_id FROM calls c CROSS JOIN snapshot s"`},
@@ -353,6 +353,15 @@ func requireNoRecoveryStep(t *testing.T, code string, observations []oar.Resolve
 			t.Fatalf("%s: recovery offered after effects or unverified state: %+v", code, steps)
 		}
 	}
+}
+
+// ownedTables declares tables whose rows go when their owner goes.
+func ownedTables(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "CREATE TABLE owned%d(o REFERENCES owner(id) ON DELETE CASCADE); ", i)
+	}
+	return b.String()
 }
 
 // Every relation that requires a value stops with its own code, the value it

@@ -174,7 +174,7 @@ for payload in (b"{}", b"\xff", b'{"Action":"roots"}', b'{"action":"roots","sql"
     with open("/.pw_workspace/query","r+b",buffering=0) as f:
         f.write(payload)
         f.seek(0)
-        assert set(json.loads(f.read())) == {"error"}
+        assert set(json.loads(f.read())) == {"error", "code"}
 with sqlite3.connect("$db/src.db") as db:
     assert db.execute("select 9").fetchone() == (9,)
     a = db.execute("values (1),(2)")
