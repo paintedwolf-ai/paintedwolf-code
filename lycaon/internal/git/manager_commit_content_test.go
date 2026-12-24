@@ -197,9 +197,14 @@ func conflictFixture(t *testing.T, command string) string {
 		gittest.Run(t, dir, "checkout", "main")
 		commit("ours", map[string]string{"shared.txt": "ours\n"})
 	})
-	out, code, err := gitexec.Run(t.Context(), dir, []string{command, "theirs"}, hermeticOpts(0))
-	if err != nil || code == 0 {
-		t.Fatalf("%s did not conflict: %v: %s", command, err, out)
+	opts := hermeticOpts(0)
+	identity := commitIdentity(t.Context(), dir)
+	opts.Identity = &identity
+	out, _, err := gitexec.Run(t.Context(), dir, []string{command, "theirs"}, opts)
+	testutil.FailErr(t, command, err)
+	marker := strings.ToUpper(strings.ReplaceAll(command, "-", "_")) + "_HEAD"
+	if _, err := os.Stat(filepath.Join(dir, ".git", marker)); err != nil {
+		t.Fatalf("%s did not stop on a conflict: %v: %s", command, err, out)
 	}
 	return dir
 }
