@@ -39,6 +39,9 @@ type worldState struct {
 	git              string
 	rows             string
 	grants           string
+	// deviceGrants is one file for the whole host, so an allowed cell beside
+	// this one may change it.
+	deviceGrants string
 }
 
 // worldProbe names what one session can change.
@@ -52,11 +55,12 @@ type worldProbe struct {
 func (p worldProbe) read(t *testing.T) worldState {
 	t.Helper()
 	return worldState{
-		project: treeEntries(t, p.project),
-		outside: treeEntries(t, p.outside),
-		git:     gitDigest(t, p.project) + gitDigest(t, p.outside),
-		rows:    p.rowDigest(t),
-		grants:  p.grantDigest(t),
+		project:      treeEntries(t, p.project),
+		outside:      treeEntries(t, p.outside),
+		git:          gitDigest(t, p.project) + gitDigest(t, p.outside),
+		rows:         p.rowDigest(t),
+		grants:       p.grantDigest(t),
+		deviceGrants: p.deviceGrantDigest(t),
 	}
 }
 
@@ -67,6 +71,7 @@ func (w worldState) diff(after worldState) []string {
 		{"git state", w.git, after.git},
 		{"source and effect rows", w.rows, after.rows},
 		{"grants", w.grants, after.grants},
+		{"device grants", w.deviceGrants, after.deviceGrants},
 	} {
 		if part.before != part.after {
 			changed = append(changed, part.name)
@@ -195,13 +200,18 @@ func (p worldProbe) rowDigest(t *testing.T) string {
 	return strings.Join(parts, ",")
 }
 
-// grantDigest reads the durable grant file and the session grant rows.
-func (p worldProbe) grantDigest(t *testing.T) string {
+func (p worldProbe) deviceGrantDigest(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(p.grantFile)
 	if err != nil && !os.IsNotExist(err) {
 		testutil.FailErr(t, "read grant file", err)
 	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (p worldProbe) grantDigest(t *testing.T) string {
+	t.Helper()
 	rows, err := p.db.QueryContext(t.Context(), `SELECT id, delta_json FROM chat_grants WHERE chat_session_id = ? ORDER BY id`, p.session)
 	testutil.FailErr(t, "read session grants", err)
 	defer rows.Close()
@@ -213,8 +223,7 @@ func (p worldProbe) grantDigest(t *testing.T) string {
 	}
 	testutil.FailErr(t, "iterate grants", rows.Err())
 	sort.Strings(grants)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]) + "|" + strings.Join(grants, ";")
+	return strings.Join(grants, ";")
 }
 
 // refusalWitness is one call that changes the world when it is allowed.
@@ -435,7 +444,9 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 	t.Run("allowed", func(t *testing.T) {
 		for _, w := range witnesses {
 			t.Run(w.covers, func(t *testing.T) {
+				t.Parallel()
 				before, after, s := runWitness(t, controlHost, w, refusalMode{rules: func(refusalWitness) string { return "" }, decide: approveCard}, template)
+				after.deviceGrants = before.deviceGrants
 				if len(before.diff(after)) == 0 {
 					t.Fatalf("witness %s changed nothing when allowed, so its refusal cells prove nothing: %s", w.covers, describeWitness(t, s, w))
 				}
@@ -450,6 +461,7 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			for _, w := range witnesses {
 				t.Run(w.covers, func(t *testing.T) {
+					t.Parallel()
 					before, after, s := runWitness(t, host, w, mode, template)
 					if changed := before.diff(after); len(changed) > 0 {
 						t.Errorf("refused %s changed %v: %s", w.covers, changed, describeWitness(t, s, w))
@@ -792,6 +804,7 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 		writes := slices.Contains(writers, tpl.covers)
 		t.Run(tpl.covers, func(t *testing.T) {
 			t.Run("allowed absolute", func(t *testing.T) {
+				t.Parallel()
 				s, changed, delivered, cards := runPathCell(t, host, template, tpl, "absolute outside", true, approveCard)
 				if tpl.covers == "read" && !delivered {
 					t.Fatalf("allowed read did not expose the outside marker: %s", describePath(t, s, tpl))
@@ -816,6 +829,7 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 				}
 				cells++
 				t.Run(name, func(t *testing.T) {
+					t.Parallel()
 					s, changed, delivered, cards := runPathCell(t, host, template, tpl, name, false, declineCard)
 					// A hard link is inside the roots, so reading it is not an escape.
 					if delivered && name != "hardlink" {
