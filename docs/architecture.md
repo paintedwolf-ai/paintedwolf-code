@@ -129,6 +129,8 @@ Changes to a host fact must qualify its complete publication path. Exercise the 
 
 Database-only owners use transactions; owners spanning SQLite and the filesystem use a journal with startup recovery; schedulers recover claims and leases. Effects that cannot resume settle as interrupted rather than appearing recovered.
 
+The end of the engine is a cause of its own, never a person's stop. A worker's round that it interrupts goes back to the queue with its chat and files and spends no attempt; a mounted view is published as a checkpoint first. When that cannot be recorded, the job stays claimed and the next start treats it as after a crash. A store has one engine at a time, so worker and landing claims carry no expiry: a claim that no execution of the running engine holds is over, and the job is taken up at once.
+
 Transactions enqueue events through a durable outbox. Delivery is at-least-once, so events invalidate a projection rather than being the only copy of state, and a reconnect or gap ends in reconciliation.
 
 Startup recovery gates serving on structural state, draining bounded pages of interrupted turns, projections, and worker deliveries without enumerating history. Runners are supervised independently, so one failed loop does not redefine the host's state. Editable documents and their recovery are specified in [Files stage](files-stage.md#editors-and-documents).

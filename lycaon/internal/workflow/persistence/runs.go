@@ -87,6 +87,12 @@ func (s *Runs) ListRunning(ctx context.Context) ([]api.WorkflowRun, error) {
 	return runs, nil
 }
 
+// WorkLeft reports whether anything of the session can still go on.
+func (s *Runs) WorkLeft(ctx context.Context, sessionID string) (bool, error) {
+	left, err := s.transactions.queries.SessionHasWorkLeft(ctx, sessionID)
+	return left != 0, err
+}
+
 func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error) {
 	rows, err := s.transactions.queries.ListPausedOnChildWorkflowRuns(ctx)
 	if err != nil {

@@ -1,0 +1,306 @@
+package workerruntime
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/branchretention"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func (f *engineFixture) merges(lanes *worker.WorkerLanes) *worker.MergeService {
+	return &worker.MergeService{
+		Queue: f.engine.Queue, Branches: f.engine.Queue.Branches, Store: f.engine.Promotions,
+		Workspace: f.engine.Workspace, Lanes: lanes, DataDir: f.dataRoot,
+	}
+}
+
+// land applies the round's changes to the project and reports what app.txt then holds.
+func (f *engineFixture) land(lanes *worker.WorkerLanes, round *api.WorkerTask) string {
+	f.t.Helper()
+	landed, err := f.merges(lanes).PromoteOverlay(f.t.Context(), round.ParentSessionID, round.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(f.t, "land the round's changes", err)
+	if landed.Status != api.WorkerMergeStatusMerged {
+		f.t.Fatalf("landing = %+v", landed)
+	}
+	got, err := os.ReadFile(filepath.Join(f.project, "app.txt"))
+	testutil.FailErr(f.t, "read the project", err)
+	return string(got)
+}
+
+func (f *engineFixture) openProject() {
+	f.t.Helper()
+	_, err := f.engine.ReconcileWorkerSandboxes(f.t.Context(), []string{f.project})
+	testutil.FailErr(f.t, "clean up when the project opens", err)
+}
+
+// The changes of a failed or stopped round wait for a decision like those of a finished one: opening the
+// project leaves them, wherever the worker has moved since, and the decision releases the workspace.
+func TestUndecidedChangesOutliveOpeningTheProject(t *testing.T) {
+	const edit = "undecided edit\n"
+	endings := map[string]func(*worker.SQLQueue, *api.WorkerTask) error{
+		"failed": func(q *worker.SQLQueue, round *api.WorkerTask) error {
+			_, err := q.Fail(t.Context(), round, errors.New("provider failed"))
+			return err
+		},
+		"finished": func(q *worker.SQLQueue, round *api.WorkerTask) error {
+			_, err := q.Complete(t.Context(), round, api.WorkerResult{Status: "complete", Summary: "done"})
+			return err
+		},
+		"stopped": func(q *worker.SQLQueue, round *api.WorkerTask) error {
+			return q.Cancel(t.Context(), round.ID, nil)
+		},
+	}
+	end := func(f *engineFixture, ending string, round *api.WorkerTask) {
+		writeTreeFile(f.t, round.WorkspaceRoot, "app.txt", edit)
+		testutil.FailErr(f.t, "end the round", endings[ending](f.engine.Queue, round))
+	}
+	workspaces := map[string]func(*engineFixture, string) (*api.WorkerTask, *worker.WorkerLanes){
+		"the round's own": func(f *engineFixture, ending string) (*api.WorkerTask, *worker.WorkerLanes) {
+			round := f.claimMaterializedWorker()
+			end(f, ending, round)
+			return round, nil
+		},
+		"one its worker left": func(f *engineFixture, ending string) (*api.WorkerTask, *worker.WorkerLanes) {
+			w := f.newLaneWorker()
+			round := w.startRound("job-1")
+			end(f, ending, round)
+			next := w.startRound("job-2")
+			writeTreeFile(f.t, next.WorkspaceRoot, "app.txt", "rejected edit\n")
+			testutil.FailErr(f.t, "finish the next round", endings["finished"](f.engine.Queue, next))
+			_, err := f.merges(w.lanes).RejectOverlay(f.t.Context(), "coord", next.ID, "wrong approach")
+			testutil.FailErr(f.t, "reject the next round", err)
+			moved := w.startRound("job-3")
+			if moved.WorkspaceRoot == round.WorkspaceRoot {
+				f.t.Fatal("the worker did not move to another workspace")
+			}
+			testutil.FailErr(f.t, "end the last round", endings["failed"](f.engine.Queue, moved))
+			return round, w.lanes
+		},
+		"a closed worker's": func(f *engineFixture, ending string) (*api.WorkerTask, *worker.WorkerLanes) {
+			w := f.newLaneWorker()
+			round := w.startRound("job-1")
+			end(f, ending, round)
+			_, err := w.records.Close(f.t.Context(), w.coord, workerrecords.Op{ID: "close"}, w.workerID, "done")
+			testutil.FailErr(f.t, "close the worker", err)
+			return round, w.lanes
+		},
+	}
+	decisions := map[string]func(*engineFixture, *worker.WorkerLanes, *api.WorkerTask){
+		"landed": func(f *engineFixture, lanes *worker.WorkerLanes, round *api.WorkerTask) {
+			if got := f.land(lanes, round); got != edit {
+				f.t.Fatalf("landed %q", got)
+			}
+		},
+		"rejected": func(f *engineFixture, lanes *worker.WorkerLanes, round *api.WorkerTask) {
+			_, err := f.merges(lanes).RejectOverlay(f.t.Context(), round.ParentSessionID, round.ID, "not wanted")
+			testutil.FailErr(f.t, "reject", err)
+		},
+	}
+	for ending := range endings {
+		for name, leave := range workspaces {
+			for decision, decide := range decisions {
+				t.Run(ending+" in "+name+", then "+decision, func(t *testing.T) {
+					f := newEngineFixture(t)
+					f.bindWorkspace(adapter.NewSelector("", nil, nil, adapter.NewEagerCopyAdapter()))
+					round, lanes := leave(f, ending)
+
+					f.openProject()
+					decide(f, lanes, round)
+					f.openProject()
+					for _, left := range []string{round.WorkspaceRoot, enginepaths.MetaDirForBranchRoot(round.WorkspaceRoot)} {
+						if _, err := os.Lstat(left); !os.IsNotExist(err) {
+							t.Fatalf("%s is left after the decision: %v", left, err)
+						}
+					}
+				})
+			}
+		}
+		t.Run(ending+" gives up its space and is rebuilt", func(t *testing.T) {
+			f := newEngineFixture(t)
+			round, lanes := workspaces["the round's own"](f, ending)
+			_, err := branchretention.ReclaimSealed(t.Context(), f.engine.BranchRetentionDeps())
+			testutil.FailErr(t, "reclaim", err)
+			if present, err := workspace.BranchTreePresent(round.WorkspaceRoot); err != nil || present {
+				t.Fatalf("the workspace still takes up space: %v", err)
+			}
+			f.openProject()
+			if got := f.land(lanes, round); got != edit {
+				t.Fatalf("landed %q", got)
+			}
+		})
+	}
+}
+
+// However a round ends and whatever its workspace is, its changes wait under its own result, never
+// under the checkpoint an earlier round left there. A round that changed nothing leaves nothing to decide.
+func TestAnEndedRoundOffersItsOwnChanges(t *testing.T) {
+	const edit = "second round\n"
+	for kind, workspaces := range map[string]func() *adapter.Selector{"copied": materializedSelector, "mounted": mountedSelector} {
+		for _, how := range []string{"finished", "failed", "stopped"} {
+			write := func(w *laneWorker, round *api.WorkerTask, content string) {
+				if kind == "mounted" {
+					mutate(w.t, w.liveView(round.WorkspaceRoot), content)
+					return
+				}
+				writeTreeFile(w.t, round.WorkspaceRoot, "app.txt", content)
+			}
+			t.Run(kind+"/"+how+"/unchanged", func(t *testing.T) {
+				w := newLaneWorkerIn(t, workspaces())
+				round := w.startRound("job-1")
+				testutil.FailErr(t, "end the round", endRound(t, w.engine.Queue, round, how))
+				ended, _ := w.engine.Queue.Get(round.ID)
+				if ended.MergeStatus != api.WorkerMergeStatusAborted || ended.KeptWorkspace != "" {
+					t.Fatalf("a round without changes left some to decide on: %+v", ended)
+				}
+			})
+			for _, decision := range []string{"landed", "rejected"} {
+				t.Run(kind+"/"+how+"/"+decision, func(t *testing.T) {
+					w := newLaneWorkerIn(t, workspaces())
+					first := w.startRound("job-1")
+					write(w, first, "first round\n")
+					testutil.FailErr(t, "end the first round", endRound(t, w.engine.Queue, first, "failed"))
+					round := w.startRound("job-2")
+					write(w, round, edit)
+					testutil.FailErr(t, "end the round", endRound(t, w.engine.Queue, round, how))
+					if ended, _ := w.engine.Queue.Get(round.ID); ended.MergeStatus != api.WorkerMergeStatusPending {
+						t.Fatalf("the changes do not wait for a decision: %+v", ended)
+					}
+					want := edit
+					if decision == "landed" {
+						w.land(w.lanes, round)
+					} else {
+						_, err := w.merges(w.lanes).RejectOverlay(t.Context(), "coord", round.ID, "not wanted")
+						testutil.FailErr(t, "reject", err)
+						want = "trunk\n"
+					}
+					if got := w.readBranch(w.project, "app.txt"); got != want {
+						t.Fatalf("the project has %q", got)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Changes that no checkpoint could take when their round ended stay in its workspace, which the job
+// names. Nothing is offered until they are published, not even the checkpoint of an earlier round, and
+// they are published when the workspace is opened again.
+func TestChangesThatNoCheckpointCouldTakeStayInTheirWorkspace(t *testing.T) {
+	const edit = "second round\n"
+	ends := map[string]func(*laneWorker, *api.WorkerTask) error{
+		"failed": func(w *laneWorker, round *api.WorkerTask) error {
+			return endRound(w.t, w.engine.Queue, round, "failed")
+		},
+		"stopped": func(w *laneWorker, round *api.WorkerTask) error {
+			return endRound(w.t, w.engine.Queue, round, "stopped")
+		},
+		"stopped with its workflow": func(w *laneWorker, round *api.WorkerTask) error {
+			_, err := w.database.ExecContext(w.t.Context(), `UPDATE worker_jobs SET workflow_run_id = 'run' WHERE id = ?`, round.ID)
+			testutil.FailErr(w.t, "bind the run", err)
+			return (&worker.RunStopService{Queue: w.engine.Queue}).CancelWorkersByRunID(w.t.Context(), "run", "stop")
+		},
+	}
+	restart := func(w *laneWorker) {
+		w.boot()
+		w.bindRecords()
+		testutil.FailErr(w.t, "start again", w.engine.RecoverWorkerViews(w.t.Context()))
+		w.openProject()
+	}
+	for how, end := range ends {
+		for _, opened := range []string{"a restart", "the worker's next round"} {
+			t.Run(how+", then "+opened, func(t *testing.T) {
+				full := false
+				f := newEngineFixture(t)
+				f.selector = materializedSelector()
+				f.faults = func(phase recovery.TransitionPhase, _ string) error {
+					if full && phase == recovery.PhasePublication {
+						return syscall.ENOSPC
+					}
+					return nil
+				}
+				f.boot()
+				w := f.newLaneWorker()
+				first := w.startRound("job-1")
+				writeTreeFile(t, first.WorkspaceRoot, "app.txt", "first round\n")
+				testutil.FailErr(t, "end the first round", endRound(t, w.engine.Queue, first, "failed"))
+				round := w.startRound("job-2")
+				writeTreeFile(t, round.WorkspaceRoot, "app.txt", edit)
+
+				assertUnkept := func(when string) {
+					t.Helper()
+					ended, _ := w.engine.Queue.Get(round.ID)
+					if !ended.Status.IsUnsuccessful() || ended.MergeStatus != api.WorkerMergeStatusAborted || ended.KeptWorkspace != round.WorkspaceRoot ||
+						ended.Result == nil || ended.Result.UnsavedChanges == "" {
+						t.Fatalf("%s the round is %+v", when, ended)
+					}
+					if _, err := w.merges(w.lanes).PromoteOverlay(t.Context(), "coord", round.ID, api.PromoteOverlayInput{}); err == nil {
+						t.Errorf("%s the landing was not refused", when)
+					}
+					if got := w.readBranch(w.project, "app.txt"); got != "trunk\n" {
+						t.Fatalf("%s the project has %q", when, got)
+					}
+					if got := w.readBranch(round.WorkspaceRoot, "app.txt"); got != edit {
+						t.Fatalf("%s the workspace has %q", when, got)
+					}
+				}
+				full = true
+				testutil.FailErr(t, "end the round", end(w, round))
+				assertUnkept("when it ended")
+				restart(w)
+				assertUnkept("after a restart without room")
+
+				full = false
+				if opened == "a restart" {
+					restart(w)
+				} else {
+					w.startRound("job-3")
+				}
+				if kept, _ := w.engine.Queue.Get(round.ID); kept.MergeStatus != api.WorkerMergeStatusPending || kept.KeptWorkspace != "" {
+					t.Fatalf("the changes do not wait for a decision: %+v", kept)
+				}
+				if got := w.land(w.lanes, round); got != edit {
+					t.Fatalf("landed %q", got)
+				}
+			})
+		}
+	}
+}
+
+// A stop that could not be recorded has already published the changes and released the view. The next
+// attempt finds that checkpoint.
+func TestARepeatedStopKeepsWhatTheFirstOnePublished(t *testing.T) {
+	for kind, workspaces := range map[string]func() *adapter.Selector{"copied": materializedSelector, "mounted": mountedSelector} {
+		t.Run(kind, func(t *testing.T) {
+			w := newLaneWorkerIn(t, workspaces())
+			round := w.startRound("job-1")
+			if kind == "mounted" {
+				mutate(t, w.liveView(round.WorkspaceRoot), "stopped edit\n")
+			} else {
+				writeTreeFile(t, round.WorkspaceRoot, "app.txt", "stopped edit\n")
+			}
+			_, err := w.database.ExecContext(t.Context(), `CREATE TRIGGER refuse_the_stop BEFORE UPDATE OF status ON worker_jobs WHEN NEW.status = 'canceled'
+				BEGIN SELECT RAISE(ABORT, 'the store refuses the stop'); END`)
+			testutil.FailErr(t, "make the store refuse", err)
+			if err := w.engine.Queue.Cancel(t.Context(), round.ID, nil); err == nil {
+				t.Fatal("the stop was recorded")
+			}
+			_, err = w.database.ExecContext(t.Context(), `DROP TRIGGER refuse_the_stop`)
+			testutil.FailErr(t, "repair the store", err)
+			testutil.FailErr(t, "stop again", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
+			if got := w.land(w.lanes, round); got != "stopped edit\n" {
+				t.Fatalf("landed %q", got)
+			}
+		})
+	}
+}

@@ -172,14 +172,19 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 			_, err = sessStore.Turns.FinishTurn(ctx, turn.Turn.ID, turn.Attempt.ID, store.TurnStatusComplete, "", "", "")
 			failErr(rt, "finish turn", err)
 		}
-		runMgr.Recovery.Busy = func(context.Context, string) bool { return c.busy }
+		runMgr.Recovery.Busy = func(context.Context, string) (bool, error) { return c.busy, nil }
 		runMgr.Recovery.Runs = readable
 		if c.unreadablePark {
 			runMgr.Recovery.Runs = unreadablePark{readable}
 		}
 		before := snapshotRuns(rt, ctx, wfStore, sessStore, sess.ID, ids)
 
-		failErr(rt, "reconcile", runMgr.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
+		reconcile := func() {
+			if err := runMgr.Recovery.ReconcileOrphanedRuns(ctx, sess.ID); err != nil && !c.unreadablePark {
+				rt.Fatalf("reconcile: %v", err)
+			}
+		}
+		reconcile()
 		settled := snapshotRuns(rt, ctx, wfStore, sessStore, sess.ID, ids)
 		interrupted := newest.Status == api.WorkflowRunStatusRunning && !(newest == root && c.ambient) && !c.driven()
 		want := maps.Clone(before.status)
@@ -204,7 +209,7 @@ func TestOrphanedRunReconcileIsIdempotentAndLeavesNoUndrivenRun(t *testing.T) {
 			}
 		}
 		for i := 1; i < c.reconciles; i++ {
-			failErr(rt, "reconcile again", runMgr.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
+			reconcile()
 			again := snapshotRuns(rt, ctx, wfStore, sessStore, sess.ID, ids)
 			if !maps.Equal(again.status, settled.status) || !maps.Equal(again.boundaries, settled.boundaries) || again.messages != settled.messages {
 				rt.Fatalf("reconcile %d changed the store: %+v, after the first %+v", i+1, again, settled)

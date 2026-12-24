@@ -36,6 +36,9 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"Retry": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Retry(ctx, task, errors.New("retry error"))
 	},
+	"HandBack": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
+		return q.HandBack(ctx, task)
+	},
 	"Park": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Park(ctx, task)
 	},
@@ -67,30 +70,33 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"ReleaseAdmitted": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
 		return false, q.ReleaseAdmitted(ctx, jobID)
 	},
-	"RecoverExpiredClaims": func(ctx context.Context, q worker.WorkerQueue, _ string, _ *api.WorkerTask) (bool, error) {
-		recovered, err := q.RecoverExpiredClaims(ctx)
+	"RecoverUnheldClaims": func(ctx context.Context, q worker.WorkerQueue, _ string, _ *api.WorkerTask) (bool, error) {
+		recovered, err := q.RecoverUnheldClaims(ctx)
 		return len(recovered) > 0, err
 	},
 }
 
 var queueMethodsWithoutStatusWrites = map[string]string{
-	"WithTaskAdmission":               "admission gate around a caller's transition",
-	"Enqueue":                         "creates a new job",
-	"PrepareEnqueue":                  "fills fields before a job exists",
-	"PublishEnqueued":                 "publishes an event for an existing row",
-	"List":                            "read",
-	"ListSessionPage":                 "read",
-	"ListBySession":                   "read",
-	"ListByWorkflowRunID":             "read",
-	"ListCancellationRequestsByRunID": "read",
-	"ListByWorkspacePath":             "read",
-	"Get":                             "read",
-	"GetLatestByChildSessionID":       "read",
-	"SetChildSessionID":               "binds the child session only",
-	"PublishWorkerProgress":           "progress snapshot only",
-	"RenewClaim":                      "extends a running lease only",
-	"ListPendingOutcomes":             "read",
-	"MarkOutcomeDelivered":            "delivery ledger only",
+	"WithTaskAdmission":         "admission gate around a caller's transition",
+	"Enqueue":                   "creates a new job",
+	"PrepareEnqueue":            "fills fields before a job exists",
+	"PublishEnqueued":           "publishes an event for an existing row",
+	"List":                      "read",
+	"ListSessionPage":           "read",
+	"ListBySession":             "read",
+	"ListReadable":              "read",
+	"ListByWorkflowRunID":       "read",
+	"ListByWorkspacePath":       "read",
+	"Get":                       "read",
+	"ReadTask":                  "read",
+	"GetLatestByChildSessionID": "read",
+	"SetChildSessionID":         "binds the child session only",
+	"PublishWorkerProgress":     "progress snapshot only",
+	"ClaimCurrent":              "read",
+	"LetGo":                     "ends a hold in memory only",
+	"ListPendingOutcomes":       "read",
+	"AttemptsSpent":             "read",
+	"MarkOutcomeDelivered":      "delivery ledger only",
 }
 
 func TestQueueStatusTransitionsCoverWorkerQueue(t *testing.T) {

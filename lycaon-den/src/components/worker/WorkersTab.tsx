@@ -144,6 +144,9 @@ export function WorkersTab(props: Props) {
                         </span>
                       )}
                     </Show>
+                    <Show when={live().kept_workspace}>
+                      <span class="den-worker-fact-badge" data-testid="worker-kept-changes">Changes not saved</span>
+                    </Show>
                     <Show when={disposition()} keyed>
                       {(disp) => (
                         <span

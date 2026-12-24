@@ -88,13 +88,14 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		Reports:       r.Cancel.Reports,
 		Records:       r.Records,
 	}
-	deps.Workflows.Manager.Recovery.Busy = func(c context.Context, sessionID string) bool {
+	deps.Workflows.Manager.Recovery.Busy = func(c context.Context, sessionID string) (bool, error) {
 		sess, err := deps.Storage.Sessions.Sessions.Get(c, sessionID)
 		if err != nil || sess == nil {
-			return false
+			return false, err
 		}
-		return sess.Status == wire.SessionStatusBusy
+		return sess.Status == wire.SessionStatusBusy, nil
 	}
+	deps.Workflows.Manager.Recovery.Held = deps.Workflows.Manager.Obligations.HostObligationHeld
 	r.Executor.Reports = r.Cancel.Reports
 	r.Queue.SetCancellationReports(r.Cancel.Reports)
 

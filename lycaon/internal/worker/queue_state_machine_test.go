@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"pgregory.net/rapid"
@@ -34,20 +33,23 @@ const (
 var queueMachineClaimants = []string{"claimant-a", "claimant-b"}
 
 type queueMachine struct {
-	t      *testing.T
-	path   string
-	store  *db.Store
-	queue  *worker.SQLQueue
-	jobs   []*modelJob
-	held   []api.WorkerTask
-	nextAt time.Time
+	t     *testing.T
+	path  string
+	store *db.Store
+	queue *worker.SQLQueue
+	jobs  []*modelJob
+	held  []api.WorkerTask
+	// working are the claims whose execution this engine still runs.
+	working map[string]bool
+	nextAt  time.Time
 }
 
 func newQueueMachine(t *testing.T, path string) *queueMachine {
 	m := &queueMachine{
-		t:      t,
-		path:   path,
-		nextAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		t:       t,
+		path:    path,
+		working: map[string]bool{},
+		nextAt:  time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	m.store = testdbfixture.OpenPath(t, path)
 	testdbseed.InsertSession(t, m.store, "parent", testdbseed.DefaultProjectID)
@@ -121,6 +123,7 @@ func (m *queueMachine) claim(rt *rapid.T) {
 	want.status, want.token = api.WorkerStatusRunning, claimed.ClaimToken
 	want.attempt++
 	m.held = append(m.held, *claimed)
+	m.working[claimed.ClaimToken] = true
 }
 
 // pickHeld draws a claim some claimant was handed, current or stale.
@@ -150,11 +153,11 @@ func settleClaim(rt *rapid.T, task *api.WorkerTask, job *modelJob, name string, 
 	}
 }
 
-// settle has a claim holder report an outcome, renew its lease, or fence its own claim.
+// settle has a claim holder report an outcome, check its claim, or fence its own claim.
 func (m *queueMachine) settle(rt *rapid.T) {
 	task, job := m.pickHeld(rt)
 	ctx := context.Background()
-	switch rapid.SampledFrom([]string{"complete", "fail", "retry", "renew", "fenceClaim"}).Draw(rt, "outcome") {
+	switch rapid.SampledFrom([]string{"complete", "fail", "retry", "check", "fenceClaim"}).Draw(rt, "outcome") {
 	case "complete":
 		settleClaim(rt, task, job, "complete", api.WorkerStatusComplete, func(task *api.WorkerTask) (bool, error) {
 			return m.queue.Complete(ctx, task, api.WorkerResult{Status: "complete", Summary: "done"})
@@ -167,10 +170,10 @@ func (m *queueMachine) settle(rt *rapid.T) {
 		settleClaim(rt, task, job, "retry", api.WorkerStatusPending, func(task *api.WorkerTask) (bool, error) {
 			return m.queue.Retry(ctx, task, errors.New("fixture retry"))
 		})
-	case "renew":
-		won, err := m.queue.RenewClaim(ctx, task.ID, task.ClaimToken)
+	case "check":
+		won, err := m.queue.ClaimCurrent(ctx, task.ID, task.ClaimToken)
 		if err != nil || won != job.claimCurrent(task.ClaimToken) {
-			rt.Fatalf("renew %s won=%v err=%v; model %+v", task.ID, won, err, *job)
+			rt.Fatalf("check %s won=%v err=%v; model %+v", task.ID, won, err, *job)
 		}
 	case "fenceClaim":
 		want := job.claimCurrent(task.ClaimToken)
@@ -213,19 +216,21 @@ func (m *queueMachine) cancel(rt *rapid.T) {
 	}
 }
 
-// expireAndRecover stands in for every claimant losing its host: all leases lapse.
-func (m *queueMachine) expireAndRecover(rt *rapid.T) {
-	ctx := context.Background()
-	past := timelayout.Format(time.Now().UTC().Add(-time.Minute))
-	if _, err := m.store.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = ? WHERE status = 'running'`, past); err != nil {
-		rt.Fatalf("expire leases: %v", err)
-	}
-	if _, err := m.queue.RecoverExpiredClaims(ctx); err != nil {
-		rt.Fatalf("recover expired claims: %v", err)
+// letGo ends an execution, whether or not it recorded a result.
+func (m *queueMachine) letGo(rt *rapid.T) {
+	task, _ := m.pickHeld(rt)
+	m.queue.LetGo(task.ClaimToken)
+	delete(m.working, task.ClaimToken)
+}
+
+// recover settles the running jobs whose execution is over.
+func (m *queueMachine) recover(rt *rapid.T) {
+	if _, err := m.queue.RecoverUnheldClaims(context.Background()); err != nil {
+		rt.Fatalf("recover unheld claims: %v", err)
 	}
 	for _, job := range m.jobs {
 		switch {
-		case job.status.IsTerminal():
+		case job.status.IsTerminal() || m.working[job.token]:
 		case job.cancelRequested:
 			job.status, job.token = api.WorkerStatusCanceled, ""
 		case job.status != api.WorkerStatusRunning:
@@ -245,6 +250,7 @@ func (m *queueMachine) restart(rt *rapid.T) {
 	}
 	m.store = testdbfixture.OpenPath(m.t, m.path)
 	m.queue = worker.NewSQLServices(m.store, queueMachineMaxRunning).Queue
+	clear(m.working)
 }
 
 func (m *queueMachine) check(rt *rapid.T) {
@@ -267,7 +273,7 @@ func (m *queueMachine) check(rt *rapid.T) {
 }
 
 // Two claimants drive the SQL queue through claim, settle, fence, cancel,
-// lease recovery and restart; every durable job row must match the model.
+// recovery and restart; every durable job row must match the model.
 // Each run starts from a drawn backlog so short runs still reach contention.
 func TestSQLWorkerQueueStateMachine(t *testing.T) {
 	dir := t.TempDir()
@@ -289,14 +295,15 @@ func TestSQLWorkerQueueStateMachine(t *testing.T) {
 		}
 		m.check(rt)
 		rt.Repeat(map[string]func(*rapid.T){
-			"enqueue":          m.enqueue,
-			"claim":            m.claim,
-			"settle":           m.settle,
-			"fence":            m.fence,
-			"cancel":           m.cancel,
-			"expireAndRecover": m.expireAndRecover,
-			"restart":          m.restart,
-			"":                 m.check,
+			"enqueue": m.enqueue,
+			"claim":   m.claim,
+			"settle":  m.settle,
+			"fence":   m.fence,
+			"cancel":  m.cancel,
+			"letGo":   m.letGo,
+			"recover": m.recover,
+			"restart": m.restart,
+			"":        m.check,
 		})
 	})
 }

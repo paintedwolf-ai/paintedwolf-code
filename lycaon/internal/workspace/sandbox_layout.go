@@ -24,21 +24,21 @@ type SandboxLayout struct {
 
 func validateLayout(layout SandboxLayout) error {
 	if len(layout.Roots) == 0 {
-		return fmt.Errorf("sandbox layout roots required")
+		return fmt.Errorf("%w: roots required", ErrInvalidLayout)
 	}
 	for i, root := range layout.Roots {
 		if root.ID == "" || root.ID != strings.TrimSpace(root.ID) {
-			return fmt.Errorf("sandbox layout root %d missing id", i)
+			return fmt.Errorf("%w: root %d missing id", ErrInvalidLayout, i)
 		}
 		if strings.TrimSpace(root.Path) == "" {
-			return fmt.Errorf("sandbox layout root %d missing path", i)
+			return fmt.Errorf("%w: root %d missing path", ErrInvalidLayout, i)
 		}
 		if root.Label == "" || root.Label != strings.TrimSpace(root.Label) {
-			return fmt.Errorf("sandbox layout root %q missing label", root.ID)
+			return fmt.Errorf("%w: root %q missing label", ErrInvalidLayout, root.ID)
 		}
 		if len(layout.Roots) > 1 {
 			if _, err := projectroot.BranchDirForID(root.ID); err != nil {
-				return fmt.Errorf("sandbox layout root %q: %w", root.ID, err)
+				return fmt.Errorf("%w: root %q: %w", ErrInvalidLayout, root.ID, err)
 			}
 		}
 	}
@@ -124,10 +124,10 @@ func createWorkerWorkspaceFromSources(
 	activeRootID, jobID, parentCheckpointID string,
 ) (*Binding, SandboxLayout, error) {
 	if len(roots) == 0 {
-		return nil, SandboxLayout{}, fmt.Errorf("project roots required")
+		return nil, SandboxLayout{}, fmt.Errorf("%w: project roots required", ErrInvalidLayout)
 	}
 	if len(sourceRoots) != len(roots) {
-		return nil, SandboxLayout{}, fmt.Errorf("workspace source roots do not match project roots")
+		return nil, SandboxLayout{}, fmt.Errorf("%w: source roots do not match project roots", ErrInvalidLayout)
 	}
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
@@ -149,7 +149,7 @@ func createWorkerWorkspaceFromSources(
 		if layout.Roots[i].ID != sources.Roots[i].ID ||
 			layout.Roots[i].Label != sources.Roots[i].Label ||
 			layout.Roots[i].IsPrimary != sources.Roots[i].IsPrimary {
-			return nil, SandboxLayout{}, fmt.Errorf("workspace source root %d identity mismatch", i)
+			return nil, SandboxLayout{}, fmt.Errorf("%w: source root %d identity mismatch", ErrInvalidLayout, i)
 		}
 	}
 	if sel, _, ok := workspaceSelectionFromContext(ctx); ok {

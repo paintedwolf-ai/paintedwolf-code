@@ -182,7 +182,7 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 			defer lock.Unlock()
 			return &promptresult.Result{}, runOutcome
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context()},
@@ -342,7 +342,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 			}
 			return &promptresult.Result{}, tc.execErr
 		},
-		nil, nil, func(context.Context, string) bool { return tc.hostBlocked },
+		nil, nil, func(context.Context, string) (bool, error) { return tc.hostBlocked, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -574,7 +574,7 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 			mu.Unlock()
 			return &promptresult.Result{}, err
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup:   startupBootstrap{ctx: ctx},
@@ -678,7 +678,7 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 			})
 			return nil, errors.New("coordinator turn failed")
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b = &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -752,7 +752,7 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 			mu.Unlock()
 			return &promptresult.Result{}, nil
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -844,7 +844,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 			mu.Unlock()
 			return &promptresult.Result{}, nil
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},
@@ -1016,7 +1016,7 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 			mu.Unlock()
 			return &promptresult.Result{}, nil
 		},
-		nil, nil, func(context.Context, string) bool { return false },
+		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
 	)
 	b = &serveBuilder{
 		startup: startupBootstrap{ctx: ctx},

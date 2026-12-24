@@ -13296,7 +13296,9 @@ type WorkerHistoryRound struct {
 	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
 	ReviewOf            string                  `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
-	Brief         string             `json:"brief,omitempty"`
+	Brief string `json:"brief,omitempty"`
+	// Folder that still has the changes of this ended round, because they could not be saved for landing yet.
+	KeptWorkspace string             `json:"kept_workspace,omitempty"`
 	Result        *WorkerResult      `json:"result,omitempty"`
 	Failure       *WorkerFailure     `json:"failure,omitempty"`
 	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
@@ -13414,6 +13416,8 @@ type WorkerResult struct {
 	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
+	// Why the changes of this round could not be saved for landing when it ended.
+	UnsavedChanges string `json:"unsaved_changes,omitempty"`
 }
 
 // WorkerResultBriefingTarget

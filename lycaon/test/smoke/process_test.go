@@ -2,6 +2,7 @@ package smoke_test
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 type smokeProcess struct {
 	done chan struct{}
 	err  error
+	// control is the pipe on which the desktop app asks its engine to end.
+	control io.Writer
 }
 
 func startSmokeProcess(t *testing.T, proc *exec.Cmd) *smokeProcess {

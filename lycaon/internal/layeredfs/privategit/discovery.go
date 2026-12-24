@@ -218,12 +218,18 @@ func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
 		return "", ErrUnauthorizedGitTarget
 	}
 	commonRoot, err := os.OpenRoot(commonDir)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", ErrUnauthorizedGitTarget
+	}
+	if err != nil {
+		return "", err
 	}
 	defer func() { _ = commonRoot.Close() }()
 	for _, required := range []string{"HEAD", "config", "objects"} {
 		info, err := commonRoot.Lstat(required)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
 		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
 			return "", ErrUnauthorizedGitTarget
 		}

@@ -48,6 +48,8 @@ type LocalWorkerPoller struct {
 	Quiet *QuietRounds
 	// Blocked raises notices for waiting jobs whose prerequisite cannot be met.
 	Blocked *BlockedPrerequisites
+	// RecheckRuns judges workflow runs again that could not be read at the start.
+	RecheckRuns func(ctx context.Context)
 	// terminalRetryMin is the first wait before a terminal write retries.
 	terminalRetryMin time.Duration
 	sem              chan struct{}
@@ -177,9 +179,9 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.Run", interval)
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle round runs queue maintenance and one claim attempt: nine reads
+	// An idle round runs queue maintenance and one claim attempt: ten reads
 	// and the wait-lease expiry.
-	tick.DeclareStatements(9)
+	tick.DeclareStatements(10)
 	var runnable <-chan struct{}
 	if source, ok := p.Queue.(RunnableWakeSource); ok {
 		runnable = source.RunnableWake()
@@ -205,24 +207,26 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 }
 
 func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
-	// Renew live claims before the expiry sweep after scheduling pauses.
-	p.renewActiveClaims(ctx)
+	p.endLostExecutions(ctx)
 	if err := p.deliverPendingOutcomes(ctx); err != nil {
 		workerPollerLog.Warn("worker outcome delivery failed", "error", err)
 	}
 	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
 		return fmt.Errorf("resume ready waits: %w", err)
 	}
-	recovered, err := p.Queue.RecoverExpiredClaims(ctx)
+	recovered, err := p.Queue.RecoverUnheldClaims(ctx)
 	p.fanOutRecovered(ctx, recovered)
 	p.Quiet.Check(ctx)
 	p.Blocked.Check(ctx)
+	if p.RecheckRuns != nil {
+		p.RecheckRuns(ctx)
+	}
 	return err
 }
 
 func (p *LocalWorkerPoller) claimAvailable(ctx context.Context) {
 	for {
-		// Acquire capacity before starting the claim lease.
+		// Acquire capacity before claiming.
 		select {
 		case p.sem <- struct{}{}:
 		default:
@@ -280,7 +284,11 @@ func (p *LocalWorkerPoller) Abort(ctx context.Context, taskID string) error {
 			return err
 		}
 	}
-	if task, found := p.Queue.Get(taskID); found {
+	task, found, err := readForStop(context.WithoutCancel(ctx), p.Queue, taskID)
+	if err != nil {
+		return fmt.Errorf("read worker job %s to release its runtime: %w", taskID, err)
+	}
+	if found {
 		if p.Executor == nil {
 			return fmt.Errorf("worker executor not configured")
 		}
@@ -310,11 +318,45 @@ func (p *LocalWorkerPoller) activeExecutionForClaim(taskID, claimToken string) *
 	return execution
 }
 
-func (p *LocalWorkerPoller) isCancellationRequested(ctx context.Context, task *api.WorkerTask) bool {
+func (p *LocalWorkerPoller) isCancellationRequested(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	if p == nil || task == nil {
-		return false
+		return false, nil
 	}
 	return isJobCancellationRequested(ctx, p.Queue, task.ID)
+}
+
+// knownCancellation is for a caller whose next write a recorded stop refuses,
+// so that a stop it cannot read is still not overridden.
+func (p *LocalWorkerPoller) knownCancellation(ctx context.Context, task *api.WorkerTask) bool {
+	requested, err := p.isCancellationRequested(ctx, task)
+	if err != nil {
+		workerPollerLog.Warn("worker cancellation unknown", "job_id", task.ID, "error", err)
+	}
+	return requested
+}
+
+// claimEnded returns why a claim ended. A claim that could not be read still
+// stands: the next maintenance looks again.
+func (p *LocalWorkerPoller) claimEnded(ctx context.Context, jobID, claimToken string) error {
+	current, err := p.Queue.ClaimCurrent(ctx, jobID, claimToken)
+	if current && err == nil {
+		return nil
+	}
+	canceled := false
+	if err == nil {
+		canceled, err = isJobCancellationRequested(ctx, p.Queue, jobID)
+	}
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			workerPollerLog.Warn("worker claim not read", "job_id", jobID, "error", err)
+		}
+		return nil
+	case canceled:
+		return context.Canceled
+	default:
+		return ErrClaimLost
+	}
 }
 
 func (p *LocalWorkerPoller) registerExecution(parent context.Context, task *api.WorkerTask) (context.Context, *pollerExecution) {
@@ -329,7 +371,8 @@ func (p *LocalWorkerPoller) registerExecution(parent context.Context, task *api.
 	return ctx, execution
 }
 
-func (p *LocalWorkerPoller) renewActiveClaims(ctx context.Context) {
+// endLostExecutions ends executions whose job was stopped or left their claim.
+func (p *LocalWorkerPoller) endLostExecutions(ctx context.Context) {
 	type activeClaim struct {
 		id        string
 		token     string
@@ -342,13 +385,8 @@ func (p *LocalWorkerPoller) renewActiveClaims(ctx context.Context) {
 	}
 	p.cancelMu.Unlock()
 	for _, claim := range claims {
-		renewed, err := p.Queue.RenewClaim(ctx, claim.id, claim.token)
-		if err != nil || !renewed {
-			if isJobCancellationRequested(ctx, p.Queue, claim.id) {
-				claim.execution.cancel(context.Canceled)
-			} else {
-				claim.execution.cancel(ErrClaimLost)
-			}
+		if ended := p.claimEnded(ctx, claim.id, claim.token); ended != nil {
+			claim.execution.cancel(ended)
 		}
 	}
 }
@@ -360,9 +398,10 @@ func (p *LocalWorkerPoller) unregisterExecution(taskID string, execution *poller
 	}
 	p.cancelMu.Unlock()
 	execution.cancel(nil)
+	p.Queue.LetGo(execution.claimToken)
 }
 
-// fanOutRecovered publishes terminal effects for expired claims.
+// fanOutRecovered publishes terminal effects of recovered jobs.
 func (p *LocalWorkerPoller) fanOutRecovered(ctx context.Context, recovered []api.WorkerTask) {
 	for i := range recovered {
 		p.publishCommittedOutcome(ctx, recovered[i].ID)
@@ -371,9 +410,12 @@ func (p *LocalWorkerPoller) fanOutRecovered(ctx context.Context, recovered []api
 
 func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerTask) {
 	defer p.recoverExecute(parentCtx, task)
-	// A missing token cannot sustain the execution lease.
 	if task.ClaimToken == "" {
-		workerPollerLog.Warn("worker claimed without a lease token", "job_id", task.ID)
+		workerPollerLog.Warn("worker claimed without a claim token", "job_id", task.ID)
+		return
+	}
+	if lifecycle.EndedWithEngine(context.Cause(parentCtx)) {
+		p.handBack(parentCtx, task)
 		return
 	}
 	if errors.Is(context.Cause(parentCtx), context.Canceled) || errors.Is(context.Cause(parentCtx), lifecycle.ErrStopping) {
@@ -382,29 +424,29 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		p.settleCancellation(settleCtx, task, nil)
 		return
 	}
-	renewed, err := p.Queue.RenewClaim(parentCtx, task.ID, task.ClaimToken)
-	if err != nil || !renewed {
-		if p.isCancellationRequested(parentCtx, task) {
+	current, err := p.Queue.ClaimCurrent(parentCtx, task.ID, task.ClaimToken)
+	if err != nil || !current {
+		canceled, readErr := p.isCancellationRequested(parentCtx, task)
+		if canceled {
 			settleCtx, cancel := terminalOutcomeContext(parentCtx)
 			defer cancel()
 			p.settleCancellation(settleCtx, task, nil)
 			return
 		}
-		if err == nil {
-			err = ErrClaimLost
+		if lifecycle.EndedWithEngine(context.Cause(parentCtx)) {
+			p.handBack(parentCtx, task)
+			return
+		}
+		if err := errors.Join(err, readErr); err != nil {
+			// Maintenance returns the job to the queue once this execution lets go.
+			workerPollerLog.Warn("worker start left to maintenance", "job_id", task.ID, "error", err)
+			return
 		}
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
-		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) {
-			return p.Queue.Fail(settleCtx, task, err)
-		}); !won {
-			return
-		}
-		p.publishCommittedOutcome(settleCtx, task.ID)
+		p.settleFailedAttempt(settleCtx, task, ErrClaimLost)
 		return
 	}
-	execCtx, stopHeartbeat := p.workerClaimContext(parentCtx, task)
-	defer stopHeartbeat()
 
 	projectDir := task.WorkspacePath
 	run := RunContextForTask(*task, projectDir)
@@ -415,11 +457,17 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		"agent_type", task.AgentType,
 		"project_dir", projectDir,
 	)
-	result, err := p.Executor.Execute(execCtx, *task, run)
-	if cause := context.Cause(execCtx); errors.Is(cause, ErrClaimLost) || errors.Is(cause, context.Canceled) || errors.Is(cause, lifecycle.ErrStopping) {
+	result, err := p.Executor.Execute(parentCtx, *task, run)
+	if cause := context.Cause(parentCtx); lifecycle.EndedWithEngine(cause) || lifecycle.EndedWithEngine(err) {
+		// What the round finished before the engine ended still counts.
+		if err != nil {
+			p.handBack(parentCtx, task)
+			return
+		}
+	} else if errors.Is(cause, ErrClaimLost) || errors.Is(cause, context.Canceled) || errors.Is(cause, lifecycle.ErrStopping) {
 		err = cause
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || (err == nil && result.Status == string(api.WorkerStatusCanceled)) || p.isCancellationRequested(parentCtx, task) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || (err == nil && result.Status == string(api.WorkerStatusCanceled)) || p.knownCancellation(parentCtx, task) {
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
 		var report *api.WorkerResult
@@ -433,26 +481,22 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		workerPollerLog.Warn("worker execute failed", "job_id", task.ID, "agent_type", task.AgentType, "err", err)
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
-		if workerAttemptRetryable(task, err) {
-			if won, _ := p.commitTerminal(settleCtx, task, terminalAttemptRetry, func() (bool, error) { return p.Queue.Retry(settleCtx, task, err) }); won {
-				workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
-			}
-			return
-		}
-		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) { return p.Queue.Fail(settleCtx, task, err) }); won {
-			p.publishCommittedOutcome(settleCtx, task.ID)
-		}
+		p.settleFailedAttempt(settleCtx, task, err)
 		return
 	}
 	if strings.TrimSpace(result.Status) == string(api.WorkerStatusWaiting) {
-		if won, parkErr := p.Queue.Park(parentCtx, task); parkErr != nil || !won {
-			if errors.Is(parkErr, lifecycle.ErrStopping) || p.isCancellationRequested(parentCtx, task) {
-				settleCtx, cancel := terminalOutcomeContext(parentCtx)
-				defer cancel()
+		settleCtx, cancel := terminalOutcomeContext(parentCtx)
+		defer cancel()
+		if won, parkErr := p.Queue.Park(settleCtx, task); parkErr != nil || !won {
+			if errors.Is(parkErr, lifecycle.ErrStopping) || p.knownCancellation(parentCtx, task) {
 				p.settleCancellation(settleCtx, task, nil)
 			} else {
 				workerPollerLog.Warn("worker wait park failed", "job_id", task.ID, "error", parkErr)
 			}
+			return
+		}
+		if _, err := p.Queue.ResumeReadyWaits(settleCtx); err != nil {
+			workerPollerLog.Warn("waits not checked after parking; the next maintenance asks again", "job_id", task.ID, "error", err)
 		}
 		return
 	}
@@ -469,20 +513,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 			"job_id", task.ID, "agent_type", task.AgentType, "error", commitErr)
 		failCtx, cancelFail := terminalOutcomeContext(parentCtx)
 		defer cancelFail()
-		if workerAttemptRetryable(task, commitErr) {
-			if retryWon, _ := p.commitTerminal(failCtx, task, terminalCompletionRetry, func() (bool, error) {
-				return p.Queue.Retry(failCtx, task, commitErr)
-			}); retryWon {
-				workerPollerLog.Info("worker attempt returned to queue after completion failure",
-					"job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
-			}
-			return
-		}
-		if failWon, _ := p.commitTerminal(failCtx, task, terminalCompletionFailure, func() (bool, error) {
-			return p.Queue.Fail(failCtx, task, commitErr)
-		}); failWon {
-			p.publishCommittedOutcome(failCtx, task.ID)
-		}
+		p.settleFailedAttempt(failCtx, task, commitErr)
 		return
 	}
 	workerPollerLog.Info("worker execute complete",
@@ -491,6 +522,35 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		"status", result.Status,
 	)
 	p.publishCommittedOutcome(settleCtx, task.ID)
+}
+
+// handBack leaves a job that the ending engine interrupted to the next one. If
+// that cannot be recorded, the job stays claimed and is recovered as after a crash.
+func (p *LocalWorkerPoller) handBack(ctx context.Context, task *api.WorkerTask) {
+	settleCtx, cancel := terminalOutcomeContext(ctx)
+	defer cancel()
+	won, _ := p.commitTerminal(settleCtx, task, terminalHandBack, func() (bool, error) {
+		return p.Queue.HandBack(settleCtx, task)
+	})
+	if won {
+		workerPollerLog.Info("worker left to the next engine", "job_id", task.ID, "agent_type", task.AgentType)
+	}
+}
+
+// settleFailedAttempt returns the job to the queue, or fails it and publishes that.
+func (p *LocalWorkerPoller) settleFailedAttempt(ctx context.Context, task *api.WorkerTask, runErr error) {
+	var returned bool
+	won, _ := p.commitTerminal(ctx, task, terminalFailedAttempt, func() (won bool, err error) {
+		won, returned, err = settleFailedClaim(ctx, p.Queue, task, runErr)
+		return won, err
+	})
+	switch {
+	case !won:
+	case returned:
+		workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
+	default:
+		p.publishCommittedOutcome(ctx, task.ID)
+	}
 }
 
 // Cancellation releases retained runtime after execution exits and before workspace cleanup.
@@ -503,8 +563,10 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, abortReason)
 	// An active Abort call that is still waiting on this execution owns inline runtime release and settlement.
-	if execution := p.activeExecutionForClaim(task.ID, task.ClaimToken); execution != nil && execution.claimInlineJoin() && p.isCancellationRequested(ctx, task) {
-		return
+	if execution := p.activeExecutionForClaim(task.ID, task.ClaimToken); execution != nil && execution.claimInlineJoin() {
+		if requested, err := p.isCancellationRequested(ctx, task); requested || err != nil {
+			return
+		}
 	}
 	// Only the current cancellation owner releases runtime and records the result.
 	if won, _ := p.commitTerminal(ctx, task, terminalCancellationIntent, func() (bool, error) {
@@ -512,7 +574,11 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 	}); !won {
 		return
 	}
-	current, ok := p.Queue.Get(task.ID)
+	current, ok, err := readForStop(ctx, p.Queue, task.ID)
+	if err != nil {
+		workerPollerLog.Warn("worker cancellation runtime release deferred", "job_id", task.ID, "error", err)
+		return
+	}
 	if !ok {
 		return
 	}
@@ -533,22 +599,23 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 	if err != nil || won {
 		return won, err
 	}
-	cur, ok := p.Queue.Get(task.ID)
-	if !ok || cur == nil {
+	cur, ok, err := readForStop(ctx, p.Queue, task.ID)
+	if err != nil || !ok {
+		return false, err
+	}
+	if cur.Status != api.WorkerStatusRunning || cur.ClaimToken != task.ClaimToken {
 		return false, nil
 	}
-	return cur.Status == api.WorkerStatusRunning && cur.ClaimToken == task.ClaimToken && isJobCancellationRequested(ctx, p.Queue, task.ID), nil
+	return isJobCancellationRequested(ctx, p.Queue, task.ID)
 }
 
 // terminalAction names the terminal write commitTerminal retries; it labels logs.
 type terminalAction string
 
 const (
-	terminalFailure            terminalAction = "failure"
-	terminalAttemptRetry       terminalAction = "attempt retry"
+	terminalFailedAttempt      terminalAction = "failed attempt"
+	terminalHandBack           terminalAction = "hand back"
 	terminalCompletion         terminalAction = "completion"
-	terminalCompletionRetry    terminalAction = "completion retry"
-	terminalCompletionFailure  terminalAction = "completion failure"
 	terminalCancellationIntent terminalAction = "cancellation intent"
 	terminalCancellation       terminalAction = "cancellation"
 )
@@ -574,7 +641,7 @@ func (p *LocalWorkerPoller) commitTerminal(
 			return false, err
 		}
 		if err == nil {
-			if !won && !action.cancels() && p.isCancellationRequested(ctx, task) {
+			if !won && !action.cancels() && p.knownCancellation(ctx, task) {
 				p.settleCancellation(ctx, task, nil)
 			}
 			return won, nil
@@ -608,39 +675,6 @@ func (p *LocalWorkerPoller) commitTerminal(
 	return false, lastErr
 }
 
-func (p *LocalWorkerPoller) workerClaimContext(parent context.Context, task *api.WorkerTask) (context.Context, func()) {
-	ctx, cancel := context.WithCancelCause(parent)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(workerClaimLease / 3)
-		defer ticker.Stop()
-		tick := workcount.StartPeriodic("worker.LocalWorkerPoller.workerClaimContext", workerClaimLease/3)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				tick.Wake()
-				renewed, err := p.Queue.RenewClaim(ctx, task.ID, task.ClaimToken)
-				if err != nil || !renewed {
-					if p.isCancellationRequested(ctx, task) {
-						cancel(context.Canceled)
-					} else {
-						cancel(ErrClaimLost)
-					}
-					return
-				}
-			}
-		}
-	}()
-	return ctx, func() {
-		cancel(nil)
-		<-done
-	}
-}
-
 // recoverExecute confines an executor panic to its worker job.
 func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.WorkerTask) {
 	r := recover()
@@ -656,20 +690,14 @@ func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.Worker
 	)
 	settleCtx, cancel := terminalOutcomeContext(ctx)
 	defer cancel()
-	if p.isCancellationRequested(settleCtx, task) {
+	if p.knownCancellation(settleCtx, task) {
 		p.settleCancellation(settleCtx, task, nil)
 		return
 	}
-	if cur, ok := p.Queue.Get(task.ID); !ok || cur.Status == api.WorkerStatusRunning {
-		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) {
-			return p.Queue.Fail(settleCtx, task, err)
-		}); !won {
-			return
-		}
-	} else {
+	if cur, ok, readErr := p.Queue.ReadTask(settleCtx, task.ID); readErr == nil && ok && cur.Status != api.WorkerStatusRunning {
 		return
 	}
-	p.publishCommittedOutcome(settleCtx, task.ID)
+	p.settleFailedAttempt(settleCtx, task, &PermanentExecutionError{Err: err})
 }
 
 func terminalOutcomeContext(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -2,10 +2,13 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,6 +52,9 @@ func (l *WorkerCycles) ReadParent(ctx context.Context, sessionID string) (worker
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
 	}
 	sess, err := deps.GetSession(ctx, sessionID)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return workeroutcomes.ParentReading{Known: true}, false, nil
+	}
 	if err != nil {
 		unk := unknownReadError(err, nil, sessionID, "session lookup failed")
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
@@ -139,7 +145,9 @@ func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completin
 }
 func (l *WorkerCycles) OnWorkerCycleTerminal(ctx context.Context, sessionID, completingJobID string) {
 	l.Nudges.dropDeferredRunningWorkerWakes(sessionID, completingJobID)
-	l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, completingJobID)
+	l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, completingJobID: completingJobID, endsWaitOnly: true,
+	})
 	l.Nudges.flushDeferredWhenWorkerCycleIdle(ctx, sessionID, completingJobID)
 	if !l.workerCycleIdle(ctx, sessionID, completingJobID) {
 		return

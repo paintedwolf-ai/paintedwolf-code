@@ -5,14 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,17 +35,16 @@ func TestEveryReaderReportsTheWorkspacePathsThatWereBound(t *testing.T) {
 		return task
 	}
 	first := claim()
-	root := filepath.Join(state, "worker-branches", "worker-branch")
+	root := filepath.Join(state, "worker-branches", "project", first.ID)
 	baseline := testbaseline.Durable(t, "root", sqlDB, first.ID, t.TempDir())
 	bound, err := queue.store.SetWorkerWorkspace(t.Context(), first.ID, root, baseline)
 	testutil.FailErr(t, "bind worker workspace", err)
 	if !bound {
 		t.Fatal("worker workspace was not bound")
 	}
-	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), first.ID)
-	testutil.FailErr(t, "expire claim", err)
-	_, err = queue.RecoverExpiredClaims(t.Context())
-	testutil.FailErr(t, "recover expired claim", err)
+	queue.LetGo(first.ClaimToken)
+	_, err = queue.RecoverUnheldClaims(t.Context())
+	testutil.FailErr(t, "recover the claim", err)
 
 	readers := map[string]func() *api.WorkerTask{
 		"claim in a transaction": claim,
@@ -86,7 +83,7 @@ func TestWorkspaceOutsideTheInstallationIsNotBound(t *testing.T) {
 		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
 	}))
-	inside := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "worker-branch")
+	inside := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "project", "job-1")
 	baseline := testbaseline.Durable(t, "root", sqlDB, "job-1", t.TempDir())
 	elsewhere := t.TempDir()
 	cases := map[string]struct {
@@ -94,7 +91,7 @@ func TestWorkspaceOutsideTheInstallationIsNotBound(t *testing.T) {
 		root, baseline string
 		want           error
 	}{
-		"branch elsewhere":   {store: queue.store, root: filepath.Join(elsewhere, "worker-branches", "worker-branch"), baseline: baseline},
+		"branch elsewhere":   {store: queue.store, root: filepath.Join(elsewhere, "worker-branches", "project", "job-1"), baseline: baseline},
 		"baseline elsewhere": {store: queue.store, root: inside, baseline: filepath.Join(elsewhere, "worker-baselines", filepath.Base(baseline))},
 		"no data directory":  {store: NewSQLStoreIn(sqlDB, ""), root: inside, baseline: baseline, want: jobstate.ErrNoDataDir},
 	}
@@ -121,7 +118,7 @@ func TestBoundWorkspaceIsNotReadWithoutADataDirectory(t *testing.T) {
 		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
 	}))
-	root := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "worker-branch")
+	root := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "project", "job-1")
 	_, err := store.SetWorkerWorkspace(t.Context(), "job-1", root, testbaseline.Durable(t, "root", sqlDB, "job-1", t.TempDir()))
 	testutil.FailErr(t, "bind worker workspace", err)
 	if _, err := NewSQLStoreIn(sqlDB, "").List(t.Context(), testdbseed.DefaultProjectID); !errors.Is(err, jobstate.ErrNoDataDir) {

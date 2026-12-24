@@ -152,13 +152,6 @@ func roundsAssertRejectCode(t *testing.T, err error, wantCode string) {
 	}
 }
 
-func roundsExpireClaim(t *testing.T, database *db.Store, jobID string) {
-	t.Helper()
-	past := time.Now().UTC().Add(-2 * time.Minute)
-	_, err := database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, past.Format(time.RFC3339Nano), jobID)
-	testutil.FailErr(t, "expire claim", err)
-}
-
 // Slot 1: Cancel before claim.
 func TestCancelBeforeClaim(t *testing.T) {
 	database, q := roundsOpenQueue(t, 1)
@@ -290,7 +283,7 @@ func TestCancelMidRound(t *testing.T) {
 	// Wait until the worker's execution context is canceled while still held at release barrier.
 	<-ctxCanceled
 	during, ok := q.Get(jobID)
-	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !isJobCancellationRequested(t.Context(), q, jobID) {
+	if !ok || during.Status != api.WorkerStatusRunning || during.Result != nil || !stopRequested(t, q, jobID) {
 		t.Fatalf("mid-round job before runtime join = %+v, want running with cancellation requested and nil result", during)
 	}
 
@@ -963,7 +956,7 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 	if won {
 		t.Fatal("stale attempt requested cancellation on replacement")
 	}
-	if isJobCancellationRequested(t.Context(), q, jobID) {
+	if stopRequested(t, q, jobID) {
 		t.Fatal("stale attempt set cancellation_requested on replacement")
 	}
 
@@ -1000,7 +993,7 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "rounds-child-retry"))
-	branchRoot := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
+	branchRoot := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", "project", jobID)
 	testutil.FailErr(t, "mkdir branch root", os.MkdirAll(branchRoot, 0o755))
 	markerPath := filepath.Join(branchRoot, "progress.txt")
 	testutil.FailErr(t, "write workspace marker", os.WriteFile(markerPath, []byte("attempt-1-progress\n"), 0o644))
@@ -1147,10 +1140,10 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		testutil.FailErr(t, "settle round", err)
 
 		ops := &workerops.Service{
-			Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
-			Agents:     prompts.AgentMutationCapable,
-			WakeParked: func(context.Context, string) error { return nil },
-			Release:    services.Queue.ReleaseAdmitted,
+			Reader:           workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
+			Agents:           prompts.AgentMutationCapable,
+			ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
+			Release:          services.Queue.ReleaseAdmitted,
 		}
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
@@ -1179,7 +1172,6 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		if !fenced {
 			t.Fatal("expected cancellation fence to succeed")
 		}
-		roundsExpireClaim(t, database, jobID)
 
 		// Restart: new SQLQueue + new LocalWorkerPoller backed by the same SQLite database.
 		qAfterRestart := NewSQLServices(database, 1).Queue

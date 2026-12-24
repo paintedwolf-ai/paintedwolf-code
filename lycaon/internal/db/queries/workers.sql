@@ -118,6 +118,11 @@ WHERE r.worker_id = ? ORDER BY r.ordinal;
 UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = sqlc.arg(checkpoint_id)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
+-- An ended round whose changes were published later.
+-- name: SetSettledWorkerRoundCheckpoint :exec
+UPDATE worker_rounds SET checkpoint_id = sqlc.arg(checkpoint_id)
+WHERE job_id = sqlc.arg(job_id) AND settled_at IS NOT NULL;
+
 -- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
     id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
@@ -139,6 +144,22 @@ FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND round_ordinal = sqlc.arg(round_ordinal)
   AND recipient_role = 'worker' AND seq > sqlc.arg(after_seq)
 ORDER BY seq;
+
+-- name: ListUnreadRoundInstructions :many
+-- What a job's round was sent after its prompt and no request to its worker has carried.
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+FROM worker_rounds r
+JOIN workers w ON w.id = r.worker_id
+JOIN worker_messages m ON m.worker_id = r.worker_id AND m.round_ordinal = r.ordinal
+WHERE r.job_id = sqlc.arg(job_id) AND m.recipient_role = 'worker'
+  AND m.seq > COALESCE(r.instruction_last_seq, 0)
+  AND m.seq > COALESCE((
+      SELECT MAX(md.delivered_through_seq)
+      FROM worker_message_deliveries md
+      WHERE md.worker_id = w.id AND md.recipient_session_id = w.child_session_id
+  ), 0)
+ORDER BY m.seq;
 
 -- name: GetWorkerDeliveredThrough :one
 SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq

@@ -60,9 +60,15 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	if len(changed) != 2 || changed[0] != "checkpointed.go" || changed[1] != "deleted.go" {
 		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [checkpointed.go deleted.go]", changed)
 	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
+	div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, nil)
+	testutil.FailErr(t, "compare with the project", err)
 	if len(div) != 2 || div[0] != "checkpointed.go" || div[1] != "deleted.go" {
 		t.Fatalf("OverlayWorkspaceDivergencePaths = %v, want [checkpointed.go deleted.go]", div)
+	}
+
+	bindCheckpoint("chk-missing")
+	if div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, nil); err == nil {
+		t.Fatalf("an unreadable checkpoint gave %v without an error", div)
 	}
 }
 
@@ -453,7 +459,8 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 		t.Fatalf("InspectOverlayChanges = %v, want %v", changed, want)
 	}
 
-	div := session.OverlayWorkspaceDivergencePaths(task, rootRefs)
+	div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, rootRefs)
+	testutil.FailErr(t, "compare with the project", err)
 	if !reflect.DeepEqual(div, want) {
 		t.Fatalf("OverlayWorkspaceDivergencePaths = %v, want %v", div, want)
 	}
@@ -485,9 +492,12 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 		testutil.FailErr(t, "Publish "+id, err)
 	}
 	bindCheckpoint("chk-round-2")
-	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
-		cp, ok := map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2"}[jobID]
-		return cp, ok
+	session.SetRoundCheckpoints(func(jobID string) (string, bool, error) {
+		if jobID == "job-unread" {
+			return "", false, errors.New("the store does not answer")
+		}
+		cp, ok := map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2", "job-without": ""}[jobID]
+		return cp, ok, nil
 	})
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -497,6 +507,13 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 		testutil.FailErr(t, "open "+job, err)
 		if !ok || manifest.CheckpointID != want {
 			t.Fatalf("%s opened %q, want %q", job, manifest.CheckpointID, want)
+		}
+	}
+	for job, unread := range map[string]bool{"job-without": false, "job-unread": true} {
+		task := &api.WorkerTask{ID: job, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+		_, manifest, _, err := session.OpenTaskCheckpointStore(task, "")
+		if manifest.CheckpointID != "" || (err != nil) != unread {
+			t.Fatalf("%s opened %q: %v", job, manifest.CheckpointID, err)
 		}
 	}
 }

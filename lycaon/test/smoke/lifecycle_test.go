@@ -79,47 +79,10 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 		"        name: command\n        args:\n          command: external -- python3 daemon.py %s\n  - pattern: \".*\"\n    text: done\n", daemonToolCallID, token)
 	testutil.FailErr(t, "write mock model", os.WriteFile(filepath.Join(fixtures, "mock_llm.yaml"), []byte(mock), 0o600))
 
-	parent := exec.CommandContext(t.Context(), "cat")
-	parentInput, err := parent.StdinPipe()
-	testutil.FailErr(t, "open stand-in parent input", err)
-	t.Cleanup(func() { _ = parentInput.Close() })
-	parentDone := startSmokeProcess(t, parent)
-
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "reserve engine address", err)
-	addr := ln.Addr().String()
-	testutil.FailErr(t, "release engine address", ln.Close())
-	apiToken := "lifecycle-" + token
-	dbPath := filepath.Join(work, "store", "engine.db")
-	testutil.FailErr(t, "create store directory", os.MkdirAll(filepath.Dir(dbPath), 0o700))
-	proc := exec.CommandContext(t.Context(), sharedServeBin, "serve", "--db", dbPath)
-	proc.Dir = smokeModuleRoot
-	env := os.Environ()
-	for _, name := range []string{"LYCAON_API_TOKEN", app.ParentPIDEnv, config.EnvConfigRoot, "TMPDIR"} {
-		env = withoutEnv(env, name)
-	}
-	env = append(env,
-		"LYCAON_ADDR="+addr,
-		"LYCAON_LLM_MOCK=1",
-		"LYCAON_CONFIG_DIR="+filepath.Join(work, "config"),
-		config.EnvConfigRoot+"="+configRoot,
-		"TMPDIR="+tmpDir,
-		// Keep Node and Yarn toolchain-probe caches out of the shutdown assertion.
-		"NODE_DISABLE_COMPILE_CACHE=1",
-		"DISABLE_V8_COMPILE_CACHE=1",
-		startupprotocol.APITokenStdinEnv+"=1",
-		app.ParentPIDEnv+"="+strconv.Itoa(parent.Process.Pid),
-	)
-	proc.Env = env
-	stdin, err := proc.StdinPipe()
-	testutil.FailErr(t, "open engine input", err)
-	done := startSmokeProcess(t, proc)
-	frame := binary.BigEndian.AppendUint32(nil, uint32(len(apiToken)))
-	_, err = stdin.Write(append(frame, apiToken...))
-	testutil.FailErr(t, "hand the engine its bearer", err)
-
-	baseURL := "http://" + addr
-	done.waitForHealth(t, baseURL)
+	parent, parentDone := startStandInParent(t)
+	files := engineFiles{work: work, configRoot: configRoot, tmpDir: tmpDir, apiToken: "lifecycle-" + token}
+	proc, done, baseURL := files.start(t, parent.Process.Pid)
+	apiToken := files.apiToken
 	projectID := createSmokeProject(t, baseURL, apiToken, project)
 	sessionID := createSmokeSession(t, baseURL, apiToken, projectID)
 	subscriber := openEventSubscriber(t, baseURL, apiToken, projectID)
@@ -128,9 +91,64 @@ func startLoadedEngine(t *testing.T) *loadedEngine {
 	runApprovedCommand(t, baseURL, apiToken, sessionID, daemonPID)
 
 	engine := &loadedEngine{process: proc.Process, done: done, parent: parent, parentDone: parentDone,
-		dbPath: dbPath, tmpDir: tmpDir, subscriber: subscriber}
+		dbPath: files.dbPath(), tmpDir: tmpDir, subscriber: subscriber}
 	engine.owned = ownedProcesses(t, proc.Process.Pid, token)
 	return engine
+}
+
+func startStandInParent(t *testing.T) (*exec.Cmd, *smokeProcess) {
+	t.Helper()
+	parent := exec.CommandContext(t.Context(), "cat")
+	input, err := parent.StdinPipe()
+	testutil.FailErr(t, "open stand-in parent input", err)
+	t.Cleanup(func() { _ = input.Close() })
+	return parent, startSmokeProcess(t, parent)
+}
+
+// engineFiles is what one engine leaves for the next one on the same store.
+type engineFiles struct {
+	work, configRoot, tmpDir, apiToken string
+}
+
+func (f engineFiles) dbPath() string { return filepath.Join(f.work, "store", "engine.db") }
+
+// start serves the files with the built engine, as a child of parentPID to the engine's eyes.
+func (f engineFiles) start(t *testing.T, parentPID int) (*exec.Cmd, *smokeProcess, string) {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "reserve engine address", err)
+	addr := ln.Addr().String()
+	testutil.FailErr(t, "release engine address", ln.Close())
+	testutil.FailErr(t, "create store directory", os.MkdirAll(filepath.Dir(f.dbPath()), 0o700))
+	proc := exec.CommandContext(t.Context(), sharedServeBin, "serve", "--db", f.dbPath())
+	proc.Dir = smokeModuleRoot
+	env := os.Environ()
+	for _, name := range []string{"LYCAON_API_TOKEN", app.ParentPIDEnv, config.EnvConfigRoot, "TMPDIR"} {
+		env = withoutEnv(env, name)
+	}
+	proc.Env = append(env,
+		"LYCAON_ADDR="+addr,
+		"LYCAON_LLM_MOCK=1",
+		"LYCAON_CONFIG_DIR="+filepath.Join(f.work, "config"),
+		config.EnvConfigRoot+"="+f.configRoot,
+		"TMPDIR="+f.tmpDir,
+		// Keep Node and Yarn toolchain-probe caches out of the shutdown assertion.
+		"NODE_DISABLE_COMPILE_CACHE=1",
+		"DISABLE_V8_COMPILE_CACHE=1",
+		startupprotocol.APITokenStdinEnv+"=1",
+		startupprotocol.ControlStdinEnv+"=1",
+		app.ParentPIDEnv+"="+strconv.Itoa(parentPID),
+	)
+	stdin, err := proc.StdinPipe()
+	testutil.FailErr(t, "open engine input", err)
+	done := startSmokeProcess(t, proc)
+	done.control = stdin
+	frame := binary.BigEndian.AppendUint32(nil, uint32(len(f.apiToken)))
+	_, err = stdin.Write(append(frame, f.apiToken...))
+	testutil.FailErr(t, "hand the engine its bearer", err)
+	baseURL := "http://" + addr
+	done.waitForHealth(t, baseURL)
+	return proc, done, baseURL
 }
 
 func openEventSubscriber(t *testing.T, baseURL, apiToken, projectID string) <-chan struct{} {

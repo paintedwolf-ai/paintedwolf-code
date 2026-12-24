@@ -1,12 +1,18 @@
 package worker
 
 import (
+	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// errResultHasNoCheckpoint refuses to land a result from a workspace whose last checkpoint belongs to
+// another round.
+var errResultHasNoCheckpoint = errors.New("worker result has no checkpoint of its own")
 
 type checkpointReviews struct {
 	mu    sync.Mutex
@@ -36,6 +42,9 @@ func promotionCheckpointID(task *api.WorkerTask, review *checkpoint.PromotionPre
 	if review != nil {
 		return review.CheckpointID, nil
 	}
-	_, manifest, _, err := session.OpenTaskCheckpointStore(task, "")
+	_, manifest, ok, err := session.OpenTaskCheckpointStore(task, "")
+	if err == nil && !ok && session.CheckpointStoreDirForTask(task) != "" {
+		return "", fmt.Errorf("%w: %s", errResultHasNoCheckpoint, task.ID)
+	}
 	return manifest.CheckpointID, err
 }

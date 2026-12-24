@@ -7,13 +7,10 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,6 +25,8 @@ var (
 	ErrWorkerBranchUnavailable = errors.New("worker branch is unavailable")
 	ErrWorkerBranchCleared     = errors.New("worker branch tree is cleared")
 	ErrWorkerBranchGone        = errors.New("worker branch tree is gone")
+	// ErrWorkerBranchUnread leaves it unknown whether the job or its branch tree exists.
+	ErrWorkerBranchUnread = errors.New("worker branch could not be read")
 )
 
 // BranchLeaseOptions controls side effects when leasing an existing branch.
@@ -76,10 +75,10 @@ func (l *BranchLease) Release() {
 	l.release = nil
 }
 
-// CheckpointBranchRebuilder reconstructs a tree from its worker's retained checkpoint, and
-// reports false when no checkpoint applies.
+// CheckpointBranchRebuilder reconstructs a tree from its retained checkpoint, and reports false
+// when no checkpoint applies. The branch is named by its job, or by the lane it is.
 type CheckpointBranchRebuilder interface {
-	RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error)
+	RebuildRecoveredBranch(ctx context.Context, root, branch string) (bool, error)
 }
 
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
@@ -110,6 +109,11 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s is not a write worker: %w", ErrWorkerBranchUnavailable, taskIDOrBlank(task), ErrWorkerBranchGone)
 	}
+	return ensureBranchTree(ctx, task, ws)
+}
+
+// ensureBranchTree also serves a reviewer, whose view of its subject can be lost like any other.
+func ensureBranchTree(ctx context.Context, task *api.WorkerTask, ws WorkerWorkspaceManager) (*BranchLease, BranchEnsureReport, error) {
 	root := strings.TrimSpace(task.WorkspaceRoot)
 	if root == "" {
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s has no branch: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchGone)
@@ -121,7 +125,12 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if err != nil {
 		return nil, BranchEnsureReport{}, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		workspace.TouchBranchUse(root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
@@ -130,7 +139,7 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
+		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, branchName(root))
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)
@@ -212,7 +221,12 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	if err != nil {
 		return nil, err
 	}
-	if workspace.BranchTreePresent(root) {
+	present, err := workspace.BranchTreePresent(root)
+	if err != nil {
+		release()
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, task.ID, err)
+	}
+	if present {
 		if opts.Touch {
 			workspace.TouchBranchUse(root)
 		}
@@ -232,8 +246,8 @@ type BranchJob struct {
 	// Branch names the job's branch directory: the job's own, or the lane
 	// of the worker whose round it ran.
 	Branch string
-	// Sealed reports a completed overlay whose changes are on record, so its
-	// tree can be reclaimed and rebuilt.
+	// Sealed reports an ended round whose undecided changes are on record, so
+	// its tree can be reclaimed and rebuilt.
 	Sealed bool
 }
 
@@ -243,7 +257,7 @@ func branchHasPublishedCheckpoint(branchRoot string) bool {
 }
 
 func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus, overlayPath, branchRoot string) bool {
-	if status != api.WorkerStatusComplete || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
+	if !status.IsTerminal() || (strings.TrimSpace(overlayPath) == "" && !branchHasPublishedCheckpoint(branchRoot)) {
 		return false
 	}
 	switch mergeStatus {
@@ -255,141 +269,75 @@ func branchJobSealed(status api.WorkerStatus, mergeStatus api.WorkerMergeStatus,
 	return false
 }
 
-// RecoverOrphanedMergeApplies repairs expired promotion leases. It lists again
-// at once after a pass that repaired one and waits a lease interval only when
-// the remaining leases are still live.
+// RecoverOrphanedMergeApplies repairs landings that an earlier engine left
+// unfinished. One that cannot be repaired now stays applying; the next promotion
+// of it and the next start try again.
 func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 	if s == nil || s.Store == nil || s.Queue == nil {
 		return fmt.Errorf("merge apply sweep requires queue and store")
 	}
 	settleCommittedPromotes(ctx, s.Queue, s.DataDir)
-	for {
-		ids, err := s.Store.ListMergeApplying(ctx)
-		if err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		repaired := false
-		for _, id := range ids {
-			task, ok := s.Queue.Get(id)
-			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
-				continue
-			}
-			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
-			if lockErr != nil {
-				return lockErr
-			}
-			reclaimed, err := s.reclaimOrphanedApply(ctx, task, id)
-			if err != nil {
-				slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
-			}
-			repaired = repaired || (reclaimed && err == nil)
-			lock.release()
-		}
-		if repaired {
+	ids, err := s.Store.ListMergeApplying(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		task, ok := s.Queue.Get(id)
+		if !ok || task == nil {
 			continue
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(mergeApplyLease / 3):
+		if err := s.repairOrphanedApply(ctx, task); err != nil {
+			slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
 		}
 	}
+	return ctx.Err()
 }
 
-// mergeApplyClaim holds one promotion lease.
+func (s *MergeService) repairOrphanedApply(ctx context.Context, task *api.WorkerTask) error {
+	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+	if err != nil {
+		return err
+	}
+	defer lock.release()
+	_, err = s.reclaimOrphanedApply(ctx, task, task.ID)
+	return err
+}
+
+// mergeApplyClaim is one promotion's claim on its branch.
 type mergeApplyClaim struct {
-	jobID         string
-	token         string
-	cancel        context.CancelCauseFunc
-	heartbeatStop context.CancelFunc
-	heartbeatDone chan struct{}
-	stopOnce      sync.Once
+	jobID string
+	token string
 }
 
 var errMergeApplyClaimLost = errors.New("merge apply claim lost")
 
-var mergeApplyHeartbeatInterval = mergeApplyLease / 3
-
-func (s *MergeService) beginMergeClaim(ctx context.Context, jobID string) (*mergeApplyClaim, context.Context, error) {
+func (s *MergeService) beginMergeClaim(ctx context.Context, jobID string) (mergeApplyClaim, error) {
 	if s == nil || s.Store == nil {
-		return nil, nil, fmt.Errorf("overlay promote requires a configured merge store")
+		return mergeApplyClaim{}, fmt.Errorf("overlay promote requires a configured merge store")
 	}
 	token, claimed, err := s.Store.BeginMergeApply(ctx, jobID)
 	if err != nil {
-		return nil, nil, err
+		return mergeApplyClaim{}, err
 	}
 	if !claimed {
-		return nil, nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID})
+		return mergeApplyClaim{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID})
 	}
-	claimCtx, cancel := context.WithCancelCause(ctx)
-	claim := &mergeApplyClaim{jobID: jobID, token: token, cancel: cancel}
-	s.startMergeHeartbeat(ctx, claim)
-	return claim, claimCtx, nil
-}
-
-// startMergeHeartbeat renews the apply lease for the duration of the apply.
-func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeApplyClaim) {
-	hbCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	done := make(chan struct{})
-	claim.heartbeatStop = cancel
-	claim.heartbeatDone = done
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(mergeApplyHeartbeatInterval)
-		defer ticker.Stop()
-		tick := workcount.StartPeriodic("worker.MergeService.startMergeHeartbeat", mergeApplyHeartbeatInterval)
-		defer tick.Stop()
-		for {
-			select {
-			case <-hbCtx.Done():
-				return
-			case <-ticker.C:
-				tick.Wake()
-				renewed, err := s.Store.RenewMergeApply(hbCtx, claim.jobID, claim.token)
-				if err != nil || !renewed {
-					slog.WarnContext(hbCtx, "merge apply lease renewal lost", "job_id", claim.jobID, "err", err)
-					claim.cancel(errMergeApplyClaimLost)
-					return
-				}
-			}
-		}
-	}()
-}
-
-func (claim *mergeApplyClaim) stop() {
-	if claim == nil {
-		return
-	}
-	claim.stopOnce.Do(func() {
-		claim.heartbeatStop()
-		<-claim.heartbeatDone
-		claim.cancel(nil)
-	})
-}
-
-// stopOnPanic, deferred by a promotion, stops renewing the lease of one that
-// panicked, so the lease expires and recovery reclaims it as after a crash.
-func (claim *mergeApplyClaim) stopOnPanic() {
-	if recovered := recover(); recovered != nil {
-		claim.stop()
-		panic(recovered)
-	}
+	return mergeApplyClaim{jobID: jobID, token: token}, nil
 }
 
 // releaseMergeClaim returns the branch to pending under the claim.
-func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyClaim) error {
-	claim.stop()
+func (s *MergeService) releaseMergeClaim(ctx context.Context, claim mergeApplyClaim) error {
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
 	return s.Store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)
 }
 
 func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask) error {
-	if s == nil || s.Workspace == nil || task == nil || s.Lanes.Holds(ctx, task) {
+	if s == nil || s.Workspace == nil || task == nil {
 		return nil
+	}
+	if held, err := s.Lanes.Holds(ctx, task); err != nil || held {
+		return err
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()

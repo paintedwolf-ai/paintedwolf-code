@@ -89,6 +89,9 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 	if err := RefuseMountedBranch(branchRoot); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
+	if err := refuseUnheldWork(ctx, branchRoot); err != nil {
+		return nil, err
+	}
 	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
 	if err != nil {
 		return nil, err

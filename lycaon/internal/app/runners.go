@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -114,7 +115,16 @@ func (a *ServeApp) startRunners(ctx context.Context) error {
 		}
 		names[name] = struct{}{}
 	}
-	runnerCtx, cancel := context.WithCancel(ctx)
+	// Whatever ends the engine, its runners end with that cause and no other.
+	runnerCtx, end := context.WithCancelCause(context.WithoutCancel(ctx))
+	unlink := context.AfterFunc(ctx, func() { end(lifecycle.ErrEngineEnding) })
+	cancel := func() {
+		unlink()
+		end(lifecycle.ErrEngineEnding)
+	}
+	if ctx.Err() != nil {
+		cancel()
+	}
 	a.runners.cancel = cancel
 	a.runners.active = true
 	for i := range a.runners.runners {

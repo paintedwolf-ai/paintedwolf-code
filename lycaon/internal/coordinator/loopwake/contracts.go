@@ -35,12 +35,15 @@ type LoopDeps struct {
 	GetSession             func(ctx context.Context, sessionID string) (*api.Session, error)
 	Limits                 func(context.Context, *api.Session) settings.SessionLimits
 	WorkflowSource         *WorkflowDomains
-	QueueInform            func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
-	IsCoordinatorSession   func(ctx context.Context, sess *api.Session) bool
+	// HasMessage reports whether a chat holds a message. An error means it could
+	// not be read.
+	HasMessage           func(ctx context.Context, sessionID, messageID string) (bool, error)
+	QueueInform          func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
+	IsCoordinatorSession func(ctx context.Context, sess *api.Session) bool
 	// ParentWorkerReading is the only worker-state source; without it every
 	// worker read is unknown.
 	ParentWorkerReading ParentWorkerReading
-	HostWakeActionable  func(ctx context.Context, in HostWakeActionableInput) api.WakeReason
+	HostWakeActionable  func(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error)
 	// PublishWaitLease brackets an armed host-mover sleep as a session activity lease.
 	PublishWaitLease func(ctx context.Context, sessionID string, lease WaitLease)
 	LoopWakeSignalDeps
@@ -54,20 +57,21 @@ type LoopWakeSignalDeps struct {
 	CoordinatorFrame          inject.CoordinatorTurnFrameSource
 	BoardWillForceInject      func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool
 	HasQueuedKick             func(sessionID, kickID string) bool
-	WorkflowObligationsOpen   func(ctx context.Context, sessionID string) bool
-	HostWakeOverlayPromoteDue func(ctx context.Context, sessionID string) bool
+	WorkflowObligationsOpen   func(ctx context.Context, sessionID string) (bool, error)
+	HostWakeOverlayPromoteDue func(ctx context.Context, sessionID string) (bool, error)
 	// WorkerName names the worker whose round a job runs, which is how
 	// waits address workers.
-	WorkerName func(ctx context.Context, jobID string) string
+	WorkerName func(ctx context.Context, jobID string) (string, error)
 	// ObserveCompletion is the one reader of whether a job still owes the
 	// coordinator a wake, and of the attempt that owes it, for both live
 	// admission and restart recovery. An error means live state could not be
 	// read; the wake is kept for retry. Nil defaults to owed.
 	ObserveCompletion func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error)
 	ScanCycleOpen     func(ctx context.Context, sessionID string) bool
-	// OnReadRecoveryExhausted is called when bounded infrastructure recovery for
-	// an unknown worker-state read exhausts its retry budget.
-	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)
+	// OnStateNeedsRepair is called once when a session's state was read and
+	// cannot be used until it is repaired. A store that does not answer is
+	// asked again instead.
+	OnStateNeedsRepair func(ctx context.Context, sessionID string, err error)
 }
 
 type LoopProcessDeps struct {

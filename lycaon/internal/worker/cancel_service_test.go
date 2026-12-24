@@ -191,10 +191,9 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	// While the worker goroutine is still unwinding, the job remains running with
 	// cancellation requested and maintenance does not block or double-settle it.
 	during, ok := q.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, id) {
+	if !ok || during.Status != api.WorkerStatusRunning || !stopRequested(t, q, id) {
 		t.Fatalf("worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
-	expireCancellationClaim(t, q, id)
 	testutil.FailErr(t, "maintain while worker still active", poller.maintain(t.Context()))
 	if got := exec.abortedCount.Load(); got != 0 {
 		t.Fatalf("AbortWorkerRuntime called %d times before execution exited", got)
@@ -248,7 +247,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	testutil.FailErr(t, "SettleWorkerCancellationsByRunID after timeout", svc.SettleWorkerCancellationsByRunID(t.Context(), "run-slow", "workflow stopped"))
 
 	during, ok := q.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, id) {
+	if !ok || during.Status != api.WorkerStatusRunning || !stopRequested(t, q, id) {
 		t.Fatalf("workflow worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 

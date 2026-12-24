@@ -57,7 +57,7 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 			{"fail", func() (bool, error) { return q.Fail(ctx, task, errors.New("provider failed")) }},
 			{"park", func() (bool, error) { return q.Park(ctx, task) }},
 			{"self cancel", func() (bool, error) { return q.RequestClaimCancellation(ctx, task) }},
-			{"renew", func() (bool, error) { return q.RenewClaim(ctx, id, task.ClaimToken) }},
+			{"claim current", func() (bool, error) { return q.ClaimCurrent(ctx, id, task.ClaimToken) }},
 		}
 		for _, a := range actions {
 			won, err := a.run()
@@ -186,19 +186,16 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 			}
 			_, err := q.RequestCancellation(t.Context(), id)
 			testutil.FailErr(t, "persist stop intent", err)
-			if state == "running" {
-				expireCancellationClaim(t, q, id)
-			}
 
 			q = NewSQLServices(q.db, 1).Queue
 
-			recovered, err := q.RecoverExpiredClaims(t.Context())
+			recovered, err := q.RecoverUnheldClaims(t.Context())
 			testutil.FailErr(t, "recover cancellation", err)
 			got, _ := q.Get(id)
 			if len(recovered) != 1 || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil {
 				t.Fatalf("recovery=%+v task=%+v", recovered, got)
 			}
-			again, err := q.RecoverExpiredClaims(t.Context())
+			again, err := q.RecoverUnheldClaims(t.Context())
 			testutil.FailErr(t, "repeat recovery", err)
 			if len(again) != 0 {
 				t.Fatalf("duplicate recovery: %+v", again)
@@ -208,7 +205,7 @@ func TestCancellationIntentSurvivesInterruptedRuntimeCleanup(t *testing.T) {
 
 }
 
-func TestLeaseRecoveryHonorsSessionStop(t *testing.T) {
+func TestClaimRecoveryHonorsSessionStop(t *testing.T) {
 
 	for _, attempt := range []int{1, maxWorkerExecutionAttempts} {
 		t.Run(fmt.Sprintf("attempt%d", attempt), func(t *testing.T) {
@@ -220,13 +217,13 @@ func TestLeaseRecoveryHonorsSessionStop(t *testing.T) {
 				testutil.FailErr(t, "advance worker attempt", err)
 				task = claimCancellationWorker(t, q)
 			}
-			expireCancellationClaim(t, q, id)
+			abandonClaim(t, q, id)
 			q.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
-			recovered, err := q.RecoverExpiredClaims(t.Context())
-			testutil.FailErr(t, "recover lease during stop", err)
+			recovered, err := q.RecoverUnheldClaims(t.Context())
+			testutil.FailErr(t, "recover the claim during stop", err)
 			got, _ := q.Get(id)
 			if len(recovered) != 1 || got.Status != api.WorkerStatusCanceled || got.Attempt != attempt || got.Error != "" {
-				t.Fatalf("stopped lease recovery=%+v task=%+v", recovered, got)
+				t.Fatalf("stopped claim recovery=%+v task=%+v", recovered, got)
 			}
 		})
 	}
@@ -269,10 +266,10 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			}
 		})
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, lifecycle.ErrStopping) {
+	if executionErrorRetryable(lifecycle.ErrStopping) {
 		t.Fatal("session stop is retryable")
 	}
-	if workerAttemptRetryable(&api.WorkerTask{Attempt: 1}, &failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
+	if executionErrorRetryable(&failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}) {
 		t.Fatal("exhausted response budget is retryable")
 	}
 }
@@ -321,8 +318,8 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 	if won {
 		t.Fatal("failed join lost cancellation fence")
 	}
-	expireCancellationClaim(t, q, id)
-	if _, err := q.RecoverExpiredClaims(t.Context()); !errors.Is(err, cleanupErr) {
+	abandonClaim(t, q, id)
+	if _, err := q.RecoverUnheldClaims(t.Context()); !errors.Is(err, cleanupErr) {
 		t.Fatalf("recovery skipped surviving runtime: %v", err)
 	}
 	got, _ = q.Get(id)
@@ -330,7 +327,7 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 		t.Fatalf("failed recovery join settled worker: %+v", got)
 	}
 	cleanupErr = nil
-	recovered, err := q.RecoverExpiredClaims(t.Context())
+	recovered, err := q.RecoverUnheldClaims(t.Context())
 	testutil.FailErr(t, "recover released runtime", err)
 	if len(recovered) != 1 || recovered[0].Status != api.WorkerStatusCanceled {
 		t.Fatalf("released runtime recovery=%+v", recovered)
@@ -338,12 +335,19 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 
 }
 
-func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {
+func stopRequested(t *testing.T, q *SQLQueue, id string) bool {
 	t.Helper()
-	past := time.Now().Add(-time.Minute).UTC()
+	requested, err := isJobCancellationRequested(t.Context(), q, id)
+	testutil.FailErr(t, "read stop request", err)
+	return requested
+}
 
-	_, err := q.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?", past.Format(time.RFC3339Nano), id)
-	testutil.FailErr(t, "expire cancellation claim", err)
+// abandonClaim lets go of a job's claim, as an execution that ended without recording a result does.
+func abandonClaim(t *testing.T, q *SQLQueue, id string) {
+	t.Helper()
+	row, err := q.store.queries.GetWorkerJob(t.Context(), id)
+	testutil.FailErr(t, "read the claim", err)
+	q.LetGo(row.ClaimToken.String)
 }
 
 func TestCancellationReportObservesDrainedRuntime(t *testing.T) {

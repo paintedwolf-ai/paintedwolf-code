@@ -16,6 +16,7 @@ type SQLStore struct {
 	queries *db.Queries
 	jobs    jobstate.Reader
 	outbox  jobstate.JobEventOutbox
+	claims  heldClaims
 }
 
 // NewSQLStore creates a worker job store.

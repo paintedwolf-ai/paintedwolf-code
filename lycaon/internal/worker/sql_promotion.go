@@ -95,7 +95,7 @@ func (s *SQLStore) LaterRounds(ctx context.Context, jobID string) ([]string, boo
 	return pending, running > 0, nil
 }
 
-// CommitPromotion finalizes one landed promotion under its lease.
+// CommitPromotion finalizes one landed promotion under its claim.
 func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {

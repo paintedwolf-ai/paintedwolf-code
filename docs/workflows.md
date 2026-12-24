@@ -34,6 +34,8 @@ Root replacement, child start, and lineage cancellation are atomic, and state co
 
 A topology-bound phase is host-held while its stages settle. Planned workers are keyed by run, phase, and work identity, so startup recovery reattaches to the same durable workers without asking the coordinator to repair host state. The cycle gate accounts for every planned leg, including legs never started, so idleness or one successful peer cannot clear an earlier partial result. An exhausted attempt allowance fails the run with a structured code; shutdown is not failure, and leaves the run for startup recovery.
 
+Whether a run that an earlier engine left running is over is decided once, at the next start, after everything that can carry it on was taken up. It ends as interrupted only when its chat has nothing left: no unsettled worker, undelivered result, wait, queued message, pending approval, or phase the host holds. Reading a chat decides nothing. A run whose facts cannot be read stays running; queue maintenance and the next start judge it again.
+
 ## Obligations and gated closeout
 
 Phase-entry obligations are machine state. Prompt bindings render what is true and how the model can satisfy it, but they do not define the obligation; the same fact drives the run projection, blocked-transition feedback, and the closeout gate. Entry guidance reaches the coordinator on its next model call, so a phase entered and left inside one turn is never skipped.

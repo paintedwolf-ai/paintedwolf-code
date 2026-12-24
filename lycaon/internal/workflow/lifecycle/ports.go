@@ -15,6 +15,8 @@ type RunReader interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
 	GetScaffoldVars(context.Context, string) (map[string]any, error)
 	ListBySession(context.Context, string, int, []api.WorkflowRunStatus) ([]api.WorkflowRun, error)
+	ListRunning(context.Context) ([]api.WorkflowRun, error)
+	WorkLeft(context.Context, string) (bool, error)
 }
 
 type StartRepository interface {

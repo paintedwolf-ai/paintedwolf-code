@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -21,53 +24,74 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
-	queue := NewSQLServices(sqlDB, 1).Queue
-	queue.SetEventOutbox(eventoutbox.New(sqlDB, nil))
-	testutil.FailErr(t, "insert", queue.store.InsertTask(t.Context(), api.WorkerTask{
-		ID: "job-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
-		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
-	}))
-	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller"})
-	testutil.FailErr(t, "claim", err)
-	if claimed.ClaimToken == "" || claimed.Attempt != 1 {
-		t.Fatalf("claim = %+v", claimed)
-	}
-	testdbseed.InsertSession(t, sqlDB, "child-1", testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "bind child session", queue.SetChildSessionID(t.Context(), claimed.ID, "child-1"))
-	branchRoot := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "worker-branch")
-	bound, err := queue.store.SetWorkerWorkspace(t.Context(), claimed.ID, branchRoot, testbaseline.Durable(t, "root", sqlDB, claimed.ID, t.TempDir()))
-	testutil.FailErr(t, "bind worker workspace", err)
-	if !bound {
-		t.Fatal("worker workspace was not bound")
-	}
-	ok, err := queue.RenewClaim(t.Context(), claimed.ID, "wrong-token")
-	testutil.FailErr(t, "renew wrong token", err)
-	if ok {
-		t.Fatal("wrong token renewed claim")
-	}
-	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), claimed.ID)
-	testutil.FailErr(t, "expire", err)
-	recovered, err := queue.RecoverExpiredClaims(t.Context())
-	testutil.FailErr(t, "recover", err)
-	if len(recovered) != 0 {
-		t.Fatalf("recovered = %+v", recovered)
-	}
-	retried, ok := queue.Get(claimed.ID)
-	if !ok || retried.Status != api.WorkerStatusPending || retried.ClaimToken != "" ||
-		retried.ChildSessionID != "child-1" || retried.WorkspaceRoot != branchRoot {
-		t.Fatalf("retried = %+v", retried)
-	}
-	var events int
-	testutil.FailErr(t, "count outbox events", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox WHERE topic = 'worker' AND project_id = ?`, testdbseed.DefaultProjectID).Scan(&events))
-	if events < 3 {
-		t.Fatalf("worker outbox events = %d want at least 3", events)
+// A running job is taken up again as soon as no execution of this engine holds its claim.
+func TestUnheldClaimRetriesAvailableAttempt(t *testing.T) {
+	for name, unhold := range map[string]func(*SQLQueue, *api.WorkerTask) *SQLQueue{
+		"the execution ended without a result": func(q *SQLQueue, claimed *api.WorkerTask) *SQLQueue {
+			q.LetGo(claimed.ClaimToken)
+			return q
+		},
+		"an earlier engine claimed it": func(q *SQLQueue, _ *api.WorkerTask) *SQLQueue {
+			return NewSQLServices(q.db, 1).Queue
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sqlDB := testdbfixture.Open(t, "store.db")
+			testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+			queue := NewSQLServices(sqlDB, 1).Queue
+			testutil.FailErr(t, "insert", queue.store.InsertTask(t.Context(), api.WorkerTask{
+				ID: "job-1", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
+				Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
+			}))
+			claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller"})
+			testutil.FailErr(t, "claim", err)
+			if claimed.ClaimToken == "" || claimed.Attempt != 1 {
+				t.Fatalf("claim = %+v", claimed)
+			}
+			testdbseed.InsertSession(t, sqlDB, "child-1", testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "bind child session", queue.SetChildSessionID(t.Context(), claimed.ID, "child-1"))
+			branchRoot := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "project", claimed.ID)
+			bound, err := queue.store.SetWorkerWorkspace(t.Context(), claimed.ID, branchRoot, testbaseline.Durable(t, "root", sqlDB, claimed.ID, t.TempDir()))
+			testutil.FailErr(t, "bind worker workspace", err)
+			if !bound {
+				t.Fatal("worker workspace was not bound")
+			}
+			for token, want := range map[string]bool{"wrong-token": false, claimed.ClaimToken: true} {
+				current, err := queue.ClaimCurrent(t.Context(), claimed.ID, token)
+				testutil.FailErr(t, "check claim", err)
+				if current != want {
+					t.Fatalf("claim %q current = %v", token, current)
+				}
+			}
+
+			recovered, err := queue.RecoverUnheldClaims(t.Context())
+			testutil.FailErr(t, "recover while held", err)
+			if held, _ := queue.Get(claimed.ID); len(recovered) != 0 || held.Status != api.WorkerStatusRunning || held.ClaimToken != claimed.ClaimToken {
+				t.Fatalf("recovery took a held claim: %+v", held)
+			}
+
+			queue = unhold(queue, claimed)
+			queue.SetEventOutbox(eventoutbox.New(sqlDB, nil))
+			recovered, err = queue.RecoverUnheldClaims(t.Context())
+			testutil.FailErr(t, "recover", err)
+			if len(recovered) != 0 {
+				t.Fatalf("recovered = %+v", recovered)
+			}
+			retried, ok := queue.Get(claimed.ID)
+			if !ok || retried.Status != api.WorkerStatusPending || retried.ClaimToken != "" ||
+				retried.ChildSessionID != "child-1" || retried.WorkspaceRoot != branchRoot {
+				t.Fatalf("retried = %+v", retried)
+			}
+			var events int
+			testutil.FailErr(t, "count outbox events", sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM event_outbox WHERE topic = 'worker' AND project_id = ?`, testdbseed.DefaultProjectID).Scan(&events))
+			if events != 1 {
+				t.Fatalf("worker outbox events = %d, want the one of the recovery", events)
+			}
+		})
 	}
 }
 
-func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
+func TestUnheldClaimFailsAfterAttemptBudget(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 	queue := NewSQLServices(sqlDB, 1).Queue
@@ -84,9 +108,8 @@ func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 		if claimed.Attempt != attempt {
 			t.Fatalf("attempt = %d want %d", claimed.Attempt, attempt)
 		}
-		_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), claimed.ID)
-		testutil.FailErr(t, "expire", err)
-		recovered, recoverErr := queue.RecoverExpiredClaims(t.Context())
+		queue.LetGo(claimed.ClaimToken)
+		recovered, recoverErr := queue.RecoverUnheldClaims(t.Context())
 		testutil.FailErr(t, "recover", recoverErr)
 		if attempt < maxWorkerExecutionAttempts && len(recovered) != 0 {
 			t.Fatalf("attempt %d recovered terminally = %+v", attempt, recovered)
@@ -105,34 +128,105 @@ func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 	}
 }
 
-func TestLivePollerRescuesItsClaimBeforeExpirySweep(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
-	queue := NewSQLServices(sqlDB, 1).Queue
-	queue.SetEventOutbox(eventoutbox.New(sqlDB, nil))
-	testutil.FailErr(t, "insert", queue.store.InsertTask(t.Context(), api.WorkerTask{
-		ID: "job-resume", ProjectID: testdbseed.DefaultProjectID, AgentType: "implement",
-		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusPending,
-	}))
-	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "poller"})
-	testutil.FailErr(t, "claim", err)
-	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), claimed.ID)
-	testutil.FailErr(t, "expire", err)
+// acceptReport stores the tool result that carries a host-accepted report.
+func acceptReport(t *testing.T, q *SQLQueue, jobID, child string) {
+	t.Helper()
+	testdbseed.InsertSessionEntry(t, q.db, "report-entry", child, 1)
+	result, err := json.Marshal(api.ToolResult{Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: &api.WorkerReportAcceptance{
+		WorkerID: jobID, Report: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, Brief: "delivered"}, Grounding: &api.CitationGrounding{Traced: true},
+	}})
+	testutil.FailErr(t, "encode report", err)
+	_, err = q.db.ExecContext(t.Context(), `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
+		VALUES ('report', 'report-entry', ?, 'tool', '', 'host', 'none', 'untrusted', ?, ?, 1, 1, ?)`, child, jobID, string(result), timelayout.Format(time.Now()))
+	testutil.FailErr(t, "store report", err)
+}
 
-	poller := NewLocalWorkerPoller(queue, nil, WorkersConfig{}, discardOutcomeRecorder{})
-	_, execution := poller.registerExecution(t.Context(), claimed)
-	defer poller.unregisterExecution(claimed.ID, execution)
-	poller.renewActiveClaims(t.Context())
-	recovered, err := queue.RecoverExpiredClaims(t.Context())
-	testutil.FailErr(t, "recover after rescue", err)
-	if len(recovered) != 0 {
-		t.Fatalf("recovered live claim = %+v", recovered)
+type scriptedExecutor struct {
+	run func() (api.WorkerResult, error)
+}
+
+func (e scriptedExecutor) Execute(context.Context, api.WorkerTask, WorkerRunContext) (api.WorkerResult, error) {
+	return e.run()
+}
+func (scriptedExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+
+// However an attempt ends, and whichever it was, an accepted report leaves the
+// job to be settled. Settling that keeps failing has the ordinary budget.
+func TestAcceptedReportOutlivesTheAttemptThatDeliveredIt(t *testing.T) {
+	endings := map[string]struct {
+		run       func() (api.WorkerResult, error)
+		complete  error
+		permanent bool
+	}{
+		"host ended":    {},
+		"turn failed":   {run: func() (api.WorkerResult, error) { return api.WorkerResult{}, errors.New("transient") }},
+		"turn rejected": {run: func() (api.WorkerResult, error) { return api.WorkerResult{}, failure.ErrProviderNotConfigured }, permanent: true},
+		"turn panicked": {run: func() (api.WorkerResult, error) { panic("boom") }, permanent: true},
+		"commit failed": {run: func() (api.WorkerResult, error) { return api.WorkerResult{Status: "complete"}, nil }, complete: errors.New("transient")},
+	}
+	for name, ending := range endings {
+		for last := 1; last <= maxWorkerExecutionAttempts; last++ {
+			for _, reported := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/attempt %d/reported %v", name, last, reported), func(t *testing.T) {
+					q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+					id := enqueueCancellationWorker(t, q)
+					testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
+					task := claimCancellationWorker(t, q)
+					for task.Attempt < last {
+						_, err := q.Retry(t.Context(), task, errors.New("transient"))
+						testutil.FailErr(t, "retry", err)
+						task = claimCancellationWorker(t, q)
+					}
+					end := func(task *api.WorkerTask) {
+						if ending.run == nil {
+							abandonClaim(t, q, id)
+							_, err := q.RecoverUnheldClaims(t.Context())
+							testutil.FailErr(t, "recover", err)
+							return
+						}
+						var queue WorkerQueue = q
+						if ending.complete != nil {
+							queue = &failingCompleteQueue{SQLQueue: q, err: ending.complete}
+						}
+						poller := NewLocalWorkerPoller(queue, scriptedExecutor{run: ending.run}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+						poller.terminalRetryMin = time.Millisecond
+						poller.execute(t.Context(), task)
+					}
+					if reported {
+						acceptReport(t, q, id, "child")
+					}
+					end(task)
+					settling := 0
+					for {
+						job, _ := q.Get(id)
+						if job.Status != api.WorkerStatusPending {
+							if job.Status != api.WorkerStatusFailed {
+								t.Fatalf("job is %s", job.Status)
+							}
+							break
+						}
+						settling++
+						end(claimCancellationWorker(t, q))
+					}
+					want := maxWorkerExecutionAttempts - last
+					if ending.permanent {
+						want = 0
+					}
+					if reported {
+						want = maxWorkerExecutionAttempts
+					}
+					if settling != want {
+						t.Fatalf("%d further attempts, want %d", settling, want)
+					}
+				})
+			}
+		}
 	}
 }
 
-func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
+func TestUnheldClaimRetryWakesClaimer(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID)
-	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+	_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture",
 		AgentType: "implement", ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -143,17 +237,15 @@ func TestExpiredClaimRetryWakesClaimer(t *testing.T) {
 	}
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "poller"})
 	testutil.FailErr(t, "claim", err)
-	past := time.Now().Add(-time.Minute)
-	_, err = queue.db.ExecContext(t.Context(), "UPDATE worker_jobs SET lease_expires_at=? WHERE id=?", past.UTC().Format(time.RFC3339Nano), jobID)
-	testutil.FailErr(t, "expire claim", err)
+	queue.LetGo(claimed.ClaimToken)
 
-	recovered, err := queue.RecoverExpiredClaims(t.Context())
+	recovered, err := queue.RecoverUnheldClaims(t.Context())
 	testutil.FailErr(t, "recover", err)
 	if len(recovered) != 0 {
 		t.Fatalf("recovered = %+v", recovered)
 	}
 	retried, ok := queue.Get(claimed.ID)
-	if !ok || retried.Status != api.WorkerStatusPending || retried.Error != workerClaimExpiredError {
+	if !ok || retried.Status != api.WorkerStatusPending || retried.Error != workerInterruptedError {
 		t.Fatalf("retried = %+v", retried)
 	}
 	select {
@@ -283,16 +375,78 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 }
 
 func TestOutagePacingPreservesOtherUpstreamPolicies(t *testing.T) {
-	q := NewSQLServices(testdbfixture.Open(t, "worker.db"), 1).Queue
 	for _, status := range []int{400, 429, 503} {
 		err := providerretry.ExhaustedHTTPError("route", "model", status, 1, errors.New("<html>private gateway</html>"))
-		task := &api.WorkerTask{Attempt: 1, ClaimToken: "claim"}
-		msg, f := q.executionFailure(task, err, true)
-		if f.UpstreamStatus != status || f.RetryNotBeforeMs != 0 || strings.Contains(msg, "<html>") {
+		msg, f, outage := executionFailure(nil, err)
+		if f.UpstreamStatus != status || outage || strings.Contains(msg, "<html>") {
 			t.Fatalf("status %d: %s %+v", status, msg, f)
 		}
-		if status == 400 && workerAttemptRetryable(task, err) {
+		if status == 400 && executionErrorRetryable(err) {
 			t.Fatal("permanent error treated as retryable")
 		}
+	}
+}
+
+func TestCancellationRecoveryContinuesPastCleanupFailure(t *testing.T) {
+
+	q := cancellationQueue(t)
+	q.maxRunning = 2
+	for range 2 {
+		id := enqueueCancellationWorker(t, q)
+		claimCancellationWorker(t, q)
+		_, err := q.RequestCancellation(t.Context(), id)
+		testutil.FailErr(t, "request cancellation", err)
+		abandonClaim(t, q, id)
+	}
+	calls := 0
+	cleanupErr := errors.New("first runtime has not exited")
+	q.SetRunningCancel(func(context.Context, string) error {
+		calls++
+		if calls == 1 {
+			return cleanupErr
+		}
+		return nil
+	})
+	recovered, err := q.RecoverUnheldClaims(t.Context())
+	if !errors.Is(err, cleanupErr) || calls != 2 || len(recovered) != 1 || recovered[0].Status != api.WorkerStatusCanceled {
+		t.Fatalf("recovery calls=%d outcomes=%+v err=%v", calls, recovered, err)
+	}
+	recovered, err = q.RecoverUnheldClaims(t.Context())
+	testutil.FailErr(t, "retry incomplete cleanup", err)
+	if len(recovered) != 1 || recovered[0].Status != api.WorkerStatusCanceled {
+		t.Fatalf("remaining cancellation=%+v", recovered)
+	}
+
+}
+
+type transientRecoveryQueue struct {
+	WorkerQueue
+	calls atomic.Int32
+}
+
+func (q *transientRecoveryQueue) RecoverUnheldClaims(ctx context.Context) ([]api.WorkerTask, error) {
+	if q.calls.Add(1) == 1 {
+		return nil, errors.New("transient recovery failure")
+	}
+	return q.WorkerQueue.RecoverUnheldClaims(ctx)
+}
+
+func TestPollerContinuesAfterInitialMaintenanceFailure(t *testing.T) {
+	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+	id := enqueueCancellationWorker(t, base)
+	queue := &transientRecoveryQueue{WorkerQueue: base}
+	poller := NewLocalWorkerPoller(queue, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller.MaintenanceInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- poller.Run(ctx) }()
+	testutil.WaitFor(t, "the task completes after a second queue pass", func() bool {
+		task, ok := base.Get(id)
+		return ok && task.Status == api.WorkerStatusComplete && queue.calls.Load() >= 2
+	})
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("poller exit=%v", err)
 	}
 }

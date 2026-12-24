@@ -11,8 +11,9 @@ import (
 
 // EvictJobTree removes a branch tree while keeping its .meta sibling, so the
 // tree can be rebuilt from the job's baseline and overlay records. It refuses
-// while any reader holds the branch. The meta is marked incomplete before the
-// first byte is removed, so an interrupted eviction reads as an evicted tree.
+// while any reader holds the branch or the tree holds work its checkpoint does
+// not. The meta is marked incomplete before the first byte is removed, so an
+// interrupted eviction reads as an evicted tree.
 func EvictJobTree(ctx context.Context, branchRoot string) error {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
@@ -26,10 +27,13 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 		return err
 	}
 	defer releaseUse()
+	if err := refuseUnheldWork(ctx, branchRoot); err != nil {
+		return err
+	}
 	return removeEvictedTree(ctx, branchRoot)
 }
 
-// removeEvictedTree requires the caller's exclusive use lease.
+// removeEvictedTree requires the caller's exclusive use lease and refuseUnheldWork's consent.
 func removeEvictedTree(ctx context.Context, branchRoot string) error {
 	releaseProvision, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
 	if err != nil {

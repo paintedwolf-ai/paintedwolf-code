@@ -322,7 +322,7 @@ func verifyPreparedConfinement(
 		if adp.Facts().PreparationKind == adapter.PreparationMounted {
 			return fmt.Errorf("%w: %w", ErrConfinementFailed, &adapter.AdapterError{
 				AdapterID: adp.ID(), Op: "verify_confinement", ReasonCode: adapter.ReasonConfinementUnavailable,
-				Diagnostic: "no enforcement was supplied for a mounted view",
+				Diagnostic: "no enforcement was supplied for a mounted view", Cause: adapter.ErrRefused,
 			})
 		}
 		return nil

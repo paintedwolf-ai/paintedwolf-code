@@ -119,6 +119,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		}); err != nil {
 			return JobCompletion{}, err
 		}
+		if err := releaseCarriedChanges(ctx, q, id, checkpointID); err != nil {
+			return JobCompletion{}, err
+		}
 	}
 	if mergeStatus != "" {
 		n, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
@@ -147,9 +150,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	return JobCompletion{Committed: true, Suspended: suspended}, nil
 }
 
-// FailJob atomically fails the active claim. A non-empty keptCheckpoint is
-// the checkpoint the round's branch published; its changes stay pending.
-func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, keptCheckpoint, criteriaOutcomesJSON string) (bool, error) {
+// FailJob atomically fails the active claim and records what became of the
+// round's changes.
+func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, kept keptChanges, criteriaOutcomesJSON string) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -174,17 +177,30 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		if err != nil {
 			return false, err
 		}
+		kept.record(&partial)
 		resultJSON, err = db.MarshalJSON(partial)
 		if err != nil {
 			return false, err
 		}
+	}
+	job, err := q.GetWorkerJob(ctx, claimed.ID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	keepWorkspace, err := s.keepsWorkspace(ctx, tx, job, kept)
+	if err != nil {
+		return false, err
 	}
 	n, err := q.FailWorkerJob(ctx, db.FailWorkerJobParams{
 		PartialResult:  resultJSON,
 		Error:          db.NullString(errMsg),
 		FailureJson:    failureJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
-		KeptCheckpoint: keptCheckpoint,
+		KeptCheckpoint: kept.checkpointID,
+		KeepWorkspace:  keepWorkspace,
 		ID:             claimed.ID,
 		ClaimToken:     db.NullString(claimed.ClaimToken),
 	})
@@ -217,7 +233,10 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, err
 		}
 	}
-	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
+	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: kept.checkpointID, JobID: claimed.ID}); err != nil {
+		return false, err
+	}
+	if err := releaseCarriedChanges(ctx, q, claimed.ID, kept.checkpointID); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {
@@ -272,6 +291,36 @@ func (s *SQLStore) RetryJob(ctx context.Context, claimed *api.WorkerTask, errMsg
 	}
 	s.notify()
 	return true, nil
+}
+
+// HandBackJob closes the active attempt as interrupted and returns its job to pending.
+func (s *SQLStore) HandBackJob(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+		return false, fmt.Errorf("claimed worker task required")
+	}
+	won := false
+	err := s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		rows, err := q.HandBackWorkerJob(ctx, db.HandBackWorkerJobParams{
+			ID: claimed.ID, ClaimToken: db.NullString(claimed.ClaimToken),
+		})
+		if err != nil || rows != 1 {
+			return err
+		}
+		ended, err := q.CompleteWorkerAttempt(ctx, db.CompleteWorkerAttemptParams{
+			Status:      string(db.WorkerAttemptStatusInterrupted),
+			CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+			WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimToken,
+		})
+		if err != nil {
+			return err
+		}
+		if ended != 1 {
+			return fmt.Errorf("running worker %s missing active attempt", claimed.ID)
+		}
+		won = true
+		return s.emitJobTx(ctx, tx, claimed.ID)
+	})
+	return won && err == nil, err
 }
 
 // ParkJob closes the active attempt without completing the semantic job.

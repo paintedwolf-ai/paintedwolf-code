@@ -32,12 +32,13 @@ type MergeQueue interface {
 	Get(jobID string) (*api.WorkerTask, bool)
 }
 
-// MergeStore persists leased promotion state.
+// MergeStore persists claimed promotion state.
 type MergeStore interface {
 	BeginMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
-	RenewMergeApply(ctx context.Context, jobID, claimToken string) (bool, error)
 	ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error
-	ReclaimExpiredMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
+	// ReclaimMergeApply takes over a landing that ended without a result. The
+	// caller holds the promote lock.
+	ReclaimMergeApply(ctx context.Context, jobID string) (claimToken string, ok bool, err error)
 	ListMergeApplying(ctx context.Context) ([]string, error)
 	SetMergeStatus(ctx context.Context, jobID string, status api.WorkerMergeStatus) error
 	SetMergeStatuses(ctx context.Context, updates []MergeStatusUpdate) error

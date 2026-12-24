@@ -2,6 +2,7 @@ package workerlane_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -101,7 +102,7 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 }
 
 func TestM14StateReadsMergeAndClaimState(t *testing.T) {
-	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}}
+	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}, "unreadable": nil}
 	snaps := map[string]claim.WorkspaceStateSnapshot{
 		"recovering": {Readiness: claim.StateRecoveryRequired},
 		"busy":       {Readiness: claim.StateReady, Command: claim.CommandRunning},
@@ -115,9 +116,12 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 		},
 	}
 	for job, want := range map[string]bool{"applying": true, "merged": false, "missing": false} {
-		if got, _ := state.PromotionUnsettled(t.Context(), job); got != want {
-			t.Fatalf("PromotionUnsettled(%s) = %v", job, got)
+		if got, err := state.PromotionUnsettled(t.Context(), job); err != nil || got != want {
+			t.Fatalf("PromotionUnsettled(%s) = %v, %v", job, got, err)
 		}
+	}
+	if _, err := state.PromotionUnsettled(t.Context(), "unreadable"); !errors.Is(err, errJobUnreadable) {
+		t.Fatalf("PromotionUnsettled of an unreadable job = %v, want its read failure", err)
 	}
 	for root, want := range map[string][2]bool{"recovering": {true, false}, "busy": {false, true}, "ready": {false, false}, "unknown": {false, false}} {
 		recovery, holders, _ := state.Readiness(t.Context(), root)
@@ -129,7 +133,16 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 
 type jobLookup map[string]*api.WorkerTask
 
-func (j jobLookup) Get(id string) (*api.WorkerTask, bool) { t, ok := j[id]; return t, ok }
+var errJobUnreadable = errors.New("job unreadable")
+
+// A job without a task cannot be read.
+func (j jobLookup) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j[id]
+	if ok && task == nil {
+		return nil, false, errJobUnreadable
+	}
+	return task, ok, nil
+}
 
 // A round without changes leaves the lane as it was: a rejection of the
 // earlier result still decides the next round's lane.
@@ -144,5 +157,55 @@ func TestRoundsWithoutChangesDoNotHideARejection(t *testing.T) {
 	}
 	if sel := workerlane.Select(got); sel.Action == workerlane.ActionKeep {
 		t.Fatalf("a rejected lane was kept: %+v", sel)
+	}
+}
+
+// A lost lane is replaced once from what it held, and a later landing or rejection of its result
+// still switches the new one.
+func TestALostLaneIsReplacedFromWhatItHeld(t *testing.T) {
+	write := workerlane.Assignment{Write: true}
+	for state, from := range map[string]string{"": "cp-job-1", workerrecords.ChangeShelved: "cp-job-1", workerrecords.ChangeRejected: ""} {
+		t.Run("change="+state, func(t *testing.T) {
+			f := newRoundFixture(t)
+			prepare := func(job string) workerlane.Binding {
+				t.Helper()
+				binding, err := f.lanes.Admit(t.Context(), workerlane.Request{
+					Actor: f.actor, Op: workerrecords.Op{ID: "lane:" + job}, WorkerID: f.workerID, Facts: f.facts(t, fakeState{}, write),
+				})
+				testutil.FailErr(t, "prepare the lane of "+job, err)
+				return binding
+			}
+			set := func(state string) {
+				t.Helper()
+				change := workerrecords.Change{State: state}
+				if state == workerrecords.ChangeShelved {
+					change.ShelveReason = "later"
+				}
+				_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "set-" + state}, "result-1", change)
+				testutil.FailErr(t, "decide on the result", err)
+			}
+			if state != "" {
+				set(state)
+			}
+			held := prepare("job-2")
+			f.ws.lost = map[string]bool{held.Root: true}
+			created := len(f.ws.created)
+
+			// The round that prepared the lost lane prepares its replacement as the same operation.
+			replaced := prepare("job-2")
+			if replaced.Root == held.Root || len(f.ws.created) != created+1 || f.ws.created[created].parent != from {
+				t.Fatalf("lane after the loss = %+v, created %+v", replaced, f.ws.created)
+			}
+			if again := prepare("job-3"); again.Root != replaced.Root {
+				t.Fatalf("the lane moved again: %+v", again)
+			}
+			if state == workerrecords.ChangeRejected {
+				return
+			}
+			set(workerrecords.ChangeRejected)
+			if reset := prepare("job-4"); reset.Root == replaced.Root || reset.Action != workerlane.ActionReset {
+				t.Fatalf("a rejected result stayed in the new lane: %+v", reset)
+			}
+		})
 	}
 }

@@ -56,4 +56,13 @@ func CancellationSource(err error) api.TurnCancellationSource {
 	return ""
 }
 
+// ErrEngineEnding is the stated cause of work that ends because the engine
+// does. Nobody stopped that work: the next engine takes it up again.
+var ErrEngineEnding error = Interruption{Source: api.TurnCancellationSourceShutdown, Cause: context.Canceled}
+
+// EndedWithEngine reports work that ended only because the engine does.
+func EndedWithEngine(err error) bool {
+	return CancellationSource(err) == api.TurnCancellationSourceShutdown
+}
+
 var ErrUserStopped = errors.New("turn stopped by user")

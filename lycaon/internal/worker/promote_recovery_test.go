@@ -169,42 +169,49 @@ func TestPromoteRecoverySurvivesDeviceNumberChange(t *testing.T) {
 	})
 }
 
-// cancelAfterRepair cancels the sweep's context once it releases a repaired
-// lease and keeps listing on its own, so a sweep that waited after repairing
-// would return the cancellation instead of finishing.
-type cancelAfterRepair struct {
+// stuckRelease fails to return one job to pending until it is freed.
+type stuckRelease struct {
 	MergeStore
-	cancel context.CancelFunc
+	jobID string
 }
 
-func (s cancelAfterRepair) ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error {
-	defer s.cancel()
+func (s *stuckRelease) ReleaseMergeApply(ctx context.Context, jobID, claimToken string) error {
+	if jobID == s.jobID {
+		return errors.New("release refused")
+	}
 	return s.MergeStore.ReleaseMergeApply(ctx, jobID, claimToken)
 }
 
-func (s cancelAfterRepair) ListMergeApplying(ctx context.Context) ([]string, error) {
-	return s.MergeStore.ListMergeApplying(context.WithoutCancel(ctx))
-}
-
-// A sweep that repairs every expired promotion lists again at once and ends;
-// it waits a lease interval only while a remaining lease is live.
-func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) {
+// One promotion that cannot be repaired keeps neither the others nor the start
+// waiting, and the next recovery repairs it.
+func TestAnUnrepairedPromotionHoldsNothingUp(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	queueServices := NewSQLServices(sqlDB, 8)
 	queue := queueServices.Queue
 	root := t.TempDir()
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, root)
-	id, err := queue.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b"})
-	testutil.FailErr(t, "enqueue", err)
-	_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'applying', merge_claim_token = 'crashed',
-		merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
-	testutil.FailErr(t, "leave a crashed promotion", err)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: cancelAfterRepair{MergeStore: queueServices.Promotions, cancel: cancel}, DataDir: t.TempDir()}
-	testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))
-	if task, ok := queue.Get(id); !ok || task.MergeStatus == api.WorkerMergeStatusApplying {
-		t.Fatalf("crashed promotion left applying: %+v", task)
+	var ids []string
+	for range 2 {
+		id, err := queue.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b"})
+		testutil.FailErr(t, "enqueue", err)
+		_, err = sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'applying', merge_claim_token = 'crashed' WHERE id = ?`, id)
+		testutil.FailErr(t, "leave a crashed promotion", err)
+		ids = append(ids, id)
 	}
+	requireStatuses := func(want ...api.WorkerMergeStatus) {
+		t.Helper()
+		for i, id := range ids {
+			if task, ok := queue.Get(id); !ok || task.MergeStatus != want[i] {
+				t.Fatalf("promotion %d: %+v, want %s", i, task, want[i])
+			}
+		}
+	}
+
+	store := &stuckRelease{MergeStore: queueServices.Promotions, jobID: ids[0]}
+	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: store, DataDir: t.TempDir()}
+	testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(t.Context()))
+	requireStatuses(api.WorkerMergeStatusApplying, api.WorkerMergeStatusPending)
+	store.jobID = ""
+	testutil.FailErr(t, "recover again", svc.RecoverOrphanedMergeApplies(t.Context()))
+	requireStatuses(api.WorkerMergeStatusPending, api.WorkerMergeStatusPending)
 }

@@ -31,7 +31,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 		Requests: deps.Workflows.Manager.Requests, Feedback: deps.Workflows.Manager.Feedback,
 		Transcript: deps.Workflows.Manager.Transcript, Asks: deps.Workflows.Manager.Asks,
 		Fanout: deps.Workflows.Manager.Fanout, Phases: deps.Workflows.Manager.Phases,
-		Reports: deps.Workflows.Manager.Reports, Recovery: deps.Workflows.Manager.Recovery,
+		Reports: deps.Workflows.Manager.Reports,
 		Cleanup: deps.Workflows.Manager, Reviews: deps.Workflows.Manager.Repairs,
 	})
 	deps.Sessions.Manager.Profiles.SetWorkflowToolAccessView(deps.Workflows.Manager.Policy)
