@@ -88,13 +88,19 @@ var commandStarts = map[string]struct {
 		return pipelineOutcome(job.Wait())
 	}, also: func(err error) bool { return errors.Is(err, errOutputRefused) }},
 	"beside a stage that does not start": {run: func(t *testing.T, run stoppedRun) (int, error) {
-		return pipelineOutcome(RunPipeline(t.Context(), brokenPipe(run.stages[0], &run, 0), run.opts))
+		return pipelineOutcome(RunPipeline(t.Context(), brokenPipe(run.stages[0], &run, 0, refuseStage), run.opts))
 	}, also: startRefused, broken: true},
 	"in a later group beside a stage that does not start": {run: func(t *testing.T, run stoppedRun) (int, error) {
-		group := brokenPipe(run.stages[0], &run, 1)
+		group := brokenPipe(run.stages[0], &run, 1, refuseStage)
 		group[0].Connector = argv.ConnectorSeq
 		return pipelineOutcome(RunPipeline(t.Context(), append([]Stage{{Name: "true"}}, group...), run.opts))
 	}, also: startRefused, broken: true},
+	"cancelled while a later group starts": {run: func(t *testing.T, run stoppedRun) (int, error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		group := brokenPipe(run.stages[0], &run, 1, func() error { cancel(); return ctx.Err() })
+		group[0].Connector = argv.ConnectorSeq
+		return pipelineOutcome(RunPipeline(ctx, append([]Stage{{Name: "true"}}, group...), run.opts))
+	}, broken: true},
 	"on a terminal": {run: func(t *testing.T, run stoppedRun) (int, error) {
 		terminal, err := StartPTY(context.WithoutCancel(t.Context()), run.stages[0].Name, run.stages[0].Args,
 			PTYOpts{Launch: run.opts.Launch, Dir: run.opts.Dir, InlineEnv: run.opts.InlineEnv, NoTimeout: true})
@@ -123,18 +129,20 @@ var commandStarts = map[string]struct {
 
 var errStageRefused = errors.New("the stage may not start")
 
+func refuseStage() error { return errStageRefused }
+
 func startRefused(err error) bool { return errors.Is(err, errStageRefused) }
 
-// brokenPipe adds a second stage, which is refused once the first one has
-// started its program. leading stages start before them.
-func brokenPipe(first Stage, run *stoppedRun, leading int) []Stage {
+// brokenPipe adds a second stage, whose start ends as refuse says once the first
+// one has started its program. leading stages start before them.
+func brokenPipe(first Stage, run *stoppedRun, leading int, refuse func() error) []Stage {
 	started, last := run.started, leading+1
 	run.opts.Launch.RecordStart = func(int) error {
 		if last--; last >= 0 {
 			return nil
 		}
 		started()
-		return errStageRefused
+		return refuse()
 	}
 	return []Stage{first, {Name: "true"}}
 }
@@ -166,7 +174,7 @@ func TestStopEndsEveryProgramOrSaysThatItDidNot(t *testing.T) {
 	}{
 		"exits with 0 on the stop": {`trap 'exit 0' TERM; ` + start + `wait`, 0},
 		"exits with 3 on the stop": {`trap 'exit 3' TERM; ` + start + `wait`, 3},
-		"had exited":               {start + `until [ -s "$FAILS/seen" ]; do sleep 0.01; done; exit 0`, 0},
+		"has to be killed":         {start + `trap '' TERM HUP; while :; do sleep 0.05; done`, 137},
 	}
 	for _, way := range []string{stopRefused, stopIgnored, stopUnlisted, "stop-succeeds"} {
 		for name, start := range commandStarts {
