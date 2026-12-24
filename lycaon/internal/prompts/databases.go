@@ -68,11 +68,10 @@ type RecordsClaim struct {
 	Subjects []string
 }
 
-// DatabasesClaim selects the explanation below the listed databases. Folders
-// reports a folder's database among them, Python that the help on opening them
-// can run.
+// DatabasesClaim selects the explanation below the listed databases. Python
+// reports that the help on opening them can run.
 type DatabasesClaim struct {
-	Folders, Python bool
+	Python bool
 }
 
 // PythonDatabase carries independent string literals for an environment key and a path component.
@@ -159,7 +158,6 @@ func databasesClaim(reader Reader, folders []map[string]any, records bool) *Data
 		return nil
 	}
 	return &DatabasesClaim{
-		Folders: listed,
 		Python: listed && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
 			toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "module"),
 	}

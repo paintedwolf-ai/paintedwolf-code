@@ -75,11 +75,11 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 				if folderListed := strings.Contains(text, folder); folderListed != reader.CanQueryTable("definitions") && profile.CommandScope != recordrelations.CommandScopeRecords {
 					t.Errorf("%s: a folder's database is listed %t, its tables readable %t", profile.ID, folderListed, !folderListed)
 				}
-				databases, explained := vars["databases"].(prompts.DatabasesClaim)
+				_, explained := vars["databases"].(prompts.DatabasesClaim)
 				_, folderListed := vars["workspace_roots"].([]map[string]any)
 				folderListed = folderListed && strings.Contains(text, folder)
-				if explained != (present || folderListed) || databases.Folders != folderListed {
-					t.Errorf("%s with %q denied and a folder database %t: %+v explains a list with records %t and a folder %t", profile.ID, denied, openable, databases, present, folderListed)
+				if explained != (present || folderListed) {
+					t.Errorf("%s with %q denied: databases explained %t, records listed %t, a folder's listed %t", profile.ID, denied, explained, present, folderListed)
 				}
 				for _, query := range explainedQuery.FindAllStringSubmatch(text, -1) {
 					if !reader.CanQueryTable(query[1]) {
