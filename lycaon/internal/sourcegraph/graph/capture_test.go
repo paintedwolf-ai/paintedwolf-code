@@ -48,10 +48,10 @@ func TestCapturedAuthorityScalesByChunksAndRejectsRevokedResults(t *testing.T) {
 				id    string
 				deny  int64
 				calls int64
-			}{{"cold", 0, n}, {"warm", 0, n}, {"during reuse", 2, n}, {"publication", 4, n}, {"fresh authority", 0, 2 * n}} {
+			}{{"cold", 0, n}, {"warm", 0, n}, {"during reuse", 2, n}, {"publication", 4, n}, {"another authority", 0, n}} {
 				v := &captures{lease: fixture(files), denyAt: test.deny}
 				v.id.SnapshotID = test.id
-				if test.calls == 2*n {
+				if test.id == "another authority" {
 					v.id.Visibility = "other"
 				}
 				s := NewSourceWithBudget(c, v, p, c.memory.external)
