@@ -83,6 +83,7 @@ var declaredReaderFactScalarNames = []string{
 	"runner_socks_proxy_tools",
 	"runner_write_root_tools",
 	"secret_process_env_admitted",
+	"secret_records",
 	"session_mode",
 	"session_records",
 	"session_scratch_dir",
@@ -185,6 +186,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"runner_socks_proxy_tools":           {Name: "runner_socks_proxy_tools", Type: "[]string", States: "Offered tools whose projected schema accepts socks_proxy."},
 	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
 	"secret_process_env_admitted":        {Name: "secret_process_env_admitted", Type: "bool", States: "A tool in runner_secret_variable_tools admits external execution so NAME=\"$VAR\" ./program is usable."},
+	"secret_records":                     {Name: "secret_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can list managed secrets there; empty otherwise."},
 	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
 	"session_records":                    {Name: "session_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise."},
 	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
@@ -316,6 +318,7 @@ var (
 	ReaderFactRunnerSocksProxyTools          = ReaderScalarKey[[]string]{Name: "runner_socks_proxy_tools", Type: "[]string"}
 	ReaderFactRunnerWriteRootTools           = ReaderScalarKey[[]string]{Name: "runner_write_root_tools", Type: "[]string"}
 	ReaderFactSecretProcessEnvAdmitted       = ReaderScalarKey[bool]{Name: "secret_process_env_admitted", Type: "bool"}
+	ReaderFactSecretRecords                  = ReaderScalarKey[string]{Name: "secret_records", Type: "string"}
 	ReaderFactSessionMode                    = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
 	ReaderFactSessionRecords                 = ReaderScalarKey[string]{Name: "session_records", Type: "string"}
 	ReaderFactSessionScratchDir              = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
