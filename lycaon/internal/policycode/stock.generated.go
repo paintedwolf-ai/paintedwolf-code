@@ -462,6 +462,7 @@ var stock = map[string]Code{
 	"SANDBOX_LOOPBACK_CONNECT_DENIED":                  {"SANDBOX_LOOPBACK_CONNECT_DENIED", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID":         {"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_PATH_TOO_LONG":                            {"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign},
+	"SANDBOX_PROJECT_FOLDER_REFUSED":                   {"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_READ_PATH_DENIED":                         {"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_REFUSAL_REPORT_SILENT":                    {"SANDBOX_REFUSAL_REPORT_SILENT", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_SOCKET_PATH_CHANGED":                      {"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign},

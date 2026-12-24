@@ -559,6 +559,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(protectedGrantRule(c.ProtectedWriteGrants))
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
+	addPolicyLookups(&rules, agentPolicyLookups(c.Roots, writeRoots), c.PolicyWriteGrants)
 	rules.add(denySpecRule(specs, FloorControlPlane))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
@@ -668,6 +669,21 @@ func protectedGrantRule(grants []ProtectedPathGrant) fsRule {
 		}
 	}
 	return rule
+}
+
+// addPolicyLookups keeps what a program prepared elsewhere from becoming
+// project configuration. No grant answers these denials: the content is
+// approved where the loaders read it.
+func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []ProtectedPathGrant) {
+	matches := subpathMatches(lookups.links, FloorAgentPolicy)
+	for _, folder := range lookups.folders {
+		m := fsMatch{literal: folder, layer: FloorAgentPolicy}
+		for _, g := range grants {
+			m.newFolder = m.newFolder || PathAtOrUnder(g.ResolvedPath, folder)
+		}
+		matches = append(matches, m)
+	}
+	rules.add(fsRule{op: opCreate, matches: matches})
 }
 
 func writeHostCapabilityDenials(b *strings.Builder, deny string) {
