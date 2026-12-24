@@ -309,7 +309,7 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, hasRequest := range []bool{false, true} {
-				actionable := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+				actionable, err := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 					GetMessages:             func(context.Context, string) ([]api.Message, error) { return tc.history, nil },
 					GetSession:              func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "chat"}, nil },
 					ImplementSessionState:   func(context.Context, *api.Session) surface.ImplementSessionState { return tc.state },
@@ -322,8 +322,8 @@ func TestHostWakeWithoutRequestIsNeverActionable(t *testing.T) {
 						return hasRequest
 					},
 				})(t.Context(), loopwake.HostWakeActionableInput{SessionID: "chat"})
-				if (actionable == "") != hasRequest {
-					t.Fatalf("with request=%v, actionable=%v", hasRequest, actionable)
+				if err != nil || (actionable == "") != hasRequest {
+					t.Fatalf("with request=%v, actionable=%v, %v", hasRequest, actionable, err)
 				}
 			}
 		})
