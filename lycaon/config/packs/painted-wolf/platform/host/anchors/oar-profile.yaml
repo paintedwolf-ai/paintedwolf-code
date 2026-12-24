@@ -1093,9 +1093,6 @@ host_facts:
  - name: paintedwolf.scan_new_status
    type: string
    diagnostic: true
- - name: paintedwolf.scan_wait_command
-   type: string
-   diagnostic: true
  - name: paintedwolf.can_stat
    type: bool
  - name: paintedwolf.can_view_image
