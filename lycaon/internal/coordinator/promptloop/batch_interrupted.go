@@ -15,11 +15,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// settleUnattemptedCalls records calls skipped after a cycle boundary.
+// settleUnattemptedCalls records calls skipped after a cycle boundary, or held
+// because the workflow of the session was unread.
 func (l *toolBatch) settleUnattemptedCalls(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
-	lastToolTS *time.Time, st *promptLoopTurnState,
+	lastToolTS *time.Time, st *promptLoopTurnState, unread bool,
 ) ([]api.Message, []string, error) {
 	settled := make(map[string]bool)
 	for _, msg := range history {
@@ -31,7 +32,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name})
+		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name, "workflow_unread": unread})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,

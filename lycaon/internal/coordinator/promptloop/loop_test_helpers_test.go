@@ -150,8 +150,8 @@ type registryTestPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p registryTestPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p registryTestPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 func (registryTestPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

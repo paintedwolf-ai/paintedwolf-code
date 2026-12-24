@@ -161,8 +161,8 @@ func (p boundaryPolicy) Evaluate(context.Context, platform.PolicyContext) (*plat
 // projectedPolicy lists the tools the projection put on the request.
 type projectedPolicy struct{ metas []tools.ToolMeta }
 
-func (p projectedPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return slices.Clone(p.metas)
+func (p projectedPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return slices.Clone(p.metas), nil
 }
 
 func (projectedPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {

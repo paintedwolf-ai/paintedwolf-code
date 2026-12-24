@@ -3,6 +3,8 @@ package bgprocess
 import (
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ActiveExecutionJob retains exceptional access until an exit is observed.
@@ -10,7 +12,7 @@ type ActiveExecutionJob struct {
 	Handle     string
 	ToolCallID string
 	Capability string
-	Status     JobLiveness
+	Status     api.JobLiveness
 }
 
 func (r *Registry) ActiveExecutionJobs(sessionID string) []ActiveExecutionJob {
@@ -37,9 +39,9 @@ func (r *Registry) ActiveExecutionJobs(sessionID string) []ActiveExecutionJob {
 		if capability == "" {
 			continue
 		}
-		status := JobLivenessActive
+		status := api.JobLivenessActive
 		if process.livenessUnknown || !process.running {
-			status = JobLivenessUnknown
+			status = api.JobLivenessUnknown
 		}
 		jobs = append(jobs, ActiveExecutionJob{Handle: process.Handle, ToolCallID: process.toolCallID, Capability: capability, Status: status})
 	}

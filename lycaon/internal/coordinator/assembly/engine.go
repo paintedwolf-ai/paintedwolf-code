@@ -41,7 +41,7 @@ type ActiveWorkflowManifest struct {
 
 // WorkflowManifestSource supplies active workflow manifest fields for assembly.
 type WorkflowManifestSource interface {
-	ActiveManifest(ctx context.Context, sessionID string) (ActiveWorkflowManifest, bool)
+	ActiveManifest(ctx context.Context, sessionID string) (ActiveWorkflowManifest, error)
 }
 
 // ScanGuidanceHook prepends ephemeral scan guidance before LLM completion.

@@ -231,6 +231,7 @@ components:
         - model_catalog_refresh_failed
         - mcp_provider_unreachable
         - mcp_sync_failed
+        - mcp_confinement_unavailable
         - mcp_tool_pin_unreadable
         - mcp_id_required
         - mcp_transport_required
@@ -344,6 +345,7 @@ components:
         - sandbox_socket_path_refused
         - sandbox_socket_path_limit
         - sandbox_socket_path_changed
+        - confinement_unavailable
         - ask_user_rejected
         - workflow_validation_failed
         - managed_secret_not_found

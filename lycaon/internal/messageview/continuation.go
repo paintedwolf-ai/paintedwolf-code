@@ -39,23 +39,31 @@ const (
 	ContinuationReasonReferencesOnly = "references_only"
 )
 
-// ContinuationSourceReference marks a continuation source kept as a reference.
-const ContinuationSourceReference = "reference"
+// ContinuationSource dispositions record how each compacted observation is
+// represented in the continuation record.
+const (
+	ContinuationSourceReference      = "reference"
+	ContinuationSourcePartialSummary = "partial_summary_and_reference"
+	ContinuationSourceSummary        = "summary_and_reference"
+	ContinuationSourceDeleted        = "source_deleted"
+	ContinuationSourceExcluded       = "source_excluded"
+)
 
 // Continuation covers canonical observations independently of summary quality.
 type Continuation struct {
-	Level             string               `json:"level"`
-	Format            int                  `json:"format"`
-	SummaryThroughOrd int64                `json:"summary_through_ord"`
-	ThroughOrd        int64                `json:"through_ord"`
-	NextSummaryPageID uint64               `json:"next_summary_page_id,omitempty"`
-	RemovedRows       int                  `json:"removed_rows"`
-	Summary           ContinuationSummary  `json:"summary"`
-	Sources           []ContinuationSource `json:"sources"`
-	Receiver          string               `json:"receiver"`
-	Window            int                  `json:"window"`
-	RenderTokens      int                  `json:"render_tokens,omitempty"`
-	Reason            string               `json:"reason"`
+	Level              string               `json:"level"`
+	Format             int                  `json:"format"`
+	SummaryThroughOrd  int64                `json:"summary_through_ord"`
+	ThroughOrd         int64                `json:"through_ord"`
+	UnsummarizedGapOrd int64                `json:"unsummarized_gap_ord,omitempty"`
+	NextSummaryPageID  uint64               `json:"next_summary_page_id,omitempty"`
+	RemovedRows        int                  `json:"removed_rows"`
+	Summary            ContinuationSummary  `json:"summary"`
+	Sources            []ContinuationSource `json:"sources"`
+	Receiver           string               `json:"receiver"`
+	Window             int                  `json:"window"`
+	RenderTokens       int                  `json:"render_tokens,omitempty"`
+	Reason             string               `json:"reason"`
 }
 
 // ContinuationSummaryItem records one model-authored clue and the transcript
@@ -95,7 +103,12 @@ func (s ContinuationSource) HasRecordedDetail() bool {
 	return s.Conclusion != "" || s.Command != "" || toolcontract.ProgramResultTool(s.Tool) && s.Execution != nil
 }
 
-// IsPendingReference reports a reference-only source that was never summarized and evicted.
+// IsTerminalReference marks rows that cannot contribute to a summary.
+func (s ContinuationSource) IsTerminalReference() bool {
+	return s.Disposition == ContinuationSourceDeleted || s.Disposition == ContinuationSourceExcluded
+}
+
+// IsPendingReference excludes sources whose previous summary has been evicted.
 func (s ContinuationSource) IsPendingReference() bool {
 	return s.Disposition == ContinuationSourceReference && !s.SummaryEvicted
 }

@@ -1015,6 +1015,11 @@ values:
     status: 502
     comment: >-
       MCP provider answered but tools could not be listed or registered
+  - id: mcp_confinement_unavailable
+    status: 503
+    comment: >-
+      local MCP provider could not start because required process confinement
+      is unavailable on this host
   - id: mcp_tool_pin_unreadable
     status: 500
     comment: >-
@@ -1488,6 +1493,13 @@ values:
     status: 400
     comment: >-
       socket grant path changed identity while it was resolved
+  - id: confinement_unavailable
+    status: 503
+    comment: >-
+      the host refused to run an operation unconfined because the required
+      sandbox boundary is unavailable; details.reason names the typed
+      unavailability code when reported, details.remedy names the host remedy,
+      and details.profile names the AppArmor profile when applicable
   - id: ask_user_rejected
     status: 409
     comment: >-

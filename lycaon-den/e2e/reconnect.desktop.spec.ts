@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { bootstrapChatSession, expectShellReady, seedAppState } from "./helpers.ts";
+import { expect } from "@playwright/test";
+import { bootstrapChatSession, expectShellReady, projectE2e as test, seedAppState } from "./helpers.ts";
 import { runRepoScript } from "./run-script.ts";
 
 test.describe("reconnect desktop", () => {

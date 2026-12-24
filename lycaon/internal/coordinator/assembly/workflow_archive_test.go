@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -21,9 +22,31 @@ const sealedSurveyArchive = "security-survey/1.0.0"
 // archiveManifests maps bound session IDs to their run's archive key.
 type archiveManifests map[string]string
 
-func (m archiveManifests) ActiveManifest(_ context.Context, sessionID string) (ActiveWorkflowManifest, bool) {
-	archive, ok := m[sessionID]
-	return ActiveWorkflowManifest{Archive: archive}, ok
+func (m archiveManifests) ActiveManifest(_ context.Context, sessionID string) (ActiveWorkflowManifest, error) {
+	return ActiveWorkflowManifest{Archive: m[sessionID]}, nil
+}
+
+type unreadManifests struct{ err error }
+
+func (m unreadManifests) ActiveManifest(context.Context, string) (ActiveWorkflowManifest, error) {
+	return ActiveWorkflowManifest{}, m.err
+}
+
+// No request is written with the default profile or the live guidance while the
+// run that chooses them cannot be read.
+func TestUnreadRunStopsPromptAssembly(t *testing.T) {
+	unread := errors.New("workflow cannot be read")
+	engine := archiveTestEngine(t)
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{Catalog: extpackstest.StockCatalog(t)})
+	engine.SetDeps(withTestTurnReader(AssemblyDeps{Prompts: pe, Injects: prompts.NewInjectRenderer(pe), Workflows: unreadManifests{unread}}))
+	surface := testPromptSurface(engine)
+	sess := &api.Session{ID: "unread", WorkspacePath: t.TempDir()}
+	if _, err := surface.resolveSystemPromptRef(t.Context(), sess); !errors.Is(err, unread) {
+		t.Errorf("system prompt choice = %v", err)
+	}
+	if _, _, err := surface.projectPromptsSnapshot(t.Context(), sess); !errors.Is(err, unread) {
+		t.Errorf("prompt guidance = %v", err)
+	}
 }
 
 func archiveTestEngine(t *testing.T) *AssemblyEngine {

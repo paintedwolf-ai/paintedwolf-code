@@ -13,38 +13,9 @@ import (
 )
 
 func TestHostSpelledMountsActivationAndTimesBothEngines(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set")
-	}
-	manifest, err := LoadImageManifest(filepath.Join(imageDir, "image-manifest.json"))
-	if err != nil {
-		t.Fatalf("load image manifest: %v", err)
-	}
-
-	backends := []BackendKind{BackendWazeroCompiler}
-	if strings.TrimSpace(os.Getenv(EnvEngineDir)) != "" {
-		backends = append([]BackendKind{BackendNativeAOT}, backends...)
-	}
-
-	for _, backend := range backends {
+	for _, backend := range realPathBackends() {
 		t.Run(string(backend), func(t *testing.T) {
-			cfg := RuntimeConfig{
-				Backend:             backend,
-				EngineDir:           strings.TrimSpace(os.Getenv(EnvEngineDir)),
-				ImageDir:            imageDir,
-				Manifest:            manifest,
-				UseTrustedBootstrap: true,
-				ScratchRoot:         t.TempDir(),
-				Clock:               NewSystemClock(),
-				Entropy:             CryptoEntropy{},
-			}
-			rt, err := NewVerifiedRuntime(context.Background(), cfg)
-			if err != nil {
-				t.Fatalf("NewVerifiedRuntime(%s): %v", backend, err)
-			}
-			t.Cleanup(func() { _ = rt.Close(context.Background()) })
-
+			rt := loadCPythonBackend(t, backend)
 			t.Run("slash_root_shadowing_and_post_activation", func(t *testing.T) {
 				verifySlashRootShadowing(t, rt, backend)
 			})

@@ -63,7 +63,7 @@ func (s *Attachments) HandleUploadAttachment(w http.ResponseWriter, r *http.Requ
 
 	receipt, err := promptattach.Upload(r.Context(), store, caps, s.Video, filename, reportedMIME, body)
 	if err != nil {
-		s.Submission.WriteAttachmentError(w, err)
+		s.Submission.WriteAttachmentError(w, r, err)
 		return
 	}
 	if err := s.AttachmentBlobs.RecordPromptAttachmentBlob(r.Context(), projectID, receipt.BlobID, receipt.Bytes); err != nil {

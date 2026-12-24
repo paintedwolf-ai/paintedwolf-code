@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -34,7 +35,7 @@ func newAgentFixture(t *testing.T, files map[string]string) agentFixture {
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	store := NewStore(sqlDB)
 	recorder := &captureRecorder{Store: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})}
-	service := New(store, recorder, recorder.History, fixedRoots{p: p})
+	service := New(store, recorder, recorder.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	changes := &[]Change{}
 	service.SetOnChange(func(_ context.Context, c Change) { *changes = append(*changes, c) })
@@ -225,7 +226,7 @@ func newLedgerAgentFixture(t *testing.T, files map[string]string) (agentFixture,
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	store := NewStore(sqlDB)
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(store, ledger, ledger.History, fixedRoots{p: p})
+	service := New(store, ledger, ledger.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	changes := &[]Change{}
 	service.SetOnChange(func(_ context.Context, c Change) { *changes = append(*changes, c) })

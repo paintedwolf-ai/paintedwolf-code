@@ -85,8 +85,8 @@ type schemaToolPolicy struct {
 	reg *toolstest.Registry
 }
 
-func (p *schemaToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.reg.List()
+func (p *schemaToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.reg.List(), nil
 }
 
 func runRecoveryLoop(t *testing.T, reg *toolstest.Registry, client modelcall.LLMClient) (*store.Repositories, *api.Session, *promptloop.PromptRunResult, error) {

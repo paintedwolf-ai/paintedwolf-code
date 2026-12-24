@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -21,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -150,6 +153,9 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		if err := m.Settlement.Finish(ctx, id, promptFailed, hostTurn, closeoutID); err != nil {
 			resp = nil
 			runErr = errors.Join(runErr, err)
+		}
+		if held := m.holdUnread(ctx, sess, runErr); held != nil {
+			resp, runErr = held, nil
 		}
 	}()
 	finishPromptRegistered = true
@@ -349,6 +355,29 @@ func (m *Service) executePromptRun(
 	m.Status.PublishAssistant(ctx, sessionID, result.LastAssistantContent)
 	execution.Response = m.recordPromptOutcome(ctx, sessionID, result)
 	return execution, nil
+}
+
+// holdUnread ends a coordinator's turn as held when its workflow could not be
+// read: a failed read is no failed turn, so the next wake may open another. A
+// worker's failed round has its own attempts.
+func (m *Service) holdUnread(ctx context.Context, sess *api.Session, runErr error) *promptresult.Result {
+	var unread *workflowfacts.UnreadError
+	if !errors.As(runErr, &unread) || sess.IsWorkerChild() || ctx.Err() != nil {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	slog.WarnContext(ctx, "turn held: workflow could not be read", "session_id", sess.ID, "error", runErr)
+	blocked := m.Settlement.Hold(ctx, sess.ID)
+	notice, err := m.Transcript.AppendMessage(ctx, sess.ID, api.Message{
+		ID: uuid.NewString(), Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		Kind: api.MessageKindCloseoutBlocked, HostSignalID: blocked.Code,
+		Visibility: api.MessageVisibilityTranscript, Content: blocked.Notice, CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "write notice of held turn", "session_id", sess.ID, "error", err)
+	}
+	return &promptresult.Result{MessageID: notice.ID, Outcome: promptresult.OutcomeCloseoutBlocked, CloseoutBlocked: blocked}
 }
 
 // recordNoAssistantOutcome carries typed outcome fields for truncated or

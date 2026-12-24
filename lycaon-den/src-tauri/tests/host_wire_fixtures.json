@@ -112,6 +112,7 @@
               "command": "command",
               "ended_at": "2026-01-02T03:04:05Z",
               "exit_code": 1,
+              "liveness": "liveness",
               "ports": [
                 "ports"
               ],
@@ -193,6 +194,7 @@
           "command": "command",
           "ended_at": "2026-01-02T03:04:05Z",
           "exit_code": 1,
+          "liveness": "liveness",
           "ports": [
             "ports"
           ],

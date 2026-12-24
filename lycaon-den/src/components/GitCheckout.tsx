@@ -48,7 +48,7 @@ type Props = GitCheckoutActions & {
   appStore?: AppStore;
   projectId?: string;
   sessionId?: string;
-  repoId: string;
+  repoId?: string;
   repoLabel?: string;
   repositoryCount: number;
   status?: GitWorkspaceStatus;
@@ -111,7 +111,8 @@ export function GitCheckout(props: Props) {
   const hasWorktreeSupport = () =>
     !!props.sessionId && !!props.onRefreshWorktree;
   const bound = () => worktree()?.bound === true;
-  const scopedWorktree = () => bound() && worktree()?.repo_id === props.repoId;
+  const scopedWorktree = () =>
+    bound() && props.repoId !== undefined && worktree()?.repo_id === props.repoId;
   const stale = () => scopedWorktree() && worktree()?.state === "stale";
   const busy = () => props.busy || pending();
   const checkoutKnown = () => !hasWorktreeSupport() || worktree() !== undefined;
@@ -119,7 +120,7 @@ export function GitCheckout(props: Props) {
   const inspection = useGitCheckoutWorktrees({
     get appStore() { return props.appStore; },
     projectId: () => props.projectId,
-    repoId: () => props.repoId,
+    repoId: () => props.repoId ?? "",
     status: () => props.status,
     scopedWorktree,
     boundBranch,
@@ -140,6 +141,7 @@ export function GitCheckout(props: Props) {
     if (!scopedWorktree() || !row) return false;
     return wid ? row.entry.worktree_id !== wid : !row.entry.bound_to_session;
   };
+  const repoResolved = () => !props.sessionId || props.repoId !== undefined;
   const branch = () =>
     scopedWorktree() ? boundBranch() : props.status?.branch;
   const canChangeBranch = () =>
@@ -147,6 +149,7 @@ export function GitCheckout(props: Props) {
     !bound() &&
     checkoutKnown() &&
     !loadError() &&
+    repoResolved() &&
     props.status?.available === true;
   const canCreateWorktree = () =>
     canChangeBranch() &&
@@ -196,13 +199,43 @@ export function GitCheckout(props: Props) {
     }
   };
 
-  const contextKey = createMemo(() =>
-    [props.projectId ?? "", props.sessionId ?? "", props.repoId].join("\0"),
+  const contextIdentity = createMemo(
+    () => ({
+      projectId: props.projectId ?? "",
+      sessionId: props.sessionId ?? "",
+      repoId: props.repoId,
+    }),
+    {
+      equals: (a, b) =>
+        a.projectId === b.projectId &&
+        a.sessionId === b.sessionId &&
+        a.repoId === b.repoId,
+    },
   );
+  let lastSession: { projectId: string; sessionId: string } | undefined;
+  let lastKnownRepoId: string | undefined;
 
   createEffect(
-    contextKey,
-    () => untrack(() => {
+    contextIdentity,
+    (current) => untrack(() => {
+      const sameSession =
+        lastSession !== undefined &&
+        lastSession.projectId === current.projectId &&
+        lastSession.sessionId === current.sessionId;
+      if (sameSession) {
+        if (current.repoId === undefined) {
+          branchVersion++;
+          setBranchesLoading(false);
+          return;
+        }
+        if (lastKnownRepoId === undefined || lastKnownRepoId === current.repoId) {
+          lastKnownRepoId = current.repoId;
+          if (props.menuOpen && canChangeBranch()) void loadBranches();
+          return;
+        }
+      }
+      lastSession = { projectId: current.projectId, sessionId: current.sessionId };
+      lastKnownRepoId = current.repoId;
       contextVersion++;
       viewVersion++;
       branchVersion++;
@@ -244,14 +277,15 @@ export function GitCheckout(props: Props) {
   });
 
   const loadBranches = async () => {
+    if (!repoResolved()) return;
     const version = ++branchVersion;
     setBranchesLoading(true);
     setBranchesError(undefined);
     try {
       const list = await props.onListBranches();
-      if (version === branchVersion) setBranches(list);
+      if (version === branchVersion && repoResolved()) setBranches(list);
     } catch (error) {
-      if (version === branchVersion) setBranchesError(errorMessage(error));
+      if (version === branchVersion && repoResolved()) setBranchesError(errorMessage(error));
     } finally {
       if (version === branchVersion) setBranchesLoading(false);
     }
@@ -295,6 +329,9 @@ export function GitCheckout(props: Props) {
   };
 
   const openDialog = (next: Dialog) => {
+    if (next === "branch" && !canChangeBranch()) return;
+    if (next === "worktree" && !canCreateWorktree()) return;
+    if (next === "merge" && !canMerge()) return;
     props.onMenuOpenChange(false);
     setName("");
     setActionError(undefined);
@@ -353,8 +390,9 @@ export function GitCheckout(props: Props) {
       if (mode === "branch") await props.onCheckout(next, true);
       if (mode === "worktree") {
         const bind = props.onBindWorktree;
-        if (!bind) throw new Error("Worktree creation is unavailable.");
-        const view = await bind(props.repoId, next);
+        const repoId = props.repoId;
+        if (!bind || !repoId) throw new Error("Worktree creation is unavailable.");
+        const view = await bind(repoId, next);
         if (version === contextVersion) setWorktree(view);
         void inspection.refreshList();
       }
@@ -594,7 +632,7 @@ export function GitCheckout(props: Props) {
                 <p>{branchesError()}</p>
                 <DenButton data-testid="retry-branches"
                   variant="link"
-                  disabled={branchesLoading()}
+                  disabled={branchesLoading() || !canChangeBranch()}
                   onClick={() => void loadBranches()}
                 >
                   Retry branches
@@ -684,7 +722,7 @@ export function GitCheckout(props: Props) {
             heading={heading()}
             creating={creating()}
             pending={pending()}
-            busy={busy()}
+            busy={busy() || (creating() && !repoResolved())}
             name={name()}
             branch={branch()}
             commitLabel={commitLabel()}

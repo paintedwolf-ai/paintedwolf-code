@@ -24,13 +24,14 @@ func (r *Terminal) WritePTYCount(sessionID, handle string, data []byte) (int, er
 	}
 	r.jobs.mu.Lock()
 	running := proc.running
+	livenessUnknown := proc.livenessUnknown
 	pty := proc.pty
 	kind := proc.kind
 	r.jobs.mu.Unlock()
 	if kind != processKindPTY || pty == nil {
 		return 0, fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
 	}
-	if !running {
+	if !running || livenessUnknown {
 		return 0, ErrProcessNotRunning
 	}
 	n, err := pty.Write(data)
@@ -121,7 +122,7 @@ func (r *Terminal) ReadPTY(ctx context.Context, sessionID, handle string, opts P
 	for {
 		drain()
 		r.jobs.mu.Lock()
-		exited := proc.hasExit
+		exited := proc.hasExit || proc.livenessUnknown
 		r.jobs.mu.Unlock()
 
 		if pageContinuation {
@@ -167,6 +168,7 @@ func (r *Terminal) ptyReadResult(proc *Process, text string, truncated, pageCont
 		NextCursor:             proc.readCursor,
 		AvailableThroughCursor: availableThrough,
 		Running:                proc.running,
+		Liveness:               proc.livenessLocked(),
 		Boundary:               proc.boundary,
 		Report:                 proc.facts.Report,
 		Network:                proc.facts.MediatedNetwork(),

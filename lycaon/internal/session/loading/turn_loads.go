@@ -117,19 +117,22 @@ type Decision struct {
 // turnToolSets lists what a turn offers on every call and what it could load,
 // with policy-filtered authorized names, catalog identities, and cards for the
 // loadable part.
-func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard) {
+func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard, err error) {
 	if m == nil || m.policy == nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, nil
 	}
 	policy := m.policy()
 	if policy == nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, nil
 	}
 	listCtx := ctx
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
-	metas := policy.ListForPrompt(listCtx, sess, profileID)
+	metas, err := policy.ListForPrompt(listCtx, sess, profileID)
+	if err != nil {
+		return turnload.Surface{}, nil, err
+	}
 	webEnabled := m.webSearchEnabled == nil || m.webSearchEnabled()
 	byName := make(map[string]tools.ToolMeta, len(metas))
 	identities := make(map[string]string, len(metas))
@@ -165,7 +168,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 				surf.Immediate = append(surf.Immediate, meta.Name)
 			}
 		}
-		return surf, cards
+		return surf, cards, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
 	if sess != nil {
@@ -173,7 +176,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, err
 	}
 	for _, name := range plan.ImmediateNames() {
 		if _, permitted := byName[name]; !permitted {
@@ -201,22 +204,28 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 			}
 		}
 	}
-	return surf, cards
+	return surf, cards, nil
 }
 
 // Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
-) *Decision {
-	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
-		return nil
+) (*Decision, error) {
+	if m == nil || m.Ledger == nil || sess == nil {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	sessionID := sess.ID
 	rootCount, err := m.Workspace.RootCount(ctx, sess)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	surf, cards, err := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	if err != nil {
+		return nil, err
+	}
 	var availability turnload.RankingFailure
 	if !m.Decider().Available() {
 		availability = turnload.RankingUnavailable
@@ -235,27 +244,27 @@ func (m *Service) Begin(
 	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
 		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
-		return nil
+		return nil, nil
 	}
 	if sess.IsWorkerChild() {
 		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
 		if !ok {
-			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
+			m.beginUndecidedTurn(ctx, sess, surf, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
-			return nil
+			return nil, nil
 		}
 	}
 	catalog, err := turnload.LoadCatalog()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("decision catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
 		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("extension catalog unavailable", "error", err)
-		return nil
+		return nil, nil
 	}
 	host := promptunit.HostWorker
 	if guard.IsCoordinatorProfile(profileID) {
@@ -301,7 +310,7 @@ func (m *Service) Begin(
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
 	m.Ledger.ExposeCatalog(sessionID, decision.ranking.Failure)
-	return decision
+	return decision, nil
 }
 
 // decideTurn asks the engine for the turn's tools and then its skill. One

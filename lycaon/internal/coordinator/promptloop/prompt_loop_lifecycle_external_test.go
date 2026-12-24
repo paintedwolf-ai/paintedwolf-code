@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -132,5 +133,42 @@ func TestLoopWorkflowAbortAfterAssistant(t *testing.T) {
 	testutil.FailErr(t, "loop.Run failed", err)
 	if result.LastAssistantContent != "partial" {
 		t.Fatalf("content = %q", result.LastAssistantContent)
+	}
+}
+
+// A run that cannot be read was not stopped, whether a batch or the next step
+// asks for it: the turn ends with the read as its reason.
+func TestLoopReturnsAnUnreadRun(t *testing.T) {
+	for asker, reads := range map[string]int{"batch": 1, "next step": 2} {
+		t.Run(asker, func(t *testing.T) {
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			reg := toolstest.NewRegistry()
+			testutil.FailErr(t, "register read", reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return "contents", nil
+			}))
+			client := &sequentialLLMClient{completions: []*modelcall.Completion{
+				{ToolCalls: []api.ToolCall{{ID: "call", Name: "read", Args: map[string]any{"path": "a.go"}}}},
+				{Content: "Done."},
+			}}
+			deps := promptloop.StoreDeps(st)
+			deps.Model.LLM = client
+			deps.Context.Tools = reg
+			deps.Context.Policy = &recordingToolPolicy{}
+			deps.Control.AssertRunnable = func(context.Context, string) error {
+				if reads--; reads < 0 {
+					return &workflowfacts.UnreadError{Fact: "run", Cause: errors.New("store cannot be read")}
+				}
+				return nil
+			}
+			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			_, err = promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
+				SessionID: sess.ID, Session: sess, History: userHistory("go"), ProfileID: "coordinator",
+			})
+			var unread *workflowfacts.UnreadError
+			if !errors.As(err, &unread) || len(client.requests) != 1 {
+				t.Fatalf("turn = %v after %d requests", err, len(client.requests))
+			}
+		})
 	}
 }
