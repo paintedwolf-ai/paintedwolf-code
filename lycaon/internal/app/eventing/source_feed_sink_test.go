@@ -2,9 +2,15 @@ package eventing
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"math/rand"
+	"reflect"
 	"testing"
+	"testing/quick"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -63,6 +69,117 @@ func TestSourceChangeFacetsSeparateWorkspaceKinds(t *testing.T) {
 	event.WorkspaceKind = api.SourceWorkspaceKindWorker
 	if workerFacet := sourceChangesFacet(event); workerFacet == projectFacet {
 		t.Fatalf("workspace facets collided: %q", workerFacet)
+	}
+}
+
+// The hub keeps only the latest pending event per facet. Whatever two source
+// events share one window, a subscriber must still learn every fact in both.
+func TestCoalescedSourceEventsKeepEveryFact(t *testing.T) {
+	var sent []api.SourceChangesEvent
+	for _, resync := range []bool{false, true} {
+		for _, gitChanged := range []bool{false, true} {
+			for _, changes := range [][]api.SourceChange{
+				{},
+				{{RootID: "root-1", Path: "a.go", Op: api.SourceChangeOpWrite}},
+				{{RootID: "root-1", Path: "a.go", FromPath: "b.go", Op: api.SourceChangeOpRename}},
+				{{RootID: "root-1", Path: "a.go", FromRootID: "root-2", FromPath: "b.go", Op: api.SourceChangeOpRename}},
+				{{RootID: "root-1", Path: "a.go", Op: api.SourceChangeOpWrite}, {RootID: "root-1", Path: "c.go", Op: api.SourceChangeOpWrite}},
+				{{RootID: "root-1", Path: "a.go", FromPath: "b.go", Op: api.SourceChangeOpRename}, {RootID: "root-1", Path: "c.go", Op: api.SourceChangeOpWrite}},
+			} {
+				sent = append(sent, api.SourceChangesEvent{
+					ProjectID: testdbseed.DefaultProjectID, WorkspaceID: "workspace-1", WorkspaceKind: api.SourceWorkspaceKindProject,
+					Changes: changes, Resync: resync, GitChanged: gitChanged,
+				})
+			}
+		}
+	}
+	type fact struct{ kind, root, path string }
+	learn := func(facts map[fact]bool, ev api.SourceChangesEvent) {
+		if ev.Resync {
+			facts[fact{kind: "resync"}] = true
+		}
+		if ev.GitChanged {
+			facts[fact{kind: "git"}] = true
+		}
+		for _, change := range ev.Changes {
+			facts[fact{"changed", change.RootID, change.Path}] = true
+			if change.FromPath != "" {
+				facts[fact{"left", change.FromRootID, change.FromPath}] = true
+			}
+		}
+	}
+	for _, first := range sent {
+		for _, second := range sent {
+			hub := events.NewMemoryHub()
+			delivered, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Viewer: testutil.HostOwner()})
+			testutil.FailErr(t, "subscribe", err)
+			want, got := map[fact]bool{}, map[fact]bool{}
+			for _, ev := range []api.SourceChangesEvent{first, second} {
+				learn(want, ev)
+				key := events.PublishKey{Project: ev.ProjectID, Facet: sourceChangesFacet(ev)}
+				testutil.FailErr(t, "publish", hub.Publish(t.Context(), api.EventTopicSourceChanged, key, ev))
+			}
+			hub.FlushDebounced()
+			unsubscribe()
+			for envelope := range delivered {
+				var ev api.SourceChangesEvent
+				testutil.FailErr(t, "decode", json.Unmarshal(envelope.Data, &ev))
+				learn(got, ev)
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("sent %+v then %+v: subscriber learned %v, want %v", first, second, got, want)
+			}
+		}
+	}
+}
+
+// Every field of a source event either tells two events apart in the merge key
+// or is declared here as one whose latest value replaces the earlier ones.
+func TestEverySourceEventFieldSurvivesAMerge(t *testing.T) {
+	latestWins := map[string]bool{
+		"Op": true, "Origin": true, "IsDir": true, "SessionID": true, "WorkerID": true,
+		"Turn": true, "ToolCallID": true, "AfterSHA256": true, "ChangedAt": true,
+	}
+	event := func() *api.SourceChangesEvent {
+		return &api.SourceChangesEvent{
+			ProjectID: "project", WorkspaceID: "workspace", WorkspaceKind: api.SourceWorkspaceKindProject,
+			Changes: []api.SourceChange{{RootID: "root", Path: "to.go", FromRootID: "from", FromPath: "from.go"}},
+		}
+	}
+	mergeKey := func(ev *api.SourceChangesEvent) events.PublishKey {
+		return events.PublishKey{Project: ev.ProjectID, Facet: sourceChangesFacet(*ev)}
+	}
+	random := rand.New(rand.NewSource(1))
+	for _, part := range []func(*api.SourceChangesEvent) reflect.Value{
+		func(ev *api.SourceChangesEvent) reflect.Value { return reflect.ValueOf(ev).Elem() },
+		func(ev *api.SourceChangesEvent) reflect.Value { return reflect.ValueOf(&ev.Changes[0]).Elem() },
+	} {
+		fields := part(event()).Type()
+		for i := range fields.NumField() {
+			field := fields.Field(i)
+			if field.Type == reflect.TypeFor[[]api.SourceChange]() {
+				continue // The second part goes through the fields of a change.
+			}
+			if latestWins[field.Name] {
+				delete(latestWins, field.Name)
+				continue
+			}
+			changed := event()
+			value := part(changed).Field(i)
+			for before := value.Interface(); reflect.DeepEqual(value.Interface(), before); {
+				other, ok := quick.Value(field.Type, random)
+				if !ok {
+					t.Fatalf("no other value for %s.%s", fields.Name(), field.Name)
+				}
+				value.Set(other)
+			}
+			if mergeKey(changed) == mergeKey(event()) {
+				t.Errorf("%s.%s is lost when a later event replaces an earlier one", fields.Name(), field.Name)
+			}
+		}
+	}
+	if len(latestWins) != 0 {
+		t.Errorf("a source event has no fields %v", latestWins)
 	}
 }
 
