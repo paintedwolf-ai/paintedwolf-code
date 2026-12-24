@@ -1,16 +1,10 @@
 package cadence
 
 import (
-	"context"
-	"os"
-	"path/filepath"
-	"slices"
 	"testing"
-	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Wherever an attachment stops, the scanners it stored get their baseline from
@@ -39,68 +33,13 @@ func TestAttachmentStoppedAfterAnyWriteStillScansTheNextChange(t *testing.T) {
 			continue
 		}
 		stored = true
-		restarted := New(scanbase.NewSQLStore(store.DB()), cadence.Coordinator, cadence.Registry, cadence.Settings, cadence.Gates, cadence.Triggers)
-		restarted.Scopes, restarted.Now = cadence.Scopes, clock.Now
 		clock.Advance(scanbase.DispatchClaimTTL)
-		restarted.Tick(t.Context())
+		restarted, store := restartCadence(t, cadence, store)
+		requireWorkDue(t, store, canonical, "restart")
 		requireNextChangeScanned(t, restarted, store, clock, dir)
 	}
 	if !stored {
 		t.Fatal("no stop left a stored scanner")
-	}
-}
-
-// The first caller to see a root stores its scanners; each owes its baseline
-// whether or not the attachment has asked for it yet.
-func TestScannersOweTheirBaselineWhoeverStoresThem(t *testing.T) {
-	for name, first := range map[string]func(context.Context, *Service, string) error{
-		"inventory": func(ctx context.Context, c *Service, dir string) error { return c.NoteTree(ctx, dir, 1) },
-		"write": func(ctx context.Context, c *Service, dir string) error {
-			return noteCadenceWrites(ctx, c, dir, []string{"main.go"})
-		},
-		"pass over one scanner": func(ctx context.Context, c *Service, dir string) error {
-			_, err := c.RequestFull(ctx, dir, []string{"lycaon-sast"}, api.ScanTriggerManual, scanbase.FullScanContext{})
-			return err
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			clock := newTestClock()
-			cadence, store := newTestCadence(t, clock)
-			dir := t.TempDir()
-			seedNonEmptyProject(t, dir)
-			testutil.FailErr(t, "store scanners", first(t.Context(), cadence, dir))
-			cadence.Tick(t.Context())
-			completeCadenceScans(t, cadence, store)
-			requireNextChangeScanned(t, cadence, store, clock, dir)
-		})
-	}
-}
-
-func requireNextChangeScanned(t *testing.T, cadence *Service, store *scanbase.SQLStore, clock *testClock, dir string) {
-	t.Helper()
-	ctx := t.Context()
-	canonical, err := scanbase.CanonicalPath(dir)
-	testutil.FailErr(t, "canonical root", err)
-	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "next.go"), []byte("package main\n"), 0o600))
-	testutil.FailErr(t, "note change", noteCadenceWrites(ctx, cadence, dir, []string{"next.go"}))
-	clock.Advance(time.Minute)
-	cadence.Tick(ctx)
-	scans, err := store.Reads.ListByCanonicalPath(ctx, canonical)
-	testutil.FailErr(t, "read scans", err)
-	var scanned []string
-	for _, scan := range scans {
-		if slices.Equal(scan.TargetPaths, []string{"next.go"}) {
-			scanned = append(scanned, scan.ScannerID)
-		}
-	}
-	slices.Sort(scanned)
-	var selected []string
-	for _, scanner := range scanbase.ListSelectedScanners(ctx, cadence.Registry, canonical) {
-		selected = append(selected, scanner.ID)
-	}
-	slices.Sort(selected)
-	if !slices.Equal(scanned, selected) {
-		t.Fatalf("the next change was scanned by %v, want %v", scanned, selected)
 	}
 }
 
