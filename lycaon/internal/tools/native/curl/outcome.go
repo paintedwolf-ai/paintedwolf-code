@@ -151,6 +151,9 @@ func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult
 	stop, subject := policycode.CommandOperandInvalid, inv.opts.url
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		stop = reject.Code
+		if path, ok := reject.Data["path"].(string); ok && path != "" {
+			subject = path
+		}
 	}
 	var pathErr *projectpaths.PathError
 	if errors.As(err, &pathErr) {
