@@ -28,7 +28,7 @@ type Owed struct {
 	Results  *workeroutcomes.Results
 	Digests  *workeroutcomes.Digests
 	// Task reads the settled job.
-	Task func(jobID string) (*api.WorkerTask, bool)
+	Task func(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	Scan func(ctx context.Context, scanID string) (*api.CodeScan, error)
 	// Command describes one ended attempt of a command.
 	Command func(ctx context.Context, sessionID, handle string, attempt int) (processcontrol.EndedCommand, error)
@@ -64,7 +64,7 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		var result loopwake.OwedResult
 		switch row.Kind {
 		case owedresults.KindWorkerQuestion:
-			result = o.questionStands(ctx, sessionID, row)
+			result, err = o.questionStands(ctx, sessionID, row)
 		case owedresults.KindWorkerResult:
 			result, err = o.workerStands(ctx, sessionID, row, standings[row.SourceID])
 		case owedresults.KindScan:
@@ -85,19 +85,20 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 // host finished its own steps for a job, their end asks again.
 func openToAct(row owedresults.Row) bool { return row.StartsTurn && row.OutcomeHandled }
 
-func (o *Owed) questionStands(ctx context.Context, sessionID string, row owedresults.Row) loopwake.OwedResult {
+func (o *Owed) questionStands(ctx context.Context, sessionID string, row owedresults.Row) (loopwake.OwedResult, error) {
 	result := loopwake.OwedResult{Wake: anchor.WorkerTaskFinished, Subject: row.SourceID}
-	if openToAct(row) {
-		result.EndsWait, result.StartsTurn = true, true
-		result.Env = o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID)
+	if !openToAct(row) {
+		return result, nil
 	}
-	return result
+	env, err := o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID)
+	result.EndsWait, result.StartsTurn, result.Env = true, true, env
+	return result, err
 }
 
 // workerStands reads what a finished result does from its standing. A job that
 // runs again has none yet; its next finish asks.
 func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresults.Row, standing workerstate.ResultStanding) (loopwake.OwedResult, error) {
-	task, err := o.task(row.SourceID)
+	task, err := o.task(ctx, row.SourceID)
 	if err != nil {
 		return loopwake.OwedResult{}, err
 	}
@@ -142,7 +143,7 @@ func (o *Owed) scanStands(ctx context.Context, row owedresults.Row) (loopwake.Ow
 }
 
 func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
-	task, err := o.task(entry.SourceID)
+	task, err := o.task(ctx, entry.SourceID)
 	if err != nil {
 		return guidancedelivery.OwedNotice{}, err
 	}
@@ -168,7 +169,9 @@ func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidan
 		notice.Envelope = anchor.Envelope{Subject: strings.TrimSpace(task.LegID), CompletedAt: task.CompletedAt}
 		return notice, nil
 	}
-	notice.Envelope = o.Results.EnvelopeForTerminal(ctx, sessionID, entry.SourceID)
+	if notice.Envelope, err = o.Results.EnvelopeForTerminal(ctx, sessionID, entry.SourceID); err != nil {
+		return guidancedelivery.OwedNotice{}, err
+	}
 	notice.Envelope.WorkerAttempt = int(entry.Attempt)
 	notice.WorkerJob, notice.DecisionPending = entry.SourceID, seen.Facts.DecisionPending
 	notice.Worker = &kick.WorkerObservation{Attempt: seen.Attempt, Decision: seen.Decision}
@@ -242,11 +245,14 @@ func commandReports(commands []processcontrol.EndedCommand, cut int) []string {
 	return reports
 }
 
-func (o *Owed) task(jobID string) (*api.WorkerTask, error) {
+func (o *Owed) task(ctx context.Context, jobID string) (*api.WorkerTask, error) {
 	if o.Task == nil {
 		return nil, fmt.Errorf("owed worker result %s: worker jobs unavailable", jobID)
 	}
-	task, ok := o.Task(jobID)
+	task, ok, err := o.Task(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("owed worker result %s: %w", jobID, err)
+	}
 	if !ok || task == nil {
 		return nil, fmt.Errorf("owed worker result %s: job not found", jobID)
 	}

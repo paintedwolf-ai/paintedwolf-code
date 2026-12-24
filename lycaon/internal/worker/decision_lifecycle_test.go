@@ -68,7 +68,8 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue.reads, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
 	checkNotice := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
 		t.Helper()
-		env := results.EnvelopeForTerminal(ctx, held.ParentSessionID, held.ID)
+		env, err := results.EnvelopeForTerminal(ctx, held.ParentSessionID, held.ID)
+		testutil.FailErr(t, "read the worker's envelope", err)
 		if env.Subject != held.ID || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
 			t.Fatalf("attempt %d guidance = %+v", claim.Attempt, env)
 		}

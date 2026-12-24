@@ -43,8 +43,8 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	}
 	var task *api.WorkerTask
 	if strings.TrimSpace(in.JobID) != "" && m.tasks != nil {
-		if loaded, ok := m.tasks.Get(in.JobID); ok && loaded != nil {
-			task = loaded
+		if task, _, err = m.tasks.ReadTask(ctx, in.JobID); err != nil {
+			return "", fmt.Errorf("load summarized worker job: %w", err)
 		}
 	}
 	report := in.Report

@@ -455,8 +455,7 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, i
 
 // TxWorkerCycleIsIdle evaluates the authoritative worker-cycle idle fact inside
 // tx, matching ParentSessionWorkerCycleIdle: a coordinator session is idle when
-// it has no pending/running worker jobs and no terminal or needs_decision jobs
-// whose outcome delivery is still unacknowledged in worker_outcome_deliveries.
+// every worker job has ended and its outcome was delivered.
 func TxWorkerCycleIsIdle(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
 	if tx == nil {
 		return false, errors.New("workeroutcomes: read transaction required")
@@ -465,30 +464,28 @@ func TxWorkerCycleIsIdle(ctx context.Context, tx *sql.Tx, sessionID string) (boo
 	if sessionID == "" {
 		return true, nil
 	}
-	var busy int
-	err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(*)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT j.status, EXISTS (SELECT 1 FROM worker_outcome_deliveries d WHERE d.worker_job_id = j.id)
 		FROM worker_jobs j
-		WHERE j.parent_session_id = ?
-		  AND (
-		    j.status IN ('pending', 'running')
-		    OR (
-		      (
-		        j.status IN ('complete', 'failed', 'canceled')
-		        OR (j.status = 'held' AND json_extract(j.result_json, '$.status') = 'needs_decision')
-		      )
-		      AND NOT EXISTS (
-		        SELECT 1 FROM worker_outcome_deliveries d
-		        WHERE d.worker_job_id = j.id
-		      )
-		    )
-		  )`,
+		WHERE j.parent_session_id = ?`,
 		sessionID,
-	).Scan(&busy)
+	)
 	if err != nil {
 		return false, err
 	}
-	return busy == 0, nil
+	defer func() { _ = rows.Close() }()
+	idle := true
+	for rows.Next() {
+		var status string
+		var delivered bool
+		if err := rows.Scan(&status, &delivered); err != nil {
+			return false, err
+		}
+		if !api.WorkerStatus(status).IsTerminal() || !delivered {
+			idle = false
+		}
+	}
+	return idle, rows.Err()
 }
 
 // HasWakeablePendingOverlay reports whether any worker with no round running or

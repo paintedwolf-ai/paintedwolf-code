@@ -59,9 +59,6 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_denied"] = true
 	case shell.Admission:
 		data["database_admission"] = true
-		if name, ok := shell.RecordsReservedName(err); ok {
-			data["records_reserved_name"] = name
-		}
 	case shell.Execution:
 		data["database_execution"] = true
 	case shell.Interrupted:

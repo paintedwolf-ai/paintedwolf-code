@@ -15,7 +15,7 @@ func TestTerminalSettlementDoesNotOpenProtectedInput(t *testing.T) {
 	ctx := t.Context()
 	sess, err := s.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	run, err := s.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: `{"text":"fixture"}`})
+	run, err := s.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: `{"text":"fixture"}`, SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, s.DB(), sess.ID, string(TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	var sealed string
 	testutil.FailErr(t, "read sealed input", s.core.db.QueryRowContext(ctx, "SELECT input_json FROM turns WHERE id=?", run.Turn.ID).Scan(&sealed))

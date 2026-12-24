@@ -32,7 +32,7 @@ func TestPromptLoopResponseAdmissionStopsBeforeAnotherRequest(t *testing.T) {
 	session, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project")
 	testutil.FailErr(t, "create session", err)
 	testutil.FailErr(t, "configure response allowance", messages.Turns.ConfigureModelLimit(ctx, session.ID, 1))
-	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: session.ID, ProjectID: session.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, messages.DB(), session.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "admit user turn", err)
 	client := &softStopSequenceLLM{completions: []*modelcall.Completion{
 		{ToolCalls: []api.ToolCall{{Name: "read", ID: "read", Args: map[string]any{"path": "a"}}}},
@@ -64,7 +64,7 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 	messages := store.NewSQL(db)
 	sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
+	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}", SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, messages.DB(), sess.ID, string(store.TurnOriginUser))}})
 	testutil.FailErr(t, "begin turn", err)
 	gateOpen := true
 	registry := toolstest.NewRegistry()
@@ -295,6 +295,7 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 	}
 	execution, err := messages.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, messages.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 

@@ -67,7 +67,15 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
 		}
 		if id == roundNotice {
-			return m.rounds != nil && !m.rounds.RoundRunning(subject)
+			if m.rounds == nil {
+				return false
+			}
+			running, err := m.rounds.RoundRunning(ctx, subject)
+			if err != nil {
+				slog.WarnContext(ctx, "keep a round notice whose job could not be read", "session_id", sessionID, "job_id", subject, "error", err)
+				return false
+			}
+			return !running
 		}
 		if id != feedbackPending {
 			return false

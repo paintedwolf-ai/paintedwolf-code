@@ -60,7 +60,7 @@ func (m *Service) PresentOwed(kind owedresults.Kind, present OwedPresenter) {
 }
 
 // SetOwedResults sets the database holding the owed rows.
-func (m *Service) SetOwedResults(database *sql.DB) { m.owed = database }
+func (m *Service) SetOwedResults(database db.Handle) { m.owed = database }
 
 // JobOwed reports whether the session was ever owed the job's result.
 func (m *Service) JobOwed(ctx context.Context, sessionID, jobID string) (bool, error) {

@@ -38,16 +38,16 @@ func (*outcomeCountRecorder) OnWorkerFailed(context.Context, string, error) erro
 
 type noTaskSessions struct{ *proofCountSessions }
 
-func (*noTaskSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return workeroutcomes.SummaryInput{}, false
+func (*noTaskSessions) TaskByID(_ context.Context, _ string) (workeroutcomes.SummaryInput, bool, error) {
+	return workeroutcomes.SummaryInput{}, false, nil
 }
 
-func (s *proofCountSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
+func (s *proofCountSessions) TaskByID(_ context.Context, _ string) (workeroutcomes.SummaryInput, bool, error) {
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: "parent-1",
 		LegID:           "",
 		DelegationID:    "",
-	}, true
+	}, true, nil
 }
 
 func (*proofCountSessions) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, result api.WorkerResult) (string, error) {
@@ -167,12 +167,12 @@ type legSessions struct {
 	legID string
 }
 
-func (s *legSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
+func (s *legSessions) TaskByID(_ context.Context, _ string) (workeroutcomes.SummaryInput, bool, error) {
 	return workeroutcomes.SummaryInput{
 		ParentSessionID: "parent-1",
 		LegID:           s.legID,
 		DelegationID:    "dep-1",
-	}, true
+	}, true, nil
 }
 
 type partWakeBridgeMock struct {
@@ -182,9 +182,9 @@ type partWakeBridgeMock struct {
 	projectedJob []string
 }
 
-func (m *partWakeBridgeMock) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (m *partWakeBridgeMock) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := m.tasks[jobID]
-	return task, ok
+	return task, ok, nil
 }
 func (m *partWakeBridgeMock) ProjectResult(_ context.Context, task workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
 	m.mu.Lock()
@@ -291,8 +291,8 @@ type stubWorkerWatchResultProjection struct {
 	task workeroutcomes.SummaryInput
 }
 
-func (s stubWorkerWatchResultProjection) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return s.task, true
+func (s stubWorkerWatchResultProjection) TaskByID(_ context.Context, _ string) (workeroutcomes.SummaryInput, bool, error) {
+	return s.task, true, nil
 }
 
 func (s stubWorkerWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
