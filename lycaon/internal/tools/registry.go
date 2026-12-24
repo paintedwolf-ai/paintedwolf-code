@@ -356,6 +356,8 @@ type InvocationFiles struct {
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
 	Databases *workspace.Frame `json:"-"`
+	// DatabasesUnread is why Databases was not read. It is nil when there are none.
+	DatabasesUnread error `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
@@ -492,7 +494,7 @@ type InvocationEffects struct {
 	// DatabaseLimits collects files that this program's completed database
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
-	DatabaseLimits *DatabaseLimits
+	DatabaseLimits *workspace.StatementLimits
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter

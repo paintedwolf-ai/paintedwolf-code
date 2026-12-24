@@ -34,53 +34,35 @@ func (d *document) documentName(i int) (string, string) {
 	return "", ""
 }
 
-// Resolve the syntax bearing a selected label. Keep delimiters and attribute
-// quoting intact by editing only the original identifier bytes.
-func (q *selection) editLabel(b binding, old, name string) bool {
-	d := b.doc
-	i := b.index
-	if d.unit.file.Lang == "xml" && d.unit.nodes[i].Kind == "AttValue" {
-		i = d.unit.first[d.unit.nodes[i].Parent]
-	}
-	if d.unit.file.Lang == "proto" && d.unit.nodes[i].Kind == "message" {
-		if d.unit.nodes[i].Parent != 0 {
-			return false
+// labelPlace leaves out the quotes and prefixes around a declared label.
+func (d *document) labelPlace(i int, name string) place {
+	n, lead := d.unit.nodes[i], ""
+	switch {
+	case d.unit.file.Lang == "xml" && n.Kind == "AttValue":
+		i, lead = d.unit.first[n.Parent], "xmlns:"
+	case d.unit.file.Lang == "proto" && n.Kind == "message":
+		if n.Parent != 0 {
+			return place{}
 		}
 		i = d.unit.first[i]
-	}
-	if d.unit.nodes[i].Kind == "pair" {
+	case n.Kind == "pair":
 		i = d.unit.field(i, "key")
 	}
-	if i <= 0 {
-		return false
-	}
-	raw := d.unit.raw(i)
-	if raw == old {
-		return q.edit(d, i, old, name, b.id())
-	}
-	var offset int
+	return d.unit.spelled(i, name, lead)
+}
+
+// usePlace finds a label's name in a reference, which may qualify it.
+func (d *document) usePlace(i int, name string) place {
+	raw, at := d.unit.raw(i), d.unit.whole(i)
 	switch {
-	case d.unit.file.Lang == "xml" && raw == "xmlns:"+old:
-		offset = len("xmlns:")
-	case d.unit.file.Lang == "xml" && strings.HasPrefix(raw, old+":"):
-		offset = 0
-	case d.unit.file.Lang == "proto" && strings.HasSuffix(raw, "."+old):
-		offset = len(raw) - len(old)
-	case raw == "--from="+old:
-		offset = len("--from=")
-	case raw == "\""+old+"\"" || raw == "'"+old+"'":
-		offset = 1
-	default:
-		return false
+	case d.unit.file.Lang == "xml" && strings.HasPrefix(raw, name+":"):
+		at.end = at.start + len(name)
+		return at
+	case d.unit.file.Lang == "proto" && strings.HasSuffix(raw, "."+name):
+		at.start = at.end - len(name)
+		return at
 	}
-	if !q.edit(d, i, raw, name, b.id()) {
-		return false
-	}
-	h := &q.hunks[len(q.hunks)-1]
-	h.Start += offset
-	h.End = h.Start + len(old)
-	h.Original = old
-	return true
+	return d.unit.spelled(i, name, "--from=")
 }
 
 func (q *selection) renameLabel(b binding, name string) bool {
@@ -102,14 +84,15 @@ func (q *selection) renameLabel(b binding, name string) bool {
 			return false
 		}
 	}
-	if !q.editLabel(b, b.name, name) {
+	if !q.edit(d, b.at, b.name, name, b.id()) {
 		return false
 	}
 	for id, target := range q.refs {
 		if target.id() != b.id() {
 			continue
 		}
-		if !q.editLabel(q.nodes[id], b.name, name) {
+		use := q.nodes[id]
+		if !q.edit(use.doc, use.doc.usePlace(use.index, b.name), b.name, name, use.id()) {
 			return false
 		}
 	}

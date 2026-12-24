@@ -112,7 +112,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 			return err
 		}
 		if s.store.generations["main"] != expectedGeneration {
-			return errors.New("stale import generation")
+			return fail(Stale, "stale import generation")
 		}
 		release, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, ImageBytes+1)
 		if err != nil {
@@ -126,10 +126,10 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		}
 		b = b[:n]
 		if !t.Verified(b, key) {
-			return errors.New("unverified transfer")
+			return fail(Admission, "unverified transfer")
 		}
 		if s.store.policy.Reserved(t.Table) {
-			return errors.New("reserved destination")
+			return fail(Unsupported, "reserved destination")
 		}
 		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Tag, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(t.Table)}: true}}
 		releaseImage, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(2*len(b)))
@@ -143,14 +143,14 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 				return err
 			}
 			if m.RootID != t.RootID || m.Generation != t.Generation || admit.Fold(m.Table) != admit.Fold(t.Table) {
-				return errors.New("transfer scope mismatch")
+				return fail(Stale, "transfer scope mismatch")
 			}
 			var collision bool
 			if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", m.Table).Scan(&collision); err != nil {
 				return err
 			}
 			if collision {
-				return errors.New("transfer destination unavailable")
+				return fail(Unsupported, "transfer destination unavailable")
 			}
 			if _, err := s.beginWrite(ctx, p, deps); err != nil {
 				return err
@@ -213,7 +213,7 @@ func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *s
 	}
 	defer func() { err = errors.Join(err, s.close(ctx)) }()
 	if s.store.policy.ReadOnly {
-		return result, errors.New("read-only database")
+		return result, fail(ReadOnly, "read-only database")
 	}
 	err = sqlconn.Meter(ctx, s.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, s) })
 	return s.result, err

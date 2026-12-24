@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -91,6 +92,10 @@ func (f *Folders) SessionAreasFor(ctx context.Context, sessionID string) (projec
 
 // Remove deletes the folders of the given sessions. A missing folder is not an error.
 func (f *Folders) Remove(sessionIDs ...string) error {
+	return f.remove(workAreaParents, sessionIDs...)
+}
+
+func (f *Folders) remove(parents []string, sessionIDs ...string) error {
 	var errs []error
 	for _, session := range sessionIDs {
 		id, err := f.sessionID(session)
@@ -99,7 +104,7 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			continue
 		}
 		var finish func(bool) error
-		if f.releaseDatabase != nil {
+		if f.releaseDatabase != nil && slices.Contains(parents, enginepaths.SessionDatabaseDirName) {
 			finish, err = f.releaseDatabase(id)
 			if err != nil {
 				errs = append(errs, err)
@@ -107,7 +112,7 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			}
 		}
 		success := true
-		for _, parent := range workAreaParents {
+		for _, parent := range parents {
 			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
 			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
 			if err == nil {
@@ -131,11 +136,11 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 // the session is in use; release ends the claim.
 type Hold func(sessionID string) (release func(), ok bool)
 
-// Reclaim removes the folder of every session hold claims and keeps the
-// folders of sessions in use. It returns the ids it kept.
-func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
+// Reclaim removes one area of every session hold claims and keeps the area of
+// sessions in use. It returns the ids it kept.
+func (f *Folders) Reclaim(ctx context.Context, area Area, hold Hold) ([]string, error) {
 	names := map[string]bool{}
-	for _, parent := range workAreaParents {
+	for _, parent := range area.parents() {
 		root := filepath.Join(f.stateRoot, parent)
 		entries, err := os.ReadDir(root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -164,7 +169,7 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 			kept = append(kept, name)
 			continue
 		}
-		err := f.Remove(name)
+		err := f.remove(area.parents(), name)
 		release()
 		if err != nil {
 			errs = append(errs, err)
@@ -173,10 +178,10 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	return kept, errors.Join(errs...)
 }
 
-// Inventory reports whether any session work area holds a file and the bytes
+// Inventory reports whether an area of any session holds a file and the bytes
 // its files occupy. Empty folders are not content.
-func (f *Folders) Inventory(ctx context.Context) (present bool, bytes int64, err error) {
-	for _, parent := range workAreaParents {
+func (f *Folders) Inventory(ctx context.Context, area Area) (present bool, bytes int64, err error) {
+	for _, parent := range area.parents() {
 		root := filepath.Join(f.stateRoot, parent)
 		err = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
 			if errors.Is(walkErr, fs.ErrNotExist) {

@@ -192,15 +192,16 @@ func archivedManifestUnit(id string) bool {
 }
 
 type bindingDoc struct {
-	On         string            `yaml:"on"`
-	Selector   Selector          `yaml:"selector"`
-	Effect     string            `yaml:"effect"`
-	When       string            `yaml:"when"`
-	Render     string            `yaml:"render"`
-	HintCode   string            `yaml:"hint_code"`
-	Tier       string            `yaml:"tier"`
-	Parts      string            `yaml:"parts"`
-	Invariants BindingInvariants `yaml:"invariants"`
+	On           string            `yaml:"on"`
+	Selector     Selector          `yaml:"selector"`
+	Effect       string            `yaml:"effect"`
+	When         string            `yaml:"when"`
+	Render       string            `yaml:"render"`
+	HintCode     string            `yaml:"hint_code"`
+	Tier         string            `yaml:"tier"`
+	Parts        string            `yaml:"parts"`
+	CurrentRoots bool              `yaml:"current_roots"`
+	Invariants   BindingInvariants `yaml:"invariants"`
 }
 
 func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
@@ -229,7 +230,7 @@ func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
 		Tier:       tier,
 		Invariants: doc.Invariants,
 	}
-	if err := b.setLayout(doc.Parts); err != nil {
+	if err := b.setTemplate(doc.Parts, doc.CurrentRoots); err != nil {
 		return nil, err
 	}
 	if r.loader != nil && b.When != "" {

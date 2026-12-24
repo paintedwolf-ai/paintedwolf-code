@@ -440,8 +440,7 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	Databases     func(context.Context, string) (Databases, error)
-	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Databases DatabaseAccess
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -534,16 +533,16 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 		return s.PackageHelp(), ctx.Err()
 	}
 	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], pythonruntime.DatabaseModule) || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
 		return ordinary, ctx.Err()
 	}
 	// A refused or revoked optional frame must not suppress ordinary
 	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
-	d, err := req.Databases(ctx, execID)
+	d, err := req.Databases.Open(ctx, execID)
 	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
 		return ordinary, ctx.Err()
 	}
-	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0])
+	text, err := req.Databases.Help(ctx, d.Namespace, d.Order[0])
 	if err != nil {
 		return "", err
 	}
@@ -746,28 +745,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	var workspace *workspaceDevice
-	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {
-		if access, err := req.Databases(execCtx, execID); err == nil {
-			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
-				workspace = &workspaceDevice{session: session}
-				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
-				inv.DatabaseNamespace = session.access.Namespace
-				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
-			}
-		}
-	}
+	workspace := s.attachWorkspace(execCtx, req, &inv, stopLatch, observer)
 	startedAt := s.clock.Now().UTC()
-	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
+	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
-		if workspace != nil {
-			defer func() {
-				if closeErr := workspace.close(); closeErr != nil {
-					runErr = errors.Join(runErr, closeErr)
-				}
-			}()
-		}
-		return s.runtime.Execute(execCtx, inv)
+		return s.runWithWorkspace(execCtx, inv, workspace)
 	}()
 	if err != nil {
 		return nil, err

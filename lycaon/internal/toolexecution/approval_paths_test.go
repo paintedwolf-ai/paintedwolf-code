@@ -584,9 +584,11 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 	})
 }
 
+// A standalone tool's arguments never name approval targets, whatever a model
+// puts in the field its host uses for bound paths.
 func TestApprovalNativeTargetOrigin(t *testing.T) {
 	boundary := &Boundary{Metadata: &Metadata{}}
-	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r", Label: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r"}, Invocation: tools.InvocationOperation{PathArguments: []string{"path"}}}
+	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r", Label: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r"}, Invocation: tools.Invocation{PathArguments: approvalCatalog(t).Tools["view_image"].PathArguments}}
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "load standard approvals", err)
 	defer store.Close()
@@ -595,11 +597,11 @@ func TestApprovalNativeTargetOrigin(t *testing.T) {
 	fake := map[string]any{"read": []any{}, "write": []any{}}
 	for _, value := range []any{nil, false, map[string]any{}, fake, map[string]any{"read": []any{tc.ActiveRootPath()}}} {
 		args := map[string]any{"path": outside, "path_targets": value}
-		eval := boundary.preInvokePolicyContext("list_dir", "fixture", args, tc, confine.Request{})
+		eval := boundary.preInvokePolicyContext("view_image", "fixture", args, tc, confine.Request{})
 		action := proposedActionFromPolicy(eval)
 		inv := action.Invocation
 		result, err := gate.Evaluate(t.Context(), action)
-		testutil.FailErr(t, "review outside listing", err)
+		testutil.FailErr(t, "review outside read", err)
 		if inv.NativePathTargets != nil || !slices.Equal(inv.Files, []string{outside}) || result.Gate() != api.GateOutsideRootsRead {
 			t.Fatalf("ordinary path lost for %v targets=%+v files=%v gate=%s", value, inv.NativePathTargets, inv.Files, result.Gate())
 		}

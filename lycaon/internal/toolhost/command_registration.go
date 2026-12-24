@@ -393,8 +393,7 @@ func buildPortablePythonRequest(
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
-		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
-		WorkspaceHelp:      renderWorkspaceHelp,
+		Databases:          portablepython.DatabaseAccess{Open: pythonDatabases(ctx, boundary, tc, roots, initiatingTool), Help: renderWorkspaceHelp},
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,

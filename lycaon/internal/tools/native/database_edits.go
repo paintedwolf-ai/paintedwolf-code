@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type databaseEdit struct {
@@ -100,7 +101,10 @@ func (e ExecutionRevisions) databaseEdits(ctx context.Context, tc tools.ToolCont
 		items = append(items, d)
 		var err error
 		d.path, d.original, d.pin, err = e.databaseBase(ctx, tc, entry, h[0])
-		if err != nil || databaseRevision(d.pin) != base {
+		if err != nil {
+			return nil, err
+		}
+		if databaseRevision(d.pin) != base {
 			return nil, workspace.ErrStale
 		}
 		size := int64(len(d.original.Content))
@@ -145,7 +149,10 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 		d.editor = owner
 		d.edit = tools.EditorDocumentEdit{RetainDraft: doc.Dirty, DocumentID: doc.ID, ExpectedRevision: d.pin.DocumentRevision, ReviewedRevision: d.pin.DocumentRevision, Content: d.proposed, OperationID: uuid.NewString(), SessionID: tc.Identity.SessionID, Turn: tc.Identity.UserTurn, ToolCallID: tc.Identity.ToolCallID, ToolName: "command", Pin: &tools.EditorDocumentPin{Revision: d.pin.DocumentRevision, BaseSHA256: d.pin.DiskSHA256, Absent: doc.Absent}}
 		previews, err := owner.PreviewAgentEdits(ctx, tc.Identity.ProjectID, []tools.EditorDocumentEdit{d.edit})
-		if err != nil || len(previews) != 1 || previews[0].Before.ID != doc.ID || previews[0].Before.Revision != d.pin.DocumentRevision {
+		if err != nil && !conflictsWithPin(err) {
+			return err
+		}
+		if len(previews) != 1 || previews[0].Before.ID != doc.ID || previews[0].Before.Revision != d.pin.DocumentRevision {
 			return workspace.ErrStale
 		}
 		d.change = editorFileChange(tc, d.path, previews[0])
@@ -159,7 +166,7 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 		return err
 	}
 	d.disk = raw
-	mutation := agentMutation{AbsPath: d.path.Abs, Op: "write", Before: d.original.Disk.RawBytes(), After: raw, BeforeSHA256: d.pin.DiskSHA256}
+	mutation := agentMutation{AbsPath: d.path.Abs, Op: api.SourceChangeOpWrite, Before: d.original.Disk.RawBytes(), After: raw, BeforeSHA256: d.pin.DiskSHA256}
 	mutation.AfterSHA256 = hashExistingBytes(raw)
 	d.change = tools.FileChange{Preview: agentMutationPreview(tc, mutation, d.path.EffectLocation(), fseffect.Location{}), Path: d.path.Abs}
 	return nil

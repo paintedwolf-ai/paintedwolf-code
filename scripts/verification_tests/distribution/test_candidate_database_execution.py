@@ -37,7 +37,8 @@ class CandidateDatabaseTests(unittest.TestCase):
                     root = Path(directory).resolve()
                     self.fixture(root, target, mac)
                     env = {**os.environ, "PATH": str(root / "tools") + os.pathsep + os.environ["PATH"],
-                           "RUNNER_TEMP": str(root), "GITHUB_ACTIONS": "true", "GITHUB_JOB": job,
+                           "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(root),
+                           "GITHUB_ACTIONS": "true", "GITHUB_JOB": job,
                            "GOMAXPROCS": "3", "GO_TEST_P": "2", "GOFLAGS": "-p=50",
                            "PACKAGE_EXTENSIONS": ",".join(row["package_extensions"]), "GH_TOKEN": "forbidden"}
                     for changes, expected in (({}, 31), ({"GITHUB_ACTIONS": ""}, 32), ({"GITHUB_JOB": "other"}, 32)):

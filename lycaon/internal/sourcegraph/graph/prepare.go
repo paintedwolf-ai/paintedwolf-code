@@ -10,8 +10,8 @@ import (
 
 // A lease pins each unit once. Later statements derive only newly requested
 // rows from those units. Older exported slices are never reused as builders.
-func (s *Source) analyze(ctx context.Context, want demand, prefix string, navigation *callIndex) error {
-	if navigation == nil && s.live != nil && !s.live.answers(want, prefix) {
+func (s *Source) analyze(ctx context.Context, want demand, prefix string) error {
+	if s.live != nil && !s.live.answers(want, prefix) {
 		// A differently scoped analysis spends the budget differently, so
 		// reusing it would make one statement's rows depend on earlier ones.
 		switch {
@@ -25,7 +25,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	}
 	missing := demand{}
 	for _, rel := range semantic {
-		if want[rel] && (navigation != nil || s.live == nil || !s.live.request[rel]) {
+		if want[rel] && (s.live == nil || !s.live.request[rel]) {
 			missing[rel] = true
 		}
 	}
@@ -60,24 +60,8 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 			return err
 		}
 	}
-	if navigation != nil {
-		if err := navigation.declarations(ctx, s, a); err != nil {
-			return err
-		}
-		a.navigation = navigation
-	}
 	if err := a.resolve(ctx); err != nil {
 		return err
-	}
-	if navigation != nil {
-		a.navigation = nil
-		navigation.admit = nil
-		if navigation.err != nil {
-			return navigation.err
-		}
-		if err := s.valid(ctx); err != nil {
-			return err
-		}
 	}
 	if prior != nil {
 		a.include(prior)
@@ -242,7 +226,7 @@ func (a *analysis) include(prior *analysis) {
 		}
 	}
 	for _, row := range prior.rows["diagnostics"] {
-		if row[2] != "files" {
+		if row[diagnosticRelation] != "files" {
 			a.rows["diagnostics"] = append(a.rows["diagnostics"], row)
 		}
 	}

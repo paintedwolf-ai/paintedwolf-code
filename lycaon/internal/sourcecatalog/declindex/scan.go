@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
@@ -57,11 +56,11 @@ func scanBatches(
 	batchSize int,
 	maxBytes int64,
 	backgroundWarm bool,
-) (int, uint64, []DeclarationFileError, []string, error) {
+) (int, uint64, []DeclarationFileError, []IncompleteReason, error) {
 	scanned := 0
 	var lastRev uint64
 	var pubErrors []DeclarationFileError
-	var pubReasons []string
+	var pubReasons []IncompleteReason
 
 	scanWorkers := 1
 	recheckWorkers := 1
@@ -75,13 +74,6 @@ func scanBatches(
 	publishChunk := func(updates []fileUpdate) error {
 		if len(updates) == 0 {
 			return nil
-		}
-		if hook := store.beforePublish; hook != nil {
-			paths := make([]string, len(updates))
-			for i, u := range updates {
-				paths[i] = u.path
-			}
-			hook(paths)
 		}
 
 		// Pre-publish retirement/detach check.
@@ -121,7 +113,7 @@ func scanBatches(
 	// Overlap one completed batch's pre-publish recheck and SQLite commit with
 	// the next batch's parallel file scan, preserving strict batch order,
 	// writeMu serialization, retirement/fencing checks, and cancellation recovery.
-	usePipeline := existingEmpty && !backgroundWarm && store.beforePublish == nil && len(stale) > batchSize
+	usePipeline := existingEmpty && !backgroundWarm && len(stale) > batchSize
 	var (
 		pubCh     chan []fileUpdate
 		pubDone   chan error
@@ -144,7 +136,7 @@ func scanBatches(
 			pubDone <- firstErr
 		}()
 	}
-	finishPipeline := func(scanErr error) (int, uint64, []DeclarationFileError, []string, error) {
+	finishPipeline := func(scanErr error) (int, uint64, []DeclarationFileError, []IncompleteReason, error) {
 		if usePipeline {
 			close(pubCh)
 			if pubErr := <-pubDone; pubErr != nil {
@@ -191,15 +183,6 @@ func scanBatches(
 		}
 		if cancelErr != nil {
 			return finishPipeline(cancelErr)
-		}
-		if backgroundWarm && end < len(stale) {
-			timer := time.NewTimer(2 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return scanned, lastRev, pubErrors, pubReasons, ctx.Err()
-			case <-timer.C:
-			}
 		}
 	}
 	return finishPipeline(nil)
@@ -297,14 +280,14 @@ func recheckChunk(
 	pathAllowed func(string, Scope) bool,
 	stampOf func(os.FileInfo) FileStamp,
 	workers int,
-) ([]fileUpdate, []DeclarationFileError, []string) {
+) ([]fileUpdate, []DeclarationFileError, []IncompleteReason) {
 	// Always evaluate caller Admits/AdmitsDir callbacks sequentially on the
 	// calling goroutine so custom callbacks never face unsynchronized concurrency.
 	// Cache only immutable walkPolicy boundary checks per chunk; caller AdmitsDir
 	// and Admits are always re-invoked in ancestor-first order so revocation
 	// between siblings is respected and denied ancestors never expose child paths.
 	recheckErrs := make([]error, len(updates))
-	recheckReasons := make([]string, len(updates))
+	recheckReasons := make([]IncompleteReason, len(updates))
 	fsIndexes := make([]int, 0, len(updates))
 	boundaryCache := make(map[string]bool)
 	for i, u := range updates {
@@ -312,7 +295,7 @@ func recheckChunk(
 			continue
 		}
 		if !callerAdmitsFileWithBoundaryCache(u.path, scope, boundary, admits, admitsDir, pathAllowed, boundaryCache) {
-			recheckReasons[i] = "authority_revoked"
+			recheckReasons[i] = ReasonAuthorityRevoked
 			recheckErrs[i] = errors.New("path no longer admitted before publication")
 			continue
 		}
@@ -346,7 +329,7 @@ func recheckChunk(
 
 	verified := make([]fileUpdate, 0, len(updates))
 	var pubErrors []DeclarationFileError
-	var pubReasons []string
+	var pubReasons []IncompleteReason
 	for i, u := range updates {
 		if recheckErrs[i] != nil {
 			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, Error: recheckErrs[i].Error()})
@@ -361,46 +344,46 @@ func recheckChunk(
 // recheckFileBeforePublish validates that the file still has the exact same
 // filesystem identity (no symlink replacement), unchanged revision (size, mtime,
 // ctime), and remains readable right before SQLite publication.
-func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp) (string, error) {
+func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp) (IncompleteReason, error) {
 	fsPath := filepath.FromSlash(u.path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return "permission_denied", err
+			return ReasonPermissionDenied, err
 		}
 		if isSymlinkOrEscapeErr(err) {
-			return "symlink_or_nonregular", err
+			return ReasonNotRegular, err
 		}
-		return "concurrent_modification", err
+		return ReasonConcurrentModification, err
 	}
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
-		return "symlink_or_nonregular", fmt.Errorf("file replaced by symlink or non-regular entry before publication: %s", u.path)
+		return ReasonNotRegular, fmt.Errorf("file replaced by symlink or non-regular entry before publication: %s", u.path)
 	}
 	if !sameRootFile(u.openedInfo, lstatInfo) {
-		return "concurrent_modification", fmt.Errorf("file identity changed before publication: %s", u.path)
+		return ReasonConcurrentModification, fmt.Errorf("file identity changed before publication: %s", u.path)
 	}
 	// Re-open briefly to verify read permission has not been revoked before
 	// checking ctime/mtime (chmod advances ctime as well as revoking access).
 	f, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return "permission_denied", err
+			return ReasonPermissionDenied, err
 		}
 		if isSymlinkOrEscapeErr(err) {
-			return "symlink_or_nonregular", err
+			return ReasonNotRegular, err
 		}
-		return "concurrent_modification", err
+		return ReasonConcurrentModification, err
 	}
 	fInfo, statErr := f.Stat()
 	_ = f.Close()
 	if statErr != nil {
-		return "concurrent_modification", statErr
+		return ReasonConcurrentModification, statErr
 	}
 	if !fInfo.Mode().IsRegular() {
-		return "symlink_or_nonregular", fmt.Errorf("reopened entry is not a regular file before publication: %s", u.path)
+		return ReasonNotRegular, fmt.Errorf("reopened entry is not a regular file before publication: %s", u.path)
 	}
 	if !os.SameFile(u.openedInfo, fInfo) {
-		return "concurrent_modification", fmt.Errorf("opened identity changed before publication: %s", u.path)
+		return ReasonConcurrentModification, fmt.Errorf("opened identity changed before publication: %s", u.path)
 	}
 	return validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf)
 }
@@ -416,13 +399,13 @@ func validateRecheckedMetadata(
 	lstatInfo os.FileInfo,
 	fInfo os.FileInfo,
 	stampOf func(os.FileInfo) FileStamp,
-) (string, error) {
+) (IncompleteReason, error) {
 	openedStamp := stampOf(openedInfo)
 	if lstatInfo.Size() != readBytes || stampOf(lstatInfo) != openedStamp {
-		return "concurrent_modification", fmt.Errorf("file modified before publication: %s", path)
+		return ReasonConcurrentModification, fmt.Errorf("file modified before publication: %s", path)
 	}
 	if fInfo.Size() != readBytes || stampOf(fInfo) != openedStamp {
-		return "concurrent_modification", fmt.Errorf("reopened file modified before publication: %s", path)
+		return ReasonConcurrentModification, fmt.Errorf("reopened file modified before publication: %s", path)
 	}
 	return "", nil
 }

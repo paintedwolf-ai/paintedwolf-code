@@ -119,6 +119,8 @@ func sentinelClosure(sums map[*types.Func]*errorFlow, sentinel *types.Var, guard
 					}
 					visited[key] = true
 					switch g.selectedAt(decls[fn], callee, decls) {
+					case bypassesGuard:
+						continue
 					case selectsGuard:
 						producers[fn] = true
 						changed = true

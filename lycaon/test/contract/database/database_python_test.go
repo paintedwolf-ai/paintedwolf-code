@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/build"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,11 +26,13 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -59,16 +64,16 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		var renders, checks int
 		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
 			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context) error { checks++; return nil }}, nil
 			},
-			WorkspaceHelp: func(_ context.Context, namespace, basename string) (string, error) {
-				renders++
-				if namespace != variable || basename != name {
-					t.Fatal("help rebound to a different scope")
-				}
-				return witness, nil
-			},
+				Help: func(_ context.Context, namespace, basename string) (string, error) {
+					renders++
+					if namespace != variable || basename != name {
+						t.Fatal("help rebound to a different scope")
+					}
+					return witness, nil
+				}},
 		})
 		testutil.FailErr(t, "probe help", err)
 		if out.Stdout != ordinaryHelp.Stdout+"\n"+witness || renders != 1 || checks != 2 {
@@ -131,16 +136,15 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		t.Fatal("no verified Python pointer")
 	}
 	t.Run("reference-guest", func(t *testing.T) {
-		verifyCallerGuest(t, reader, pointer, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
+		verifyCallerGuest(t, managedHelp(), func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
 	})
-	blocks := databaseBlocks(t, managedHelp())["python"]
-	run(map[string]any{"code": blocks[0]})
-	code := `import os, sqlite3
+	code := `import os, sqlite3, tempfile
 from pathlib import Path
+scratch_path = os.path.join(tempfile.gettempdir(), "root.db")
 with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     assert db.execute("SELECT path,callee FROM guest_saved").fetchall()==[("source.go","Callee")]
     # The SQL handle is live while local temporary storage is writable.
-    with open("/tmp/root.db","wb") as scratch:
+    with open(scratch_path,"wb") as scratch:
         scratch.write(b"guest temporary bytes")
     for path in ("/@db/root.db", "/@db/root.db-wal", "/@db/missing.db"):
         for mode in ("rb", "wb"):
@@ -149,7 +153,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
                     raise AssertionError("guest opened protected bytes")
             except OSError:
                 pass
-    with open("/tmp/root.db","rb") as scratch:
+    with open(scratch_path,"rb") as scratch:
         assert scratch.read()==b"guest temporary bytes"
     db.execute("ATTACH DATABASE ? AS peer",(os.path.join(os.environ["db"],"peer.db"),))
     assert db.execute("select count(*) from peer.files").fetchone()==(0,)
@@ -172,6 +176,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	verifyPythonGrammarMatrix(t, ctx, f, run)
 	verifyPythonImports(t, f, run, prompt, pointer)
 	verifyPythonOperands(t, f, run)
+	verifyPythonAddresses(t, f, run)
 	// Give the primary a label which collides with a sibling after normalization.
 	// Its Python expression must follow variable allocation, not the label or SQL operand.
 	before := renderedPythonFolder(t, renderPrompt())
@@ -380,6 +385,55 @@ func verifyPythonImports(t *testing.T, f *databaseFixture, run func(map[string]a
 		testutil.FailErr(t, "remove shadow", os.Remove(candidate))
 		if prompt() != pointer {
 			t.Fatalf("unshadowed route not restored after %s", name)
+		}
+	}
+}
+
+// verifyPythonAddresses holds the command and the guest, which each decode an
+// address in their own language, to one reading of the same addresses.
+func verifyPythonAddresses(t *testing.T, f *databaseFixture, run func(map[string]any) portablepython.ToolResponse) {
+	t.Helper()
+	managed := map[string]bool{
+		`@db/root.db`:                      true,
+		`file:@db/root.db`:                 true,
+		`file:%40db%2Froot.db?mode=ro`:     true,
+		`file:///%40db/root.db`:            true,
+		`file://localhost/@db/root.db#top`: true,
+		`file:\@db\root.db`:                true,
+		`file:@db%00/root.db`:              true,
+		`file:%2540db/root.db`:             false,
+		`file://LOCALHOST/@db/root.db`:     false,
+		`file:other/@db/root.db`:           false,
+		`file:@db_1/root.db`:               false,
+		`@db_1/root.db`:                    false,
+		`@db_02/root.db`:                   false,
+		`@db_1234567890/root.db`:           false,
+		`@dbase/root.db`:                   false,
+	}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "fixture", ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}}
+	f.Configure(&tc)
+	paths, err := projectpaths.NewProgramPaths(sandbox.WithSessionID(t.Context(), f.Session), f.Boundary, tc, ".")
+	testutil.FailErr(t, "bind command paths", err)
+	addresses := slices.Sorted(maps.Keys(managed))
+	encoded, err := json.Marshal(addresses)
+	testutil.FailErr(t, "encode addresses", err)
+	out := run(map[string]any{"code": `import json, sqlite3
+def managed(address):
+    try:
+        sqlite3.connect(address, uri=True, factory=lambda *args, **kwargs: None)
+    except sqlite3.ProgrammingError:
+        return True
+    return False
+print(json.dumps([managed(address) for address in json.loads(` + strconv.Quote(string(encoded)) + `)]))
+`})
+	var guest []bool
+	testutil.FailErr(t, "decode guest reading", json.Unmarshal([]byte(out.Stdout), &guest))
+	if len(guest) != len(addresses) {
+		t.Fatalf("guest read %d of %d addresses", len(guest), len(addresses))
+	}
+	for i, address := range addresses {
+		if host := projectpaths.DatabaseAddress(paths, address); host != managed[address] || guest[i] != managed[address] {
+			t.Errorf("%s managed: command %v, guest %v, want %v", address, host, guest[i], managed[address])
 		}
 	}
 }
