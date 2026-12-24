@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -167,7 +166,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	}
 	s.records.BindReach(alias, l.Reach)
 	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
-		return fmt.Errorf("attach database: %w", err)
+		return err
 	}
 	attached = true
 	if l.New {
