@@ -40,7 +40,7 @@ type ParsedBuiltin struct {
 	Attached map[string]string
 	Preview  bool
 	Repeat   bool
-	Deliver  string // collect | wake
+	Deliver  DeliveryMode
 	Expires  string
 }
 
@@ -119,7 +119,7 @@ func ParseSubscribeArgs(args []string) (ParsedBuiltin, *sqlshape.Refusal, error)
 			return ParsedBuiltin{
 				Kind:      BuiltinSubscribeCtl,
 				ControlOp: "deliver",
-				Deliver:   args[1],
+				Deliver:   DeliveryMode(args[1]),
 				Handle:    args[2],
 			}, nil, nil
 		}
@@ -234,10 +234,10 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 				return ParsedBuiltin{}, nil, fmt.Errorf("--deliver requires collect or wake")
 			}
 			i++
-			if args[i] != DeliverCollect && args[i] != DeliverWake {
+			if !DeliveryMode(args[i]).Valid() {
 				return ParsedBuiltin{}, nil, fmt.Errorf("invalid --deliver mode %q", args[i])
 			}
-			out.Deliver = args[i]
+			out.Deliver = DeliveryMode(args[i])
 		case "--expires":
 			if kind != BuiltinSubscribe {
 				return ParsedBuiltin{}, nil, fmt.Errorf("--expires is valid only for subscribe")

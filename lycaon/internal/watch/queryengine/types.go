@@ -319,12 +319,17 @@ type RetainedBodyStore interface {
 	DeleteRetainedRows(ctx context.Context, handle string) error
 }
 
-// How a subscription's fires reach the session: with its next turn, or by
-// starting one.
+// DeliveryMode says how a subscription's fires reach the session: with its next
+// turn, or by starting one.
+type DeliveryMode string
+
 const (
-	DeliverCollect = "collect"
-	DeliverWake    = "wake"
+	DeliverCollect DeliveryMode = "collect"
+	DeliverWake    DeliveryMode = "wake"
 )
+
+// Valid reports whether m is a delivery mode.
+func (m DeliveryMode) Valid() bool { return m == DeliverCollect || m == DeliverWake }
 
 // PresentationArbiter owns recipient-visible presentation under a stable
 // reservation ID so acknowledgement loss after presentation never produces a

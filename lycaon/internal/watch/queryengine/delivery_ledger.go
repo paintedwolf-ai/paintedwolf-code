@@ -110,7 +110,8 @@ WHERE presentation_id = ?5 AND offered_at IS NULL`,
 			return err
 		}
 		offered = true
-		var sessionID, mode string
+		var sessionID string
+		var mode DeliveryMode
 		if err := tx.QueryRowContext(ctx, `
 SELECT fire.session_id, sub.delivery_mode
 FROM watch_query_deliveries fire JOIN watch_query_subscriptions sub ON sub.watch_id = fire.watch_id

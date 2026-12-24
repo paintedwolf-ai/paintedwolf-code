@@ -132,6 +132,13 @@ func observedStores() []string {
 	return stores
 }
 
+// eventTopicChangesVisibility reports whether an event may change what a
+// session's reader may see: its own record, the roots of its project or the
+// grants and rules in the settings.
+func eventTopicChangesVisibility(topic wire.EventTopic) bool {
+	return topic == wire.EventTopicSession || topic == wire.EventTopicProject || topic == wire.EventTopicSettings
+}
+
 func eventTopicAdvancesObservedStore(topic wire.EventTopic, store string) bool {
 	switch store {
 	case "process_registry":

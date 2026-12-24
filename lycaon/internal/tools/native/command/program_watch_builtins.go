@@ -362,7 +362,7 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 				"reason":  "cannot update delivery mode for subscription handle",
 			})
 		}
-		return WatchControlResult{Handle: parsed.Handle, Op: "deliver", State: parsed.Deliver}, nil
+		return WatchControlResult{Handle: parsed.Handle, Op: "deliver", State: string(parsed.Deliver)}, nil
 	default:
 		return WatchControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 			"command": "subscribe",

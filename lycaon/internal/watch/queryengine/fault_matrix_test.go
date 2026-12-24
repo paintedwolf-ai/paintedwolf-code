@@ -82,7 +82,7 @@ func (f *faultyStore) SetPaused(ctx context.Context, watchID string, paused bool
 	return f.inner.SetPaused(ctx, watchID, paused)
 }
 
-func (f *faultyStore) SetDeliveryMode(ctx context.Context, watchID, deliveryMode string) error {
+func (f *faultyStore) SetDeliveryMode(ctx context.Context, watchID string, deliveryMode DeliveryMode) error {
 	return f.inner.SetDeliveryMode(ctx, watchID, deliveryMode)
 }
 

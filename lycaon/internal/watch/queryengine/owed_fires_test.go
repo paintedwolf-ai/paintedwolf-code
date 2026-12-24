@@ -24,17 +24,17 @@ func (f *fireFixture) owed(t *testing.T) (starts []bool) {
 	return starts
 }
 
-func (f *fireFixture) deliverBy(t *testing.T, mode string) {
+func (f *fireFixture) deliverBy(t *testing.T, mode DeliveryMode) {
 	t.Helper()
-	testutil.FailErr(t, "deliver by "+mode, f.engine.SetDeliveryModeForRoute(t.Context(), f.route, "w_watch", mode))
+	testutil.FailErr(t, "deliver by "+string(mode), f.engine.SetDeliveryModeForRoute(t.Context(), f.route, "w_watch", mode))
 }
 
 // A fire starts a turn when its subscription wakes the session, also when the
 // session chose that only after it fired, and never while the person stopped it.
 func TestAFireStartsATurnAsItsSubscriptionDelivers(t *testing.T) {
-	for _, before := range []string{DeliverCollect, DeliverWake} {
-		for _, after := range []string{DeliverCollect, DeliverWake} {
-			t.Run(before+"/"+after, func(t *testing.T) {
+	for _, before := range []DeliveryMode{DeliverCollect, DeliverWake} {
+		for _, after := range []DeliveryMode{DeliverCollect, DeliverWake} {
+			t.Run(string(before+"/"+after), func(t *testing.T) {
 				f := newFireFixture(t)
 				f.deliverBy(t, before)
 				f.fire(t, "f1", true)

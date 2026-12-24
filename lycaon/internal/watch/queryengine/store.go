@@ -99,7 +99,7 @@ type DurableStore interface {
 	SetPaused(ctx context.Context, watchID string, paused bool) error
 	// SetDeliveryMode stores whether a live subscription's fires wake their reader
 	// or wait to be collected.
-	SetDeliveryMode(ctx context.Context, watchID, deliveryMode string) error
+	SetDeliveryMode(ctx context.Context, watchID string, deliveryMode DeliveryMode) error
 	// LoadSubscriptions loads the live subscriptions and those that ended with a
 	// delivery no message has shown, failing closed on malformed durable JSON.
 	LoadSubscriptions(ctx context.Context) ([]*Subscription, error)
@@ -344,12 +344,12 @@ func (s *SQLStore) SetPaused(ctx context.Context, watchID string, paused bool) e
 	return updateLive(ctx, s.db, `paused = ?1`, boolToInt(paused), watchID)
 }
 
-func (s *SQLStore) SetDeliveryMode(ctx context.Context, watchID, deliveryMode string) error {
+func (s *SQLStore) SetDeliveryMode(ctx context.Context, watchID string, deliveryMode DeliveryMode) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
 	return db.InTx(ctx, s.db, db.New(s.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
-		if err := updateLive(ctx, tx, `delivery_mode = ?1`, deliveryMode, watchID); err != nil {
+		if err := updateLive(ctx, tx, `delivery_mode = ?1`, string(deliveryMode), watchID); err != nil {
 			return err
 		}
 		return owedresults.SetWatchFiresWakeTx(ctx, tx, watchID, deliveryMode == DeliverWake)
@@ -528,7 +528,7 @@ INSERT INTO watch_query_subscriptions (
 		sub.WatchID, sub.Handle, sub.InvocationID,
 		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion,
 		sub.Request.SQL, f.normalized, sub.Request.Database, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
-		boolToInt(sub.Repeat), deliveryMode, f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
+		boolToInt(sub.Repeat), string(deliveryMode), f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
 		sub.OccurrenceEpoch, sub.ExaminedThrough, sub.DeliveredThrough, f.pendingJSON,
 		sub.ConsecutiveSQLFailures, sub.ContentionRetryIdx, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
