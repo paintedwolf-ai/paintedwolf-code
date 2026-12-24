@@ -66,8 +66,6 @@ func (m WriteMode) admits(op WriteOperation) bool {
 		return true
 	case WriteModeAsk:
 		return op.Ask != AskNone
-	case WriteModeReadOnly:
-		return op.Ask == AskAllowed
 	}
 	return false
 }
