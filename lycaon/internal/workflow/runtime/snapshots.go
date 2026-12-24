@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
+	"log/slog"
 	"strings"
 )
 
@@ -26,45 +27,48 @@ func (m *Snapshots) Project(
 		Topology: strings.TrimSpace(manifest.Topology),
 	}
 	if manifest.Blueprint != nil || runstate.RunHasBlueprint(active) {
-		if sess, err := m.Sessions.Get(ctx, active.SessionID); err == nil && sess != nil {
-			blueprintID := ""
-			var frontmatter []string
-			if manifest.Blueprint != nil {
-				blueprintID = manifest.Blueprint.ID
-				frontmatter = manifest.Blueprint.Frontmatter
-			}
-			fields := map[string]string{}
-			rel := strings.TrimSpace(active.BlueprintPath)
-			if rel != "" && sess.WorkspacePath != "" {
-				if content, err := workflowblueprintfiles.ReadBlueprintFile(sess.WorkspacePath, rel); err == nil {
-					fields = workflowblueprintfiles.ParsePlanBlueprintFrontmatter(content, frontmatter)
-					snap.BlueprintBody = content
-				}
-			} else if rel != "" {
-				if loaded, err := workflowblueprintfiles.LoadBlueprintView(sess.WorkspacePath, &workflowdef.BlueprintDef{
-					ID:          blueprintID,
-					Path:        rel,
-					Frontmatter: frontmatter,
-				}); err == nil {
-					fields = loaded
-				}
-			}
-			view := &inject.BlueprintView{
-				Path: rel,
-			}
-			for _, key := range frontmatter {
-				val := fields[key]
-				if val == "" {
-					if v, ok := runstate.DotPathString(vars, "artifact."+blueprintID+"."+key); ok {
-						val = v
-					}
-				}
-				if val != "" {
-					view.Frontmatter = append(view.Frontmatter, inject.BlueprintField{Key: key, Value: val})
-				}
-			}
-			snap.Blueprint = view
+		blueprintID := ""
+		var frontmatter []string
+		if manifest.Blueprint != nil {
+			blueprintID = manifest.Blueprint.ID
+			frontmatter = manifest.Blueprint.Frontmatter
 		}
+		fields := map[string]string{}
+		rel := strings.TrimSpace(active.BlueprintPath)
+		sess, err := m.Sessions.Get(ctx, active.SessionID)
+		switch {
+		case err != nil:
+			// The path and the recorded fields still stand without the plan's text.
+			slog.WarnContext(ctx, "plan text not read for the prompt", "session_id", active.SessionID, "run_id", active.ID, "error", err)
+		case rel != "" && sess.WorkspacePath != "":
+			if content, err := workflowblueprintfiles.ReadBlueprintFile(sess.WorkspacePath, rel); err == nil {
+				fields = workflowblueprintfiles.ParsePlanBlueprintFrontmatter(content, frontmatter)
+				snap.BlueprintBody = content
+			}
+		case rel != "":
+			if loaded, err := workflowblueprintfiles.LoadBlueprintView(sess.WorkspacePath, &workflowdef.BlueprintDef{
+				ID:          blueprintID,
+				Path:        rel,
+				Frontmatter: frontmatter,
+			}); err == nil {
+				fields = loaded
+			}
+		}
+		view := &inject.BlueprintView{
+			Path: rel,
+		}
+		for _, key := range frontmatter {
+			val := fields[key]
+			if val == "" {
+				if v, ok := runstate.DotPathString(vars, "artifact."+blueprintID+"."+key); ok {
+					val = v
+				}
+			}
+			if val != "" {
+				view.Frontmatter = append(view.Frontmatter, inject.BlueprintField{Key: key, Value: val})
+			}
+		}
+		snap.Blueprint = view
 	}
 	if workflowdef.RunHasParent(active) && runstate.RunHasBlueprint(active) && manifest.Blueprint == nil {
 		snap.BlueprintApproval = m.Approvals.InheritedApprovalSnapshot(ctx, active)
@@ -159,15 +163,10 @@ func (m *Snapshots) gateLeafApplicable(ctx context.Context, run *api.WorkflowRun
 	if gate == "" || m == nil || m.Registry == nil || run == nil {
 		return true
 	}
-	var sess *api.Session
-	if m.Sessions != nil && run.SessionID != "" {
-		sess, _ = m.Sessions.Get(ctx, run.SessionID)
+	ec, err := m.gateContext(ctx, run, def, vars)
+	if err != nil {
+		return true
 	}
-	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
-	ec.Phase = def.ID
-	ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
-	ec.BindTopologyStage = def.BindTopologyStage
-	ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
 	applicable, err := m.Registry.Applicable(gate, ec)
 	if err != nil {
 		return true
@@ -182,15 +181,10 @@ func (m *Snapshots) gateLeafSatisfied(ctx context.Context, run *api.WorkflowRun,
 		return true
 	}
 	if m != nil && m.Registry != nil && run != nil {
-		var sess *api.Session
-		if m.Sessions != nil && run.SessionID != "" {
-			sess, _ = m.Sessions.Get(ctx, run.SessionID)
+		ec, err := m.gateContext(ctx, run, def, vars)
+		if err != nil {
+			return false
 		}
-		ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
-		ec.Phase = def.ID
-		ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
-		ec.BindTopologyStage = def.BindTopologyStage
-		ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
 		ok, err := m.Registry.Evaluate(gate, ec)
 		if err == nil {
 			return ok
@@ -200,6 +194,22 @@ func (m *Snapshots) gateLeafSatisfied(ctx context.Context, run *api.WorkflowRun,
 		}
 	}
 	return workflowgates.SatisfiedInVars(vars, gate)
+}
+
+func (m *Snapshots) gateContext(ctx context.Context, run *api.WorkflowRun, def workflowdef.PhaseDef, vars map[string]any) (conditions.EvalContext, error) {
+	var sess *api.Session
+	if m.Sessions != nil && run.SessionID != "" {
+		var err error
+		if sess, err = m.Sessions.Get(ctx, run.SessionID); err != nil {
+			return conditions.EvalContext{}, err
+		}
+	}
+	ec := conditions.EvalContextFromRun(ctx, sess, run, vars)
+	ec.Phase = def.ID
+	ec.PhaseDeclaresHumanApproval = def.HumanApproval != nil
+	ec.BindTopologyStage = def.BindTopologyStage
+	ec.BindParallelGroup = append([]string(nil), def.BindParallelGroup...)
+	return ec, nil
 }
 
 type Snapshots struct {
