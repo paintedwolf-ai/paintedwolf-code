@@ -62,6 +62,11 @@ func (r *outputReader) read(t *testing.T) {
 		t.Fatalf("read rows: %v", err)
 	}
 	r.checkBounds(t, got)
+	for _, task := range got.Tasks {
+		if task.Ended && task.Held != task.End {
+			t.Fatalf("ended task %+v holds output back", task)
+		}
+	}
 	got = got.ByNumber()
 	r.checkBounds(t, got)
 	head := map[string]int64{}
@@ -123,7 +128,7 @@ func (r *outputReader) checkBounds(t *testing.T, got OutputRows) {
 		at[row.TaskID] = row.EndOffset
 	}
 	for _, task := range got.Tasks {
-		if at[task.ID] != task.Held || (task.Held < task.End) != (task.HeldSeq > 0) || task.Ended && task.Held != task.End {
+		if at[task.ID] != task.Held || (task.Held < task.End) != (task.HeldSeq > 0) {
 			t.Fatalf("task %+v has rows to %d", task, at[task.ID])
 		}
 	}
