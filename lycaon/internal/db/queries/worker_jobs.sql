@@ -878,15 +878,6 @@ FROM findings f JOIN ancestors a ON a.id = f.session_id AND a.parent_session_id 
 WHERE f.agent = sqlc.arg(job_id)
 ORDER BY f.id LIMIT 8;
 
--- name: LastFailedWorkerAcceptedReport :one
-SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
-FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
-WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
-  AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
-  AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
-  AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
-ORDER BY m.ord DESC LIMIT 1;
-
 -- name: GetWorkerCompletionSubject :one
 SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
        CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,

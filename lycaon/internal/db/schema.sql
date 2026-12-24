@@ -7000,3 +7000,14 @@ CREATE TABLE IF NOT EXISTS record_commits (
 
 CREATE INDEX IF NOT EXISTS idx_record_commits_unsettled ON record_commits(session_id) WHERE state != 'settled';
 CREATE INDEX IF NOT EXISTS idx_record_commits_call ON record_commits(session_id, tool_call_id);
+
+-- The accepted report of each worker job. source_revision and source_root_digest
+-- name the workspace content when the job delivered; both are empty until read.
+CREATE TABLE IF NOT EXISTS worker_deliveries (
+    job_id TEXT PRIMARY KEY REFERENCES worker_jobs(id) ON DELETE CASCADE,
+    report_json TEXT NOT NULL CHECK (json_valid(report_json)),
+    tool_call_id TEXT NOT NULL,
+    source_revision TEXT NOT NULL DEFAULT '',
+    source_root_digest TEXT NOT NULL DEFAULT '',
+    accepted_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
