@@ -2,9 +2,7 @@ package resultrelations
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/resultlineage"
@@ -53,33 +51,38 @@ func (r reader) projectOf(ctx context.Context, sessionID string) (string, error)
 	return project, nil
 }
 
-// preparedFrom names the results a branch was prepared from, nearest first.
-// whole is false when the record of one could not be read.
-func (c chat) preparedFrom(ctx context.Context, branchRoot string) (from []workerrecords.LineageResult, whole bool) {
+// lineOf is what a workspace was prepared from.
+type lineOf struct {
+	// results are nearest first.
+	results []workerrecords.LineageResult
+	// whole is false when a record of it could not be read, and nearest when
+	// that hides which result is the first.
+	whole, nearest bool
+}
+
+// preparedFrom names the results a branch was prepared from. The record lies
+// beside the branch, so one that is not there says nothing about its origin.
+func (c chat) preparedFrom(ctx context.Context, branchRoot string) lineOf {
 	origin, err := workspace.ReadBranchOrigin(branchRoot)
-	if errors.Is(err, fs.ErrNotExist) {
-		// The branch and its record were reclaimed; its state says so.
-		return nil, true
-	}
 	if err != nil {
 		slog.WarnContext(ctx, "read what a workspace was prepared from", "branch", branchRoot, "error", err)
-		return nil, false
+		return lineOf{}
 	}
-	whole = true
+	out := lineOf{whole: true, nearest: true}
 	named := map[string]bool{}
 	for _, checkpointID := range origin.Chain {
 		at, ok, err := c.lineage.ResultAt(checkpointID)
 		if err != nil {
 			slog.WarnContext(ctx, "read a result a workspace was prepared from", "checkpoint_id", checkpointID, "error", err)
-			whole = false
+			out.whole, out.nearest = false, out.nearest && len(out.results) > 0
 			continue
 		}
 		if res, recorded := c.byJob[at.JobID]; ok && recorded && !named[at.JobID] {
 			named[at.JobID] = true
-			from = append(from, res)
+			out.results = append(out.results, res)
 		}
 	}
-	return from, whole
+	return out
 }
 
 // sight is which results the actor may name: a coordinator every one, a worker
@@ -118,8 +121,7 @@ func (r reader) sight(ctx context.Context, c chat) (sight, error) {
 		return sight{}, err
 	}
 	for _, lane := range lanes {
-		from, _ := c.preparedFrom(ctx, lane.Root)
-		for _, res := range from {
+		for _, res := range c.preparedFrom(ctx, lane.Root).results {
 			s.named[res.ResultID] = true
 		}
 	}
