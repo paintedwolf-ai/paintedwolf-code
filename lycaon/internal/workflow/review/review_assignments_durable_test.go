@@ -78,13 +78,33 @@ func reviewAssignmentDatabaseFixture(t *testing.T, configure ...func(*workflowde
 	return mgr, run, manifest, sqlDB
 }
 
+// recordReview records a binding as a start does, in a transaction of its own.
+func recordReview(t *testing.T, mgr *workflow.RunManager, database db.Handle, run *api.WorkflowRun, binding reviewcoverage.Binding) error {
+	t.Helper()
+	tx, err := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+	if err := mgr.Store.Assignments.RecordReviewBindingTx(t.Context(), tx, reviewcoverage.Reservation{Binding: binding, RunRevision: run.Revision}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// bindReview binds a review task and records what it reviews.
+func bindReview(t *testing.T, mgr *workflow.RunManager, database db.Handle, run *api.WorkflowRun, task *api.WorkerTask) {
+	t.Helper()
+	reservation, err := mgr.Assignments.Bind(t.Context(), run, task)
+	testutil.FailErr(t, "bind review "+task.ID, err)
+	testutil.FailErr(t, "record review "+task.ID, recordReview(t, mgr, database, run, reservation.Binding))
+}
+
 func TestReviewBindingIdentityCannotBeReusedForChangedInputs(t *testing.T) {
-	mgr, run, _ := reviewAssignmentFixture(t)
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
 	binding := reviewcoverage.Binding{ID: "reserved-job", RunID: run.ID, Phase: run.CurrentPhase, Agent: "auditor", Purpose: reviewcoverage.IndependentReview, Subject: reviewcoverage.Assign(reviewcoverage.Facts{}, api.CoverageReview{}, run.CurrentPhase)}
-	testutil.FailErr(t, "record binding", mgr.Store.Assignments.RecordReviewBinding(t.Context(), run, binding))
-	testutil.FailErr(t, "replay same binding", mgr.Store.Assignments.RecordReviewBinding(t.Context(), run, binding))
+	testutil.FailErr(t, "record binding", recordReview(t, mgr, database, run, binding))
+	testutil.FailErr(t, "replay same binding", recordReview(t, mgr, database, run, binding))
 	binding.Subject = reviewcoverage.Assign(reviewcoverage.Facts{Obligations: []reviewcoverage.Fact{{ID: "changed"}}}, api.CoverageReview{}, run.CurrentPhase)
-	if err := mgr.Store.Assignments.RecordReviewBinding(t.Context(), run, binding); err == nil {
+	if err := recordReview(t, mgr, database, run, binding); err == nil {
 		t.Fatal("assignment identity changed subject")
 	}
 	retained, err := mgr.Store.Assignments.ReviewBinding(t.Context(), binding.ID)
@@ -97,7 +117,7 @@ func TestReviewBindingIdentityCannotBeReusedForChangedInputs(t *testing.T) {
 	binding.Subject.Candidate.Revision = "changed candidate"
 	for _, id := range []string{binding.ID, "new-reservation"} {
 		binding.ID = id
-		if err := mgr.Store.Assignments.RecordReviewBinding(t.Context(), run, binding); err == nil {
+		if err := recordReview(t, mgr, database, run, binding); err == nil {
 			t.Fatalf("same subject revision accepted a different body for %s", id)
 		}
 	}
@@ -119,7 +139,7 @@ func TestReviewBindingIdentityCannotBeReusedForChangedInputs(t *testing.T) {
 }
 
 func TestReviewAssignmentViewsFenceChildrenAndPageCandidate(t *testing.T) {
-	mgr, run, _ := reviewAssignmentFixture(t)
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
 	subject := reviewcoverage.Assignment{Facts: reviewcoverage.Facts{Revision: "sealed"}, Candidate: api.CoverageReview{Revision: "candidate"}}
 	for i := 0; i < 51; i++ {
 		id := string(rune('A' + i))
@@ -127,7 +147,7 @@ func TestReviewAssignmentViewsFenceChildrenAndPageCandidate(t *testing.T) {
 		subject.Candidate.Assessments = append(subject.Candidate.Assessments, api.CoverageAssessment{ID: id})
 	}
 	binding := reviewcoverage.Binding{ID: "job", RunID: run.ID, Phase: run.CurrentPhase, Agent: "auditor", Purpose: reviewcoverage.IndependentReview, Subject: subject}
-	testutil.FailErr(t, "record paged assignment", mgr.Store.Assignments.RecordReviewBinding(t.Context(), run, binding))
+	testutil.FailErr(t, "record paged assignment", recordReview(t, mgr, database, run, binding))
 	setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) {
 		return []api.WorkerTask{{ID: "job", ChildSessionID: "child"}}, nil
 	})
@@ -177,10 +197,9 @@ func TestReviewAssignmentDuplicateActiveAndTerminalReplacement(t *testing.T) {
 }
 
 func TestFocusedAssignmentBindsSuccessfulInvestigationAndPreservesBase(t *testing.T) {
-	mgr, run, _ := reviewAssignmentFixture(t)
-	service := mgr.Assignments
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
 	base := api.WorkerTask{ID: "base", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	testutil.FailErr(t, "bind base", service.Bind(t.Context(), run, &base))
+	bindReview(t, mgr, database, run, &base)
 	baseBinding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &base)
 	testutil.FailErr(t, "read base", err)
 	base.Status = api.WorkerStatusComplete
@@ -192,7 +211,7 @@ func TestFocusedAssignmentBindsSuccessfulInvestigationAndPreservesBase(t *testin
 	investigation := api.WorkerTask{ID: "investigation", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, WorkflowWorkID: "question/c1", AgentType: "auditor"}
 	tasks := []api.WorkerTask{base}
 	setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) { return tasks, nil })
-	testutil.FailErr(t, "bind investigation", service.Bind(t.Context(), run, &investigation))
+	bindReview(t, mgr, database, run, &investigation)
 	investigationBinding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &investigation)
 	testutil.FailErr(t, "read investigation", err)
 	if investigationBinding.CoverageRequired || investigationBinding.Purpose != reviewcoverage.QuestionInvestigation {
@@ -203,7 +222,7 @@ func TestFocusedAssignmentBindsSuccessfulInvestigationAndPreservesBase(t *testin
 	investigation.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}
 	tasks = append(tasks, investigation)
 	focused := api.WorkerTask{AfterWorkers: []string{"extra", "investigation"}, ID: "focused", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, WorkflowWorkID: "question/c1/review", AgentType: "auditor"}
-	testutil.FailErr(t, "bind focused review", service.Bind(t.Context(), run, &focused))
+	bindReview(t, mgr, database, run, &focused)
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &focused)
 	testutil.FailErr(t, "read focused review", err)
 	if binding.Purpose != reviewcoverage.QuestionReview || len(binding.InvestigationJobs) != 1 || binding.InvestigationJobs[0] != investigation.ID || len(binding.PredecessorJobs) != 1 || binding.PredecessorJobs[0] != base.ID || len(focused.AfterWorkers) != 2 {
@@ -225,9 +244,9 @@ func TestAdHocWorkersDoNotAcquireReviewDedupe(t *testing.T) {
 }
 
 func TestReviewViewValidatesSelectorsAndMarksReservations(t *testing.T) {
-	mgr, run, _ := reviewAssignmentFixture(t)
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
 	task := api.WorkerTask{ID: "reserved", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	testutil.FailErr(t, "reserve review", mgr.Assignments.Bind(t.Context(), run, &task))
+	bindReview(t, mgr, database, run, &task)
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}}
 	raw, err := mgr.Assignments.View(t.Context(), map[string]any{"view": "assignments"}, tctx)
 	testutil.FailErr(t, "list reservations", err)
@@ -262,7 +281,7 @@ func TestRegisterReadReviewToolAndPriorRoundCoverageCarryForward(t *testing.T) {
 		t.Fatalf("nil view not rejected: %v", err)
 	}
 
-	mgr, run, _ := reviewAssignmentFixture(t)
+	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
 	reg = tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register view", workflowreview.RegisterReadReviewTool(reg, mgr.Assignments.View))
 	if _, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "no-active-run"}}); toolrejection.AsToolReject(err) == nil {
@@ -275,7 +294,7 @@ func TestRegisterReadReviewToolAndPriorRoundCoverageCarryForward(t *testing.T) {
 	}
 
 	round1 := api.WorkerTask{ID: "round-1", ChildSessionID: "reviewer-child", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	testutil.FailErr(t, "bind round 1", mgr.Assignments.Bind(t.Context(), run, &round1))
+	bindReview(t, mgr, database, run, &round1)
 	b1, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &round1)
 	testutil.FailErr(t, "read round 1 binding", err)
 	round1.Status = api.WorkerStatusComplete
@@ -288,6 +307,6 @@ func TestRegisterReadReviewToolAndPriorRoundCoverageCarryForward(t *testing.T) {
 	setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) {
 		return []api.WorkerTask{round1, round2}, nil
 	})
-	testutil.FailErr(t, "bind round 2", mgr.Assignments.Bind(t.Context(), run, &round2))
+	bindReview(t, mgr, database, run, &round2)
 	testutil.FailErr(t, "prior round coverage satisfies follow-up round", mgr.Assignments.ValidateCoverageCompletion(t.Context(), &round2, nil))
 }

@@ -115,7 +115,15 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			return err
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
-		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: api.WorkerOutputState(&upstream)})
+		task.Dependencies = append(task.Dependencies, api.WorkerDependency{
+			WorkerID: row.ID,
+			State: api.WorkerAssignmentState(api.WorkerAssignmentFacts{
+				LatestJob:            &upstream,
+				LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
+				HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+				LatestChangedState:   row.LatestChangedState,
+			}),
+		})
 	}
 	return nil
 }
@@ -128,6 +136,17 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.WorkerRecordID = round.WorkerRecordID
 		task.WorkerName = round.WorkerName
 		task.Round = int(round.Ordinal)
+		if (round.NextRound.Valid && round.NextRound.Int64 > 0) || round.NextRefused != "" {
+			if task.Result == nil {
+				task.Result = &api.WorkerResult{}
+			}
+			if round.NextRound.Valid && round.NextRound.Int64 > 0 {
+				task.Result.NextRound = int(round.NextRound.Int64)
+			}
+			if round.NextRefused != "" {
+				task.Result.NextRefused = api.WorkerRoundNextRefused(round.NextRefused)
+			}
+		}
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
 			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.CheckpointID, round.AccountedAt))

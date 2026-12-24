@@ -184,9 +184,16 @@ func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {
 	}
 }
 
-func hasUnsealedMutationsBeyondCheckpoint(backingDir string, m checkpoint.Manifest) bool {
+func hasUnsealedMutationsBeyondCheckpoint(c *Coordinator, backingDir string, m checkpoint.Manifest) bool {
 	if strings.TrimSpace(backingDir) == "" {
 		return false
+	}
+	if m.CheckpointID != "" && c != nil && c.cfg.CheckpointStore != nil {
+		sameLane, _, err := splitLaneAndExternalParents(c, m)
+		if err != nil {
+			return true
+		}
+		m = composeSameLaneManifest(sameLane)
 	}
 	byPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(m.Entries))
 	manifestSHAs := make(map[string]bool, len(m.Entries))

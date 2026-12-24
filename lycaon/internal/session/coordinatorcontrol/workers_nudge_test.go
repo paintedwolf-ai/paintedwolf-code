@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -51,28 +52,28 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 	triggers := []loopwake.WaitTrigger{loopwake.WaitTriggerTimer, loopwake.WaitTriggerAllWorkersIdle}
 
 	var nilWorkers *Workers
-	nilWorkers.RoundNotice(t.Context(), "parent-nil", kick.WorkerRoundNoticeFacts{JobID: "job-1"})
+	testutil.FailErr(t, "raise notice", nilWorkers.RoundNotice(t.Context(), "parent-nil", kick.WorkerRoundNoticeFacts{JobID: "job-1"}))
 	nilWorkers.MessageNeedsReply(t.Context(), "parent-nil", "job-1")
-	nilWorkers.PrerequisiteBlocked(t.Context(), "parent-nil", "job-c", "job-p", "failed")
+	testutil.FailErr(t, "raise notice", nilWorkers.PrerequisiteBlocked(t.Context(), "parent-nil", "job-c", "job-p", "failed"))
 
 	loop.Waits.EnterSleep(t.Context(), "parent-empty-job", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
-	workers.RoundNotice(t.Context(), "", kick.WorkerRoundNoticeFacts{JobID: "job-1"})
-	workers.RoundNotice(t.Context(), "parent-empty-job", kick.WorkerRoundNoticeFacts{})
+	testutil.FailErr(t, "raise notice", workers.RoundNotice(t.Context(), "", kick.WorkerRoundNoticeFacts{JobID: "job-1"}))
+	testutil.FailErr(t, "raise notice", workers.RoundNotice(t.Context(), "parent-empty-job", kick.WorkerRoundNoticeFacts{}))
 	workers.MessageNeedsReply(t.Context(), "", "job-1")
 	workers.MessageNeedsReply(t.Context(), "parent-empty-job", "   ")
-	workers.PrerequisiteBlocked(t.Context(), "", "job-c", "job-p", "failed")
-	workers.PrerequisiteBlocked(t.Context(), "parent-empty-job", "   ", "job-p", "failed")
+	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "", "job-c", "job-p", "failed"))
+	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "parent-empty-job", "   ", "job-p", "failed"))
 	if !loop.Waits.IsSleeping("parent-empty-job") {
 		t.Fatal("empty job id woke a sleeping coordinator")
 	}
 
 	loop.Waits.EnterSleep(t.Context(), "parent-notice", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
-	workers.RoundNotice(t.Context(), "parent-notice", kick.WorkerRoundNoticeFacts{
+	testutil.FailErr(t, "raise notice", workers.RoundNotice(t.Context(), "parent-notice", kick.WorkerRoundNoticeFacts{
 		JobID:      "job-1",
 		AgentType:  "implementer",
 		Kind:       kick.RoundNoticeConsumption,
 		ModelCalls: 25,
-	})
+	}))
 	if loop.Waits.IsSleeping("parent-notice") || informs["parent-notice"] != anchor.WorkerRoundNotice {
 		t.Fatalf("round notice did not wake coordinator: sleeping=%v inform=%q", loop.Waits.IsSleeping("parent-notice"), informs["parent-notice"])
 	}
@@ -84,7 +85,7 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 	}
 
 	loop.Waits.EnterSleep(t.Context(), "parent-blocked", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
-	workers.PrerequisiteBlocked(t.Context(), "parent-blocked", "job-c", "job-p", "failed")
+	testutil.FailErr(t, "raise notice", workers.PrerequisiteBlocked(t.Context(), "parent-blocked", "job-c", "job-p", "failed"))
 	if loop.Waits.IsSleeping("parent-blocked") {
 		t.Fatal("prerequisite blocked did not wake coordinator")
 	}

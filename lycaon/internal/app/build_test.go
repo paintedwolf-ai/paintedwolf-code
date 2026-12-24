@@ -442,6 +442,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 		"implementer",
 		wire.WorkerTaskCharter{Goal: "Fix auth"},
 		&wire.WorkerTask{ID: jobID, ChildSessionID: workerChild.ID, Prompt: "check middleware", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}},
+		nil,
 	)
 	testutil.FailErr(t, "compose worker assignment", err)
 	if !strings.Contains(rendered, "auth-fixer") || !strings.Contains(rendered, "check middleware") {

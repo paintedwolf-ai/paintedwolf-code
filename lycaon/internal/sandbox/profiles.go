@@ -24,19 +24,25 @@ func cloneToolProfiles(in []ToolProfile) []ToolProfile {
 	out := make([]ToolProfile, len(in))
 	for i, p := range in {
 		out[i] = ToolProfile{
-			ID:                   p.ID,
-			Description:          p.Description,
-			Tools:                maps.Clone(p.Tools),
-			StickyTools:          maps.Clone(p.StickyTools),
-			DeferredTools:        maps.Clone(p.DeferredTools),
-			DenyTools:            slices.Clone(p.DenyTools),
-			MCPDeny:              slices.Clone(p.MCPDeny),
-			ReadGlobs:            slices.Clone(p.ReadGlobs),
-			WriteGlobs:           slices.Clone(p.WriteGlobs),
-			WaitConditions:       slices.Clone(p.WaitConditions),
-			WatchConditions:      slices.Clone(p.WatchConditions),
-			CommandEffects:       p.CommandEffects,
-			MergeReconcileWrites: p.MergeReconcileWrites,
+			ID:                        p.ID,
+			Description:               p.Description,
+			Tools:                     maps.Clone(p.Tools),
+			StickyTools:               maps.Clone(p.StickyTools),
+			DeferredTools:             maps.Clone(p.DeferredTools),
+			DenyTools:                 slices.Clone(p.DenyTools),
+			MCPDeny:                   slices.Clone(p.MCPDeny),
+			ReadGlobs:                 slices.Clone(p.ReadGlobs),
+			WriteGlobs:                slices.Clone(p.WriteGlobs),
+			WaitConditions:            slices.Clone(p.WaitConditions),
+			WatchConditions:           slices.Clone(p.WatchConditions),
+			CommandEffects:            p.CommandEffects,
+			MergeReconcileWrites:      p.MergeReconcileWrites,
+			Records:                   slices.Clone(p.Records),
+			RecordWrites:              slices.Clone(p.RecordWrites),
+			RecordWriteOperations:     slices.Clone(p.RecordWriteOperations),
+			DenyRecordWriteOperations: slices.Clone(p.DenyRecordWriteOperations),
+			CommandScope:              p.CommandScope,
+			RootRelations:             slices.Clone(p.RootRelations),
 		}
 	}
 	return out
@@ -92,6 +98,15 @@ func LoadToolProfilesWithCatalog(catalog *extpacks.EffectiveCatalog) ([]ToolProf
 		p, err := ParseToolProfile(content, scopes)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", at, err)
+		}
+		if len(p.DenyTools) > 0 {
+			deniedOps, _, err := TranslateReleasedSelectors(p.DenyTools, nil, nil, nil)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", at, err)
+			}
+			if len(deniedOps) > 0 {
+				p.DenyRecordWriteOperations = mergeUniqueSorted(p.DenyRecordWriteOperations, deniedOps)
+			}
 		}
 		id := strings.TrimSpace(p.ID)
 		if id == "" {

@@ -2,11 +2,13 @@ package workerops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,7 +22,9 @@ const (
 	// RoundCheckUnreadable (zero value) fails closed when the turn's worker
 	// roster was not observed or could not be read.
 	RoundCheckUnreadable RoundCheck = iota
-	// RoundCheckExact requires the worker's latest round ordinal to equal ExpectedRound (including 0 for roundless).
+	// RoundCheckExact requires ExpectedRound (0 for a roundless worker) to be
+	// the worker's live round, or to lead to it through rounds settlement
+	// admitted. A round another instruction started refuses.
 	RoundCheckExact
 	// RoundCheckAbsent rejects a worker that was not present when the turn was compiled.
 	RoundCheckAbsent
@@ -55,23 +59,29 @@ func (e *StaleRoundError) Error() string {
 	}
 }
 
-func validateObservedRound(snap Snapshot, in Instruction) error {
+func (s *Service) validateObservedRound(ctx context.Context, snap Snapshot, in Instruction) error {
 	var actual int64
 	if latest, ok := snap.Latest(); ok {
 		actual = latest.Ordinal
 	}
 	switch in.RoundCheck {
 	case RoundCheckExact:
-		if actual != in.ExpectedRound {
-			return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundChanged, ExpectedRound: in.ExpectedRound, ActualRound: actual}
-		}
-		return nil
+		return staleRound(snap.Worker.Name, s.Reader.Records.CheckObservedRound(ctx, snap.Worker.ID, in.ExpectedRound))
 	case RoundCheckAbsent:
 		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnobserved, ActualRound: actual}
 	default:
 		// Zero value (RoundCheckUnreadable) and unknown enum values fail closed.
 		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnreadable, ActualRound: actual}
 	}
+}
+
+// staleRound names the worker on a refusal the records store raised.
+func staleRound(worker string, err error) error {
+	var moved *workerrecords.RoundMovedError
+	if errors.As(err, &moved) {
+		return &StaleRoundError{Worker: worker, Reason: StaleRoundChanged, ExpectedRound: moved.Observed, ActualRound: moved.Live}
+	}
+	return err
 }
 
 // AffordanceScope binds derived worker controls to the active intent and
@@ -191,6 +201,12 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 	case workerstate.Planned, workerstate.Waiting, workerstate.Asking, workerstate.Recovering, workerstate.Closed:
 		return false
 	case workerstate.Failed, workerstate.Idle:
+		// The host asks the coordinator to act on this worker, whatever the
+		// current request is about.
+		if latest, ok := snap.Latest(); ok && len(workeroutcomes.WorkersNeedingCoordinator(
+			[]workeroutcomes.WorkerRoundFact{r.roundFact(snap.Worker, snap.Dispositions, latest)})) > 0 {
+			return true
+		}
 		// A terminal plan with zero pending rows settles earlier partials/failures
 		// (resolved directly or descoped) so stale workers do not linger.
 		if scope.HasPlan && !scope.HasPendingPlan {

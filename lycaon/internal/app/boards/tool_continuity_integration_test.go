@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -105,7 +106,7 @@ func (s *scriptedLLM) Stream(ctx context.Context, req modelcall.CompletionReques
 func seedWorkerRound(
 	t *testing.T,
 	database *db.Store,
-	queue *worker.SQLQueue,
+	tasks *worker.TaskReads,
 	records *workerrecords.Store,
 	coord workerrecords.Actor,
 	name, childID, jobID, legStatus string,
@@ -149,7 +150,7 @@ func seedWorkerRound(
 		testutil.FailErr(t, "account "+jobID, err)
 	}
 	// Ensure queue can read the job.
-	if _, ok := queue.Get(jobID); !ok {
+	if _, ok := tasks.Get(jobID); !ok {
 		t.Fatalf("queue missing seeded job %s", jobID)
 	}
 	return w.WorkerID
@@ -190,7 +191,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		services := worker.NewSQLServices(database, 1)
 		records := workerrecords.New(database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Queue, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
+		seedWorkerRound(t, database, services.Tasks, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
 
 		canonical := []api.Message{
 			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "old task", CreatedAt: t1},
@@ -202,12 +203,12 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		}
 		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
 		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Queue,
+			Workers:         services.Tasks,
 			SessionStore:    staticSessionStore{sess: sess},
 			TranscriptStore: staticTranscript{messages: canonical},
 			Progress:        staticProgress{snap: progress.NewSnapshot("run-2", progress.Row{ID: "p-new", Label: "unrelated", State: progress.ProgressStatePending})},
 		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Queue})
+		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
 
 		snap := state.AffordancesForSession(ctx, sess, compactedWindow)
 		if !snap.ObservedKnown || len(snap.Tools) != 0 {
@@ -222,8 +223,8 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		services := worker.NewSQLServices(database, 1)
 		records := workerrecords.New(database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Queue, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
-		seedWorkerRound(t, database, services.Queue, records, coord, "w-cur", "child-cur", "job-cur", "complete", t3, true)
+		seedWorkerRound(t, database, services.Tasks, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
+		seedWorkerRound(t, database, services.Tasks, records, coord, "w-cur", "child-cur", "job-cur", "complete", t3, true)
 
 		canonical := []api.Message{
 			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "old task", CreatedAt: t1},
@@ -236,11 +237,11 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		}
 		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
 		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Queue,
+			Workers:         services.Tasks,
 			SessionStore:    staticSessionStore{sess: sess},
 			TranscriptStore: staticTranscript{messages: canonical},
 		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Queue})
+		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
 
 		// Current worker is complete & accounted (no plan); old partial must NOT revive controls.
 		snapComplete := state.AffordancesForSession(ctx, sess, compactedWindow)
@@ -249,16 +250,16 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		}
 
 		// Now add a second current worker in u2 that finished partial: current partial DOES produce controls.
-		seedWorkerRound(t, database, services.Queue, records, coord, "w-cur-partial", "child-cur2", "job-cur2", "partial", t3, true)
+		seedWorkerRound(t, database, services.Tasks, records, coord, "w-cur-partial", "child-cur2", "job-cur2", "partial", t3, true)
 		canonical = append(canonical, api.Message{
 			ID: "t3", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "job-cur2"}},
 		})
 		stateCurPartial := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Queue,
+			Workers:         services.Tasks,
 			SessionStore:    staticSessionStore{sess: sess},
 			TranscriptStore: staticTranscript{messages: canonical},
 		})
-		wireRealAffordances(stateCurPartial, workerops.Reader{Records: records, Jobs: services.Queue})
+		wireRealAffordances(stateCurPartial, workerops.Reader{Records: records, Jobs: services.Tasks})
 		snapPartial := stateCurPartial.AffordancesForSession(ctx, sess, compactedWindow)
 		if !slices.Equal(snapPartial.Tools, []string{"instruct_worker", "worker_history"}) {
 			t.Fatalf("current partial after compaction tools = %v, want [instruct_worker worker_history]", snapPartial.Tools)
@@ -272,7 +273,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		services := worker.NewSQLServices(database, 1)
 		records := workerrecords.New(database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Queue, records, coord, "w-1", "child-1", "job-1", "partial", t1, true)
+		seedWorkerRound(t, database, services.Tasks, records, coord, "w-1", "child-1", "job-1", "partial", t1, true)
 
 		canonical := []api.Message{
 			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "audit everything", CreatedAt: t1},
@@ -283,12 +284,12 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		}
 		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
 		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Queue,
+			Workers:         services.Tasks,
 			SessionStore:    staticSessionStore{sess: sess},
 			TranscriptStore: staticTranscript{messages: canonical},
 			Progress:        staticProgress{snap: progress.NewSnapshot("run-1", progress.Row{ID: "p2", Label: "remaining", State: progress.ProgressStatePending})},
 		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Queue})
+		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
 
 		snap := state.AffordancesForSession(ctx, sess, compactedWindow)
 		if !slices.Equal(snap.Tools, []string{"instruct_worker", "worker_history"}) {
@@ -303,7 +304,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		services := worker.NewSQLServices(database, 1)
 		records := workerrecords.New(database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Queue, records, coord, "w-pf", "child-pf", "job-pf", "partial", t1, true)
+		seedWorkerRound(t, database, services.Tasks, records, coord, "w-pf", "child-pf", "job-pf", "partial", t1, true)
 
 		history := []api.Message{
 			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "quick audit", CreatedAt: t1},
@@ -311,11 +312,11 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		}
 		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
 		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Queue,
+			Workers:         services.Tasks,
 			SessionStore:    staticSessionStore{sess: sess},
 			TranscriptStore: staticTranscript{messages: history},
 		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Queue})
+		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
 
 		snap := state.AffordancesForSession(ctx, sess, history)
 		if !slices.Equal(snap.Tools, []string{"instruct_worker", "worker_history"}) {
@@ -357,7 +358,7 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 	for i := range 6 {
 		name := fmt.Sprintf("w%d", i+1)
 		jobID := fmt.Sprintf("job-r1-%d", i+1)
-		workerIDs[i] = seedWorkerRound(t, database, services.Queue, records, coord, name, fmt.Sprintf("child-%d", i+1), jobID, "partial", now, true)
+		workerIDs[i] = seedWorkerRound(t, database, services.Tasks, records, coord, name, fmt.Sprintf("child-%d", i+1), jobID, "partial", now, true)
 		history = append(history, api.Message{
 			ID:         fmt.Sprintf("disp-%d", i+1),
 			Role:       api.MessageRoleTool,
@@ -371,16 +372,21 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 	reg, err := tools.NewCatalogRegistry(schemas)
 	testutil.FailErr(t, "new catalog registry", err)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    services.Queue.ReleaseAdmitted,
+		Cancel:     services.Queue.Cancel,
 	}
 	testutil.FailErr(t, "register production worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
 		Ops:     ops,
 		Queue:   services.Queue,
+		Tasks:   services.Tasks,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    plantest.New(t, plantest.Deps(records)),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
+			return brief.Goal, nil
+		},
 	}))
 
 	instDef, ok := reg.Definition(worker.InstructWorkerTool)
@@ -549,10 +555,10 @@ func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBat
 		opID := fmt.Sprintf("instruct_worker:coord:call-%d", i+1)
 		kind, raw, ok, err := f.records.Operation(ctx, f.coord, opID)
 		testutil.FailErr(t, "read operation "+opID, err)
-		if !ok || kind != "start_round" {
-			t.Fatalf("operation %s = (ok=%v, kind=%q), want start_round", opID, ok, kind)
+		if !ok || kind != "admit_round" {
+			t.Fatalf("operation %s = (ok=%v, kind=%q), want admit_round", opID, ok, kind)
 		}
-		var receipt workerrecords.RoundStartReceipt
+		var receipt workerrecords.RoundReceipt
 		testutil.FailErr(t, "decode receipt", json.Unmarshal(raw, &receipt))
 		if receipt.Ordinal != 2 || receipt.JobID == "" || seenJobs[receipt.JobID] {
 			t.Fatalf("unexpected round start receipt for %s: %+v", opID, receipt)

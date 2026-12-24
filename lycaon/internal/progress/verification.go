@@ -248,6 +248,9 @@ type ObjectiveSpec struct {
 }
 
 type VerificationRecord struct {
+	// CheckID numbers the check within its session. It is never given out twice.
+	CheckID    uint64 `json:"-"`
+	appliedSeq uint64
 	DeclaredAt time.Time             `json:"declared_at"`
 	Objective  VerificationObjective `json:"objective"`
 	Decision   VerificationDecision  `json:"decision"`
@@ -257,6 +260,8 @@ type VerificationRecord struct {
 type VerificationAttempt struct {
 	Observation VerificationObservation `json:"observation"`
 	Decision    VerificationDecision    `json:"decision"`
+	// verificationID is the attempt's task, and empty until it is recorded.
+	verificationID string
 }
 
 func decodeObjective(v any) (*ObjectiveSpec, error) {
@@ -314,12 +319,12 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 				return errors.New("verification objective already bound; create a new objective for a changed subject")
 			}
 			if row.Verification == nil {
-				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: api.VerificationDecisionUnverified, Reason: "awaiting_receipt"}}
+				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: undecidedCheck}
 			}
 		}
 		if skip[row.ID] && row.Verification != nil && row.Verification.Decision.Status == api.VerificationDecisionUnverified {
 			next := *row.Verification
-			next.Decision = VerificationDecision{Status: api.VerificationDecisionSkipped, Reason: "item_skipped"}
+			next.Decision = skippedCheck
 			row.Verification = &next
 		}
 		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {
