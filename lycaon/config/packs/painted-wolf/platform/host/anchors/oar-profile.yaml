@@ -596,6 +596,8 @@ host_facts:
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
    type: bool
+ - name: paintedwolf.git_change_unrecorded
+   type: bool
  - name: paintedwolf.tool_arg_string
    type: (string) -> string
  - name: paintedwolf.tool_arg_int

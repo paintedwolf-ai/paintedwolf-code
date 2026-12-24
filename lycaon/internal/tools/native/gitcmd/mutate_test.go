@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -475,10 +476,11 @@ func TestAnUnrecordedChangeIsStillReportedAsMade(t *testing.T) {
 			ctx := gitstate.WithMutationObserver(t.Context(), func(context.Context, string, []string) (func(context.Context) error, error) {
 				return func(context.Context) error { return errors.New("no history") }, nil
 			})
+			h.tc.Effects.Out = &tools.ToolInvocationOut{}
 			made := h.execUnder(ctx, words...)
 			testutil.FailErr(t, "run", made.err)
-			if made.result.Status != 0 || made.result.EffectCertainty != toolcontract.EffectCompleted || made.stderr == "" {
-				t.Fatalf("result %+v, stderr %q", made.result, made.stderr)
+			if made.result.Status != 0 || made.result.EffectCertainty != toolcontract.EffectCompleted || !h.tc.Effects.Out.Facts.HasCode(policycode.GitChangeNotInHistory) {
+				t.Fatalf("result %+v, facts %+v", made.result, h.tc.Effects.Out.Facts)
 			}
 		})
 	}

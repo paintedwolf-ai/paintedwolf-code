@@ -31,10 +31,12 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	if out.w == nil {
 		out.w = io.Discard
 	}
-	ctx = gitstate.OnUnrecorded(ctx, func(error) {
-		writeLine(stderr, "warning: the repository was changed, but the source history could not record it. Do not repeat the command.")
-	})
 	spec := p.command.spec
+	ctx = gitstate.OnUnrecorded(ctx, func(error) {
+		if out := tc.Effects.Out; out != nil {
+			out.Facts = out.Facts.WithFeedback(policycode.GitChangeNotInHistory, map[string]any{"detail": spec.Name}, nil)
+		}
+	})
 	if p.operationMode.ReadOnly {
 		status, err := p.run(ctx, tc, streams)
 		return settle(status, err, spec.Name)
