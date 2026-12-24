@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -68,20 +69,21 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
-	var scope api.TaskScope
-	if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil && r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
-		n := scope.Normalized()
-		task.Scope = &n
-	}
+	scope, damage := scopeFromRow(r.ScopeJson)
+	task.Scope = scope
 	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
 	var failure api.WorkerFailure
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
 		task.Failure = &failure
 	}
-	damage, err := reader.resolveWorkerWorkspace(r, &task)
+	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
+		return nil, err
+	}
+	references, err := reader.resolveWorkerWorkspace(r, &task, damage == nil)
 	if err != nil {
 		return nil, err
 	}
+	damage = errors.Join(damage, references)
 	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
 		status := api.WorkerMergeStatus(ms)
 		if err := api.ValidateWorkerMergeStatus(status); err != nil {
@@ -101,9 +103,6 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		return nil, err
 	}
 	damage = errors.Join(damage, upstream)
-	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
-		return nil, err
-	}
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
 	if task.CreatedAt, err = db.ParseTime(r.CreatedAt); err != nil {
 		damage = errors.Join(damage, err)
@@ -125,6 +124,22 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	return &task, nil
 }
 
+// scopeFromRow reports a scope that does not say whether the worker may write as damage.
+func scopeFromRow(raw sql.NullString) (*api.TaskScope, error) {
+	var scope *api.TaskScope
+	if err := db.UnmarshalJSON(raw, &scope); err != nil {
+		return nil, fmt.Errorf("worker scope: %w", err)
+	}
+	if scope == nil {
+		return nil, nil
+	}
+	if scope.Mode != "" && !slices.Contains(api.AllTaskScopeModeValues(), scope.Mode) {
+		return nil, fmt.Errorf("worker scope: unknown mode %q", scope.Mode)
+	}
+	normalized := scope.Normalized()
+	return &normalized, nil
+}
+
 // loadWorkerPrerequisites reports an unusable upstream job as damage, apart from a failed read.
 func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) (damage, err error) {
 	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, task.ID)
@@ -138,7 +153,7 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			continue
 		}
 		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
-		if err := db.UnmarshalJSON(row.ScopeJson, &upstream.Scope); err != nil {
+		if upstream.Scope, err = scopeFromRow(row.ScopeJson); err != nil {
 			damage = errors.Join(damage, err)
 			continue
 		}

@@ -38,9 +38,13 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 
 	completedAt := timelayout.Format(time.Now().UTC())
-	// A workspace whose address is damaged was not looked at, so the job keeps naming it.
+	task, err := jobstate.Readable(s.jobs.FromRow(ctx, tx, job))
+	if err != nil {
+		return false, err
+	}
+	// A workspace the damaged job does not make sure of was not looked at, so its row keeps naming it.
 	var keepWorkspace int64
-	if rel := db.StringFromNull(job.WorkspaceRelpath); rel != "" && !jobstate.BranchReferenceValid(rel) {
+	if db.StringFromNull(job.WorkspaceRelpath) != "" && task.WorkspaceRoot == "" {
 		keepWorkspace = 1
 	}
 	n, err := q.CancelWorkerJob(ctx, db.CancelWorkerJobParams{

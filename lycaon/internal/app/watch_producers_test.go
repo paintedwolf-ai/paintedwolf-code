@@ -123,7 +123,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running' WHERE id='job-p1'")
 	testutil.FailErr(t, "activate job", err)
 	checkSource(reg, "")
-	branchRel := filepath.Join(enginepaths.WorkerBranchesDirName, "job-p1")
+	branchRel := filepath.Join(enginepaths.WorkerBranchesDirName, "project", "job-p1")
 	branch := filepath.Join(db.DataDir(database), branchRel)
 	testutil.FailErr(t, "create branch", os.MkdirAll(branch, 0700))
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET workspace_relpath=? WHERE id='job-p1'", branchRel)

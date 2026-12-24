@@ -31,7 +31,7 @@ func TestCompletionRetainsBranchUntilBaselineTopologyCanBeLoaded(t *testing.T) {
 	if task == nil {
 		t.Fatal("worker not claimed")
 	}
-	branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", id)
+	branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", "project", id)
 	testutil.FailErr(t, "create branch", os.MkdirAll(branch, 0o700))
 	baseline := testbaseline.Durable(t, "root", database, id, branch)
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(branch, "changed.txt"), []byte("retained"), 0o600))

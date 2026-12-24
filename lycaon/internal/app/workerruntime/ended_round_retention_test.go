@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -144,13 +147,20 @@ type contextExecutor struct {
 	prepare func(enrich func())
 	failed  error
 	attempt int
+	// shown is what the last prepared workspace shows of app.txt.
+	shown string
 }
 
 func (e *contextExecutor) Execute(ctx context.Context, task api.WorkerTask, _ worker.WorkerRunContext) (api.WorkerResult, error) {
 	e.attempt++
 	var err error
 	enrich := func() {
-		_, err = e.service.Enrich(workercontext.WithJob(ctx, task.ID), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
+		var out tools.ToolContext
+		out, err = e.service.Enrich(workercontext.WithJob(ctx, task.ID), &api.Session{ID: "child", ParentSessionID: "coord"}, tools.ToolContext{})
+		if err == nil && out.Source.WorkerBranchRoot != "" {
+			raw, _ := os.ReadFile(filepath.Join(out.Source.WorkerBranchRoot, "app.txt"))
+			e.shown = string(raw)
+		}
 	}
 	if e.attempt == 1 {
 		e.prepare(enrich)
@@ -163,11 +173,19 @@ func (e *contextExecutor) Execute(ctx context.Context, task api.WorkerTask, _ wo
 
 func (*contextExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
 
-type settledRounds chan struct{}
+// settledRound reports the end of one job; the store may hold other ended ones.
+type settledRound struct {
+	jobID string
+	done  chan struct{}
+}
 
-func (settledRounds) OnWorkerComplete(context.Context, string, api.WorkerResult) error { return nil }
-func (settledRounds) OnWorkerFailed(context.Context, string, error) error              { return nil }
-func (s settledRounds) OnOutcomeDelivered(context.Context, api.WorkerTask)             { close(s) }
+func (settledRound) OnWorkerComplete(context.Context, string, api.WorkerResult) error { return nil }
+func (settledRound) OnWorkerFailed(context.Context, string, error) error              { return nil }
+func (s settledRound) OnOutcomeDelivered(_ context.Context, task api.WorkerTask) {
+	if task.ID == s.jobID {
+		close(s.done)
+	}
+}
 
 // A worker without write access whose job or record could not be read once is
 // not run on a guess, and its round finishes in a further attempt.
@@ -192,7 +210,7 @@ func TestAFailedReadDoesNotEndAReadingWorkersRound(t *testing.T) {
 				service.SetTasks(queue)
 				service.SetBranches(queue.Branches)
 				executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During(read, 1, enrich) }}
-				runUntilSettled(t, queue, executor)
+				runUntilSettled(t, queue, id, executor)
 				task, _ := queue.Get(id)
 				if !testdbfixture.IsArmedFailure(executor.failed) || task.Status != api.WorkerStatusComplete || executor.attempt != 2 {
 					t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
@@ -217,7 +235,7 @@ func TestAFailedReadDoesNotRefuseARoundItsLane(t *testing.T) {
 			service.SetTasks(queue)
 			service.SetBranches(queue.Branches)
 			executor := &contextExecutor{service: service, prepare: func(enrich func()) { database.During("SELECT", nth, enrich) }}
-			runUntilSettled(t, queue, executor)
+			runUntilSettled(t, queue, id, executor)
 			fired = database.Fired()
 			attempts := 1
 			if executor.failed != nil {
@@ -271,7 +289,7 @@ func TestAnUnreadCheckpointDoesNotEndTheRoundThatStartsFromIt(t *testing.T) {
 						enrich()
 						restore()
 					}}
-					runUntilSettled(t, queue, executor)
+					runUntilSettled(t, queue, id, executor)
 					task, _ := queue.Get(id)
 					want, attempts := api.WorkerStatusComplete, 2
 					if gone {
@@ -289,7 +307,7 @@ func TestAnUnreadCheckpointDoesNotEndTheRoundThatStartsFromIt(t *testing.T) {
 // makeUnreadable fails every read of a file, for every user, while the file is not absent.
 func makeUnreadable(t *testing.T, path string) (restore func()) {
 	t.Helper()
-	kept := path + ".kept"
+	kept := filepath.Join(t.TempDir(), "kept")
 	testutil.FailErr(t, "move the file away", os.Rename(path, kept))
 	testutil.FailErr(t, "link the file to itself", os.Symlink(path, path))
 	return func() {
@@ -314,19 +332,24 @@ func (w *laneWorker) sealedResult(jobID, checkpointID, part string) string {
 	testutil.FailErr(w.t, "insert result", err)
 	_, err = w.database.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`, now, checkpointID, jobID)
 	testutil.FailErr(w.t, "settle the round", err)
+	return w.checkpointFile(checkpointID, part)
+}
 
-	store := checkpointStore(w.engineFixture)
+// checkpointFile names the manifest of a checkpoint, or its stored content of app.txt.
+func (f *engineFixture) checkpointFile(checkpointID, part string) string {
+	f.t.Helper()
+	store := checkpointStore(f)
 	if part == "manifest" {
 		return filepath.Join(store.RootDir(), "checkpoints", checkpointID, "manifest.json")
 	}
 	manifest, err := store.LoadManifest(checkpointID)
-	testutil.FailErr(w.t, "read the checkpoint", err)
+	testutil.FailErr(f.t, "read the checkpoint", err)
 	for _, entry := range manifest.Entries {
 		if entry.Path == primaryPath {
 			return store.BlobPath(entry.Final.SHA256)
 		}
 	}
-	w.t.Fatalf("the checkpoint has no %v", primaryPath)
+	f.t.Fatalf("the checkpoint has no %v", primaryPath)
 	return ""
 }
 
@@ -349,15 +372,15 @@ func (w *laneWorker) admitStackedRound(jobID, baseJob string) string {
 	return id
 }
 
-// runUntilSettled lets a poller run the one queued job to its end.
-func runUntilSettled(t *testing.T, queue *worker.SQLQueue, executor worker.WorkerExecutor) {
+// runUntilSettled lets a poller run a queued job to its end.
+func runUntilSettled(t *testing.T, queue *worker.SQLQueue, jobID string, executor worker.WorkerExecutor) {
 	t.Helper()
-	settled := make(settledRounds)
+	settled := settledRound{jobID: jobID, done: make(chan struct{})}
 	poller := worker.NewLocalWorkerPoller(queue, executor, worker.DefaultWorkersConfig(), settled)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
-	<-settled
+	<-settled.done
 	cancel()
 	<-done
 }
@@ -415,7 +438,7 @@ func (f *engineFixture) keptChange(task *api.WorkerTask, rel string) string {
 func TestAWorkerWithADamagedJobCanBeStopped(t *testing.T) {
 	const edit = "unpromoted edit\n"
 	for column, value := range map[string]string{
-		"merge_status": "unheard-of", "created_at": "yesterday", "started_at": "yesterday", "workspace_relpath": "/elsewhere",
+		"merge_status": "unheard-of", "created_at": "yesterday", "started_at": "yesterday", "workspace_relpath": "/elsewhere", "scope_json": `{"mode":7}`,
 	} {
 		t.Run(column, func(t *testing.T) {
 			f := newEngineFixture(t)
@@ -429,7 +452,7 @@ func TestAWorkerWithADamagedJobCanBeStopped(t *testing.T) {
 				t.Fatal("a damaged job was read as a whole one")
 			}
 
-			shown, err := queue.ListForBoard(t.Context(), testdbseed.DefaultProjectID, "coord")
+			shown, err := queue.ListReadable(t.Context(), worker.JobScope{ProjectID: testdbseed.DefaultProjectID, SessionID: "coord"})
 			testutil.FailErr(t, "show the session's workers", err)
 			if len(shown) != 1 || shown[0].ID != task.ID || shown[0].Status != api.WorkerStatusRunning {
 				t.Fatalf("shown = %+v", shown)
@@ -519,5 +542,152 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// A workspace that cannot be made because a file was not readable costs a round one attempt.
+func TestAnUnreadFileDoesNotEndTheRoundThatNeedsAWorkspace(t *testing.T) {
+	for _, lane := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lane=%v", lane), func(t *testing.T) {
+			w := newLaneWorker(t)
+			w.bindWorkspace(materializedSelector())
+			w.useRecords(w.records)
+			queue := w.engine.Queue
+			var id string
+			if lane {
+				id = w.admitRound("job-1")
+			} else {
+				var err error
+				id, err = queue.Enqueue(t.Context(), api.WorkerTask{
+					ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
+					Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, AgentType: "implementer", Prompt: "Write", Brief: "Write", ExecutionTarget: api.ExecutionTargetLocal,
+				})
+				testutil.FailErr(t, "enqueue", err)
+			}
+			service := workerworkspace.New(nil, nil, func(string) (tools.BranchWorkspace, error) { return nil, nil })
+			t.Cleanup(service.Close)
+			service.SetTasks(queue)
+			service.SetBranches(queue.Branches)
+			before := treeFiles(t, w.project)
+			placements := filepath.Join(w.stateRoot, enginepaths.WorkerPlacementsFileName)
+			executor := &contextExecutor{service: service, prepare: func(enrich func()) {
+				testutil.FailErr(t, "link the placements to themselves", os.Symlink(placements, placements))
+				enrich()
+				testutil.FailErr(t, "remove the link", os.Remove(placements))
+			}}
+			runUntilSettled(t, queue, id, executor)
+			task, _ := queue.Get(id)
+			if executor.failed == nil || task.Status != api.WorkerStatusComplete || executor.attempt != 2 {
+				t.Fatalf("round is %s after %d attempts, the first answered %v", task.Status, executor.attempt, executor.failed)
+			}
+			if after := treeFiles(t, w.project); !maps.Equal(before, after) || executor.shown != "trunk\n" {
+				t.Fatalf("the project holds %v, want %v; the workspace showed %q", after, before, executor.shown)
+			}
+		})
+	}
+}
+
+// A stop that cannot tell whether its worker may write leaves the worker's lane to a person.
+func TestStoppingAWorkerWithAnUnknownScopeKeepsItsLane(t *testing.T) {
+	w := newLaneWorker(t)
+	w.bindWorkspace(materializedSelector())
+	w.useRecords(w.records)
+	round := w.startRound("job-1")
+	writeTreeFile(t, round.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	before := treeFiles(t, round.WorkspaceRoot)
+	_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":7}' WHERE id = 'job-1'`)
+	testutil.FailErr(t, "damage the scope", err)
+
+	stopped, err := (&worker.CancelService{Queue: w.engine.Queue}).CancelJob(t.Context(), "job-1", "")
+	testutil.FailErr(t, "stop", err)
+	if stopped.Status != api.WorkerStatusCanceled {
+		t.Fatalf("stop answered %s", stopped.Status)
+	}
+	if after := treeFiles(t, round.WorkspaceRoot); !maps.Equal(before, after) {
+		t.Fatalf("the lane holds %v, want %v", after, before)
+	}
+	if next := w.startRound("job-2"); next.WorkspaceRoot != round.WorkspaceRoot {
+		t.Fatalf("the next round runs in %s, want %s", next.WorkspaceRoot, round.WorkspaceRoot)
+	}
+}
+
+// A stop touches only the folder that is its worker's own.
+func TestStoppingAWorkerThatNamesAnotherFolderTouchesNone(t *testing.T) {
+	for name, address := range map[string]func(own, other string) string{
+		"every worker of the project": func(own, _ string) string { return filepath.Dir(own) },
+		"another worker":              func(_, other string) string { return other },
+		"a folder in its own":         func(own, _ string) string { return own + "/dir" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEngineFixture(t)
+			other, task := f.claimMaterializedWorker(), f.claimMaterializedWorker()
+			writeTreeFile(t, other.WorkspaceRoot, "app.txt", "of the other\n")
+			writeTreeFile(t, task.WorkspaceRoot, "dir/app.txt", "its own\n")
+			relative := func(root string) string {
+				rel, err := filepath.Rel(f.dataRoot, root)
+				testutil.FailErr(t, "address of "+root, err)
+				return rel
+			}
+			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ? WHERE id = ?`,
+				address(relative(task.WorkspaceRoot), relative(other.WorkspaceRoot)), task.ID)
+			testutil.FailErr(t, "damage the address", err)
+			before := [2]map[string]string{treeFiles(t, other.WorkspaceRoot), treeFiles(t, task.WorkspaceRoot)}
+
+			_, err = (&worker.CancelService{Queue: f.engine.Queue}).CancelJob(t.Context(), task.ID, "")
+			testutil.FailErr(t, "stop", err)
+			after := [2]map[string]string{treeFiles(t, other.WorkspaceRoot), treeFiles(t, task.WorkspaceRoot)}
+			if !maps.Equal(before[0], after[0]) || !maps.Equal(before[1], after[1]) {
+				t.Fatalf("the folders hold %v, want %v", after, before)
+			}
+		})
+	}
+}
+
+// One damaged worker does not keep the others of its session, project root or run from stopping.
+func TestADamagedWorkerDoesNotBlockAStopOfSeveral(t *testing.T) {
+	for name, stop := range map[string]func(*engineFixture) error{
+		"session": func(f *engineFixture) error {
+			return (&worker.CancelService{Queue: f.engine.Queue}).AbortAllWorkers(f.t.Context(), "coord", testdbseed.DefaultProjectID, "")
+		},
+		"project root": func(f *engineFixture) error {
+			roots := []projectroot.RootRef{{ID: fixtureRootID, Label: fixtureRootID, Path: f.project, IsPrimary: true}}
+			return (&worker.CancelService{Queue: f.engine.Queue}).AbortWorkersForRoot(f.t.Context(), testdbseed.DefaultProjectID, fixtureRootID, roots, "")
+		},
+		"run": func(f *engineFixture) error {
+			return (&worker.RunStopService{Queue: f.engine.Queue}).CancelWorkersByRunID(f.t.Context(), "run-1", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEngineFixture(t)
+			testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
+			ids := []string{f.claimMaterializedWorker().ID, f.claimMaterializedWorker().ID}
+			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord', workflow_run_id = 'run-1'`)
+			testutil.FailErr(t, "give the workers a session and a run", err)
+			_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = 'yesterday' WHERE id = ?`, ids[0])
+			testutil.FailErr(t, "damage a job", err)
+			testutil.FailErr(t, "stop", stop(f))
+			for _, id := range ids {
+				var status string
+				testutil.FailErr(t, "read status", f.database.QueryRowContext(t.Context(), `SELECT status FROM worker_jobs WHERE id = ?`, id).Scan(&status))
+				if status != string(api.WorkerStatusCanceled) {
+					t.Fatalf("worker %s is %s", id, status)
+				}
+			}
+		})
+	}
+}
+
+// Maintenance finishes a recorded stop when the job's lease does not say when it ends.
+func TestARecordedStopFinishesWithADamagedLease(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMaterializedWorker()
+	_, err := f.engine.Queue.RequestCancellation(t.Context(), task.ID)
+	testutil.FailErr(t, "record the stop", err)
+	_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = 'soon' WHERE id = ?`, task.ID)
+	testutil.FailErr(t, "damage the lease", err)
+	_, err = f.engine.Queue.RecoverExpiredClaims(t.Context())
+	testutil.FailErr(t, "recover", err)
+	if got, _ := f.engine.Queue.Get(task.ID); got == nil || got.Status != api.WorkerStatusCanceled {
+		t.Fatalf("the worker is %+v", got)
 	}
 }

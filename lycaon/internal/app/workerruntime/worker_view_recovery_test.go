@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -273,20 +276,26 @@ func TestRestartWithAnUnreadJobLeavesTheWorkerToItsNextClaim(t *testing.T) {
 	}
 }
 
-func TestRestartWithAnUnreadCheckpointLeavesTheWorkerToItsNextClaim(t *testing.T) {
-	f := newEngineFixture(t)
-	task := f.claimMountedWorker()
-	view := f.liveView(task.WorkspaceRoot)
-	mutate(t, view, "checkpoint-A\n")
-	f.publish(task, view, "cp-A")
+// Startup cannot rebuild a workspace from a file it cannot read; the next claim can.
+func TestRestartWithAnUnreadFileLeavesTheWorkerToItsNextClaim(t *testing.T) {
+	for _, unread := range []string{"manifest", "content"} {
+		t.Run(unread, func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMountedWorker()
+			view := f.liveView(task.WorkspaceRoot)
+			mutate(t, view, "checkpoint-A\n")
+			f.publish(task, view, "cp-A")
 
-	engine := f.boot()
-	restore := makeUnreadable(t, filepath.Join(checkpointStore(f).RootDir(), "checkpoints", "cp-A", "manifest.json"))
-	err := engine.RecoverWorkerViews(t.Context())
-	restore()
-	testutil.FailErr(t, "startup recovery", err)
+			path := f.checkpointFile("cp-A", unread)
+			engine := f.boot()
+			restore := makeUnreadable(t, path)
+			err := engine.RecoverWorkerViews(t.Context())
+			restore()
+			testutil.FailErr(t, "startup recovery", err)
 
-	requireResumable(t, f, task)
+			requireResumable(t, f, task)
+		})
+	}
 }
 
 // requireResumable claims a worker again and finds its last checkpoint in its workspace.
@@ -353,39 +362,103 @@ func TestRestartGivesAReviewerItsSubjectBack(t *testing.T) {
 	}
 }
 
-// A lane lost with nothing to rebuild it from ends its round, and the worker's next one gets a
-// new lane.
-func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
-	w := newLaneWorker(t)
-	round := w.startRound("job-1")
-	mutate(t, w.liveView(round.WorkspaceRoot), "only-copy\n")
+// loseLane restarts the engine while the round's only copy is in a view that nothing can rebuild,
+// and ends the round.
+func (w *laneWorker) loseLane(round *api.WorkerTask) {
+	w.t.Helper()
+	ctx := w.t.Context()
+	mutate(w.t, w.liveView(round.WorkspaceRoot), "only-copy\n")
 	w.recordConnection(round.WorkspaceRoot)
 
 	engine := w.boot()
 	w.useRecords(w.records)
-	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
-	_, err := engine.Queue.Branches.ClaimWorkerBranch(t.Context(), round.ID)
+	testutil.FailErr(w.t, "startup recovery", engine.RecoverWorkerViews(ctx))
+	_, err := engine.Queue.Branches.ClaimWorkerBranch(ctx, round.ID)
 	if !errors.Is(err, worker.ErrWorkerBranchClaimFailed) {
-		t.Fatalf("claim without a workspace = %v", err)
+		w.t.Fatalf("claim without a workspace = %v", err)
 	}
 	// This process still has the lost view open, which a restarted one does not, so failing the
 	// round here would publish it. The records are settled as the restarted process leaves them.
-	now := timelayout.Format(time.Now().UTC())
-	_, err = w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'failed', completed_at = ? WHERE id = 'job-1'`, now)
-	testutil.FailErr(t, "fail the round", err)
-	_, err = w.database.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ? WHERE job_id = 'job-1'`, now)
-	testutil.FailErr(t, "settle the round", err)
+	w.settleWithoutResult(round.ID, "failed")
 	records, err := engine.Recovery.ListInterruptedRecords(filepath.Base(round.WorkspaceRoot))
-	testutil.FailErr(t, "interrupted work", err)
-	if len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "only-copy\n") {
-		t.Fatalf("only copy not preserved: %+v", records)
+	testutil.FailErr(w.t, "interrupted work", err)
+	if len(records) != 1 || !quarantineHolds(w.t, records[0].QuarantineDir, "only-copy\n") {
+		w.t.Fatalf("only copy not preserved: %+v", records)
 	}
-	w.bindWorkspace(mountedSelector())
-	w.useRecords(w.records)
-	next := w.startRound("job-2")
-	if next.WorkspaceRoot == round.WorkspaceRoot {
-		t.Fatal("the next round runs in the lost lane")
+}
+
+func (w *laneWorker) settleWithoutResult(jobID, status string) {
+	w.t.Helper()
+	now := timelayout.Format(time.Now().UTC())
+	_, err := w.database.ExecContext(w.t.Context(), `UPDATE worker_jobs SET status = ?, completed_at = ? WHERE id = ?`, status, now, jobID)
+	testutil.FailErr(w.t, "end the round", err)
+	_, err = w.database.ExecContext(w.t.Context(), `UPDATE worker_rounds SET settled_at = ? WHERE job_id = ?`, now, jobID)
+	testutil.FailErr(w.t, "settle the round", err)
+}
+
+// A lane lost with nothing to rebuild it from ends its round. The worker's next round gets a new
+// lane, and keeps it, also when the lost one was made after a landing.
+func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("landed=%v", landed), func(t *testing.T) {
+			w := newLaneWorker(t)
+			if landed {
+				w.sealedResult("job-0", "cp-A", "manifest")
+				w.land("job-0")
+			}
+			lost := w.startRound("job-1")
+			w.loseLane(lost)
+			w.bindWorkspace(materializedSelector())
+			w.useRecords(w.records)
+
+			next := w.startRound("job-2")
+			if next.WorkspaceRoot == lost.WorkspaceRoot {
+				t.Fatal("the next round runs in the lost lane")
+			}
+			if got := w.readBranch(next.WorkspaceRoot, "app.txt"); got != "trunk\n" {
+				t.Fatalf("the new lane shows %q", got)
+			}
+			writeTreeFile(t, next.WorkspaceRoot, "app.txt", "second try\n")
+			before := treeFiles(t, next.WorkspaceRoot)
+			w.settleWithoutResult("job-2", "complete")
+			further := w.startRound("job-3")
+			if after := treeFiles(t, further.WorkspaceRoot); further.WorkspaceRoot != next.WorkspaceRoot || !maps.Equal(before, after) {
+				t.Fatalf("the round after it runs in %s with %v, want %s with %v", further.WorkspaceRoot, after, next.WorkspaceRoot, before)
+			}
+		})
 	}
+}
+
+// land records that a round's result is in the project.
+func (w *laneWorker) land(jobID string) {
+	w.t.Helper()
+	ctx := w.t.Context()
+	_, err := w.database.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'merged' WHERE id = ?`, jobID)
+	testutil.FailErr(w.t, "merge the result", err)
+	_, err = w.database.ExecContext(ctx, `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES (?, ?, ?, ?)`,
+		"landed-"+jobID, jobID, w.project, timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(w.t, "record the landing", err)
+	_, err = w.records.SetChange(ctx, w.coord, workerrecords.Op{ID: "land-" + jobID}, "result-"+jobID, workerrecords.Change{State: workerrecords.ChangeLanded, LandedChangeID: "landed-" + jobID})
+	testutil.FailErr(w.t, "land the result", err)
+}
+
+// treeFiles reads every file below root; a missing root has none.
+func treeFiles(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) && path == root {
+			return nil
+		}
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		files[path] = string(raw)
+		return err
+	})
+	testutil.FailErr(t, "read "+root, err)
+	return files
 }
 
 func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {

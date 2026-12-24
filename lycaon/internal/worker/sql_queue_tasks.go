@@ -40,9 +40,8 @@ func (q *SQLQueue) ListBySession(ctx context.Context, projectID, sessionID strin
 	return tasks, err
 }
 
-// ListForBoard returns a session's tasks to show them, a damaged one with its readable part.
-func (q *SQLQueue) ListForBoard(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := q.store.ListForBoard(ctx, projectID, sessionID)
+func (q *SQLQueue) ListReadable(ctx context.Context, scope JobScope, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	tasks, err := q.store.ListReadable(ctx, scope, status...)
 	q.Branches.decorateWorkspacePreparations(tasks)
 	return tasks, err
 }
@@ -50,10 +49,6 @@ func (q *SQLQueue) ListForBoard(ctx context.Context, projectID, sessionID string
 // ListByWorkflowRunID returns tasks bound to a workflow run.
 func (q *SQLQueue) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return q.store.ListByWorkflowRunID(ctx, runID, status...)
-}
-
-func (q *SQLQueue) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return q.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
 func (q *SQLQueue) ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {

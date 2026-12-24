@@ -32,7 +32,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	id, err := queue.Enqueue(ctx, api.WorkerTask{ID: "refs-only", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, AgentType: "implementer", Prompt: "checkpoint", Brief: "retain refs", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", id)
+	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "project", id)
 	baseline := testbaseline.Durable(t, "root", sqlDB, id, primary)
 	cpStore := openRecoveryCheckpointStore(t)
 	core, err := layeredfs.New(layeredfs.Config{ViewID: "refs-only", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}}})
@@ -111,7 +111,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
+	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "project", jobID)
 	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(overlay, 0o755))
 	baseline := testbaseline.Durable(t, "root", sqlDB, jobID, primary)
 	cpStore := openRecoveryCheckpointStore(t)

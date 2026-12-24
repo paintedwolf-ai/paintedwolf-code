@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -161,7 +160,7 @@ func (f *lifecycleFixture) enqueueAndAdmit(t *testing.T, w workerrecords.Worker,
 		testutil.FailErr(t, "set status "+jobID, err)
 	}
 	if workspaceRoot != "" {
-		rel := enginepaths.WorkerBranchesDirName + "/" + strings.TrimPrefix(workspaceRoot, "/")
+		rel := enginepaths.WorkerBranchesDirName + "/project/" + id
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ? WHERE id = ?`, rel, id)
 		testutil.FailErr(t, "set workspace_relpath "+jobID, err)
 	}

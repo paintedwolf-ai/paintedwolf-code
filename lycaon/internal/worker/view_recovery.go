@@ -73,16 +73,17 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
-	if errors.Is(report.Err, recovery.ErrCheckpointUnread) {
-		// The next claim reads it again.
+	if report.Err != nil && !recovery.CheckpointUnusable(report.Err) {
+		// The next claim reads the checkpoint again.
 		return nil
 	}
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
-	if errors.Is(err, ErrWorkerBranchUnread) || errors.Is(err, recovery.ErrCheckpointUnread) {
+	if err != nil && !branchRefused(err) {
 		// The next claim rebuilds it.
+		workerWorkspaceLog.Warn("interrupted worker left to its next claim", "job_id", task.ID, "error", err)
 		return nil
 	}
 	if err != nil {

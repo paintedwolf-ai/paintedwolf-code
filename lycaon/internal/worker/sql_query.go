@@ -23,19 +23,24 @@ func (s *SQLStore) ListBySession(ctx context.Context, projectID, sessionID strin
 	return s.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID)}, statuses...)
 }
 
-// ListForBoard returns a session's jobs to show them, a damaged one with its readable part.
-func (s *SQLStore) ListForBoard(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID), damaged: true})
+// JobScope selects jobs by every field that is set.
+type JobScope struct {
+	ProjectID, SessionID, WorkflowRunID string
+	// StopRequested selects only jobs with a recorded stop.
+	StopRequested bool
+}
+
+// ListReadable returns jobs to show or stop them, a damaged one with its readable part.
+func (s *SQLStore) ListReadable(ctx context.Context, scope JobScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return s.list(ctx, workerListScope{
+		projectID: strings.TrimSpace(scope.ProjectID), sessionID: strings.TrimSpace(scope.SessionID), workflowRunID: strings.TrimSpace(scope.WorkflowRunID),
+		cancellationRequestedOnly: scope.StopRequested, damaged: true,
+	}, statuses...)
 }
 
 // ListByWorkflowRunID returns jobs bound to a workflow run.
 func (s *SQLStore) ListByWorkflowRunID(ctx context.Context, runID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID)}, statuses...)
-}
-
-func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID), cancellationRequestedOnly: true},
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
 }
 
 // ListByWorkspacePath returns jobs sharing one workspace bucket.

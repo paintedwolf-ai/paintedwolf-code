@@ -86,15 +86,29 @@ func verifyChainReconstructible(
 // checkpointFault says why part of a checkpoint cannot be used. Only what its files show makes it
 // unusable; after any other error the next read can still find it whole.
 func checkpointFault(unusable error, part string, err error) error {
-	for _, shown := range []error{
-		fs.ErrNotExist, checkpoint.ErrCheckpointNotFound, checkpoint.ErrInvalidManifest,
-		checkpoint.ErrMissingBaseBlob, checkpoint.ErrCorruptBlob, privategit.ErrCorruptObjectStore,
-	} {
-		if errors.Is(err, shown) {
-			return fmt.Errorf("%w: %s: %w", unusable, part, err)
-		}
+	if shownByFiles(err) {
+		return fmt.Errorf("%w: %s: %w", unusable, part, err)
 	}
 	return fmt.Errorf("%w: %s: %w", ErrCheckpointUnread, part, err)
+}
+
+func shownByFiles(err error) bool {
+	return slices.ContainsFunc([]error{
+		fs.ErrNotExist, checkpoint.ErrCheckpointNotFound, checkpoint.ErrInvalidManifest,
+		checkpoint.ErrMissingBaseBlob, checkpoint.ErrCorruptBlob, privategit.ErrCorruptObjectStore,
+	}, func(shown error) bool { return errors.Is(err, shown) })
+}
+
+// CheckpointUnusable reports that a checkpoint was read and cannot be rebuilt, by any later attempt
+// either.
+func CheckpointUnusable(err error) bool {
+	switch {
+	case errors.Is(err, ErrCheckpointUnread):
+		return false
+	case errors.Is(err, ErrMissingRetainedObject), errors.Is(err, ErrParentCheckpointNotFound), errors.Is(err, ErrNoValidCheckpoint):
+		return true
+	}
+	return errors.Is(err, ErrIncompleteCheckpoint) && shownByFiles(err)
 }
 
 func verifyCheckpointGitObjects(ctx context.Context, c *Coordinator, pg checkpoint.PrivateGitSnapshot) error {

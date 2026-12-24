@@ -264,7 +264,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	})
 	testutil.FailErr(t, "Enqueue", err)
 
-	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
+	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", "project", jobID)
 	testutil.FailErr(t, "MkdirAll overlay", os.MkdirAll(overlay, 0o755))
 	cpStore := openRecoveryCheckpointStore(t)
 

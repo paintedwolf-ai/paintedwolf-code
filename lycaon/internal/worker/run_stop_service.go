@@ -45,7 +45,7 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Queue.ListByWorkflowRunID(context.WithoutCancel(ctx), runID,
+	tasks, err := s.Queue.ListReadable(context.WithoutCancel(ctx), JobScope{WorkflowRunID: runID},
 		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting)
 	if err != nil {
 		return err
@@ -73,7 +73,8 @@ func (s *RunStopService) SettleWorkerCancellationsByRunID(ctx context.Context, r
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Queue.ListCancellationRequestsByRunID(context.WithoutCancel(ctx), runID)
+	tasks, err := s.Queue.ListReadable(context.WithoutCancel(ctx), JobScope{WorkflowRunID: runID, StopRequested: true},
+		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
 	if err != nil {
 		return err
 	}
@@ -97,7 +98,7 @@ func (s *RunStopService) HoldPendingWorkersByRunID(ctx context.Context, runID, o
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Queue.ListByWorkflowRunID(ctx, runID, api.WorkerStatusPending, api.WorkerStatusHeld)
+	tasks, err := s.Queue.ListReadable(ctx, JobScope{WorkflowRunID: runID}, api.WorkerStatusPending, api.WorkerStatusHeld)
 	if err != nil {
 		return err
 	}
@@ -170,7 +171,7 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Queue.ReadTask(settleCtx, jobID)
+	current, ok, err := readForStop(settleCtx, s.Queue, jobID)
 	if err != nil {
 		return err
 	}
