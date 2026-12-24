@@ -3,7 +3,6 @@ package oar
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,14 +28,6 @@ const (
 	// document's own enforcement is only enforce or monitor.
 	configDisabled = "off"
 )
-
-// ProjectOperatorConfigBasename names project rule overrides.
-const ProjectOperatorConfigBasename = "oar-config.yaml"
-
-// ProjectOperatorConfigRel is that file's path under the overlay directory.
-func ProjectOperatorConfigRel() string {
-	return settingsoverlay.Rel(ProjectOperatorConfigBasename)
-}
 
 type configError struct{ message string }
 
@@ -224,7 +215,7 @@ func ConfiguredProjectRuleSet(rs *RuleSet, projectDir string) (*RuleSet, error) 
 	if projectDir == "" {
 		return rs, nil
 	}
-	path := filepath.Join(projectDir, filepath.FromSlash(ProjectOperatorConfigRel()))
+	path := settingsoverlay.ProjectOverlayPath(projectDir, settingsoverlay.BasenameRuleSettings)
 	raw, err := os.ReadFile(path) // #nosec G304 -- registered project root plus fixed relative path.
 	if err != nil {
 		if os.IsNotExist(err) {

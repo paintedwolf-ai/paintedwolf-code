@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -215,5 +216,22 @@ func TestSurveyRepoProbesRun(t *testing.T) {
 	}
 	if resp.Bundle != "api_routes" {
 		t.Fatalf("bundle = %q", resp.Bundle)
+	}
+}
+
+// A project's own bundles take part only while its scan configuration applies.
+func TestSurveyRepoProjectBundlesFollowTheirSwitch(t *testing.T) {
+	dir, tool := surveyRepoFixture(t)
+	bundle := filepath.Join(dir, filepath.FromSlash(settingsoverlay.Rel(settingsoverlay.SurveyDirName)), "own.yaml")
+	testutil.FailErr(t, "create survey folder", os.MkdirAll(filepath.Dir(bundle), 0o755))
+	testutil.FailErr(t, "write bundle", os.WriteFile(bundle, []byte("id: own_layout\nprobes:\n  - {kind: list_dir, path: ., label: files, priority: 1}\n"), 0o644))
+	for _, applies := range []bool{true, false} {
+		tool.ProjectBundles = func(context.Context, string) bool { return applies }
+		_, err := tool.Run(t.Context(), map[string]any{"bundle": "own_layout", "path": "."}, surveyRepoCtx(dir))
+		var reject *toolrejection.ToolReject
+		unknown := errors.As(err, &reject) && reject.Code == policycode.SurveyBundleUnknown
+		if unknown == applies || applies && err != nil {
+			t.Fatalf("project bundles apply %t: %v", applies, err)
+		}
 	}
 }

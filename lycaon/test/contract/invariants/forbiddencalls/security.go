@@ -4,42 +4,85 @@ import (
 	"go/ast"
 	"go/token"
 	"path"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
+// overlayContent names what the host reads or writes in the overlay that steers
+// no agent. Everything else it names there is agent policy.
+var overlayContent = []invariants.Exemption{
+	{Key: "blueprints", Reason: "plans; a person approves the exact text of each"},
+	{Key: "plans", Reason: "a retired board location, named to refuse writes there"},
+	{Key: "scratchpad", Reason: "a retired board location, named to refuse writes there"},
+	{Key: "workbook", Reason: "a retired board location, named to refuse writes there"},
+	{Key: "design-kit.css", Reason: "page styling; it reaches the browser, not an agent"},
+	{Key: settingsoverlay.RecoveryDirName, Reason: "host state no agent path reaches"},
+	{Key: "policy", Reason: "the rule authoring command tests this folder; no chat loads it"},
+}
+
 var security = []invariants.Invariant{{
-	// Every protected settings file joined under the overlay directory is a
-	// registered basename, so the floor covers it.
-	Name:    "settings-overlay-basenames-are-registered",
-	Anchors: []invariants.Anchor{invariants.Func("internal/settingsoverlay", "SettingsOverlayBasenames")},
+	// A file the host reads from the overlay is agent policy, so its writes are
+	// reviewed, unless it is listed as content.
+	Name: "overlay-files-the-host-reads-are-agent-policy",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/protectedpath", "AgentPolicyLocations"),
+		invariants.Func("internal/settingsoverlay", "Rel"),
+		invariants.Func("internal/settingsoverlay", "ProjectOverlayPath"),
+	},
+	Exempt: overlayContent,
 	Check: func(r *invariants.Run) {
-		registered := settingsoverlay.SettingsOverlayBasenames()
-		r.Expect(len(registered), "registered overlay basenames")
-		joinTargets := []invariants.Identity{
-			{Pkg: "path/filepath", Name: "Join"},
-			{Pkg: "path", Name: "Join"},
+		const overlayPkg = "github.com/lycaon/lycaon/internal/settingsoverlay"
+		named := 0
+		name := func(pos token.Pos, entry string) {
+			named++
+			entry = strings.Trim(path.Clean(filepath.ToSlash(entry)), "/")
+			rel := settingsoverlay.Rel(entry)
+			for _, location := range protectedpath.AgentPolicyLocations() {
+				if location.Contains(rel) {
+					return
+				}
+			}
+			top, _, _ := strings.Cut(entry, "/")
+			if !r.Exempt(top) {
+				r.ReportAt(pos, "names %s, which no agent-policy location covers", rel)
+			}
 		}
-		dirs := []string{"internal/settings", "internal/mcp", "internal/llm", "internal/standingpatterns"}
-		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && contains(dirs, f.Dir) }, dirs...) {
+		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd") {
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				if ref.Use != invariants.RefCall {
+				call, ok := ref.Node.(*ast.CallExpr)
+				if !ok || ref.Use != invariants.RefCall {
 					return
 				}
-				call := ref.Node.(*ast.CallExpr)
-				if len(call.Args) < 3 {
+				at := 0
+				if ref.Object.Name == "ProjectOverlayPath" {
+					at = 1
+				}
+				if ref.Object.Pkg != overlayPkg {
+					at = slices.IndexFunc(call.Args, func(arg ast.Expr) bool { return overlayFolder(r, f, arg) }) + 1
+					if at == 0 {
+						return
+					}
+				}
+				if at >= len(call.Args) {
 					return
 				}
-				dir, _ := invariants.StringLit(call.Args[len(call.Args)-2])
-				base, ok := invariants.StringLit(call.Args[len(call.Args)-1])
-				if dir == settingsoverlay.DirName() && ok && !strings.Contains(base, "/") && !contains(registered, base) {
-					r.ReportAt(call.Pos(), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
+				if entry, ok := r.ConstString(f, call.Args[at]); ok {
+					name(call.Pos(), entry)
 				}
-			}, joinTargets...)
+			},
+				invariants.Identity{Pkg: overlayPkg, Name: "Rel"},
+				invariants.Identity{Pkg: overlayPkg, Name: "ProjectOverlayPath"},
+				invariants.Identity{Pkg: "path/filepath", Name: "Join"},
+				invariants.Identity{Pkg: "path", Name: "Join"},
+			)
 		}
+		r.Expect(named, "overlay files named by the host")
 	},
 }, {
 	// Capability preflight gates on Contract.Supports, never a tool name.
@@ -319,4 +362,14 @@ func mentionsProfile(value string) bool {
 
 func isStagingPath(value string) bool {
 	return strings.HasSuffix(value, ".sb") || strings.Contains(value, "lycaon-sbpl-")
+}
+
+// overlayFolder reports whether a path element is the overlay folder itself.
+func overlayFolder(r *invariants.Run, f *invariants.GoFile, arg ast.Expr) bool {
+	if call, ok := arg.(*ast.CallExpr); ok {
+		called := invariants.CalleeName(call)
+		return called == "DirName" || called == "Dir" && len(call.Args) == 1 && strings.HasPrefix(exprString(call.Fun), "settingsoverlay.")
+	}
+	lit, ok := r.ConstString(f, arg)
+	return ok && lit == settingsoverlay.DirName()
 }
