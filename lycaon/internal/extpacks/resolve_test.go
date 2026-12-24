@@ -13,8 +13,11 @@ import (
 // mapScannerChecker reports a scanner enabled when the map marks it met.
 type mapScannerChecker map[string]bool
 
-func (m mapScannerChecker) ScannerEnabled(_ context.Context, _, scannerID string) bool {
-	return m[scannerID]
+func (m mapScannerChecker) UnmetScanner(_ context.Context, _, scannerID string) string {
+	if m[scannerID] {
+		return ""
+	}
+	return "it is turned off"
 }
 
 func TestResolveAllStockEnabledFullCatalog(t *testing.T) {

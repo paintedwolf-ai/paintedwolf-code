@@ -724,7 +724,7 @@ const (
 	// ApiErrorCodeScanNotFound scan id not found
 	ApiErrorCodeScanNotFound ApiErrorCode = "scan_not_found"
 	// ApiErrorCodeNoScannerAvailable no selected scanner can run a full pass for
-	// the project
+	// the project, or the selection can't be read
 	ApiErrorCodeNoScannerAvailable ApiErrorCode = "no_scanner_available"
 	// ApiErrorCodeInvalidEntry scanner catalog entry failed shape validation
 	ApiErrorCodeInvalidEntry ApiErrorCode = "invalid_entry"

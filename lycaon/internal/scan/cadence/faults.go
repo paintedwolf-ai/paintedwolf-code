@@ -45,23 +45,7 @@ func currentScannerFaultIdentity(ctx context.Context, registry scanbase.CodeScan
 	if registry == nil {
 		return "", nil
 	}
-	contract, err := scanbase.SelectedScannerContract(ctx, registry, canonical, scannerID, categories...)
-	if err == nil {
-		if _, fingerprint, manifestErr := scancatalog.ExecutionManifest(contract); manifestErr == nil {
-			return "manifest:" + fingerprint, nil
-		}
-		return "contract:" + contract.IdentityDigest(), nil
-	}
-	selected, unread := scanbase.ListSelectedScanners(ctx, registry, canonical, categories...)
-	for _, meta := range selected {
-		if meta.ID == scannerID {
-			return "contract:" + meta.Contract.IdentityDigest(), nil
-		}
-	}
-	if unread != nil {
-		return "", unread
-	}
-	return "unselected:" + strings.TrimSpace(scannerID), nil
+	return scanbase.ScannerFaultIdentity(ctx, registry, canonical, scannerID, categories...)
 }
 
 func scannerFaultCleared(row scanbase.SeriesRow, currentIdentity string) bool {

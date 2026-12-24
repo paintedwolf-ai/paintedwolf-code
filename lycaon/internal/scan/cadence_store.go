@@ -142,6 +142,23 @@ func (s *SeriesStore) ListSeriesForPath(ctx context.Context, canonicalPath strin
 	return out, nil
 }
 
+// ScannerIDsForPath names the scanners stored for the project directory.
+func (s *SeriesStore) ScannerIDsForPath(ctx context.Context, projectDir string) ([]string, error) {
+	canonical, err := CanonicalPath(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.ListSeriesForPath(ctx, canonical)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ScannerID)
+	}
+	return ids, nil
+}
+
 func (s *SeriesStore) ListDueSeries(ctx context.Context, now time.Time) ([]SeriesRow, error) {
 	rows, err := s.tx.queries.ListDueScanSeries(ctx, db.ListDueScanSeriesParams{
 		NowAt: formatCadenceTime(now), RecoverBeforeAt: formatCadenceTime(now.Add(-DispatchClaimTTL)),
@@ -201,8 +218,8 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 
 // ChangeSeries changes rows in one transaction, all or none, and leaves in each
 // what is stored. change gets the stored row, must not use the database, and
-// reports whether it changed the row. A row without UpdatedAt was never stored
-// and is created; one that was deleted since the caller read it stays deleted.
+// reports whether it changed the row. rows only name what to change. A row
+// without UpdatedAt was never stored and is created; one that was deleted since the caller read it stays deleted.
 func (s *SeriesStore) ChangeSeries(ctx context.Context, change func(*SeriesRow) bool, rows ...*SeriesRow) error {
 	if len(rows) == 0 {
 		return nil
@@ -221,7 +238,8 @@ func (s *SeriesStore) ChangeSeries(ctx context.Context, change func(*SeriesRow) 
 		}
 	}, func(q *db.Queries, _ *sql.Tx) error {
 		for _, row := range rows {
-			next := *row
+			next := SeriesRow{CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID}
+			applySeriesRuntimeState(s, &next)
 			stored, err := q.GetScanSeries(ctx, db.GetScanSeriesParams{
 				CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID,
 			})

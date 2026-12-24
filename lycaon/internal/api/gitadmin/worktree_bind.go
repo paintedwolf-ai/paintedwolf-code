@@ -137,9 +137,6 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if stored, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), scope.sess.ID); err == nil && bound && stored != nil {
-		row = *stored
-	}
 	if err := mgr.AddWorktree(r.Context(), repo.Toplevel, path, branch, baseBranch); err != nil {
 		branchExists, branchErr := mgr.LocalBranchExists(r.Context(), repo.Toplevel, branch)
 		_, statErr := os.Stat(path)
@@ -154,11 +151,12 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if !finalizeWorktreeBind(s, w, r, mgr, scope.project.ID, repo, before, path, baseBranch, &row) {
+	stored, ok := finalizeWorktreeBind(s, w, r, mgr, repo, before, row)
+	if !ok {
 		return
 	}
 
-	view, err := s.buildWorktreeView(r.Context(), mgr, &row, scope.repos)
+	view, err := s.buildWorktreeView(r.Context(), mgr, stored, scope.repos)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
@@ -166,53 +164,56 @@ func bindSessionWorktree(s *Handler, w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, view)
 }
 
+// finalizeWorktreeBind records what git created for row and returns the binding
+// as stored, which names the checkout.
 func finalizeWorktreeBind(
 	s *Handler,
 	w http.ResponseWriter,
 	r *http.Request,
 	mgr *git.Manager,
-	projectID string,
 	repo git.RepoRef,
 	before string,
-	path string,
-	baseBranch string,
-	row *store.WorktreeBinding,
-) bool {
-	if err := os.Chmod(path, 0o700); err != nil { //nolint:gosec // Private checkout directory.
+	row store.WorktreeBinding,
+) (*store.WorktreeBinding, bool) {
+	if err := os.Chmod(row.WorktreePath, 0o700); err != nil { //nolint:gosec // Private checkout directory.
 		s.responses.InternalError(w, r, err)
-		return false
+		return nil, false
 	}
 	if s.Worktrees != nil {
 		if items, refreshErr := s.Worktrees.Refresh(r.Context(), worktrees.RepoSpec{
-			ProjectID: projectID,
+			ProjectID: row.ProjectID,
 			RepoID:    repo.ID,
 			Toplevel:  repo.Toplevel,
 		}); refreshErr == nil {
-			wantPath := gitrepo.CanonicalDir(path)
+			wantPath := gitrepo.CanonicalDir(row.WorktreePath)
 			for _, item := range items {
 				if gitrepo.CanonicalDir(item.WorktreePath) == wantPath && item.ID != "" {
-					row.WorktreeID = item.ID
-					_ = s.Worktrees.MarkManaged(r.Context(), item.ID, baseBranch)
+					_ = s.Worktrees.MarkManaged(r.Context(), item.ID, row.BaseBranch)
 					break
 				}
 			}
 		}
 	}
-	if err := s.SessionStore.PutWorktreeBinding(r.Context(), *row); err != nil {
+	if err := s.SessionStore.PutWorktreeBinding(r.Context(), row); err != nil {
 		s.responses.InternalError(w, r, err)
-		return false
+		return nil, false
 	}
-	if stored, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), row.SessionID); err == nil && bound && stored != nil {
-		*row = *stored
+	stored, bound, err := s.SessionStore.GetWorktreeBinding(r.Context(), row.SessionID)
+	if err == nil && !bound {
+		err = errors.New("the worktree binding was removed while it was created")
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return nil, false
 	}
 	after, err := mgr.RepoConfigFingerprint(r.Context(), repo.Toplevel)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
-		return false
+		return nil, false
 	}
 	if after != before {
 		s.responses.InternalError(w, r, errors.New("repository config changed during worktree create"))
-		return false
+		return nil, false
 	}
-	return true
+	return stored, true
 }

@@ -54,14 +54,11 @@ func TestScannerWithoutABaselineIsAlwaysDue(t *testing.T) {
 	restart := func(t *testing.T, j *journey) {
 		j.cadence, j.store = restartCadence(t, j.cadence, j.store)
 	}
-	for name, tc := range map[string]struct {
+	type course struct {
 		broken bool
 		steps  []func(*testing.T, *journey)
-	}{
-		"complete":  {steps: []func(*testing.T, *journey){end(api.CodeScanStatusComplete)}},
-		"failed":    {steps: []func(*testing.T, *journey){end(api.CodeScanStatusFailed)}},
-		"timed out": {steps: []func(*testing.T, *journey){end(api.CodeScanStatusTimedOut)}},
-		"canceled":  {steps: []func(*testing.T, *journey){end(api.CodeScanStatusCanceled)}},
+	}
+	courses := map[string]course{
 		"canceled by a restart": {steps: []func(*testing.T, *journey){func(t *testing.T, j *journey) {
 			endOpenScans(t, j.store, api.CodeScanStatusCanceled)
 			restart(t, j)
@@ -77,7 +74,11 @@ func TestScannerWithoutABaselineIsAlwaysDue(t *testing.T) {
 			end(api.CodeScanStatusFailed),
 			func(_ *testing.T, j *journey) { j.cadence.Registry.(*scantest.MockRegistry).Contracts = nil },
 		}},
-	} {
+	}
+	for _, status := range api.CodeScanStatusTerminalValues() {
+		courses[string(status)] = course{steps: []func(*testing.T, *journey){end(status)}}
+	}
+	for name, tc := range courses {
 		for caller, store := range first {
 			t.Run(caller+"/"+name, func(t *testing.T) {
 				clock := newTestClock()
@@ -125,74 +126,140 @@ func TestChangeHeldForAnUnusableScannerIsScannedAfterARestart(t *testing.T) {
 	requireScannedByAll(t, cadence, store, canonical, "main.go")
 }
 
-// unreadableRegistry stands for scanner settings that can't be read for a while.
-// Meanwhile it returns the readable scanners.
-type unreadableRegistry struct {
+// projectRegistry answers for a project as the host's registry does: while the
+// selection can't be read, the stored scanners stay selected.
+type projectRegistry struct {
 	*scantest.MockRegistry
-	unread   error
-	readable []string
+	series *scanbase.SeriesStore
+	unread error
 }
 
-func (r *unreadableRegistry) ListForProject(_ context.Context, _ string, categories ...api.ScanCategory) ([]scanbase.ScannerMeta, error) {
+func (r *projectRegistry) SelectForProject(ctx context.Context, projectDir string, categories ...api.ScanCategory) scanbase.Selection {
 	scanners, err := r.List(categories...)
+	if err != nil {
+		return scanbase.UnreadSelection(nil, err)
+	}
 	if r.unread == nil {
-		return scanners, err
+		return scanbase.ReadSelection(scanners)
 	}
-	return slices.DeleteFunc(scanners, func(scanner scanbase.ScannerMeta) bool {
-		return !slices.Contains(r.readable, scanner.ID)
-	}), r.unread
+	stored, err := r.series.ScannerIDsForPath(ctx, projectDir)
+	if err != nil {
+		return scanbase.UnreadSelection(nil, err)
+	}
+	return scanbase.UnreadSelection(slices.DeleteFunc(scanners, func(scanner scanbase.ScannerMeta) bool { return !slices.Contains(stored, scanner.ID) }), r.unread)
 }
 
-// While the settings can't be read, no scanner is retired and those that can be
-// read go on. Afterwards every scanner has scanned the change.
-func TestUnreadableScannerSettingsRetireNothing(t *testing.T) {
-	for name, readable := range map[string][]string{"none readable": nil, "one readable": {"lycaon-sast"}} {
-		t.Run(name, func(t *testing.T) {
-			clock := newTestClock()
-			cadence, store := newTestCadence(t, clock)
-			registry := &unreadableRegistry{MockRegistry: cadence.Registry.(*scantest.MockRegistry), readable: readable}
-			cadence.Registry = registry
-			dir := t.TempDir()
-			testutil.FailErr(t, "attach", cadence.BaselineRoot(t.Context(), dir))
-			canonical, err := scanbase.CanonicalPath(dir)
-			testutil.FailErr(t, "canonical root", err)
-			before, err := store.Series.ListSeriesForPath(t.Context(), canonical)
-			testutil.FailErr(t, "read scanners", err)
-
-			registry.unread = errors.New("scanner settings can't be read")
-			seedNonEmptyProject(t, dir)
-			testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, dir, []string{"main.go"}))
-			clock.Advance(time.Minute)
-			cadence.Tick(t.Context())
-			requireScannedBy(t, store, canonical, "main.go", readable)
-			for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
-				cadence.OnTerminal(t.Context(), scan)
-			}
-			after, err := store.Series.ListSeriesForPath(t.Context(), canonical)
-			testutil.FailErr(t, "read scanners again", err)
-			if len(after) != len(before) {
-				t.Fatalf("%d of %d scanners are left while the settings can't be read", len(after), len(before))
-			}
-
-			registry.unread = nil
-			clock.Advance(time.Minute)
-			cadence.Tick(t.Context())
-			requireScannedByAll(t, cadence, store, canonical, "main.go")
-		})
-	}
+func newProjectCadence(t *testing.T, clock *testClock) (*Service, *scanbase.SQLStore, *projectRegistry) {
+	t.Helper()
+	cadence, store := newTestCadence(t, clock)
+	registry := &projectRegistry{MockRegistry: cadence.Registry.(*scantest.MockRegistry), series: store.Series}
+	cadence.Registry = registry
+	return cadence, store, registry
 }
 
-// A folder first seen while nothing can be read is not taken for one without scanners.
-func TestAttachReportsUnreadableScannerSettings(t *testing.T) {
-	cadence, _ := newTestCadence(t, newTestClock())
-	unread := errors.New("scanner settings can't be read")
-	cadence.Registry = &unreadableRegistry{MockRegistry: cadence.Registry.(*scantest.MockRegistry), unread: unread}
+// While the selection can't be read, the stored scanners go on, none is added or
+// retired, and the overview says why. Afterwards the selection applies again.
+func TestUnreadableSelectionKeepsTheStoredScanners(t *testing.T) {
+	clock := newTestClock()
+	cadence, store, registry := newProjectCadence(t, clock)
+	all := registry.Scanners
+	registry.Scanners = all[:len(all)-1]
 	dir := t.TempDir()
-	if err := cadence.BaselineRoot(t.Context(), dir); !errors.Is(err, unread) {
-		t.Fatalf("attach error = %v, want %v", err, unread)
+	testutil.FailErr(t, "attach", cadence.BaselineRoot(t.Context(), dir))
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical root", err)
+	before, err := store.Series.ScannerIDsForPath(t.Context(), dir)
+	testutil.FailErr(t, "read scanners", err)
+
+	registry.Scanners = all
+	registry.unread = errors.New("broken settings")
+	seedNonEmptyProject(t, dir)
+	testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, dir, []string{"main.go"}))
+	clock.Advance(time.Minute)
+	cadence.Tick(t.Context())
+	requireScannedBy(t, store, canonical, "main.go", before)
+	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+		cadence.OnTerminal(t.Context(), scan)
 	}
-	if _, err := cadence.SecurityOverview(t.Context(), dir, nil); !errors.Is(err, unread) {
-		t.Fatalf("overview error = %v, want %v", err, unread)
+	overview, err := cadence.SecurityOverview(t.Context(), dir, nil)
+	testutil.FailErr(t, "overview", err)
+	if overview.SelectionUnread != "broken settings" || len(overview.Scanners) != len(before) {
+		t.Errorf("overview = %+v, want the cause and scanners %v", overview, before)
+	}
+	pass, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+	testutil.FailErr(t, "scan by hand", err)
+	if got := pass.ScannerIDs(); !slices.Equal(got, before) {
+		t.Errorf("scan by hand runs %v, want %v", got, before)
+	}
+	var unread *scancatalog.UnreadSelectionError
+	added := all[len(all)-1].ID()
+	if _, err := cadence.RequestFull(t.Context(), dir, []string{added}, api.ScanTriggerManual, scanbase.FullScanContext{}); !errors.As(err, &unread) {
+		t.Errorf("scan by %s = %v, want the cause", added, err)
+	}
+
+	registry.unread = nil
+	testutil.FailErr(t, "attach after the repair", cadence.BaselineRoot(t.Context(), dir))
+	after, err := store.Series.ScannerIDsForPath(t.Context(), dir)
+	testutil.FailErr(t, "read scanners after the repair", err)
+	if len(after) != len(all) {
+		t.Fatalf("scanners after the repair = %v, want all %d", after, len(all))
+	}
+}
+
+// A scanner that is turned off leaves the schedule at once. So settings that
+// break before its running scan ends do not bring it back.
+func TestScannerTurnedOffWhileItsScanRunsStaysOff(t *testing.T) {
+	clock := newTestClock()
+	cadence, store, registry := newProjectCadence(t, clock)
+	all := registry.Scanners
+	off := all[len(all)-1].ID()
+	dir := t.TempDir()
+	seedNonEmptyProject(t, dir)
+	_, err := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+	testutil.FailErr(t, "start scans", err)
+
+	registry.Scanners = all[:len(all)-1]
+	testutil.FailErr(t, "turn the scanner off", cadence.ApplySelection(t.Context()))
+	left, err := store.Series.ScannerIDsForPath(t.Context(), dir)
+	testutil.FailErr(t, "read scanners", err)
+	if len(left) != len(all)-1 || slices.Contains(left, off) {
+		t.Fatalf("scanners = %v, want all but %s", left, off)
+	}
+	registry.Scanners, registry.unread = all, errors.New("broken settings")
+	ended := endOpenScans(t, store, api.CodeScanStatusComplete)
+	if len(ended) != len(all) {
+		t.Fatalf("%d scans ended, want the running scan of every scanner", len(ended))
+	}
+	for _, scan := range ended {
+		cadence.OnTerminal(t.Context(), scan)
+	}
+
+	testutil.FailErr(t, "note change", noteCadenceWrites(t.Context(), cadence, dir, []string{"main.go"}))
+	clock.Advance(time.Minute)
+	cadence.Tick(t.Context())
+	canonical, err := scanbase.CanonicalPath(dir)
+	testutil.FailErr(t, "canonical root", err)
+	requireScannedBy(t, store, canonical, "main.go", left)
+}
+
+// A project opened while its selection can't be read has none from before.
+func TestUnreadableSelectionOfANewProjectSchedulesNothing(t *testing.T) {
+	cadence, store, registry := newProjectCadence(t, newTestClock())
+	registry.unread = errors.New("broken settings")
+	dir := t.TempDir()
+	_, scanErr := cadence.RequestFull(t.Context(), dir, nil, api.ScanTriggerManual, scanbase.FullScanContext{})
+	for step, err := range map[string]error{"attach": cadence.BaselineRoot(t.Context(), dir), "scan by hand": scanErr} {
+		var unread *scancatalog.UnreadSelectionError
+		if !errors.As(err, &unread) {
+			t.Errorf("%s = %v, want the cause", step, err)
+		}
+	}
+	stored, err := store.Series.ScannerIDsForPath(t.Context(), dir)
+	testutil.FailErr(t, "read scanners", err)
+	overview, err := cadence.SecurityOverview(t.Context(), dir, nil)
+	testutil.FailErr(t, "overview", err)
+	if len(stored) != 0 || overview.SelectionUnread != "broken settings" || len(overview.Scanners) != 0 {
+		t.Fatalf("stored %v, overview %+v, want no scanner and the cause", stored, overview)
 	}
 }
 
@@ -225,6 +292,9 @@ func restartCadence(t *testing.T, cadence *Service, store *scanbase.SQLStore) (*
 
 func endOpenScans(t *testing.T, store *scanbase.SQLStore, status api.CodeScanStatus) []api.CodeScan {
 	t.Helper()
+	if status == api.CodeScanStatusSuperseded {
+		return supersedePendingScans(t, store)
+	}
 	var ended []api.CodeScan
 	for {
 		claimed, err := store.Runs.ClaimNext(t.Context())
@@ -248,6 +318,32 @@ func endOpenScans(t *testing.T, store *scanbase.SQLStore, status api.CodeScanSta
 	}
 }
 
+// supersedePendingScans redirects every scan to finished compatible evidence.
+func supersedePendingScans(t *testing.T, store *scanbase.SQLStore) []api.CodeScan {
+	t.Helper()
+	roots, err := store.Series.ListRoots(t.Context())
+	testutil.FailErr(t, "read roots", err)
+	var ended []api.CodeScan
+	for _, root := range roots {
+		open, err := store.Reads.OpenScansForPath(t.Context(), root)
+		testutil.FailErr(t, "read open scans", err)
+		for _, scan := range open {
+			evidence := scan
+			evidence.ID, evidence.Status, evidence.AssessmentID = "evidence-"+scan.ID, api.CodeScanStatusComplete, ""
+			testutil.FailErr(t, "insert evidence", store.Runs.Insert(t.Context(), evidence, evidence.TargetPaths, ""))
+			won, err := store.Runs.MarkPendingSuperseded(t.Context(), scan.ID, evidence.ID)
+			testutil.FailErr(t, "supersede scan", err)
+			if !won {
+				t.Fatalf("scan %s was no longer pending", scan.ID)
+			}
+			latest, err := store.Reads.Get(t.Context(), scan.ID)
+			testutil.FailErr(t, "read superseded scan", err)
+			ended = append(ended, *latest)
+		}
+	}
+	return ended
+}
+
 func requireNextChangeScanned(t *testing.T, cadence *Service, store *scanbase.SQLStore, clock *testClock, dir string) {
 	t.Helper()
 	canonical, err := scanbase.CanonicalPath(dir)
@@ -261,10 +357,10 @@ func requireNextChangeScanned(t *testing.T, cadence *Service, store *scanbase.SQ
 
 func requireScannedByAll(t *testing.T, cadence *Service, store *scanbase.SQLStore, canonical, path string) {
 	t.Helper()
-	scanners, err := scanbase.ListSelectedScanners(t.Context(), cadence.Registry, canonical)
-	testutil.FailErr(t, "read selected scanners", err)
 	var selected []string
-	for _, scanner := range scanners {
+	for _, scanner := range scanbase.SelectedScanners(t.Context(), cadence.Registry, canonical).Scanners(func(cause *scancatalog.UnreadSelectionError) {
+		t.Fatalf("read selected scanners: %v", cause)
+	}) {
 		selected = append(selected, scanner.ID)
 	}
 	requireScannedBy(t, store, canonical, path, selected)
