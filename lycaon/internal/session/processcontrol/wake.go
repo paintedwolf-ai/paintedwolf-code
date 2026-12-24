@@ -2,6 +2,7 @@ package processcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -107,13 +109,19 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Code:         completion.ProgramStop.Code,
 		Report:       digest,
 	}
-	isWorker := sess != nil && sess.IsWorkerChild()
-	m.recordOrHold(ctx, func(ctx context.Context) error {
+	unread := err != nil && !errors.Is(err, store.ErrSessionNotFound)
+	m.recordOrHold(ctx, completion.SessionID, func(ctx context.Context) error {
+		if unread {
+			var err error
+			if sess, err = m.store.Get(ctx, completion.SessionID); err != nil {
+				return err
+			}
+		}
 		observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
 		if err != nil {
 			return err
 		}
-		m.announceCompletion(ctx, completion, fact, publishedAt, observed, isWorker)
+		m.announceCompletion(ctx, completion, fact, publishedAt, observed, sess != nil && sess.IsWorkerChild())
 		return nil
 	})
 }

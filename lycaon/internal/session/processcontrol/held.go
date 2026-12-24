@@ -36,7 +36,7 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
-	m.recordOrHold(context.Background(), func(ctx context.Context) error {
+	m.recordOrHold(context.Background(), sessionID, func(ctx context.Context) error {
 		if _, err := m.recordReport(ctx, sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
 			return err
 		}
