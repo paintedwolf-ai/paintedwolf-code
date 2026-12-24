@@ -1,4 +1,4 @@
-"""Revision-bound evidence display and explicit local receipt comparison (VF07)."""
+"""Revision-bound evidence display and explicit local receipt comparison."""
 
 import json
 import os
@@ -18,20 +18,12 @@ from verification_tests import support
 class ComparisonExecutionTests(support.BatchFixture):
     def setUp(self):
         super().setUp()
+        live_env = json.loads(support.SCRIPT.with_name("verification-plan.json").read_text())["environment"]
         self.catalog["environment"] = {
-            "names": [],
-            "prefixes": ["LC_", "GO", "PW_", "FIXTURE_", "XDG_"],
+            "names": list(live_env["names"]),
+            "prefixes": [*live_env["prefixes"], "FIXTURE_"],
             "comparable_names": [
-                "PATH", "HOME", "TMPDIR", "USER", "LANG", "LC_CTYPE",
-                "GOCACHE", "GOMODCACHE", "GOTMPDIR", "GOFLAGS", "GOTOOLCHAIN",
-                "GOMAXPROCS", "GO_TEST_P", "GO_TEST_PARALLEL",
-                "PW_TEST_WORKERS", "PW_TEST_CAPACITY", "PW_CHANGE_BASE",
-                "PW_ARTIFACT_ROOT", "PW_TEST_ARTIFACT_ROOT", "PW_LOCK_ROOT",
-                "PW_BIN_DIR", "PW_BUILD_DIR", "PW_HOST_TMPDIR",
-                "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
-                "PW_FUZZ_WORKERS", "PW_VITEST_MAX_WORKERS",
-                "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-                "XDG_RUNTIME_DIR", "XDG_SESSION_CLASS", "XDG_SESSION_ID", "XDG_SESSION_TYPE",
+                *live_env["comparable_names"],
                 "FIXTURE_CALLS", "FIXTURE_HOLD", "FIXTURE_RELEASE",
             ],
         }
@@ -39,12 +31,35 @@ class ComparisonExecutionTests(support.BatchFixture):
         for key in ("PW_TEST_CHECKOUT_CACHE", "CARGO_BUILD_JOBS", "OPENGREP_CACHE_DIR",
                     "OPENGREP_STAGE_DIR", "RUST_TEST_THREADS"):
             self.env.pop(key, None)
+        self.go_root = self.root / "fake-goroot"
+        (self.go_root / "bin").mkdir(parents=True)
+        fake_go = f'''#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1] == 'env':
+ if '-json' in sys.argv:
+  if os.environ.get('FIXTURE_GO_OFFLINE_FAIL') == '1':
+   print('go: download blocked by GOPROXY=off', file=sys.stderr); sys.exit(1)
+  tc = os.environ.get('GOTOOLCHAIN', 'go1.99.0')
+  gr = os.environ.get('FIXTURE_GOROOT', {str(self.go_root)!r})
+  print(json.dumps({{'GOROOT': gr, 'GOVERSION': tc, 'GOTOOLCHAIN': tc}}))
+ else:
+  print('/tmp/verification-fixture-gocache')
+else:
+ for arg in sys.argv[2:]:
+  if arg.startswith('./'): print(json.dumps({{'ImportPath':'fixture/'+arg[2:]}}))
+'''
+        (self.go_root / "bin" / "go").write_text(fake_go)
+        (self.go_root / "bin" / "go").chmod(0o755)
+        (self.tools / "go").write_text(fake_go)
+        (self.tools / "go").chmod(0o755)
+        (self.repo / "lycaon" / "go.mod").write_text("module fixture\n\ngo 1.99.0\n")
         (self.repo / ".gitignore").write_text(".task/\n.bin/\n__pycache__/\n*.pyc\n")
         self.git("branch", "-M", "main")
         (self.repo / "scripts" / "extra_tool.py").write_text("VALUE = 1\n")
         (self.repo / "docs").mkdir(exist_ok=True)
         (self.repo / "docs" / "notes.md").write_text("Initial note.\n")
-        self.git("add", ".gitignore", "scripts/verification-plan.json", "scripts/extra_tool.py", "docs/notes.md")
+        self.git("add", ".gitignore", "lycaon/go.mod", "scripts/verification-plan.json",
+                 "scripts/extra_tool.py", "docs/notes.md")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Add cross-language and prose fixtures")
         self.queue.resume()
@@ -149,13 +164,8 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.assertNotEqual(payload["current_tree"], dirty_receipt["source_tree"])
         prose.write_text(orig_prose)
 
-        # 4. Toolchain change invalidates reuse.
-        alt_tools = self.root / "alt-tools"
-        alt_tools.mkdir()
-        shutil.copy2(self.tools / "go", alt_tools / "go")
-        with (alt_tools / "go").open("a") as stream:
-            stream.write("# toolchain changed\n")
-        alt_env = {**self.env, "PATH": str(alt_tools) + os.pathsep + self.env["PATH"]}
+        # 4. Toolchain change (selected Go binary via GOTOOLCHAIN) invalidates reuse.
+        alt_env = {**self.env, "GOTOOLCHAIN": "go1.98.0"}
         code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good", env=alt_env)
         self.assertEqual(code, 1, payload)
         self.assertIn("actual_tools", payload["differences"])
@@ -281,11 +291,6 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.assertIn("symlink", payload["reason"])
 
     def test_unsupported_targets_missing_tools_empty_env_and_capture_race_return_unverified(self):
-        self.catalog["environment"]["prefixes"].extend(["UPDATE_", "LYCAON_", "GITHUB_"])
-        self.save_catalog()
-        self.git("add", "scripts/verification-plan.json")
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                 "commit", "-qm", "Declare additional catalog env prefixes")
         receipt, ref, _, _ = self.complete_receipt("test:digest", "--", "./good")
         # Sealed receipt never stores raw environment values.
         receipt_text = (self.artifacts / "verification" / receipt["batch_id"] / f"{receipt['request']}.json").read_text()

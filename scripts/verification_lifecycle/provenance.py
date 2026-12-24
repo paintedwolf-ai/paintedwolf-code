@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+import analysis_tools
 from artifact_paths import artifact_root
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.worktree_inputs import required_worktree_inputs
@@ -158,12 +159,47 @@ def pinned_tools(root, tool_names):
     root = Path(root)
     pins = {}
     if "go" in tool_names:
-        gomod = root / "lycaon" / "go.mod"
-        if gomod.is_file():
-            match = re.search(r"^go\s+(\S+)", gomod.read_text(encoding="utf-8", errors="replace"), re.M)
-            if match:
-                pins["go"] = match.group(1)
+        pins["go"] = analysis_tools.toolchain(root)
     return pins
+
+
+def _resolve_go_tool(root, launcher, environment):
+    launcher_path, launcher_sha = _resolved_file_sha256(launcher)
+    compiler = environment.get("GOTOOLCHAIN") or analysis_tools.toolchain(root)
+    env = {**environment, "GOTOOLCHAIN": compiler, "GOPROXY": "off", "GOSUMDB": "off"}
+    probe = subprocess.run(
+        [launcher_path, "env", "-json", "GOROOT", "GOVERSION", "GOTOOLCHAIN"],
+        cwd=Path(root) / "lycaon",
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if probe.returncode != 0:
+        detail = (probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}").splitlines()[-1]
+        raise ValueError(f"cannot resolve effective Go toolchain offline ({compiler}): {detail}")
+    try:
+        info = json.loads(probe.stdout)
+    except ValueError as error:
+        raise ValueError("go env -json returned invalid JSON") from error
+    goroot = info.get("GOROOT") if isinstance(info, dict) else None
+    goversion = info.get("GOVERSION") if isinstance(info, dict) else None
+    gotoolchain = info.get("GOTOOLCHAIN") if isinstance(info, dict) else None
+    if not (isinstance(goroot, str) and goroot and isinstance(goversion, str) and goversion):
+        raise ValueError("go env -json did not report GOROOT and GOVERSION")
+    goroot_resolved = Path(goroot).resolve(strict=True)
+    selected_bin = goroot_resolved / "bin" / ("go.exe" if os.name == "nt" else "go")
+    selected_path, selected_sha = _resolved_file_sha256(selected_bin)
+    return {
+        "launcher_path": launcher_path,
+        "launcher_sha256": launcher_sha,
+        "path": selected_path,
+        "sha256": selected_sha,
+        "goroot": str(goroot_resolved),
+        "goversion": goversion,
+        "gotoolchain": gotoolchain,
+    }
 
 
 def actual_tools(root, binary, environment, tool_names):
@@ -180,10 +216,13 @@ def actual_tools(root, binary, environment, tool_names):
         if not found:
             raise ValueError(f"required tool {name} is missing from PATH")
         try:
-            tool_path, tool_sha = _resolved_file_sha256(found)
+            if name == "go":
+                tools["go"] = _resolve_go_tool(root, found, environment)
+            else:
+                tool_path, tool_sha = _resolved_file_sha256(found)
+                tools[name] = {"path": tool_path, "sha256": tool_sha}
         except OSError as error:
             raise ValueError(f"tool {name} at {found} cannot be represented safely: {error}") from error
-        tools[name] = {"path": tool_path, "sha256": tool_sha}
     return tools
 
 
@@ -252,8 +291,7 @@ def staged_worktree_identities(root, names, cli=(), data=None):
     return identities
 
 
-def stage_identities(stages, data, environment, resolved_packages=None):
-    resolved_packages = resolved_packages or {}
+def stage_identities(stages, data, environment):
     out = []
     for stage in stages:
         spec = profile(stage, data)
@@ -270,9 +308,6 @@ def stage_identities(stages, data, environment, resolved_packages=None):
                 tags=sorted(flag_tags(stage["options"], stage["flags"])),
                 race=bool(go_flags(environment, flags).race),
             )
-            key = json.dumps(stage, sort_keys=True)
-            if key in resolved_packages:
-                item["resolved_packages"] = list(resolved_packages[key])
         else:
             item["arguments"] = list(stage["arguments"])
         out.append(item)

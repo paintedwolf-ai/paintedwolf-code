@@ -187,7 +187,7 @@ class BatchFixture(GoFixture):
         for name in ["test-execution.py", "test-source-snapshot.sh", "test-run-isolation.sh", "test-run-lease.py",
                      "digest-run-lock.sh", "repo-snapshot-lock.sh", "snapshot-publish.sh",
                      "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh",
-                     "gitengine-fetch.sh"]:
+                     "gitengine-fetch.sh", "analysis_tools.py"]:
             shutil.copy2(SCRIPT.with_name(name), self.scripts / name)
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog = {"resources": {}, "private": [], "capacity": {}, "provisions": {},
