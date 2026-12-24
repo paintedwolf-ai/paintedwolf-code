@@ -25,7 +25,7 @@ function mountCards(cards: PendingCheckpoint[], client: LycaonClient) {
   const projects = mockProjectsStore([{ id: "project", roots: [{ id: "root", path: "/fixture", is_primary: true }] }] as never);
   render(() => (
     <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish: vi.fn() }}>
-      <CheckpointCards appStore={appStore} client={client} sessionId="session-1" projectDir="/fixture" projects={projects} />
+      <CheckpointCards appStore={appStore} client={client} sessionId="session-1" projectId="project" />
     </NoticeReporterProvider>
   ));
 }
@@ -96,7 +96,7 @@ it("keeps a failed approval pending, shows its recovery on the card, and permits
   render(() => (
     <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
       <CheckpointCards appStore={appStore} client={stubClient({ resolveCheckpoint })}
-        sessionId="session-1" projectDir="/fixture" projects={mockProjectsStore()} />
+        sessionId="session-1" projectId="project" />
     </NoticeReporterProvider>
   ));
   const approve = screen.getByTestId("approval-approve-primary");

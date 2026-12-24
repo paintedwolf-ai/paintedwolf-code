@@ -177,9 +177,6 @@ export function Shell(props: ShellProps) {
     chatPayloadAvailable,
   } = createShellWorkspacePresentation(scope);
 
-  const projectDirForChat = () =>
-    props.appStore.state.currentSession?.workspace_path?.trim() ?? "";
-
   const { attentionIndex, recentChatEntries } = createShellAttention({
     shell: props.shell, appStore: props.appStore, attention: props.attention,
     projects: props.projects, recents: props.recents, presentedChat, workspaceMounted,
@@ -226,7 +223,7 @@ export function Shell(props: ShellProps) {
     sendPrompt,
     resumeSpendLimitedChat,
     stopChat,
-  } = createShellChatActions({ ...scope, projectDirForChat });
+  } = createShellChatActions(scope);
 
   const openBudgetsSettings = () =>
     routeToStage("settings", () => openSettings("debug"));
@@ -587,8 +584,8 @@ export function Shell(props: ShellProps) {
         }
         drawer={
           <ShellSessionDrawerHost
-        appStore={props.appStore} projects={props.projects.state.projects} projectDir={projectDirForChat()}
-        sessionId={activeChat()?.sessionId} content={sessionDrawer.drawerContent()}
+        appStore={props.appStore} projects={props.projects.state.projects}
+        chat={activeChat()} content={sessionDrawer.drawerContent()}
         selectedWorkerId={sessionDrawer.selectedWorkerId()}
         workerFocus={sessionDrawer.workerDrawerFocus()} onWorkerFocusHandled={sessionDrawer.acknowledgeDrawerFocus}
         backgroundHydrate={nav() === "projects"}
@@ -613,7 +610,7 @@ export function Shell(props: ShellProps) {
                 sessionDrawer={sessionDrawer} panes={panes}
                 actions={{ sendPrompt, stopChat, resumeSpendLimitedChat }}
                 onboarding={{ showNoProviderBanner, providerGap }}
-                projectDirForChat={projectDirForChat} splitLive={splitLive}
+                splitLive={splitLive}
                 notificationStack={notificationStack} showPromoteNudge={showPromoteNudge}
                 showNoFolderBanner={showNoFolderBanner} onPromote={openMoveDialog}
                 dismissDraftPromoteBanner={dismissDraftPromoteBanner}

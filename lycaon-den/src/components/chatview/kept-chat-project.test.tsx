@@ -99,7 +99,6 @@ function mountKeptChat() {
         recents={createRecentsStore()}
         projects={mockProjectsStore([wireProject("/work/a", "project-a"), wireProject("/work/b", "project-b")])}
         projectId="project-a"
-        projectDir={`/work/${inFront()}`}
         sessionId="session-a"
         hasInitialPrompt={false}
         surfaceActive={inFront() === "a"}

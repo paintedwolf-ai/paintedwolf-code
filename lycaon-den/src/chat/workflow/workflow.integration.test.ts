@@ -49,7 +49,7 @@ describe("workflow integration", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await refreshWorkflowState(appStore, client, "sess", "/tmp/p", [wireProject("/tmp/p", "proj-1")]);
+    await refreshWorkflowState(appStore, client, "sess", "proj-1");
 
     expect(client.listBlueprints).toHaveBeenCalledWith("proj-1");
     expect(appStore.state.activeWorkflowRun?.id).toBe("run-1");

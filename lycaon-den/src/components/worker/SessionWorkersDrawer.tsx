@@ -28,7 +28,7 @@ const EMPTY_HYDRATE_RETRY_MS = [300, 1000, 2500] as const;
 type Props = {
   appStore: AppStore;
   projects: readonly Project[];
-  projectDir: string;
+  projectId: string;
   sessionId: string;
   open: boolean;
   selectedId: string | null;
@@ -149,8 +149,7 @@ export function SessionWorkersDrawer(props: Props) {
           await refreshSessionWorkers(
             props.appStore,
             client,
-            props.projectDir,
-            props.projects,
+            props.projectId,
             current.sessionId,
           ).catch(() => undefined);
           await runTranscriptHydrate();
@@ -189,9 +188,7 @@ export function SessionWorkersDrawer(props: Props) {
   }), { schedule: true });
 
   const rootRefs = createMemo(() => {
-    const project = props.projects.find((p) =>
-      p.roots?.some((r) => r.path === props.projectDir),
-    );
+    const project = props.projects.find((p) => p.id === props.projectId);
     return (project?.roots ?? []).map((r) => ({
       id: r.id,
       path: r.path,
@@ -204,7 +201,6 @@ export function SessionWorkersDrawer(props: Props) {
     <WorkersDrawer
       open={open()}
       appStore={props.appStore}
-      projectDir={props.projectDir}
       rootRefs={rootRefs()}
       workers={workers()}
       selectedId={props.selectedId}

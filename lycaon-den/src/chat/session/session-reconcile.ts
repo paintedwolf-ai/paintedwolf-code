@@ -1,5 +1,4 @@
 import type { RecentSession } from "../../../shared/app-state-types.ts";
-import type { Project } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { refreshBoard } from "../actions/board-actions.ts";
 import { rememberSessionChatFromStore } from "./session-chat-cache.ts";
@@ -108,12 +107,10 @@ const bootstrapRequests = new WeakMap<AppStore, object>();
 export async function reconcileActiveScope(
   appStore: AppStore,
   client: LycaonClient,
-  projects: readonly Project[],
   opts?: ReconcileActiveScopeOptions,
 ): Promise<string | undefined> {
   const session = appStore.state.currentSession;
   const sessionId = session?.id?.trim();
-  const projectDir = session?.workspace_path?.trim() ?? "";
   const projectId = session?.project_id?.trim();
   if (!sessionId) return;
 
@@ -155,9 +152,8 @@ export async function reconcileActiveScope(
       appStore,
       client,
       sessionId,
-      projectDir,
+      bootstrap.session.project_id,
       transcript,
-      projects,
       shouldApply,
     );
     if (!shouldApply()) return;
@@ -166,7 +162,7 @@ export async function reconcileActiveScope(
     applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
     completeChatHydrationAndReplay(appStore);
     rememberSessionChatFromStore(appStore);
-    if (projectDir) void refreshBoard(appStore, client, projectDir, projects, sessionId, {
+    if (projectId) void refreshBoard(appStore, client, projectId, sessionId, {
       includeGit: true,
     }).catch(() => undefined);
     void refreshCodeScanCache(appStore, client);

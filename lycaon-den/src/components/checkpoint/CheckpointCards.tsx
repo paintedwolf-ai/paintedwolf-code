@@ -17,24 +17,19 @@ import { ApprovalCard } from "./ApprovalCard.tsx";
 import { effectiveConsequence, isHighRiskBand } from "./approval-consequence.ts";
 import { setDockVisibleCheckpointId } from "../../chat/checkpoint/redirect-target.ts";
 import { createCheckpointDecisions } from "./checkpoint-decisions.ts";
-import { projectMatchesDir } from "../../api/project-path.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import type { createProjectsStore } from "../../store/projects-store.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { pendingCheckpointsForSession } from "../../chat/actions/chat-actions.ts";
 import { KeyedIndex } from "../keyed-index.tsx";
 import { createResolvedFocusReturn } from "./resolved-focus-return.ts";
 import { CHECKPOINT_KIND } from "../../api/vocab.generated.ts";
 
-type ProjectsStore = ReturnType<typeof createProjectsStore>;
-
 type Props = {
   appStore: AppStore;
-  projects: ProjectsStore;
   client: LycaonClient;
   sessionId: string;
-  projectDir: string;
+  projectId: string;
   /** Focus left with a resolved card; the chat returns it to its composer. */
   onFocusReturn?: () => void;
 };
@@ -143,17 +138,12 @@ export function CheckpointCards(props: Props) {
   createEffect(() => expanded()?.checkpointId ?? null, id => { setDockVisibleCheckpointId(id); });
   onCleanup(() => setDockVisibleCheckpointId(null));
 
-  const projectId = () =>
-    props.projects.state.projects.find((p) =>
-      projectMatchesDir(p, props.projectDir),
-    )?.id;
-
   const notices = useNotices();
 
   const decisions = createCheckpointDecisions({
     client: untrack(() => props.client, false),
     sessionId: () => props.sessionId,
-    projectId,
+    projectId: () => props.projectId,
     onStart: (id) => focusReturn.note(id),
     reportError: (error) => notices.reportError(error),
   });
@@ -217,7 +207,7 @@ export function CheckpointCards(props: Props) {
             client={props.client}
             checkpoint={checkpoint()}
             sessionId={props.sessionId}
-            projectId={projectId()}
+            projectId={props.projectId}
             resolving={retired() || decisions.pending(checkpoint().checkpointId)}
             inert={retired()}
             decisionNotice={retired() ? undefined : decisions.notice(checkpoint().checkpointId)}

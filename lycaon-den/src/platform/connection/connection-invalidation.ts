@@ -1,6 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { SettingsArea } from "../../api/types.ts";
-import type { Project } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { SettingsStore } from "../../store/settings-store.ts";
 import { refreshPreflight } from "../persistence/preflight-store.ts";
@@ -54,7 +53,6 @@ const SETTINGS_AREA_EFFECTS: Readonly<Record<SettingsArea, SettingsAreaEffect>> 
 
 type InvalidationPorts = {
   client(): LycaonClient | null;
-  projects(): readonly Project[];
   settings(): SettingsStore | null;
   costs(): CostStore | null;
 };
@@ -76,7 +74,6 @@ export class ConnectionInvalidation {
     this.sessionInvalidation = createSessionInvalidationSchedulers(
       appStore,
       () => this.ports.client(),
-      this.ports.projects,
       () => (this.ports.costs()?.state.liveConsumers ?? 0) > 0,
     );
 
@@ -118,7 +115,7 @@ export class ConnectionInvalidation {
   }
   invalidate(appStore: AppStore, keys: readonly StoreInvalidation[], scope: EventScope): void {
     const sessionId = appStore.state.currentSession?.id;
-    const projectDir = appStore.state.currentSession?.workspace_path;
+    const projectId = appStore.state.currentSession?.project_id;
     const currentClient = this.ports.client();
     if (!currentClient) return;
     if (sessionId && progressOwed(appStore)) {
@@ -142,9 +139,9 @@ export class ConnectionInvalidation {
     }
     if (keys.includes("cost")) this.scheduleCost(currentClient, scope, sessionId);
     if (scope.kind === EVENT_SCOPE_KIND.SESSION && scope.session_id !== sessionId) return;
-    if (!projectDir) return;
+    if (!projectId) return;
     if (keys.includes("workers") && sessionId) {
-      this.sessionInvalidation?.scheduleWorkers(projectDir, sessionId);
+      this.sessionInvalidation?.scheduleWorkers(projectId, sessionId);
     }
     if (keys.includes("workflows") && sessionId) {
       const client = currentClient;
@@ -153,14 +150,13 @@ export class ConnectionInvalidation {
           appStore,
           client,
           sessionId,
-          projectDir,
-          this.ports.projects(),
+          projectId,
         ).catch(() => undefined),
       );
     }
     if (keys.includes("board") && sessionId) {
       this.sessionInvalidation?.scheduleBoard(
-        projectDir,
+        projectId,
         sessionId,
         keys.includes("cost"),
       );

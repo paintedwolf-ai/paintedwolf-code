@@ -61,7 +61,7 @@ describe("refreshCodeScanCache via reconcileActiveScope", () => {
       }),
     });
 
-    await reconcileActiveScope(store, client, [], { resumeEvents: false });
+    await reconcileActiveScope(store, client, { resumeEvents: false });
     await vi.waitFor(() => {
       expect(client.getCodeScan).toHaveBeenCalledWith("project", "scan-old", "summary");
       expect(store.state.latestCodeScan).toBeUndefined();
@@ -92,7 +92,7 @@ describe("refreshCodeScanCache via reconcileActiveScope", () => {
       })),
     });
 
-    await reconcileActiveScope(store, client, [], { resumeEvents: false });
+    await reconcileActiveScope(store, client, { resumeEvents: false });
     await vi.waitFor(() => {
       expect(client.getCodeScan).toHaveBeenCalledWith("project", "scan-live", "summary");
     });

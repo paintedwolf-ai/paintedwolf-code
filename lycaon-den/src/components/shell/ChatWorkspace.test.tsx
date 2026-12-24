@@ -70,7 +70,7 @@ function mountChat() {
       showWindowNav, conversationSeam: () => false,
       windowEdgeClaims: () => [{ side: "right", chrome: "drawn", owner: true, narrow: true }] } as never}
     onboarding={{ showNoProviderBanner: () => true, providerGap: () => "missing-provider" as never }}
-    projectDirForChat={() => "/garden"} splitLive={() => true} notificationStack={() => <div>Shared notice</div>}
+    splitLive={() => true} notificationStack={() => <div>Shared notice</div>}
     showPromoteNudge={() => true} showNoFolderBanner={() => true} {...callbacks} />);
   return { appStore, settingsStore, actions, sessionDrawer, callbacks, notices, setActive, setPending, setPresented, showWindowNav };
 }
@@ -80,8 +80,10 @@ describe("chat workspace composition", () => {
   it("preserves the chat and worker binding while visibility changes", () => {
     const { setActive, setPending, sessionDrawer, actions, showWindowNav } = mountChat();
     expect(seams.chat.sessionId).toBe("session"); expect(seams.chat.projectId).toBe("project");
-    expect(seams.chat.projectDir).toBe("/garden"); expect(seams.chat.hasInitialPrompt).toBe(true);
-    expect(seams.chat.onSend).toBe(actions.sendPrompt); expect(seams.chat.onStop).toBe(actions.stopChat);
+    expect(seams.chat.hasInitialPrompt).toBe(true);
+    void seams.chat.onSend({ text: "Hello" }); void seams.chat.onStop();
+    const chat = { projectId: "project", sessionId: "session" };
+    expect(actions.sendPrompt).toHaveBeenCalledWith(chat, { text: "Hello" }); expect(actions.stopChat).toHaveBeenCalledWith(chat);
     expect(seams.chat.onOpenWorker).toBe(sessionDrawer.openWorkers);
     expect(seams.rail.worklogOpen).toBe(true); expect(seams.rail.onOpenWorklog).toBe(sessionDrawer.openWorklog);
     flush(() => setActive(false)); expect(seams.chat.surfaceActive).toBe(false);

@@ -42,9 +42,8 @@ export function ChatView(props: ChatViewProps) {
   const tabs = createChatTabsState({
     chrome,
     appStore: props.appStore,
-    projects: untrack(() => props.projects.state.projects, false),
     sessionId: () => props.sessionId,
-    projectDir: () => props.projectDir,
+    projectId: () => props.projectId,
     offline,
   });
 
@@ -92,9 +91,8 @@ export function ChatView(props: ChatViewProps) {
   const [composerRehydrate, setComposerRehydrate] = createSignal(0);
   const workflow = createChatWorkflowState({
     appStore: props.appStore,
-    projects: untrack(() => props.projects.state.projects, false),
     sessionId: () => props.sessionId,
-    projectDir: () => props.projectDir,
+    projectId: () => props.projectId,
     catalogRun,
     workflowsOpen: tabs.workflowsOpen,
     setWorkflowsOpen: tabs.setWorkflowsOpen,
@@ -107,7 +105,7 @@ export function ChatView(props: ChatViewProps) {
     appStore: props.appStore,
     projects: untrack(() => props.projects.state.projects, false),
     sessionId: () => props.sessionId,
-    projectDir: () => props.projectDir,
+    projectId: () => props.projectId,
     catalogRun,
     catalog: () => props.appStore.state.workflowCatalog,
     workflowsOpen: tabs.workflowsOpen,
@@ -120,6 +118,7 @@ export function ChatView(props: ChatViewProps) {
 
   const queue = createQueueController({
     appStore: props.appStore,
+    projectId: () => props.projectId,
     sessionId: () => props.sessionId,
     // Both queue send actions resume following.
     onSend: () => {
@@ -136,7 +135,6 @@ export function ChatView(props: ChatViewProps) {
   const gitBinding = createChatGitBinding({
     appStore: () => props.appStore,
     projects: () => props.projects,
-    projectDir: () => props.projectDir,
     projectId: () => props.projectId,
     sessionId: () => props.sessionId,
     clientOrThrow, chatNotices, sendWithStreamFollow,

@@ -4,11 +4,10 @@ import { applyActionContinuation, applyContinuationNotice } from "../notices/con
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
 import { $PROXY, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
-import { projectMatchesDir } from "../api/project-path.ts";
 import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
 import { replayForegroundBufferedMessages } from "../chat/transcript/projection/message-events.ts";
-import type { CodeScanEvent, Message, Project, QueueDraft, WorkerTask } from "../api/types.ts";
+import type { CodeScanEvent, Message, QueueDraft, WorkerTask } from "../api/types.ts";
 import { dropWorkerTranscripts, WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
 import { loadFailed, loaded, unloaded, valueOf } from "./load-state.ts";
 import { reconcilePendingOnQueueDraft } from "../chat/send/pending-sends.ts";
@@ -913,13 +912,4 @@ export function createAppStore(
   };
 
   return { state, actions, subscribeCodeScans };
-}
-
-/** Map local project path to registry UUID for SSE + scoped GETs. */
-
-export function projectIdForPath(
-  projects: readonly Project[],
-  projectDir: string,
-): string | undefined {
-  return projects.find((p) => projectMatchesDir(p, projectDir))?.id;
 }

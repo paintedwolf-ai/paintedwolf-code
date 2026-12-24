@@ -280,7 +280,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
       deps: {
         ...sessionSwitchDeps(),
         prepareProject: (projectId) =>
-          prepareProjectScope(options.appStore, options.projects, projectId),
+          prepareProjectScope(options.appStore, projectId),
       },
       hasClient: hadClient,
       hydrate: async ({ shouldApply, signal }) => {
@@ -290,7 +290,6 @@ export function createSessionNavigation(options: Pick<ShellScope,
           options.appStore,
           activeClient,
           scope.sessionId,
-          options.projects.state.projects,
           options.recents,
           { projectId: scope.projectId, shouldApply, signal },
         );

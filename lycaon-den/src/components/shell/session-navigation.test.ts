@@ -58,7 +58,7 @@ describe("shell session navigation", () => {
   it("runs same-project and cross-project hydration through the session switch service", async () => {
     const { navigation, shell, appStore, projectSessions } = mountNavigation();
     expect(projectSessions.setProject).toHaveBeenCalledWith("project");
-    seams.hydrate.mockImplementation(async (store: ReturnType<typeof createAppStore>, _client, sessionId: string, _projects, _recents, options: { projectId: string }) => {
+    seams.hydrate.mockImplementation(async (store: ReturnType<typeof createAppStore>, _client, sessionId: string, _recents, options: { projectId: string }) => {
       store.actions.setCurrentSession({ id: sessionId, project_id: options.projectId, status: "idle" } as never);
       store.actions.installTranscriptBaseline(sessionId, [], 0);
     });

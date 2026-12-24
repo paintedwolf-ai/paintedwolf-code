@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
-import type { Project, SettingsArea, SettingsPricingResponse } from "../../api/types.ts";
+import type { SettingsArea, SettingsPricingResponse } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { createCostStore, type CostStore } from "../../store/cost-store.ts";
@@ -72,7 +72,6 @@ function expectCall(fn: { mock: { calls: unknown[][] } }, ...expected: unknown[]
   const label = (args: readonly unknown[]) => args.map((arg) => (arg === client ? "<client>" : arg));
   expect(fn.mock.calls.map(label)).toContainEqual(label(expected));
 }
-const projects: readonly Project[] = [];
 const foreground = { kind: "session", project_id: "proj-1", session_id: "session-a" } as const;
 
 function pricing(enabled: boolean): SettingsPricingResponse {
@@ -110,7 +109,6 @@ function bound(appStore: AppStore, setup: Setup = {}) {
   const currentClient = setup.client === undefined ? client : setup.client;
   const invalidation = new ConnectionInvalidation({
     client: () => currentClient,
-    projects: () => projects,
     settings: () => settings,
     costs: () => costs,
   });
@@ -239,10 +237,10 @@ describe("connection invalidation", () => {
 
     invalidation.invalidate(appStore, ["workers", "workflows", "session", "board"], foreground);
 
-    expect(mocks.sessionSchedulers.scheduleWorkers).toHaveBeenCalledWith("/tmp/p", "session-a");
-    expectCall(mocks.refreshWorkflowState, appStore, client, "session-a", "/tmp/p", projects);
+    expect(mocks.sessionSchedulers.scheduleWorkers).toHaveBeenCalledWith("proj-1", "session-a");
+    expectCall(mocks.refreshWorkflowState, appStore, client, "session-a", "proj-1");
     expect(mocks.refreshProgress).not.toHaveBeenCalled();
-    expect(mocks.sessionSchedulers.scheduleBoard).toHaveBeenCalledWith("/tmp/p", "session-a", false);
+    expect(mocks.sessionSchedulers.scheduleBoard).toHaveBeenCalledWith("proj-1", "session-a", false);
     expect(mocks.sessionSchedulers.scheduleCost).not.toHaveBeenCalled();
   });
 
@@ -271,7 +269,7 @@ describe("connection invalidation", () => {
     const { invalidation } = bound(appStore, { settings, costs });
 
     invalidation.invalidate(appStore, ["board", "cost"], foreground);
-    expect(mocks.sessionSchedulers.scheduleBoard).toHaveBeenCalledWith("/tmp/p", "session-a", true);
+    expect(mocks.sessionSchedulers.scheduleBoard).toHaveBeenCalledWith("proj-1", "session-a", true);
     expect(mocks.sessionSchedulers.scheduleCost).not.toHaveBeenCalled();
 
     settings.actions.setPricing(pricing(true));

@@ -132,7 +132,6 @@ export function TranscriptItemRow(props: {
   /** Session's active root; bare paths in this row resolve against it. */
   activeRootId?: string;
   branchJobId?: string;
-  projectDir?: string;
   exploreContext?: CitationExploreContext;
   revealSessionId?: string;
   onExploreInSearch?: (query: string) => void;

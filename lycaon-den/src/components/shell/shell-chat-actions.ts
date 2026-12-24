@@ -10,18 +10,18 @@ import { flushEditorDocumentOperations } from "../../files/documents/editor-docu
 import type { ActiveChat } from "../../shell/stage-scope.ts";
 import type { ShellScope } from "./shell-scope.ts";
 
-type ChatActionDependencies = Pick<ShellScope, "appStore" | "recents" | "projects" | "readyChat" | "activeChat" | "reportError"> & {
-  projectDirForChat: () => string;
-};
+type ChatActionDependencies = Pick<ShellScope, "appStore" | "recents" | "readyChat" | "reportError">;
 
 export type ShellChatActions = ReturnType<typeof createShellChatActions>;
 
-export function createShellChatActions({ appStore, recents, projects, readyChat, activeChat,
-  projectDirForChat, reportError }: ChatActionDependencies) {
+export function createShellChatActions({ appStore, recents, readyChat, reportError }: ChatActionDependencies) {
   const sendPrompt = async (
+    target: ActiveChat,
     payload: import("../chatview/Composer.tsx").ComposerSendPayload,
   ): Promise<boolean | void> => {
-    const chat = readyChat();
+    const ready = readyChat();
+    // A page can finish its work after another chat came to the front.
+    const chat = ready?.sessionId === target.sessionId ? ready : null;
     const text = payload.text?.trim() ?? "";
     const attachments = payload.attachments ?? [];
     const references = payload.references ?? [];
@@ -39,7 +39,6 @@ export function createShellChatActions({ appStore, recents, projects, readyChat,
       );
       return false;
     }
-    const projectDir = projectDirForChat();
     const navigationSignal = shellSessionSwitchGeneration.signal();
     let preparedBackend: ReturnType<typeof beginSessionSnapshotRead> | undefined;
     const shouldSend = (client: LycaonClient) =>
@@ -68,8 +67,6 @@ export function createShellChatActions({ appStore, recents, projects, readyChat,
         prepareSend,
         chat.sessionId,
         chat.projectId,
-        projectDir,
-        projects.state.projects,
         text,
         attachments,
         references,
@@ -90,7 +87,7 @@ export function createShellChatActions({ appStore, recents, projects, readyChat,
 
   const resumeSpendLimitedChat = async (chat: ActiveChat) => {
     if (readyChat()?.sessionId !== chat.sessionId) return false;
-    return resumeAfterSpendCeiling(appStore, chat.sessionId, (text) => sendPrompt({
+    return resumeAfterSpendCeiling(appStore, chat.sessionId, (text) => sendPrompt(chat, {
       text,
       onPendingSend: () => {
         clearUnreadBoundary(chat.sessionId);
@@ -99,16 +96,12 @@ export function createShellChatActions({ appStore, recents, projects, readyChat,
     }));
   };
 
-  const stopChat = async () => {
-    const chat = activeChat();
-    if (!chat) return;
+  const stopChat = async (chat: ActiveChat) => {
     await stopChatActivity(
       appStore,
       getLycaonClient(),
       chat.sessionId,
       chat.projectId,
-      projectDirForChat(),
-      projects.state.projects,
     );
   };
 

@@ -174,14 +174,12 @@ export function createConnectionEvents(ports: EventPorts) {
       if (!client) return;
       const generation = ports.host.generation;
       const registry = ports.projects();
-      const projects = registry
-        ? await registry.refresh(client)
-        : await client.listProjects();
+      if (registry) await registry.refresh(client);
       ports.host.assertCurrent(generation, client);
       await ports.reconcile.reconcileActiveShellProject(appStore, client);
       ports.host.assertCurrent(generation, client);
       if (appStore.state.currentSession?.id) {
-        await reconcileActiveScope(appStore, client, projects, {
+        await reconcileActiveScope(appStore, client, {
           onSessionGone: ports.reconcile.handleSessionGone,
           resumeEvents: false,
           shouldApply: () => generation === ports.host.generation && ports.host.client === client,

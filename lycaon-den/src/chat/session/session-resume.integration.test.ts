@@ -16,7 +16,6 @@ import {
   runResumeSession,
   type SessionSwitchDeps,
 } from "./session-switch.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 
 const connection = { baseUrl: MSW_API_BASE, apiToken: "msw-tok" };
 
@@ -31,7 +30,7 @@ describe("session resume MSW integration", () => {
     );
     const client = createLycaonClient(connection);
     const appStore = createAppStore();
-    await resumeChatSession(appStore, client, demoSession.id, emptyProjects);
+    await resumeChatSession(appStore, client, demoSession.id);
     expect(appStore.state.messages).toEqual([]);
     expect(appStore.state.activeWorkflowRun?.id).toBe(ambientImplementRun.id);
   });
@@ -51,7 +50,7 @@ describe("session resume MSW integration", () => {
     );
     const client = createLycaonClient(connection);
     const appStore = createAppStore();
-    await resumeChatSession(appStore, client, demoSession.id, emptyProjects);
+    await resumeChatSession(appStore, client, demoSession.id);
     expect(appStore.state.workflowRuns.map((r) => r.id)).toContain(
       terminalImplementRun.id,
     );
@@ -68,7 +67,7 @@ describe("session resume MSW integration", () => {
     const client = createLycaonClient(connection);
     const appStore = createAppStore();
 
-    await resumeChatSession(appStore, client, demoSession.id, emptyProjects);
+    await resumeChatSession(appStore, client, demoSession.id);
 
     expect(appStore.state.messages.map((m) => m.id)).toEqual(["m1"]);
   });

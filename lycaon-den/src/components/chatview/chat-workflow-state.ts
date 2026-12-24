@@ -20,14 +20,12 @@ import {
   catalogEntryForWorkflow,
   type CatalogPickerRow,
 } from "../../workflow/workflows-drawer-model.ts";
-import type { Project } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 
 export type ChatWorkflowStateDeps = {
   appStore: AppStore;
-  projects: readonly Project[];
   sessionId: Accessor<string>;
-  projectDir: Accessor<string>;
+  projectId: Accessor<string>;
   catalogRun: Accessor<WorkflowRun | null | undefined>;
   workflowsOpen: Accessor<boolean>;
   setWorkflowsOpen: (open: boolean) => void;
@@ -61,8 +59,7 @@ export type ChatWorkflowState = {
       appStore: AppStore,
       client: ReturnType<ChatWorkflowStateDeps["clientOrThrow"]>,
       sessionId: string,
-      projectDir: string,
-      projects: readonly Project[],
+      projectId: string,
     ) => Promise<unknown>,
   ) => void;
   /** Optional reason is the host's ledger note for why the run ended. */
@@ -84,7 +81,8 @@ export function createChatWorkflowState(
 
   const startProposal = () => {
     if (proposalDismissed() || deps.catalogRun()) return null;
-    return deps.appStore.state.currentSession?.ui?.pending_workflow_start ?? null;
+    const session = deps.appStore.state.currentSession;
+    return session?.id === deps.sessionId() ? session.ui?.pending_workflow_start ?? null : null;
   };
 
   createEffect(deps.sessionId, (_, previous) => {
@@ -122,8 +120,7 @@ export function createChatWorkflowState(
       appStore: AppStore,
       client: ReturnType<ChatWorkflowStateDeps["clientOrThrow"]>,
       sessionId: string,
-      projectDir: string,
-      projects: readonly Project[],
+      projectId: string,
     ) => Promise<unknown>,
   ) =>
     void withWorkflow(() => {
@@ -133,8 +130,7 @@ export function createChatWorkflowState(
         deps.appStore,
         deps.clientOrThrow(),
         sessionId,
-        deps.projectDir(),
-        deps.projects,
+        deps.projectId(),
       ).then(() => undefined);
     });
 
@@ -184,8 +180,7 @@ export function createChatWorkflowState(
         deps.appStore,
         deps.clientOrThrow(),
         deps.sessionId(),
-        deps.projectDir(),
-        deps.projects,
+        deps.projectId(),
         {
           workflow_id: entry.id,
           workflow_version: entry.version ?? proposal.workflow_version,
@@ -199,7 +194,7 @@ export function createChatWorkflowState(
     if (deps.appStore.state.workflowCatalog.length > 0) return;
     const sessionId = deps.sessionId();
     if (!sessionId) return;
-    const projectDir = deps.projectDir();
+    const projectId = deps.projectId();
     let client: ReturnType<ChatWorkflowStateDeps["clientOrThrow"]>;
     try {
       client = deps.clientOrThrow();
@@ -210,11 +205,10 @@ export function createChatWorkflowState(
       deps.appStore,
       client,
       sessionId,
-      projectDir,
-      deps.projects,
+      projectId,
       {
         isCurrent: () => {
-          if (deps.sessionId().trim() !== sessionId.trim() || deps.projectDir() !== projectDir) {
+          if (deps.sessionId().trim() !== sessionId.trim() || deps.projectId() !== projectId) {
             return false;
           }
           try {
@@ -267,8 +261,8 @@ export function createChatWorkflowState(
     startProposalWorkflow,
     runControl,
 	bindExit: (reason, target) =>
-      runControl((appStore, client, sessionId, projectDir, projects) =>
-		exitActiveWorkflow(appStore, client, sessionId, projectDir, projects, reason, target),
+      runControl((appStore, client, sessionId, projectId) =>
+		exitActiveWorkflow(appStore, client, sessionId, projectId, reason, target),
       ),
     bindPause: () => runControl(pauseActiveWorkflow),
     bindResume: () => runControl(resumeActiveWorkflow),

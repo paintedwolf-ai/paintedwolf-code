@@ -5,7 +5,6 @@ import { createChatTabsState } from "./chat-tabs.ts";
 import type { ChatTabChromeValue } from "../../chat/composer/chat-tab-chrome.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { type AppStore } from "../../store/app-state-model.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { WorkflowRun } from "../../api/types.ts";
@@ -34,7 +33,7 @@ describe("createChatTabsState", () => {
   it("refreshes on navigation and reconnect, never on the data its own response writes", async () => {
     const store = createAppStore();
     const [sessionId, setSessionId] = createSignal("sess-1");
-    const [projectDir, setProjectDir] = createSignal("/repo");
+    const [projectId, setProjectId] = createSignal("p1");
     const [open, setOpen] = createSignal<"workflows" | null>("workflows");
     const [offline, setOffline] = createSignal(false);
     const setSession = (id: string) => store.actions.setCurrentSession({
@@ -53,7 +52,7 @@ describe("createChatTabsState", () => {
     });
     const dispose = createRoot((dispose) => {
       createChatTabsState({
-        chrome: chromeStub(open), appStore: store, sessionId, projectDir, offline, projects: emptyProjects,
+        chrome: chromeStub(open), appStore: store, sessionId, projectId, offline,
       });
       return dispose;
     });
@@ -83,7 +82,7 @@ describe("createChatTabsState", () => {
       flush();
       setOpen("workflows");
       await completeRefresh(3);
-      setProjectDir("/another-repo");
+      setProjectId("p2");
       await completeRefresh(4);
       setSession("sess-2");
       setSessionId("sess-2");
@@ -100,9 +99,8 @@ describe("createChatTabsState", () => {
         chrome: chromeStub(() => "workflows"),
         appStore: { state: {} } as AppStore,
         sessionId: () => "sess-1",
-        projectDir: () => "/repo",
+        projectId: () => "p1",
         offline: () => true,
-        projects: emptyProjects,
       });
       expect(tabs.workflowsOpen()).toBe(true);
       dispose();
@@ -116,9 +114,8 @@ describe("createChatTabsState", () => {
         chrome,
         appStore: { state: {} } as AppStore,
         sessionId: () => "sess-1",
-        projectDir: () => "/repo",
+        projectId: () => "p1",
         offline: () => true,
-        projects: emptyProjects,
       });
       tabs.setWorkflowsOpen(true);
       expect(chrome.selectTab).toHaveBeenCalledWith("workflows");

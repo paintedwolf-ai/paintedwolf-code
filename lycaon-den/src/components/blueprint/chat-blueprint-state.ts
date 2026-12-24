@@ -43,7 +43,7 @@ export type ChatBlueprintStateDeps = {
   appStore: AppStore;
   projects: readonly Project[];
   sessionId: Accessor<string>;
-  projectDir: Accessor<string>;
+  projectId: Accessor<string>;
   catalogRun: Accessor<WorkflowRun | null | undefined>;
   /** Workflow catalog — decides which runs carry blueprint affordances. */
   catalog: Accessor<readonly WorkflowSummary[]>;
@@ -118,16 +118,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     return boundBlueprintPath()?.trim() || null;
   };
 
-  const projectId = () => {
-    const fromSession = deps.appStore.state.currentSession?.project_id?.trim();
-    if (fromSession) return fromSession;
-    const dir = deps.projectDir()?.trim();
-    if (!dir) return "";
-    const hit = deps.projects.find((p) =>
-      (p.roots ?? []).some((r) => r.path === dir || dir.startsWith(r.path + "/")),
-    );
-    return hit?.id?.trim() ?? "";
-  };
+  const projectId = deps.projectId;
 
   const selectedBlueprintPath = () => boundBlueprintRelPath(activeBlueprintPath()) || null;
 
@@ -154,8 +145,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
         deps.appStore,
         deps.clientOrThrow(),
         deps.sessionId(),
-        deps.projectDir(),
-        deps.projects,
+        deps.projectId(),
       ).catch(() => undefined);
       throw new Error(copy);
     }
@@ -368,8 +358,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
         deps.appStore,
         deps.clientOrThrow(),
         sessionId,
-        deps.projectDir(),
-        deps.projects,
+        deps.projectId(),
       );
     });
 
@@ -404,8 +393,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
         deps.appStore,
         deps.clientOrThrow(),
         sessionId,
-        deps.projectDir(),
-        deps.projects,
+        deps.projectId(),
       );
     });
 

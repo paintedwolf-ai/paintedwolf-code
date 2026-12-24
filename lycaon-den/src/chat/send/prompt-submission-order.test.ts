@@ -33,7 +33,7 @@ function fixture() {
   });
   const recents = createRecentsStore();
   const send = (text: string, prepare: () => Promise<LycaonClient> = async () => client) => sendChatPrompt(
-    store, recents, prepare, session.id, session.project_id, session.workspace_path, [], text,
+    store, recents, prepare, session.id, session.project_id, text,
   );
   return { store, client, send };
 }
@@ -99,7 +99,7 @@ describe("prompt submission order", () => {
     const first = send("first", prepare).catch((error: unknown) => error);
     const second = send("second").catch((error: unknown) => error);
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
-    await stopChatActivity(store, client, "session", "project", "/tmp/project", []);
+    await stopChatActivity(store, client, "session", "project");
     gate.resolve();
     for (const result of await Promise.all([first, second])) {
       expect(result).toBeInstanceOf(DOMException);

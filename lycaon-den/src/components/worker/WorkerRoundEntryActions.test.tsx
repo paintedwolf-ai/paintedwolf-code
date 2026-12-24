@@ -100,7 +100,6 @@ function renderDrawer(worker: WorkerTask, response: WorkerHistoryResponse) {
       workerId={worker.id}
       workers={[worker]}
       appStore={createAppStore()}
-      projectDir="/repo"
       rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
     />
   ));

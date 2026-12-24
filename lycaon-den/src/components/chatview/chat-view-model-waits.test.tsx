@@ -88,7 +88,6 @@ function mountModelWaitActivity(activeCall?: SessionBootstrap["active_llm_call"]
       recents: createRecentsStore(),
       projects: mockProjectsStore(),
       projectId: "proj-1",
-      projectDir: "/workspace",
       sessionId: "sess-1",
       hasInitialPrompt: false,
       onOpenWorker: () => {},

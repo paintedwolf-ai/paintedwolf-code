@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppStore } from "../../store/app-state.ts";
 import type { Message, Session } from "../../api/types.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { RecentsStore } from "../../store/recents-store.ts";
 import {
@@ -174,7 +173,6 @@ describe("enrichCreatedSession", () => {
       appStore,
       client as never,
       session.id,
-      emptyProjects,
       { projectId: session.project_id },
     );
 
@@ -203,7 +201,6 @@ describe("enrichCreatedSession", () => {
       appStore,
       client as never,
       session.id,
-      emptyProjects,
       { projectId: session.project_id },
     );
 
@@ -257,7 +254,6 @@ describe("enrichCreatedSession", () => {
       appStore,
       client as never,
       session.id,
-      emptyProjects,
       { projectId: session.project_id },
     );
 
@@ -280,7 +276,6 @@ describe("enrichCreatedSession", () => {
       appStore,
       client as never,
       session.id,
-      emptyProjects,
       { projectId: session.project_id },
       { registerSession } as unknown as RecentsStore,
     );

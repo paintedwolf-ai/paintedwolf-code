@@ -270,7 +270,7 @@ describe("app connection events", () => {
     let capturedOnSessionGone:
       | ((scope: { projectId: string; sessionId: string }) => Promise<void>)
       | undefined;
-    reconcileActiveScope.mockImplementation(async (_store, _client, _projects, opts) => {
+    reconcileActiveScope.mockImplementation(async (_store, _client, opts) => {
       capturedOnSessionGone = opts?.onSessionGone;
     });
 

@@ -108,7 +108,6 @@ describe("shell composition across navigation", () => {
   it("routes workspace-local stages, settings, and overlays while retaining the foreground chat", async () => {
     const { shell } = await mountShell();
     await waitFor(() => expect(seams.chat?.chat.sessionId).toBe("session"));
-    expect(seams.chat.projectDirForChat()).toBe("/garden");
     seams.sidebar.goToContextStage("files");
     await waitFor(() => expect(seams.stages.has("stage:project:files")).toBe(true));
     expect(shell.state.foreground?.sessionId).toBe("session");

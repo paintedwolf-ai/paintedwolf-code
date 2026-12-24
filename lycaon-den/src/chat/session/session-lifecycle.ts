@@ -1,7 +1,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { beginSessionSnapshotRead, refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
 import { appliedSessionRevision } from "../../api/session-event-revisions.ts";
-import type { Message, Project, Session, SessionMode } from "../../api/types.ts";
+import type { Message, Session, SessionMode } from "../../api/types.ts";
 import { isEnterableSessionStatus } from "../../api/session-status.generated.ts";
 import {
   noticeReporterFor,
@@ -128,7 +128,6 @@ export async function enrichCreatedSession(
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
-  projects: readonly Project[],
   opts: EnrichCreatedSessionOpts,
   recents?: RecentsStore,
 ): Promise<void> {
@@ -155,16 +154,14 @@ export async function enrichCreatedSession(
   if (recents) registerRecentTitle(recents, session);
 
   const { transcript } = bootstrap;
-  const projectDir = session.workspace_path?.trim() ?? "";
   await yieldUiThreadIfNeeded(transcript.messages);
   if (!shouldApply()) return;
   await applySessionTranscriptSnapshot(
     appStore,
     client,
     sid,
-    projectDir,
+    session.project_id,
     transcript,
-    projects,
     shouldApply,
   );
   if (!shouldApply()) return;
@@ -257,7 +254,7 @@ export async function refreshCreatedSessionBoard(
   appStore: AppStore,
   client: LycaonClient,
   projects: ProjectsStore,
-  projectDir: string,
+  projectId: string,
   sessionId: string,
 ): Promise<void> {
 	const epoch = appStore.state.sessionViewEpoch;
@@ -266,9 +263,8 @@ export async function refreshCreatedSessionBoard(
   } catch {
     /* Project refresh is optional. */
   }
-  const list = projects.state.projects;
   if (appStore.state.sessionViewEpoch !== epoch || appStore.state.currentSession?.id !== sessionId) return;
-  await refreshBoard(appStore, client, projectDir, list, sessionId, {
+  await refreshBoard(appStore, client, projectId, sessionId, {
     includeGit: true,
   }).catch(() => undefined);
 }
@@ -286,7 +282,6 @@ export async function resumeChatSession(
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
-  projects: readonly Project[],
   recents?: RecentsStore,
   opts?: ResumeChatSessionOpts,
 ): Promise<void> {
@@ -307,7 +302,7 @@ export async function resumeChatSession(
       // Cached data retains the requested session identity.
       if (appStore.state.currentSession?.id?.trim() === sid) {
         if (recents) registerRecentTitle(recents, cached.session);
-        const reconciled = await reconcileActiveScope(appStore, client, projects, {
+        const reconciled = await reconcileActiveScope(appStore, client, {
           fromSessionSwitch: true,
           shouldApply,
           signal: opts?.signal,
@@ -332,7 +327,6 @@ export async function resumeChatSession(
   if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
     throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
   }
-  const projectDir = session.workspace_path?.trim() ?? "";
   installSessionBootstrapChrome(appStore, bootstrap);
   resumeProjectEventsAfter(bootstrap.event_cursor);
   // Registration preserves recent ordering.
@@ -343,9 +337,8 @@ export async function resumeChatSession(
     appStore,
     client,
     sessionId,
-    projectDir,
+    session.project_id,
     transcript,
-    projects,
     shouldApply,
   );
   if (!shouldApply()) return;
@@ -372,8 +365,6 @@ export async function sendChatPrompt(
   prepareSend: PrepareChatSend,
   sessionId: string,
   projectId: string,
-  projectDir: string,
-  projects: readonly Project[],
   text: string,
   attachments?: import("../../api/types.ts").PromptAttachmentPart[],
   references?: import("../../api/types.ts").PromptReferencePart[],
@@ -410,7 +401,7 @@ export async function sendChatPrompt(
       exitClient = await prepareSend();
       requirePreparedClient(exitClient);
       backendRead = beginSessionSnapshotRead(appStore, sessionId);
-      await exitActiveWorkflow(appStore, exitClient, sessionId, projectDir, projects);
+      await exitActiveWorkflow(appStore, exitClient, sessionId, projectId);
     } catch (err) {
       if ((!backendRead || isSameBackend()) && !(err instanceof DOMException && err.name === "AbortError")) reporter.reportError(err);
       throw err;
@@ -506,7 +497,7 @@ export async function sendChatPrompt(
     appStore.actions.patchPendingSend(sessionId, operationId, {
       state: "accepted",
     });
-    void refreshWorkflowState(appStore, client, sessionId, projectDir, projects).catch(
+    void refreshWorkflowState(appStore, client, sessionId, projectId).catch(
       () => undefined,
     );
   } catch (err) {
@@ -536,8 +527,6 @@ export async function stopChatActivity(
   client: LycaonClient | null,
   sessionId: string,
   projectId: string,
-  projectDir: string,
-  projects: readonly Project[],
 ): Promise<void> {
   if (appStore.state.sessionActivity[sessionId]?.stopping) return;
   if (!client) {
@@ -560,8 +549,8 @@ export async function stopChatActivity(
       appStore.actions.setSessionStopping(sessionId, false);
     }
     await Promise.allSettled([
-      refreshSessionWorkers(appStore, client, projectDir, projects, sessionId),
-      refreshWorkflowState(appStore, client, sessionId, projectDir, projects),
+      refreshSessionWorkers(appStore, client, projectId, sessionId),
+      refreshWorkflowState(appStore, client, sessionId, projectId),
     ]);
   } catch (err) {
     if (read.isSameBackend()) {
