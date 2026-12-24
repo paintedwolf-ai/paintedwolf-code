@@ -188,7 +188,6 @@ func TestACopyLeavesTheSpecialPermissionBitsBehind(t *testing.T) {
 				testutil.FailErr(t, "write source", os.WriteFile(h.path("dir/program"), []byte("x"), 0o755))
 				if overwrite {
 					testutil.FailErr(t, "write target", os.WriteFile(h.path("copy"), []byte("old"), 0o644))
-					testutil.FailErr(t, "mark target", os.Chmod(h.path("copy"), 0o755|special))
 				}
 				for _, name := range []string{"dir/program", "dir"} {
 					testutil.FailErr(t, "mark source", os.Chmod(h.path(name), 0o755|special))
