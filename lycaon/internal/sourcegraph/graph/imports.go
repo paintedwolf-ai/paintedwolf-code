@@ -171,7 +171,7 @@ func (d *document) bind(i int, module, name, alias string) {
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
-	matched, cert := d.importOrigins(module)
+	matched, cert, _ := d.importOrigins(module)
 	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
@@ -278,7 +278,7 @@ func bindRustCairoUse(d *document, i int) {
 		return
 	}
 	full := strings.Join(segs, ".")
-	if matched, _ := d.importOrigins(full); len(matched) > 0 {
+	if namesModule(d.importOrigins(full)) {
 		if alias == "" {
 			alias = segs[len(segs)-1]
 		}

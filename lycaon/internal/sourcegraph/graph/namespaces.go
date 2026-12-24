@@ -130,19 +130,25 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) ([]decl, certainty) {
+func (d *document) importOrigins(module string) ([]decl, certainty, string) {
 	if module == "" {
-		return nil, certain
+		return nil, certain, ""
 	}
 	if local := d.localModule(module); local != nil {
-		return local, certain
+		return local, certain, ""
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.unit.file.Lang, module, "")
-	return matched, cert
+	return lookup(d.unit.file.Lang, module, "")
+}
+
+// namesModule reports whether a lookup found that a path names a module, even
+// when it cannot tell which file that is. The set that a lookup left out is "*"
+// when nothing is known of the module.
+func namesModule(matched []decl, cert certainty, leftOut string) bool {
+	return len(matched) > 0 || cert == uncertainAmbiguous || cert == uncertainLeftOut && leftOut != "*"
 }
 
 // localModule is the Rust module of that name written inline in this file.
