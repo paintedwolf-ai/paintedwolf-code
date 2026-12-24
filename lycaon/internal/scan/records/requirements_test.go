@@ -42,14 +42,20 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 		f.Fingerprints.Primary = id
 		return f
 	}
-	scan := api.CodeScan{ID: "scan-1", CanonicalPath: root, ScannerID: "osv", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snap-1", Findings: []api.SecurityFinding{
+	scan := api.CodeScan{ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: root, ScannerID: "osv", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snap-1", Findings: []api.SecurityFinding{
 		finding("go", "go.mod", "go", "example.org/lib", "1.2.3"),
 		finding("locked", "package-lock.json", "npm", "shared", "1.0.0"),
 		finding("unread", "old/package-lock.json", "npm", "shared", "1.0.0"),
 	}}
 	provider := &scanrecords.Provider{
-		Coordinator:   &stubCoordinator{scans: map[string]api.CodeScan{"scan-1": scan}},
-		Passes:        &stubPassStore{},
+		Coordinator: &stubCoordinator{scans: map[string]api.CodeScan{"scan-1": scan}},
+		Passes: &stubPassStore{
+			passes: []scanrecords.PassRecord{{
+				PassID: "pass-1", ProjectID: "p", HasFrozenRoots: true, State: "settled", Complete: true,
+				RequiredRoots: []scanrecords.RequiredRoot{{RootID: "r", Incarnation: "i", ProjectID: "p", CanonicalPath: root}},
+			}},
+			passScans: map[string][]api.CodeScan{"pass-1": {scan}},
+		},
 		ScannedDigest: func(_ context.Context, _, _, path string) string { return textfile.StringSHA256(scanned[path]) },
 	}
 	readers := &recordrelations.Readers{}
