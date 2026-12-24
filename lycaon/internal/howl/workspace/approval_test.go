@@ -158,16 +158,14 @@ func TestWaitingChangesKeepTheirPlace(t *testing.T) {
 	f, e, w := reviewed(t)
 	var full error
 	asked := 0
-	for full == nil {
+	for ; asked < 1000; asked++ {
 		w.Digest = fmt.Sprint(asked)
-		if err := f.WriteGate(e, nil).Admit(t.Context(), w); shell.Kind(err) == shell.ReviewsFull {
-			full = err
+		if full = f.WriteGate(e, nil).Admit(t.Context(), w); shell.Kind(full) == shell.ReviewsFull {
 			break
 		}
-		asked++
 	}
 	pending, err := f.PendingWrites(t.Context(), e, w.Generation, nil)
-	if err != nil || asked == 0 || len(pending) != asked {
+	if err != nil || asked == 0 || shell.Kind(full) != shell.ReviewsFull || len(pending) != asked {
 		t.Fatalf("%d of %d changes wait: %v", len(pending), asked, err)
 	}
 	w.Generation++
