@@ -17,7 +17,7 @@ import (
 
 type reaperOps struct {
 	processTable
-	markedProcesses func(string) []osprocess.Incarnation
+	markedProcesses func(string) ([]osprocess.Incarnation, error)
 	stopPoll        func(time.Duration)
 }
 

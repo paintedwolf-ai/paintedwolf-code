@@ -239,7 +239,9 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			dirs = append(dirs, entry.path)
 		case reaperMark:
 			marks = append(marks, entry.path)
-			for _, inc := range ops.markedProcesses(entry.path) {
+			marked, err := ops.markedProcesses(entry.path)
+			unaccounted = unaccounted || err != nil
+			for _, inc := range marked {
 				if ops.signalProcess(inc, syscall.SIGKILL) == nil {
 					killed = appendIncarnation(killed, inc)
 				}
