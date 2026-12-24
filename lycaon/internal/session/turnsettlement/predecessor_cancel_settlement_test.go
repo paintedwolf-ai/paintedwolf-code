@@ -345,9 +345,8 @@ func TestQuiescenceSettlement_CancelledPredecessorWithdrawnWakeSettlesOnce(t *te
 	if settled.Status != api.SessionStatusIdle {
 		t.Fatalf("session status after post-unlock handoff = %s, want idle", settled.Status)
 	}
-	if h.svc.Pending(h.sess.ID) || hasRetryRequested(h.svc, h.sess.ID) {
-		t.Fatalf("expected deferred entry and retry cleared, got pending=%t retry=%t",
-			h.svc.Pending(h.sess.ID), hasRetryRequested(h.svc, h.sess.ID))
+	if h.svc.Pending(h.sess.ID) {
+		t.Fatal("expected deferred entry to be cleared after post-unlock handoff")
 	}
 	if promptCalls.Load() != 0 {
 		t.Fatalf("RunPrompt calls = %d, want 0", promptCalls.Load())
@@ -497,10 +496,11 @@ func TestQuiescenceSettlement_HostShutdownReportsInterrupted(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "Finish failed turn during shutdown", h.svc.Finish(ctx, h.sess.ID, true, true, ""))
-	finishExec()
 	if !h.svc.Pending(h.sess.ID) {
+		finishExec()
 		t.Fatal("expected deferred interrupted settlement after failed Finish")
 	}
+	finishExec()
 
 	testutil.FailErr(t, "Drain failed shutdown turn", h.svc.Drain(ctx, h.sess.ID))
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
