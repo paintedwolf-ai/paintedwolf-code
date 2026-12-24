@@ -68,11 +68,15 @@ func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *
 	}
 	code := policycode.CommandDatabaseOperandProtected
 	var entry *workspace.Entry
-	if DatabasePrivate(p, operand) {
+	address := operand
+	if decoded, uri := databaseURI(operand); uri {
+		address = decoded
+	}
+	if DatabasePrivate(p, address) {
 		code = policycode.CommandDatabasePrivatePath
-	} else if _, e, err := DatabaseOperand(p, operand); err == nil {
+	} else if _, e, err := DatabaseOperand(p, address); err == nil {
 		entry = &e
-	} else if abs, _ := DatabasePath(p, operand); abs != DatabaseDir(p.ToolContext()) && errors.Is(err, shell.ErrUnknownName) {
+	} else if abs, _ := DatabasePath(p, address); abs != DatabaseDir(p.ToolContext()) && errors.Is(err, shell.ErrUnknownName) {
 		// The namespace itself is a protected directory, not a name.
 		code = policycode.CommandDatabaseNameUnknown
 	}

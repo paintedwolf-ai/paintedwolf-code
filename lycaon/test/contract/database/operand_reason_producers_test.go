@@ -40,10 +40,13 @@ var operandReasonPaths = map[projectpaths.OperandReason]func(*testing.T) error{
 	},
 	projectpaths.OperandNotAFolder: func(t *testing.T) error {
 		tc := operandContext(t)
-		testutil.FailErr(t, "write a file", os.WriteFile(filepath.Join(tc.Source.Roots[0].Path, "file.txt"), nil, 0600))
-		paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
-		testutil.FailErr(t, "bind the folder", err)
-		return paths.Chdir(t.Context(), "file.txt", false)
+		folder := filepath.Join(tc.Source.Roots[0].Path, "folder")
+		testutil.FailErr(t, "create the first folder", os.Mkdir(folder, 0700))
+		paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "folder")
+		testutil.FailErr(t, "bind the first folder", err)
+		testutil.FailErr(t, "remove it", os.Remove(folder))
+		testutil.FailErr(t, "put a file in its place", os.WriteFile(folder, nil, 0600))
+		return paths.Chdir(t.Context(), "", false)
 	},
 	projectpaths.OperandFolderChanged: func(t *testing.T) error {
 		tc := operandContext(t)

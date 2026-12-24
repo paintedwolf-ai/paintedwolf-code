@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -396,7 +397,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 			return out, err
 		}
 	default:
-		return out, workspace.ErrUnavailable
+		return out, fmt.Errorf("%w: a source proposal takes no %s", workspace.ErrUnavailable, action)
 	}
 	err = f.Guard(ctx, []string{entry.Key}, func() error { return nil })
 	if action != workspace.ActionInspect {
