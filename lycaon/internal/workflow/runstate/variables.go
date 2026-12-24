@@ -55,24 +55,6 @@ type VarsMutation func(ctx context.Context, run *api.WorkflowRun, vars map[strin
 // It returns the run as of the commit, or as loaded when mutate declined. The
 // project dir stamped beside the row is derived from the run's session.
 func (m *Variables) Stamp(ctx context.Context, runID string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	return m.stamp(ctx, runID, "", mutate)
-}
-
-// StampInProject is Stamp for callers that carry the project dir
-// from their request rather than reading it back off the session.
-func (m *Variables) StampInProject(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	return m.stamp(ctx, runID, projectDir, mutate)
-}
-
-// StampLocked is Stamp for callers whose critical section is wider
-// than the write itself and that already hold the run's vars lock. It still
-// loads the run and vars itself, so the caller cannot supply a stale revision
-// even when it loaded the run earlier for its own decisions.
-func (m *Variables) StampLocked(ctx context.Context, runID string, mutate VarsMutation) (*api.WorkflowRun, error) {
-	return m.stampLocked(ctx, runID, "", mutate)
-}
-
-func (m *Variables) stamp(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
 	if m == nil || m.reads == nil || m.writes == nil || mutate == nil {
 		return nil, nil
 	}
@@ -82,10 +64,14 @@ func (m *Variables) stamp(ctx context.Context, runID, projectDir string, mutate 
 	}
 	unlock := m.Lock(runID)
 	defer unlock()
-	return m.stampLocked(ctx, runID, projectDir, mutate)
+	return m.StampLocked(ctx, runID, mutate)
 }
 
-func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, mutate VarsMutation) (*api.WorkflowRun, error) {
+// StampLocked is Stamp for callers whose critical section is wider
+// than the write itself and that already hold the run's vars lock. It still
+// loads the run and vars itself, so the caller cannot supply a stale revision
+// even when it loaded the run earlier for its own decisions.
+func (m *Variables) StampLocked(ctx context.Context, runID string, mutate VarsMutation) (*api.WorkflowRun, error) {
 	if m == nil || m.reads == nil || m.writes == nil || mutate == nil {
 		return nil, nil
 	}
@@ -114,11 +100,7 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 		if !changed {
 			return run, nil
 		}
-		dir := projectDir
-		if strings.TrimSpace(dir) == "" {
-			dir = m.projectDirForSession(ctx, run.SessionID)
-		}
-		err = m.writes.UpdateVars(ctx, run, dir, next)
+		err = m.writes.UpdateVars(ctx, run, m.projectDirForSession(ctx, run.SessionID), next)
 		if err == nil {
 			return run, nil
 		}

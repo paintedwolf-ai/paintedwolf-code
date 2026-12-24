@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -263,12 +264,12 @@ func advancePlanRunToExecuteHTTP(t *testing.T, h *wiring.Harness, srv *api.Serve
 		run = completePlanDepthAtNoneHTTP(t, h, run.ID, "review")
 	}
 	if run.CurrentPhase == "approve" {
-		synced, err := h.Workflows.Manager.Approvals.SyncHumanApproval(h.OwnerCtx(t, context.Background()), run.ID, sess.WorkspacePath)
+		synced, err := planapproval.AsShown(h.OwnerCtx(t, context.Background()), h.Workflows.Manager.Approvals, h.Workflows.Manager.Store.Runs, run.ID, sess.WorkspacePath)
 		if err != nil {
-			testutil.FailErr(t, "sync human approval", err)
+			testutil.FailErr(t, "approve plan", err)
 		}
 		if synced == nil {
-			t.Fatal("expected run after human approval sync")
+			t.Fatal("expected run after approval")
 		}
 		run = *synced
 	}

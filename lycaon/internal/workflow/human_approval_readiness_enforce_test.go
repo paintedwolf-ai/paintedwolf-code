@@ -3,10 +3,13 @@ package workflow
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
@@ -14,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
+func TestPlanApprovalRejectsWhenNotReady(t *testing.T) {
 	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
@@ -41,9 +44,9 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	run.CurrentPhase = "approve"
 	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
 
-	synced, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, projectDir)
+	synced, err := planapproval.AsShown(ctx, mgr.Approvals, mgr.Store.Runs, run.ID, projectDir)
 	if !errors.Is(err, runstate.ErrHumanApprovalNotReady) {
-		t.Fatalf("SyncHumanApproval err = %v want runstate.ErrHumanApprovalNotReady", err)
+		t.Fatalf("approval error = %v want runstate.ErrHumanApprovalNotReady", err)
 	}
 	if synced == nil || synced.CurrentPhase != "approve" {
 		t.Fatalf("run must stay on approve; got %+v", synced)
@@ -55,7 +58,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	}
 }
 
-func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
+func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 	mgr, repositories, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := workflowCaller(t, repositories)
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
@@ -74,25 +77,6 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
 
-	testutil.FailErr(t, "ValidatePlanApprovalReady", mgr.Approvals.ValidatePlanApprovalReady(
-		ctx, run.ProjectID, run.BlueprintPath, projectDir,
-	))
-	unchanged, err := mgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "Get after approval preflight", err)
-	if unchanged.CurrentPhase != "approve" {
-		t.Fatalf("preflight phase = %q want approve", unchanged.CurrentPhase)
-	}
-	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "GetScaffoldVars after preflight", err)
-	if workflowgates.SatisfiedInVars(vars, "human_approval") {
-		t.Fatal("approval preflight must not satisfy human_approval")
-	}
-	plan, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
-	testutil.FailErr(t, "Get blueprint after preflight", err)
-	if plan.Status != api.BlueprintStatusDraft {
-		t.Fatalf("preflight blueprint status = %q want draft", plan.Status)
-	}
-
 	wakeCount := 0
 	mgr.Approvals.OnHumanApprovalAdvanced = func(_ context.Context, advanced *api.WorkflowRun) {
 		sessionID := advanced.SessionID
@@ -103,7 +87,7 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 	}
 	reviewed, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "Get reviewed blueprint", err)
-	synced, err := mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, unchanged.Revision, workflowdef.HashBlueprintContent(reviewed.Content))
+	synced, err := mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, workflowdef.HashBlueprintContent(reviewed.Content))
 	testutil.FailErr(t, "ApprovePlan", err)
 	if synced.CurrentPhase == "approve" {
 		t.Fatal("ready approve must auto-advance past approve")
@@ -111,7 +95,7 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 	if wakeCount != 1 {
 		t.Fatalf("approval that synchronously starts a child must wake the active child; got %d", wakeCount)
 	}
-	_, err = mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, unchanged.Revision, workflowdef.HashBlueprintContent(reviewed.Content))
+	_, err = mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, workflowdef.HashBlueprintContent(reviewed.Content))
 	testutil.FailErr(t, "repeat ApprovePlan", err)
 	if wakeCount != 1 {
 		t.Fatalf("repeat approval hook count = %d want 1", wakeCount)
@@ -129,6 +113,75 @@ func TestPlanApprovalPreflightThenSyncAdvancesWhenReady(t *testing.T) {
 	if superseded.Status != api.BlueprintStatusDraft {
 		t.Fatalf("edited blueprint status = %q want draft", superseded.Status)
 	}
+}
+
+// editedRuns calls edit before each read of a run that an approval makes.
+type editedRuns struct {
+	runstate.RunsRepository
+	edit func()
+}
+
+func (r editedRuns) Get(ctx context.Context, id string) (*api.WorkflowRun, error) {
+	r.edit()
+	return r.RunsRepository.Get(ctx, id)
+}
+
+func (r editedRuns) GetScaffoldVars(ctx context.Context, id string) (map[string]any, error) {
+	r.edit()
+	return r.RunsRepository.GetScaffoldVars(ctx, id)
+}
+
+func (r editedRuns) ActiveByProjectForBlueprint(ctx context.Context, projectID, path string) (*api.WorkflowRun, error) {
+	r.edit()
+	return r.RunsRepository.ActiveByProjectForBlueprint(ctx, projectID, path)
+}
+
+// An approval is for the text the person was shown, whenever the file changes
+// while the approval is being recorded.
+func TestPlanApprovalNeverCoversTextThatWasNotShown(t *testing.T) {
+	step := 1
+	for approvePlanEditedBeforeRead(t, step) {
+		step++
+	}
+	if step == 1 {
+		t.Fatal("no edit reached the approval")
+	}
+}
+
+// approvePlanEditedBeforeRead reports whether the approval made that many reads.
+func approvePlanEditedBeforeRead(t *testing.T, step int) bool {
+	t.Helper()
+	mgr, repositories, blueprintMgr, projectDir := testManagerWithRegistry(t)
+	ctx := workflowCaller(t, repositories)
+	run, err := startRun(ctx, mgr, "sess-1", "plan", "1.0.1")
+	testutil.FailErr(t, "startRun", err)
+	run = completePlanIntakeT(ctx, t, mgr, run)
+	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	run, err = advancePlanToApprovePhase(ctx, mgr, run)
+	testutil.FailErr(t, "advancePlanToApprovePhase", err)
+	shown, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "read shown plan", err)
+
+	reads := 0
+	mgr.Approvals.Runs = editedRuns{RunsRepository: mgr.Approvals.Runs, edit: func() {
+		if reads++; reads == step {
+			file := filepath.Join(projectDir, filepath.FromSlash(run.BlueprintPath))
+			testutil.FailErr(t, "edit plan", os.WriteFile(file, []byte(shown.Content+"\nOne more step.\n"), 0o600))
+		}
+	}}
+	_, err = mgr.Approvals.ApprovePlan(ctx, run.ProjectID, run.BlueprintPath, projectDir, run.ID, run.Revision, workflowdef.HashBlueprintContent(shown.Content))
+	if reads < step {
+		testutil.FailErr(t, "approve the plan as shown", err)
+		return false
+	}
+	saved, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "read edited plan", err)
+	after, err := mgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "read run", err)
+	if saved.Status == api.BlueprintStatusApproved || after.CurrentPhase != "approve" {
+		t.Errorf("edited before read %d: plan is %q and the run is in %q, for text nobody was shown", step, saved.Status, after.CurrentPhase)
+	}
+	return true
 }
 
 func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {

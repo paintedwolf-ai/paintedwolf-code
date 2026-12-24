@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 )
 
 func TestTryResolveUserFeedbackDoesNotApprovePlanViaChat(t *testing.T) {
@@ -69,7 +70,7 @@ func TestHumanApprovalChatPhraseDoesNotAdvanceAtApprovePhase(t *testing.T) {
 	}
 }
 
-func TestSyncHumanApprovalAutoAdvancesPlanRun(t *testing.T) {
+func TestPlanApprovalAutoAdvancesPlanRun(t *testing.T) {
 	mgr, repositories, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 
@@ -83,8 +84,8 @@ func TestSyncHumanApprovalAutoAdvancesPlanRun(t *testing.T) {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
 
-	synced, err := mgr.Approvals.SyncHumanApproval(workflowCaller(t, repositories), run.ID, projectDir)
-	testutil.FailErr(t, "SyncHumanApproval", err)
+	synced, err := planapproval.AsShown(workflowCaller(t, repositories), mgr.Approvals, mgr.Store.Runs, run.ID, projectDir)
+	testutil.FailErr(t, "approve plan", err)
 	if synced == nil || synced.CurrentPhase != "execute" {
 		t.Fatalf("phase = %q want execute after API approval", synced.CurrentPhase)
 	}
