@@ -39,11 +39,8 @@ func databasePlan(item workspace.Review) wire.DatabasePlan {
 	return wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: op, State: item.State, Reason: item.Reason, Files: len(item.Bases)}
 }
 
-func stagedReviewPlan(r *shell.StagedReviewRecord) wire.DatabaseStagedReview {
-	if r == nil {
-		return wire.DatabaseStagedReview{}
-	}
-	out := wire.DatabaseStagedReview{
+func stagedReviewPlan(r *shell.StagedReviewRecord) *wire.DatabaseStagedReview {
+	out := &wire.DatabaseStagedReview{
 		RootID:          r.RootID,
 		BaseGeneration:  r.BaseGeneration,
 		InvocationBases: maps.Clone(r.InvocationBases),
