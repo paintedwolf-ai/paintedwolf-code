@@ -2,16 +2,16 @@
 
 import json
 import contextlib
-import math
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
 import signal
-import statistics
 import subprocess
 import time
 import threading
+
+from ci_policy.timings import valid_seconds
 
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
@@ -42,11 +42,17 @@ def measured_durations(environment=os.environ):
     return json.loads(Path(path).read_text()) if path else {}
 
 
+def measured_packages(packages, durations):
+    """Finite nonnegative numeric observations for selected packages; missing or invalid values are unmeasured."""
+    observations = durations if isinstance(durations, dict) else {}
+    return {package: observations[package] for package in packages
+            if package in observations and valid_seconds(observations[package], allow_zero=True)}
+
+
 def package_order(packages, durations):
-    """Give unknowns the selected packages' mean, keeping measured work first on ties."""
-    known = {p: durations[p] for p in packages if p in durations and math.isfinite(durations[p]) and durations[p] >= 0}
-    unknown = statistics.mean(known.values()) if known else 0
-    return sorted(packages, key=lambda p: (-known.get(p, unknown), p not in known, p))
+    """Start unmeasured packages first by name, then measured packages longest first with name ties."""
+    known = measured_packages(packages, durations)
+    return sorted(packages, key=lambda p: (p in known, -known.get(p, 0), p))
 
 
 def read_events(path):
@@ -74,24 +80,26 @@ def parse(shard):
 
 
 def shard_packages(packages, shard, durations=None):
-    """Shard k/N of the selection. Packages go longest first to the least loaded shard, so shards finish
-    together; without durations that deals the sorted selection in turn. An unmeasured package counts as
-    the median measured one."""
+    """Shard k/N of the selection. Measured packages go longest first to the least loaded shard;
+    unmeasured packages then deal evenly in lexical order without imputing a runtime."""
     if not shard:
         return packages
     index, count = parse(shard)
     packages = sorted(packages)
-    durations = {package: seconds for package, seconds in (durations or {}).items()
-                 if type(seconds) in (int, float) and seconds >= 0}
-    default = statistics.median(durations.values()) if durations else 0
-    weight = {package: durations.get(package, default) for package in packages}
+    known = measured_packages(packages, durations)
+    measured = sorted((p for p in packages if p in known), key=lambda name: (-known[name], name))
+    unmeasured = [p for p in packages if p not in known]
     loads = [0.0] * count
+    unknowns = [0] * count
     shares = [[] for _ in range(count)]
-    for package in sorted(packages, key=lambda name: (-weight[name], name)):
-        # Count breaks load ties, so packages without measurable time still spread evenly.
+    for package in measured:
         target = min(range(count), key=lambda k: (loads[k], len(shares[k]), k))
         shares[target].append(package)
-        loads[target] += weight[package]
+        loads[target] += known[package]
+    for package in unmeasured:
+        target = min(range(count), key=lambda k: (unknowns[k], loads[k], len(shares[k]), k))
+        shares[target].append(package)
+        unknowns[target] += 1
     return sorted(shares[index - 1])
 
 
@@ -206,9 +214,10 @@ def direct_packages(stage):
                        if not stage["exclude"] or not re.search(stage["exclude"], row["ImportPath"])})
     if not packages:
         raise ValueError("direct shard selection matched no packages")
-    selected = shard_packages(packages, shard, measured_durations())
+    measured = measured_durations()
+    selected = shard_packages(packages, shard, measured)
     print("verification shard: " + json.dumps({"shard": shard, "packages": selected}), flush=True)
-    return selected
+    return package_order(selected, measured)
 
 
 def direct(names, cli, custody):
@@ -587,7 +596,7 @@ class Executor:
         go_stage = None
         if first["kind"] == "go":
             # This host's history takes precedence over hosted measurements.
-            durations = {**self.measured, **package_durations(self.queue, key)}
+            durations = measured_packages(packages, {**self.measured, **package_durations(self.queue, key)})
             flags = [*first["options"], *first["flags"]]
             go_stage = packages, durations, go_flags(os.environ, flags).race, flags
             command = digest_command(first, package_order(packages, durations))
