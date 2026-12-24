@@ -155,6 +155,13 @@ func buildRecordWorkerReading(
 	wr.Unaccounted = len(wr.UnaccountedJobs) > 0
 
 	wr.Overlay = resolveOverlayDisposition(f, summary, latestJob, pendingOverlayByJob)
+	wr.markPending(summary.LatestChangedSettled, pendingDeliveryByJob, pendingOverlayByJob)
+	return wr, nil
+}
+
+// markPending adds the jobs whose outcome is undelivered or whose changes wait for a decision: the
+// latest round's, and those of changed, the latest settled round with changes.
+func (wr *WorkerReading) markPending(changed *workerrecords.Round, pendingDeliveryByJob, pendingOverlayByJob map[string]api.WorkerTask) {
 	if wr.Key.JobID != "" {
 		if _, ok := pendingDeliveryByJob[wr.Key.JobID]; ok {
 			wr.DeliveryOutstanding = true
@@ -165,15 +172,14 @@ func buildRecordWorkerReading(
 			wr.Overlay = OverlayPending
 		}
 	}
-	if summary.LatestChangedSettled != nil && summary.LatestChangedSettled.JobID != "" && summary.LatestChangedSettled.JobID != wr.Key.JobID {
-		if _, pending := pendingOverlayByJob[summary.LatestChangedSettled.JobID]; pending {
-			wr.PendingOverlayJobs = append(wr.PendingOverlayJobs, summary.LatestChangedSettled.JobID)
+	if changed != nil && changed.JobID != "" && changed.JobID != wr.Key.JobID {
+		if _, pending := pendingOverlayByJob[changed.JobID]; pending {
+			wr.PendingOverlayJobs = append(wr.PendingOverlayJobs, changed.JobID)
 			wr.Overlay = OverlayPending
 		}
 	}
 	sort.Strings(wr.PendingDeliveryJobs)
 	sort.Strings(wr.PendingOverlayJobs)
-	return wr, nil
 }
 
 func deriveRoundFacts(
