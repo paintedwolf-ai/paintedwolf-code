@@ -94,6 +94,13 @@ export function HostResourcesSettingsPanel(props: Props) {
     load: ({ client }) => client.getHostResources(),
   });
   const snapshot = query.value;
+  const approvals = createSurfaceQuery({
+    name: "host-resources-approvals",
+    source: () => ({ client: props.client, key: "device" }),
+    load: ({ client }) => client.getApprovalsSettings(),
+  });
+  const accessLabel = (access: HostResourceAccess) =>
+    access === "ask" && approvals.value()?.never_ask === true ? `${ACCESS_LABEL.ask} (approvals are off)` : ACCESS_LABEL[access];
   const [selectedId, setSelectedId] = createSignal<string>();
   const loading = query.loading;
   const [refreshing, setRefreshing] = createSignal(false);
@@ -255,7 +262,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                         secondary={resource.description}
                         status={
                           <span class="den-resource-status" data-status={resource.status}>
-                            {statusSummary(resource)} · {ACCESS_LABEL[resource.access]}
+                            {statusSummary(resource)} · {accessLabel(resource.access)}
                           </span>
                         }
                         onSelect={() => setSelectedId(resource.id)}
@@ -287,7 +294,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                     <div><dt>Discovery</dt><dd>{reasonLabel(resource.reason)}</dd></div>
                     <div><dt>Host support</dt><dd>{resource.host_support.replaceAll("_", " ")}</dd></div>
                     <div><dt>Agent surfaces</dt><dd>{resource.surfaces.join(", ")}</dd></div>
-                    <div><dt>Access</dt><dd>{ACCESS_LABEL[resource.access]}</dd></div>
+                    <div><dt>Access</dt><dd>{accessLabel(resource.access)}</dd></div>
                     <div><dt>Model guidance</dt><dd>{PROMPT_LABEL[resource.prompt]}</dd></div>
                     <div><dt>Connection</dt><dd>{statusSummary(resource)}</dd></div>
                     <div><dt>Last checked</dt><dd>{new Date(resource.checked_at).toLocaleString()}</dd></div>
@@ -304,8 +311,8 @@ export function HostResourcesSettingsPanel(props: Props) {
                       disabled={savingId() === resource.id}
                       value={resource.access_setting}
                       options={[
-                        { value: "inherit", label: `Inherit (${ACCESS_LABEL[resource.access]})` },
-                        { value: "ask", label: "Ask before use" },
+                        { value: "inherit", label: `Inherit (${accessLabel(resource.access)})` },
+                        { value: "ask", label: accessLabel("ask") },
                         { value: "deny", label: "Block" },
                       ]}
                       onValueChange={(value) =>
