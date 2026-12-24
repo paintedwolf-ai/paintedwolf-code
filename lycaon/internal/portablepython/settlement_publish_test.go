@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -40,8 +41,7 @@ func TestSettlementFaultInjectionAtEveryStep(t *testing.T) {
 	for _, step := range preCommitSteps {
 		t.Run("crash_at_"+step, func(t *testing.T) {
 			s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'a')")
-			receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-			testutil.FailErr(t, "receipt store", err)
+			receipts := settlementtest.Open(t, t.TempDir())
 			memStore := pythondocuments.NewMemoryDocumentStore()
 			svc := newRealPortablePythonService(t)
 			name := s.databases.Order[0]
@@ -88,7 +88,7 @@ with open("/workspace/out.txt", "w") as f:
 			if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "out.txt"}); errno != pythonruntime.ErrnoENOENT {
 				t.Fatalf("file published despite crash at %s: errno=%v", step, errno)
 			}
-			dec, ok, err := receipts.Load("fault-" + step)
+			dec, ok, err := receipts.Load(t.Context(), "fault-"+step)
 			testutil.FailErr(t, "load receipt", err)
 			if !ok || dec.Decision != portablepython.DatabaseRefused {
 				t.Fatalf("expected durable refused receipt at %s, got ok=%t dec=%+v", step, ok, dec)
@@ -97,13 +97,12 @@ with open("/workspace/out.txt", "w") as f:
 	}
 
 	// Crash between step 5 (DB commit) and step 6 (overlay publish):
-	// Root commit stands, outbox entry persists in main.howl_outbox, receipt
-	// reports overlay_pending, and restart recovery publishes the file ONCE.
-	t.Run("crash_between_db_commit_and_overlay_publish_recovers_from_outbox", func(t *testing.T) {
+	// the database commit stands, the settlement reports overlay_pending, and a
+	// restart publishes the file once.
+	t.Run("crash_between_db_commit_and_overlay_publish", func(t *testing.T) {
 		s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'a')")
 		receiptDir := t.TempDir()
-		receipts, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "receipt store", err)
+		receipts := settlementtest.Open(t, receiptDir)
 		memStore := pythondocuments.NewMemoryDocumentStore()
 		svc := newRealPortablePythonService(t)
 		name := s.databases.Order[0]
@@ -127,7 +126,7 @@ db.execute("INSERT INTO notes VALUES(2,'committed')")
 db.commit()
 db.close()
 with open("/workspace/out.txt", "w") as f:
-    f.write("from-outbox")
+    f.write("from-settlement")
 `},
 			CallID:     execID,
 			Actor:      "coordinator",
@@ -148,30 +147,27 @@ with open("/workspace/out.txt", "w") as f:
 		if gotGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1"); gotGen != beforeGen+1 {
 			t.Fatalf("root commit lost: gen=%d want %d", gotGen, beforeGen+1)
 		}
-		// Outbox entry is in main.howl_outbox!
-		if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 1 {
-			t.Fatalf("expected 1 outbox row in main.howl_outbox, got %d", gotOutbox)
+		if got := settlementtest.Contents(t, receiptDir, execID); got != 1 {
+			t.Fatalf("expected 1 pending file change, got %d", got)
 		}
 		// File not published yet.
 		if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "out.txt"}); errno != pythonruntime.ErrnoENOENT {
 			t.Fatalf("expected file absent before recovery, errno=%v", errno)
 		}
 
-		// Simulate restart: reopen receipt store from disk and drain outbox!
-		reopenedReceipts, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "reopen receipt store", err)
-		updated, err := portablepython.RetryPendingOverlay(t.Context(), reopenedReceipts, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
+		// Simulate restart: open the settlements again and finish.
+		reopenedReceipts := settlementtest.Open(t, receiptDir)
+		updated, err := portablepython.FinishFileChanges(t.Context(), reopenedReceipts, execID, memStore, nil)
 		testutil.FailErr(t, "retry pending overlay", err)
-		if updated.Decision != portablepython.DatabasePublished || updated.OverlayPending {
+		if updated.Decision != portablepython.DatabasePublished {
 			t.Fatalf("expected published after recovery, got %+v", updated)
 		}
 		snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "out.txt"})
-		if errno != 0 || string(snap.Bytes) != "from-outbox" {
-			t.Fatalf("expected out.txt='from-outbox', got errno=%v bytes=%q", errno, string(snap.Bytes))
+		if errno != 0 || string(snap.Bytes) != "from-settlement" {
+			t.Fatalf("expected out.txt='from-settlement', got errno=%v bytes=%q", errno, string(snap.Bytes))
 		}
-		// Outbox entry is now drained!
-		if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 0 {
-			t.Fatalf("expected outbox row deleted after recovery, got %d", gotOutbox)
+		if got := settlementtest.Contents(t, receiptDir, execID); got != 0 {
+			t.Fatalf("%d file changes kept their content after recovery", got)
 		}
 	})
 }
@@ -182,11 +178,10 @@ with open("/workspace/out.txt", "w") as f:
 // receipt and offering restore.
 func TestOverlayConflictAfterDBCommitProducesPartialSettlementWithRestore(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'orig')")
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "doc.txt"}
-	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+	_, err := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
 		Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
 	})
 	testutil.FailErr(t, "seed doc", err)
@@ -263,14 +258,13 @@ with open("/workspace/doc.txt", "w") as f:
 // overlay_publish, and a retry with the same ExecutionID reads the durable
 // decision instead of running the call twice.
 func TestFileOnlyCallDurableReceiptAndIdempotentRetry(t *testing.T) {
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	svc := newRealPortablePythonService(t)
 
 	execID := "file-only-1"
 	runCount := 0
-	// First attempt crashes right before overlay publish; outbox persists.
+	// First attempt crashes right before overlay publish.
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		ExecutionID: execID,
 		RawArgs: map[string]any{"code": `
@@ -299,7 +293,7 @@ with open("/workspace/only.txt", "w") as f:
 		t.Fatalf("expected overlay_pending on crash, got %+v", resp.Databases)
 	}
 
-	// Retry with same ExecutionID: drains outbox ONCE without re-running Python!
+	// Retry with same ExecutionID: makes the change once without running Python again.
 	retryResp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		ExecutionID: execID,
 		RawArgs: map[string]any{"code": `
@@ -418,8 +412,7 @@ func TestMultiRootWholeCallPreflightAndCommitTimeFailure(t *testing.T) {
 			firstName, secondName := order[0], order[1]
 			beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
 			beforeGen1 := queryInt64(t, committedPaths[secondName], "SELECT generation FROM howl_owner WHERE id=1")
-			receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-			testutil.FailErr(t, "receipt store", err)
+			receipts := settlementtest.Open(t, t.TempDir())
 			memStore := pythondocuments.NewMemoryDocumentStore()
 			svc := newRealPortablePythonService(t)
 
@@ -486,85 +479,111 @@ with open("/workspace/m.txt", "w") as f:
 	}
 
 	// 2. Genuine commit-time conflict on second root AFTER whole-call preflight
-	// succeeded preserves first root with restore offered and classifies second separately.
-	t.Run("commit_time_conflict_on_second_root", func(t *testing.T) {
-		private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMultiRootStaged(t, false)
-		firstName, secondName := order[0], order[1]
-		beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
-		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-		testutil.FailErr(t, "receipt store", err)
-		memStore := pythondocuments.NewMemoryDocumentStore()
-		svc := newRealPortablePythonService(t)
+	// succeeded preserves first root with restore offered and classifies second separately,
+	// also when a file the program wrote changed in the same moment.
+	for _, fileChanged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("commit_time_conflict_on_second_root/file_changed=%t", fileChanged), func(t *testing.T) {
+			private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMultiRootStaged(t, false)
+			firstName, secondName := order[0], order[1]
+			beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
+			receipts := settlementtest.Open(t, t.TempDir())
+			memStore := pythondocuments.NewMemoryDocumentStore()
+			target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}
+			_, err := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+				Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
+			})
+			testutil.FailErr(t, "seed file", err)
+			wantFile := "v1"
+			svc := newRealPortablePythonService(t)
 
-		resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-			ExecutionID: "multi-commit-conflict",
-			RawArgs: map[string]any{"code": `
+			resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+				ExecutionID: "multi-commit-conflict",
+				RawArgs: map[string]any{"code": `
 import os, sqlite3
 for name in ("` + firstName + `", "` + secondName + `"):
     db = sqlite3.connect(os.environ['db'] + '/' + name)
     db.execute("DELETE FROM t WHERE id=1")
     db.commit()
     db.close()
+with open("/workspace/m.txt") as f:
+    assert f.read() == "v1"
 with open("/workspace/m.txt", "w") as f:
     f.write("must-not-publish")
 `},
-			CallID:     "multi-commit-conflict",
-			Actor:      "coordinator",
-			View:       "primary",
-			Surface:    "agent",
-			Store:      memStore,
-			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
-			Settlement: portablepython.SettlementOptions{Store: receipts},
-			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{
-					Namespace: frame.Namespace(),
-					Order:     order,
-					Roots:     rootsMap,
-					Writable:  writableMap,
-					Broker:    b,
-					Budget:    budget,
-					Refusal:   func(err error) string { return string(shell.Kind(err)) },
-					Validate: func(ctx context.Context, _ ...string) error {
-						return frame.Guard(ctx, keys, func() error { return nil })
-					},
-					SettlementStore: receipts,
-					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
-					StepHook: func(ctx context.Context, step string) error {
-						if step == "after_db_save:"+firstName {
-							// Concurrent external write bumps second root AFTER preflight and AFTER first root commits.
-							r, rErr := shell.Run(ctx, shell.Invocation{
-								Args:        []string{rootsMap[secondName], "INSERT INTO t VALUES(99,'concurrent')"},
-								Broker:      b,
-								Budget:      budget,
-								OperationID: "concurrent-second-root",
-								AdmitWrite:  func(context.Context, shell.Write) error { return nil },
-							})
-							if rErr != nil || r.Status != 0 {
-								return fmt.Errorf("concurrent write failed: %+v %w", r, rErr)
+				CallID:     "multi-commit-conflict",
+				Actor:      "coordinator",
+				View:       "primary",
+				Surface:    "agent",
+				Store:      memStore,
+				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
+				Settlement: portablepython.SettlementOptions{Store: receipts},
+				Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
+					return portablepython.Databases{
+						Namespace: frame.Namespace(),
+						Order:     order,
+						Roots:     rootsMap,
+						Writable:  writableMap,
+						Broker:    b,
+						Budget:    budget,
+						Refusal:   func(err error) string { return string(shell.Kind(err)) },
+						Validate: func(ctx context.Context, _ ...string) error {
+							return frame.Guard(ctx, keys, func() error { return nil })
+						},
+						SettlementStore: receipts,
+						AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
+						StepHook: func(ctx context.Context, step string) error {
+							if step == "after_db_save:"+firstName {
+								// Concurrent external write bumps second root AFTER preflight and AFTER first root commits.
+								r, rErr := shell.Run(ctx, shell.Invocation{
+									Args:        []string{rootsMap[secondName], "INSERT INTO t VALUES(99,'concurrent')"},
+									Broker:      b,
+									Budget:      budget,
+									OperationID: "concurrent-second-root",
+									AdmitWrite:  func(context.Context, shell.Write) error { return nil },
+								})
+								if rErr != nil || r.Status != 0 {
+									return fmt.Errorf("concurrent write failed: %+v %w", r, rErr)
+								}
+								if !fileChanged {
+									return nil
+								}
+								snap, errno := memStore.StatDocument(ctx, target)
+								if errno != 0 {
+									return fmt.Errorf("stat file: %v", errno)
+								}
+								wantFile = "external-v2"
+								_, wErr := memStore.PublishWrite(ctx, pythondocuments.PublishWriteRequest{Target: target, BaseRevision: snap.Revision, Bytes: []byte(wantFile), Mode: 0o600})
+								return wErr
 							}
-						}
-						return nil
-					},
-				}, nil
-			}},
+							return nil
+						},
+					}, nil
+				}},
+			})
+			testutil.FailErr(t, "execute", err)
+			if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
+				t.Fatalf("expected partial_settlement with restore, got %+v", resp.Databases)
+			}
+			if len(resp.Databases.RootOutcomes) != 2 || resp.Databases.RootOutcomes[0].Outcome != portablepython.DatabasePublished || !resp.Databases.RootOutcomes[0].RestoreAvailable || resp.Databases.RootOutcomes[1].Outcome != portablepython.DatabaseRefused {
+				t.Fatalf("unexpected per-root outcomes: %+v", resp.Databases.RootOutcomes)
+			}
+			if got := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1"); got != beforeGen0+1 {
+				t.Fatalf("first root did not commit: gen=%d want %d", got, beforeGen0+1)
+			}
+			if got := queryInt64(t, committedPaths[secondName], "SELECT count(*) FROM t WHERE id IN (1, 99)"); got != 2 {
+				t.Fatalf("second root lost a row it should keep: %d of 2", got)
+			}
+			if snap, errno := memStore.ReadDocument(t.Context(), target); errno != 0 || string(snap.Bytes) != wantFile {
+				t.Fatalf("file written after the second root failed: errno=%v bytes=%q want %q", errno, snap.Bytes, wantFile)
+			}
+			if resp.Settlement != nil && len(resp.Settlement.Published) != 0 {
+				t.Fatalf("report names files that were not written: %+v", resp.Settlement.Published)
+			}
+			if left, err := os.ReadDir(filepath.Join(private, "staged")); err != nil || len(left) != 0 {
+				t.Fatalf("staged images left behind: %v %v", left, err)
+			}
 		})
-		testutil.FailErr(t, "execute", err)
-		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
-			t.Fatalf("expected partial_settlement with restore, got %+v", resp.Databases)
-		}
-		if len(resp.Databases.RootOutcomes) != 2 || resp.Databases.RootOutcomes[0].Outcome != portablepython.DatabasePublished || !resp.Databases.RootOutcomes[0].RestoreAvailable || resp.Databases.RootOutcomes[1].Outcome != portablepython.DatabaseRefused {
-			t.Fatalf("unexpected per-root outcomes: %+v", resp.Databases.RootOutcomes)
-		}
-		if got := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1"); got != beforeGen0+1 {
-			t.Fatalf("first root did not commit: gen=%d want %d", got, beforeGen0+1)
-		}
-		if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}); errno != pythonruntime.ErrnoENOENT {
-			t.Fatalf("file published despite second root commit failure: errno=%v", errno)
-		}
-		if left, err := os.ReadDir(filepath.Join(private, "staged")); err != nil || len(left) != 0 {
-			t.Fatalf("staged images left behind: %v %v", left, err)
-		}
-	})
+	}
 }
 
 // TestUncleanSettlementDiscardsStagedAndReportsIt verifies that an unhandled
@@ -595,11 +614,10 @@ raise RuntimeError("boom")
 // settlement adapter across clean publish, no-op completion, preflight
 // conflict refusal, and unclean discard.
 func TestFileOnlySettlementCleanConflictAndDiscard(t *testing.T) {
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "shared.txt"}
-	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+	_, err := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
 		Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
 	})
 	testutil.FailErr(t, "seed file", err)
@@ -710,11 +728,10 @@ raise RuntimeError("abort")
 func TestMixedCallPreflightFileConflictRefusesBeforeDatabasePublish(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
 	beforeGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1")
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "doc.txt"}
-	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+	_, err := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
 		Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
 	})
 	testutil.FailErr(t, "seed file", err)

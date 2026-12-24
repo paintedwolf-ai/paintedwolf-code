@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,10 +27,7 @@ func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.
 		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 		execID := "disk-pending-editor-later"
 
-		store1 := pythondocuments.NewHostDocumentStore(roots, nil, door)
-		store1.AfterEffectBeforeSave = func(string) error {
-			return errors.New("crash after disk write before op save")
-		}
+		store1 := interruptedStore{pythondocuments.NewHostDocumentStore(roots, nil, door)}
 		svc1 := newDurablePortablePythonService(t, receiptDir)
 		req := portablepython.ToolRequest{
 			ExecutionID: execID,
@@ -73,10 +71,7 @@ func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.
 		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 		execID := "editor-replacement-doc"
 
-		store1 := pythondocuments.NewHostDocumentStore(roots, editor1, door)
-		store1.AfterEffectBeforeSave = func(string) error {
-			return errors.New("crash after editor write before op save")
-		}
+		store1 := interruptedStore{pythondocuments.NewHostDocumentStore(roots, editor1, door)}
 		svc1 := newDurablePortablePythonService(t, receiptDir)
 		req := portablepython.ToolRequest{
 			ExecutionID: execID,
@@ -119,13 +114,12 @@ func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.
 		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 		door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 		store := pythondocuments.NewHostDocumentStore(roots, nil, door)
-		ledger, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "new ledger", err)
+		ledger := openLedger(t, receiptDir)
 		store.SetOperationLedger(ledger)
 
 		target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"}
 		opID := pythondocuments.OperationIdentity("exec-mismatch", "write", target, nil)
-		_, err = store.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		_, err := store.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
 			OperationID:  opID,
 			Target:       target,
 			BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true},
@@ -201,8 +195,7 @@ func TestPreEffectFailuresAndChangedDstOnPartialMove(t *testing.T) {
 		testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("external"), 0o600))
 		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 		door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-		ledger, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "new ledger", err)
+		ledger := openLedger(t, receiptDir)
 		door.SetOperationLedger(ledger)
 
 		target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"}
@@ -219,8 +212,7 @@ func TestPreEffectFailuresAndChangedDstOnPartialMove(t *testing.T) {
 			t.Fatalf("expected initial RevisionConflictError, got %v", err1)
 		}
 		// Fresh door + reopened ledger must still return typed RevisionConflictError, NOT OperationOutcomeUnresolvedError!
-		reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "reopen ledger", err)
+		reopened := openLedger(t, receiptDir)
 		door2 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 		door2.SetOperationLedger(reopened)
 		_, err2 := door2.ApplyFile(t.Context(), req)
@@ -235,8 +227,7 @@ func TestPreEffectFailuresAndChangedDstOnPartialMove(t *testing.T) {
 		workDir := t.TempDir()
 		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 		door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-		ledger1, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "new ledger", err)
+		ledger1 := openLedger(t, receiptDir)
 		door1.SetOperationLedger(ledger1)
 
 		target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "retry.txt"}
@@ -254,8 +245,7 @@ func TestPreEffectFailuresAndChangedDstOnPartialMove(t *testing.T) {
 		}
 
 		// Fresh door + reopened ledger retries cleanly!
-		ledger2, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "reopen ledger", err)
+		ledger2 := openLedger(t, receiptDir)
 		door2 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 		door2.SetOperationLedger(ledger2)
 		res, err := door2.ApplyFile(t.Context(), req)
@@ -282,14 +272,14 @@ type interruptedMoveLedger struct {
 	beforeRemoval func()
 }
 
-func (l interruptedMoveLedger) SaveOperation(rec pythondocuments.OperationRecord) error {
+func (l interruptedMoveLedger) SaveOperation(ctx context.Context, rec pythondocuments.OperationRecord) error {
 	if rec.Operation == pythonruntime.WorkspaceDelete && rec.Status == pythondocuments.OperationPending {
 		if l.beforeRemoval != nil {
 			l.beforeRemoval()
 		}
 		return errors.New("interrupted before source removal")
 	}
-	return l.OperationLedger.SaveOperation(rec)
+	return l.OperationLedger.SaveOperation(ctx, rec)
 }
 
 func runPartialMoveFixture(t *testing.T, execID string, tamperDst func(workDir string)) (*portablepython.ToolResponse, *portablepython.ToolResponse, string) {
@@ -506,8 +496,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 				testutil.FailErr(t, "seed disk", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("disk-original"), 0o600))
 				roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 				door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-				ledger, err := portablepython.NewSettlementReceiptStore(receiptDir)
-				testutil.FailErr(t, "new ledger", err)
+				ledger := openLedger(t, receiptDir)
 				var seenPinnedID string
 				editor := &intervalSwitchingEditorBridge{
 					open:  tc.open,
@@ -522,7 +511,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 				store.SetOperationLedger(ledger)
 
 				opID := pythondocuments.OperationIdentity("exec-interval-"+tc.name, "write", target, nil)
-				_, err = store.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+				_, err := store.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
 					OperationID:  opID,
 					Target:       target,
 					BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: tc.baseDoc, DocumentRevision: "1"},
@@ -551,8 +540,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 			workDir := t.TempDir()
 			testutil.FailErr(t, "seed disk", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("disk-original"), 0o600))
 			roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-			ledger, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-			testutil.FailErr(t, "new ledger", err)
+			ledger := openLedger(t, t.TempDir())
 			refused := errors.New("refused")
 			editor := &intervalSwitchingEditorBridge{
 				open:  true,
@@ -579,7 +567,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 			if begins {
 				want = pythondocuments.OperationPending
 			}
-			if rec, ok, err := ledger.LoadOperation(req.OperationID); err != nil || !ok || rec.Status != want {
+			if rec, ok, err := ledger.LoadOperation(t.Context(), req.OperationID); err != nil || !ok || rec.Status != want {
 				t.Fatalf("begins=%t: operation = %+v (found=%t, err=%v), want %s", begins, rec, ok, err, want)
 			}
 		}
@@ -591,8 +579,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 		testutil.FailErr(t, "seed disk", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("disk-original"), 0o600))
 		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 		door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-		ledger, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "new ledger", err)
+		ledger := openLedger(t, receiptDir)
 
 		req := pythondocuments.PublishWriteRequest{
 			OperationID:  pythondocuments.OperationIdentity("exec-pending-interval", "write", target, nil),
@@ -600,15 +587,10 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 			BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: "doc-A", DocumentRevision: "1"},
 			Bytes:        []byte("agent-edit"),
 		}
-		testutil.FailErr(t, "seed pending editor op", ledger.SaveOperation(pythondocuments.OperationRecord{
-			OperationID: req.OperationID,
-			Owner:       pythondocuments.OperationOwnerEditor,
-			DocumentID:  "doc-A",
-			Operation:   "write",
-			Target:      pythondocuments.CanonicalTargetKey(target),
-			InputDigest: pythondocuments.WriteInputDigest(req),
-			Status:      pythondocuments.OperationPending,
-		}))
+		pending := req.Operation()
+		pending.Owner, pending.DocumentID = pythondocuments.OperationOwnerEditor, "doc-A"
+		pending.Status = pythondocuments.OperationPending
+		testutil.FailErr(t, "seed pending editor op", ledger.SaveOperation(t.Context(), pending))
 		editor := &intervalSwitchingEditorBridge{
 			open:  true,
 			draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "1", Bytes: []byte("disk-original")},
@@ -619,7 +601,7 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 		store := pythondocuments.NewHostDocumentStore(roots, editor, door)
 		store.SetOperationLedger(ledger)
 
-		_, err = store.PublishWrite(t.Context(), req)
+		_, err := store.PublishWrite(t.Context(), req)
 		var unresolved *pythondocuments.OperationOutcomeUnresolvedError
 		if !errors.As(err, &unresolved) {
 			t.Fatalf("expected OperationOutcomeUnresolvedError on pending replay interval closure, got %v", err)
@@ -642,8 +624,7 @@ func TestClosedEditorCommittedAndRejectedReceipts(t *testing.T) {
 	testutil.FailErr(t, "seed disk", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("disk-original"), 0o600))
 	roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 	door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-	ledger1, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "new ledger1", err)
+	ledger1 := openLedger(t, receiptDir)
 
 	// 1. Committed editor write.
 	editor1 := &intervalSwitchingEditorBridge{
@@ -693,8 +674,7 @@ func TestClosedEditorCommittedAndRejectedReceipts(t *testing.T) {
 
 	// 3. Editor is now closed. Fresh HostDocumentStore + reopened ledger must
 	// replay both committed and rejected receipts without touching disk.
-	ledger2, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "reopen ledger2", err)
+	ledger2 := openLedger(t, receiptDir)
 	closedEditor := &intervalSwitchingEditorBridge{open: false}
 	store2 := pythondocuments.NewHostDocumentStore(roots, closedEditor, native.NewPythonMutationDoor(tools.ToolContext{}, roots))
 	store2.SetOperationLedger(ledger2)
@@ -714,4 +694,13 @@ func TestClosedEditorCommittedAndRejectedReceipts(t *testing.T) {
 	if string(gotDisk) != "disk-original" {
 		t.Fatalf("closed-editor replay mutated disk: got %q", string(gotDisk))
 	}
+}
+
+// openLedger returns the ledger of one file change of a settlement kept in dir.
+// Opening it again is what a restarted engine sees.
+func openLedger(t *testing.T, dir string) pythondocuments.OperationLedger {
+	t.Helper()
+	ledger, err := portablepython.FirstStepLedger(t.Context(), settlementtest.Open(t, dir), "ledger")
+	testutil.FailErr(t, "open ledger", err)
+	return ledger
 }

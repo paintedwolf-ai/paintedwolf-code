@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -23,8 +24,7 @@ func TestStagedReviewPythonTransactionShapesAndTypedReceipt(t *testing.T) {
 
 	t.Run("context manager commit exposes approved typed review receipt", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-		testutil.FailErr(t, "receipt store", err)
+		receipts := settlementtest.Open(t, t.TempDir())
 		s.databases.SettlementStore = receipts
 		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 
@@ -36,8 +36,9 @@ func TestStagedReviewPythonTransactionShapesAndTypedReceipt(t *testing.T) {
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
 conn = sqlite3.connect(p)
-conn.execute("INSERT INTO items VALUES(2, 'ctx_ok', 'v1')")
-conn.commit()
+with conn:
+    conn.execute("INSERT INTO items VALUES(2, 'ctx_ok', 'v1')")
+assert not conn.in_transaction
 conn.close()
 `},
 			ReadOnly:  true,
@@ -59,7 +60,7 @@ conn.close()
 		if rev.Decision != shell.ReviewDecisionUnnecessary || rev.Digest == "" || rev.PriorRows["items"] != 1 || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
 		}
-		replayed, ok, err := receipts.Load("pw03-ctx-commit")
+		replayed, ok, err := receipts.Load(t.Context(), "pw03-ctx-commit")
 		testutil.FailErr(t, "load replay receipt", err)
 		if !ok || len(replayed.RootOutcomes) != 1 || replayed.RootOutcomes[0].Review == nil || replayed.RootOutcomes[0].Review.Decision != shell.ReviewDecisionUnnecessary {
 			t.Fatalf("replay did not preserve unnecessary decision: %+v", replayed)
@@ -71,8 +72,7 @@ conn.close()
 
 	t.Run("exception inside context manager rolls back and publishes nothing", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-		testutil.FailErr(t, "receipt store", err)
+		receipts := settlementtest.Open(t, t.TempDir())
 		s.databases.SettlementStore = receipts
 		var admitCalls int
 		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error {
@@ -89,10 +89,11 @@ import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
 conn = sqlite3.connect(p)
 try:
-    conn.execute("INSERT INTO items VALUES(2, 'rolled_back', 'v1')")
-    raise RuntimeError("abort_tx")
+    with conn:
+        conn.execute("INSERT INTO items VALUES(2, 'rolled_back', 'v1')")
+        raise RuntimeError("abort_tx")
 except RuntimeError:
-    conn.execute("ROLLBACK")
+    assert not conn.in_transaction
 conn.close()
 `},
 			ReadOnly:  true,
@@ -117,8 +118,7 @@ conn.close()
 
 	t.Run("executemany failing midway with committed prefix publishes exact prefix", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-		testutil.FailErr(t, "receipt store", err)
+		receipts := settlementtest.Open(t, t.TempDir())
 		s.databases.SettlementStore = receipts
 		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 
@@ -130,10 +130,11 @@ conn.close()
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
 conn = sqlite3.connect(p)
-conn.execute("INSERT INTO items VALUES(?, ?, ?)", (2, 'ok_prefix', 'v1'))
+rows = [(2, 'ok_prefix', 'v1'), (3, 'seed', 'dup_name'), (4, 'never_reached', 'v1')]
 try:
-    conn.execute("INSERT INTO items VALUES(?, ?, ?)", (3, 'seed', 'dup_name'))
-except sqlite3.DatabaseError:
+    conn.executemany("INSERT INTO items VALUES(?, ?, ?)", rows)
+    raise AssertionError("executemany accepted a duplicate name")
+except sqlite3.IntegrityError:
     pass
 conn.commit()
 conn.close()
@@ -154,6 +155,12 @@ conn.close()
 		if rev == nil || rev.Decision != shell.ReviewDecisionUnnecessary || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
 		}
+		if rev.PriorRows["items"] != 1 || rev.Digest == "" {
+			t.Fatalf("review does not describe the saved prefix: %+v", rev)
+		}
+		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items WHERE id IN (1, 2)"); got != 2 {
+			t.Fatalf("committed prefix rows = %d, want 2", got)
+		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 2 {
 			t.Fatalf("committed rows = %d, want 2", got)
 		}
@@ -168,8 +175,7 @@ func TestStagedReviewDestructiveDenialAndMixedScreening(t *testing.T) {
 
 	t.Run("destructive denial exposes denied review receipt with checkpoint reserved", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-		testutil.FailErr(t, "receipt store", err)
+		receipts := settlementtest.Open(t, t.TempDir())
 		s.databases.SettlementStore = receipts
 		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error {
 			return errors.New("human denied destructive write")
@@ -203,7 +209,7 @@ conn.close()
 		if rev == nil || !rev.Destructive || !rev.CheckpointReserved || rev.Decision != shell.ReviewDecisionDenied {
 			t.Fatalf("unexpected denied review receipt: %+v", rev)
 		}
-		replayed, ok, err := receipts.Load("pw03-destructive-deny")
+		replayed, ok, err := receipts.Load(t.Context(), "pw03-destructive-deny")
 		testutil.FailErr(t, "load denied replay receipt", err)
 		if !ok || len(replayed.RootOutcomes) != 1 || replayed.RootOutcomes[0].Review == nil || replayed.RootOutcomes[0].Review.Decision != shell.ReviewDecisionDenied {
 			t.Fatalf("replay did not preserve denied decision: %+v", replayed)
@@ -215,8 +221,7 @@ conn.close()
 
 	t.Run("mixed db and file overlay screens secrets in review receipt", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)
-		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-		testutil.FailErr(t, "receipt store", err)
+		receipts := settlementtest.Open(t, t.TempDir())
 		memStore := pythondocuments.NewMemoryDocumentStore()
 		s.databases.SettlementStore = receipts
 		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
@@ -267,8 +272,7 @@ with open("/workspace/secret_note.txt", "w") as f:
 func TestStagedReviewGrantNarrowedBetweenReviewAndCommit(t *testing.T) {
 	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES(1,'seed')"
 	s := newStagedDatabase(t, true, seed)
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	s.databases.SettlementStore = receipts
 	s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 

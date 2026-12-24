@@ -220,6 +220,9 @@ type PublishResult struct {
 // editor/saved document capture, multi-root/worker views, and write-door
 // publication.
 type DocumentStore interface {
+	// SetOperationLedger sets where each publication is recorded, so that a
+	// repeated one has one effect.
+	SetOperationLedger(ledger OperationLedger)
 	ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno)
 	StatDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno)
 	ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno)
@@ -266,7 +269,7 @@ type MemoryDocumentStore struct {
 	mu            sync.Mutex
 	entries       map[CanonicalKey]*memoryEntry
 	tombstoneRev  map[CanonicalKey]string
-	appliedOps    map[string]PublishResult
+	ops           OperationLedger
 	nextRev       uint64
 	nextDocID     uint64
 	nextInode     uint64
@@ -275,22 +278,18 @@ type MemoryDocumentStore struct {
 	BeforePublish func(op string, target pythonruntime.CanonicalTarget)
 }
 
-func (s *MemoryDocumentStore) lookupOpLocked(opID string) (PublishResult, bool) {
-	if opID == "" || s.appliedOps == nil {
-		return PublishResult{}, false
-	}
-	res, ok := s.appliedOps[opID]
-	return res, ok
+// SetOperationLedger attaches the ledger that records each publication.
+func (s *MemoryDocumentStore) SetOperationLedger(ledger OperationLedger) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ops = ledger
 }
 
-func (s *MemoryDocumentStore) recordOpLocked(opID string, res PublishResult) {
-	if opID == "" {
-		return
-	}
-	if s.appliedOps == nil {
-		s.appliedOps = make(map[string]PublishResult)
-	}
-	s.appliedOps[opID] = res
+func (s *MemoryDocumentStore) run(ctx context.Context, want OperationRecord, apply func() (PublishResult, error)) (PublishResult, error) {
+	s.mu.Lock()
+	ops := s.ops
+	s.mu.Unlock()
+	return RunOperation(ctx, ops, want, func(func()) (PublishResult, error) { return apply() })
 }
 
 // NewMemoryDocumentStore creates an empty MemoryDocumentStore.
@@ -673,7 +672,11 @@ func (s *MemoryDocumentStore) invokeBeforePublish(op string, target pythonruntim
 	}
 }
 
-func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRequest) (PublishResult, error) {
+func (s *MemoryDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRequest) (PublishResult, error) {
+	return s.run(ctx, req.Operation(), func() (PublishResult, error) { return s.write(req) })
+}
+
+func (s *MemoryDocumentStore) write(req PublishWriteRequest) (PublishResult, error) {
 	op := pythonruntime.WorkspaceWrite
 	if req.Create {
 		op = pythonruntime.WorkspaceCreate
@@ -682,9 +685,6 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
-		return prev, nil
-	}
 
 	k := CanonicalKeyOf(req.Target)
 	cur := s.currentRevisionLocked(k)
@@ -736,18 +736,18 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(req.Bytes)),
 	}
-	s.recordOpLocked(req.OperationID, res)
 	return res, nil
 }
 
-func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDeleteRequest) (PublishResult, error) {
+func (s *MemoryDocumentStore) PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error) {
+	return s.run(ctx, req.Operation(), func() (PublishResult, error) { return s.delete(req) })
+}
+
+func (s *MemoryDocumentStore) delete(req PublishDeleteRequest) (PublishResult, error) {
 	s.invokeBeforePublish(pythonruntime.WorkspaceDelete, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
-		return prev, nil
-	}
 
 	k := CanonicalKeyOf(req.Target)
 	cur := s.currentRevisionLocked(k)
@@ -780,18 +780,18 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 			Absent:           true,
 		},
 	}
-	s.recordOpLocked(req.OperationID, res)
 	return res, nil
 }
 
-func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequest) (PublishResult, error) {
+func (s *MemoryDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
+	return s.run(ctx, req.Operation(), func() (PublishResult, error) { return s.move(req) })
+}
+
+func (s *MemoryDocumentStore) move(req PublishMoveRequest) (PublishResult, error) {
 	s.invokeBeforePublish(pythonruntime.WorkspaceMove, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
-		return prev, nil
-	}
 
 	srcKey := CanonicalKeyOf(req.Source)
 	dstKey := CanonicalKeyOf(req.Target)
@@ -868,18 +868,18 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(moved.savedBytes)),
 	}
-	s.recordOpLocked(req.OperationID, res)
 	return res, nil
 }
 
-func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRequest) (PublishResult, error) {
+func (s *MemoryDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRequest) (PublishResult, error) {
+	return s.run(ctx, req.Operation(), func() (PublishResult, error) { return s.mkdir(req) })
+}
+
+func (s *MemoryDocumentStore) mkdir(req PublishMkdirRequest) (PublishResult, error) {
 	s.invokeBeforePublish(pythonruntime.WorkspaceMkdir, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
-		return prev, nil
-	}
 
 	k := CanonicalKeyOf(req.Target)
 	cur := s.currentRevisionLocked(k)
@@ -919,11 +919,14 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 	res := PublishResult{
 		CommittedRevision: s.revisionLocked(k, e),
 	}
-	s.recordOpLocked(req.OperationID, res)
 	return res, nil
 }
 
-func (s *MemoryDocumentStore) PublishSetTimes(_ context.Context, req PublishSetTimesRequest) (PublishResult, error) {
+func (s *MemoryDocumentStore) PublishSetTimes(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error) {
+	return s.run(ctx, req.Operation(), func() (PublishResult, error) { return s.setTimes(req) })
+}
+
+func (s *MemoryDocumentStore) setTimes(req PublishSetTimesRequest) (PublishResult, error) {
 	s.invokeBeforePublish("set_times", req.Target)
 
 	s.mu.Lock()

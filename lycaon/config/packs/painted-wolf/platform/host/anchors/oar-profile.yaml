@@ -716,8 +716,11 @@ host_facts:
  - name: paintedwolf.database_save
    type: bool
    diagnostic: true
- - name: paintedwolf.database_shape_reason
-   type: string
+ - name: paintedwolf.database_shape_nullable_key
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_shape_without_rowid
+   type: bool
    diagnostic: true
  - name: paintedwolf.database_stale
    type: bool

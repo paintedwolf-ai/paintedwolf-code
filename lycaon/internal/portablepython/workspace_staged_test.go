@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -438,8 +439,7 @@ func TestSettlementRestsOnConsumedRoots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const seed = "CREATE TABLE items(n INTEGER);INSERT INTO items VALUES(1)"
 			s := newStagedDatabase(t, true, seed, seed)
-			receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-			testutil.FailErr(t, "receipts", err)
+			receipts := settlementtest.Open(t, t.TempDir())
 			s.databases.SettlementStore = receipts
 			s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 			validate := s.databases.Validate

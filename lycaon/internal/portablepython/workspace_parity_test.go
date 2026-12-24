@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -180,8 +181,7 @@ func runWorkload(t *testing.T, route string, w workload) observations {
 			refusal = string(shell.Kind(err))
 		}
 	} else {
-		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-		testutil.FailErr(t, "receipts", err)
+		receipts := settlementtest.Open(t, t.TempDir())
 		s.databases.SettlementStore = receipts
 		s.databases.AdmitWrite = func(_ context.Context, _ string, write shell.Write) error { return admit(write) }
 		statements, err := json.Marshal(w.statements)

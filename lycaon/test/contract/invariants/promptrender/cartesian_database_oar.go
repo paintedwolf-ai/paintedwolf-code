@@ -314,8 +314,10 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode.String() || obs.Historical == "" {
 				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
 			}
-			if tc.settlement.Outcome == portablepython.DatabasePartialSettlement && len(obs.NextCalls) != 0 {
-				return fmt.Errorf("%s: partial settlement must not offer replay calls %+v", label, obs.NextCalls)
+			// The program already ran, so any offered call would repeat it or
+			// act on a state it no longer describes.
+			if len(obs.NextCalls) != 0 {
+				return fmt.Errorf("%s: a settled program must not offer calls %+v", label, obs.NextCalls)
 			}
 			sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 		}

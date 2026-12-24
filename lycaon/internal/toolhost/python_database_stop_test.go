@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -78,13 +79,25 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				ExecutionID:      "exec-1",
 				Kind:             portablepython.CommitKindMixed,
 				Decision:         portablepython.DatabasePartialSettlement,
-				OverlayPending:   true,
 				RestoreAvailable: true,
 				CommittedSteps:   []string{"root:main"},
 				RootOutcomes:     []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
 			}).ToDatabaseSettlement(),
+			wantCode:      policycode.CommandDatabaseStopped,
+			wantFlag:      "database_partial_settlement",
+			wantDBCommits: 1,
+		},
+		{
+			name: "failure_after_commit_with_pending_files",
+			in: (portablepython.SettlementDecision{
+				ExecutionID:  "exec-pending",
+				Kind:         portablepython.CommitKindMixed,
+				Decision:     portablepython.DatabaseOverlayPending,
+				Reason:       string(shell.Execution),
+				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Reason: string(shell.Execution), Generation: 2}},
+			}).ToDatabaseSettlement(),
 			wantCode:       policycode.CommandDatabaseStopped,
-			wantFlag:       "database_partial_settlement",
+			wantFlag:       "database_execution",
 			wantDBCommits:  1,
 			wantOverlayPen: true,
 		},
@@ -250,7 +263,7 @@ func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 		Reason: shell.ShapeNullableKey,
 		Object: "events",
 	}, shell.Result{})
-	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_reason"] != string(shell.ShapeNullableKey) || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
+	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_nullable_key"] != true || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
 		t.Fatalf("unexpected shape stop: %+v", shape)
 	}
 	conflict := DatabaseStop(shell.Stale, &shell.ConflictError{
@@ -302,7 +315,7 @@ type settlementStopEnv struct {
 	roots    map[string]string
 	writable map[string]bool
 	keys     []string
-	receipts *portablepython.SettlementReceiptStore
+	receipts *portablepython.SettlementStore
 	memStore *pythondocuments.MemoryDocumentStore
 }
 
@@ -373,8 +386,7 @@ func newSettlementStopEnv(t *testing.T) *settlementStopEnv {
 		writableMap[e.Name] = true
 		keys = append(keys, e.Key)
 	}
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	return &settlementStopEnv{
 		svc: svc, block: bp, reach: reach, frame: frame, broker: broker, budget: budget,
@@ -615,7 +627,7 @@ db2.close()
 			t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
 		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseShapeUnsupported.String(), "when", 1, 0)
-		if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_reason"] != string(shell.ShapeNullableKey) {
+		if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_nullable_key"] != true {
 			t.Fatalf("unexpected delivered shape facts: %+v", d)
 		}
 		if _, hasNext := d[api.ToolFeedbackNextCalls]; hasNext {

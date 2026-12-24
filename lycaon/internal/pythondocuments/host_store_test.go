@@ -123,6 +123,8 @@ type testMutationDoor struct {
 	recorded []string
 }
 
+func (*testMutationDoor) SetOperationLedger(OperationLedger) {}
+
 func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest) (PublishResult, error) {
 	rel := cleanRelPath(req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict

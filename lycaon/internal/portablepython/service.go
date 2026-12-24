@@ -160,14 +160,11 @@ type ServiceConfig struct {
 	RetainedStore *pythonevidence.RetainedArtifactStore
 	// StreamPort optionally exposes the disk-backed RetainedStreamPort for reopen reads.
 	StreamPort pythonevidence.RetainedStreamPort
-	// ReceiptSink optionally persists durable execution/admission/publication receipts.
+	// ReceiptSink optionally receives each execution, admission and publication receipt.
 	ReceiptSink pythonevidence.ReceiptSink
 	// ReceiptStore optionally persists one bounded, screened receipt row per call
 	// in the session SQLite store.
 	ReceiptStore pythonevidence.ReceiptStore
-	// SettlementReceiptDir persists durable settlement decisions across restarts.
-	// Production callers wire private host storage here; empty uses in-memory storage.
-	SettlementReceiptDir string
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
 	// DefaultTLS supplies request-scoped trust for a test receiver.
@@ -191,7 +188,7 @@ type Service struct {
 	receiptSink     pythonevidence.ReceiptSink
 	receiptStoreMu  sync.RWMutex
 	receiptStore    pythonevidence.ReceiptStore
-	settlementStore *SettlementReceiptStore
+	settlementStore *SettlementStore
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
@@ -311,14 +308,6 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
-	defaultSettlement, err := NewSettlementReceiptStore(cfg.SettlementReceiptDir)
-	if err != nil {
-		if ownedScratch != "" {
-			_ = os.RemoveAll(ownedScratch)
-		}
-		return nil, fmt.Errorf("initialize settlement receipt store: %w", err)
-	}
-
 	svc := &Service{
 		imageDir:        absImageDir,
 		ownedScratch:    ownedScratch,
@@ -332,7 +321,6 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		receiptStore:    cfg.ReceiptStore,
-		settlementStore: defaultSettlement,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}
@@ -366,24 +354,40 @@ func (s *Service) RuntimeInfo() pythonruntime.RuntimeInfo {
 // holding overflow stdout/stderr artifacts.
 func (s *Service) RetainedStore() *pythonevidence.RetainedArtifactStore { return s.retainedStore }
 
-// StreamPort returns the durable RetainedStreamPort, if configured.
+// StreamPort returns the disk-backed stream port, if configured.
 func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.streamPort }
 
-// ReceiptSink returns the durable ReceiptSink configured on this Service.
+// ReceiptSink returns the configured receipt sink.
 func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
 
-// ReceiptStore returns the durable SQLite Python receipt store configured on this Service.
+// ReceiptStore returns the session store's receipt rows, if configured.
 func (s *Service) ReceiptStore() pythonevidence.ReceiptStore {
 	s.receiptStoreMu.RLock()
 	defer s.receiptStoreMu.RUnlock()
 	return s.receiptStore
 }
 
-// SetReceiptStore configures the durable SQLite Python receipt store on this Service.
+// SetReceiptStore sets the store that ReceiptStore returns.
 func (s *Service) SetReceiptStore(store pythonevidence.ReceiptStore) {
 	s.receiptStoreMu.Lock()
 	s.receiptStore = store
 	s.receiptStoreMu.Unlock()
+}
+
+// SetSettlementStore sets where settlements are kept. Without one, a program's
+// changes are still made, but a repeated call or a restart cannot finish them.
+func (s *Service) SetSettlementStore(store *SettlementStore) {
+	s.receiptStoreMu.Lock()
+	s.settlementStore = store
+	s.receiptStoreMu.Unlock()
+}
+
+// StopSettlements ends what is left to do for sessions that are being deleted.
+func (s *Service) StopSettlements(ctx context.Context, sessionIDs []string) error {
+	s.receiptStoreMu.RLock()
+	settlements := s.settlementStore
+	s.receiptStoreMu.RUnlock()
+	return settlements.Stop(ctx, sessionIDs)
 }
 
 // SecretScreener returns the active secret screener used by this Service.
@@ -451,11 +455,11 @@ type AdmissionOptions struct {
 	DocumentEvidence  pythondocuments.EvidenceSink
 }
 
-// SettlementOptions configures durable settlement receipts and step hooks for
-// one ToolRequest.
+// SettlementOptions says whose settlement a request makes and where its receipt
+// is kept. StepHook runs before each step, and its error stops the settlement.
 type SettlementOptions struct {
 	ProjectID string
-	Store     *SettlementReceiptStore
+	Store     *SettlementStore
 	StepHook  func(context.Context, string) error
 }
 
@@ -676,8 +680,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	// Apply production default limits whenever any limit field is unset.
 	limits := applyDefaultLimits(req.Limits)
 
-	receiptStore := s.resolveSettlementStore(req)
-	store, rootSpecs := buildDocumentStore(req, receiptStore)
+	settlements := s.resolveSettlementStore(req)
+	store, rootSpecs := buildDocumentStore(req)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID:    execID,
 		Store:          store,
@@ -688,7 +692,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:       docEvidence,
 		Now:            s.clock.Now,
 	})
-	releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, receiptStore, store, overlay, rootSpecs)
+	releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, settlements, store, overlay, rootSpecs)
 	if err != nil {
 		return nil, err
 	}
@@ -794,7 +798,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	workspace, fileOnly, err := s.attachWorkspaceSettlement(execCtx, req, execID, receiptStore, rootSpecs, overlay, stopLatch, observer, &inv)
+	workspace, fileOnly, err := s.attachWorkspaceSettlement(execCtx, req, execID, settlements, rootSpecs, overlay, stopLatch, observer, &inv)
 	if err != nil {
 		return nil, err
 	}

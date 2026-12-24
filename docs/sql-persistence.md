@@ -81,6 +81,8 @@ The highest-level operation that needs atomicity defines the transaction. Lower 
 
 Long external work (provider calls, commands, scanning, filesystem copies) never runs inside a transaction: persist intent, release the writer, do the work, then commit the observed result under a revision check.
 
+A Python program that changes a project database and files follows this across two databases. The session store saves the intent with the file changes before the import (`python_settlements`, `python_settlement_steps`). The project database's own commit record says whether the import happened, so no second marker is kept there. Then each file change is made and marked in turn. After a stop, the same call or the chat's next program finishes a settlement whose import committed, and refuses it when nothing was imported. The content of a file change is cleared by the write that finishes it, or that ends the settlement.
+
 ### Command and query paths
 
 Domain stores expose separate command and query ports. A command encloses its precondition read, compare-and-set, fact writes, projection marker and outbox append in one writer transaction, and returns the committed result assembled inside it. A command is never declared successful by reading the read pool after commit: a WAL reader may legally hold an older snapshot, and a delayed projection cannot turn a committed command into a failed one. Outcomes are explicit: committed with result and revision, rejected or conflicted before commit, commit outcome unknown, or committed with a projection pending. Only operations with an idempotent identity reconcile an unknown outcome; retrying an unkeyed mutation is not recovery.
@@ -112,6 +114,8 @@ Prompt compaction stores a view over canonical messages and never rewrites them;
 ## Lifetime, deletion and maintenance
 
 Deletion follows declared lifetimes, not a hand-kept list in each handler. Foreign keys cascade ordinary children; the session-tree deletion handles records whose lifetime differs: search identities become tombstones, authorization contexts are sealed, project revision history survives deleting a chat, and artifacts survive until explicit artifact or project deletion. Project deletion first resolves sessions, worker branches and filesystem state through their subsystem owners; SQL cannot pretend those external resources are gone.
+
+Deleting a chat lets a running Python settlement finish and stops one that an earlier engine left behind, before the session row goes. Files do not change because a chat was deleted, and changes already made stay in the file and database history.
 
 Maintenance never runs on the boot path. A supervised runner deletes in bounded batches, removes only operation receipts and unreachable projections after the journal retention period, and never ages out user history. Failed and interrupted file operations keep their recovery records regardless of age.
 

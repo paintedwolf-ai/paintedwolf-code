@@ -35,10 +35,8 @@ type EditorDraft struct {
 	Absent     bool
 }
 
-// EditorBridge connects HostDocumentStore to Painted Wolf's live editor
-// document service (e.g. tools.EditorDocuments) for unsaved draft capture and
-// revision-checked publication. Any error returned by CaptureDraft MUST
-// propagate rather than falling back to saved disk bytes.
+// EditorBridge reads and changes open documents. When CaptureDraft fails, the
+// text is unknown: the file on disk may be older and is no substitute.
 type EditorBridge interface {
 	CaptureDraft(ctx context.Context, rootID, branch, relPath string) (EditorDraft, bool, error)
 	// PublishDraft calls begin immediately before the edit reaches the document.
@@ -46,11 +44,10 @@ type EditorBridge interface {
 	PublishDraft(ctx context.Context, opID, rootID, branch, relPath string, baseRev DocumentRevision, data []byte, begin func()) (DocumentRevision, bool, error)
 }
 
-// MutationDoor adapts HostDocumentStore publication onto Painted Wolf's single
-// apply-and-record source mutation door (tools/native/source_write.go:
-// applyAgentFile, removeAgentPath, renameAgentEntry, mkdirAgentPath).
-// HostDocumentStore never mutates workspace files directly outside this door.
+// MutationDoor is the only way HostDocumentStore changes files. Its methods run
+// under RunOperation, with the records in the attached ledger.
 type MutationDoor interface {
+	SetOperationLedger(ledger OperationLedger)
 	ApplyFile(ctx context.Context, req PublishWriteRequest) (PublishResult, error)
 	RemovePath(ctx context.Context, req PublishDeleteRequest) (PublishResult, error)
 	RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
@@ -71,136 +68,30 @@ type HostRootConfig struct {
 	AdmitListLink func(rel string) error
 }
 
-// HostDocumentStore is the production DocumentStore backed by real workspace
-// root directories for reads, an optional EditorBridge for unsaved editor
-// drafts, and an injected MutationDoor for all workspace publications.
+// HostDocumentStore reads the workspace roots and the text of open documents. It
+// writes through the editor for an open document and through door for a file.
 type HostDocumentStore struct {
-	mu                    sync.RWMutex
-	roots                 map[hostRootKey]HostRootConfig
-	editor                EditorBridge
-	door                  MutationDoor
-	ops                   OperationLedger
-	AfterEffectBeforeSave func(opID string) error
+	mu     sync.RWMutex
+	roots  map[hostRootKey]HostRootConfig
+	editor EditorBridge
+	door   MutationDoor
+	ops    OperationLedger
 }
 
-// SetOperationLedger attaches a durable per-operation ledger so retries after
-// an interruption between document publication and receipt persistence recover
-// the exact committed revision without re-mutating the document.
+// SetOperationLedger attaches the ledger that records each publication step.
 func (s *HostDocumentStore) SetOperationLedger(ledger OperationLedger) {
 	s.mu.Lock()
 	s.ops = ledger
-	door := s.door
 	s.mu.Unlock()
-	if aware, ok := door.(OperationAwareDoor); ok {
-		aware.SetOperationLedger(ledger)
+	if s.door != nil {
+		s.door.SetOperationLedger(ledger)
 	}
 }
 
-func (s *HostDocumentStore) runOp(
-	ctx context.Context,
-	want OperationRecord,
-	fn func(markEffectStarted func()) (PublishResult, error),
-) (PublishResult, error) {
+func (s *HostDocumentStore) operationLedger() OperationLedger {
 	s.mu.RLock()
-	ops := s.ops
-	door := s.door
-	afterHook := s.AfterEffectBeforeSave
-	s.mu.RUnlock()
-	if want.OperationID == "" || ops == nil {
-		return fn(func() {})
-	}
-	rec, ok, err := ops.LoadOperation(want.OperationID)
-	if err != nil {
-		return PublishResult{}, err
-	}
-	if ok {
-		if err := rec.VerifyMatch(want); err != nil {
-			return PublishResult{}, err
-		}
-		switch rec.Status {
-		case OperationCommitted:
-			return rec.Result, nil
-		case OperationRejected:
-			if rec.Result.Conflict != nil {
-				return rec.Result, &RevisionConflictError{Conflict: *rec.Result.Conflict}
-			}
-			return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: want.OperationID}
-		case OperationNotApplied:
-			// Proven pre-effect non-delivery; safe to retry below.
-		case OperationPending:
-			if rec.Owner == OperationOwnerEditor {
-				if want.Owner != OperationOwnerEditor || (rec.DocumentID != "" && rec.DocumentID != want.DocumentID) {
-					return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: want.OperationID}
-				}
-				// Pinned editor owner with matching document ID: editor receipt replays idempotently.
-			} else {
-				resolver, hasResolver := door.(OperationResolver)
-				if !hasResolver {
-					return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: want.OperationID}
-				}
-				resolution, resErr := resolver.ResolveOperation(ctx, want.OperationID)
-				if resErr != nil {
-					return PublishResult{}, resErr
-				}
-				switch resolution.Outcome {
-				case OperationOutcomeCommitted:
-					committed := want
-					committed.Owner = rec.Owner
-					committed.DocumentID = rec.DocumentID
-					committed.Status = OperationCommitted
-					committed.Result = resolution.Result
-					if saveErr := ops.SaveOperation(committed); saveErr != nil {
-						return resolution.Result, saveErr
-					}
-					return resolution.Result, nil
-				case OperationOutcomeNotApplied:
-					// Safe to execute below.
-				default:
-					return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: want.OperationID}
-				}
-			}
-		default:
-			return PublishResult{}, &OperationOutcomeUnresolvedError{OperationID: want.OperationID}
-		}
-	}
-	if !ok || rec.Status == OperationNotApplied {
-		pending := want
-		pending.Status = OperationPending
-		if saveErr := ops.SaveOperation(pending); saveErr != nil {
-			return PublishResult{}, saveErr
-		}
-	}
-	effectStarted := false
-	res, err := fn(func() { effectStarted = true })
-	if err != nil {
-		var conflictErr *RevisionConflictError
-		if errors.As(err, &conflictErr) {
-			rejected := want
-			rejected.Status = OperationRejected
-			c := conflictErr.Conflict
-			rejected.Result = PublishResult{Conflict: &c}
-			_ = ops.SaveOperation(rejected)
-			return res, err
-		}
-		if !effectStarted {
-			notApplied := want
-			notApplied.Status = OperationNotApplied
-			_ = ops.SaveOperation(notApplied)
-		}
-		return res, err
-	}
-	if afterHook != nil {
-		if hookErr := afterHook(want.OperationID); hookErr != nil {
-			return res, hookErr
-		}
-	}
-	committed := want
-	committed.Status = OperationCommitted
-	committed.Result = res
-	if saveErr := ops.SaveOperation(committed); saveErr != nil {
-		return res, saveErr
-	}
-	return res, nil
+	defer s.mu.RUnlock()
+	return s.ops
 }
 
 type hostRootKey struct {
@@ -210,9 +101,8 @@ type hostRootKey struct {
 
 var _ DocumentStore = (*HostDocumentStore)(nil)
 
-// NewHostDocumentStore constructs a production HostDocumentStore over the
-// supplied physical roots, optional EditorBridge, and apply-and-record
-// MutationDoor.
+// NewHostDocumentStore returns a store over roots. editor and door may be nil: no
+// document is open, or nothing can be written.
 func NewHostDocumentStore(roots []HostRootConfig, editor EditorBridge, door MutationDoor) *HostDocumentStore {
 	m := make(map[hostRootKey]HostRootConfig, len(roots))
 	for _, r := range roots {
@@ -507,12 +397,7 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 		}
 	}
 	rel := cleanRelPath(req.Target.RelPath)
-	want := OperationRecord{
-		OperationID: req.OperationID,
-		Operation:   "write",
-		Target:      CanonicalTargetKey(req.Target),
-		InputDigest: WriteInputDigest(req),
-	}
+	want := req.Operation()
 	if res, handled, err := s.resumePriorWrite(ctx, req, want, rel); handled {
 		return res, err
 	}
@@ -528,7 +413,7 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return s.dispatchEditorWrite(ctx, want, req, rel, draft.DocumentID, false)
 		}
 	}
-	return s.dispatchDiskWrite(ctx, want, req)
+	return s.dispatchDiskWrite(ctx, req)
 }
 
 func (s *HostDocumentStore) resumePriorWrite(
@@ -537,61 +422,34 @@ func (s *HostDocumentStore) resumePriorWrite(
 	want OperationRecord,
 	rel string,
 ) (PublishResult, bool, error) {
-	s.mu.RLock()
-	ops := s.ops
-	s.mu.RUnlock()
-	if req.OperationID == "" || ops == nil {
+	prior, answered, err := priorOperation(ctx, s.operationLedger(), want)
+	if answered {
+		return prior.Result, true, err
+	}
+	if prior.Status != OperationPending {
 		return PublishResult{}, false, nil
 	}
-	prior, ok, err := ops.LoadOperation(req.OperationID)
-	if err != nil {
-		return PublishResult{}, true, err
-	}
-	if !ok {
-		return PublishResult{}, false, nil
-	}
-	if err := prior.VerifyMatch(want); err != nil {
-		return PublishResult{}, true, err
-	}
-	switch prior.Status {
-	case OperationCommitted:
-		return prior.Result, true, nil
-	case OperationRejected:
-		if prior.Result.Conflict != nil {
-			return prior.Result, true, &RevisionConflictError{Conflict: *prior.Result.Conflict}
+	unresolved := &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+	switch prior.Owner {
+	case OperationOwnerDisk:
+		res, err := s.dispatchDiskWrite(ctx, req)
+		return res, true, err
+	case OperationOwnerEditor:
+		pinnedDocID := prior.DocumentID
+		if s.editor == nil || req.BaseRevision.DocumentID != "" && pinnedDocID != "" && req.BaseRevision.DocumentID != pinnedDocID {
+			return PublishResult{}, true, unresolved
 		}
-		return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
-	case OperationNotApplied:
-		return PublishResult{}, false, nil
-	case OperationPending:
-		if prior.Owner == OperationOwnerDisk {
-			res, err := s.dispatchDiskWrite(ctx, want, req)
-			return res, true, err
+		draft, open, err := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
+		if err != nil {
+			return PublishResult{}, true, err
 		}
-		if prior.Owner == OperationOwnerEditor {
-			pinnedDocID := prior.DocumentID
-			if req.BaseRevision.DocumentID != "" && pinnedDocID != "" && req.BaseRevision.DocumentID != pinnedDocID {
-				return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
-			}
-			if s.editor == nil {
-				return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
-			}
-			draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
-			if capErr != nil {
-				return PublishResult{}, true, capErr
-			}
-			if !open || (pinnedDocID != "" && draft.DocumentID != pinnedDocID) {
-				return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
-			}
-			if pinnedDocID == "" {
-				pinnedDocID = draft.DocumentID
-			}
-			res, err := s.dispatchEditorWrite(ctx, want, req, rel, pinnedDocID, true)
-			return res, true, err
+		if !open || (pinnedDocID != "" && draft.DocumentID != pinnedDocID) {
+			return PublishResult{}, true, unresolved
 		}
-		return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+		res, err := s.dispatchEditorWrite(ctx, want, req, rel, draft.DocumentID, true)
+		return res, true, err
 	default:
-		return PublishResult{}, true, &OperationOutcomeUnresolvedError{OperationID: req.OperationID}
+		return PublishResult{}, true, unresolved
 	}
 }
 
@@ -631,7 +489,7 @@ func (s *HostDocumentStore) rejectEditorUnavailable(
 		ExpectedRevision: req.BaseRevision.Identity(),
 		ActualRevision:   actualRev,
 	}
-	return s.runOp(ctx, want, func(func()) (PublishResult, error) {
+	return RunOperation(ctx, s.operationLedger(), want, func(func()) (PublishResult, error) {
 		return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
 	})
 }
@@ -647,12 +505,7 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 	want.DocumentID = pinnedDocID
 	pinnedBase := req.BaseRevision
 	pinnedBase.DocumentID = pinnedDocID
-	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-		if pendingReplay {
-			// An earlier attempt may have reached the document, so no failure
-			// here shows that it did not.
-			markEffectStarted()
-		}
+	return RunOperation(ctx, s.operationLedger(), want, func(markEffectStarted func()) (PublishResult, error) {
 		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, pinnedBase, req.Bytes, markEffectStarted)
 		if err != nil {
 			var conflictErr *RevisionConflictError
@@ -680,22 +533,11 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 	})
 }
 
-func (s *HostDocumentStore) dispatchDiskWrite(
-	ctx context.Context,
-	want OperationRecord,
-	req PublishWriteRequest,
-) (PublishResult, error) {
+func (s *HostDocumentStore) dispatchDiskWrite(ctx context.Context, req PublishWriteRequest) (PublishResult, error) {
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	want.Owner = OperationOwnerDisk
-	if _, aware := s.door.(OperationAwareDoor); aware {
-		return s.door.ApplyFile(ctx, req)
-	}
-	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-		markEffectStarted()
-		return s.door.ApplyFile(ctx, req)
-	})
+	return s.door.ApplyFile(ctx, req)
 }
 
 func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error) {
@@ -714,20 +556,7 @@ func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDelete
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	if _, aware := s.door.(OperationAwareDoor); aware {
-		return s.door.RemovePath(ctx, req)
-	}
-	want := OperationRecord{
-		OperationID: req.OperationID,
-		Owner:       OperationOwnerDisk,
-		Operation:   "delete",
-		Target:      CanonicalTargetKey(req.Target),
-		InputDigest: DeleteInputDigest(req),
-	}
-	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-		markEffectStarted()
-		return s.door.RemovePath(ctx, req)
-	})
+	return s.door.RemovePath(ctx, req)
 }
 
 func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
@@ -758,20 +587,7 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	if _, aware := s.door.(OperationAwareDoor); aware {
-		return s.door.RenamePath(ctx, req)
-	}
-	want := OperationRecord{
-		OperationID: req.OperationID,
-		Owner:       OperationOwnerDisk,
-		Operation:   "move",
-		Target:      CanonicalTargetKey(req.Target),
-		InputDigest: MoveInputDigest(req),
-	}
-	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-		markEffectStarted()
-		return s.door.RenamePath(ctx, req)
-	})
+	return s.door.RenamePath(ctx, req)
 }
 
 func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRequest) (PublishResult, error) {
@@ -790,20 +606,7 @@ func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRe
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	if _, aware := s.door.(OperationAwareDoor); aware {
-		return s.door.MkdirPath(ctx, req)
-	}
-	want := OperationRecord{
-		OperationID: req.OperationID,
-		Owner:       OperationOwnerDisk,
-		Operation:   "mkdir",
-		Target:      CanonicalTargetKey(req.Target),
-		InputDigest: MkdirInputDigest(req),
-	}
-	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-		markEffectStarted()
-		return s.door.MkdirPath(ctx, req)
-	})
+	return s.door.MkdirPath(ctx, req)
 }
 
 func (s *HostDocumentStore) PublishSetTimes(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error) {
@@ -822,20 +625,7 @@ func (s *HostDocumentStore) PublishSetTimes(ctx context.Context, req PublishSetT
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	if _, aware := s.door.(OperationAwareDoor); aware {
-		return s.door.SetTimesPath(ctx, req)
-	}
-	want := OperationRecord{
-		OperationID: req.OperationID,
-		Owner:       OperationOwnerDisk,
-		Operation:   opSetTimes,
-		Target:      CanonicalTargetKey(req.Target),
-		InputDigest: SetTimesInputDigest(req),
-	}
-	return s.runOp(ctx, want, func(markEffectStarted func()) (PublishResult, error) {
-		markEffectStarted()
-		return s.door.SetTimesPath(ctx, req)
-	})
+	return s.door.SetTimesPath(ctx, req)
 }
 
 func mapOSErrno(err error) pythonruntime.Errno {

@@ -179,7 +179,7 @@ func TestIsDurableOutcomeAndOutboxBoundary(t *testing.T) {
 		testutil.FailErr(t, "open ro workspace", err)
 		defer func() { _ = s.close(t.Context()) }()
 		var n int
-		testutil.FailErr(t, "count outbox", s.store.c.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM main.howl_outbox WHERE id NOT LIKE 'overlay:%'").Scan(&n))
+		testutil.FailErr(t, "count outbox", s.store.c.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM main.howl_outbox").Scan(&n))
 		return n
 	}
 	admit := func(context.Context, Write) error { return nil }
