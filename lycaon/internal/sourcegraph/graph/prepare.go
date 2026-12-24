@@ -1,9 +1,12 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
+	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -77,69 +80,32 @@ func (s *Source) checkpoint(ctx context.Context, i int) error {
 	return ctx.Err()
 }
 
+// input is the syntax of one file, or why there is none.
+type input struct {
+	entry  *entry
+	reason string
+}
+
+// maxAhead bounds the parse scratch of the files that are read at once.
+const maxAhead = 20 << 20
+
 // Syntax is acquired before any analysis is charged, so parse scratch never
 // competes with the analysis of earlier files. Omissions keep file order.
 func (s *Source) cold(ctx context.Context, a *analysis) error {
-	files := s.inventory
+	inputs := make([]input, len(s.inventory))
+	defer func() { s.unpin(inputs) }()
+	if err := s.syntax(ctx, inputs); err != nil {
+		return err
+	}
 	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
-	reader := s.declarationReader()
-	type input struct {
-		entry  *entry
-		reason string
-	}
-	inputs := make([]input, len(files))
-	defer func() {
-		for _, in := range inputs {
-			if in.entry != nil {
-				s.cache.unpin(in.entry)
-			}
-		}
-	}()
-	for ord, f := range files {
-		if err := s.checkpoint(ctx, ord); err != nil {
-			return err
-		}
-		if _, ok := providers[f.Lang]; !ok {
-			inputs[ord].reason = "missing_grammar"
-			continue
-		}
-		if f.Size > MaxFileBytes {
-			inputs[ord].reason = "oversized"
-			continue
-		}
-		e, err := s.cache.get(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, s.parser, s.view, s.transient)
-		switch {
-		case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
-			inputs[ord].reason = "parse_error"
-			continue
-		case errors.Is(err, ErrSourceChanged):
-			inputs[ord].reason = "source_changed"
-			continue
-		case errors.Is(err, ErrLimit):
-			inputs[ord].reason = "resource_limit"
-			continue
-		case err != nil:
-			return err
-		}
-		inputs[ord].entry = e
-	}
-	for ord, f := range files {
+	for ord, f := range s.inventory {
 		e := inputs[ord].entry
 		if e == nil {
 			a.omit(f, inputs[ord].reason)
 			continue
 		}
 		inputs[ord].entry = nil
-		u := e.data
-		var summary *declarationSummary
-		cost := a.request.estimate(u)
-		if len(a.request) == 1 && a.request["definitions"] {
-			summary = reader.declarations(e, f, a.layout.moduleNames(f)[0])
-			if summary != nil {
-				cost = 4096 + int64(len(summary.items))*512
-			}
-		}
-		if err := s.chargeTo(ctx, &s.liveReleases, cost); err != nil {
+		if err := s.chargeTo(ctx, &s.liveReleases, a.request.estimate(e.data)); err != nil {
 			s.cache.unpin(e)
 			if errors.Is(err, ErrLimit) {
 				a.omit(f, "resource_limit")
@@ -148,16 +114,74 @@ func (s *Source) cold(ctx context.Context, a *analysis) error {
 			return err
 		}
 		s.liveReleases = append(s.liveReleases, func() { s.cache.unpin(e) })
-		if summary != nil {
-			a.projectDeclarations(root, u, summary)
-			continue
-		}
-		if err := a.index(ctx, root, u); err != nil {
+		if err := a.index(ctx, root, e.data); err != nil {
 			return err
 		}
-		s.cache.remember(ctx, e, a.docs[len(a.docs)-1])
 	}
 	return nil
+}
+
+func (s *Source) unpin(inputs []input) {
+	for i := range inputs {
+		if inputs[i].entry != nil {
+			s.cache.unpin(inputs[i].entry)
+			inputs[i].entry = nil
+		}
+	}
+}
+
+// syntax reads several files at once. When one finds no room, it gives up those
+// after it and reads on one at a time, so the files that are left out never
+// depend on which read came first.
+func (s *Source) syntax(ctx context.Context, inputs []input) error {
+	workers := MaxWorkers
+	for next := 0; next < len(inputs); {
+		from, scratch := next, int64(0)
+		for ; next < len(inputs) && next-from < workers; next++ {
+			scratch += parseBytes(s.inventory[next].Size)
+			if next > from && scratch > maxAhead {
+				break
+			}
+			if err := s.checkpoint(ctx, next); err != nil {
+				return err
+			}
+		}
+		read := inputs[from:next]
+		errs := make([]error, len(read))
+		var reads sync.WaitGroup
+		for i := range read {
+			reads.Go(func() { read[i], errs[i] = s.input(ctx, s.inventory[from+i]) })
+		}
+		reads.Wait()
+		if err := cmp.Or(errs...); err != nil {
+			return err
+		}
+		limited := slices.IndexFunc(read, func(in input) bool { return in.reason == "resource_limit" })
+		if workers > 1 && limited >= 0 {
+			s.unpin(read[limited:])
+			next, workers = from+limited, 1
+		}
+	}
+	return nil
+}
+
+func (s *Source) input(ctx context.Context, f File) (input, error) {
+	if _, ok := providers[f.Lang]; !ok {
+		return input{reason: "missing_grammar"}, nil
+	}
+	if f.Size > MaxFileBytes {
+		return input{reason: "oversized"}, nil
+	}
+	e, err := s.cache.get(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, s.parser, s.view, s.transient)
+	switch {
+	case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
+		return input{reason: "parse_error"}, nil
+	case errors.Is(err, ErrSourceChanged):
+		return input{reason: "source_changed"}, nil
+	case errors.Is(err, ErrLimit):
+		return input{reason: "resource_limit"}, nil
+	}
+	return input{entry: e}, err
 }
 
 type omission struct {

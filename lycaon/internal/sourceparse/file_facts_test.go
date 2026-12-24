@@ -93,10 +93,24 @@ func storedView(t *testing.T, view prefixView) factView {
 	return factView{view, factStore(t, view.workspace)}
 }
 
-func (v factView) ReadFacts(ctx context.Context, _ relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
+// ReadFacts leaves a question to the other ways when the listing is cut short
+// and lacks files that the question means.
+func (v factView) ReadFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
 	files, err := v.Files(ctx)
 	if err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
 		return false, err
+	}
+	if err != nil {
+		whole, err := v.workspace.Files(ctx)
+		if err != nil {
+			return false, err
+		}
+		meant := func(f graph.File) bool {
+			return q.Path != "" && f.Path == q.Path || q.Prefix != "" && relation.MatchesPrefix(f.Path, q.Prefix)
+		}
+		if slices.ContainsFunc(whole, func(f graph.File) bool { return meant(f) && !slices.Contains(files, f) }) {
+			return false, nil
+		}
 	}
 	r := filefacts.NewReader(ctx, v.facts)
 	return true, errors.Join(read(files, err != nil, r), r.Close())

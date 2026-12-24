@@ -248,7 +248,7 @@ func TestPathDemandThroughReadOnlyCommand(t *testing.T) {
 	}
 }
 
-func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
+func TestDefinitionsNameNodesAcrossAllGrammars(t *testing.T) {
 	w := workspace{}
 	for _, s := range grammar.Samples {
 		w[s.Lang+"/"+s.Path] = s.Text
@@ -258,14 +258,14 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 	cold := c.query(t, projection, 3)
 	initial := c.parses.Load()
 	warm := c.query(t, projection, 3)
-	if cold != warm || c.cache.Stats().DeclarationHits != uint64(len(grammar.Samples)) || c.parses.Load() != initial {
+	if cold != warm || c.parses.Load() != initial {
 		t.Fatalf("inconsistent projection: cold=%q warm=%q stats=%+v", cold, warm, c.cache.Stats())
 	}
-	// Require exact generation-specific IDs both during enrichment and
-	// when the enriched relations are materialized by the first statement.
+	// Definitions carry the IDs that nodes have in the same generation, alone
+	// and together with them.
 	const missing = "SELECT count(*) FROM definitions d LEFT JOIN nodes n ON d.id=n.id WHERE n.id IS NULL OR n.path!=d.path OR n.line!=d.line OR n.col!=d.col;"
 	if got := c.query(t, "SELECT count(DISTINCT path) FROM definitions; "+missing, 3); got != fmt.Sprintf("%d\n0\n", len(grammar.Samples)) || c.parses.Load() != initial {
-		t.Fatalf("summary/enrichment disagreement: %q", got)
+		t.Fatalf("definitions and nodes disagree: %q", got)
 	}
 	w["invalid.py"] = "def broken(: pass\n"
 	for range 2 {
@@ -273,12 +273,12 @@ func TestDeclarationSummaryAcrossAllGrammars(t *testing.T) {
 			t.Fatalf("lost recovered module: %q", got)
 		}
 	}
-	if c.parses.Load() != initial+1 || c.cache.Stats().DeclarationHits < uint64(4*len(grammar.Samples)) {
-		t.Fatalf("cached incomplete declarations or reparsed: %+v parses=%d", c.cache.Stats(), c.parses.Load())
+	if c.parses.Load() != initial+1 {
+		t.Fatalf("%d parses for one more file", c.parses.Load()-initial)
 	}
 }
 
-func TestSummaryFollowsVisibleDeclarations(t *testing.T) {
+func TestDefinitionsFollowVisibleFiles(t *testing.T) {
 	w := workspace{"app/a.py": "class A:\n def f(self): return 1\n"}
 	c := managed(t, w)
 	const sql = "SELECT qualified_name FROM definitions WHERE kind='function' ORDER BY 1;"
