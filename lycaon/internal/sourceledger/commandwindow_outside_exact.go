@@ -283,7 +283,7 @@ func (s *Commands) compareAbsentOutside(ctx context.Context, w *openCommandWindo
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
-	comparison := outsideComparison{end: end, afterGaps: boundaryPaths(end.Boundaries)}
+	comparison := compareSnapshots(sourcesnapshot.Snapshot{}, end)
 	invalidateLinkedChanges(resolver, liveSpec.Path, changedAbs, comparison.boundaries())
 	return observedCoverage(w.outside.rootID, folder.rel, liveSpec.Path, comparison.boundaries())
 }

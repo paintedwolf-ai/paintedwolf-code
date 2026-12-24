@@ -417,10 +417,7 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
-	comparison := outsideComparison{
-		start: folder.start, end: end,
-		beforeGaps: boundaryPaths(folder.start.Boundaries), afterGaps: boundaryPaths(end.Boundaries),
-	}
+	comparison := compareSnapshots(folder.start, end)
 	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, liveSpec, comparison)
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
@@ -430,7 +427,7 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 }
 
 // Tracked files reconcile from their ledger head. New identities record both snapshot states.
-func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error) {
+func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison snapshotComparison) ([]string, error) {
 	cause := observationCause{batchID: newID(), window: w}
 	now := time.Now().UTC()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})

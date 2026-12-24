@@ -9,58 +9,73 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 )
 
-type outsideComparison struct {
+// snapshotComparison tells a file that was looked for from one that was not.
+type snapshotComparison struct {
 	start, end            sourcesnapshot.Snapshot
-	beforeGaps, afterGaps map[string]bool
+	beforeGaps, afterGaps map[treePath]bool
 }
 
-func boundaryPaths(boundaries []sourcesnapshot.Boundary) map[string]bool {
+type treePath struct{ root, rel string }
+
+func compareSnapshots(start, end sourcesnapshot.Snapshot) snapshotComparison {
+	return snapshotComparison{start: start, end: end, beforeGaps: boundaryPaths(start.Boundaries), afterGaps: boundaryPaths(end.Boundaries)}
+}
+
+func boundaryPaths(boundaries []sourcesnapshot.Boundary) map[treePath]bool {
 	if len(boundaries) == 0 {
 		return nil
 	}
-	paths := make(map[string]bool, len(boundaries))
+	paths := make(map[treePath]bool, len(boundaries))
 	for _, boundary := range boundaries {
-		paths[boundary.Path] = true
+		paths[treePath{boundary.RootPath, boundary.Path}] = true
 	}
 	return paths
 }
 
 // An entry missing behind a boundary does not establish creation or deletion.
-func (c outsideComparison) observed(change sourcesnapshot.Change) bool {
+func (c snapshotComparison) observed(change sourcesnapshot.Change) bool {
 	switch {
 	case change.Before == nil:
-		return !underBoundary(change.Path(), c.beforeGaps)
+		return !underBoundary(change, c.beforeGaps)
 	case change.After == nil:
-		return !underBoundary(change.Path(), c.afterGaps)
+		return !underBoundary(change, c.afterGaps)
 	default:
 		return true
 	}
 }
 
-func underBoundary(rel string, paths map[string]bool) bool {
-	if len(paths) == 0 {
+func underBoundary(change sourcesnapshot.Change, gaps map[treePath]bool) bool {
+	if len(gaps) == 0 {
 		return false
 	}
-	for {
-		if paths[rel] {
+	for rel := change.Path(); ; rel = path.Dir(rel) {
+		if gaps[treePath{change.RootPath(), rel}] {
 			return true
 		}
 		if rel == "." {
 			return false
 		}
-		rel = path.Dir(rel)
 	}
 }
 
-func (c outsideComparison) boundaries() []sourcesnapshot.Boundary {
-	unique := make(map[[2]string]bool, len(c.beforeGaps)+len(c.afterGaps))
+func (c snapshotComparison) boundaries() []sourcesnapshot.Boundary {
+	return mergeBoundaries(c.start.Boundaries, c.end.Boundaries)
+}
+
+// mergeBoundaries lists each boundary once, without what another observation covers.
+func mergeBoundaries(sides ...[]sourcesnapshot.Boundary) []sourcesnapshot.Boundary {
+	type identity struct {
+		at     treePath
+		reason sandbox.BoundaryReason
+	}
+	unique := make(map[identity]bool)
 	var out []sourcesnapshot.Boundary
-	for _, side := range [][]sourcesnapshot.Boundary{c.start.Boundaries, c.end.Boundaries} {
+	for _, side := range sides {
 		for _, boundary := range side {
 			if boundary.Reason == sandbox.BoundaryScope && boundary.Detail == sourcescope.ReasonOmitted {
 				continue
 			}
-			key := [2]string{boundary.Path, string(boundary.Reason)}
+			key := identity{treePath{boundary.RootPath, boundary.Path}, boundary.Reason}
 			if !unique[key] {
 				unique[key] = true
 				out = append(out, boundary)

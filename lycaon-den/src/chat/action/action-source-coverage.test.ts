@@ -30,7 +30,7 @@ describe("command activity coverage", () => {
       boundaries: [{ path: "node_modules", reason: "scope" }, { path: "photos", reason: "walk_budget" }], omitted_boundaries: 3,
     };
     expect(activityCoverageNotices([partial, partial])).toEqual([
-      "Not every folder in /home/me was compared. Skipped node_modules (outside the source scope), photos (the entry limit was reached), 3 more.",
+      "Not everything in /home/me was compared. Skipped node_modules (outside the source scope), photos (the entry limit was reached), 3 more.",
     ]);
   });
 });

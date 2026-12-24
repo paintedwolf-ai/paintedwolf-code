@@ -106,8 +106,10 @@ type openCommandWindow struct {
 	mu            sync.Mutex
 	startChecked  bool
 	startMissing  bool
+	start         sourcesnapshot.Snapshot
 	admissionMode string
-	// attachedBoundaries are the folders the last claiming pass did not enter.
+	// attachedBoundaries are what the window's start or its last claiming pass
+	// did not observe.
 	attachedBoundaries []sourcesnapshot.Boundary
 	// missedLaunch means a process of the window's program ran unwatched.
 	missedLaunch bool
@@ -138,21 +140,23 @@ func entryKey(rootID, path string) string {
 	return rootID + "\x00" + path
 }
 
-// startSnapshot names the generation the window opened on. A start the
+// startSnapshot returns the generation the window opened on. A start the
 // store no longer holds excludes untracked files from admission.
-func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (string, bool) {
+func (w *openCommandWindow) startSnapshot(ctx context.Context, snapshots *sourcesnapshot.Store) (sourcesnapshot.Snapshot, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.startChecked {
 		w.startChecked = true
 		w.startMissing = false
-		if _, err := snapshots.Get(ctx, w.startSnapshotID); err != nil {
+		start, err := snapshots.Get(ctx, w.startSnapshotID)
+		w.start = start
+		if err != nil {
 			w.startMissing = true
 			slog.WarnContext(ctx, "command window start snapshot unavailable; untracked files stay out of history",
 				"window_id", w.id, "snapshot_id", w.startSnapshotID, "err", err)
 		}
 	}
-	return w.startSnapshotID, !w.startMissing
+	return w.start, !w.startMissing
 }
 
 // moveStart re-bases the window, so later admissions begin at snapshotID.
@@ -704,7 +708,7 @@ type Commands struct {
 type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
-	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
+	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison snapshotComparison) ([]string, error)
 	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy sourcescope.OutsideRecordingPolicy) error
 	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }
