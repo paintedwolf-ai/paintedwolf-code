@@ -88,7 +88,7 @@ func TestTrGolden(t *testing.T) {
 
 func TestTrRefusals(t *testing.T) {
 	h := newHarness(t)
-	for _, source := range []string{"tr a", "tr -d a b", "tr a b c", "tr z-a x", "tr 'é' e", "tr '[:nope:]' x", "tr a ''", "tr"} {
+	for _, source := range []string{"tr a", "tr -d a b", "tr a b c", "tr z-a x", "tr 'é' e", "tr 'a-é' x", `tr '\001-\200' x`, "tr a '[b*-1]'", "tr a '[b*08]'", "tr a '[b*2y]'", "tr a '[b*18446744073709551616]'", "tr '[a*18446744073709551615]b' x", "tr '[:nope:]' x", "tr a ''", "tr"} {
 		h.run(source, "x").expectRefusal(t, source, "COMMAND_OPERAND_INVALID")
 	}
 	h.run("tr -x a b", "x").expectRefusal(t, "tr -x", "COMMAND_OPTION_UNSUPPORTED")
