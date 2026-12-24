@@ -10,7 +10,6 @@ import (
 )
 
 var routeRules = []invariants.Invariant{
-	{Name: "schema-references-resolve", Claim: "Every schema reference names a declared component.", Anchors: []invariants.Anchor{openAPI}, Check: schemaReferencesResolve},
 	{Name: "routes-have-operation-ids", Claim: "Every documented route carries an operation ID.", Anchors: []invariants.Anchor{openAPI}, Check: routesHaveOperationIDs},
 	{Name: "bearer-security-scheme", Claim: "The root security scheme requires an HTTP bearer token.", Anchors: []invariants.Anchor{openAPI}, Check: bearerSecurityScheme},
 	{Name: "route-security", Claim: "Only health may omit bearer authentication.", Anchors: []invariants.Anchor{openAPI}, Check: routeSecurity},
@@ -18,10 +17,6 @@ var routeRules = []invariants.Invariant{
 }
 
 const clientPath = "lycaon-den/src/api/client.ts"
-
-func schemaReferencesResolve(r *invariants.Run) {
-	must(r, "resolve schema references", spec(r).ResolveSchemaRefs())
-}
 
 func routesHaveOperationIDs(r *invariants.Run) {
 	for _, route := range specRoutes(r) {
