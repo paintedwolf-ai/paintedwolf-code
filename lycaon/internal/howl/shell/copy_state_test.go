@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -616,12 +617,25 @@ func checkAfterRead(req HostRequest) error {
 	return cs.CheckHostRequest(req, nil)
 }
 
+// startAfterRead starts a statement that writes column, before it has values.
+func startAfterRead(relation, column string) error {
+	cs := NewCopyState()
+	cs.RecordRead("messages")
+	return cs.checkRequest(&admit.Plan{RequestWriteCols: map[admit.Object]map[string]bool{
+		{DB: "main", Name: relation}: {column: true},
+	}}, nil)
+}
+
 // After a protected read a row may still take what cannot carry the text read,
-// and nothing else.
+// and nothing else. A statement starts unless its column keeps any text.
 func TestWritesAfterAProtectedReadCarryNoText(t *testing.T) {
 	writableColumns(t, func(relation, column string, spec recordrelations.WriteColumnSpec) {
 		request := func(v any) HostRequest {
 			return HostRequest{Table: relation, Columns: []string{column}, Payload: map[string]any{column: v}}
+		}
+		started := startAfterRead(relation, column)
+		if spec.KeepsText() != (Kind(started) == RecordsCopyRefused) || !spec.KeepsText() && started != nil {
+			t.Errorf("a statement that writes %s.%s: %v", relation, column, started)
 		}
 		for _, v := range contentFree(spec) {
 			if err := checkAfterRead(request(v)); err != nil {
