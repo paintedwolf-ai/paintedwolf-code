@@ -82,6 +82,8 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"Enqueue":               "creates a new job",
 	"PrepareEnqueue":        "fills fields before a job exists",
 	"PublishEnqueued":       "publishes an event for an existing row",
+	"CommitStart":           "creates a new job",
+	"InsertTaskTx":          "creates a new job",
 	"SetChildSessionID":     "binds the child session only",
 	"PublishWorkerProgress": "progress snapshot only",
 	"RenewClaim":            "extends a running lease only",

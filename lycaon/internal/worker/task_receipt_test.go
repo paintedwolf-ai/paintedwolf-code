@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -229,53 +230,54 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	}
 }
 
-// closeWhenQueued closes the session's one worker once its job is queued.
-type closeWhenQueued struct {
+// refuseAfterInsert fails a start whose worker and job are already written.
+type refuseAfterInsert struct {
 	worker.WorkerQueue
-	queued func(jobID string)
+	err *error
 }
 
-func (q closeWhenQueued) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
-	id, err := q.WorkerQueue.Enqueue(ctx, task)
-	if err == nil {
-		q.queued(id)
+func (q refuseAfterInsert) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
+	if err := q.WorkerQueue.InsertTaskTx(ctx, tx, task); err != nil {
+		return err
 	}
-	return id, err
+	return *q.err
 }
 
-// A worker closed while its first job is being queued leaves no job behind and
-// reports no outcome beyond the task call's own refusal.
-func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
+// A start that is refused part way leaves no worker, no job and no taken name.
+func TestRefusedStartLeavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := taskStore(t, dir, "parent-1")
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
 	tasks := worker.NewSQLServices(sqlDB, 4).Tasks
-	var queued string
+	refusal := errors.New("refused")
 	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
-		return closeWhenQueued{q, func(jobID string) {
-			queued = jobID
-			w, err := records.Resolve(t.Context(), actor, "surveyor")
-			testutil.FailErr(t, "resolve worker", err)
-			_, err = records.Close(t.Context(), actor, workerrecords.Op{ID: "close"}, w.ID, "no longer needed")
-			testutil.FailErr(t, "close worker", err)
-		}}
+		return refuseAfterInsert{q, &refusal}
 	}, worker.TaskToolDeps{})
-	tctx := toolContext("parent-1", dir)
-	tctx.Identity.ToolCallID = "call-1"
-	_, err := reg.Run(t.Context(), "task", map[string]any{
-		"agent_type": "repo-researcher", "name": "surveyor", "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
-	}, tctx)
-	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
-		t.Fatalf("task err = %v, want the closed worker's refusal", err)
+	start := func() error {
+		tctx := toolContext("parent-1", dir)
+		tctx.Identity.ToolCallID = "call-1"
+		_, err := reg.Run(t.Context(), "task", map[string]any{
+			"agent_type": "repo-researcher", "name": "surveyor", "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
+		}, tctx)
+		return err
 	}
-	job, ok := tasks.Get(queued)
-	if !ok || job.Status != api.WorkerStatusCanceled {
-		t.Fatalf("queued job = %+v, want it ended", job)
+	counts := func() [2]int {
+		workers, err := records.Workers(t.Context(), actor)
+		testutil.FailErr(t, "list workers", err)
+		jobs, err := tasks.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent-1")
+		testutil.FailErr(t, "list jobs", err)
+		return [2]int{len(workers), len(jobs)}
 	}
-	pending, err := tasks.ListPendingOutcomes(t.Context())
-	testutil.FailErr(t, "pending outcomes", err)
-	if len(pending) != 0 {
-		t.Fatalf("pending outcomes = %+v, want none", pending)
+	if err := start(); !errors.Is(err, refusal) {
+		t.Fatalf("task err = %v, want the refusal", err)
+	}
+	if got := counts(); got != [2]int{} {
+		t.Fatalf("workers and jobs after a refused start = %v", got)
+	}
+	refusal = nil
+	testutil.FailErr(t, "start again under the same name", start())
+	if got := counts(); got != [2]int{1, 1} {
+		t.Fatalf("workers and jobs after the start = %v", got)
 	}
 }

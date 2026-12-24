@@ -2,6 +2,7 @@ package workerops
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -711,14 +712,20 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	return subject, nil
 }
 
-// ReviewStarted accounts for the reviewed result: starting its review is how
-// the coordinator dealt with it. A replay finds it accounted already.
-func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {
-	if _, err := s.Reader.Records.AccountResult(ctx, actor, op, subject.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-		return err
+// AccountReviewedTx accounts for the reviewed result in the transaction that
+// starts its review: that is how the coordinator dealt with it. ReviewStarted
+// follows once the transaction has committed.
+func (s *Service) AccountReviewedTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {
+	_, err := s.Reader.Records.Within(tx).AccountResult(ctx, actor, op, subject.ResultID)
+	if errors.Is(err, workerrecords.ErrAlreadyAccounted) {
+		return nil
 	}
+	return err
+}
+
+// ReviewStarted tells the progress latch that the reviewed result is dealt with.
+func (s *Service) ReviewStarted(actor workerrecords.Actor, subject workerrecords.ReviewSubject) {
 	s.accounted(actor.SessionID, subject.JobID)
-	return nil
 }
 
 // Publish the whole accepted set to the progress latch after all receipts are durable.

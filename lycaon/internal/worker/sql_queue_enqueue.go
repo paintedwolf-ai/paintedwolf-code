@@ -89,6 +89,20 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 	if err := ApplyEnqueueDefaults(task, scope, DefaultWorkersConfig()); err != nil {
 		return err
 	}
+	if err := q.checkAdmission(ctx, task); err != nil {
+		return err
+	}
+	if task.ID == "" {
+		task.ID = uuid.NewString()
+	}
+	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.OverlayID) == "" {
+		task.OverlayID = task.ID
+	}
+	return nil
+}
+
+// checkAdmission refuses a job whose prerequisites or workflow do not admit it.
+func (q *SQLQueue) checkAdmission(ctx context.Context, task *api.WorkerTask) error {
 	if err := validatePrerequisites(ctx, *task, q.reads.Get); err != nil {
 		return err
 	}
@@ -109,13 +123,57 @@ func (q *SQLQueue) PrepareEnqueue(ctx context.Context, projectID string, task *a
 			}
 		}
 	}
-	if task.ID == "" {
-		task.ID = uuid.NewString()
-	}
-	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.OverlayID) == "" {
-		task.OverlayID = task.ID
-	}
 	return nil
+}
+
+// AlreadyStartedError names the job an earlier call with the same identity and
+// arguments started.
+type AlreadyStartedError struct{ Task api.WorkerTask }
+
+func (e *AlreadyStartedError) Error() string {
+	return "tool call already started job " + e.Task.ID
+}
+
+func (q *SQLQueue) started(ctx context.Context, task api.WorkerTask) error {
+	prior, ok := q.idempotentTask(ctx, task)
+	if !ok {
+		return nil
+	}
+	if err := compareTaskReceipt(prior, task); err != nil {
+		return err
+	}
+	return &AlreadyStartedError{Task: *prior}
+}
+
+// CommitStart runs write in one transaction while the session admits work, and
+// wakes claimers once it has committed. write inserts the prepared task with
+// InsertTaskTx.
+func (q *SQLQueue) CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error {
+	return q.WithTaskAdmission(ctx, task, func() error {
+		if err := q.started(ctx, task); err != nil {
+			return err
+		}
+		if err := q.checkAdmission(ctx, &task); err != nil {
+			return err
+		}
+		if err := q.store.inTx(ctx, func(_ *db.Queries, tx *sql.Tx) error { return write(tx) }); err != nil {
+			if prior := q.started(ctx, task); prior != nil {
+				return prior
+			}
+			return err
+		}
+		q.changes.board(ctx, task, task.ProjectID)
+		q.NotifyRunnable()
+		return nil
+	})
+}
+
+// InsertTaskTx adds a prepared task to the caller's transaction.
+func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
+	if err := insertTask(ctx, q.store.queries.WithTx(tx), task, false); err != nil {
+		return err
+	}
+	return q.store.emitJobTx(ctx, tx, task.ID)
 }
 
 // PublishEnqueued refreshes projections and wakes claimers.

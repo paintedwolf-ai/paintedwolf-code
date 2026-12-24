@@ -182,7 +182,7 @@ func TestRoundsAreRefusedOnARunThatCannotTakeWork(t *testing.T) {
 	}
 }
 
-func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
+func TestOnlyTheSettledWorkerOfThatWorkIsReplaced(t *testing.T) {
 	env := newPlanEnv(t)
 	env.workflowRun(t, "run-1", "implement")
 	done := env.worker(t, workerrecords.WorkerSpec{Name: "done", WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: "w1"})
@@ -191,14 +191,11 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 	busy := env.worker(t, workerrecords.WorkerSpec{Name: "busy", WorkflowRunID: "run-1", WorkflowPhase: "implement", WorkflowWorkID: "w2"})
 	env.startRound(t, busy.ID, "job-busy")
 
-	for _, workID := range []string{"w1", "w2"} {
-		testutil.FailErr(t, "supersede "+workID, env.svc.SupersedeSettledWorkflowWorker(t.Context(), env.coord, workerrecords.Op{ID: "sup-" + workID}, "run-1", "implement", workID))
-	}
-	for id, wantReason := range map[string]string{done.ID: "superseded", busy.ID: ""} {
-		w, err := env.records.Worker(t.Context(), env.coord, id)
-		testutil.FailErr(t, "reload", err)
-		if w.ClosedReason != wantReason {
-			t.Fatalf("worker %s closed as %q, want %q", w.Name, w.ClosedReason, wantReason)
+	for workID, want := range map[string]string{"w1": done.ID, "w2": "", "w3": ""} {
+		got, err := env.svc.SettledWorkflowWorker(t.Context(), env.coord, "run-1", "implement", workID)
+		testutil.FailErr(t, "settled worker of "+workID, err)
+		if got != want {
+			t.Fatalf("settled worker of %s = %q, want %q", workID, got, want)
 		}
 	}
 }
