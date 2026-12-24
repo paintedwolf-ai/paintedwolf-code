@@ -204,16 +204,14 @@ fn external_daemon_token_print_nonblocking_and_read_errors_clean_up_process_grou
         NO_DEADLINE,
         |_stdout| {
             wait_for_pid_file(&setup_pid_file);
-            Err(TokenPrintError::SetupFailed(
-                "injected nonblocking setup failure".to_string(),
-            ))
+            Err(TokenPrintError::StdoutUnavailable)
         },
         drain_nonblocking_stdout,
     )
     .expect_err("nonblocking setup error must abort");
     assert_eq!(
         setup_err,
-        TokenPrintError::SetupFailed("injected nonblocking setup failure".to_string())
+        TokenPrintError::StdoutUnavailable
     );
     let setup_bg_pid: i32 = fs::read_to_string(&setup_pid_file)
         .expect("read setup bg pid")

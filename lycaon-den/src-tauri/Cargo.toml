@@ -3,6 +3,10 @@ members = ["crates/wheel-glide", "crates/webkit-harness", "crates/desktop-settin
 exclude = ["vendor/glib-0.18.5"]
 resolver = "2"
 
+# The pinned toolchain's warnings fail every build of these crates; vendored crates keep their own.
+[workspace.lints.rust]
+warnings = "deny"
+
 # Share Apple bindings across the shell, wheel glide, layer and host readers, and WebKit harness.
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -90,6 +94,9 @@ description = "Painted Wolf Code desktop shell"
 authors = ["Painted Wolf Code"]
 edition = "2021"
 license = "Apache-2.0"
+
+[lints]
+workspace = true
 
 [lib]
 name = "painted_wolf_code_lib"

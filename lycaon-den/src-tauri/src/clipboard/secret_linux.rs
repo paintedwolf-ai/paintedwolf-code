@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gtk::prelude::*;
 
 use super::service::ClipboardError;
 

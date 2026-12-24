@@ -328,15 +328,11 @@ struct ScrollJournal {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum JournalRecord {
     ExtentHold {
-        #[allow(dead_code)]
-        ms: u64,
         from: f64,
         to: f64,
     },
     Wheel {
         ms: u64,
-        #[allow(dead_code)]
-        dy: f64,
     },
     Commit {
         ms: u64,

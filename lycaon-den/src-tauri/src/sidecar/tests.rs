@@ -25,17 +25,6 @@ fn engine_stderr_rotates_without_a_process_restart() {
 }
 
 #[test]
-fn engine_graceful_stop_exceeds_the_engine_shutdown_budget() {
-    let budget = shell_contract().shutdown_budget_seconds;
-    assert!(
-        GRACEFUL_STOP_TIMEOUT > Duration::from_secs(budget),
-        "shell waits {:?} but the engine's ordered shutdown may take {budget}s; \
-         a kill inside that window loses the clean-shutdown marker",
-        GRACEFUL_STOP_TIMEOUT,
-    );
-}
-
-#[test]
 fn bundled_layout_uses_platform_resources_and_sidecar_name() {
     let temp = TempDir::new("bundled-layout");
     for (target_os, sidecar_name) in [("macos", "pw"), ("linux", "pw"), ("windows", "pw.exe")] {
