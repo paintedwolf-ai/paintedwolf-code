@@ -70,7 +70,9 @@ flowchart LR
 
 ## One pull
 
-A person's **Pull** and an agent's `git pull` are the same operation: a fetch, then the one commit that fetch marked for merging, taken by its id. Git writes the marks to `FETCH_HEAD`, and that name resolves to its first line whether or not the line is marked, so it is never merged by name. When nothing is marked (no upstream, a detached `HEAD`, an upstream deleted on the remote, or a remote named without a branch) or several branches are, the pull refuses with that reason and leaves the branch alone. **Pull** only fast-forwards, and fetches Git LFS content before it changes the checkout. The reflog records the move as a pull, so history can say so.
+A person's **Pull** and an agent's `git pull` are the same operation: a fetch, then the one commit that fetch marked for merging, taken by its id. Git writes the marks to `FETCH_HEAD`, and that name resolves to its first line whether or not the line is marked, so it is never merged by name. When nothing is marked (no upstream, a detached `HEAD`, an upstream deleted on the remote, or a remote named without a branch) or several branches are, the pull refuses with that reason and leaves the branch alone. **Pull** fetches Git LFS content before it changes the checkout. The reflog records the move as a pull, so history can say so.
+
+When both sides have commits, `Manager.PlanPull` joins them as Git's own pull does: what the caller named, then `branch.<name>.rebase`, `pull.rebase` and `pull.ff`, the repository's over the person's own; a system-wide Git configuration is not read. If none decides, or a setting asks for an interactive rebase or one that keeps merges, the answer is a typed state with the branch, the remote and the commits on each side. Den offers **Merge** and **Rebase** and writes no setting; the agent gets both commands. A person's pull that conflicts is taken back, like landing a worktree. An agent's stays open for the agent to resolve.
 
 ## Serialization and worktree state
 

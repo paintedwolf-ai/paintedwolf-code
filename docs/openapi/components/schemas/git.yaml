@@ -114,6 +114,60 @@ components:
         revision: { x-go-type: "uint64", type: integer, format: uint64}
         refreshing: {type: boolean}
 
+    GitPullResult:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [repo_id, revision, refreshing]
+      description: >
+        A pull and the checkout after it. With diverged or conflicts, the
+        checkout is as it was before the pull.
+      properties:
+        repo_id:
+          type: string
+          pattern: '^[a-zA-Z0-9_-]+$'
+        worktree_id:
+          type: string
+          format: uuid
+        head_sha:
+          x-go-name: "HeadSHA"
+          type: string
+        revision: { x-go-type: "uint64", type: integer, format: uint64}
+        refreshing: {type: boolean}
+        diverged:
+          $ref: '#/components/schemas/GitPullDiverged'
+        conflicts:
+          type: array
+          description: Repo-toplevel-relative paths that conflicted.
+          items:
+            type: string
+
+    GitPullDiverged:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [branch, remote, remote_branch, ahead, behind]
+      description: >
+        Both sides have commits of their own, and neither the request nor a Git
+        setting says how to join them. Repeat the pull with join.
+      properties:
+        branch:
+          type: string
+          description: The current branch; empty when none is checked out.
+        remote:
+          type: string
+        remote_branch:
+          type: string
+        ahead:
+          type: integer
+          description: Commits only the current branch has.
+        behind:
+          type: integer
+          description: Commits only the remote branch has.
+        setting:
+          type: string
+          description: The Git setting, as key=value, that asks for a join a pull cannot do here.
+
     GitRepoEntry:
       x-go-generate: true
       type: object

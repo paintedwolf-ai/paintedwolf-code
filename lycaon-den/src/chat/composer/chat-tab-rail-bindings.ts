@@ -36,7 +36,9 @@ export type ChatTabGitBinding = {
   onCheckout: (branch: string, create: boolean) => Promise<void>;
   onDiscard: () => void;
   onPush: () => void;
-  onPull: () => void;
+  onPull: (join?: import("../../api/http-capabilities/git.ts").GitPullRequest["join"]) => Promise<
+    import("../../api/types.ts").GitPullResult | undefined
+  >;
   /** Ask the coordinator to commit all uncommitted work in logical groups. */
   onGroupCommit: () => void;
   onRefreshWorktree: () => Promise<

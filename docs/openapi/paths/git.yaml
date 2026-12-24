@@ -668,7 +668,12 @@ paths:
       - git
       operationId: pullGit
       x-person-action: record
-      summary: Fast-forward the current branch from its upstream
+      summary: Pull the upstream into the current branch
+      description: >
+        Fetches, then takes the one commit the fetch marked for merging. When
+        both sides have commits, branch.<name>.rebase, pull.rebase and pull.ff
+        decide how to join them, as in Git's own pull; without one, the result
+        is diverged. A conflicting join is taken back.
       parameters:
       - name: id
         in: path
@@ -697,7 +702,7 @@ paths:
         schema:
           type: string
           format: uuid
-        description: Explicit checkout incarnation to fast-forward.
+        description: Explicit checkout incarnation to pull into.
       - name: remote
         in: query
         required: false
@@ -710,13 +715,20 @@ paths:
         schema:
           type: string
         description: Optional remote branch when overriding default upstream.
+      - name: join
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [merge, rebase]
+        description: How to join the two sides for this pull, whatever the settings say.
       responses:
         '200':
-          description: Fresh git status after pull
+          description: The checkout after the pull, or why the two sides were not joined
           content:
             application/json:
               schema:
-                $ref: ../components/schemas/git.yaml#/components/schemas/GitMutationResult
+                $ref: ../components/schemas/git.yaml#/components/schemas/GitPullResult
         default:
           $ref: ../components/responses.yaml#/components/responses/Error
         '401':

@@ -51,7 +51,7 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 	manager := NewManager()
 
 	publish("two\n")
-	testutil.FailErr(t, "pull", manager.Pull(t.Context(), reader))
+	testutil.FailErr(t, "pull", manager.PullRef(t.Context(), reader, PullRequest{}))
 	if got := read(large); got != "two\n" {
 		t.Fatalf("pulled large file = %q, want its content", got)
 	}
@@ -60,7 +60,7 @@ func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
 	testutil.FailErr(t, "lose the large files", os.RemoveAll(filepath.Join(bare, "lfs")))
 	head, err := manager.HeadSHA(t.Context(), reader)
 	testutil.FailErr(t, "read HEAD", err)
-	if err := manager.Pull(t.Context(), reader); err == nil {
+	if err := manager.PullRef(t.Context(), reader, PullRequest{}); err == nil {
 		t.Fatal("a pull without its large file succeeded")
 	}
 	after, err := manager.HeadSHA(t.Context(), reader)

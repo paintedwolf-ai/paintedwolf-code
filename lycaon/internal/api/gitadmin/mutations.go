@@ -146,29 +146,56 @@ func (s *Handler) HandleGitPush(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
-// HandleGitPull fast-forwards the current branch from its upstream or an explicit remote/ref.
+// HandleGitPull pulls into the current branch from its upstream or an explicit remote/ref.
 func (s *Handler) HandleGitPull(w http.ResponseWriter, r *http.Request) {
 	mgr := s.git
 	target, ok := s.requireGitCheckoutTarget(w, r)
 	if !ok {
 		return
 	}
-	remote := strings.TrimSpace(r.URL.Query().Get("remote"))
-	ref := strings.TrimSpace(r.URL.Query().Get("ref"))
-	if remote == "" && ref != "" {
+	request := git.PullRequest{
+		Remote: strings.TrimSpace(r.URL.Query().Get("remote")),
+		Ref:    strings.TrimSpace(r.URL.Query().Get("ref")),
+		Join:   git.PullJoin(r.URL.Query().Get("join")),
+	}
+	if request.Remote == "" && request.Ref != "" {
 		s.responses.InvalidQueryParam(w, "remote", "is required when ref is specified")
 		return
 	}
+	switch request.Join {
+	case git.PullBySettings, git.PullByMerge, git.PullByRebase:
+	default:
+		s.responses.InvalidQueryParam(w, "join", "must be merge or rebase")
+		return
+	}
 	ctx := s.lockedMutationContext(r.Context(), target, nil, 0)
-	if err := mgr.PullRef(ctx, target.Repo.Toplevel, remote, ref); err != nil {
+	err := mgr.PullRef(ctx, target.Repo.Toplevel, request)
+	var diverged *git.PullDiverged
+	var conflict *git.MergeConflictError
+	if err != nil && !errors.As(err, &diverged) && !errors.As(err, &conflict) {
 		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitPullFailed, pullFailureMessage(err), err)
 		return
 	}
 	s.ScheduleWorktreeRefresh(r.Context(), target.BaseProject.ID)
-	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
+	checkout := s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID)
+	result := wire.GitPullResult{
+		RepoID: checkout.RepoID, WorktreeID: checkout.WorktreeID, HeadSHA: checkout.HeadSHA,
+		Revision: checkout.Revision, Refreshing: checkout.Refreshing,
+	}
+	if diverged != nil {
+		result.Diverged = &wire.GitPullDiverged{
+			Branch: diverged.Branch, Remote: diverged.Remote, RemoteBranch: diverged.RemoteBranch,
+			Ahead: diverged.Ahead, Behind: diverged.Behind, Setting: diverged.Setting,
+		}
+	}
+	if conflict != nil {
+		result.Conflicts = conflict.Paths
+	}
+	httpio.WriteJSON(w, http.StatusOK, result)
 }
 
-// pullFailureMessage says what to do when the fetch found nothing to take.
+// pullFailureMessage says what to do when the fetch found nothing to take, and
+// otherwise what Git said.
 func pullFailureMessage(err error) string {
 	var refusal *git.PullRefusal
 	if errors.As(err, &refusal) {
@@ -185,7 +212,11 @@ func pullFailureMessage(err error) string {
 			return refusal.Branch + " has several upstream branches, so nothing was pulled. Set one upstream branch and pull again."
 		}
 	}
-	return "Git could not pull from the upstream branch."
+	var failed *git.PullFailed
+	if errors.As(err, &failed) && failed.Reason != "" {
+		return "Git could not pull: " + failed.Reason
+	}
+	return "Git could not pull: " + err.Error()
 }
 
 // HandleCreateGitRepo initializes a new git repository in the named project root.

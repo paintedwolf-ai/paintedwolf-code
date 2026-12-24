@@ -1,5 +1,6 @@
 import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import type { GitPullResult } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
 import { projectIdForPath } from "../../store/app-state.ts";
@@ -282,18 +283,22 @@ export function createChatGitBinding(options: ChatGitOptions) {
       ),
     );
   },
-  onPull: () => {
+  onPull: async (join) => {
     const repoId = gitScopedRepoId();
-    if (!repoId) return;
-    void runGitAction((pid) =>
-      pullChanges(
+    if (!repoId) return undefined;
+    let result: GitPullResult | undefined;
+    await runGitAction(async (pid) => {
+      result = await pullChanges(
         appStore(),
         clientOrThrow(),
         pid,
         repoId,
         gitSessionId(),
-      ),
-    );
+        undefined,
+        join && { join },
+      );
+    });
+    return result;
   },
   onGroupCommit: () => {
     if (gitResolvedScope().kind !== "repo" && (appStore().state.gitRepos?.length ?? 0) > 1) {

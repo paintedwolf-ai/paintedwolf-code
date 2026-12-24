@@ -1,0 +1,38 @@
+spec_version: "1.0"
+id: GIT_PULL_DIVERGED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.git_pull_ahead, paintedwolf.git_pull_behind, paintedwolf.git_pull_branch, paintedwolf.git_pull_merge_command, paintedwolf.git_pull_rebase_command, paintedwolf.git_pull_remote, paintedwolf.git_pull_remote_branch, paintedwolf.git_pull_setting, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "GIT_PULL_DIVERGED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:git_pull_diverged
+message: Both sides of the pull have new commits
+what: 'The fetch finished. {% if paintedwolf.git_pull_branch %}{{ paintedwolf.git_pull_branch }}{% else %}The checked-out commit{% endif %} is unchanged: commits only here: {{ paintedwolf.git_pull_ahead }}; commits only in {{ paintedwolf.git_pull_remote_branch }} on {{ paintedwolf.git_pull_remote }}: {{ paintedwolf.git_pull_behind }}.'
+cause: '{% if paintedwolf.git_pull_setting %}The Git setting {{ paintedwolf.git_pull_setting }} asks for a rebase that this command cannot do.{% else %}The command names no way to join the two sides, and no Git setting does.{% endif %}'
+why: A merge keeps both histories. A rebase rewrites the commits that are only here.
+fix: 'Choose one: `{{ paintedwolf.git_pull_merge_command }}` or `{{ paintedwolf.git_pull_rebase_command }}`. Follow the way the repository already joins its history. Do not rebase commits that others may already have.'
+instead: Do not write a Git setting for this
+x-paintedwolf-scenarios:
+  - id: no_setting
+    vars:
+      tool: command
+      git_pull_branch: main
+      git_pull_remote: origin
+      git_pull_remote_branch: main
+      git_pull_ahead: 2
+      git_pull_behind: 3
+      git_pull_merge_command: git pull --no-rebase
+      git_pull_rebase_command: git pull --rebase
+  - id: setting_not_possible
+    vars:
+      tool: command
+      git_pull_branch: main
+      git_pull_remote: origin
+      git_pull_remote_branch: main
+      git_pull_ahead: 1
+      git_pull_behind: 1
+      git_pull_setting: pull.rebase=interactive
+      git_pull_merge_command: git pull --no-rebase
+      git_pull_rebase_command: git pull --rebase

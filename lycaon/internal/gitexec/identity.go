@@ -62,13 +62,7 @@ func ResolveIdentity(ctx context.Context, repoDir string) (Identity, bool) {
 		Dir:            repoDir,
 		Timeout:        identityQueryTimeout,
 		MaxOutputBytes: 64 << 10,
-		AppendEnv: append([]string{
-			"GIT_CONFIG_GLOBAL=" + globalPath,
-			"GIT_CONFIG_SYSTEM=/dev/null",
-			"GIT_CONFIG_NOSYSTEM=1",
-			"GIT_TERMINAL_PROMPT=0",
-			"GIT_PAGER=cat",
-		}, toolchain...),
+		AppendEnv:      userConfigEnv(toolchain),
 	})
 	if err != nil {
 		return Identity{}, false

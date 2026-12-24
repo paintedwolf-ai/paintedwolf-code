@@ -167,7 +167,7 @@ func TestGitManagerPushPullAheadBehind(t *testing.T) {
 	if st.Behind != 1 {
 		t.Fatalf("expected behind 1 after fetch, got %d", st.Behind)
 	}
-	testutil.FailErr(t, "Pull", mgr.Pull(ctx, a))
+	testutil.FailErr(t, "Pull", mgr.PullRef(ctx, a, PullRequest{}))
 	st, err = mgr.Status(ctx, a)
 	testutil.FailErr(t, "status after pull", err)
 	if st.Behind != 0 {

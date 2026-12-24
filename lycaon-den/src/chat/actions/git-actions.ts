@@ -1,9 +1,10 @@
 import type { LycaonClient } from "../../api/client.ts";
-import type { GitDiscardGuard, GitRemoteRef } from "../../api/http-capabilities/git.ts";
+import type { GitDiscardGuard, GitPullRequest, GitRemoteRef } from "../../api/http-capabilities/git.ts";
 import type {
   GitBranchEntry,
   GitCommitRequest,
   GitMutationResult,
+  GitPullResult,
   GitRepoEntry,
   GitStashRequest,
   GitWorktreeLandResult,
@@ -184,20 +185,26 @@ export function pushChanges(
       : client.pushGit(projectId, repoId, sessionId)));
 }
 
-export function pullChanges(
+/** Resolves to what the pull did, which may be nothing until the caller says how to join. */
+export async function pullChanges(
   appStore: AppStore,
   client: LycaonClient,
   projectId: string,
   repoId: string,
   sessionId?: string,
   worktreeId?: string,
-  remoteRef?: GitRemoteRef,
-): Promise<GitWorkspaceStatus> {
+  request?: GitPullRequest,
+): Promise<GitPullResult | undefined> {
   const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
-  return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, (wt) => (wt || remoteRef)
-      ? client.pullGit(projectId, repoId, sessionId, wt, remoteRef)
-      : client.pullGit(projectId, repoId, sessionId)));
+  let result: GitPullResult | undefined;
+  await runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
+    projection, async (wt) => {
+      result = (wt || request)
+        ? await client.pullGit(projectId, repoId, sessionId, wt, request)
+        : await client.pullGit(projectId, repoId, sessionId);
+      return result;
+    }));
+  return result;
 }
 
 export function initRepo(

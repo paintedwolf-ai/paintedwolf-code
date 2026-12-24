@@ -64,27 +64,6 @@ type PullSource struct {
 	Label string
 }
 
-// PullMode is how a pull joins what it fetched to the current branch.
-type PullMode int
-
-const (
-	PullMerge PullMode = iota
-	PullFastForward
-	PullRebase
-)
-
-// Operation joins the source to the current branch and records it as a pull.
-func (s PullSource) Operation(mode PullMode) OperationRequest {
-	if mode == PullRebase {
-		return OperationRequest{Kind: "rebase", Ref: s.Commit, Pull: true}
-	}
-	req := OperationRequest{Kind: "merge", Mode: "ff", Ref: s.Commit, Message: "Merge " + s.Label, Pull: true}
-	if mode == PullFastForward {
-		req.Mode = "ff_only"
-	}
-	return req
-}
-
 func pullReflogAction(req OperationRequest) string {
 	switch {
 	case req.Kind == "rebase":
@@ -222,14 +201,17 @@ func configValues(ctx context.Context, dir, key string) ([]string, error) {
 	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
 }
 
-// Pull fast-forwards the current branch from its upstream.
-func (m *Manager) Pull(ctx context.Context, projectDir string) error {
-	return m.PullRef(ctx, projectDir, "", "")
+// PullRequest is a person's pull. Remote and Ref name another source than the
+// upstream; Join is their answer when both sides have commits.
+type PullRequest struct {
+	Remote, Ref string
+	Join        PullJoin
 }
 
-// PullRef fast-forwards the checkout branch from its upstream or an explicit remote/ref.
-func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) error {
-	operands, err := remoteOperands(remote, ref)
+// PullRef pulls into the checkout branch from its upstream or from the named
+// remote and ref.
+func (m *Manager) PullRef(ctx context.Context, projectDir string, req PullRequest) error {
+	operands, err := remoteOperands(req.Remote, req.Ref)
 	if err != nil {
 		return err
 	}
@@ -250,24 +232,17 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("git fetch failed: %s", bytes.TrimSpace(diagnostics))
+		return pullFailed(diagnostics)
+	}
+	operation, err := m.PlanPull(ctx, dir, source, operands, PullOptions{Join: req.Join})
+	if err != nil {
+		return err
 	}
 	if err := fetchLargeFiles(ctx, dir, operands, source.Commit); err != nil {
 		return err
 	}
-	plan, err := planOperation(ctx, dir, source.Operation(PullFastForward))
-	if err != nil {
+	if err := joinPull(ctx, dir, operation); err != nil {
 		return err
-	}
-	// The plan's own options leave large files as pointers for a review.
-	opts := hermeticOpts(0)
-	opts.ReflogAction = plan.opts.ReflogAction
-	out, code, err := gitexec.Run(ctx, dir, plan.args, opts)
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("git pull failed: %s", bytes.TrimSpace(out))
 	}
 	notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	return nil
@@ -314,7 +289,7 @@ func fetchLargeFiles(ctx context.Context, dir string, operands []string, commit 
 			return err
 		}
 		if code != 0 {
-			return fmt.Errorf("fetch large files: %s", bytes.TrimSpace(out))
+			return pullFailed(out)
 		}
 	}
 	return nil

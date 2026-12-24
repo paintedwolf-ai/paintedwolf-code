@@ -19,3 +19,17 @@ func (m GitMutations) FetchPull(ctx context.Context, dir string, operands []stri
 	}
 	return source, diagnostics, code, preconditionReject(err, "git_pull")
 }
+
+// PlanPull decides how the fetched commit joins the branch. commands are the
+// caller's own command with each way to join named.
+func (m GitMutations) PlanPull(ctx context.Context, dir string, source git.PullSource, operands []string, asked git.PullOptions, commands map[git.PullJoin]string) (git.OperationRequest, error) {
+	request, err := m.Git.PlanPull(ctx, dir, source, operands, asked)
+	var diverged *git.PullDiverged
+	if errors.As(err, &diverged) {
+		data := diverged.Data()
+		data["git_pull_merge_command"] = commands[git.PullByMerge]
+		data["git_pull_rebase_command"] = commands[git.PullByRebase]
+		return request, &toolrejection.ToolReject{Code: diverged.Code(), Data: data}
+	}
+	return request, err
+}

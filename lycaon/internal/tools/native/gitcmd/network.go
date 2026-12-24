@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -123,13 +124,20 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectUnknown}, nil
 	}
-	how := git.PullMerge
+	asked := git.PullOptions{FastForwardOnly: has(p.Argv, "--ff-only")}
 	if has(p.Argv, "--rebase") {
-		how = git.PullRebase
-	} else if has(p.Argv, "--ff-only") {
-		how = git.PullFastForward
+		asked.Join = git.PullByRebase
+	} else if has(p.Argv, "--no-rebase") {
+		asked.Join = git.PullByMerge
 	}
-	res, opErr := mut.Operate(ctx, tc, source.Operation(how))
+	request, err := mut.PlanPull(ctx, repo.Root, source, p.Argv.Operands().Values(), asked, map[git.PullJoin]string{
+		git.PullByMerge: pullCommand(p, "--no-rebase"), git.PullByRebase: pullCommand(p, "--rebase"),
+	})
+	if err != nil {
+		failed = true
+		return settleGitError(err, stderr, toolcontract.EffectUnknown)
+	}
+	res, opErr := mut.Operate(ctx, tc, request)
 	result, err := settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
 	exitCode = result.Status
 	failed = err != nil || result.Status != 0
@@ -137,6 +145,13 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	// its summary names them.
 	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: mergedPaths(repo.Root, res.Paths)})
 	return result, err
+}
+
+// pullCommand is the invoked pull with the way to join named.
+func pullCommand(p Prepared, join string) string {
+	words := p.request.Argv.Values()
+	at := slices.Index(words, "pull") + 1
+	return toolreach.QuoteProgram(slices.Insert(slices.Clone(words), at, join))
 }
 
 func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {

@@ -1,6 +1,8 @@
 package gitcmd
 
 import (
+	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,55 +62,155 @@ func pullSituations() []pullSituation {
 	}
 }
 
+// pullFlags are the ways to join a caller can name; Den names all but the
+// last by its request.
+var pullFlags = []struct {
+	flag string
+	join git.PullJoin
+	den  bool
+}{
+	{"", git.PullBySettings, true},
+	{"--no-rebase", git.PullByMerge, true},
+	{"--rebase", git.PullByRebase, true},
+	{"--ff-only", git.PullBySettings, false},
+}
+
+// pullSettings are the settings Git's own pull reads; the first is none.
+var pullSettings = [][][2]string{
+	nil,
+	{{"pull.rebase", "true"}},
+	{{"pull.rebase", "false"}},
+	{{"pull.rebase", "false"}, {"branch.main.rebase", "true"}},
+	{{"pull.rebase", "true"}, {"branch.main.rebase", "no"}},
+	{{"pull.ff", "only"}},
+	{{"pull.ff", "only"}, {"pull.rebase", "true"}},
+	{{"pull.ff", "false"}},
+	{{"pull.ff", "true"}},
+	{{"merge.ff", "false"}},
+	{{"merge.ff", "only"}},
+}
+
 // Whoever pulls takes what Git's own pull takes in the same checkout, and
 // changes nothing where Git changes nothing.
 func TestEveryPullTakesWhatGitsOwnPullTakes(t *testing.T) {
 	t.Parallel()
-	flags := []string{"--no-rebase", "--ff-only", "--rebase"}
-	for _, situation := range pullSituations() {
-		t.Run(situation.name, func(t *testing.T) {
-			t.Parallel()
-			seed, origin := pullFixture(t)
-			situation.prepare(seed, origin)
-			before := pullState(seed)
-			for _, flag := range flags {
-				reference := copyHarness(t, seed)
-				args := append([]string{"pull", "-q", flag}, situation.operands...)
-				_, _, status := reference.direct(reference.root, args...)
-				taken := status == 0 && (!situation.octopus || flag != "--no-rebase")
-				if situation.reason != "" && taken {
-					t.Fatalf("git %v succeeded; the situation is not the one it names", args)
+	for i, situation := range pullSituations() {
+		settings := pullSettings[:1]
+		// The first situations differ in which side has commits.
+		if i < 4 {
+			settings = pullSettings
+		}
+		for _, configured := range settings {
+			t.Run(fmt.Sprint(situation.name, configured), func(t *testing.T) {
+				t.Parallel()
+				seed, origin := pullFixture(t)
+				situation.prepare(seed, origin)
+				for _, setting := range configured {
+					seed.git("config", setting[0], setting[1])
 				}
-				want := pullState(reference)
-				if !taken {
-					want = before
+				for _, asked := range pullFlags {
+					comparePull(t, seed, origin, situation, asked.flag, asked.join, asked.den)
 				}
+			})
+		}
+	}
+}
 
-				agent := copyHarness(t, seed)
-				agent.approveLocalPaths(false, origin)
-				result := agent.exec(append([]string{"git"}, args...)...)
-				checkPull(t, "agent "+flag, agent, result.err == nil && result.result.Status == 0, taken, before, want)
-				if situation.reason != "" {
-					reject := toolrejection.AsToolReject(result.err)
-					if reject == nil || reject.Data["reason"] != situation.reason {
-						t.Fatalf("agent %s: want the refusal %s, got %v", flag, situation.reason, result.err)
-					}
-				}
-				if flag != "--ff-only" {
-					continue
-				}
-				den := copyHarness(t, seed)
-				remote, ref := "", ""
-				if len(situation.operands) > 0 {
-					remote = situation.operands[0]
-				}
-				if len(situation.operands) > 1 {
-					ref = situation.operands[1]
-				}
-				err := git.NewManager().PullRef(t.Context(), den.root, remote, ref)
-				checkPull(t, "Den", den, err == nil, taken, before, want)
-				if situation.reason != "" && !strings.Contains(errorText(err), situation.reason) {
-					t.Fatalf("Den: want the refusal %s, got %v", situation.reason, err)
+func comparePull(t *testing.T, seed *harness, origin string, situation pullSituation, flag string, join git.PullJoin, asDen bool) {
+	t.Helper()
+	before := pullState(seed)
+	reference := copyHarness(t, seed)
+	args := []string{"pull", "-q"}
+	if flag != "" {
+		args = append(args, flag)
+	}
+	args = append(args, situation.operands...)
+	_, _, status := reference.direct(reference.root, args...)
+	taken := status == 0 && (!situation.octopus || flag == "--ff-only" || flag == "--rebase")
+	if situation.reason != "" && taken {
+		t.Fatalf("git %v succeeded; the situation is not the one it names", args)
+	}
+	want := pullState(reference)
+	if !taken {
+		want = before
+	}
+
+	agent := copyHarness(t, seed)
+	agent.approveLocalPaths(false, origin)
+	result := agent.exec(append([]string{"git"}, args...)...)
+	checkPull(t, "agent "+flag, agent, result.err == nil && result.result.Status == 0, taken, before, want)
+	if situation.reason != "" {
+		reject := toolrejection.AsToolReject(result.err)
+		if reject == nil || reject.Data["reason"] != situation.reason {
+			t.Fatalf("agent %s: want the refusal %s, got %v", flag, situation.reason, result.err)
+		}
+	}
+	if !asDen {
+		return
+	}
+	den := copyHarness(t, seed)
+	request := git.PullRequest{Join: join}
+	if len(situation.operands) > 0 {
+		request.Remote = situation.operands[0]
+	}
+	if len(situation.operands) > 1 {
+		request.Ref = situation.operands[1]
+	}
+	err := git.NewManager().PullRef(t.Context(), den.root, request)
+	checkPull(t, "Den "+flag, den, err == nil, taken, before, want)
+	if situation.reason != "" && !strings.Contains(errorText(err), situation.reason) {
+		t.Fatalf("Den %s: want the refusal %s, got %v", flag, situation.reason, err)
+	}
+}
+
+// Diverged sides that nothing decides, or whose setting a pull cannot follow
+// here, are answered with both sides and the commands that decide.
+func TestADivergedPullNamesBothWaysToJoin(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		setting string
+		words   []string
+		branch  string
+	}{
+		"no setting":          {words: []string{"git", "pull"}, branch: "main"},
+		"interactive setting": {setting: "interactive", words: []string{"git", "pull", "origin", "another"}, branch: "another"},
+		"merges setting":      {setting: "merges", words: []string{"git", "pull", "-q"}, branch: "main"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, origin := pullFixture(t)
+			h.write("mine.txt", "mine\n")
+			h.git("add", "mine.txt")
+			h.git("commit", "-q", "-m", "mine")
+			if c.setting != "" {
+				h.git("config", "pull.rebase", c.setting)
+			}
+			before := pullState(h)
+			h.approveLocalPaths(false, origin)
+			result := h.exec(c.words...)
+			result.refused(t, name, "GIT_PULL_DIVERGED")
+			data := toolrejection.AsToolReject(result.err).Data
+			rest := strings.Join(c.words[2:], " ")
+			want := map[string]any{
+				"git_pull_branch": "main", "git_pull_remote": "origin", "git_pull_remote_branch": c.branch,
+				"git_pull_ahead": 1, "git_pull_behind": 1, "git_pull_setting": "",
+				"git_pull_merge_command":  strings.TrimSpace("git pull --no-rebase " + rest),
+				"git_pull_rebase_command": strings.TrimSpace("git pull --rebase " + rest),
+			}
+			if c.setting != "" {
+				want["git_pull_setting"] = "pull.rebase=" + c.setting
+			}
+			if !maps.Equal(data, want) {
+				t.Fatalf("facts %v, want %v", data, want)
+			}
+			if after := pullState(h); after != before {
+				t.Fatalf("the refused pull changed the checkout:\n%s\nwant\n%s", after, before)
+			}
+			for _, key := range []string{"git_pull_merge_command", "git_pull_rebase_command"} {
+				offered := copyHarness(t, h)
+				offered.approveLocalPaths(false, origin)
+				if done := offered.exec(strings.Fields(want[key].(string))...); done.err != nil || done.result.Status != 0 {
+					t.Fatalf("%s: %+v, %v", want[key], done.result, done.err)
 				}
 			}
 		})
