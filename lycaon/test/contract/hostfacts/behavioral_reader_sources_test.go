@@ -340,27 +340,27 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 // listed only to a reader that holds the secret tools.
 func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role prompts.TurnProjection) {
 	t.Helper()
-	const records = `"$db/records.db"`
+	facts := []struct {
+		fact prompts.ReaderScalarKey[string]
+		kind recordrelations.Kind
+	}{
+		{prompts.ReaderFactSessionRecords, recordrelations.SessionKind},
+		{prompts.ReaderFactCoordinationRecords, recordrelations.CoordinationKind},
+		{prompts.ReaderFactSecretRecords, recordrelations.SandboxKind},
+	}
 	for _, withheld := range []recordrelations.Kind{"", recordrelations.SessionKind, recordrelations.CoordinationKind, recordrelations.SandboxKind} {
 		host.DeniedRecordKinds = map[recordrelations.Kind]bool{withheld: true}
 		reader, err := prompts.NewReader(host, role)
 		contractcheck.FailErr(t, "build a reader with withheld records", err)
 		vars, err := prompts.Vars(reader, nil)
 		contractcheck.FailErr(t, "read its facts", err)
-		session, coordination, secrets := records, records, ""
-		if role.ProfileID == prompts.CoordinatorProfileID && withheld != recordrelations.SandboxKind {
-			secrets = records
+		for _, f := range facts {
+			want := `"$db/records.db"`
+			if f.kind == withheld || f.kind == recordrelations.SandboxKind && role.ProfileID != prompts.CoordinatorProfileID {
+				want = ""
+			}
+			assertScalar(t, fmt.Sprintf("%s without %q records", role.ProfileID, withheld), vars, f.fact, want)
 		}
-		switch withheld {
-		case recordrelations.SessionKind:
-			session = ""
-		case recordrelations.CoordinationKind:
-			coordination = ""
-		}
-		label := fmt.Sprintf("%s without %q records", role.ProfileID, withheld)
-		assertScalar(t, label, vars, prompts.ReaderFactSessionRecords, session)
-		assertScalar(t, label, vars, prompts.ReaderFactCoordinationRecords, coordination)
-		assertScalar(t, label, vars, prompts.ReaderFactSecretRecords, secrets)
 	}
 }
 
