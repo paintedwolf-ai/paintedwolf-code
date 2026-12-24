@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -109,6 +110,9 @@ func TestOneStatementRenamesTogether(t *testing.T) {
 				out, ok := r.query(t, tool, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Next'||d.name FROM definitions d CROSS JOIN snapshot s WHERE d.name IN ('Caller','Callee')")
 				if ok != safe {
 					t.Fatalf("accepted=%t: %s", ok, out)
+				}
+				if tool == "command" && !safe && !strings.Contains(out, policycode.CommandEditRequestRefused.String()) {
+					t.Fatalf("a refused edit request is not named as one: %s", out)
 				}
 				if got := readSource(t, source); got != want {
 					t.Fatalf("source is %q, want %q", got, want)

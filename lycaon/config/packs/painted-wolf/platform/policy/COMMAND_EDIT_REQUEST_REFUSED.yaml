@@ -1,0 +1,54 @@
+spec_version: "1.0"
+id: COMMAND_EDIT_REQUEST_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_commits, paintedwolf.edit_request_closed, paintedwolf.edit_request_moved_files, paintedwolf.edit_request_plan, paintedwolf.edit_request_stale, paintedwolf.edit_request_unproven, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_EDIT_REQUEST_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Edit request not carried out
+what: The edit request was not carried out, and it changed no file.
+cause: >-
+  {% if paintedwolf.edit_request_stale %}{% if paintedwolf.edit_request_moved_files %}These files changed after the request's rows were read: {{ paintedwolf.edit_request_moved_files }}.{% else %}The source changed after the request's rows were read.{% endif %}{% else %}{% if paintedwolf.edit_request_unproven %}The code could not be followed well enough to change every place that must change with it.{% else %}{% if paintedwolf.edit_request_closed %}No plan that is ready to apply has that plan_id and digest.{% else %}The change could not be written.{% endif %}{% endif %}{% endif %}
+why: >-
+  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. Keep them and do not replay them. {% endif %}{% if paintedwolf.edit_request_unproven %}One request changes all of its targets or none.{% else %}A request is carried out only on the source it was written for.{% endif %}
+fix: >-
+  {% if paintedwolf.edit_request_stale %}Read the rows again and write a new request from them.{% else %}{% if paintedwolf.edit_request_plan %}Read `SELECT target_id, state, reason FROM catalog.edit_plans WHERE plan_id = '{{ paintedwolf.edit_request_plan }}'` in the same database.{% else %}Read the request's state and reason in catalog.edit_plans.{% endif %}{% if paintedwolf.edit_request_unproven %} Request the targets marked other_target_refused again without the others, and make the other changes by editing the files.{% else %}{% if paintedwolf.edit_request_closed %} Then write a new request if the change is still missing.{% else %} Make the change by editing the files.{% endif %}{% endif %}{% endif %}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: files-changed
+    vars:
+      tool: command
+      edit_request_stale: true
+      edit_request_plan: "3f1c"
+      edit_request_moved_files: ["src/a.go", "src/b.go"]
+    expect_contains:
+      - "These files changed after the request's rows were read: src/a.go, src/b.go."
+      - "Read the rows again"
+  - id: source-changed
+    vars:
+      tool: command
+      edit_request_stale: true
+      edit_request_plan: "3f1c"
+  - id: unproven
+    vars:
+      tool: command
+      edit_request_unproven: true
+      edit_request_plan: "3f1c"
+      database_commits: 1
+    expect_contains:
+      - "WHERE plan_id = '3f1c'"
+      - "Confirmed database commits in this invocation: 1."
+  - id: plan-closed
+    vars:
+      tool: command
+      edit_request_closed: true
+      edit_request_plan: "3f1c"
+  - id: not-written
+    vars:
+      tool: python

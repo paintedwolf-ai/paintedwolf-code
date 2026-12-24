@@ -32,6 +32,7 @@ const (
 	Stale            ErrorKind = "stale"
 	ReviewDenied     ErrorKind = "review_denied"
 	Admission        ErrorKind = "admission"
+	EditRefused      ErrorKind = "edit_request_refused"
 	Execution        ErrorKind = "execution"
 	Uncertain        ErrorKind = "uncertain"
 	Interrupted      ErrorKind = "interrupted"
@@ -70,6 +71,7 @@ func classify(kind ErrorKind, err error) error {
 // Durable is true only when the terminal outcome has been durably persisted in
 // the review ledger and may be acknowledged out of howl_outbox.
 type IntentOutcomeError struct {
+	// PlanID names the plan whose rows catalog.edit_plans holds.
 	PlanID, State, Reason string
 	MovedSources          []string
 	Durable               bool
@@ -116,6 +118,33 @@ func (e *IntentOutcomeError) Error() string {
 
 func (e *IntentOutcomeError) Unwrap() error { return e.Err }
 
+// EditCause groups the reasons for an edit request that changed nothing by
+// what its author can do next.
+type EditCause string
+
+const (
+	EditSourceMoved EditCause = "source_moved"
+	EditUnproven    EditCause = "unproven"
+	EditPlanClosed  EditCause = "plan_closed"
+	EditUnfinished  EditCause = "unfinished"
+)
+
+// Cause reports why the request changed nothing.
+func (e *IntentOutcomeError) Cause() EditCause {
+	if len(e.MovedSources) > 0 {
+		return EditSourceMoved
+	}
+	switch e.Reason {
+	case "source_changed", "missing_file", "no_target_matched":
+		return EditSourceMoved
+	case "unsafe_rename", "unsafe_retarget", "incomplete_source", "incomplete_recheck", "binding_changed", "invalid_edits":
+		return EditUnproven
+	case "invalid_plan", "plan_already_applying", "plan_already_applied", "plan_already_refused", "plan_already_failed", "plan_already_partial", "plan_already_canceled":
+		return EditPlanClosed
+	}
+	return EditUnfinished
+}
+
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
 func Kind(err error) ErrorKind {
 	if err == nil {
@@ -142,7 +171,7 @@ func Kind(err error) ErrorKind {
 		if outcome.State == "partial" {
 			return Uncertain
 		}
-		return Admission
+		return EditRefused
 	}
 	var wrapped *failure
 	if errors.As(err, &wrapped) {

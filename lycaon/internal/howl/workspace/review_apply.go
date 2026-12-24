@@ -260,7 +260,7 @@ func (r *Reviews) syncApplyReceipt(ctx context.Context, in relation.Intent, targ
 	if applyErr == nil && state == "applied" {
 		return nil
 	}
-	return durableOutcomeError(in.PlanID, rec, applyErr)
+	return durableOutcomeError(in.Apply.PlanID, rec, applyErr)
 }
 
 func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
@@ -276,9 +276,9 @@ func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
 		if claim.receipt.State == "applied" {
 			return nil
 		}
-		return durableOutcomeError(in.PlanID, claim.receipt, nil)
+		return durableOutcomeError(in.Apply.PlanID, claim.receipt, nil)
 	case applyRefusedNow:
-		return durableOutcomeError(in.PlanID, claim.receipt, claim.err)
+		return durableOutcomeError(in.Apply.PlanID, claim.receipt, claim.err)
 	case applyRunClaimed:
 		if r.publish == nil {
 			return ErrUnavailable

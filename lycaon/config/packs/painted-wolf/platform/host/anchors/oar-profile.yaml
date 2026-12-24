@@ -689,6 +689,21 @@ host_facts:
  - name: paintedwolf.database_unknown_name
    type: bool
    diagnostic: true
+ - name: paintedwolf.edit_request_closed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.edit_request_moved_files
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.edit_request_plan
+   type: string
+   diagnostic: true
+ - name: paintedwolf.edit_request_stale
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.edit_request_unproven
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_unresolved_calls
    type: int
    diagnostic: true

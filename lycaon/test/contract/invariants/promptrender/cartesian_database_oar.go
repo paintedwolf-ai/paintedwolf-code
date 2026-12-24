@@ -105,7 +105,41 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			}
 		}
 	}
+	if err := runEditRequestOAR(ctx, s, h, cells, sum); err != nil {
+		return err
+	}
 	return runPythonDatabaseSettlementOAR(ctx, s, h, cells, sum)
+}
+
+// A refused edit request names the plan to read. No call is offered, because
+// the request has to be written again from what the source says now.
+func runEditRequestOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
+	outcomes := []shell.IntentOutcomeError{
+		{PlanID: "plan-1", State: "refused", Reason: "stale_source:source.go", MovedSources: []string{"source.go"}},
+		{PlanID: "plan-1", State: "failed", Reason: "source_changed"},
+		{PlanID: "plan-1", State: "refused", Reason: "unsafe_rename"},
+		{PlanID: "plan-1", State: "refused", Reason: "plan_already_applied"},
+		{PlanID: "plan-1", State: "failed", Reason: "no_publication"},
+		{State: "refused", Reason: "invalid_plan"},
+	}
+	for _, cell := range cells {
+		for _, outcome := range outcomes {
+			for _, committed := range []bool{false, true} {
+				var result shell.Result
+				if committed {
+					result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42}}
+				}
+				rejection := toolhost.DatabaseStop(shell.Kind(&outcome), &outcome, result)
+				obs := h.ObserveRejectedTool(ctx, cell, "command", map[string]any{"command": `sqlite3 "$db/root.db" "INSERT INTO rename_requests SELECT 1"`}, rejection)
+				label := fmt.Sprintf("edit-request/%s/%s/%v/%s", outcome.State, outcome.Reason, committed, cell.Label)
+				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != policycode.CommandEditRequestRefused.String() || obs.Historical == "" || len(obs.NextCalls) != 0 {
+					return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
+				}
+				sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+			}
+		}
+	}
+	return nil
 }
 
 func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {

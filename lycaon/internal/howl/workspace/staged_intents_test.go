@@ -584,7 +584,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	testutil.FailErr(t, "list p2", err)
 	p2 := p2List[0]
 	// Applying superseded p1 must be refused.
-	if _, err := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", p1.Intent.PlanID, p1.Digest)); err == nil || shell.Kind(err) != shell.Admission {
+	if _, err := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", p1.Intent.PlanID, p1.Digest)); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("superseded apply_requests err = %v, want admission refusal", err)
 	}
 	closeReader(t, r3)
@@ -609,7 +609,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a2ID, _, err := applyA2.Outbox()
 	testutil.FailErr(t, "a2 outbox", err)
 	applyA2.PlanID = a2ID
-	if err := h3.reviews.Enqueue(t.Context(), applyA2); err == nil || shell.Kind(err) != shell.Admission {
+	if err := h3.reviews.Enqueue(t.Context(), applyA2); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("contender A2 while A1 claimed must be refused: %v", err)
 	}
 	// Restart and let production reopen discover & resume demonstrably unstarted A1/p2 with ZERO caller resubmission!
@@ -631,7 +631,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a3ID, _, err := applyA3.Outbox()
 	testutil.FailErr(t, "a3 outbox", err)
 	applyA3.PlanID = a3ID
-	if err := h3.reviews.Enqueue(t.Context(), applyA3); err == nil || shell.Kind(err) != shell.Admission {
+	if err := h3.reviews.Enqueue(t.Context(), applyA3); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("independent apply against settled plan err = %v, want admission refusal", err)
 	}
 }
@@ -648,8 +648,8 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	h.src.snapID = "snap-v2"
 	err := r.Commit()
 	var outcome *shell.IntentOutcomeError
-	if !errors.As(err, &outcome) || shell.Kind(err) != shell.Admission {
-		t.Fatalf("moved source commit err = %v (kind=%s), want IntentOutcomeError admission refusal", err, shell.Kind(err))
+	if !errors.As(err, &outcome) || shell.Kind(err) != shell.EditRefused {
+		t.Fatalf("moved source commit err = %v (kind=%s), want a refused edit request", err, shell.Kind(err))
 	}
 	if !slices.Equal(outcome.MovedSources, []string{"main.go"}) {
 		t.Fatalf("outcome.MovedSources = %v, want [main.go]", outcome.MovedSources)
@@ -718,7 +718,7 @@ func TestStagedIntentsTriggerAndUnmatchedRefusal(t *testing.T) {
 		t.Fatal("a trigger made a request")
 	}
 	mustRun(t, r, "DROP TRIGGER tr")
-	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.Admission {
+	if _, err := run(r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'None' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Missing'"); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("unmatched request err = %v, want admission refusal", err)
 	}
 	closeReader(t, r)
@@ -730,7 +730,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	hNoPub := newStagedIntentHarness(t, nil)
 	hNoPub.reviews.publish = nil
 	stNoPub, rNoPub := hNoPub.openStaged(t, "no-pub")
-	if _, err := run(rNoPub, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NoPub' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'"); err == nil || shell.Kind(err) != shell.Admission {
+	if _, err := run(rNoPub, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'NoPub' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'"); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("default request without publisher must fail at execute: %v", err)
 	}
 	closeReader(t, rNoPub)
@@ -743,7 +743,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	directID, _, err := direct.Outbox()
 	testutil.FailErr(t, "direct outbox", err)
 	direct.PlanID = directID
-	if err := hNoPub.reviews.Enqueue(t.Context(), direct); err == nil || shell.Kind(err) != shell.Admission {
+	if err := hNoPub.reviews.Enqueue(t.Context(), direct); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("Reviews.Enqueue must refuse default request with nil publisher: %v", err)
 	}
 
@@ -754,7 +754,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Drifted' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
 	drifted := "package app\nfunc Alpha() {}\nfunc Run() { Alpha() }\n// drifted\n"
 	h.src.setFile(t, "main.go", drifted)
-	if err := r.Commit(); err == nil || shell.Kind(err) != shell.Admission {
+	if err := r.Commit(); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("digest drift commit err = %v, want admission refusal", err)
 	}
 	closeReader(t, r)
@@ -764,7 +764,7 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	if len(plans) != 1 || plans[0].State != "refused" || !slices.Equal(plans[0].MovedSources, []string{"main.go"}) {
 		t.Fatalf("drifted plan = %+v, want refused MovedSources=[main.go]", plans)
 	}
-	if err := h.reviews.Enqueue(t.Context(), plans[0].Intent); err == nil || shell.Kind(err) != shell.Admission {
+	if err := h.reviews.Enqueue(t.Context(), plans[0].Intent); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("replayed refused intent err = %v, want admission refusal", err)
 	}
 
@@ -804,11 +804,11 @@ func TestStagedIntentsFailureSemantics(t *testing.T) {
 	if len(plans2) != 1 || plans2[0].State != "ready" {
 		t.Fatalf("preview plans = %+v", plans2)
 	}
-	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.Admission {
+	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','wrong-digest')", plans2[0].Intent.PlanID)); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("wrong digest apply_requests err = %v, want admission refusal", err)
 	}
 	h2.reviews.publish = nil
-	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans2[0].Intent.PlanID, plans2[0].Digest)); err == nil || shell.Kind(err) != shell.Admission {
+	if _, err := run(r2, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans2[0].Intent.PlanID, plans2[0].Digest)); err == nil || shell.Kind(err) != shell.EditRefused {
 		t.Fatalf("unavailable publisher apply_requests err = %v, want admission refusal", err)
 	}
 	closeReader(t, r2)

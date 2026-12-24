@@ -24,6 +24,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		}
 		return &toolrejection.ToolReject{Code: policycode.CommandDatabaseShapeUnsupported, Data: data, NoFallback: true}
 	}
+	var edit *shell.IntentOutcomeError
+	if reason == shell.EditRefused && errors.As(err, &edit) {
+		return editRequestStop(edit, result)
+	}
 	data := map[string]any{"command": "sqlite3", "database_kind": string(reason), "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
 	var statement *shell.StatementError
 	if errors.As(err, &statement) && statement.Index > 0 {
@@ -54,6 +58,26 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	}
 	code := classifyDatabaseKind(data, reason)
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// editRequestStop explains a rename or retarget request that changed nothing.
+func editRequestStop(edit *shell.IntentOutcomeError, result shell.Result) *toolrejection.ToolReject {
+	data := map[string]any{"command": "sqlite3", "database_commits": int64(len(result.Commits))}
+	if edit.PlanID != "" {
+		data["edit_request_plan"] = edit.PlanID
+	}
+	if len(edit.MovedSources) > 0 {
+		data["edit_request_moved_files"] = slices.Clone(edit.MovedSources)
+	}
+	switch edit.Cause() {
+	case shell.EditSourceMoved:
+		data["edit_request_stale"] = true
+	case shell.EditUnproven:
+		data["edit_request_unproven"] = true
+	case shell.EditPlanClosed:
+		data["edit_request_closed"] = true
+	}
+	return &toolrejection.ToolReject{Code: policycode.CommandEditRequestRefused, Data: data, NoFallback: true}
 }
 
 // noteDatabaseShape records which kind of table change cannot be saved.
@@ -92,6 +116,8 @@ func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind) policycod
 		data["database_limit"] = true
 	case shell.ReviewDenied:
 		data["database_denied"] = true
+	case shell.EditRefused:
+		code = policycode.CommandEditRequestRefused
 	case shell.Admission:
 		data["database_admission"] = true
 	case shell.Execution:

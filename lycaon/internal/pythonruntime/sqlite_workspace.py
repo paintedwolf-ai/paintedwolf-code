@@ -95,6 +95,10 @@ def _raise_host_error(result):
         exc = IntegrityError(err)
         exc.host_code = err
         raise exc
+    if err == "edit_request_refused":
+        exc = OperationalError("The edit request changed no file. Its state and reason are in catalog.edit_plans.")
+        exc.host_code = err
+        raise exc
     if err == "unsupported":
         exc = ProgrammingError(err)
         exc.host_code = err
