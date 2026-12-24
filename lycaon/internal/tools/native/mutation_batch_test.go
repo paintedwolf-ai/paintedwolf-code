@@ -30,7 +30,6 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 		{"move", "moved", "MOVE_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &MoveTool{Boundary: b} }, map[string]any{"moves": []any{map[string]any{"from": "a", "to": "b"}, map[string]any{"from": "missing", "to": "c"}}}},
 		{"delete", "deleted", "DELETE_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &DeleteTool{Boundary: b} }, map[string]any{"paths": []any{"a", "missing"}}},
 		{"chmod", "results", "CHMOD_NOT_FOUND", func(b *sandbox.Boundary) batchMutationTool { return &ChmodTool{Boundary: b} }, map[string]any{"paths": []any{"a", "missing"}, "mode": "755"}},
-		{"mkdir", "created", "MKDIR_FILE_EXISTS", func(b *sandbox.Boundary) batchMutationTool { return &MkdirTool{Boundary: b} }, map[string]any{"paths": []any{"new-dir", "a"}}},
 	}
 	if chownSupported() {
 		cases = append(cases, struct {
@@ -75,12 +74,6 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				if info.Mode().Perm() != 0o755 {
 					t.Fatalf("mode = %o", info.Mode().Perm())
 				}
-			case "mkdir":
-				info, statErr := os.Stat(filepath.Join(root, "new-dir"))
-				testutil.FailErr(t, "stat created directory", statErr)
-				if !info.IsDir() {
-					t.Fatal("created target is not a directory")
-				}
 			case "chown":
 				uid, gid, ownerErr := fileOwnership(filepath.Join(root, "a"))
 				testutil.FailErr(t, "read owner", ownerErr)
@@ -89,6 +82,33 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMkdirReportsDirectoriesCreatedBeforeARefusal(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "a"), []byte("retained"), 0o644))
+	result, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(t.Context(), MkdirInput{Paths: []string{"new-dir", "a"}}, nativefixture.Context(root))
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.MkdirFileExists {
+		t.Fatalf("mkdir over a file = %v", err)
+	}
+	info, statErr := os.Stat(filepath.Join(root, "new-dir"))
+	testutil.FailErr(t, "stat created directory", statErr)
+	if !info.IsDir() || result.Effects != 1 || len(result.Created) != 1 || result.Created[0] != "new-dir" {
+		t.Fatalf("created = %+v", result)
+	}
+}
+
+func TestMkdirRefusesTheSharedTemporaryDirectory(t *testing.T) {
+	project, shared := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", shared)
+	child := filepath.Join(shared, "child")
+	_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(t.Context(), MkdirInput{Paths: []string{child}}, nativefixture.Context(project))
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SurveyPathEscape {
+		t.Fatalf("unexpected refusal: %v", err)
+	}
+	if _, err := os.Lstat(child); !os.IsNotExist(err) {
+		t.Fatalf("refused mkdir changed the shared directory: %v", err)
 	}
 }
 
@@ -138,7 +158,6 @@ func TestSharedTempMutationRefusalsPreserveFile(t *testing.T) {
 		{"move", &MoveTool{Boundary: b}, map[string]any{"moves": []any{map[string]any{"from": "source", "to": path}}}},
 		{"delete", &DeleteTool{Boundary: b}, map[string]any{"paths": []any{path}}},
 		{"chmod", &ChmodTool{Boundary: b}, map[string]any{"paths": []any{path}, "mode": "755"}},
-		{"mkdir", &MkdirTool{Boundary: b}, map[string]any{"paths": []any{filepath.Join(shared, "child")}}},
 		{"restore_version", &RestoreVersionTool{Boundary: b}, map[string]any{"path": path}},
 		{"extract_archive", &ExtractArchiveTool{Boundary: b}, map[string]any{"path": "input.zip", "dest": shared}},
 	} {
