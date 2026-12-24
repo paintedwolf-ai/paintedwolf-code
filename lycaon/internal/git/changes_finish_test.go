@@ -360,13 +360,13 @@ func writeRepositoryState(t *testing.T, out *strings.Builder, name, dir string) 
 	} else {
 		fmt.Fprintln(out, "HEAD detached at", gittest.Run(t, dir, "log", "-1", "--format=%T %s", "HEAD"))
 	}
-	for _, ref := range splitNonEmptyLines(gittest.Run(t, dir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags")) {
+	for _, ref := range strings.Fields(gittest.Run(t, dir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags")) {
 		fmt.Fprintf(out, "%s:\n%s", ref, gittest.Run(t, dir, "log", "--topo-order", "--format=%T %s", ref, "--"))
 	}
-	for _, ref := range splitNonEmptyLines(gittest.Run(t, dir, "for-each-ref", "--format=%(refname)", "refs/stash")) {
+	for _, ref := range strings.Fields(gittest.Run(t, dir, "for-each-ref", "--format=%(refname)", "refs/stash")) {
 		fmt.Fprintf(out, "%s:\n%s", ref, gittest.Run(t, dir, "log", "--walk-reflogs", "--format=%T", ref, "--"))
 	}
-	fmt.Fprintf(out, "bisect refs %d\n", len(splitNonEmptyLines(gittest.Run(t, dir, "for-each-ref", "refs/bisect"))))
+	fmt.Fprintf(out, "bisect refs %d\n", len(strings.Fields(gittest.Run(t, dir, "for-each-ref", "--format=%(refname)", "refs/bisect"))))
 	fmt.Fprintf(out, "index:\n%s", gittest.Run(t, dir, "ls-files", "--stage"))
 	for _, pattern := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-*", "sequencer", "BISECT_*", "worktrees/*", "*.lock"} {
 		found, err := filepath.Glob(filepath.Join(gitDir, pattern))

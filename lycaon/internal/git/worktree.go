@@ -410,14 +410,3 @@ func parseWorktreePorcelainZ(out []byte) []WorktreeEntry {
 	flush()
 	return entries
 }
-
-func splitNonEmptyLines(s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
-}
