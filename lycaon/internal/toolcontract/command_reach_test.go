@@ -91,11 +91,7 @@ func groupFollowsPolicyIdentities(t *testing.T, group string) {
 		t.Fatalf("policy identities by command: %v", err)
 	}
 	for _, name := range programs {
-		denied := identities[name]
-		if len(denied) == 0 {
-			denied = []string{name}
-		}
-		for _, identity := range denied {
+		for _, identity := range policyIdentities(identities, name) {
 			if reachable(map[string]bool{"command": true, ReachCommandDeniedPrefix + identity: true}) {
 				t.Fatalf("denying %s identity %s kept the search reachable", name, identity)
 			}

@@ -144,11 +144,7 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 		if spec.Family == PortablePythonFamily {
 			out.portablePython = append(out.portablePython, spec.Name)
 		}
-		if ids, ok := identities[spec.Name]; ok {
-			out.identities[spec.Name] = ids
-		} else {
-			out.identities[spec.Name] = []string{spec.Name}
-		}
+		out.identities[spec.Name] = policyIdentities(identities, spec.Name)
 		if len(spec.Aliases) > 0 {
 			out.commandAliases[spec.Name] = spec.Aliases
 			for _, alias := range spec.Aliases {
