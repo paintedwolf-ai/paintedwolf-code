@@ -16,12 +16,12 @@ import (
 // Codes, refresh tokens and client secrets travel in the body, which net/http
 // sends again on a 307 or 308.
 func TestTokenRequestsStayAtTheTokenEndpointsOrigin(t *testing.T) {
-	grants := map[string]func(ctx context.Context, client *OAuthClient) error{
-		"authorization_code": func(ctx context.Context, client *OAuthClient) error {
+	grants := map[string]func(ctx context.Context, client *OAuthClient, provider MCPProviderEntry) error{
+		"authorization_code": func(ctx context.Context, client *OAuthClient, _ MCPProviderEntry) error {
 			return client.Complete(ctx, "remote", "", OAuthCompleteRequest{Code: "code", State: "state"})
 		},
-		"refresh_token": func(ctx context.Context, client *OAuthClient) error {
-			_, err := client.RefreshAccessToken(ctx, "remote")
+		"refresh_token": func(ctx context.Context, client *OAuthClient, provider MCPProviderEntry) error {
+			_, err := client.RefreshAccessToken(ctx, provider)
 			return err
 		},
 	}
@@ -45,13 +45,14 @@ func TestTokenRequestsStayAtTheTokenEndpointsOrigin(t *testing.T) {
 					TokenURL: endpoint.URL, Expiry: time.Now().Add(-time.Hour),
 				}
 				testutil.FailErr(t, "save expired credentials", store.Put("remote", saved))
-				client := NewOAuthClient(store, "", nil)
+				client := NewOAuthClient(store, "")
 				client.pending["remote"] = pendingOAuth{
 					ProviderID: "remote", State: "state", ClientID: "client", ClientSecret: "secret",
 					Verifier: "verifier", TokenURL: endpoint.URL, CreatedAt: time.Now(),
+					route: hostRouteFor(t, endpoint.URL),
 				}
 
-				if err := exchange(t.Context(), client); err == nil {
+				if err := exchange(t.Context(), client, MCPProviderEntry{ID: "remote", URL: endpoint.URL + "/mcp"}); err == nil {
 					t.Error("a redirected token request succeeded")
 				}
 				if n := reached.Load(); n != 0 {
@@ -63,4 +64,12 @@ func TestTokenRequestsStayAtTheTokenEndpointsOrigin(t *testing.T) {
 			})
 		}
 	}
+}
+
+// hostRouteFor is the route of a sign-in with the provider at providerURL.
+func hostRouteFor(t *testing.T, providerURL string) *signInRoute {
+	t.Helper()
+	route, err := hostOAuthNetwork().routeFor(t.Context(), providerURL)
+	testutil.FailErr(t, "resolve provider", err)
+	return route
 }

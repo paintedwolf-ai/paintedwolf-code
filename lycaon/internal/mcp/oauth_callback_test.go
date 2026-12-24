@@ -126,7 +126,7 @@ func TestCallbackListenerStopsAfterFirstRedirect(t *testing.T) {
 func TestCallbackListenerRejectsStateMismatch(t *testing.T) {
 	store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
 	testutil.FailErr(t, "open OAuth credentials", err)
-	client := NewOAuthClient(store, "", nil)
+	client := NewOAuthClient(store, "")
 
 	var completed error
 	completedCalled := false
@@ -155,7 +155,7 @@ func TestCallbackListenerRejectsStateMismatch(t *testing.T) {
 func TestPendingOAuthExpires(t *testing.T) {
 	store, err := OpenOAuthTokenStore(credentialstore.Slot{Path: t.TempDir() + "/oauth.yaml", Namespace: credentialstore.NamespaceMCPOAuth, Context: oauthRecordContext})
 	testutil.FailErr(t, "open OAuth credentials", err)
-	client := NewOAuthClient(store, "http://127.0.0.1:1/callback", nil)
+	client := NewOAuthClient(store, "http://127.0.0.1:1/callback")
 
 	now := time.Now()
 	client.now = func() time.Time { return now }
