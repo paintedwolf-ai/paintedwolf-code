@@ -12,8 +12,8 @@ import (
 
 // The runner sends SIGUSR1 before its backstop ends a run, then SIGQUIT for the stacks.
 // When the runner passes both health intervals, a separate process-level goroutine samples
-// live waits on that cadence outside any synctest bubble so advisory writer backpressure
-// can never block terminal SIGUSR1 handling.
+// live waits on that cadence outside any synctest bubble so signal reception is decoupled
+// from advisory sampling (writes still share the underlying output descriptor).
 func init() {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGUSR1)

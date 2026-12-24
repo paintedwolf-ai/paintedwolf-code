@@ -180,7 +180,7 @@ def summary_text(status, waiting, facts):
 
 
 def wait_advisories(status):
-    """Surface active long-lived test waits recorded in each running batch's progress."""
+    """Surface observed long-lived test wait samples recorded in each running batch's progress."""
     for entry in status.get("runs", []):
         if entry.get("state") != "running" or entry.get("kind") != "batch" or not entry.get("directory"):
             continue
@@ -203,10 +203,10 @@ def wait_advisories(status):
                 break
         if not waits:
             continue
-        latest = waits[-1]
+        sample = waits[0]
         advisory(entry, "long_lived_wait",
-                 f"{plural(len(waits), 'long-lived wait')} active "
-                 f"(latest: {latest.get('package', '')} {latest.get('test', '')}: {latest.get('step', '')})",
+                 f"{plural(len(waits), 'long-lived wait sample')} observed "
+                 f"(including {sample.get('package', '')} {sample.get('test', '')}: {sample.get('step', '')})",
                  waits=waits)
 
 

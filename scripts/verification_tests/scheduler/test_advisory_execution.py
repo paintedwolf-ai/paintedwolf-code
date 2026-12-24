@@ -365,6 +365,19 @@ class WaitAdvisoryTests(unittest.TestCase):
         emitted = flood.feed(line * 20)
         self.assertEqual(len(emitted), 4)
 
+        # Deeply nested JSON under MAX_LINE_BYTES must drop cleanly without crashing supervision.
+        deep_nested = b"wait advisory: " + (b"[" * 2000) + (b"]" * 2000) + b"\n"
+        self.assertLess(len(deep_nested), wait_advisory.MAX_LINE_BYTES)
+        valid_after = (
+            b'wait advisory: {"type":"wait_advisory","id":9,'
+            b'"test":"TestAfterMalformed","step":"session_idle_publication"}\n'
+        )
+        malformed_scanner = wait_advisory.StreamScanner()
+        recovered = malformed_scanner.feed(deep_nested + valid_after) + malformed_scanner.finish()
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual((recovered[0]["wait_id"], recovered[0]["test"], recovered[0]["step"]),
+                         (9, "TestAfterMalformed", "session_idle_publication"))
+
     def test_long_lived_wait_surfaces_in_advisories_without_changing_admission(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -389,6 +402,9 @@ class WaitAdvisoryTests(unittest.TestCase):
             self.assertEqual(len(found), 1)
             self.assertEqual(found[0]["action"], "none")
             self.assertEqual(found[0]["waits"], [record])
+            self.assertIn("observed", found[0]["summary"])
+            self.assertNotIn("active", found[0]["summary"])
+            self.assertNotIn("latest", found[0]["summary"])
             self.assertEqual(entry["state"], "running")
 
 

@@ -74,7 +74,7 @@ def parse_line(raw_line):
         return None
     try:
         payload = json.loads(text[len(PREFIX):])
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or payload.get("type") != RECORD_TYPE:
         return None
