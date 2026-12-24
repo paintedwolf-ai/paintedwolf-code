@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -128,7 +127,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	}
 	host.SessionMode = string(sessionMode)
 	if turn.Declared && host.RecordsDatabase == "" {
-		host.RecordsDatabase = workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)
+		host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 	}
 	resolved := turn
 	resolved.ProfileID, resolved.SurfaceID, resolved.Plan, resolved.Offered = profileID, surfaceID, plan, offeredNames

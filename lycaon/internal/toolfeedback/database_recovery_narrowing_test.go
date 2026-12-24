@@ -51,7 +51,7 @@ func newDatabaseRecoveryNarrowingFixture(t *testing.T) (context.Context, *toolre
 		id := fmt.Sprintf("w%d", i)
 		roots = append(roots, workspace.Root{ID: id, Label: id, Variable: id, Authority: "one", Visible: true})
 		if i < toolrejection.DatabaseVisibleCap {
-			wantRoots = append(wantRoots, workspace.QuotedOperand("db", id+".db"))
+			wantRoots = append(wantRoots, recordrelations.QuotedOperand("db", id+".db"))
 		}
 	}
 	dir := filepath.Join(t.TempDir(), "private")
@@ -188,7 +188,7 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 		Code: policycode.CommandDatabaseOperandProtected,
 		Data: map[string]any{"database_raw_read": true},
 		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
-			return toolrejection.DatabaseRecovery{Discovery: workspace.QuotedOperand("db", "w0.db"), Namespace: workspace.QuotedNamespace("db"), Visible: wantRoots, Python: true}, true
+			return toolrejection.DatabaseRecovery{Discovery: recordrelations.QuotedOperand("db", "w0.db"), Namespace: workspace.QuotedNamespace("db"), Visible: wantRoots, Python: true}, true
 		},
 	}
 	pyGC := oar.NewGuardContext()
@@ -236,9 +236,9 @@ func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 		Data: map[string]any{"database_raw_read": true},
 		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 			return toolrejection.DatabaseRecovery{
-				Discovery: workspace.QuotedOperand("db", "w0.db"),
+				Discovery: recordrelations.QuotedOperand("db", "w0.db"),
 				Namespace: workspace.QuotedNamespace("db"),
-				Visible:   []string{workspace.QuotedOperand("db", "w0.db")},
+				Visible:   []string{recordrelations.QuotedOperand("db", "w0.db")},
 				Python:    true,
 			}, true
 		},
@@ -272,7 +272,7 @@ func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 // database facts independently of ordinary output save permission.
 func TestDatabaseRecoveryWritableSQLIndependentOfSave(t *testing.T) {
 	ctx := sandbox.WithSessionID(t.Context(), "s1")
-	w0 := workspace.QuotedOperand("db", "w0.db")
+	w0 := recordrelations.QuotedOperand("db", "w0.db")
 	reject := &toolrejection.ToolReject{
 		Code: policycode.CommandDatabaseOperandProtected,
 		Data: map[string]any{"database_raw_read": true},

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -135,7 +136,7 @@ func databaseRecoveryClass(ctx context.Context, cell oarproducers.AuthCell, fact
 }
 
 func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, redirect databaseRedirect, facts toolrejection.DatabaseRecovery, visibleCount int, sum *CartesianSummary) error {
-	hidden := workspace.QuotedOperand("db", "hidden-label.db")
+	hidden := recordrelations.QuotedOperand("db", "hidden-label.db")
 	rejection := &toolrejection.ToolReject{Code: redirect.code, NoFallback: true, Data: map[string]any{"path": "@db/hidden-label.db", "database_discovery": hidden}}
 	if redirect.access != "" {
 		rejection.Data[string(redirect.access)] = true
@@ -211,7 +212,7 @@ func databaseRecoveryFacts(count int, save, writable, python bool) toolrejection
 		Python:    python && count > 0,
 	}
 	for i := range count {
-		operand := workspace.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
+		operand := recordrelations.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
 		if i == 0 {
 			operand = visibleDatabase
 		}

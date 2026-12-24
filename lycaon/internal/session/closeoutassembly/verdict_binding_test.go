@@ -85,6 +85,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		Reason:       "transformed",
 		RecordID:     "m1",
 		Database:     `"$db/records.db"`,
+		Query:        citedQuery,
 		ProgramID:    "prog-1",
 		Turn:         1,
 	})

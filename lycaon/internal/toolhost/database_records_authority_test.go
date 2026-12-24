@@ -104,7 +104,7 @@ func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
 		t.Fatalf("broker concrete type = %T, want %T (wrapper stripped concrete broker interfaces)", broker, rawBroker)
 	}
 
-	lease, err := broker.Open(ctx, filepath.Join(projectpaths.DatabaseDir(tc), workspace.RecordsName), true)
+	lease, err := broker.Open(ctx, filepath.Join(projectpaths.DatabaseDir(tc), recordrelations.RecordsName), true)
 	testutil.FailErr(t, "open records lease", err)
 	defer func() { _ = lease.Close() }()
 	if lease.Reach == nil {
