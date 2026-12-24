@@ -237,9 +237,9 @@ func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
 		"cat page.txt >> local.txt\ngit restore local.txt":                                     {"local.txt": local},
 		"cat page.txt >> local.txt; git commit -qa -m page\ngit show HEAD:local.txt > new.txt": {"new.txt": pageURL},
 		"cat page.txt >> local.txt; git stash -q\ngit stash pop -q":                            {"local.txt": pageURL},
-		"cat page.txt >> local.txt; git commit -qa -m page; git worktree add -q \"$scratch/new\"\necho edited > \"$scratch/new/local.txt\"; git -C \"$scratch/new\" restore local.txt": {"@scratch/new/local.txt": pageURL, "@scratch/new/sub/page.txt": pageURL},
+		"cat page.txt >> local.txt; git commit -qa -m page; git worktree add \"$scratch/new\"\necho edited > \"$scratch/new/local.txt\"; git -C \"$scratch/new\" restore local.txt": {"@scratch/new/local.txt": pageURL, "@scratch/new/sub/page.txt": pageURL},
 		"cat page.txt >> local.txt; git commit -qa -m page; git checkout -q --detach HEAD^":                                                                                            {"local.txt": pageURL},
-		`git worktree add -q "$scratch/new"`: {"@scratch/new/local.txt": local},
+		`git worktree add "$scratch/new"`: {"@scratch/new/local.txt": local},
 	} {
 		t.Run(source, func(t *testing.T) {
 			f := originFixture(t)
