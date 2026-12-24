@@ -347,6 +347,9 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 		Boundary bool   `json:"boundary"`
 	}{Reason: reason, Boundary: appendBoundary}
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, "cancel", payload); err != nil || ok {
+		if err == nil {
+			m.Cleanup.Converge(ctx)
+		}
 		return replayed, err
 	}
 	run, err := m.Runs.Get(ctx, runID)
@@ -360,6 +363,8 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 		return nil, err
 	}
 	if run.Status == api.WorkflowRunStatusCanceled {
+		// The first cancel may still owe a part of its cleanup.
+		m.Cleanup.Converge(ctx)
 		return run, nil
 	}
 	if run.Status.IsTerminal() && run.Status != api.WorkflowRunStatusCanceled {
