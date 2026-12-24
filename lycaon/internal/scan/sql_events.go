@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -76,6 +78,15 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 			LongRunningAt:  scan.LongRunningAt,
 			LongRunning:    scan.LongRunning,
 		})
+}
+
+// settleScanTx publishes a scan that has just ended and records that the sessions
+// bound to it have not been shown its result.
+func (s *transactions) settleScanTx(ctx context.Context, tx *sql.Tx, id string) error {
+	if err := owedresults.OpenScanTx(ctx, tx, id, time.Now().UTC()); err != nil {
+		return err
+	}
+	return s.emitScanTx(ctx, tx, id)
 }
 
 // recordScanTaskTx records the scan's progress for the sessions bound to it,

@@ -23,6 +23,9 @@ type RetentionOptions struct {
 // PruneSettledEventsTx deletes settled event_log_audience and visible sequence
 // rows for sessionID in the current active ledger epoch beyond the retention
 // bound, and removes orphaned event_log rows no session still references.
+//
+// A result the session has not been shown pins every event of its task,
+// whatever the session may currently see.
 func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opts RetentionOptions) (int64, error) {
 	if tx == nil {
 		return 0, errors.New("questionledgers: transaction required")
@@ -58,7 +61,13 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 		           LEFT JOIN worker_result_dispositions disp ON disp.result_id = r.id
 		           WHERE r.worker_job_id = e.task_id
 		             AND disp.accounted_at IS NULL
-		       ) AS unaccounted_result
+		       ) AS unaccounted_result,
+		       EXISTS (
+		           SELECT 1 FROM owed_results o
+		           WHERE o.session_id = a.session_id
+		             AND o.source_id = e.task_id
+		             AND o.closed_at IS NULL
+		       ) AS owed
 		FROM event_log_audience a
 		JOIN event_log e ON e.global_seq = a.global_seq
 		WHERE a.session_id = ? AND e.epoch = ?
@@ -74,12 +83,12 @@ func PruneSettledEventsTx(ctx context.Context, tx *sql.Tx, sessionID string, opt
 	for rows.Next() {
 		var globalSeq int64
 		var kind, reqID string
-		var isVerif, auditRef, openDec, unaccounted int
-		if err := rows.Scan(&globalSeq, &kind, &reqID, &isVerif, &auditRef, &openDec, &unaccounted); err != nil {
+		var isVerif, auditRef, openDec, unaccounted, owed int
+		if err := rows.Scan(&globalSeq, &kind, &reqID, &isVerif, &auditRef, &openDec, &unaccounted, &owed); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("scan retention candidate: %w", err)
 		}
-		if isVerif != 0 || auditRef != 0 || openDec != 0 || opts.PinnedGlobalSeqs[globalSeq] {
+		if isVerif != 0 || auditRef != 0 || openDec != 0 || owed != 0 || opts.PinnedGlobalSeqs[globalSeq] {
 			continue
 		}
 		if unaccounted != 0 && (kind == "worker_finished" || kind == "result_published" || kind == "scan_finished") {

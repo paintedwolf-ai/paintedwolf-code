@@ -394,13 +394,6 @@ const (
 	MessageReferenceKindSearchHit      MessageReferenceKind = "search_hit"
 )
 
-// WorkerResultRef binds a result to its winning job claim.
-type WorkerResultRef struct {
-	JobID    string `json:"job_id"`
-	ResultID string `json:"result_id"`
-	Attempt  int    `json:"attempt"`
-}
-
 type Message struct {
 	ID        string           `json:"id"`
 	Role      MessageRole      `json:"role"`

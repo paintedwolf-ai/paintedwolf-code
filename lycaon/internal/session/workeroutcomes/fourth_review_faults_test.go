@@ -240,43 +240,6 @@ func TestFourthReview_EarlierPartOverlayCountsAfterWorkerFinishes(t *testing.T) 
 	}
 }
 
-// I23 / D20 (Fourth-review fault 8): A finished write worker wakes the
-// coordinator even while a sibling worker is still running.
-func TestFourthReview_FinishedWriteWorkerWakesWithSiblingRunning(t *testing.T) {
-	ctx := context.Background()
-	writeScope := &api.TaskScope{Mode: api.TaskScopeModeWrite}
-	ledger := &fakeCycleLedger{
-		tasks: map[string]*api.WorkerTask{
-			"write-done": {
-				ID:              "write-done",
-				ProjectID:       "p1",
-				ParentSessionID: "parent-1",
-				WorkerRecordID:  "w-1",
-				Round:           1,
-				Status:          api.WorkerStatusComplete,
-				Scope:           writeScope,
-				Result: &api.WorkerResult{
-					Status:           string(api.WorkerSummaryStatusComplete),
-					CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-				},
-			},
-			"sibling-running": {
-				ID:              "sibling-running",
-				ProjectID:       "p1",
-				ParentSessionID: "parent-1",
-				WorkerRecordID:  "w-2",
-				Round:           1,
-				Status:          api.WorkerStatusRunning,
-				Scope:           writeScope,
-			},
-		},
-	}
-	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: ledger})
-	if !state.ShouldNudge(ctx, "parent-1", "p1", "write-done") {
-		t.Fatal("ShouldNudge = false, want true when write worker finishes while sibling is running")
-	}
-}
-
 // Decision 064: WorkersNeedingCoordinatorNames exposes worker names (not just
 // a count) so host advice such as send_on names workers from WC07's derivation.
 func TestDecision064_WorkersNeedingCoordinatorNames(t *testing.T) {

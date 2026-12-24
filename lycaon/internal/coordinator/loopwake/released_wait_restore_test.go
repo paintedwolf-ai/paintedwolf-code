@@ -14,7 +14,6 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -41,6 +40,8 @@ type releasedWait struct {
 
 // restoredHost holds the host facts a restored wait is evaluated against.
 type restoredHost struct {
+	t         *testing.T
+	owed      *owedLedger
 	mu        sync.Mutex
 	idle      map[string]bool
 	overlay   map[string]bool
@@ -71,8 +72,8 @@ func (h *restoredHost) deliveries(sessionID string) []string {
 	return append([]string(nil), h.delivered[sessionID]...)
 }
 
-func workerFinished(loop *LoopEngine, _ *restoredHost, sessionID string) {
-	loop.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), sessionID, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+func workerFinished(loop *LoopEngine, host *restoredHost, sessionID string) {
+	host.owed.finish(host.t, loop, sessionID, finishedWorker("job-1"))
 }
 
 func releasedWaits(httpURL string, httpPort, port int) []releasedWait {
@@ -90,8 +91,8 @@ func releasedWaits(httpURL string, httpPort, port int) []releasedWait {
 				workerFinished(loop, host, sessionID)
 			}},
 		{name: "scan", status: "armed", deadline: later, conditions: `[{"kind":"scan_done"}]`, kind: "scan_done",
-			end: func(loop *LoopEngine, _ *restoredHost, sessionID string) {
-				loop.Nudges.NudgeScanFinished(context.Background(), sessionID, "scan-1", anchor.Envelope{ScanID: "scan-1", ScanStatus: "complete"})
+			end: func(loop *LoopEngine, host *restoredHost, sessionID string) {
+				host.owed.finish(host.t, loop, sessionID, finishedScan("scan-1"))
 			}},
 		{name: "command lost with its host", status: "armed", deadline: later, untilComplete: true,
 			conditions: `[{"kind":"process_done","handles":["command-1"]}]`, kind: "process_done"},
@@ -172,6 +173,7 @@ func restartOn(t *testing.T, store *awaitstore.Store, host *restoredHost, sessio
 		host.record(in.SessionID, "prompt:"+string(in.Wake))
 		return &promptresult.Result{}, nil
 	}
+	host.owed = trackOwed(&deps)
 	loop.SetDeps(deps)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() {
@@ -207,7 +209,7 @@ func TestReleasedWaitsResumeOnceAfterUpgrade(t *testing.T) {
 			database := testdbfixture.OpenPath(t, path)
 
 			store := &awaitstore.Store{DB: database}
-			host := &restoredHost{idle: map[string]bool{}, overlay: map[string]bool{}, delivered: map[string][]string{}}
+			host := &restoredHost{t: t, idle: map[string]bool{}, overlay: map[string]bool{}, delivered: map[string][]string{}}
 			loop := restartOn(t, store, host, len(waits))
 			for i, w := range waits {
 				id := releasedSession(i)

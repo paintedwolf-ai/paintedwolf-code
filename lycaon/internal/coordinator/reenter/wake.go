@@ -14,10 +14,9 @@ type CoordinatorNudger interface {
 	Nudge(ctx context.Context, sessionID string, wake, inform anchor.ID, legID string, env anchor.Envelope) *actionoutcome.Ticket
 }
 
-// NudgeOnManifestReenter schedules a leg-finished loop wake for same-phase manifest re-enter
-// when on_reenter declares reenter_leg without worker-task-finished inject_kick.
-// worker-task-finished inject is kick-only (PhaseReenterHook); SessionOutcomeBridge schedules
-// the coordinator wake via ShouldNudgeAfterWorkerTask.
+// NudgeOnManifestReenter wakes the coordinator for a same-phase re-enter that
+// declares reenter_leg. The turn shows the finished leg from its owed row. A
+// phase that injects worker-task-finished is woken by that row alone.
 func NudgeOnManifestReenter(
 	ctx context.Context,
 	n CoordinatorNudger,
@@ -36,5 +35,5 @@ func NudgeOnManifestReenter(
 	if hasDef && anchor.SameInform(def.OnReenter.InjectKick, anchor.WorkerTaskFinished) {
 		return
 	}
-	_ = n.Nudge(ctx, sessionID, anchor.LegFinished, anchor.LegFinished, legID, anchor.Envelope{})
+	_ = n.Nudge(ctx, sessionID, anchor.LegFinished, "", legID, anchor.Envelope{})
 }

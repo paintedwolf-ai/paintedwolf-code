@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -956,11 +955,9 @@ type roundsOutcomeBridgeHarness struct {
 	order        []string
 	projected    map[string]int
 	proofs       map[string]int
-	wakes        map[string]int
 	terminals    map[string]int
 	armed        []string
 	failProofFor map[string]error
-	shouldNudge  bool
 }
 
 func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
@@ -968,24 +965,22 @@ func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
 		queue:        q,
 		projected:    map[string]int{},
 		proofs:       map[string]int{},
-		wakes:        map[string]int{},
 		terminals:    map[string]int{},
 		failProofFor: map[string]error{},
-		shouldNudge:  true,
 	}
 }
 
-func (h *roundsOutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (h *roundsOutcomeBridgeHarness) TaskByID(_ context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
 	task, ok := h.queue.reads.Get(jobID)
 	if !ok || task == nil {
-		return workeroutcomes.SummaryInput{}, false
+		return workeroutcomes.SummaryInput{}, false, nil
 	}
 	return workeroutcomes.SummaryInput{
 		JobID:           task.ID,
 		ParentSessionID: task.ParentSessionID,
 		ProjectID:       task.ProjectID,
 		AgentType:       task.AgentType,
-	}, true
+	}, true, nil
 }
 
 func (h *roundsOutcomeBridgeHarness) ProjectResult(_ context.Context, in workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
@@ -1016,28 +1011,10 @@ func (h *roundsOutcomeBridgeHarness) RecordTerminalProof(_ context.Context, _ st
 	return nil
 }
 
-func (h *roundsOutcomeBridgeHarness) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
-
-func (h *roundsOutcomeBridgeHarness) ShouldNudge(context.Context, string, string, string) bool {
-	return h.shouldNudge
-}
-
-func (h *roundsOutcomeBridgeHarness) AfterTerminal(_ context.Context, _ string, jobID string, _ anchor.Envelope) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.wakes[jobID]++
-	h.order = append(h.order, "wake:"+jobID)
-}
-
 func (h *roundsOutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.terminals[jobID]++
-}
-
-func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
 }
 
 func (h *roundsOutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
@@ -1052,9 +1029,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	harness := roundsNewOutcomeBridgeHarness(q)
 	bridge := &SessionOutcomeBridge{
 		Workers: harness,
-		Loop:    harness,
 		Results: harness,
-		State:   harness,
 		Closure: harness,
 	}
 
@@ -1075,7 +1050,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 			Brief: fmt.Sprintf("fanout worker %d", i),
 		})
 	}
-	// Inject one transient terminal-proof failure on job 0 to verify deferred wake + single retry delivery.
+	// Inject one transient terminal-proof failure on job 0 to verify deferred, single retry delivery.
 	harness.mu.Lock()
 	harness.failProofFor[jobIDs[0]] = errors.New("transient proof conflict")
 	harness.mu.Unlock()
@@ -1094,13 +1069,13 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		t.Fatalf("pending outcomes = %+v, want only %s", pending, jobIDs[0])
 	}
 	harness.mu.Lock()
-	if harness.wakes[jobIDs[0]] != 0 {
+	if harness.terminals[jobIDs[0]] != 0 {
 		harness.mu.Unlock()
-		t.Fatalf("job 0 woke parent %d times despite failed proof", harness.wakes[jobIDs[0]])
+		t.Fatalf("job 0 reached its parent %d times despite failed proof", harness.terminals[jobIDs[0]])
 	}
 	harness.mu.Unlock()
 
-	// Retry delivery via DeliverPending: job 0 now succeeds and wakes parent exactly once.
+	// Retry delivery via DeliverPending: job 0 now succeeds and reaches its parent exactly once.
 	testutil.FailErr(t, "DeliverPending retry", poller.Outcomes.DeliverPending(t.Context()))
 	pending, err = q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending after retry", err)
@@ -1108,7 +1083,7 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		t.Fatalf("pending outcomes after retry = %d, want 0", len(pending))
 	}
 
-	// Re-running DeliverPending is strictly idempotent (0 extra wakes/projections/proofs).
+	// Re-running DeliverPending is strictly idempotent (0 extra notices/projections/proofs).
 	testutil.FailErr(t, "DeliverPending idempotent pass", poller.Outcomes.DeliverPending(t.Context()))
 
 	harness.mu.Lock()
@@ -1121,9 +1096,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		if harness.proofs[id] != 1 {
 			t.Fatalf("job[%d] %s proofs=%d, want 1", i, id, harness.proofs[id])
 		}
-		if harness.wakes[id] != 1 {
-			t.Fatalf("job[%d] %s wakes=%d, want 1", i, id, harness.wakes[id])
-		}
 		if harness.terminals[id] != 1 {
 			t.Fatalf("job[%d] %s terminal notices=%d, want 1", i, id, harness.terminals[id])
 		}
@@ -1132,12 +1104,12 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		t.Fatalf("armed progress closures = %d, want %d", len(harness.armed), fanoutWidth)
 	}
 
-	// Explicit context.Canceled failure projects failure + proof without waking the coordinator.
-	cancelJobID := roundsEnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel no wake"})
+	// Explicit context.Canceled failure still projects its proof.
+	cancelJobID := roundsEnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel"})
 	harness.mu.Unlock()
 	testutil.FailErr(t, "OnWorkerFailed canceled", bridge.OnWorkerFailed(t.Context(), cancelJobID, context.Canceled))
 	harness.mu.Lock()
-	if harness.proofs[cancelJobID] != 1 || harness.wakes[cancelJobID] != 0 {
-		t.Fatalf("explicit cancel job proofs=%d wakes=%d, want 1 and 0", harness.proofs[cancelJobID], harness.wakes[cancelJobID])
+	if harness.proofs[cancelJobID] != 1 {
+		t.Fatalf("explicit cancel job proofs=%d, want 1", harness.proofs[cancelJobID])
 	}
 }

@@ -155,7 +155,7 @@ func TestRenderContextErrorsPropagateAndSkipCleanly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, signals := newRenderContextErrorHarness(t, tc.sessions, tc.transcripts, tc.frame, tc.reader)
 
-			err := svc.DeliverPending(t.Context(), "sess-1")
+			err := svc.DeliverPending(t.Context(), "sess-1", nil)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("DeliverPending err = %v, want %v", err, tc.wantErr)

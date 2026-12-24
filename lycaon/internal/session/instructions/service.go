@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
@@ -36,14 +37,18 @@ type WorkflowRuns interface {
 
 type IntentBoundary interface{ NoteUserIntentBoundary(string) }
 
+// DeliverGuidance records what the host tells the turn, leaving out the owed
+// results the turn's own text shows.
+type DeliverGuidance func(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) error
+
 // Service records user instructions and advances only their explicit boundaries.
 type Service struct {
 	sessionStore     Sessions
 	transcriptStore  Transcript
 	transcript       *transcript.Service
 	captures         *checkpointcontrol.Capture
-	deliverKicks     func(context.Context, string) error
-	waitEnds         func(context.Context, string) []string
+	deliverKicks     DeliverGuidance
+	waitEnds         func(context.Context, string) []WaitEnd
 	progress         progress.Store
 	workflows        *WorkflowDomains
 	review           ReviewCheckpointer
@@ -51,7 +56,7 @@ type Service struct {
 	clearWatchFence  func(context.Context, string) error
 }
 
-func New(sessionStore Sessions, transcriptStore Transcript, transcript *transcript.Service, captures *checkpointcontrol.Capture, deliver func(context.Context, string) error) *Service {
+func New(sessionStore Sessions, transcriptStore Transcript, transcript *transcript.Service, captures *checkpointcontrol.Capture, deliver DeliverGuidance) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, transcript: transcript, captures: captures, deliverKicks: deliver}
 }
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)           { m.workflows = workflow }

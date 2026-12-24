@@ -40,7 +40,12 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 		}
 		var won bool
 		var err error
-		if task.Attempt < maxWorkerExecutionAttempts {
+		lostAgain, lostErr := queue.TurnLostAgain(ctx, id)
+		if lostErr != nil {
+			errs = append(errs, fmt.Errorf("recover worker %s claim: %w", id, lostErr))
+			continue
+		}
+		if task.Attempt < maxWorkerExecutionAttempts && !lostAgain {
 			won, err = queue.Retry(ctx, task, errors.New(workerClaimExpiredError))
 		} else {
 			won, err = queue.Fail(ctx, task, errors.New(workerClaimExpiredError))

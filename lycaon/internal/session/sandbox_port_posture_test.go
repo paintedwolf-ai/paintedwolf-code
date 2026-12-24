@@ -571,10 +571,10 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 		if !errors.Is(err, provider) || failures != attempt {
 			t.Fatalf("explicit attempt %d: failures=%d error=%v", attempt, failures, err)
 		}
-		status, err := st.Turns.LatestTurnStatus(t.Context(), sess.ID)
+		last, err := st.Turns.LatestTurnState(t.Context(), sess.ID)
 		testutil.FailErr(t, "read failed turn", err)
-		if status != store.TurnStatusFailed {
-			t.Fatalf("turn status=%s", status)
+		if last.Status != store.TurnStatusFailed {
+			t.Fatalf("turn status=%s", last.Status)
 		}
 		loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 		loop.Nudges.Nudge(t.Context(), sess.ID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})

@@ -1,5 +1,5 @@
 // Package watchdiag implements opt-in, bounded development runtime diagnostics
-// for wait and watch delivery, presentation claims, report-publication fencing,
+// for wait and watch delivery, report-publication fencing,
 // and session-tree Stop fences. It defaults off, observes immutable typed
 // snapshots asynchronously on a bounded queue, never reads prose, never blocks
 // or alters product execution, and retains only redacted metadata and owning
@@ -32,13 +32,12 @@ const (
 type RuleID string
 
 const (
-	RuleWrongRecipient                 RuleID = "wrong_recipient"
-	RuleDuplicateCommittedDelivery     RuleID = "duplicate_committed_delivery"
-	RuleDuplicateCommittedPresentation RuleID = "duplicate_committed_presentation"
-	RuleTerminalDeliveryBeforeReport   RuleID = "terminal_delivery_before_report"
-	RuleWatchTurnPastStopFence         RuleID = "watch_turn_past_stop_fence"
-	RuleCaptureOverflow                RuleID = "capture_overflow"
-	RuleObservationLoss                RuleID = "observation_loss"
+	RuleWrongRecipient               RuleID = "wrong_recipient"
+	RuleDuplicateCommittedDelivery   RuleID = "duplicate_committed_delivery"
+	RuleTerminalDeliveryBeforeReport RuleID = "terminal_delivery_before_report"
+	RuleWatchTurnPastStopFence       RuleID = "watch_turn_past_stop_fence"
+	RuleCaptureOverflow              RuleID = "capture_overflow"
+	RuleObservationLoss              RuleID = "observation_loss"
 )
 
 // ClockDomain identifies which clock produced a diagnostic input's timestamps.
@@ -110,7 +109,6 @@ type Observation struct {
 	Truncated         bool                   `json:"truncated,omitempty"`
 	IncompleteReason  string                 `json:"incomplete_reason,omitempty"`
 	Deliveries        []DeliveryFact         `json:"deliveries,omitempty"`
-	Presentations     []PresentationFact     `json:"presentations,omitempty"`
 	PublicationPhases []PublicationPhaseFact `json:"publication_phases,omitempty"`
 	StopFence         *StopFenceFact         `json:"stop_fence,omitempty"`
 	AdmittedTurns     []WatchTurnFact        `json:"admitted_turns,omitempty"`
@@ -134,28 +132,6 @@ type DeliveryFact struct {
 	ClockDomain       ClockDomain  `json:"clock_domain,omitempty"`
 	OwningSource      OwningSource `json:"owning_source,omitempty"`
 	EvidenceRef       string       `json:"evidence_ref,omitempty"`
-}
-
-// PresentationFact records one typed presentation claim or replay event.
-type PresentationFact struct {
-	ClaimID             string       `json:"claim_id,omitempty"`
-	WatchID             string       `json:"watch_id,omitempty"`
-	Handle              string       `json:"handle,omitempty"`
-	OccurrenceID        string       `json:"occurrence_id,omitempty"`
-	OwnerSessionID      string       `json:"owner_session_id,omitempty"`
-	OwnerWorkerJobID    string       `json:"owner_worker_job_id,omitempty"`
-	RoutedSessionID     string       `json:"routed_session_id,omitempty"`
-	RoutedWorkerJobID   string       `json:"routed_worker_job_id,omitempty"`
-	Kind                string       `json:"kind,omitempty"`
-	Committed           bool         `json:"committed,omitempty"`
-	IsHistoryReread     bool         `json:"is_history_reread,omitempty"`
-	IsReconnectRepaint  bool         `json:"is_reconnect_repaint,omitempty"`
-	IsLateReceiptLookup bool         `json:"is_late_receipt_lookup,omitempty"`
-	CoalescedFrom       []string     `json:"coalesced_from,omitempty"`
-	TurnID              string       `json:"turn_id,omitempty"`
-	ClockDomain         ClockDomain  `json:"clock_domain,omitempty"`
-	OwningSource        OwningSource `json:"owning_source,omitempty"`
-	EvidenceRef         string       `json:"evidence_ref,omitempty"`
 }
 
 // PublicationPhaseFact records an authoritative report publication phase record

@@ -13,7 +13,7 @@ type SubmissionRepository interface {
 	GetPromptSubmission(ctx context.Context, id string) (*PromptSubmission, error)
 	InterruptPromptSubmissionsBySession(ctx context.Context, sessionID string) error
 	InterruptRunningPromptSubmissionsBySession(ctx context.Context, sessionID string) error
-	ListQueuedUserPromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error)
+	ListRunnablePromptSubmissions(ctx context.Context, sessionID string) ([]PromptSubmission, error)
 	ListUnsettledUserPromptSubmissionIDs(ctx context.Context, sessionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in PromptSubmission) (*PromptSubmission, bool, error)
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)

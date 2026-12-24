@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -9,18 +10,16 @@ import (
 )
 
 func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Message) error {
-	return m.appendMessages(ctx, sessionID, nil, msgs)
+	return m.append(ctx, sessionID, msgs, nil)
 }
 
-func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
-	rows := []api.Message{msg}
-	if err := m.appendMessages(ctx, sessionID, &notice, rows); err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
+// AppendWith appends msgs in one transaction with commit; an error from commit
+// writes neither.
+func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(*sql.Tx) error, msgs ...api.Message) error {
+	return m.append(ctx, sessionID, msgs, commit)
 }
 
-func (m *Service) appendMessages(ctx context.Context, sessionID string, notice *api.WorkerResultRef, msgs []api.Message) error {
+func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, commit func(*sql.Tx) error) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -31,26 +30,20 @@ func (m *Service) appendMessages(ctx context.Context, sessionID string, notice *
 	if err != nil {
 		return err
 	}
-	if notice != nil {
-		var saved api.Message
-		if m.workflows != nil {
-			saved, err = m.workflows.Transcript.StampAndAppendWorkerNotice(ctx, sessionID, stamped[0], *notice)
-		} else {
-			saved, err = m.transcriptStore.AppendWorkerNotice(ctx, sessionID, stamped[0], *notice)
-		}
-		if err != nil {
+	if m.workflows != nil {
+		if err := m.workflows.Transcript.StampMessages(ctx, sessionID, stamped); err != nil {
 			return err
 		}
-		stamped[0] = saved
+	}
+	if commit == nil {
+		err = m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
 	} else {
-		if m.workflows != nil {
-			err = m.workflows.Transcript.StampAndAppendMessages(ctx, sessionID, stamped...)
-		} else {
-			err = m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
-		}
-		if err != nil {
-			return err
-		}
+		err = m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
+			return stamped, commit(tx)
+		})
+	}
+	if err != nil {
+		return err
 	}
 	copy(msgs, stamped)
 	m.PublishAppends(ctx, sessionID, stamped...)

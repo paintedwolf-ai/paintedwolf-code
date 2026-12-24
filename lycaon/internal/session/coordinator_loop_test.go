@@ -57,7 +57,9 @@ func wireImplementConvergenceHooks(t *testing.T, mgr *session.Host, wfMgr *workf
 			return
 		}
 		if id, ok := anchor.ParseID(kickID); ok {
-			mgr.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, mgr.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, ""))
+			env, err := mgr.Workers.Results.EnvelopeForTerminal(ctx, rc.SessionID, "")
+			testutil.FailErr(t, "read the worker's envelope", err)
+			mgr.Coordinator.Guidance.Emit(ctx, rc.SessionID, id, env)
 		}
 	}
 	wfMgr.Publication.OnPhaseAutoAdvanced = func(ctx context.Context, sessionID, runID, previousPhase, newPhase string) {
@@ -610,7 +612,7 @@ func simulateWorkerJobComplete(t *testing.T, mgr *session.Host, q worker.WorkerQ
 	if !won {
 		t.Fatal("completion claim lost")
 	}
-	bridge := &worker.SessionOutcomeBridge{Workers: mgr.Coordinator.Workers, Loop: mgr.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: mgr.Workers.Results, State: mgr.Workers.State, Closure: mgr.Coordinator.ProgressClosure}
+	bridge := &worker.SessionOutcomeBridge{Workers: mgr.Coordinator.Workers, Results: mgr.Workers.Results, Closure: mgr.Coordinator.ProgressClosure}
 	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, jobID, result))
 	testutil.FailErr(t, "acknowledge worker outcome", q.MarkOutcomeDelivered(ctx, jobID))
 	bridge.OnOutcomeDelivered(ctx, *claimed)

@@ -11,11 +11,8 @@ import (
 )
 
 type publicationSessions struct {
-	rows      []api.Message
-	outboxed  bool
-	sessionID string
-	notice    api.WorkerResultRef
-	reject    error
+	rows     []api.Message
+	outboxed bool
 }
 
 func (s *publicationSessions) Get(context.Context, string) (*api.Session, error) {
@@ -25,15 +22,7 @@ func (s *publicationSessions) AppendMessages(_ context.Context, _ string, msgs .
 	s.rows = append(s.rows, msgs...)
 	return nil
 }
-func (s *publicationSessions) AppendWorkerNotice(_ context.Context, id string, msg api.Message, ref api.WorkerResultRef) (api.Message, error) {
-	s.sessionID, s.notice = id, ref
-	if s.reject != nil {
-		return api.Message{}, s.reject
-	}
-	msg.Seq = int64(len(s.rows) + 1)
-	s.rows = append(s.rows, msg)
-	return msg, nil
-}
+
 func (s *publicationSessions) MessageEventsOutboxed() bool { return s.outboxed }
 
 type publicationRuns struct {
@@ -81,32 +70,6 @@ func TestWorkflowStampPreservesExplicitRunAndBoundaryMessages(t *testing.T) {
 	}
 }
 
-func TestWorkerNoticeBindsResultToCommittedWorkflowRow(t *testing.T) {
-	t.Parallel()
-	active := &api.WorkflowRun{ID: "current", SessionID: "parent"}
-	ref := api.WorkerResultRef{JobID: "job", ResultID: "result", Attempt: 2}
-	for _, tc := range []struct {
-		session, explicit, want string
-	}{
-		{active.SessionID, "", active.ID},
-		{active.SessionID, "previous", "previous"},
-		{"other", "", ""},
-	} {
-		store := &publicationSessions{}
-		pub := &Messages{SessionStore: store, TranscriptStore: store, Runs: publicationRuns{active: active}}
-		msg := api.Message{ID: "notice", WorkflowRunID: tc.explicit}
-		saved, err := pub.StampAndAppendWorkerNotice(t.Context(), tc.session, msg, ref)
-		if err != nil || store.sessionID != tc.session || store.notice != ref || len(store.rows) != 1 {
-			t.Fatalf("notice binding for %+v: store=%+v err=%v", tc, store, err)
-		}
-		row := store.rows[0]
-		if row.ID != msg.ID || row.WorkflowRunID != tc.want || saved.ID != row.ID ||
-			saved.WorkflowRunID != row.WorkflowRunID || saved.Seq == 0 || saved.Seq != row.Seq {
-			t.Fatalf("notice for %+v: committed=%+v returned=%+v", tc, row, saved)
-		}
-	}
-}
-
 func TestWorkflowAdmissionFailuresDoNotPublishUnboundRows(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -114,21 +77,10 @@ func TestWorkflowAdmissionFailuresDoNotPublishUnboundRows(t *testing.T) {
 	lookup := errors.New("workflow read failed")
 	pub := &Messages{SessionStore: store, TranscriptStore: store, Runs: publicationRuns{err: lookup}}
 	msg := api.Message{ID: "notice"}
-	ref := api.WorkerResultRef{JobID: "job", ResultID: "result", Attempt: 1}
 	if err := pub.StampAndAppendMessages(ctx, "parent", msg); !errors.Is(err, lookup) {
 		t.Fatalf("batch lookup: %v", err)
 	}
-	if _, err := pub.StampAndAppendWorkerNotice(ctx, "parent", msg, ref); !errors.Is(err, lookup) {
-		t.Fatalf("notice lookup: %v", err)
-	}
-	if len(store.rows) != 0 || store.sessionID != "" {
+	if len(store.rows) != 0 {
 		t.Fatalf("failed lookup reached transcript: %+v", store)
-	}
-
-	pub.Runs = publicationRuns{}
-	store.reject = errors.New("notice no longer pending")
-	saved, err := pub.StampAndAppendWorkerNotice(ctx, "parent", msg, ref)
-	if !errors.Is(err, store.reject) || saved.ID != "" || len(store.rows) != 0 || store.notice != ref {
-		t.Fatalf("rejected result escaped transaction: store=%+v saved=%+v err=%v", store, saved, err)
 	}
 }

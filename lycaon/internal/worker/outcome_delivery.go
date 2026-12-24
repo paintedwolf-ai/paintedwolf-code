@@ -5,29 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SessionOutcomeBridge wakes the session loop after a worker completes or fails.
+// SessionOutcomeBridge projects a settled job for its parent session. The
+// transaction that settled the job already recorded that the parent is owed
+// its result; the parent's turn follows the acknowledgement.
 type SessionOutcomeBridge struct {
 	Workers               WorkerTerminalEvents
-	Loop                  WorkerLegWakes
 	Results               WorkerResultProjection
-	State                 WorkerCycleWakeState
 	Closure               ProgressClosureArm
 	Inner                 OutcomeProjection
 	OnJobSettled          func(ctx context.Context, childSessionID, jobID string) error
-	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
+	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string)
 }
 
-// OnWorkerComplete projects the result before waking its parent.
+// OnWorkerComplete projects the result for its parent.
 func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID string, result api.WorkerResult) error {
 	if b.Results == nil {
 		if b.Inner == nil {
@@ -35,7 +32,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		}
 		return b.Inner.OnWorkerComplete(ctx, jobID, result)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, err := b.Results.TaskByID(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	parentID := strings.TrimSpace(task.ParentSessionID)
 	status := strings.TrimSpace(result.Status)
 	var errs []error
@@ -72,20 +72,17 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	}
 	task.Provenance = result.Provenance
 	standing := task.Standing(status)
-	watchClaimed := false
 	if b.OnWorkerWatchTerminal != nil && !standing.CarriesOn() {
-		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
+		b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
 	}
 	if !standing.StartsCoordinatorTurn() {
 		return errors.Join(errs...)
 	}
-	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
-		b.scheduleParentWake(ctx, task, jobID, status)
-	}
+	b.armClosure(ctx, parentID, jobID, status)
 	return errors.Join(errs...)
 }
 
-// OnWorkerFailed applies the same projection-before-wake ordering.
+// OnWorkerFailed projects a failure for its parent.
 func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string, err error) error {
 	var errs []error
 	if b.Results == nil {
@@ -94,7 +91,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		}
 		return b.Inner.OnWorkerFailed(ctx, jobID, err)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, readErr := b.Results.TaskByID(ctx, jobID)
+	if readErr != nil {
+		return readErr
+	}
 	if !ok {
 		return errors.Join(errs...)
 	}
@@ -121,18 +121,13 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 			return fmt.Errorf("settle worker watches for %s: %w", jobID, settleErr)
 		}
 	}
-	// Explicit cancellation does not wake the coordinator.
 	if !errors.Is(err, context.Canceled) {
 		summary := ""
 		if err != nil {
 			summary = err.Error()
 		}
-		watchClaimed := false
 		if b.OnWorkerWatchTerminal != nil {
-			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
-		}
-		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
-			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
+			b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
 		}
 	}
 	return errors.Join(errs...)
@@ -145,62 +140,20 @@ func (b *SessionOutcomeBridge) OnOutcomeDelivered(ctx context.Context, task api.
 	}
 }
 
-func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task workeroutcomes.SummaryInput, jobID, status string) {
-	parentID := strings.TrimSpace(task.ParentSessionID)
-	if parentID == "" || b.Workers == nil {
-		return
-	}
-	standing := task.Standing(status)
-	if !standing.StartsCoordinatorTurn() {
-		return
-	}
-	if api.WorkerSummaryStatus(status).IsSucceeded() {
+func (b *SessionOutcomeBridge) armClosure(ctx context.Context, parentID, jobID, status string) {
+	if b.Closure != nil && api.WorkerSummaryStatus(status).IsSucceeded() {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
-	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
-		resultID := strings.TrimSpace(task.ResultHandle)
-		if resultID == "" {
-			resultID = strings.TrimSpace(jobID)
-		}
-		b.Loop.NudgeLegFinished(
-			ctx,
-			parentID,
-			time.Now().UTC(),
-			task.LegID,
-			task.Round,
-			resultID,
-			standing == workerstate.StandingComplete,
-		)
-		return
-	}
-	if !api.WorkerResultStatusReactable(status) {
-		return
-	}
-	if !b.State.ShouldNudge(ctx, parentID, task.ProjectID, jobID) {
-		return
-	}
-	env := b.Results.EnvelopeForTerminal(ctx, parentID, jobID)
-	env.WorkerAttempt = task.Attempt
-	b.Workers.AfterTerminal(ctx, parentID, jobID, env)
 }
 
 type WorkerTerminalEvents interface {
 	Terminal(context.Context, string, string)
-	AfterTerminal(context.Context, string, string, anchor.Envelope)
-}
-type WorkerLegWakes interface {
-	NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool)
-}
-
-type WorkerCycleWakeState interface {
-	ShouldNudge(context.Context, string, string, string) bool
 }
 type WorkerResultProjection interface {
-	TaskByID(string) (workeroutcomes.SummaryInput, bool)
+	TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error)
 	ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error)
 	ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error
 	RecordTerminalProof(context.Context, string, string, string) error
-	EnvelopeForTerminal(context.Context, string, string) anchor.Envelope
 }
 type ProgressClosureArm interface {
 	Arm(context.Context, string, string)

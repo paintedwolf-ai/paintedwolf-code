@@ -474,7 +474,7 @@ func stopAndWait(t *testing.T, bg *bgprocess.Registry, handle string, reason bgp
 	}
 }
 
-func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T) {
+func TestCommandCompletionReachesItsWatchOrTheNotice(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
@@ -544,27 +544,6 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 		FinishedAt: now,
 	})
 	if len(f.emitted) != 0 || len(f.dropped) != 1 || f.dropped[0] != "cmd-transfer" {
-		t.Fatalf("expected queued kick dropped on watch claim: emitted=%v dropped=%v", f.emitted, f.dropped)
-	}
-
-	// An already-admitted kick supplies its receipt ID without leaving a second pending notification.
-	_, err = watch.ClaimPresentation(t.Context(), watches, owner, "occ-admitted", watch.ClaimFallbackKick, true, "msg-kick-receipt-1")
-	testutil.FailErr(t, "seed admitted kick", err)
-	recAdmitted, err := watches.Register(t.Context(), watch.RegisterRequest{
-		Owner:      owner,
-		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{"cmd-admitted"}}},
-	})
-	testutil.FailErr(t, "register post-admission watch", err)
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID:  "session",
-		Handle:     "cmd-admitted",
-		OriginTool: "command",
-		RunID:      "occ-admitted",
-		FinishedAt: now,
-	})
-	viewAdmitted, err := watches.Inspect(t.Context(), owner, recAdmitted.Handle)
-	testutil.FailErr(t, "inspect post-admission watch", err)
-	if viewAdmitted.PendingMatches != 0 || len(viewAdmitted.RetainedRefs) != 1 || viewAdmitted.RetainedRefs[0] != "msg-kick-receipt-1" {
-		t.Fatalf("expected admitted receipt attached with 0 pending matches: %+v", viewAdmitted)
+		t.Fatalf("expected queued kick dropped for its watch: emitted=%v dropped=%v", f.emitted, f.dropped)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -40,10 +41,10 @@ func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
 	}
 }
 
-func seedWorkerJob(t *testing.T, store *db.Store, jobID, parentID, childID string) {
+func seedWorkerJob(t *testing.T, database db.DBTX, jobID, parentID, childID string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := store.ExecContext(context.Background(), `
+	_, err := database.ExecContext(context.Background(), `
 		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, status, created_at)
 		VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), 'implementer', '', '', 'running', ?)`,
 		jobID, testdbseed.DefaultProjectID, parentID, childID, now,
@@ -320,6 +321,14 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 		_ = tx.Rollback()
 		testutil.FailErr(t, "append pinned event", err)
 	}
+	// A completion still to be presented keeps the events of its task.
+	seedWorkerJob(t, tx, "job-unpresented", "coord-1", "")
+	unpresented, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind: "worker_finished", TaskID: "job-unpresented", SourceRecordID: "unpresented-1", TaskOutcome: "succeeded",
+	})
+	testutil.FailErr(t, "append unpresented completion", err)
+	testutil.FailErr(t, "open unpresented completion", owedresults.OpenTx(ctx, tx, "coord-1",
+		owedresults.Occurrence{Kind: owedresults.KindWorkerResult, SourceID: "job-unpresented", Attempt: 1}, time.Now()))
 	for i := 0; i < 4; i++ {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: fmt.Sprintf("after-pin-%d", i),
@@ -337,6 +346,11 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	if pinnedStill != 1 {
 		_ = tx.Rollback()
 		t.Fatalf("pinned event global_seq=%d was dropped by pruning", pinnedEv.GlobalSeq)
+	}
+	var unpresentedStill int
+	testutil.FailErr(t, "count unpresented completion", tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, unpresented.GlobalSeq).Scan(&unpresentedStill))
+	if unpresentedStill != 1 {
+		t.Fatal("the completion still to be presented was dropped by pruning")
 	}
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)
@@ -379,13 +393,12 @@ func TestDecisionLogRollbackAtomicity(t *testing.T) {
 	}
 }
 
-func TestDeletingSessionsRemovesTheirEvents(t *testing.T) {
+func TestSessionDeletionLeavesNoOrphanedEvents(t *testing.T) {
 	ctx := context.Background()
 	store := openLedgerTestDB(t)
 	seedSession(t, store, "coord-1", "")
 	seedSession(t, store, "worker-1", "coord-1")
 	seedWorkerJob(t, store, "job-rec", "coord-1", "worker-1")
-
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin tx", err)
 	_, err = questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -99,7 +100,8 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err := q.ClearWorkerOutcomeDelivery(ctx, id); err != nil {
 		return false, settlementOutcome{}, err
 	}
-	if err := withholdUnadmittedOutcome(ctx, q, job, completedAt); err != nil {
+	withheld, err := withholdUnadmittedOutcome(ctx, q, job, completedAt)
+	if err != nil {
 		return false, settlementOutcome{}, err
 	}
 	claimToken := db.StringFromNull(job.ClaimToken)
@@ -163,6 +165,14 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err := q.DeleteWorkerDecisionByJob(ctx, id); err != nil {
 		return false, settlementOutcome{}, err
 	}
+	if err := owedresults.WithdrawQuestionTx(ctx, tx, id); err != nil {
+		return false, settlementOutcome{}, err
+	}
+	if !withheld {
+		if err := openResultTx(ctx, q, tx, id, next); err != nil {
+			return false, settlementOutcome{}, err
+		}
+	}
 	if _, err := q.CancelWorkerWaitLeases(ctx, db.CancelWorkerWaitLeasesParams{
 		UpdatedAt: completedAt, ResolvedAt: sql.NullString{String: completedAt, Valid: true},
 		WorkerJobID: sql.NullString{String: id, Valid: true},
@@ -207,14 +217,14 @@ func recordCancelOwnership(ctx context.Context, q *db.Queries, jobID, completedA
 // withholdUnadmittedOutcome marks a held job's outcome delivered when no round
 // was admitted for it. The operation that queued the job reports why, so the
 // coordinator has no outcome to hear.
-func withholdUnadmittedOutcome(ctx context.Context, q *db.Queries, job db.WorkerJobs, completedAt string) error {
+func withholdUnadmittedOutcome(ctx context.Context, q *db.Queries, job db.WorkerJobs, completedAt string) (withheld bool, err error) {
 	if api.WorkerStatus(job.Status) != api.WorkerStatusHeld {
-		return nil
+		return false, nil
 	}
 	if _, err := q.GetWorkerRoundByJob(ctx, job.ID); !db.IsNoRows(err) {
-		return err
+		return false, err
 	}
-	return q.MarkWorkerOutcomeDelivered(ctx, db.MarkWorkerOutcomeDeliveredParams{WorkerJobID: job.ID, DeliveredAt: completedAt})
+	return true, q.MarkWorkerOutcomeDelivered(ctx, db.MarkWorkerOutcomeDeliveredParams{WorkerJobID: job.ID, DeliveredAt: completedAt})
 }
 
 func insertCanceledWorkerResult(ctx context.Context, tx *sql.Tx, resultID, jobID, claimToken string, resultJSON sql.NullString, createdAt string) error {
