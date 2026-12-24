@@ -203,7 +203,7 @@ func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
 	}
 	s.records.SetStatement(recordsql.StatementWrite{Form: p.RequestForm, Columns: written})
 	s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
-		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, s.store.in.IsMintedID, sources)
+		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, nil, sources)
 	})
 	s.records.BeginStatementWrite()
 	return nil
