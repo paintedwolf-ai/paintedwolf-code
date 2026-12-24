@@ -80,6 +80,7 @@ type PromoteAssessment struct {
 	MergeResults      []PromoteMergeResult
 	OverlapJobIDs     []string           `json:"overlap_job_ids,omitempty"`
 	PathOrders        []PromotePathOrder `json:"-"`
+	Order             ResultOrder        `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
 	primary           map[string]promotePrimarySnapshot
@@ -232,11 +233,8 @@ func fillMergeResult(out *api.WorkerMergeResult, assessment PromoteAssessment, o
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
 	}
-	order, promoteAfter, blockedBy, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
-	if order != api.WorkerPromoteOrderIndependent || len(promoteAfter) > 0 || len(blockedBy) > 0 {
-		out.PromoteOrder = order
-		out.PromoteAfter = promoteAfter
-		out.BlockedBy = blockedBy
+	if order := assessment.Order; order.Kind != "" && order.Kind != api.WorkerPromoteOrderIndependent {
+		out.PromoteOrder, out.PromoteAfter, out.BlockedBy = order.Kind, order.After, order.Before
 	}
 }
 

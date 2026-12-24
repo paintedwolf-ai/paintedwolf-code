@@ -39,7 +39,9 @@ func (s *storedResults) hold(t *testing.T, version checkpoint.FileVersion) {
 func (s *storedResults) publish(t *testing.T, id string, before, after checkpoint.FileVersion) api.WorkerTask {
 	t.Helper()
 	origin, branch := t.TempDir(), filepath.Join(t.TempDir(), "branch")
-	testutil.FailErr(t, "write origin", os.WriteFile(filepath.Join(origin, orderedFile), before.Body, 0o644))
+	if before.Exists {
+		testutil.FailErr(t, "write origin", os.WriteFile(filepath.Join(origin, orderedFile), before.Body, 0o644))
+	}
 	testutil.FailErr(t, "create branch folder", os.MkdirAll(branch, 0o755))
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: id, BackingDir: t.TempDir(),
@@ -105,7 +107,7 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		return checkpoint.FileVersion{Exists: true, Body: []byte(body)}
 	}
 	lines := func(a, b, c string) string { return a + "\nkept\n" + b + "\nkept\n" + c + "\n" }
-	origin, held := file(lines("base", "base", "base")), file(lines("project", "project", "base"))
+	origin := file(lines("base", "base", "base"))
 	gone := checkpoint.FileVersion{}
 
 	type made struct {
@@ -121,7 +123,7 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		{"deletes the file", gone},
 		{"empties the file", file("")},
 	}
-	others := []made{
+	changed := []made{
 		{"undoes the start", file(lines("base", "project", "base"))},
 		{"undoes the middle", file(lines("project", "base", "base"))},
 		{"undoes both", file(lines("base", "base", "base"))},
@@ -135,17 +137,30 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 		{"makes it binary", file("\x00\x01\x02")},
 		{"cannot be read", file("the store has lost this\n")},
 	}
-	var results, rivals []api.WorkerTask
+	removed := []made{
+		{"brings the file back", origin},
+		{"brings the file back changed", file(lines("base", "base", "rival"))},
+		{"creates another text", file("rival\n")},
+		{"cannot be read", file("the store has lost this too\n")},
+	}
+	var results []api.WorkerTask
 	for i, change := range changes {
 		results = append(results, s.publish(t, fmt.Sprintf("result-%d", i), origin, change.left))
 	}
-	for i, change := range others {
-		rivals = append(rivals, s.publish(t, fmt.Sprintf("rival-%d", i), held, change.left))
+	var held checkpoint.FileVersion
+	var others []made
+	var rivals []api.WorkerTask
+	var lost int
+	// against has the project hold one version, and results made on it that change it.
+	against := func(name string, project checkpoint.FileVersion, made []made) {
+		held, others, rivals, lost = project, made, nil, len(made)-1
+		for i, change := range others {
+			rivals = append(rivals, s.publish(t, fmt.Sprintf("%s-%d", name, i), held, change.left))
+		}
+		manifest, err := store.LoadManifest("cp-" + rivals[lost].ID)
+		testutil.FailErr(t, "load manifest", err)
+		testutil.FailErr(t, "lose content", os.Remove(store.BlobPath(manifest.Entries[0].Final.SHA256)))
 	}
-	lost := len(rivals) - 1
-	manifest, err := store.LoadManifest("cp-" + rivals[lost].ID)
-	testutil.FailErr(t, "load manifest", err)
-	testutil.FailErr(t, "lose content", os.Remove(store.BlobPath(manifest.Entries[0].Final.SHA256)))
 
 	svc := &MergeService{}
 	seen := map[api.WorkerPromoteOrderKind]int{}
@@ -239,13 +254,19 @@ func TestPromotionOrderHoldsWhenTheResultsLand(t *testing.T) {
 			fail("that order is not declared")
 		}
 	}
-	for result := range results {
-		for first := range rivals {
-			for second := range rivals {
-				judge(result, [2]int{first, second})
+	every := func() {
+		for result := range results {
+			for first := range rivals {
+				for second := range rivals {
+					judge(result, [2]int{first, second})
+				}
 			}
 		}
 	}
+	against("rival", file(lines("project", "project", "base")), changed)
+	every()
+	against("maker", gone, removed)
+	every()
 	for _, order := range []api.WorkerPromoteOrderKind{
 		api.WorkerPromoteOrderCleanAfter, api.WorkerPromoteOrderCleanIfFirst, api.WorkerPromoteOrderIndependent, api.WorkerPromoteOrderSequential,
 	} {

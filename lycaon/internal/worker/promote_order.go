@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
@@ -100,8 +99,6 @@ func computePathPromoteOrder(
 		return undecidedPathOrder(rel)
 	case current.Conflict != "":
 		return orderConflictingPath(ctx, svc, chat, files, rel, project, siblingIDs)
-	case current.Result.Equal(project):
-		return PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
 	}
 
 	var blockedBy []string
@@ -219,6 +216,10 @@ func enrichAssessmentPromoteOrders(
 	for _, c := range assessment.Conflicts {
 		addOrder(c.Path, c.OverlapJobIDs, true)
 	}
+	conflicts := conflictPaths(*assessment)
+	assessment.Order = orderResult(*assessment, func(rel string, siblings []string) bool {
+		return svc.mergesAfter(ctx, chat, task, files, rel, siblings, slices.Contains(conflicts, rel))
+	})
 }
 
 func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
@@ -232,35 +233,64 @@ func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
 	return out
 }
 
-func aggregateOverlayPromoteOrder(orders []PromotePathOrder) (api.WorkerPromoteOrderKind, []string, []string, string) {
-	if len(orders) == 0 {
-		return api.WorkerPromoteOrderIndependent, nil, nil, ""
-	}
-	rank := map[api.WorkerPromoteOrderKind]int{
-		api.WorkerPromoteOrderIndependent:  0,
-		api.WorkerPromoteOrderSequential:   1,
-		api.WorkerPromoteOrderCleanAfter:   2,
-		api.WorkerPromoteOrderCleanIfFirst: 3,
-	}
-	best := api.WorkerPromoteOrderIndependent
-	var promoteAfter, blockedBy []string
-	var notes []string
-	for _, row := range orders {
-		if rank[row.Order] > rank[best] {
-			best = row.Order
+// ResultOrder is how landing a whole result relates to the pending siblings.
+type ResultOrder struct {
+	Kind api.WorkerPromoteOrderKind
+	// After are the siblings after which the whole result merges, and Before
+	// those after which a file of it no longer does.
+	After, Before []string
+}
+
+// orderResult takes the orders of a result's files together. Siblings that
+// settle one file count only when no other file conflicts once they landed.
+func orderResult(assessment PromoteAssessment, mergesAfter func(rel string, siblings []string) bool) ResultOrder {
+	out := ResultOrder{Kind: api.WorkerPromoteOrderIndependent}
+	for _, row := range assessment.PathOrders {
+		out.After = idset.UnionSorted(out.After, row.PromoteAfter)
+		out.Before = idset.UnionSorted(out.Before, row.BlockedBy)
+		switch {
+		case row.Order == api.WorkerPromoteOrderIndependent:
+		case row.Order == api.WorkerPromoteOrderCleanIfFirst && len(assessment.Conflicts) == 0:
+			out.Kind = row.Order
+		case out.Kind == api.WorkerPromoteOrderIndependent:
+			out.Kind = api.WorkerPromoteOrderSequential
 		}
-		promoteAfter = idset.UnionSorted(promoteAfter, row.PromoteAfter)
-		blockedBy = idset.UnionSorted(blockedBy, row.BlockedBy)
-		if note := strings.TrimSpace(row.PromoteOrderNote); note != "" {
-			notes = append(notes, note)
+	}
+	if len(out.After) == 0 {
+		return out
+	}
+	files := slices.Concat(assessment.CleanPaths, conflictPaths(assessment))
+	if slices.ContainsFunc(files, func(rel string) bool { return !mergesAfter(rel, out.After) }) {
+		out.After = nil
+		return out
+	}
+	out.Kind = api.WorkerPromoteOrderCleanAfter
+	out.Before = slices.DeleteFunc(out.Before, func(id string) bool { return slices.Contains(out.After, id) })
+	return out
+}
+
+// mergesAfter reports whether a file of a result merges once those of the
+// siblings that change it landed in turn. conflicts says whether it does now.
+func (s *MergeService) mergesAfter(ctx context.Context, chat ChatResults, task *api.WorkerTask, files resultFiles, rel string, siblings []string, conflicts bool) bool {
+	changing := s.overlapJobsForPath(ctx, chat, rel, task.ID)
+	siblings = slices.DeleteFunc(slices.Clone(siblings), func(id string) bool { return !slices.Contains(changing, id) })
+	if len(siblings) == 0 {
+		return !conflicts
+	}
+	snapshot, err := PromoteRootsForTask(task, s.taskRootRefs(ctx, task)).projectSnapshot(task, rel)
+	if err != nil {
+		return false
+	}
+	project := snapshot.version()
+	for _, id := range siblings {
+		landed, ok := s.landSibling(ctx, chat, id, rel, project)
+		if !ok {
+			return false
 		}
+		project = landed
 	}
-	sort.Strings(notes)
-	note := strings.Join(notes, "; ")
-	if len(notes) > 2 {
-		note = notes[0] + "; …"
-	}
-	return best, promoteAfter, blockedBy, note
+	merge, err := files.land(ctx, rel, project)
+	return err == nil && merge.Conflict == ""
 }
 
 func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOrder) api.WorkerPromotePathStatus {

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -59,21 +60,16 @@ func (s *MergeService) Judge(of promotionstate.OpenResults) promotionstate.Judge
 		if err != nil {
 			return overlayplan.Judgement{}, err
 		}
-		out := overlayplan.Judgement{CleanPaths: merge.assessment.CleanPaths, ConflictPaths: conflictPaths(merge.assessment), Needs: merge.needs}
-		out.Order, out.After, out.Before, _ = aggregateOverlayPromoteOrder(merge.assessment.PathOrders)
-		if merge.needs == overlayplan.NeedsResolution && settledByOthers(merge.assessment) {
+		order := merge.assessment.Order
+		out := overlayplan.Judgement{
+			CleanPaths: merge.assessment.CleanPaths, ConflictPaths: conflictPaths(merge.assessment), Needs: merge.needs,
+			Order: cmp.Or(order.Kind, api.WorkerPromoteOrderIndependent), After: order.After, Before: order.Before,
+		}
+		if merge.needs == overlayplan.NeedsResolution && order.Kind == api.WorkerPromoteOrderCleanAfter {
 			out.Needs = overlayplan.NeedsOthersFirst
 		}
 		return out, nil
 	}
-}
-
-// settledByOthers reports that every conflict is gone once other results landed.
-func settledByOthers(assessment PromoteAssessment) bool {
-	orders := pathOrderByPath(assessment.PathOrders)
-	return !slices.ContainsFunc(assessment.Conflicts, func(c PromoteConflict) bool {
-		return orders[c.Path].Order != api.WorkerPromoteOrderCleanAfter
-	})
 }
 
 // Allowed reports whether an open result of the chat conflicts on a project

@@ -117,6 +117,15 @@ func (h *host) land(t *testing.T, handle string) error {
 	return err
 }
 
+// handlesIn reads a list of results in a row.
+func handlesIn(t *testing.T, list *string) (handles []string) {
+	t.Helper()
+	if list != nil {
+		testutil.FailErr(t, "read handles", json.Unmarshal([]byte(*list), &handles))
+	}
+	return handles
+}
+
 func (h *host) order(t *testing.T) map[string]recordrelations.PromotionOrderRow {
 	t.Helper()
 	out := map[string]recordrelations.PromotionOrderRow{}
@@ -256,6 +265,33 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			h.write(t, undo, "main.go", "package main\n")
 			return h.handle(t, w), h.handle(t, undo)
 		}},
+		"another result settles one file and breaks the next": {reason: overlayplan.NeedsResolution, arrange: func(t *testing.T, h *host) (string, string) {
+			w, other := h.hire(t, "one"), h.hire(t, "other")
+			h.start(t, w, nil)
+			for _, file := range []string{"main.go", "gone.go"} {
+				testutil.FailErr(t, "delete", os.Remove(h.edit(t, w, "root-a", file)))
+			}
+			h.finish(t, w)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			h.start(t, other, nil)
+			write(t, h.edit(t, other, "root-a", "main.go"), "package main\n")
+			write(t, h.edit(t, other, "root-a", "gone.go"), "package gone // other\n")
+			h.finish(t, other)
+			return h.handle(t, w), ""
+		}},
+		"another result settles the conflict and changes the next file elsewhere": {reason: overlayplan.NeedsOthersFirst, arrange: func(t *testing.T, h *host) (string, string) {
+			w, undo := h.hire(t, "one"), h.hire(t, "undo")
+			h.start(t, w, nil)
+			write(t, h.edit(t, w, "root-a", "main.go"), "package main // one\n")
+			write(t, h.edit(t, w, "root-a", "gone.go"), "package gone\n\nvar one int\n")
+			h.finish(t, w)
+			write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
+			h.start(t, undo, nil)
+			write(t, h.edit(t, undo, "root-a", "main.go"), "package main\n")
+			write(t, h.edit(t, undo, "root-a", "gone.go"), "// Package gone is described.\npackage gone\n")
+			h.finish(t, undo)
+			return h.handle(t, w), h.handle(t, undo)
+		}},
 		"a merge that would not parse": {reason: overlayplan.NeedsValidSyntax, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.write(t, w, "main.go", "package main\n\nfunc broken( {\n")
@@ -302,6 +338,11 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != placed || text(row.BlockedBy) != want) {
 				t.Fatalf("%s reads promotable=%d position=%v reason=%q blocked_by=%s, want %v, %q, %s",
 					handle, row.Promotable, row.Position, text(row.Reason), text(row.BlockedBy), tc.promotable, tc.reason, want)
+			}
+			for _, first := range handlesIn(t, row.After) {
+				if slices.Contains(handlesIn(t, row.Before), first) {
+					t.Fatalf("%s is to land both before and after %s", handle, first)
+				}
 			}
 			if err := h.land(t, handle); (err == nil) != tc.promotable {
 				t.Fatalf("promotable=%d and the promotion says %v", row.Promotable, err)
@@ -542,9 +583,7 @@ func (h *host) landOne(t *testing.T, rng *rand.Rand) {
 	}
 	// lands are the workers whose results the row says land with it.
 	lands := map[string]bool{h.worker[text(row.TaskId)]: false}
-	var first []string
-	testutil.FailErr(t, "read after", json.Unmarshal([]byte(text(row.After)), &first))
-	for _, handle := range first {
+	for _, handle := range handlesIn(t, row.After) {
 		lands[h.worker[text(before[handle].TaskId)]] = false
 	}
 	after := h.order(t)
