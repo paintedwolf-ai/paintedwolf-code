@@ -2,7 +2,7 @@ import { type ArchiveReviews, DatabaseArchiveActions } from "./DatabaseArchiveAc
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { DatabaseGap, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
-import { DATABASE_GAP_SCOPE } from "../../api/vocab.generated.ts";
+import { DATABASE_GAP_SCOPE, DATABASE_REVIEW_ACTION, DATABASE_REVIEW_OPERATION } from "../../api/vocab.generated.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -80,7 +80,7 @@ export function SessionDatabasesPanel(props: Props) {
 
   async function decide(row: SessionDatabase, plan: DatabasePlan, action: DatabaseReviewAction) {
     if (loaded !== scope() || client !== props.client || !entries().includes(row) || !row.plans.includes(plan) || busy() || !plan.allowed_actions.includes(action)) return;
-    if (action === "apply" && selection()?.plan.digest !== plan.digest) return;
+    if (action === DATABASE_REVIEW_ACTION.APPLY && selection()?.plan.digest !== plan.digest) return;
     setStatus("");
     const ticket = ++sequence;
     setBusy(true);
@@ -92,7 +92,7 @@ export function SessionDatabasesPanel(props: Props) {
       });
       if (ticket !== sequence || loaded !== scope() || client !== props.client) return;
       const same = result.plan.proposal_id === plan.proposal_id && result.plan.digest === plan.digest;
-      if (action === "inspect" && (!same || result.plan.allowed_actions.includes("apply"))) {
+      if (action === DATABASE_REVIEW_ACTION.INSPECT && (!same || result.plan.allowed_actions.includes(DATABASE_REVIEW_ACTION.APPLY))) {
         if (!same || result.changes.length !== plan.files || !plan.files) {
           setError(unavailable);
           return;
@@ -139,7 +139,7 @@ export function SessionDatabasesPanel(props: Props) {
               const offers = (action: DatabaseReviewAction) => plan.allowed_actions.includes(action);
               return (
                 <div>
-                  <Show when={plan.operation === "sql"} fallback={
+                  <Show when={plan.operation === DATABASE_REVIEW_OPERATION.SQL} fallback={
                     <p>
                       {databaseReviewOperationCopy[plan.operation]} · {plan.files} {plan.files === 1 ? "file" : "files"} · {databaseReviewCopy(plan)}
                     </p>
