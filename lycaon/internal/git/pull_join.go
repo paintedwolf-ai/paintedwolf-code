@@ -59,6 +59,9 @@ func (e *PullDiverged) Data() map[string]any {
 // branch: what the caller asked for, then branch.<name>.rebase, pull.rebase
 // and pull.ff.
 func (m *Manager) PlanPull(ctx context.Context, dir string, source PullSource, operands []string, asked PullOptions) (OperationRequest, error) {
+	if asked.FastForwardOnly {
+		return source.merge("ff_only"), nil
+	}
 	ahead, behind, err := pullDistance(ctx, dir, source.Commit)
 	if err != nil {
 		return OperationRequest{}, err
@@ -71,13 +74,9 @@ func (m *Manager) PlanPull(ctx context.Context, dir string, source PullSource, o
 	if err != nil {
 		return OperationRequest{}, err
 	}
-	diverged := ahead > 0 && behind > 0
 	fastForward, err := fastForwardSetting(settings, "pull.ff")
 	if err != nil {
 		return OperationRequest{}, err
-	}
-	if asked.FastForwardOnly {
-		return source.merge("ff_only"), nil
 	}
 	join, unsupported := asked.Join, ""
 	if join == PullBySettings {
@@ -91,7 +90,7 @@ func (m *Manager) PlanPull(ctx context.Context, dir string, source PullSource, o
 		// An explicit join outranks the setting.
 		fastForward = "ff"
 	}
-	if diverged && (unsupported != "" || join == PullBySettings && fastForward == "") {
+	if ahead > 0 && behind > 0 && (unsupported != "" || join == PullBySettings && fastForward == "") {
 		return OperationRequest{}, divergedPull(up, operands, ahead, behind, unsupported)
 	}
 	switch {
