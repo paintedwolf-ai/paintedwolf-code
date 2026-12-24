@@ -52,9 +52,11 @@ func executionFailure(renderer ExecuteFailureRenderer, err error) (msg string, r
 }
 
 // outagePause leaves at least ten seconds between attempts on a route that
-// does not answer, even when the gateway fails at once.
-func outagePause(claimed *api.WorkerTask, err error) time.Duration {
-	base := 10 * time.Second << min(max(claimed.Attempt-1, 0), 2)
+// does not answer, even when the gateway fails at once. It grows with the
+// attempts spent; the one whose report was accepted no longer counts, but it
+// did fail.
+func outagePause(claimed *api.WorkerTask, spent int, err error) time.Duration {
+	base := 10 * time.Second << min(max(spent-1, 0), 2)
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(claimed.ClaimToken))
 	jitter := time.Duration(h.Sum32()%2001) * time.Millisecond

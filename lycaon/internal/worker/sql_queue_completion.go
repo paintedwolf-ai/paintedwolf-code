@@ -117,7 +117,11 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	}
 	msg, failure, outage := executionFailure(q.failureCatalog, runErr)
 	if outage {
-		failure.RetryNotBeforeMs = q.store.now().Add(outagePause(claimed, runErr)).UnixMilli()
+		spent, _, err := q.AttemptsSpent(ctx, claimed.ID)
+		if err != nil {
+			return false, err
+		}
+		failure.RetryNotBeforeMs = q.store.now().Add(outagePause(claimed, spent, runErr)).UnixMilli()
 	}
 	won, err := q.store.RetryJob(ctx, claimed, msg, failure)
 	if err != nil || !won {

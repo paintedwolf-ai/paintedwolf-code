@@ -191,7 +191,7 @@ WHERE worker_job_id = sqlc.arg(worker_job_id)
 
 -- name: CountWorkerAttemptsAfter :one
 SELECT COUNT(*) FROM worker_attempts
-WHERE worker_job_id = sqlc.arg(worker_job_id) AND started_at > sqlc.arg(after);
+WHERE worker_job_id = sqlc.arg(worker_job_id) AND status != 'suspended' AND started_at > sqlc.arg(after);
 
 -- name: InsertWorkerResult :exec
 INSERT INTO worker_results (

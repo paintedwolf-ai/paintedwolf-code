@@ -270,7 +270,7 @@ func (q *Queries) CountRunningWorkerJobs(ctx context.Context, executionTarget st
 
 const countWorkerAttemptsAfter = `-- name: CountWorkerAttemptsAfter :one
 SELECT COUNT(*) FROM worker_attempts
-WHERE worker_job_id = ?1 AND started_at > ?2
+WHERE worker_job_id = ?1 AND status != 'suspended' AND started_at > ?2
 `
 
 type CountWorkerAttemptsAfterParams struct {
