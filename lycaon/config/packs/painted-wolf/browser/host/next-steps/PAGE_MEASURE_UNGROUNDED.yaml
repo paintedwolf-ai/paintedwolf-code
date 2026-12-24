@@ -2,3 +2,8 @@ steps:
   - record: "observation_lines"
     where: {handle_id: "HANDLE"}
     say: "If the measurement is no longer in context, read it with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its exact handle in place of HANDLE, and copy the excerpt from `text`, not from memory."
+    or:
+      - tool: "recall"
+        args:
+          query: "handle:<handle>"
+        say: "If the measurement is no longer in context, recover it with {% if load %}{{ load }}, then {% endif %}{{ call }}, passing its exact handle, and copy the excerpt from the returned body, not from memory."

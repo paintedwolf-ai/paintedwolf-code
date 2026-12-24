@@ -21,6 +21,7 @@ var declaredReachGuidanceFacts = func() map[string]bool {
 		"can_recall_history":        true,
 		"can_recall_history_record": true,
 		"can_recall_query":          true,
+		"can_read_history":          true,
 		"can_preview_overlay":       true,
 		"can_promote_overlay":       true,
 		"can_instruct_worker":       true,
@@ -236,6 +237,7 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 		callableField("recall", "history.offset") &&
 		explicitEnumAccepted(req, "recall", "history.format", "record")
 	merged["can_recall_query"] = callableField("recall", "query")
+	merged["can_read_history"] = req.ReadsHistory()
 	for _, fact := range recordDatabaseFacts {
 		merged[fact.key.Name] = req.RecordsDatabase(fact.relation)
 	}

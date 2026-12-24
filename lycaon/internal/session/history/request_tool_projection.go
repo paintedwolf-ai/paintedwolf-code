@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// projectRecordedToolBodies preserves active exchanges while moving large bodies to the session records.
+// projectRecordedToolBodies preserves active exchanges while moving large bodies behind a pointer to the record.
 func projectRecordedToolBodies(ctx context.Context, rows []api.Message, tokens ...int) []api.Message {
 	out := projectCompletedCommands(ctx, rows, tokens...)
 	for i, row := range out {

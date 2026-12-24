@@ -121,26 +121,36 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 		}
 	})
 
-	t.Run("continuation_record_names_recall_only_when_offered", func(t *testing.T) {
+	t.Run("compaction_texts_name_the_route_their_reader_has", func(t *testing.T) {
 		t.Parallel()
 		gr := prompts.NewGuidanceRenderer(s.Engine())
-		occ := map[string]any{
-			"level": "references", "omitted_through_ord": 8, "through_ord": 10,
-			"compacted_sources": []map[string]any{{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}},
-		}
-		for _, tc := range []struct {
-			reach toolreach.Request
-			want  bool
-		}{
-			{promptstest.RecordsReach(t, recordrelations.Reach{}, "command"), true},
-			{toolreach.Offered(nil), false},
+		withheld := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
+		for ref, occ := range map[string]map[string]any{
+			"compaction/continuation-record": {
+				"level": "references", "omitted_through_ord": 8, "through_ord": 10,
+				"compacted_sources": []map[string]any{{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}},
+			},
+			"compaction/tool-result-reference":      {"tool": "command", "outcome": "completed", "message_id": "m-1"},
+			"compaction/command-exchange-reference": {"message_id": "m-1", "records_json": "[]"},
+			"compaction/context-trimmed":            nil,
 		} {
-			out, err := gr.RenderWithReach(t.Context(), tc.reach, "compaction/continuation-record", occ)
-			if err != nil {
-				t.Fatalf("RenderWithReach: %v", err)
-			}
-			if got := strings.Contains(out, "sqlite3 -readonly"); got != tc.want {
-				t.Errorf("records query named=%t, readable=%t", got, tc.want)
+			for _, tc := range []struct {
+				name            string
+				reach           toolreach.Request
+				records, recall bool
+			}{
+				{"records and recall", promptstest.RecordsReach(t, recordrelations.Reach{}, "command", "recall"), true, false},
+				{"records withheld", promptstest.RecordsReach(t, withheld, "command", "recall"), false, true},
+				{"neither", toolreach.Offered(nil), false, false},
+			} {
+				out, err := gr.RenderWithReach(t.Context(), tc.reach, ref, occ)
+				if err != nil {
+					t.Fatalf("%s, %s: %v", ref, tc.name, err)
+				}
+				records, recall := strings.Contains(out, "sqlite3 -readonly"), slices.Contains(toolvocab.ToolsIn(s.Names, out), "recall")
+				if records != tc.records || recall != tc.recall {
+					t.Errorf("%s, %s: records named=%t recall named=%t", ref, tc.name, records, recall)
+				}
 			}
 		}
 	})
