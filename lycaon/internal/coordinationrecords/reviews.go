@@ -184,7 +184,7 @@ func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectF
 }
 
 func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
-	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary}
+	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary, Items: nil}
 	redacted := false
 	for _, item := range c.Items {
 		hasPath := strings.TrimSpace(item.Path) != ""

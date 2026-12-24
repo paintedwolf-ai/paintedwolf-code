@@ -121,12 +121,6 @@ func (r *Reader) Bind(readers *recordrelations.Readers) {
 	readers.GitStatus = r.Status
 }
 
-// IsRepository reports whether the configured root resides in a Git repository.
-func (r *Reader) IsRepository() bool {
-	state, _, _ := r.discover()
-	return state != gitstate.RepoAbsent
-}
-
 func (r *Reader) discover() (gitstate.RepoState, gitrepo.Repo, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
