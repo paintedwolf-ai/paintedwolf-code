@@ -170,19 +170,19 @@ func (s *Handler) HandleGitPull(w http.ResponseWriter, r *http.Request) {
 
 // pullFailureMessage says what to do when the fetch found nothing to take.
 func pullFailureMessage(err error) string {
-	var refusal *git.OperationError
+	var refusal *git.PullRefusal
 	if errors.As(err, &refusal) {
 		switch refusal.Reason {
 		case git.PullDetachedHead:
 			return "No branch is checked out, so there is nothing to pull into. Check out a branch and pull again."
 		case git.PullWithoutUpstream:
-			return "This branch has no upstream branch to pull from. Push it to create one."
+			return refusal.Branch + " has no upstream branch to pull from. Push it to create one."
 		case git.PullUpstreamMissing:
-			return "The upstream branch no longer exists on the remote, so nothing was pulled. Check out another branch, or push this one to create it again."
+			return strings.Join(refusal.Branches, ", ") + " no longer exists on " + refusal.Remote + ", so nothing was pulled. Check out another branch, or push " + refusal.Branch + " to create it again."
 		case git.PullRemoteWithoutRef:
-			return "The remote was fetched, but no branch was named to pull. Name the branch and pull again."
+			return refusal.NamedRemote + " was fetched, but no branch was named to pull. Name the branch and pull again."
 		case git.PullSeveralBranches:
-			return "This branch has several upstream branches, so nothing was pulled. Set one upstream branch and pull again."
+			return refusal.Branch + " has several upstream branches, so nothing was pulled. Set one upstream branch and pull again."
 		}
 	}
 	return "Git could not pull from the upstream branch."
