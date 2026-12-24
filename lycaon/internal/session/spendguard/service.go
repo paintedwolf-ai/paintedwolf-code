@@ -2,6 +2,7 @@ package spendguard
 
 import (
 	"context"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/cost"
 	"log/slog"
 
@@ -19,14 +20,13 @@ type Costs interface {
 	ClearSpendWarning(context.Context, string) error
 }
 type Service struct {
-	store    tree.Reader
 	limits   Limits
 	cost     Costs
 	runSpend func(context.Context, string) (cost.RunSpend, error)
 }
 
-func New(store tree.Reader, limits Limits, costs Costs) *Service {
-	return &Service{store: store, limits: limits, cost: costs}
+func New(limits Limits, costs Costs) *Service {
+	return &Service{limits: limits, cost: costs}
 }
 func (s *Service) ClaimWarning(ctx context.Context, sess *api.Session, ceilingUSD float64) bool {
 	if s == nil || s.cost == nil || sess == nil || sess.IsWorkerChild() || ceilingUSD <= 0 {
@@ -93,6 +93,9 @@ func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session
 	if m == nil {
 		return CeilingState{}, nil
 	}
+	if tree.Root(sess) == "" {
+		return CeilingState{}, fmt.Errorf("session %s names no chat to count spending for", sessionID)
+	}
 	cfg := m.limits.Effective(ctx, sess)
 	var execution CeilingState
 	if m.runSpend != nil {
@@ -111,11 +114,7 @@ func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session
 	if m.cost == nil || !cfg.SpendCeilingEnabled || cfg.SessionSpendCeilingUSD <= 0 {
 		return execution, nil
 	}
-	scopeID, err := m.scopeID(ctx, sessionID, sess)
-	if err != nil {
-		return CeilingState{}, err
-	}
-	summary, err := m.cost.Summary(ctx, api.CostScopeSession, scopeID, "")
+	summary, err := m.cost.Summary(ctx, api.CostScopeSession, tree.Root(sess), "")
 	if err != nil {
 		return CeilingState{}, err
 	}
@@ -163,12 +162,4 @@ func (m *Service) Check(ctx context.Context, sessionID string, sess *api.Session
 		return st.ReachedError()
 	}
 	return nil
-}
-
-// scopeID names the chat whose spend the ceiling counts.
-func (m *Service) scopeID(ctx context.Context, sessionID string, sess *api.Session) (string, error) {
-	if sess != nil {
-		return tree.Root(sess), nil
-	}
-	return tree.RootOf(ctx, m.store, sessionID)
 }

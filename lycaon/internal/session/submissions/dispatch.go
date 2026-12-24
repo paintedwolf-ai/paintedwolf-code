@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -149,10 +150,8 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
 		return false, false
 	}
-	if m.Gate != nil {
-		if stopping, err := m.Gate.InProgress(ctx, id); err != nil || stopping {
-			return false, err != nil
-		}
+	if m.Gate != nil && m.Gate.Stopping(tree.Root(sess)) {
+		return false, false
 	}
 	if queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, id); err != nil || len(queued) > 0 {
 		return false, true

@@ -60,7 +60,7 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 		testutil.FailErr(t, "seed active watch run", err)
 
 		tracker := cost.NewSQLTracker(repos.DB(), fixedTurnPricer{})
-		guard := spendguard.New(nil, fixedTurnLimits{}, tracker)
+		guard := spendguard.New(fixedTurnLimits{}, tracker)
 		guard.SetRunSpendLookup(func(lookupCtx context.Context, sessionID string) (cost.RunSpend, error) {
 			return cost.ActiveWatchSpend(lookupCtx, repos.DB(), sessionID)
 		})

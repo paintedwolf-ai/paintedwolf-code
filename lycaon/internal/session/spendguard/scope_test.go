@@ -2,7 +2,6 @@ package spendguard
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/settings"
@@ -24,16 +23,9 @@ func (oneDollar) Effective(context.Context, *api.Session) settings.SessionLimits
 	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}
 }
 
-type unreadSessions struct{}
-
-func (unreadSessions) Get(context.Context, string) (*api.Session, error) {
-	return nil, errors.New("store unavailable")
-}
-
-// The ceiling of a chat holds for every worker in it. A caller that knows the
-// worker needs no read; one that has only its id does not guess.
+// The ceiling of a chat holds for every worker in it, at any depth.
 func TestAWorkersCeilingIsItsChats(t *testing.T) {
-	guard := New(unreadSessions{}, oneDollar{}, chatSpend{"chat": 2_000_000_000, "worker": 1, "nested": 1})
+	guard := New(oneDollar{}, chatSpend{"chat": 2_000_000_000, "worker": 1, "nested": 1})
 	for _, sess := range []*api.Session{
 		{ID: "chat"},
 		{ID: "worker", ParentSessionID: "chat", RootSessionID: "chat"},
@@ -44,8 +36,8 @@ func TestAWorkersCeilingIsItsChats(t *testing.T) {
 		if !state.Reached {
 			t.Errorf("%s spends past the ceiling of its chat", sess.ID)
 		}
-		if state, err := guard.State(t.Context(), sess.ID, nil); err == nil {
-			t.Errorf("%s: an unread chat answers %+v", sess.ID, state)
-		}
+	}
+	if state, err := guard.State(t.Context(), "lost", &api.Session{ID: "lost", ParentSessionID: "worker"}); err == nil {
+		t.Errorf("a worker that names no chat answers %+v", state)
 	}
 }

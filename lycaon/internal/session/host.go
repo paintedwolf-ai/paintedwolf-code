@@ -194,7 +194,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.SourceBriefs = sourcebrief.New(store.Transcript, store.Turns, store.Evidence, m.Workspace)
 	m.ViewContexts = viewcontext.New(store.Transcript)
 	m.Limits = sessionlimits.New(cfg, m.Workspace)
-	turnSpend := spendguard.New(store.Sessions, m.Limits, tracker)
+	turnSpend := spendguard.New(m.Limits, tracker)
 	var router *llm.StaticModelRouter
 	if svc != nil {
 		router = svc.Router
