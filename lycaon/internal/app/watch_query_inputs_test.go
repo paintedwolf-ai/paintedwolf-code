@@ -90,6 +90,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
+	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
 	var unread []recordrelations.Name
 	for _, relation := range subscribableRelations() {
 		readers := tc.Host.RecordReaders

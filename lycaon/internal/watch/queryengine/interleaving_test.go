@@ -362,8 +362,9 @@ func (j *journey) check() {
 	t := j.t
 	t.Helper()
 	if j.mode == sqlshape.ModeSatisfied {
-		if len(j.fires) != 1 {
-			t.Errorf("a condition that holds was told %d times", len(j.fires))
+		// A host that stopped before the only write leaves a condition unmet.
+		if want := min(j.rows, 1); len(j.fires) != want {
+			t.Errorf("a condition that %d rows meet was told %d times", j.rows, len(j.fires))
 		}
 		return
 	}
