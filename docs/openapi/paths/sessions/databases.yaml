@@ -1,0 +1,54 @@
+paths:
+  /v1/sessions/{id}/databases:
+    get:
+      tags: [sessions]
+      operationId: listSessionDatabases
+      summary: List authorized chat database metadata and source preview dispositions
+      parameters:
+        - $ref: ../../components/parameters.yaml#/components/parameters/SessionId
+      responses:
+        '200':
+          description: Committed metadata without SQL, query rows or private paths
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/session/databases.yaml#/components/schemas/SessionDatabases
+        '401':
+          $ref: ../../components/responses.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ../../components/responses.yaml#/components/responses/NotFound
+        default:
+          $ref: ../../components/responses.yaml#/components/responses/Error
+  /v1/sessions/{id}/databases/review:
+    post:
+      tags: [sessions]
+      operationId: reviewSessionDatabase
+      x-person-action: record
+      summary: Inspect, explicitly apply or cancel one source edit proposal by digest
+      parameters:
+        - $ref: ../../components/parameters.yaml#/components/parameters/SessionId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ../../components/schemas/session/databases.yaml#/components/schemas/DatabaseReviewRequest
+      responses:
+        '200':
+          description: Exact source diff for review or settled disposition
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/session/databases.yaml#/components/schemas/DatabaseReviewResult
+        '400':
+          $ref: ../../components/responses.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ../../components/responses.yaml#/components/responses/Unauthorized
+        '404':
+          $ref: ../../components/responses.yaml#/components/responses/NotFound
+        '413':
+          $ref: ../../components/responses.yaml#/components/responses/ContentTooLarge
+        '415':
+          $ref: ../../components/responses.yaml#/components/responses/UnsupportedMediaType
+        default:
+          $ref: ../../components/responses.yaml#/components/responses/Error

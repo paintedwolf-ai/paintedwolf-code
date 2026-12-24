@@ -117,18 +117,33 @@ func (m *State) InProgress(ctx context.Context, sessionID string) bool {
 
 // WithSessionTreeAdmission serializes new work against session stop.
 func (m *State) WithSessionTreeAdmission(ctx context.Context, sessionID string, fn func() error) error {
+	leave, err := m.AdmitSessionTree(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return fn()
+}
+
+// AdmitSessionTree holds back a session stop until leave is called, for work
+// that spans more than one function. The holder must not admit itself again:
+// a stop that waits in between blocks the second admission.
+func (m *State) AdmitSessionTree(ctx context.Context, sessionID string) (leave func(), err error) {
 	rootID := m.RootID(ctx, sessionID)
 	gate := m.retainGate(rootID)
-	defer m.releaseGate(rootID, gate)
 	gate.mu.RLock()
-	defer gate.mu.RUnlock()
+	leave = sync.OnceFunc(func() {
+		gate.mu.RUnlock()
+		m.releaseGate(rootID, gate)
+	})
 	m.mu.Lock()
-	if m.active[rootID] != nil {
-		m.mu.Unlock()
-		return ErrStopping
-	}
+	stopping := m.active[rootID] != nil
 	m.mu.Unlock()
-	return fn()
+	if stopping {
+		leave()
+		return nil, ErrStopping
+	}
+	return leave, nil
 }
 
 func (m *State) Forget(sessionID string) {

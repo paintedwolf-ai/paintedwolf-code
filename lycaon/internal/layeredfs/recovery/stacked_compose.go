@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -26,13 +24,24 @@ func composeEffectiveStackedManifest(
 	effectiveByPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry)
 	gitObjects := make(map[string]bool)
 	mergedRefs := make(map[string]string)
+	priorLandedRefs := make(map[string]string)
 	mergedRoots := make(map[string]checkpoint.RootGitRefs)
+	priorLandedRoots := make(map[string]map[string]string)
 	var objectCheckpoints []string
 
 	for _, m := range oldestToNewest {
 		if landedSet[m.CheckpointID] {
 			for _, e := range m.Entries {
 				landedFinalByPath[e.Path] = e
+			}
+			if m.WorkerID == child.WorkerID {
+				maps.Copy(priorLandedRefs, m.PrivateGit.Refs)
+				for rootID, root := range m.PrivateGit.Roots {
+					if priorLandedRoots[rootID] == nil {
+						priorLandedRoots[rootID] = make(map[string]string, len(root.Refs))
+					}
+					maps.Copy(priorLandedRoots[rootID], root.Refs)
+				}
 			}
 			continue
 		}
@@ -85,6 +94,16 @@ func composeEffectiveStackedManifest(
 	sum := sha256.Sum256([]byte(chainKey.String()))
 	effID := "eff-" + child.CheckpointID + "-" + hex.EncodeToString(sum[:6])
 
+	for rootID, prior := range priorLandedRoots {
+		if merged, ok := mergedRoots[rootID]; ok && len(prior) > 0 {
+			merged.PriorLandedRefs = prior
+			mergedRoots[rootID] = merged
+		}
+	}
+	if len(priorLandedRefs) == 0 {
+		priorLandedRefs = nil
+	}
+
 	out := child
 	out.CheckpointID = effID
 	out.Entries = entries
@@ -94,6 +113,7 @@ func composeEffectiveStackedManifest(
 		RetainedObjects:   retainedOIDs,
 		Roots:             mergedRoots,
 		ObjectCheckpoints: objectCheckpoints,
+		PriorLandedRefs:   priorLandedRefs,
 	}
 	return out
 }
@@ -155,36 +175,4 @@ func baseCaptureFromEntryFinal(e checkpoint.ManifestEntry) layeredfs.BaseCapture
 		Xattrs:     maps.Clone(e.Final.Xattrs),
 		CapturedAt: time.Now().UTC(),
 	}
-}
-
-func buildPromotedTargetDigests(m checkpoint.Manifest, targetRoots map[string]string) map[string]checkpoint.TargetObservation {
-	out := make(map[string]checkpoint.TargetObservation, len(m.Entries))
-	for _, e := range m.Entries {
-		rootDir := targetRoots[e.Path.RootID]
-		if rootDir == "" {
-			continue
-		}
-		full := filepath.Join(rootDir, filepath.FromSlash(e.Path.Rel))
-		obs := checkpoint.TargetObservation{Path: e.Path, Kind: layeredfs.EntryAbsent}
-		if info, err := os.Lstat(full); err == nil {
-			obs.Mode = info.Mode()
-			obs.ModTime = info.ModTime()
-			switch {
-			case info.IsDir():
-				obs.Kind = layeredfs.EntryDirectory
-			case info.Mode()&os.ModeSymlink != 0:
-				obs.Kind = layeredfs.EntrySymlink
-				obs.LinkTarget, _ = os.Readlink(full)
-			case info.Mode().IsRegular():
-				obs.Kind = layeredfs.EntryRegular
-				obs.Size = info.Size()
-				if raw, rErr := os.ReadFile(full); rErr == nil {
-					sum := sha256.Sum256(raw)
-					obs.SHA256 = hex.EncodeToString(sum[:])
-				}
-			}
-		}
-		out[e.Path.RootID+":"+e.Path.Rel] = obs
-	}
-	return out
 }

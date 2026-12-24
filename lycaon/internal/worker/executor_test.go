@@ -82,6 +82,10 @@ func (f *fakePromptRunner) PromptWorker(ctx context.Context, sessionID, jobID, t
 	return f.Prompt(ctx, sessionID, text)
 }
 
+func (f *fakePromptRunner) PromptWorkerContinuation(ctx context.Context, sessionID, jobID, text string) (*promptresult.Result, error) {
+	return f.PromptWorker(ctx, sessionID, jobID, text)
+}
+
 func (f *fakePromptRunner) Cancel(sessionID string) {
 	f.mu.Lock()
 	f.cancelCalls = append(f.cancelCalls, sessionID)
@@ -118,11 +122,9 @@ func (f *fakePromptRunner) ProjectRoots(context.Context, string) []projectroot.R
 	return nil
 }
 
-func (f *fakePromptRunner) Closeout(string) (string, string, bool) {
-	return "", "", false
+func (f *fakePromptRunner) RequestedStop(context.Context, string) (string, bool, error) {
+	return "", false, nil
 }
-
-func (f *fakePromptRunner) Finish(string) {}
 
 func newTestWorkerExecutor(t *testing.T, runner interface {
 	WorkerExecutionSessions
@@ -130,7 +132,7 @@ func newTestWorkerExecutor(t *testing.T, runner interface {
 	WorkerPromptExecution
 	workercloseout.WorkerSummaryResolver
 	WorkerPromptCancellation
-	WorkerGracefulCloseout
+	WorkerStops
 	WorkerCancellationRuntime
 }) *LocalWorkerExecutor {
 	t.Helper()

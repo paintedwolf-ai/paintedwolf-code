@@ -44,6 +44,7 @@ type Service struct {
 	workflowStop         WorkflowStop
 	checkpointStop       CheckpointStop
 	watchStop            WatchStop
+	recordStop           RecordStop
 	progress             progress.Store
 	turnReleaseTimeout   time.Duration
 	workerReleaseTimeout time.Duration

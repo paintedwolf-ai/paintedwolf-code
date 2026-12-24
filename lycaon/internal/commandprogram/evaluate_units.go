@@ -20,7 +20,8 @@ var _ Substitution = (*evaluation)(nil)
 // retained for the containing command; host stops latch the shared program.
 // ctx carries the substitution depth and reaches nested expansion unchanged.
 func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest, stdout io.Writer) (toolcontract.ProducerResult, error) {
-	f, ok := scope.(*frame)
+	view, ok := scope.(frameScope)
+	f := view.frame
 	if !ok || f.e != e {
 		return toolcontract.ProducerResult{}, errors.New("substitution scope is not a frame of this evaluation")
 	}
@@ -86,7 +87,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 			sources = sc
 		}
 	}
-	parsed, captured, err := LoadSourceUnit(ctx, sources, run.inv, operands[0].Value, f.e.ports.Memory)
+	parsed, captured, err := LoadSourceUnit(ctx, sources, run.inv, operands[0], f.e.ports.Memory)
 	if captured.Pin.SourceID != "" {
 		f.e.recordSource(run.inv.Identity.ExecutionID, captured.Pin)
 	}
@@ -156,6 +157,15 @@ func (e *evaluation) recordSource(executionID string, pin toolcontract.SourcePin
 	e.mu.Unlock()
 }
 
+type backgroundJobKey struct{}
+
+// InBackgroundJob reports whether ctx belongs to a job that a trailing &
+// started, whose results no longer reach the call that wrote it.
+func InBackgroundJob(ctx context.Context) bool {
+	background, _ := ctx.Value(backgroundJobKey{}).(bool)
+	return background
+}
+
 // background hands a trailing & statement to host job supervision. The job runs
 // in an isolated frame with captured variables and directory, its own status
 // and host-stop latch, and the streams the supervisor owns for it. The parent
@@ -180,6 +190,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		defer release()
 		defer job.wait.finish()
 		job.wait.Job(handle)
+		jobCtx = context.WithValue(jobCtx, backgroundJobKey{}, true)
 		job.io.streams = streams.withDefaults()
 		_, err := job.statement(jobCtx, statement)
 		if trapErr := runExitTrap(jobCtx, job, err); trapErr != nil && err == nil {

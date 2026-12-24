@@ -32,6 +32,7 @@ const (
 	ApprovalTargetKindKeyMaterial       ApprovalTargetKind = "key_material"
 	ApprovalTargetKindControlPlaneRead  ApprovalTargetKind = "control_plane_read"
 	ApprovalTargetKindControlPlaneWrite ApprovalTargetKind = "control_plane_write"
+	ApprovalTargetKindRecords           ApprovalTargetKind = "records"
 )
 
 var allApprovalTargetKindValues = []ApprovalTargetKind{
@@ -60,6 +61,7 @@ var allApprovalTargetKindValues = []ApprovalTargetKind{
 	ApprovalTargetKindKeyMaterial,
 	ApprovalTargetKindControlPlaneRead,
 	ApprovalTargetKindControlPlaneWrite,
+	ApprovalTargetKindRecords,
 }
 
 // AllApprovalTargetKindValues returns every ApprovalTargetKind in vocab order.

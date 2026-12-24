@@ -216,13 +216,17 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	if hasUnsealedMutationsBeyondCheckpoint(backingDir, manifest) {
+	if hasUnsealedMutationsBeyondCheckpoint(c, backingDir, manifest) {
 		return nil, fmt.Errorf("%w: backing dir has unsealed mutations beyond %s", ErrEvictUnsealedWorkRefused, manifest.CheckpointID)
 	}
 
 	var reclaimed int64
 	var removed []string
-	for _, sub := range []string{"working", "bases"} {
+	storage := []string{"working", "bases"}
+	if backingDir == "" {
+		storage = nil
+	}
+	for _, sub := range storage {
 		target := filepath.Join(backingDir, sub)
 		reclaimed += dirSizeBytes(target)
 		if err := clearDirEntries(target); err != nil {

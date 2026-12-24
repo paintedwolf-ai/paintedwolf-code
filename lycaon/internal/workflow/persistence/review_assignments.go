@@ -13,9 +13,10 @@ import (
 
 type Assignments struct{ transactions *Transactions }
 
-// RecordReviewBinding reserves the job identity before enqueue. Failed dispatch
-// leaves a run-scoped assignment, never an accepted assessment or runnable job.
-func (s *Assignments) RecordReviewBinding(ctx context.Context, run *api.WorkflowRun, binding reviewcoverage.Binding) error {
+// RecordReviewBindingTx records a review binding in the transaction that adds
+// its job.
+func (s *Assignments) RecordReviewBindingTx(ctx context.Context, tx *sql.Tx, reservation reviewcoverage.Reservation) error {
+	binding := reservation.Binding
 	subject, err := json.Marshal(binding.Subject)
 	if err != nil {
 		return err
@@ -26,24 +27,19 @@ func (s *Assignments) RecordReviewBinding(ctx context.Context, run *api.Workflow
 	if err != nil {
 		return err
 	}
-	subjectID := reviewcoverage.Identity([]string{run.ID, run.CurrentPhase, binding.Subject.Facts.Revision})
-	tx, err := s.transactions.db.BeginTx(ctx, nil)
+	subjectID := reviewcoverage.Identity([]string{binding.RunID, binding.Phase, binding.Subject.Facts.Revision})
+	queries := s.transactions.queries.WithTx(tx)
+	state, err := queries.GetReviewAssignmentRunState(ctx, binding.RunID)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	queries := db.New(tx)
-	state, err := queries.GetReviewAssignmentRunState(ctx, run.ID)
-	if err != nil {
-		return err
-	}
-	if state.Revision != run.Revision || state.CurrentPhase != binding.Phase || api.WorkflowRunStatus(state.Status) != api.WorkflowRunStatusRunning {
+	if state.Revision != reservation.RunRevision || state.CurrentPhase != binding.Phase || api.WorkflowRunStatus(state.Status) != api.WorkflowRunStatusRunning {
 		return fmt.Errorf("review assignment: workflow changed before dispatch")
 	}
-	if err := queries.InsertWorkflowReviewSubject(ctx, db.InsertWorkflowReviewSubjectParams{ID: subjectID, RunID: run.ID, Phase: binding.Phase, Revision: binding.Subject.Facts.Revision, SubjectJson: string(subject)}); err != nil {
+	if err := queries.InsertWorkflowReviewSubject(ctx, db.InsertWorkflowReviewSubjectParams{ID: subjectID, RunID: binding.RunID, Phase: binding.Phase, Revision: binding.Subject.Facts.Revision, SubjectJson: string(subject)}); err != nil {
 		return err
 	}
-	if err := queries.InsertWorkflowReviewAssignment(ctx, db.InsertWorkflowReviewAssignmentParams{ID: binding.ID, RunID: run.ID, SubjectID: subjectID, Phase: binding.Phase, WorkID: binding.WorkID, Agent: binding.Agent, BindingJson: string(body)}); err != nil {
+	if err := queries.InsertWorkflowReviewAssignment(ctx, db.InsertWorkflowReviewAssignmentParams{ID: binding.ID, RunID: binding.RunID, SubjectID: subjectID, Phase: binding.Phase, WorkID: binding.WorkID, Agent: binding.Agent, BindingJson: string(body)}); err != nil {
 		return err
 	}
 	stored, err := queries.GetWorkflowReviewAssignmentIdentity(ctx, binding.ID)
@@ -60,7 +56,7 @@ func (s *Assignments) RecordReviewBinding(ctx context.Context, run *api.Workflow
 	if retained.SubjectJson != string(subject) {
 		return fmt.Errorf("review subject identity reused with different inputs")
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Assignments) ReviewBinding(ctx context.Context, id string) (*reviewcoverage.Binding, error) {

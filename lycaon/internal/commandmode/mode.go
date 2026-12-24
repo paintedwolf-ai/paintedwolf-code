@@ -32,6 +32,14 @@ func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.Bou
 	return spec.SelectMode(Facts(bound))
 }
 
+// SelectModeUnder returns the effect mode a bound command selects when the
+// program holds read-only authority or not.
+func SelectModeUnder(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv, readOnly bool) (string, bool) {
+	facts := Facts(bound)
+	facts.ReadOnlyAuthority = readOnly
+	return spec.SelectMode(facts)
+}
+
 // SelectAuthorityMode returns the mode a command selects under the program's
 // authority alone.
 func SelectAuthorityMode(spec toolcontract.CommandSpecification, readOnly bool) (string, bool) {

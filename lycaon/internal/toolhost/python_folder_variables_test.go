@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -227,3 +228,35 @@ type testNoopBranchWorkspace struct{}
 
 func (testNoopBranchWorkspace) ValidateMeta(context.Context) error          { return nil }
 func (testNoopBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+
+func TestPythonRootScopeFollowsEachFrozenInvocation(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve project", err)
+	for _, sub := range []string{"a", "b"} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(dir, sub), 0o755))
+		testutil.FailErr(t, "file", os.WriteFile(filepath.Join(dir, sub, "f.py"), []byte("x=1"), 0o644))
+	}
+	var tc tools.ToolContext
+	tc.Identity.Agent = "implement"
+	tc.Source.ActiveRootID = "r"
+	tc.Source.Roots = []projectroot.RootRef{{ID: "r", Label: "root", Path: dir, IsPrimary: true}}
+	b := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: tc.ProfileID(), ReadGlobs: []string{"{self}/**", "{job}/**"}}})
+	for _, tokens := range []sandbox.ScopeTokens{{Self: "a", Job: "*"}, {}, {Self: "..", Job: "b"}, {Self: "a", Job: "b"}, {Job: ".."}} {
+		ctx, err := b.WithToolProfileSnapshot(sandbox.WithScopeTokens(t.Context(), tokens), tc.ProfileID())
+		testutil.FailErr(t, "snapshot", err)
+		roots, _ := buildPythonRoots(ctx, b, tc, projectpaths.BuildPythonLayout(tc, true))
+		if len(roots) != 1 || roots[0].AdmitListLink == nil || roots[0].AdmitPath == nil {
+			t.Fatalf("missing restricted Python root for tokens %+v", tokens)
+		}
+		for _, sub := range []string{"a", "b"} {
+			want := tokens.Self == sub || tokens.Job == sub
+			file := sub + "/f.py"
+			entry := roots[0].AdmitListLink(file)
+			open := roots[0].AdmitPath(t.Context(), file, false, false)
+			list := roots[0].AdmitPath(t.Context(), sub, false, true)
+			if (entry == nil) != want || (open == nil) != want || (list == nil) != want {
+				t.Fatalf("tokens %+v path %s want %v, link=%v open=%v list=%v", tokens, file, want, entry, open, list)
+			}
+		}
+	}
+}

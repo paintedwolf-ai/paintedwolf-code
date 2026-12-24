@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -27,11 +28,11 @@ type workerRequests interface {
 	WorkerRequestReader(ctx context.Context, parentID, childSessionID, agentType string) (prompts.Reader, error)
 }
 
-func (b *serveBuilder) composeWorkerAssignment(ctx context.Context, tctx tools.ToolContext, agentType string, brief wire.WorkerTaskCharter, task *wire.WorkerTask) (string, error) {
+func (b *serveBuilder) composeWorkerAssignment(ctx context.Context, tctx tools.ToolContext, agentType string, brief wire.WorkerTaskCharter, task *wire.WorkerTask, review *reviewcoverage.Binding) (string, error) {
 	if b.sessions == nil || b.sessions.Manager == nil {
 		return "", fmt.Errorf("worker assignment: session host not configured")
 	}
-	return composeWorkerTaskAssignment(ctx, b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, brief, task)
+	return composeWorkerTaskAssignment(ctx, b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, brief, task, review)
 }
 
 func composeWorkerTaskAssignment(
@@ -46,6 +47,7 @@ func composeWorkerTaskAssignment(
 	agentType string,
 	brief wire.WorkerTaskCharter,
 	task *wire.WorkerTask,
+	review *reviewcoverage.Binding,
 ) (string, error) {
 	msgs, err := storage.Sessions.Transcript.GetMessages(ctx, tctx.Identity.SessionID)
 	if err != nil {
@@ -83,10 +85,7 @@ func composeWorkerTaskAssignment(
 		if err != nil {
 			return "", err
 		}
-		in.CoverageAssignment, err = wf.Manager.Assignments.TaskCoverageAssignment(ctx, task)
-		if err != nil {
-			return "", err
-		}
+		in.CoverageAssignment = review
 		if def, ok := manifest.PhaseByID(run.CurrentPhase); ok && def.ReviewLoop != nil && def.ReviewLoop.IncludeScanInventory && (in.CoverageAssignment == nil || in.CoverageAssignment.QuestionID == "") {
 			inventory, err := scan.WorkflowAdvisoryInventory(ctx, scanningRT.Store.Reads, run.ID)
 			if err != nil {

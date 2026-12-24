@@ -3,22 +3,18 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -31,9 +27,9 @@ type TaskToolDeps struct {
 	Queue            WorkerQueue
 	Agents           orchestration.AgentRegistry
 	Workers          WorkersConfig
-	ComposePrompt    func(ctx context.Context, tctx tools.ToolContext, agentType string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error)
+	ComposePrompt    ComposePrompt
 	WebSearchEnabled func() bool
-	BindWorkflowTask func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+	Workflow         WorkflowTasks
 	// WorkflowWork resolves dispatch constraints for an active workflow work id.
 	WorkflowWork func(context.Context, string, string) (spawn.WorkflowWork, bool, error)
 	TaskReceipt  func(context.Context, string, string) (*api.WorkerTask, error)
@@ -47,11 +43,24 @@ type TaskToolDeps struct {
 	HeadSHA workerplan.HeadSHAReader
 }
 
-// ReviewBinder names a review's subject and accounts for it once the
-// reviewer's round is admitted.
+// ComposePrompt renders a task's assignment. review is what a workflow review
+// task reviews.
+type ComposePrompt func(ctx context.Context, tctx tools.ToolContext, agentType string, brief api.WorkerTaskCharter, task *api.WorkerTask, review *reviewcoverage.Binding) (string, error)
+
+// WorkflowTasks binds tasks to the session's workflow. Binding records nothing;
+// a review is recorded in the transaction that adds its job.
+type WorkflowTasks interface {
+	BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error)
+	RecordReviewTx(ctx context.Context, tx *sql.Tx, reservation reviewcoverage.Reservation) error
+}
+
+// ReviewBinder names a review's subject and accounts for it in the transaction
+// that starts the review.
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
-	ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
+	AccountReviewedTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
+	ReviewStarted(actor workerrecords.Actor, subject workerrecords.ReviewSubject)
+	stoppedWorkerReader
 }
 
 // IdentityResolver supplies the same plan source to task admission and execution.
@@ -73,144 +82,30 @@ var taskToolLog = observability.LazyComponent("task_tool")
 
 // RegisterTaskTool registers task(agent_type, brief, files?) for coordinator spawns.
 func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
-	if reg == nil || deps.Queue == nil || deps.Agents == nil || deps.WorkerRecords == nil || deps.Reviews == nil || deps.Plan == nil {
-		return fmt.Errorf("registry, queue, agents, worker records, reviews and plan required")
+	if reg == nil || deps.Queue == nil || deps.Agents == nil || deps.WorkerRecords == nil || deps.Reviews == nil || deps.Plan == nil || deps.ComposePrompt == nil {
+		return fmt.Errorf("registry, queue, agents, worker records, reviews, plan and compose prompt required")
 	}
-	identityResolver := deps.IdentityResolver()
+	starts := &WorkerStarts{deps: deps, identity: deps.IdentityResolver()}
 	return reg.Register("task", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		sourceDigest, err := taskToolArgsDigest(args, tctx)
+		req, err := newStartRequest(args, tctx)
 		if err != nil {
 			return "", err
 		}
-		if replayed, handled, rErr := replayTaskCall(ctx, deps, tctx, sourceDigest); handled || rErr != nil {
-			return replayed, rErr
-		}
-		identity, err := identityResolver.Resolve(ctx, tctx.Identity.SessionID, args)
+		started, replayed, err := starts.Replay(ctx, req)
 		if err != nil {
 			return "", err
 		}
-		if tctx.Source.AskMode {
-			if err := workeradmission.RequireAskReadScope("task", identity.MutationCapable, true, identity.Scope); err != nil {
-				return "", err
-			}
-		}
-		agentType := identity.AgentType
-		if _, err := deps.Agents.Get(agentType); err != nil {
-			return "", &toolrejection.ToolReject{
-				Code: policycode.WorkerTypeUnavailable,
-				Data: map[string]any{"agent_type": agentType, "reason": "unknown_agent_type"},
-			}
-		}
-		brief, err := plannedTaskCharter(identity.Charter, args)
-		if err != nil {
-			return "", err
-		}
-		after, err := parseAfterWorkers(args)
-		if err != nil {
-			return "", err
-		}
-		prompt := spawn.FormatCharter(brief)
-		files := parseTaskFilesArg(args)
-		normalizedScope := identity.Scope
-		scopePtr := &normalizedScope
-		name, err := workerNameArg(args)
-		if err != nil {
-			return "", err
-		}
-		projScope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-		plannedWorker, after, files, err := applyPlannedWorkerTask(ctx, deps, tctx, projScope.ProjectID, identity.WorkflowWorkID, name, scopePtr, files, after)
-		if err != nil {
-			return "", err
-		}
-		subject, err := bindReviewSubject(ctx, deps, tctx, args, identity.WorkflowWorkID, after, normalizedScope)
-		if err != nil {
-			return "", err
-		}
-		if after, err = resolveTaskAddresses(ctx, deps, tctx, after, scopePtr); err != nil {
-			return "", err
-		}
-		jobID := uuid.NewString()
-		if !projScope.HasRoots && !prompts.AgentRunsWithoutWorkspace(agentType) {
-			return "", &toolrejection.ToolReject{
-				Code: policycode.WorkerWorkspaceRequired,
-				Data: map[string]any{"agent_type": agentType, "reason": "project_roots_required"},
-			}
-		}
-		if agentdef.DeclaresAny(agentType, agentdef.CapabilityExternal) && deps.WebSearchEnabled != nil && !deps.WebSearchEnabled() {
-			return "", &toolrejection.ToolReject{
-				Code: policycode.WebSearchDisabled,
-				Data: map[string]any{"agent_type": agentType},
-			}
-		}
-		task := api.WorkerTask{
-			ID:              jobID,
-			AfterWorkers:    after,
-			ParentSessionID: tctx.Identity.SessionID,
-			AgentType:       agentType,
-			Prompt:          prompt,
-			Brief:           brief.Goal,
-			Scope:           scopePtr,
-			Files:           files,
-			ProjectID:       projScope.ProjectID,
-			WorkspaceRootID: projScope.WorkspaceRootID,
-			WorkspacePath:   projScope.WorkspacePath,
-			SpawnReason:     api.SpawnReasonHumanRequest,
-			// Held until its round is recorded, so no executor claims it
-			// as work without a round.
-			Status:          api.WorkerStatusHeld,
-			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
-		}
-		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
-			return "", err
-		}
-		task.SourceToolCallID = strings.TrimSpace(tctx.Identity.ToolCallID)
-		if deps.BindWorkflowTask != nil {
-			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
-				return "", err
-			}
-		}
-		if deps.ComposePrompt != nil {
-			composed, err := deps.ComposePrompt(ctx, tctx, agentType, brief, &task)
+		if !replayed {
+			prepared, err := starts.Prepare(ctx, req)
 			if err != nil {
 				return "", err
 			}
-			task.Prompt = composed
-		} else if taskIncludesLinkedCheckout(tctx, projScope, task) {
-			task.Prompt += "\n\nOrientation: this scope is a git checkout (linked worktree or submodule) without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator."
-		}
-
-		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
-		if err != nil {
-			return "", err
-		}
-		enqueuedID, err := deps.Queue.Enqueue(ctx, task)
-		if err != nil {
-			if discardOnFail {
-				if discardErr := deps.WorkerRecords.Discard(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID); discardErr != nil {
-					return "", errors.Join(err, discardErr)
-				}
-			}
-			var active *ReviewAssignmentActiveError
-			if errors.As(err, &active) {
-				return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
-			}
-			return "", err
-		}
-		task.ID = enqueuedID
-		workerName, err := startWorkerRound(ctx, deps, tctx, task, &created, subject)
-		if err != nil {
-			return "", err
-		}
-		if subject != nil {
-			if err := deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
+			if started, err = starts.Start(ctx, prepared); err != nil {
 				return "", err
 			}
 		}
-		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
-			return "", err
-		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName)
+		scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
+		return taskEnqueueOutput(tctx, scope, started)
 	})
 }
 
@@ -236,7 +131,8 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 	return false
 }
 
-func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker string) (string, error) {
+func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, started StartedWorker) (string, error) {
+	task, worker, reviewed := started.Task, started.Worker, started.Reviewed
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID
@@ -259,6 +155,13 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		"status":             "enqueued",
 		"scope_mode":         task.EffectiveScope().Mode,
 		"sibling_files_live": false,
+	}
+	if reviewed.WorkerStoppedWithWorkLeft {
+		out["reviewed_worker"] = reviewed.Worker
+		out["worker_stopped_with_work_left"] = true
+	}
+	if reviewed.WorkerStateUnavailable {
+		out["worker_state_unavailable"] = true
 	}
 	if task.EffectiveScope().IsWrite() {
 		out["workspace_kind"] = "private_snapshot"

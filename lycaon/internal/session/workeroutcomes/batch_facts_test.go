@@ -4,31 +4,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func batchWorkerSummary(jobID string, status api.WorkerSummaryStatus, report workercompletion.WorkerCompletionReport) *api.WorkerSummaryMeta {
-	childSessionID := "child-" + jobID
-	agentType := orchestration.ProfileImplementer
-	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-		JobID:          jobID,
-		ChildSessionID: childSessionID,
-		AgentType:      agentType,
-		State:          string(status),
-		Report:         report,
-	})
-	return &api.WorkerSummaryMeta{
-		WorkerID:       jobID,
-		ChildSessionID: childSessionID,
-		AgentType:      agentType,
-		Status:         status,
-		Envelope:       envelope,
-	}
-}
 
 func idleBatchReadyState() surface.ImplementSessionState {
 	return surface.ImplementSessionState{
@@ -44,200 +23,169 @@ func allTerminalProgress() progress.Snapshot {
 	}}
 }
 
-func inlineEditHistory() []api.Message {
-	return []api.Message{
-		{Role: api.MessageRoleUser, Content: "fix the handler"},
-		{
-			Role: api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{{ID: "c1", Name: "edit", Args: map[string]any{
-				"path": "internal/handler.go",
-			}}},
-		},
-		{
-			Role:    api.MessageRoleTool,
-			Content: "ok",
-			ToolResult: &api.ToolResult{
-				Outcome:   api.ToolResultOutcomeCompleted,
-				FileEdits: []api.FileEditSnapshot{{Path: "internal/handler.go"}},
-			},
-		},
-	}
-}
-
 func TestBatchReady_verifyNotRequiredAllowsWrapup(t *testing.T) {
-	history := inlineEditHistory()
 	state := idleBatchReadyState()
-	if !workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), false, false) {
+	if !workeroutcomes.BatchReadyForSynthesis(state, nil, allTerminalProgress(), false, false) {
 		t.Fatal("BatchReady must allow wrap-up when verify is not required")
 	}
-	if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
+	if workeroutcomes.OpenRepair(nil, false) {
 		t.Fatal("OpenRepair must be false before verify runs")
 	}
 }
 
 func TestBatchReady_explicitVerifyRequirementWithPass(t *testing.T) {
-	history := inlineEditHistory()
 	state := idleBatchReadyState()
-	if !workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), true, true) {
+	if !workeroutcomes.BatchReadyForSynthesis(state, nil, allTerminalProgress(), true, true) {
 		t.Fatal("BatchReady must be true when host verify passed")
 	}
 }
 
 func TestOpenRepair_verifyFailed(t *testing.T) {
-	history := inlineEditHistory()
 	state := idleBatchReadyState()
-	if workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), true, false) {
+	if workeroutcomes.BatchReadyForSynthesis(state, nil, allTerminalProgress(), true, false) {
 		t.Fatal("BatchReady must be false when verify failed")
 	}
-	if !workeroutcomes.OpenRepairSinceUserIntent(history, true) {
+	if !workeroutcomes.OpenRepair(nil, true) {
 		t.Fatal("OpenRepair must be true for failed host verify")
 	}
 }
 
 func TestBatchReady_allTerminalPreVerifyInlineEdit(t *testing.T) {
-	history := inlineEditHistory()
 	state := idleBatchReadyState()
 	snap := progress.Snapshot{Rows: []progress.Row{
 		{ID: "p1", State: progress.ProgressStateDone, Label: "implement"},
 		{ID: "p2", State: progress.ProgressStatePending, Label: "verify"},
 	}}
-	if workeroutcomes.BatchReadyForSynthesis(state, history, snap, true, false) {
+	if workeroutcomes.BatchReadyForSynthesis(state, nil, snap, true, false) {
 		t.Fatal("AllTerminal pre-verify with inline edit must block synthesis")
 	}
 }
 
 func TestBatchReady_planMissingReadOnlyQA(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "what does this repo do?"},
-		{Role: api.MessageRoleAssistant, Content: "It is a coding agent."},
-	}
 	state := idleBatchReadyState()
-	if workeroutcomes.BatchReadyForSynthesis(state, history, progress.Snapshot{}, false, false) {
+	if workeroutcomes.BatchReadyForSynthesis(state, nil, progress.Snapshot{}, false, false) {
 		t.Fatal("BatchReady must be false without a terminal plan")
 	}
 }
 
 func TestBatchReady_implementerTerminalWithExplicitVerifyRequirement(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "add feature"},
-		{
-			Role: api.MessageRoleAssistant,
-			WorkerSummary: batchWorkerSummary("j-impl", api.WorkerSummaryStatusComplete,
-				workercompletion.WorkerCompletionReport{LegStatus: "complete", FilesModified: []string{"src/a.go"}}),
+	rounds := []workeroutcomes.WorkerRoundFact{{
+		WorkerRecordID: "w-impl",
+		JobID:          "j-impl",
+		Round:          1,
+		Settled:        true,
+		JobStatus:      api.WorkerStatusComplete,
+		Result: &api.WorkerResult{
+			Status:           string(api.WorkerSummaryStatusComplete),
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", FilesModified: []string{"src/a.go"}},
 		},
-	}
+	}}
 	state := idleBatchReadyState()
-	if workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), true, false) {
+	if workeroutcomes.BatchReadyForSynthesis(state, rounds, allTerminalProgress(), true, false) {
 		t.Fatal("writer worker without host verify pass must block synthesis")
 	}
 }
 
-func TestBatchReady_canceledLegDoesNotWedge(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "add feature"},
-		{
-			Role: api.MessageRoleAssistant,
-			WorkerSummary: batchWorkerSummary("j-cancel", api.WorkerSummaryStatusCanceled,
-				workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: "canceled by coordinator"}),
-		},
-	}
+func TestBatchReady_canceledWorkerDoesNotNeedCoordinator(t *testing.T) {
+	rounds := []workeroutcomes.WorkerRoundFact{{
+		WorkerRecordID: "w-cancel",
+		JobID:          "j-cancel",
+		Round:          1,
+		Settled:        true,
+		JobStatus:      api.WorkerStatusCanceled,
+		Result:         &api.WorkerResult{Status: string(api.WorkerSummaryStatusCanceled)},
+	}}
 	state := idleBatchReadyState()
-	since := api.UserIntentBoundary(history)
-	if workeroutcomes.OpenWorkerEnvelopeSince(history, since) {
-		t.Fatal("canceled leg must not register as an open worker envelope")
+	if workeroutcomes.OpenRepair(rounds, false) {
+		t.Fatal("canceled worker must not need coordinator")
 	}
-	if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-		t.Fatal("canceled leg must not be flagged as open repair")
-	}
-	if !workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), false, false) {
-		t.Fatal("canceled leg must not wedge BatchReadyForSynthesis")
+	if !workeroutcomes.BatchReadyForSynthesis(state, rounds, allTerminalProgress(), false, false) {
+		t.Fatal("canceled worker must not wedge BatchReadyForSynthesis")
 	}
 }
 
-func TestBatchReady_failedLegFlagsRepairWithoutWedgingSynthesis(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "add feature"},
-		{
-			Role: api.MessageRoleAssistant,
-			WorkerSummary: batchWorkerSummary("j-fail", api.WorkerSummaryStatusFailed,
-				workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: "provider rejected the request"}),
-		},
-	}
+func TestBatchReady_failedWorkerClearedWhenAccounted(t *testing.T) {
+	unaccounted := []workeroutcomes.WorkerRoundFact{{
+		WorkerRecordID: "w-fail",
+		JobID:          "j-fail",
+		Round:          1,
+		Settled:        true,
+		JobStatus:      api.WorkerStatusFailed,
+		ResultID:       "fixer#1",
+	}}
 	state := idleBatchReadyState()
-	since := api.UserIntentBoundary(history)
-	if workeroutcomes.OpenWorkerEnvelopeSince(history, since) {
-		t.Fatal("failed leg must not register as an open worker envelope")
+	if !workeroutcomes.OpenRepair(unaccounted, false) {
+		t.Fatal("unaccounted failed worker must be flagged as open repair")
 	}
-	if !workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-		t.Fatal("failed leg must be flagged as open repair")
+	if workeroutcomes.BatchReadyForSynthesis(state, unaccounted, allTerminalProgress(), false, false) {
+		t.Fatal("unaccounted failed worker must block BatchReadyForSynthesis")
 	}
-	if !workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), false, false) {
-		t.Fatal("failed leg must not wedge BatchReadyForSynthesis")
+	accounted := []workeroutcomes.WorkerRoundFact{{
+		WorkerRecordID: "w-fail",
+		JobID:          "j-fail",
+		Round:          1,
+		Settled:        true,
+		JobStatus:      api.WorkerStatusFailed,
+		ResultID:       "fixer#1",
+		Accounted:      true,
+	}}
+	if workeroutcomes.OpenRepair(accounted, false) {
+		t.Fatal("accounted failed worker must clear OpenRepair")
 	}
-}
-
-func TestOpenWorkerEnvelopeSince_blockingStates(t *testing.T) {
-	for _, tc := range []struct {
-		state      string
-		wantRepair bool
-	}{
-		{state: "open"},
-		{state: "needs_decision"},
-		{state: "held"},
-	} {
-		state := tc.state
-		status := api.WorkerSummaryStatus(state)
-		history := []api.Message{
-			{Role: api.MessageRoleUser, Content: "add feature"},
-			{
-				Role:          api.MessageRoleAssistant,
-				WorkerSummary: batchWorkerSummary("j-"+state, status, workercompletion.WorkerCompletionReport{LegStatus: "partial"}),
-			},
-		}
-		since := api.UserIntentBoundary(history)
-		if !workeroutcomes.OpenWorkerEnvelopeSince(history, since) {
-			t.Fatalf("state %q must register as an open worker envelope", state)
-		}
-		if got := workeroutcomes.OpenRepairSinceUserIntent(history, false); got != tc.wantRepair {
-			t.Fatalf("state %q repair = %v want %v", state, got, tc.wantRepair)
-		}
+	if !workeroutcomes.BatchReadyForSynthesis(state, accounted, allTerminalProgress(), false, false) {
+		t.Fatal("accounted failed worker must allow BatchReadyForSynthesis")
 	}
 }
 
-func TestOpenWorkerEnvelopeSince_doesNotParseMessageContent(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "add feature"},
-		{
-			Role:    api.MessageRoleAssistant,
-			Content: `<task job_id="j-open" child_session_id="child-j-open" agent_type="implementer" state="open"><summary>working</summary></task>`,
-			WorkerSummary: &api.WorkerSummaryMeta{
-				WorkerID:       "j-open",
-				ChildSessionID: "child-j-open",
-				AgentType:      orchestration.ProfileImplementer,
-				Status:         api.WorkerSummaryStatusOpen,
-			},
+func TestBatchReady_openDispositionsAndUnsettledRoundsBlockSynthesis(t *testing.T) {
+	openChanges := []workeroutcomes.WorkerRoundFact{{
+		WorkerRecordID: "w-open",
+		JobID:          "j-open",
+		Round:          1,
+		Settled:        true,
+		JobStatus:      api.WorkerStatusComplete,
+		CheckpointID:   "cp-1",
+		Result: &api.WorkerResult{
+			Status:           string(api.WorkerSummaryStatusOpen),
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
 		},
+	}}
+	if workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), openChanges, allTerminalProgress(), false, false) {
+		t.Fatal("open changes must block BatchReadyForSynthesis")
 	}
-	if workeroutcomes.OpenWorkerEnvelopeSince(history, api.UserIntentBoundary(history)) {
-		t.Fatal("message content supplied the worker envelope")
+
+	unsettled := []workeroutcomes.WorkerRoundFact{{
+		WorkerRecordID: "w-ask",
+		JobID:          "j-ask",
+		Round:          1,
+		Settled:        false,
+		JobStatus:      api.WorkerStatusHeld,
+	}}
+	if workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), unsettled, allTerminalProgress(), false, false) {
+		t.Fatal("unsettled held round must block BatchReadyForSynthesis")
 	}
 }
 
-func TestOpenRepair_partialLegStatus(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "add feature"},
-		{
-			Role: api.MessageRoleAssistant,
-			WorkerSummary: batchWorkerSummary("j-partial", api.WorkerSummaryStatusPartial,
-				workercompletion.WorkerCompletionReport{LegStatus: "partial"}),
+func TestOpenRepair_partialWithNoNextRound(t *testing.T) {
+	rounds := []workeroutcomes.WorkerRoundFact{{
+		WorkerRecordID: "w-partial",
+		JobID:          "j-partial",
+		Round:          1,
+		Settled:        true,
+		JobStatus:      api.WorkerStatusComplete,
+		NextRefused:    api.WorkerRoundNextRefusedResultsWaiting,
+		Result: &api.WorkerResult{
+			Status:           string(api.WorkerSummaryStatusPartial),
+			NextRefused:      api.WorkerRoundNextRefusedResultsWaiting,
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 		},
-	}
-	if !workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-		t.Fatal("partial leg_status must trigger open repair")
+	}}
+	if !workeroutcomes.OpenRepair(rounds, false) {
+		t.Fatal("partial with next_refused must trigger open repair")
 	}
 }
 
-func TestFinishedWorkerLegGatesRepairAndSynthesisUntilNextIntent(t *testing.T) {
+func TestFinishedWorkerLegGatesRepairAndSynthesis(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		leg           string
@@ -248,18 +196,17 @@ func TestFinishedWorkerLegGatesRepairAndSynthesisUntilNextIntent(t *testing.T) {
 		{"blocked", true, false},
 		{"", false, true},
 	} {
-		history := []api.Message{
-			{Role: api.MessageRoleUser, Content: "add feature"},
-			{Role: api.MessageRoleAssistant, WorkerSummary: batchWorkerSummary("j-impl", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: tc.leg, Brief: "worker finished"})},
-		}
-		repair := workeroutcomes.OpenRepairSinceUserIntent(history, false)
-		ready := workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), history, allTerminalProgress(), false, false)
+		rounds := []workeroutcomes.WorkerRoundFact{{
+			WorkerRecordID: "w-impl", JobID: "j-impl", Round: 1, Settled: true, JobStatus: api.WorkerStatusComplete,
+			Result: &api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusComplete),
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(tc.leg), Brief: "worker finished"},
+			},
+		}}
+		repair := workeroutcomes.OpenRepair(rounds, false)
+		ready := workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), rounds, allTerminalProgress(), false, false)
 		if repair != tc.repair || ready != tc.ready {
 			t.Fatalf("finished worker leg %q: repair=%t ready=%t; want repair=%t ready=%t", tc.leg, repair, ready, tc.repair, tc.ready)
-		}
-		history = append(history, api.Message{Role: api.MessageRoleUser, Content: "start another feature"})
-		if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-			t.Fatalf("prior leg %q carried repair across user intent", tc.leg)
 		}
 	}
 }
