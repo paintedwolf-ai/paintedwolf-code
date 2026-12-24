@@ -21,8 +21,10 @@ type StandingActivation struct {
 type StandingState struct {
 	SurfaceID   string
 	Activations []StandingActivation
-	// ProcedureTools lists the sorted offered tools that participate in
-	// standing:host-tool-procedures for this request.
+	// Offered lists the tools the request's reader is offered.
+	Offered []string
+	// ProcedureTools lists the sorted offered tools of Activations that
+	// participate in standing:host-tool-procedures for this request.
 	ProcedureTools []string
 }
 
@@ -31,6 +33,7 @@ type StandingState struct {
 func (s StandingState) Clone() StandingState {
 	out := StandingState{
 		SurfaceID:      s.SurfaceID,
+		Offered:        slices.Clone(s.Offered),
 		ProcedureTools: slices.Clone(s.ProcedureTools),
 	}
 	if len(s.Activations) == 0 {
@@ -52,23 +55,20 @@ func StandingRequestID(activationID uint64) string {
 }
 
 // EligibleActivationsSince returns the distinct activations present in s whose
-// IDs were not present in previous AND whose activated tools actually joined
-// s.ProcedureTools (participating procedure inputs that expanded since previous).
-// Unrelated activations or activations accompanying only procedure removal are
-// excluded.
+// IDs were not present in previous and which brought a tool into the request
+// that participates in its procedures. A tool previous already offered was
+// there without the activation, which then explains no change.
 func (s StandingState) EligibleActivationsSince(previous StandingState) []StandingActivation {
 	if len(s.Activations) == 0 || len(s.ProcedureTools) == 0 {
 		return nil
 	}
-	prevProc := make(map[string]bool, len(previous.ProcedureTools))
-	for _, name := range previous.ProcedureTools {
-		if name = strings.TrimSpace(name); name != "" {
-			prevProc[name] = true
-		}
+	offeredBefore := make(map[string]bool, len(previous.Offered))
+	for _, name := range previous.Offered {
+		offeredBefore[strings.TrimSpace(name)] = true
 	}
 	addedProc := make(map[string]bool, len(s.ProcedureTools))
 	for _, name := range s.ProcedureTools {
-		if name = strings.TrimSpace(name); name != "" && !prevProc[name] {
+		if name = strings.TrimSpace(name); name != "" && !offeredBefore[name] {
 			addedProc[name] = true
 		}
 	}

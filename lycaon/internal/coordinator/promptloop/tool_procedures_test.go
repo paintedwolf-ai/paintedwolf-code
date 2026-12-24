@@ -431,11 +431,11 @@ func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans
 			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState { return surfaceState },
 			StandingActivations:   func(string) []modelcall.StandingActivation { return activations },
 			ContextSurfaceDeps: ContextSurfaceDeps{
-				ToolProcedureInputs: func(ctx context.Context, _ prompts.Reader) ([]string, error) {
+				ToolProcedureInputs: func(ctx context.Context, _ prompts.Reader, activated []string) ([]string, error) {
 					if err := ctx.Err(); err != nil {
 						return nil, err
 					}
-					return []string{"task"}, nil
+					return activated, nil
 				},
 			},
 		},
@@ -457,5 +457,54 @@ func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans
 	}
 	if !slices.Equal(rebuilt.Req.Provenance.Standing.ProcedureTools, []string{"task"}) {
 		t.Fatalf("ProcedureTools = %v, want [task]", rebuilt.Req.Provenance.Standing.ProcedureTools)
+	}
+}
+
+func TestRequestJudgesProceduresOnlyForActivatedTools(t *testing.T) {
+	var activations []modelcall.StandingActivation
+	var judged [][]string
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}}},
+			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return h, nil
+			},
+			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
+				return surface.ImplementSessionState{WorkersInFlight: 2}
+			},
+			StandingActivations: func(string) []modelcall.StandingActivation { return activations },
+			ContextSurfaceDeps: ContextSurfaceDeps{
+				ToolProcedureInputs: func(_ context.Context, _ prompts.Reader, activated []string) ([]string, error) {
+					judged = append(judged, activated)
+					return activated, nil
+				},
+			},
+		},
+	})
+	sess := &api.Session{ID: "judged-tools", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
+	build := func() modelcall.StandingState {
+		t.Helper()
+		req, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, []api.Message{{Role: api.MessageRoleUser, Content: "investigate"}}, prompts.CoordinatorProfileID, 0, 10, false, &promptLoopTurnState{})
+		testutil.FailErr(t, "build request", err)
+		return req.Req.Provenance.Standing
+	}
+
+	plain := build()
+	if len(judged) != 0 {
+		t.Fatalf("a request without activations judged %v", judged)
+	}
+	if !slices.Contains(plain.Offered, "command") {
+		t.Fatalf("offered = %v, want the request's tools", plain.Offered)
+	}
+
+	activations = []modelcall.StandingActivation{{ID: 1, Tools: []string{"command"}}, {ID: 2, Tools: []string{"verify"}}}
+	loaded := build()
+	if len(judged) != 1 || !slices.Equal(judged[0], []string{"command", "verify"}) {
+		t.Fatalf("judged = %v, want the activated tools once", judged)
+	}
+	// The previous request already offered command, so its activation brought nothing.
+	eligible := loaded.EligibleActivationsSince(plain)
+	if len(eligible) != 1 || eligible[0].ID != 2 {
+		t.Fatalf("eligible = %+v, want only the activation that added a tool", eligible)
 	}
 }
