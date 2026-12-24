@@ -22,10 +22,10 @@ func contentSHA256Hex(data []byte) string {
 }
 
 // boundedWorkers is the file concurrency for one lookup. Background warming
-// stays on one goroutine.
+// leaves most of the machine to whatever else runs.
 func boundedWorkers(background bool) int {
 	if background {
-		return 1
+		return min(max(runtime.GOMAXPROCS(0)/4, 1), 4)
 	}
 	return min(max(runtime.GOMAXPROCS(0), 1), 16)
 }
