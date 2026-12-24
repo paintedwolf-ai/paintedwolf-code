@@ -26,6 +26,7 @@ type startingMember struct {
 	dir     string
 	stopped bool
 	started []int
+	killed  map[int]bool
 }
 
 // sessionScript runs a member in a group of its own; the leader then runs rest.
@@ -70,22 +71,31 @@ func (m *startingMember) signal(deliver func(osprocess.Incarnation, syscall.Sign
 		if inc.PID == m.pid && sig != syscall.SIGTERM {
 			m.stopped = true
 		}
-		return deliver(inc, sig)
+		err := deliver(inc, sig)
+		if err == nil && sig == syscall.SIGKILL {
+			m.killed[inc.PID] = true
+		}
+		return err
 	}
 }
 
+// requireNothingLeft runs once the stop has returned: a program that got no kill
+// by then never will.
 func (m *startingMember) requireNothingLeft() {
 	m.t.Helper()
 	if len(m.started) == 0 {
 		m.t.Fatal("the member started no program between a listing and its signals")
 	}
 	for _, pid := range append([]int{m.pid}, m.started...) {
+		if !m.killed[pid] {
+			m.t.Fatalf("process %d of the stopped session was left running", pid)
+		}
 		waitForProcessGone(m.t, pid)
 	}
 }
 
 func newStartingMember(t *testing.T) *startingMember {
-	member := &startingMember{t: t, dir: t.TempDir()}
+	member := &startingMember{t: t, dir: t.TempDir(), killed: map[int]bool{}}
 	t.Cleanup(func() {
 		for _, pid := range append([]int{member.pid}, member.started...) {
 			if pid > 0 {
@@ -134,6 +144,13 @@ func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
 	testutil.FailErr(t, "newRunGuard", err)
 	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "sh", "-c",
 		fmt.Sprintf("sleep 30 & echo $! > %s", strconv.Quote(pidFile)))
+	killed := map[int]bool{}
+	ops := &guard.(*unixGuard).ops
+	deliver := ops.signalProcess
+	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		killed[inc.PID] = killed[inc.PID] || sig == syscall.SIGKILL
+		return deliver(inc, sig)
+	}
 	guard.configure(cmd)
 	testutil.FailErr(t, "start leader", cmd.Start())
 	job := waitForPIDFile(t, pidFile)
@@ -145,6 +162,9 @@ func TestStoppedCommandEndsASessionWhoseLeaderExitedAtOnce(t *testing.T) {
 	guard.terminate(cmd)
 	_ = guard.wait(cmd)
 	guard.release()
+	if osprocess.Alive(job) && !killed[job] {
+		t.Fatalf("process %d of the stopped session was left running", job)
+	}
 	waitForProcessGone(t, job)
 }
 
