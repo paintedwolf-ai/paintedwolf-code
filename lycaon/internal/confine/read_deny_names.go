@@ -1,14 +1,22 @@
 package confine
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/protectedpath"
 )
 
-// ReadDenyNames refuses reading files by name at any depth below some folders,
-// including files that appear while the action runs where the platform can.
+// ReadDenyNames refuses reading the files of some names at any depth below some
+// folders. It covers the files that exist at launch: one the action creates is
+// its own, such as the .env a project generator writes and reads back.
 type ReadDenyNames struct {
 	Below []string
 	// Names are basename globs.
@@ -76,4 +84,70 @@ func outermost(paths []string) []string {
 func existsAsOther(path string) bool {
 	info, err := os.Lstat(path)
 	return err == nil && !info.Mode().IsRegular()
+}
+
+// withNamedFiles replaces each filter by name with the paths it covers now, and
+// returns the files among them no approval opens. The search has no limit; when
+// it can't finish, the action does not start.
+func (r FilesystemRules) withNamedFiles() (FilesystemRules, []string, error) {
+	out := r
+	out.rules = slices.Clone(r.rules)
+	var closed []string
+	for i, rule := range out.rules {
+		names := map[string][]*regexp.Regexp{}
+		for _, m := range rule.matches {
+			if m.files {
+				names[m.subpath] = append(names[m.subpath], r.patterns[m.regex])
+			}
+		}
+		if len(names) == 0 {
+			continue
+		}
+		matches := slices.DeleteFunc(slices.Clone(rule.matches), func(m fsMatch) bool { return m.files })
+		for _, root := range slices.Sorted(maps.Keys(names)) {
+			files, unlistable, err := filesNamed(root, names[root])
+			if err != nil {
+				return r, nil, fmt.Errorf("confine: find protected files: %w", err)
+			}
+			matches = append(matches, literalMatches(files, FloorReadConfigured)...)
+			matches = append(matches, subpathMatches(unlistable, FloorReadConfigured)...)
+			closed = append(closed, files...)
+		}
+		out.rules[i].matches = matches
+	}
+	closed = slices.DeleteFunc(closed, func(path string) bool { return out.Verdict(AccessRead, path).Allowed })
+	slices.Sort(closed)
+	return out, closed, nil
+}
+
+// filesNamed lists the regular files below root that a pattern names, and the
+// folders it may not list: files in them can still be opened by name.
+func filesNamed(root string, patterns []*regexp.Regexp) (files, unlistable []string, err error) {
+	pending := []string{root}
+	for len(pending) > 0 {
+		dir := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		entries, err := os.ReadDir(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			// Removed or replaced since its parent was listed.
+			continue
+		case errors.Is(err, fs.ErrPermission):
+			unlistable = append(unlistable, dir)
+			continue
+		case err != nil:
+			return nil, nil, fmt.Errorf("list %s: %w", dir, err)
+		}
+		for _, entry := range entries {
+			path := filepath.Join(dir, entry.Name())
+			named := func(pattern *regexp.Regexp) bool { return pattern.MatchString(path) }
+			switch {
+			case entry.IsDir():
+				pending = append(pending, path)
+			case entry.Type().IsRegular() && slices.ContainsFunc(patterns, named):
+				files = append(files, path)
+			}
+		}
+	}
+	return files, unlistable, nil
 }

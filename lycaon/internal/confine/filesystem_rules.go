@@ -119,7 +119,7 @@ type fsMatch struct {
 	literal string
 	subpath string
 	regex   string
-	// files narrows regex to regular files, so a folder of the same name stays usable.
+	// files narrows regex to the regular files that exist at launch.
 	files  bool
 	except []string
 	layer  FloorLayer
@@ -285,11 +285,7 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
-		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n")
-		if m.files {
-			b.WriteString(indent + "  (vnode-type REGULAR-FILE)\n")
-		}
-		b.WriteString(indent + ")\n")
+		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
 	case m.regex != "":
 		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
 	case len(m.except) == 0:

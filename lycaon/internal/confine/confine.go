@@ -466,6 +466,15 @@ func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir strin
 	if err != nil {
 		return err
 	}
+	rules, named, err := rules.withNamedFiles()
+	if err != nil {
+		return err
+	}
+	// A file moved to another name would be readable there.
+	rules.add(fsRule{op: opWrite, matches: literalMatches(named, FloorProtected)})
+	if err := rules.checkStringLengths(); err != nil {
+		return err
+	}
 	rules.render(b, deny, denyDir)
 	return nil
 }

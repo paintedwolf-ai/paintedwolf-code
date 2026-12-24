@@ -3,6 +3,7 @@ package confine_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,9 +13,9 @@ import (
 )
 
 // Every protected name is closed to the action wherever such a file lies in
-// its folders, also below a workspace the rules reopen and in a folder the host
-// cannot list. Files beside it, folders of that name and an approved file stay
-// readable, and the host's verdict says what the kernel does.
+// its folders at launch, also below a workspace the rules reopen and in a
+// folder the host cannot list, and under another name. Files beside it, folders
+// of that name, an approved file and one the action creates stay readable.
 func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 	helper := requireLiveBoundary(t)
 	catalog, err := sensitivepath.Load(sensitivepath.Bundled())
@@ -45,6 +46,10 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 				add(filepath.Join(workspace, "named", file, "notes.txt"), true)
 			}
 			add(filepath.Join(workspace, "deep", "er", "notes.txt"), true)
+			for i := range 400 {
+				writeFixtureFile(t, filepath.Join(workspace, "many", strconv.Itoa(i)+".pem"))
+			}
+			add(filepath.Join(workspace, "many", "last.pem"), false)
 			approved := filepath.Join(workspace, "approved", ".env")
 			add(approved, true)
 			c.ProtectedReadGrants = []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(approved)}
@@ -60,6 +65,17 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 				if verdict := rules.Verdict(confine.AccessRead, probe.path); verdict.Allowed != probe.want.Allowed {
 					t.Errorf("verdict %+v for %s, want allowed=%v", verdict, probe.path, probe.want.Allowed)
 				}
+			}
+
+			moved := filepath.Join(workspace, "moved")
+			code, out := confinedRun(t, helper, c, "/bin/sh", "-c", `mv "$1/.env" "$2" 2>/dev/null; cat "$2" 2>/dev/null; exit 0`, "sh", workspace, moved)
+			if code != 0 || strings.Contains(out, "fixture") {
+				t.Errorf("a protected file is readable under another name: exit=%d %s", code, out)
+			}
+			created := filepath.Join(workspace, "created")
+			code, out = confinedRun(t, helper, c, "/bin/sh", "-c", `mkdir "$1" && echo generated >"$1/.env" && cat "$1/.env"`, "sh", created)
+			if code != 0 || !strings.Contains(out, "generated") {
+				t.Errorf("the action can't read the file it created: exit=%d %s", code, out)
 			}
 		})
 	}
