@@ -20,6 +20,9 @@ func (b *argvBinding) fzfOptions() error {
 		var refused *fzf.HostOptionError
 		if errors.As(err, &refused) && refused.Word >= 0 {
 			word = b.argv[refused.Word+1]
+			if refused.Unknown && strings.ContainsAny(word.Value[:min(1, len(word.Value))], "-+") {
+				return b.fail(policycode.CommandOptionUnsupported, word, b.spec.Argv)
+			}
 		}
 		return b.fail(policycode.CommandOperandInvalid, word, err.Error())
 	}

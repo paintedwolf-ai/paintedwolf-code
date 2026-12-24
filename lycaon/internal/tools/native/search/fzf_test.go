@@ -302,13 +302,7 @@ func TestFzfInvalidOptionAndStaticEmitters(t *testing.T) {
 	t.Setenv("PATH", "")
 	h := newHarness(t, nil)
 
-	inv := h.exec("", "fzf", "--not-a-real-fzf-flag")
-	if inv.result.Status != 2 {
-		t.Fatalf("invalid option status = %d, want 2", inv.result.Status)
-	}
-	if inv.stderr == "" {
-		t.Fatal("expected diagnostic on stderr for invalid option")
-	}
+	h.exec("", "fzf", "--not-a-real-fzf-flag").refused(t, "unknown option", "COMMAND_OPTION_UNSUPPORTED")
 
 	ver := h.exec("", "fzf", "--version")
 	if ver.err != nil || ver.result.Status != 0 || !strings.Contains(ver.stdout, "0.73.1") {

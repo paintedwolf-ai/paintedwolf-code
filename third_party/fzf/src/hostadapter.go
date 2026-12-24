@@ -49,10 +49,12 @@ type HostOptions struct {
 }
 
 // HostOptionError is a refused argv. Word is the index of the option it names,
-// or -1 when the options are refused together.
+// or -1 when the options are refused together. Unknown marks a word that is no
+// option of fzf.
 type HostOptionError struct {
-	Word int
-	Err  error
+	Word    int
+	Unknown bool
+	Err     error
 }
 
 func (e *HostOptionError) Error() string { return e.Err.Error() }
@@ -113,7 +115,7 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 		if !state.wordsDone && len(state.words) > 0 {
 			word = state.words[len(state.words)-1].Index
 		}
-		return nil, &HostOptionError{Word: word, Err: err}
+		return nil, &HostOptionError{Word: word, Unknown: state.unknown, Err: err}
 	}
 
 	// 4. Default scheme and criteria selection using explicit stdinIsTTY.
