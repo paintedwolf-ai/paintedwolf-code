@@ -590,7 +590,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	}
 	closeReader(t, r3)
 	testutil.FailErr(t, "close stage", st3.Close())
-	// Cut point: A1 atomically claims p2 (p2 -> applying with ClaimedBy=A1, no JournalIDs; A1 -> applying) then crashes before publish.
+	// A1 claims p2, so both are applying and p2 names no journal, and stops before it publishes.
 	applyA1 := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: h3.entry.Key, OperationID: "apply-a1",
