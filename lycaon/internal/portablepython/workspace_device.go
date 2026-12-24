@@ -108,7 +108,10 @@ func (d *workspaceDevice) settleWithOverlay(ctx context.Context, clean bool, ove
 	// the staged databases and files can be saved.
 	_, recordErr := s.records.End(ctx)
 	failed := closeErr != nil || s.failed || s.usage.Requests != 0 && !s.valid()
-	outcome, report, err := s.settleAll(ctx, clean && !failed, overlay)
+	// A program may catch a refused copy and carry on. What it staged before or
+	// after that is discarded, as for a program that did not end cleanly.
+	_, copyRefused := s.copyState.Refused()
+	outcome, report, err := s.settleAll(ctx, clean && !failed && !copyRefused, overlay)
 	err = errors.Join(err, recordErr)
 	d.databases = outcome.withRecords(s.access.OperationID, s.records.Saved(), recordErr)
 	if failed {
