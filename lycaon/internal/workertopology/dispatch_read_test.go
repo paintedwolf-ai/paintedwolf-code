@@ -54,3 +54,31 @@ func TestDispatchDoesNotDependOnALaterRead(t *testing.T) {
 		t.Fatalf("absent batch = %v", err)
 	}
 }
+
+// A unit that does not exist is a known answer, whoever asks for it.
+func TestAnAbsentUnitIsAKnownAnswer(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "absent.db")
+	const sessionID = "coord-absent"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	rt := workertopology.New(workerrecords.New(sqlDB), worker.NewSQLServices(sqlDB, 8).Queue)
+	batch, _, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
+		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
+	testutil.FailErr(t, "create batch", err)
+	for name, ask := range map[string]func() error{
+		"read": func() error {
+			_, err := rt.GetUnit(t.Context(), batch.ID, "absent")
+			return err
+		},
+		"update": func() error {
+			return rt.UpdateUnit(t.Context(), batch.ID, orchestration.TopologyUnit{ID: "absent"})
+		},
+		"dispatch": func() error {
+			_, err := rt.DispatchUnit(t.Context(), batch.ID, "absent")
+			return err
+		},
+	} {
+		if err := ask(); !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
+			t.Errorf("%s of an absent unit = %v", name, err)
+		}
+	}
+}
