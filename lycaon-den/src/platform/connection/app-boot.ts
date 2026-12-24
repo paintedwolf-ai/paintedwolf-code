@@ -195,11 +195,9 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
   try {
     const session = stores.appStore.state.currentSession;
     const sessionId = session?.id?.trim();
-    const projectDir = session?.workspace_path?.trim();
     const sessionProjectId = session?.project_id?.trim();
     if (
       !sessionId ||
-      !projectDir ||
       sessionId !== fg.sessionId ||
       (sessionProjectId && sessionProjectId !== projectId)
     ) {

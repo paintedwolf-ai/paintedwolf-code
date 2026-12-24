@@ -268,7 +268,7 @@ export function shownWorkflowRun(appStore: AppStore, sessionId: string): Workflo
 }
 
 /** The catalog run a chat shows. */
-export function shownCatalogRun(appStore: AppStore, sessionId: string): WorkflowRun | null | undefined {
+export function shownCatalogRun(appStore: AppStore, sessionId: string): WorkflowRun | undefined {
   const active = shownWorkflowRun(appStore, sessionId);
   return active && catalogWorkflowRun(active, appStore.state.workflowRuns);
 }
