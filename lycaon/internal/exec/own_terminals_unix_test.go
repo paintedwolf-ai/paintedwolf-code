@@ -54,10 +54,24 @@ def allocate():
     if b"own" not in os.read(held, 100):
         raise OSError("nothing arrived from " + name)
     attempt(os.O_WRONLY, lambda fd: os.write(fd, b"` + writtenByTheCommand + `"))
+def nested():
+    child, held = pty.fork()
+    if child == 0:
+        try:
+            os.write(os.open("/dev/tty", os.O_RDWR), b"nested")
+        finally:
+            os._exit(0)
+    try:
+        shown = os.read(held, 100)
+    finally:
+        os.waitpid(child, 0)
+    if shown != b"nested":
+        raise OSError("/dev/tty of a program on it leads elsewhere")
 attempt(os.O_RDONLY, read)
 attempt(os.O_RDWR, read)
 attempt(os.O_WRONLY, lambda fd: os.write(fd, b"` + writtenByTheCommand + `"))
 own("a terminal it allocates", allocate)
+own("a program on a terminal it allocates", nested)
 if given:
     own("the controlling terminal", lambda: reopen("/dev/tty"))
     own("its terminal by name", lambda: reopen(os.ttyname(0)))
