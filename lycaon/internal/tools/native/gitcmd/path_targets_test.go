@@ -12,16 +12,20 @@ import (
 
 func TestPreparedGitPathsFollowSequentialDirectoryFrames(t *testing.T) {
 	h := newUninitializedHarness(t)
-	for _, name := range []string{"add", "restore", "status"} {
+	for name, form := range map[string][]string{
+		"add": {"add"}, "restore": {"restore"}, "status": {"status"}, "reset": {"reset"},
+		"restore the index": {"restore", "--staged"}, "restore both": {"restore", "--staged", "--worktree"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			prepared := preparePolicyGit(t, h, "git", "-C", "outer", "-C", "repository", name, "--", "nested/file.go")
+			words := append([]string{"git", "-C", "outer", "-C", "repository"}, form...)
+			prepared := preparePolicyGit(t, h, append(words, "--", "nested/file.go")...)
 			repository := filepath.Join(h.root, "outer/repository")
 			operand := filepath.Join(repository, "nested/file.go")
 			foundOperand, foundMutation := false, false
 			for _, target := range prepared.Review.PathTargets {
 				if target.Path == operand {
 					foundOperand = true
-					if target.Write != (name == "restore") {
+					if target.Write != (name == "restore" || name == "restore both") {
 						t.Fatalf("operand direction changed: %+v", target)
 					}
 				}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -25,6 +26,14 @@ func allowEveryCard(t *testing.T, s *commandProgramSession) []wire.ApprovalPlan 
 // between the first approval appearing and its answer.
 func answerEveryCard(t *testing.T, s *commandProgramSession, decline bool, whileOpen func()) []wire.ApprovalPlan {
 	t.Helper()
+	var open sync.Once
+	return answerCards(t, s, decline, func(wire.ApprovalPlan) { open.Do(whileOpen) })
+}
+
+// answerCards allows or declines each approval. whileOpen runs between every
+// approval appearing and its answer.
+func answerCards(t *testing.T, s *commandProgramSession, decline bool, whileOpen func(wire.ApprovalPlan)) []wire.ApprovalPlan {
+	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- s.prompt(t.Context()) }()
 	kind := wire.CheckpointKindToolApproval
@@ -42,9 +51,8 @@ func answerEveryCard(t *testing.T, s *commandProgramSession, decline bool, while
 		}
 		for _, checkpoint := range pending {
 			plan := checkpoint.ToolApproval.Plan
-			if plans = append(plans, plan); len(plans) == 1 {
-				whileOpen()
-			}
+			plans = append(plans, plan)
+			whileOpen(plan)
 			if decline {
 				_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
 				testutil.FailErr(t, "decline approval", err)

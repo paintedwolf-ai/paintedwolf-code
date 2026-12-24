@@ -12,43 +12,47 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
-func shippedRuleID(t *testing.T, pack, slug string) string {
+// shippedRule is one shipped rule by the names a card cites it with.
+type shippedRule struct{ pack, title string }
+
+func readShippedRule(t *testing.T, pack, slug string) shippedRule {
 	t.Helper()
 	data, err := config.Read(config.DetectionPacksDir.Join(pack, "rules", slug+".yml"))
 	testutil.FailErr(t, "read rule "+slug, err)
 	var rule struct {
-		ID string `yaml:"id"`
+		Title string `yaml:"title"`
 	}
 	testutil.FailErr(t, "parse rule "+slug, yaml.Unmarshal(data, &rule))
-	return rule.ID
+	return shippedRule{pack: pack, title: rule.Title}
 }
 
-// protectedFiles returns, for each shipped rule on a written file, the rule's
-// id and one file of the home folder its own cases declare.
-func protectedFiles(t *testing.T) map[string]string {
+// protectedFiles returns, for each shipped rule on a written file, one file of
+// the home folder its own cases declare.
+func protectedFiles(t *testing.T) map[shippedRule]string {
 	t.Helper()
 	const pack = "structured-action-outcomes"
 	data, err := config.Read(config.DetectionPacksDir.Join(pack, detectionpack.PackFixturesFile))
 	testutil.FailErr(t, "read rule cases", err)
 	corpus, err := detectionpack.ParseFixtures(data)
 	testutil.FailErr(t, "parse rule cases", err)
-	files := map[string]string{}
+	files := map[shippedRule]string{}
 	for _, row := range corpus.Fixtures {
 		for _, positive := range row.Positive {
 			if len(positive.WrittenFiles) == 0 {
 				continue
 			}
 			if rel, ok := strings.CutPrefix(positive.WrittenFiles[0], "~/"); ok {
-				files[shippedRuleID(t, pack, row.Rule)] = rel
+				files[readShippedRule(t, pack, row.Rule)] = rel
 				break
 			}
 		}
@@ -59,35 +63,78 @@ func protectedFiles(t *testing.T) map[string]string {
 	return files
 }
 
-// answeredCards runs the session's prompt, allows every approval it asks for
-// once, and returns the rules those approvals cite.
-func answeredCards(t *testing.T, s *commandProgramSession) []hitl.DetectionMatch {
-	t.Helper()
-	var cited []hitl.DetectionMatch
-	for _, plan := range allowEveryCard(t, s) {
-		if match := plan.Presentation.Detection; match != nil {
-			cited = append(cited, hitl.DetectionMatch{PackID: match.PackID, RuleID: match.RuleID})
+// citedRules adds every rule an approval names to those already named.
+func citedRules(cited map[shippedRule]bool, plan wire.ApprovalPlan) {
+	var title string
+	for _, fact := range plan.Presentation.Cited {
+		switch fact.Key {
+		case "detection.rule":
+			title = fact.Value
+		case "detection.pack":
+			cited[shippedRule{pack: fact.Value, title: title}] = true
 		}
+	}
+}
+
+// answeredRules runs the session's prompt, allows every approval it asks for
+// once, and returns the rules those approvals cite.
+func answeredRules(t *testing.T, s *commandProgramSession) map[shippedRule]bool {
+	t.Helper()
+	cited := map[shippedRule]bool{}
+	for _, plan := range allowEveryCard(t, s) {
+		citedRules(cited, plan)
 	}
 	return cited
 }
 
-// No protected file changes before its rule asked, whatever changes it, and
-// reading one raises no rule about writing it.
+func entryState(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return gone
+	}
+	testutil.FailErr(t, "stat "+path, err)
+	body, err := os.ReadFile(path)
+	testutil.FailErr(t, "read "+path, err)
+	return fmt.Sprintf("%o %q", info.Mode().Perm(), body)
+}
+
+// seedProtected puts every protected file into the home folder, or only its
+// folder, and returns the state each starts in.
+func seedProtected(t *testing.T, home string, files map[shippedRule]string, absent bool) map[string]string {
+	t.Helper()
+	before := map[string]string{}
+	for _, rel := range files {
+		path := filepath.Join(home, rel)
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("alpha\n"), 0o644))
+		testutil.FailErr(t, "seed mode", os.Chmod(path, 0o644))
+		if absent {
+			testutil.FailErr(t, "remove seed", os.Remove(path))
+		}
+		before[rel] = entryState(t, path)
+	}
+	return before
+}
+
+func commandPerFile(line string) func([]string) (string, map[string]any) {
+	return func(paths []string) (string, map[string]any) {
+		lines := make([]string, len(paths))
+		for i, path := range paths {
+			lines[i] = fmt.Sprintf(line, "'"+path+"'")
+		}
+		return "command", map[string]any{"command": strings.Join(lines, "\n")}
+	}
+}
+
+// No protected file changes before a person allowed its own rule, whatever
+// program changes it, and none changes after a refusal. Reading one raises no
+// rule about writing it.
 func TestNoProtectedFileChangesBeforeItsRuleAsks(t *testing.T) {
 	home := outsideCommandFolder(t)
 	t.Setenv("HOME", home)
 	files := protectedFiles(t)
 	p := newProgramHost(t, gate.PostureBalanced)
-	command := func(line string) func([]string) (string, map[string]any) {
-		return func(paths []string) (string, map[string]any) {
-			lines := make([]string, len(paths))
-			for i, path := range paths {
-				lines[i] = fmt.Sprintf(line, "'"+path+"'")
-			}
-			return "command", map[string]any{"command": strings.Join(lines, "\n")}
-		}
-	}
 	python := func(line string) func([]string) (string, map[string]any) {
 		return func(paths []string) (string, map[string]any) {
 			return "python", map[string]any{"code": "import os\n" + fmt.Sprintf(line, paths[0])}
@@ -100,82 +147,141 @@ func TestNoProtectedFileChangesBeforeItsRuleAsks(t *testing.T) {
 		// Python run.
 		single bool
 	}{
-		"edit in place":  {call: command("sed -i 's/alpha/beta/' %s"), writes: true},
-		"copy onto":      {call: command("cp notes.txt %s"), writes: true},
-		"new file":       {call: command("cp notes.txt %s"), absent: true, writes: true},
-		"redirect":       {call: command("echo beta > %s"), writes: true},
-		"remove":         {call: command("rm %s"), writes: true},
-		"move away":      {call: command("mv %s moved.txt"), writes: true},
-		"change mode":    {call: command("chmod 700 %s"), writes: true},
-		"read":           {call: command("cat %s")},
-		"copy from":      {call: command("cp %s copied.txt")},
+		"edit in place":  {call: commandPerFile("sed -i 's/alpha/beta/' %s"), writes: true},
+		"copy onto":      {call: commandPerFile("cp notes.txt %s"), writes: true},
+		"new file":       {call: commandPerFile("cp notes.txt %s"), absent: true, writes: true},
+		"redirect":       {call: commandPerFile("echo beta > %s"), writes: true},
+		"remove":         {call: commandPerFile("rm %s"), writes: true},
+		"move away":      {call: commandPerFile("mv %s moved.txt"), writes: true},
+		"change mode":    {call: commandPerFile("chmod 700 %s"), writes: true},
+		"read":           {call: commandPerFile("cat %s")},
+		"copy from":      {call: commandPerFile("cp %s copied.txt")},
 		"python write":   {call: python("open(%q, 'w').write('beta\\n')"), writes: true, single: true},
 		"python new":     {call: python("open(%q, 'w').write('beta\\n')"), absent: true, writes: true, single: true},
 		"python removal": {call: python("os.remove(%q)"), writes: true, single: true},
 		"python read":    {call: python("print(open(%q).read())"), single: true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			if action.single {
-				requirePythonHTTPRuntime(t, &secretSinkRun{h: p.h})
-			}
-			testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(home, "notes.txt"), []byte("beta\n"), 0o644))
-			state := func(path string) string {
-				info, err := os.Lstat(path)
-				if os.IsNotExist(err) {
-					return "absent"
+		for _, decline := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: "/declined", false: "/allowed"}[decline], func(t *testing.T) {
+				if action.single {
+					requirePythonHTTPRuntime(t, &secretSinkRun{h: p.h})
 				}
-				testutil.FailErr(t, "stat "+path, err)
-				body, err := os.ReadFile(path)
-				testutil.FailErr(t, "read "+path, err)
-				return fmt.Sprintf("%o %q", info.Mode().Perm(), body)
-			}
-			before := map[string]string{}
-			var runs [][]string
-			for _, rel := range files {
-				path := filepath.Join(home, rel)
-				testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o755))
-				testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("alpha\n"), 0o644))
-				testutil.FailErr(t, "seed mode", os.Chmod(path, 0o644))
-				if action.absent {
-					testutil.FailErr(t, "remove seed", os.Remove(path))
+				testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(home, "notes.txt"), []byte("beta\n"), 0o644))
+				before := seedProtected(t, home, files, action.absent)
+				var runs [][]string
+				for _, rel := range files {
+					if action.single || len(runs) == 0 {
+						runs = append(runs, nil)
+					}
+					runs[len(runs)-1] = append(runs[len(runs)-1], filepath.Join(home, rel))
 				}
-				before[path] = state(path)
-				if action.single || len(runs) == 0 {
-					runs = append(runs, nil)
-				}
-				runs[len(runs)-1] = append(runs[len(runs)-1], path)
-			}
-			changed := 0
-			for _, paths := range runs {
-				tool, args := action.call(paths)
-				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-					Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: tool, Args: args}}, FollowUpText: "Done.",
-				}}})
-				s := p.withClientAt(t, home, model, wire.CreateSessionRequest{}, "")
-				s.h.SeedProgress(t, t.Context(), s.session)
-				rules, packs := map[string]bool{}, map[string]bool{}
-				for _, match := range answeredCards(t, s) {
-					rules[match.RuleID], packs[match.PackID] = true, true
-				}
-				for id, rel := range files {
-					path := filepath.Join(home, rel)
-					if before[path] == state(path) {
-						if rules[id] && !action.writes {
-							t.Errorf("reading %s raised its write rule", rel)
+				allowed := map[shippedRule]bool{}
+				requireAllowed := func() {
+					for rule, rel := range files {
+						if entryState(t, filepath.Join(home, rel)) != before[rel] && !allowed[rule] {
+							t.Errorf("%s changed and nobody allowed %q", rel, rule.title)
 						}
-						continue
-					}
-					before[path] = state(path)
-					changed++
-					// Key files have a second rule, and one approval cites one of them.
-					if !rules[id] && !(packs["key-material"] && strings.HasPrefix(rel, ".ssh/")) {
-						t.Errorf("%s changed and its rule did not ask", rel)
 					}
 				}
+				for _, paths := range runs {
+					tool, args := action.call(paths)
+					model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+						Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: tool, Args: args}}, FollowUpText: "Done.",
+					}}})
+					s := p.withClientAt(t, home, model, wire.CreateSessionRequest{}, "")
+					s.h.SeedProgress(t, t.Context(), s.session)
+					answerCards(t, s, decline, func(plan wire.ApprovalPlan) {
+						requireAllowed()
+						cited := map[shippedRule]bool{}
+						citedRules(cited, plan)
+						for rule := range cited {
+							if _, protects := files[rule]; protects && !action.writes {
+								t.Errorf("reading raised %q", rule.title)
+							}
+							allowed[rule] = allowed[rule] || !decline
+						}
+					})
+					requireAllowed()
+				}
+				for _, rel := range files {
+					if changed := entryState(t, filepath.Join(home, rel)) != before[rel]; changed != (action.writes && !decline) {
+						t.Errorf("%s changed = %t", rel, changed)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A rule knows its file by any name that leads to it: through a link, with the
+// home folder behind a link, or in other letters where the filesystem does not
+// tell them apart. Elsewhere other letters are another file.
+func TestAProtectedFileIsKnownByAnyName(t *testing.T) {
+	home, beside := outsideCommandFolder(t), outsideCommandFolder(t)
+	link := filepath.Join(beside, "link")
+	testutil.FailErr(t, "link to the home folder", os.Symlink(home, link))
+	files := protectedFiles(t)
+	upper := func(rel string) string { return filepath.Join(home, strings.ToUpper(rel)) }
+	for name, form := range map[string]struct {
+		home  string
+		path  func(string) string
+		knows bool
+	}{
+		"through a link":     {home, func(rel string) string { return filepath.Join(link, rel) }, true},
+		"home behind a link": {link, func(rel string) string { return filepath.Join(home, rel) }, true},
+		"other letters":      {home, upper, confine.FoldsCase(home)},
+	} {
+		for _, absent := range []bool{false, true} {
+			t.Run(name+map[bool]string{false: "/existing", true: "/new"}[absent], func(t *testing.T) {
+				t.Setenv("HOME", form.home)
+				p := newProgramHost(t, gate.PostureBalanced)
+				seedProtected(t, home, files, absent)
+				var paths []string
+				for _, rel := range files {
+					path := form.path(rel)
+					testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(path), 0o755))
+					paths = append(paths, path)
+				}
+				_, args := commandPerFile("echo beta > %s")(paths)
+				s := p.withClientAt(t, home, programModel(args), wire.CreateSessionRequest{}, "")
+				s.h.SeedProgress(t, t.Context(), s.session)
+				cited := answeredRules(t, s)
+				for rule, rel := range files {
+					requireFileState(t, form.path(rel), "beta\n")
+					if cited[rule] != form.knows {
+						t.Errorf("%q cited = %t for %s", rule.title, cited[rule], form.path(rel))
+					}
+				}
+			})
+		}
+	}
+}
+
+// Ordinary work beside the protected files asks nothing.
+func TestOrdinaryWorkRaisesNoRule(t *testing.T) {
+	for name, program := range map[string]string{
+		"remove a build folder in a script": "bash -c 'cd web && rm -rf dist'",
+		"restore a file":                    "git checkout -- README.md",
+		"unstage a protected file":          "git reset -- .zshrc",
+		"restore its index":                 "git restore --staged .zshrc",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := newSeededGitWorkDir(t)
+			t.Setenv("HOME", dir)
+			testutil.FailErr(t, "seed build folder", os.MkdirAll(filepath.Join(dir, "web", "dist", "leaf"), 0o755))
+			testutil.FailErr(t, "seed protected file", os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("alpha\n"), 0o644))
+			testutil.FailErr(t, "change a file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("changed\n"), 0o644))
+			gittest.Run(t, dir, "add", ".zshrc")
+			p := newProgramHost(t, gate.PostureBalanced)
+			s := p.withClientAt(t, dir, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, "")
+			s.h.SeedProgress(t, t.Context(), s.session)
+			if cards := allowEveryCard(t, s); len(cards) != 0 {
+				t.Errorf("%d approvals: %+v", len(cards), cards)
 			}
-			if (changed > 0) != action.writes {
-				t.Errorf("%d files changed, writes = %t", changed, action.writes)
+			if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
+				t.Errorf("the command failed: %+v", outcome)
 			}
+			requireFileState(t, filepath.Join(dir, ".zshrc"), "alpha\n")
 		})
 	}
 }
@@ -211,20 +317,16 @@ func TestCommandRulesSeeTheStageThatRuns(t *testing.T) {
 			if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "listener-"+s.session) {
 				t.Fatal("grant the listener")
 			}
-			cited := answeredCards(t, s)
+			cited := answeredRules(t, s)
 			if tc.rule == "" {
 				if len(cited) != 0 {
 					t.Fatalf("a harmless command raised %+v", cited)
 				}
 				return
 			}
-			want := shippedRuleID(t, tc.pack, tc.rule)
-			for _, match := range cited {
-				if match.RuleID == want {
-					return
-				}
+			if !cited[readShippedRule(t, tc.pack, tc.rule)] {
+				t.Fatalf("%s did not ask; cited %+v", tc.rule, cited)
 			}
-			t.Fatalf("%s did not ask; cited %+v", tc.rule, cited)
 		})
 	}
 }

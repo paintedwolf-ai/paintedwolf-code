@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -132,5 +134,15 @@ func TestWrittenFilesHoldEveryChangedFile(t *testing.T) {
 	event := NewEvent(NewGateSource(nil).observationFor(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", NativePathTargets: targets}}))
 	if len(event.WrittenFile.names) != 500 {
 		t.Fatalf("%d of 500 written files reached the rules", len(event.WrittenFile.names))
+	}
+}
+
+// A rule names a system folder by the link documentation uses. A file behind
+// such a link is the same file.
+func TestAFileIsKnownThroughTheLinksAtTheRoot(t *testing.T) {
+	for folder, link := range fspath.RootLinks() {
+		if names := eventPaths([]string{folder + "/fixture"}).names; !slices.Contains(names, link+"/fixture") {
+			t.Errorf("a file in %s is known as %q, not by %s", folder, names, link)
+		}
 	}
 }
