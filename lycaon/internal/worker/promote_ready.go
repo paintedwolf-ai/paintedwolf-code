@@ -48,7 +48,10 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 			Advisory:     "Another path is the same file here — choose keep_theirs or merged content for one of them, and drop the other.",
 		}
 	}
-	proposed, reconciled := ProposeReconciledContent(c)
+	proposed, reconciled := "", false
+	if c.comparable {
+		proposed, reconciled = ProposeReconciledContent(c)
+	}
 	ready := api.WorkerReadyResolution{
 		Path:         c.Path,
 		Status:       api.WorkerPromotePathOutcomeConflict,

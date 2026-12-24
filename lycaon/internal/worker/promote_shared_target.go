@@ -106,11 +106,14 @@ func sharedTargetConflicts(promote PromoteRoots, task *api.WorkerTask, checkpoin
 			}
 			seen[pair[0]] = true
 			plan := planned[pair[0]]
-			conflicts = append(conflicts, PromoteConflict{
-				Path: pair[0], Reason: api.WorkerPromoteReasonSharedTarget,
-				Primary: string(plan.original), Branch: string(plan.target),
+			conflict := PromoteConflict{
+				Path: pair[0], Reason: api.WorkerPromoteReasonSharedTarget, baseUnknown: true,
 				Summary: []string{checkpoint.SharedTargetMessage(filepath.ToSlash(pair[1]))},
-			})
+			}
+			if max(len(plan.original), len(plan.target)) <= promoteConflictMaxFileBytes {
+				conflict.Primary, conflict.Branch = string(plan.original), string(plan.target)
+			}
+			conflicts = append(conflicts, conflict)
 		}
 	}
 	return conflicts, nil
