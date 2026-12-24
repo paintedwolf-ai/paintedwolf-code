@@ -27,6 +27,8 @@ type visualFixture struct {
 	store   visual.Store
 	session *api.Session
 	covers  []string
+	// stored are the messages the transcript holds.
+	stored []api.Message
 }
 
 func newVisualFixture(t *testing.T, maxBytes int, coverErr error) *visualFixture {
@@ -38,6 +40,13 @@ func newVisualFixture(t *testing.T, maxBytes int, coverErr error) *visualFixture
 	f.loop.Tools.Deps.DesignateProjectCover = func(_ context.Context, projectID, rootSessionID, artifactID string) error {
 		f.covers = append(f.covers, projectID+"/"+rootSessionID+"/"+artifactID)
 		return coverErr
+	}
+	f.loop.Projection.Deps.AppendMessages = func(_ context.Context, _ string, msgs ...api.Message) error {
+		if len(f.covers) != 0 {
+			return fmt.Errorf("the cover was set before the result was stored: %v", f.covers)
+		}
+		f.stored = append(f.stored, msgs...)
+		return nil
 	}
 	return f
 }
@@ -104,15 +113,12 @@ func (f *visualFixture) call(t *testing.T, tool string, finish func() (string, e
 	call := api.ToolCall{ID: "call-1", Name: tool, Args: map[string]any{}}
 	out := f.loop.Batch.executeOneToolCall(ctx, f.session, f.session.ID, "", nil, call,
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session.ID, Agent: "coordinator"}}, nil, "assistant", api.CoordinatorRunContext{}, false)
-	if len(f.covers) != 0 {
-		t.Fatalf("the cover was set before the result was stored: %v", f.covers)
-	}
 	last := time.Time{}
 	history, err := f.loop.Batch.persistClassifiedToolOutcome(ctx, f.session.ID, f.session, nil,
 		toolCallOutcome{toolName: tool, toolArgs: call.Args, toolMsg: out.toolMsg, outputBanner: out.outputBanner}, &last, &promptLoopTurnState{})
 	testutil.FailErr(t, "store the result", err)
-	if len(history) != 1 || history[0].ToolResult == nil {
-		t.Fatalf("stored history = %+v", history)
+	if len(history) != 1 || len(f.stored) != 1 || f.stored[0].ToolResult == nil {
+		t.Fatalf("history = %+v, stored = %+v", history, f.stored)
 	}
 	return out, history
 }
@@ -153,9 +159,9 @@ func TestEverySettledCallKeepsWhatItLeftUnlessARuleWithholdsIt(t *testing.T) {
 					if len(read) != 1 || read[0] != returned {
 						t.Fatalf("the rule read %d results, want what the call returned, whole", len(read))
 					}
-					msg, result, stored := history[0], history[0].ToolResult, f.storedPictures(t)
+					msg, result, stored := f.stored[0], f.stored[0].ToolResult, f.storedPictures(t)
 					if withheld {
-						encoded, err := json.Marshal(msg)
+						encoded, err := json.Marshal([]api.Message{msg, history[0]})
 						testutil.FailErr(t, "encode result", err)
 						if len(stored) != 0 || result.Visual != nil || result.Outcome != api.ToolResultOutcomeRejected ||
 							strings.Contains(string(encoded), "text of the page") || strings.Contains(string(encoded), "npm run dev") {
@@ -204,12 +210,12 @@ func TestAnUnrecordedCallLeavesNoPicture(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newVisualFixture(t, capPropertyResultBytes, nil)
 			f.loop.Tools.Deps.Invocations = &refusingRecorder{}
-			out, history := f.call(t, toolcontract.ToolCapturePage, ending.finish, false)
+			out, _ := f.call(t, toolcontract.ToolCapturePage, ending.finish, false)
 			if out.endTurn == nil {
 				t.Fatal("a refused settlement did not end the turn")
 			}
-			if stored := f.storedPictures(t); len(stored) != 0 || len(f.covers) != 0 || history[0].ToolResult.Visual != nil {
-				t.Fatalf("pictures=%v covers=%v result=%+v", stored, f.covers, history[0].ToolResult.Visual)
+			if stored := f.storedPictures(t); len(stored) != 0 || len(f.covers) != 0 || f.stored[0].ToolResult.Visual != nil {
+				t.Fatalf("pictures=%v covers=%v result=%+v", stored, f.covers, f.stored[0].ToolResult.Visual)
 			}
 		})
 	}
@@ -218,8 +224,8 @@ func TestAnUnrecordedCallLeavesNoPicture(t *testing.T) {
 // The artifact ID leads JSON, so compaction keeps it.
 func TestArtifactIDLeadsTheResult(t *testing.T) {
 	f := newVisualFixture(t, capPropertyResultBytes, nil)
-	_, history := f.call(t, toolcontract.ToolCapturePage, endings["accepted"].finish, false)
-	if !strings.HasPrefix(history[0].Content, `{"artifact_id":"`+f.storedPictures(t)[0]+`"`) {
-		t.Fatalf("content = %s", history[0].Content)
+	f.call(t, toolcontract.ToolCapturePage, endings["accepted"].finish, false)
+	if !strings.HasPrefix(f.stored[0].Content, `{"artifact_id":"`+f.storedPictures(t)[0]+`"`) {
+		t.Fatalf("content = %s", f.stored[0].Content)
 	}
 }
