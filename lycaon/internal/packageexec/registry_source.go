@@ -52,6 +52,12 @@ const (
 	RegistryUnsupported RegistryRefusalReason = "unsupported"
 )
 
+// Problems of a settings file beside those its reader reports.
+const (
+	ProblemAccess   = "access"
+	ProblemNoReader = "no_reader"
+)
+
 // RegistryRefusal stops a run whose package could come from the wrong registry.
 type RegistryRefusal struct {
 	Reason  RegistryRefusalReason
@@ -95,9 +101,9 @@ func readRegistrySettings(m manager, rule commandRule, places registryPlaces) (r
 			problem := ""
 			switch {
 			case !known:
-				problem = "no_reader"
+				problem = ProblemNoReader
 			case err != nil:
-				problem = "access"
+				problem = ProblemAccess
 			default:
 				if named, err = read(raw); err != nil {
 					problem = string(pkgregistry.ProblemFormat)

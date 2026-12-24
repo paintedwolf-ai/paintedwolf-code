@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: command_surface}
-requires_facts: [paintedwolf.command, paintedwolf.registry_address, paintedwolf.registry_file, paintedwolf.registry_flag, paintedwolf.registry_problem, paintedwolf.registry_refusal, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.command, paintedwolf.registry_address, paintedwolf.registry_conflict, paintedwolf.registry_file, paintedwolf.registry_file_address, paintedwolf.registry_file_closed, paintedwolf.registry_file_format, paintedwolf.registry_file_no_reader, paintedwolf.registry_file_several, paintedwolf.registry_file_variable, paintedwolf.registry_flag, paintedwolf.registry_not_named, paintedwolf.registry_source_unread, paintedwolf.registry_unsupported, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "REMOTE_PACKAGE_REGISTRY_NOT_SETTLED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -13,75 +13,68 @@ x-paintedwolf-emit: guard:command_composition_redirect
 x-paintedwolf-families: [isolation]
 message: the package could come from the wrong registry
 what: 'the package action `{{ paintedwolf.command }}` did not start.'
-cause: '{% if paintedwolf.registry_refusal == "not_named" %}`{{ paintedwolf.registry_file }}` names the registry `{{ paintedwolf.registry_address }}`, and the command does not use it.{% elif paintedwolf.registry_refusal == "conflict" %}`{{ paintedwolf.registry_file }}` and another settings file name different registries.{% elif paintedwolf.registry_refusal == "unsupported" %}`{{ paintedwolf.registry_file }}` names the registry `{{ paintedwolf.registry_address }}`, which this package manager cannot be given here.{% elif paintedwolf.registry_refusal == "unread" %}`{{ paintedwolf.registry_file }}` can name another registry, and the host does not read its value.{% elif paintedwolf.registry_problem == "variable" %}`{{ paintedwolf.registry_file }}` builds a registry address from a variable.{% elif paintedwolf.registry_problem == "address" %}`{{ paintedwolf.registry_file }}` names a registry that is not a plain web address.{% elif paintedwolf.registry_problem == "several" %}`{{ paintedwolf.registry_file }}` names more than one default registry.{% elif paintedwolf.registry_problem == "access" %}the host cannot open `{{ paintedwolf.registry_file }}`.{% elif paintedwolf.registry_problem == "no_reader" %}`{{ paintedwolf.registry_file }}` can name registries, and the host has no reader for it.{% else %}`{{ paintedwolf.registry_file }}` is not in its expected format.{% endif %}'
-why: 'downloaded code cannot read that file, so the package manager would look for the same name in the public registry and could run a different package.'
-fix: '{% if paintedwolf.registry_refusal == "unreadable" %}Report the blocked package action and this problem in `{{ paintedwolf.registry_file }}`; a registry flag does not settle it.{% elif not paintedwolf.registry_flag %}Report which package is needed and that `{{ paintedwolf.registry_file }}` leaves its registry open.{% elif paintedwolf.registry_address %}Name the registry in the command: `{{ paintedwolf.registry_flag }} {{ paintedwolf.registry_address }}`.{% else %}Name the intended registry in the command with `{{ paintedwolf.registry_flag }} <address>`.{% endif %}'
+cause: '{% if paintedwolf.registry_not_named %}`{{ paintedwolf.registry_file }}` names the registry `{{ paintedwolf.registry_address }}`, and the command does not use it.{% endif %}{% if paintedwolf.registry_conflict %}`{{ paintedwolf.registry_file }}` and another settings file name different registries.{% endif %}{% if paintedwolf.registry_unsupported %}`{{ paintedwolf.registry_file }}` names the registry `{{ paintedwolf.registry_address }}`, which this package manager cannot be given here.{% endif %}{% if paintedwolf.registry_source_unread %}`{{ paintedwolf.registry_file }}` can name another registry, and the host does not read its value.{% endif %}{% if paintedwolf.registry_file_variable %}`{{ paintedwolf.registry_file }}` builds a registry address from a variable.{% endif %}{% if paintedwolf.registry_file_address %}`{{ paintedwolf.registry_file }}` names a registry that is not a plain web address.{% endif %}{% if paintedwolf.registry_file_several %}`{{ paintedwolf.registry_file }}` names more than one default registry.{% endif %}{% if paintedwolf.registry_file_closed %}the host cannot open `{{ paintedwolf.registry_file }}`.{% endif %}{% if paintedwolf.registry_file_no_reader %}`{{ paintedwolf.registry_file }}` can name registries, and the host has no reader for it.{% endif %}{% if paintedwolf.registry_file_format %}`{{ paintedwolf.registry_file }}` is not in its expected format.{% endif %}'
+why: 'the package manager could look for the same name in the public registry and run a different package.'
+fix: '{% if paintedwolf.registry_flag %}Name the {% if paintedwolf.registry_address %}registry in the command: `{{ paintedwolf.registry_flag }} {{ paintedwolf.registry_address }}`{% else %}intended registry in the command with `{{ paintedwolf.registry_flag }} <address>`{% endif %}.{% else %}Report the blocked package action and what `{{ paintedwolf.registry_file }}` leaves open; a registry flag does not settle it.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: not_named
     vars:
       command: npx report-tool
-      registry_refusal: not_named
+      registry_not_named: true
       registry_file: ~/.npmrc
       registry_address: https://npm.example.test/
       registry_flag: --registry
-  - id: unreadable_format
+  - id: conflict
     vars:
       command: npx report-tool
-      registry_refusal: unreadable
-      registry_file: ~/.npmrc
-      registry_problem: format
-  - id: unreadable_variable
+      registry_conflict: true
+      registry_file: .npmrc
+      registry_flag: --registry
+  - id: unsupported
     vars:
       command: npx report-tool
-      registry_refusal: unreadable
+      registry_unsupported: true
       registry_file: ~/.npmrc
-      registry_problem: variable
-  - id: unreadable_address
-    vars:
-      command: npx report-tool
-      registry_refusal: unreadable
-      registry_file: ~/.npmrc
-      registry_problem: address
-  - id: unreadable_several
-    vars:
-      command: npx report-tool
-      registry_refusal: unreadable
-      registry_file: ~/.npmrc
-      registry_problem: several
-  - id: unreadable_access
-    vars:
-      command: npx report-tool
-      registry_refusal: unreadable
-      registry_file: ~/.npmrc
-      registry_problem: access
-  - id: unreadable_no_reader
-    vars:
-      command: npx report-tool
-      registry_refusal: unreadable
-      registry_file: ~/.npmrc
-      registry_problem: no_reader
+      registry_address: https://npm.example.test/
   - id: unread_variable
     vars:
       command: npx report-tool
-      registry_refusal: unread
+      registry_source_unread: true
       registry_file: npm_config_registry
       registry_flag: --registry
   - id: unread_settings_file
     vars:
       command: npx report-tool
-      registry_refusal: unread
+      registry_source_unread: true
       registry_file: --userconfig
-  - id: conflict
+  - id: file_variable
     vars:
       command: npx report-tool
-      registry_refusal: conflict
-      registry_file: .npmrc
-      registry_flag: --registry
-  - id: unsupported
-    vars:
-      command: bunx report-tool
-      registry_refusal: unsupported
+      registry_file_variable: true
       registry_file: ~/.npmrc
-      registry_address: https://npm.example.test/
-      registry_flag: --registry
+  - id: file_address
+    vars:
+      command: npx report-tool
+      registry_file_address: true
+      registry_file: ~/.npmrc
+  - id: file_several
+    vars:
+      command: npx report-tool
+      registry_file_several: true
+      registry_file: ~/.npmrc
+  - id: file_closed
+    vars:
+      command: npx report-tool
+      registry_file_closed: true
+      registry_file: ~/.npmrc
+  - id: file_no_reader
+    vars:
+      command: npx report-tool
+      registry_file_no_reader: true
+      registry_file: ~/.npmrc
+  - id: file_format
+    vars:
+      command: npx report-tool
+      registry_file_format: true
+      registry_file: ~/.npmrc

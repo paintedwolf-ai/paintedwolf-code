@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -81,11 +82,7 @@ func (e *Boundary) preflightPackageExecution(
 		refusal := packageExecution.RegistryRefusal
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
 			Code: policycode.RemotePackageRegistryNotSettled,
-			Data: map[string]any{
-				"manager": refusal.Manager, "command": commandsurface.PrimaryCommandLine(args, nil),
-				"registry_refusal": string(refusal.Reason), "registry_file": refusal.File,
-				"registry_address": refusal.Address, "registry_problem": refusal.Problem, "registry_flag": refusal.Flag,
-			},
+			Data: registryRefusalFacts(refusal, commandsurface.PrimaryCommandLine(args, nil)),
 		})
 	}
 	tc.Files.PackageExecution = packageExecution
@@ -147,4 +144,23 @@ func packageBoundaryWidening(request *capabilityrequest.CapabilityRequest, socks
 	}
 	sort.Strings(blocked)
 	return blocked
+}
+
+func registryRefusalFacts(refusal *packageexec.RegistryRefusal, command string) map[string]any {
+	unreadable := refusal.Reason == packageexec.RegistryUnreadable
+	problem := func(kind string) bool { return unreadable && refusal.Problem == kind }
+	return map[string]any{
+		"manager": refusal.Manager, "command": command, "registry_file": refusal.File,
+		"registry_address": refusal.Address, "registry_flag": refusal.Flag,
+		"registry_not_named":      refusal.Reason == packageexec.RegistryNotNamed,
+		"registry_conflict":       refusal.Reason == packageexec.RegistryConflict,
+		"registry_unsupported":    refusal.Reason == packageexec.RegistryUnsupported,
+		"registry_source_unread":  refusal.Reason == packageexec.RegistryUnread,
+		"registry_file_variable":  problem(string(pkgregistry.ProblemVariable)),
+		"registry_file_address":   problem(string(pkgregistry.ProblemAddress)),
+		"registry_file_several":   problem(string(pkgregistry.ProblemSeveral)),
+		"registry_file_format":    problem(string(pkgregistry.ProblemFormat)),
+		"registry_file_closed":    problem(packageexec.ProblemAccess),
+		"registry_file_no_reader": problem(packageexec.ProblemNoReader),
+	}
 }
