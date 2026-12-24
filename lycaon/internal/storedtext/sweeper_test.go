@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -101,7 +102,12 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 	}
 	// The rows hold only what screening needs, not what their tables ask for.
 	exec("relax the store", `PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON`)
-	settling := 0
+	settling, inserted := 0, 0
+	insert := func(table string, values map[string]any) {
+		t.Helper()
+		inserted++
+		insertRow(t, database, table, inserted, values)
+	}
 	for table, entry := range Declared().Tables {
 		for _, rows := range entry.Screened {
 			ends := len(rows.Settled) > 0
@@ -130,7 +136,7 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 			}
 			for _, settled := range rows.Settled {
 				settling++
-				insertRow(t, database, table, texted())
+				insert(table, texted())
 				assert("while it is open", true)
 				for column, state := range rows.Open {
 					exec("hold "+table, `UPDATE "`+table+`" SET "`+column+`" = ?, "`+settled+`" = ?`, state, now)
@@ -138,7 +144,7 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 					exec("release "+table, `UPDATE "`+table+`" SET "`+column+`" = 'released'`)
 					assert("after it was held", false)
 					exec("empty "+table, `DELETE FROM "`+table+`"`)
-					insertRow(t, database, table, texted())
+					insert(table, texted())
 				}
 				before := prepared
 				exec("end "+table, `UPDATE "`+table+`" SET "`+settled+`" = ?`, now)
@@ -158,7 +164,7 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 				exec("empty "+table, `DELETE FROM "`+table+`"`)
 				ended := texted()
 				ended[settled] = now
-				insertRow(t, database, table, ended)
+				insert(table, ended)
 				assert("when it is stored already ended", false)
 				exec("empty "+table, `DELETE FROM "`+table+`"`)
 			}
@@ -169,11 +175,12 @@ func TestTheWriteThatEndsARowScreensIt(t *testing.T) {
 	}
 }
 
-func insertRow(t *testing.T, database *db.Store, table string, values map[string]any) {
+// insertRow fills the other required columns with a number no earlier row had.
+func insertRow(t *testing.T, database *db.Store, table string, number int, values map[string]any) {
 	t.Helper()
 	for _, column := range texts(t, database, `SELECT name FROM pragma_table_info(?) WHERE "notnull" = 1 AND dflt_value IS NULL`, table) {
 		if _, set := values[column]; !set {
-			values[column] = "0"
+			values[column] = strconv.Itoa(number)
 		}
 	}
 	columns, args := slices.Sorted(maps.Keys(values)), []any{}

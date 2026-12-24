@@ -160,7 +160,7 @@ func writeSpill(ctx context.Context, out WireSpillOutcome, hostDataDir, body, pa
 	// The address names what is stored, so a rendering cannot replace another one.
 	relPath := ToolOutputSpillRelPath(spillPayload)
 	// A file that is there holds this text, or the same text masked since then.
-	if _, err := readSpill(hostDataDir, relPath); err == nil && RenewSpillGrace(hostDataDir, relPath, time.Now()) == nil {
+	if _, err := storedSpill(hostDataDir, relPath); err == nil && RenewSpillGrace(hostDataDir, relPath, time.Now()) == nil {
 		out.SpillPath = relPath
 		return out
 	}
@@ -189,7 +189,7 @@ func RemoveSpillBefore(hostDataDir, wireRel string, cutoff time.Time) (bool, err
 	return (blobstore.Store{Root: strings.TrimSpace(hostDataDir)}).RemoveAtBefore(wireRel, cutoff)
 }
 
-func readSpill(hostDataDir, wireRel string) (string, error) {
+func storedSpill(hostDataDir, wireRel string) (string, error) {
 	compressed, err := os.ReadFile(DiskPath(hostDataDir, wireRel))
 	if err != nil {
 		return "", err
@@ -204,7 +204,7 @@ func RewriteSpill(ctx context.Context, hostDataDir, wireRel string, rewrite func
 	if !IsContentAddressedToolOutputSpillRel(wireRel) {
 		return false, nil
 	}
-	body, err := readSpill(hostDataDir, wireRel)
+	body, err := storedSpill(hostDataDir, wireRel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
