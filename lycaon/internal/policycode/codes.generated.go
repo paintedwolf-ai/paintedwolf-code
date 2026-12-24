@@ -94,6 +94,7 @@ var (
 	CommandNativeFormUnsupported                = Code{"COMMAND_NATIVE_FORM_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandNotArgv                              = Code{"COMMAND_NOT_ARGV", api.ToolResultUiVisibilityBenign}
 	CommandNotFound                             = Code{"COMMAND_NOT_FOUND", api.ToolResultUiVisibilityBenign}
+	CommandObservationIncomplete                = Code{"COMMAND_OBSERVATION_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CommandOperandInvalid                       = Code{"COMMAND_OPERAND_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandOperationNotAllowed                  = Code{"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}

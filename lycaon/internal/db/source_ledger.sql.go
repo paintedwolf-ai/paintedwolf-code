@@ -3907,6 +3907,45 @@ func (q *Queries) ListSourceEffectsForTurn(ctx context.Context, arg ListSourceEf
 	return items, nil
 }
 
+const listSourceEffectsWithoutPriorContent = `-- name: ListSourceEffectsWithoutPriorContent :many
+WITH page AS (SELECT CAST(?2 AS TEXT) AS ids),
+requested(id) AS (SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.ids) AS entry)
+SELECT e.id
+FROM source_effects e
+JOIN source_versions b ON b.id = e.before_version_id
+WHERE e.project_id = ?1 AND e.id IN (SELECT id FROM requested)
+  AND b.capture_state = 'metadata_only'
+`
+
+type ListSourceEffectsWithoutPriorContentParams struct {
+	ProjectID string `json:"project_id"`
+	EffectIds string `json:"effect_ids"`
+}
+
+// Named effects that replaced content history does not hold.
+func (q *Queries) ListSourceEffectsWithoutPriorContent(ctx context.Context, arg ListSourceEffectsWithoutPriorContentParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSourceEffectsWithoutPriorContent, arg.ProjectID, arg.EffectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSourceFileVersionGitOIDs = `-- name: ListSourceFileVersionGitOIDs :many
 SELECT v.id AS version_id, b.git_oid_sha1, b.git_oid_sha256
 FROM source_versions v

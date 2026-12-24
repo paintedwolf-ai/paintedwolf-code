@@ -103,6 +103,7 @@ var stock = map[string]Code{
 	"COMMAND_NATIVE_FORM_UNSUPPORTED":                  {"COMMAND_NATIVE_FORM_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_NOT_ARGV":                                 {"COMMAND_NOT_ARGV", api.ToolResultUiVisibilityBenign},
 	"COMMAND_NOT_FOUND":                                {"COMMAND_NOT_FOUND", api.ToolResultUiVisibilityBenign},
+	"COMMAND_OBSERVATION_INCOMPLETE":                   {"COMMAND_OBSERVATION_INCOMPLETE", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OPERAND_INVALID":                          {"COMMAND_OPERAND_INVALID", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OPERATION_NOT_ALLOWED":                    {"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OPTION_UNSUPPORTED":                       {"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign},

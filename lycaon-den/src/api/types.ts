@@ -16577,6 +16577,8 @@ export interface components {
             file_id: string;
             /** Format: uuid */
             before_version_id?: string;
+            /** @description True when history does not hold the content this effect replaced, so the state before it cannot be restored. Omitted otherwise. */
+            before_content_not_kept?: boolean;
             /** Format: uuid */
             after_version_id: string;
             /** @description Which kind of tree this effect landed in. A worker effect names its overlay through worker_id; the project's own tree is the default. */

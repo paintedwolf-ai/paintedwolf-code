@@ -11536,11 +11536,13 @@ type SourceWalkEffect struct {
 	FromPath      *string             `json:"from_path,omitempty"`
 	EntryKind     string              `json:"entry_kind"`
 	Op            SourceChangeOp      `json:"op"`
-	Origin        SourceChangeOrigin  `json:"origin"`
-	SessionID     *string             `json:"session_id,omitempty"`
-	WorkerID      *string             `json:"worker_id,omitempty"`
-	Turn          int                 `json:"turn"`
-	ToolCallID    *string             `json:"tool_call_id,omitempty"`
+	// True when history does not hold the content this effect replaced, so the state before it cannot be restored. Omitted otherwise.
+	BeforeContentNotKept bool               `json:"before_content_not_kept,omitempty"`
+	Origin               SourceChangeOrigin `json:"origin"`
+	SessionID            *string            `json:"session_id,omitempty"`
+	WorkerID             *string            `json:"worker_id,omitempty"`
+	Turn                 int                `json:"turn"`
+	ToolCallID           *string            `json:"tool_call_id,omitempty"`
 	// Tool that caused the source effect, when invoked through the tool plane
 	ToolName *string `json:"tool_name,omitempty"`
 	// Shared by every effect one observation batch or one batch write recorded together; omitted for a single write.
