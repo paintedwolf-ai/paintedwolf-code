@@ -99,25 +99,45 @@ func TestMergeHoldsAChangeOfRepeatedLinesOnceWhenBothSidesMakeIt(t *testing.T) {
 	}
 }
 
-// Lines that repeat with a period leave open where some of them went or came. A
-// line that the other side adds or removes clear of all those places merges, and
-// one in or next to them is a conflict.
+// editWithoutACertainPlace changes the lines between "c" and "x". Lines before the
+// edit stand in it again, so every line between the two can be one that it changed.
+func editWithoutACertainPlace(random *rand.Rand) (base, edited []string) {
+	repeated := func(count, period int) []string {
+		lines := make([]string, count)
+		for i := range lines {
+			lines[i] = fmt.Sprintf("repeated %d\n", i%period)
+		}
+		return lines
+	}
+	period := 1 + random.Intn(3)
+	base = repeated(1+random.Intn(8), period)
+	if random.Intn(2) == 0 {
+		// One period more is added or removed.
+		edited = repeated(len(base)+period, period)
+	} else {
+		// A replacement holds the lines before it again, between others.
+		before := repeated(period, period)
+		base, edited = append(before, "old\n"), slices.Clone(before)
+		for _, line := range before {
+			edited = append(edited, "new\n", line)
+		}
+		edited = append(edited, "new\n")
+	}
+	if random.Intn(2) == 0 {
+		base, edited = edited, base
+	}
+	file := func(lines []string) []string {
+		return slices.Concat([]string{"a\n", "b\n", "c\n"}, lines, []string{"x\n", "y\n", "z\n"})
+	}
+	return file(base), file(edited)
+}
+
+// A line that the other side adds or removes clear of all places of an edit
+// merges, and one in or next to them is a conflict.
 func TestMergeLeavesAnEditWithoutACertainPlaceToThePerson(t *testing.T) {
 	random := rand.New(rand.NewSource(4))
 	for range 20000 {
-		period := 1 + random.Intn(3)
-		length := period + 1 + random.Intn(8)
-		file := func(count int) []string {
-			lines := []string{"a\n", "b\n", "c\n"}
-			for i := range count {
-				lines = append(lines, fmt.Sprintf("repeated %d\n", i%period))
-			}
-			return append(lines, "x\n", "y\n", "z\n")
-		}
-		base, target := file(length), file(length-period)
-		if random.Intn(2) == 0 {
-			base, target = target, base
-		}
+		base, target := editWithoutACertainPlace(random)
 		first, end := 3, len(base)-3
 		at := random.Intn(len(base))
 		removed, added := 1, []string(nil)
@@ -128,17 +148,17 @@ func TestMergeLeavesAnEditWithoutACertainPlaceToThePerson(t *testing.T) {
 		if slices.Equal(worker, target) {
 			continue
 		}
-		clear := at+removed < first || at > end
+		apart := at+removed < first || at > end
 		want := ""
-		if clear {
+		if apart {
 			from := at
 			if at > end {
 				from += len(target) - len(base)
 			}
 			want = strings.Join(slices.Replace(slices.Clone(target), from, from+removed, added...), "")
 		}
-		if merged, clean := mergeLines(base, target, worker); clean != clear || merged != want {
-			t.Fatalf("base %q target %q worker %q: %q %v, want %q %v", base, target, worker, merged, clean, want, clear)
+		if merged, clean := mergeLines(base, target, worker); clean != apart || merged != want {
+			t.Fatalf("base %q target %q worker %q: %q %v, want %q %v", base, target, worker, merged, clean, want, apart)
 		}
 	}
 }
