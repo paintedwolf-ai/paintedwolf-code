@@ -72,6 +72,8 @@ Each round is one job on the worker's child session and workspace; every claim a
 
 **Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
+A message is read once a model request that carried its whole body was answered. The host places outstanding messages in the next request; a coordinator can also read one from `worker_rounds` in the records database. A query's output counts only for rows that kept their identity and body through every pipe and limit. A cut message stays outstanding and the output notice offers the command that reads it alone; a message withheld by secret screening is blocked, and a later whole read supersedes the block. Waiting on or watching `worker_rounds` never reads a message. The relation shows this as `unread`, `read_state` and `read_at`, and [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml) declares under `read_columns` which column completes a read.
+
 Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
 A round has no tool-round ceiling. It is bounded as any session is: by spend limits, concurrency admission, operation supervision and bounded repair. A worker that keeps answering in prose instead of calling a tool, or hits a spend ceiling, fails its round with its work kept; the host never writes a report for it. A result without a declared settlement status fails with `WORKER_RESULT_STATUS_MISSING`.
@@ -90,6 +92,15 @@ Each write result has an explicit disposition:
 - **Rejected:** the changes are discarded and the workspace resets; the conversation stays.
 - **Shelved:** left unlanded with a stated reason, so the batch can close without discarding the branch.
 - **Open:** awaiting one of the above.
+
+<a id="what-a-result-carries"></a>
+**What a result carries.** A round continues from its worker's earlier changes, and a stacked worker's first round starts on another worker's result, so a result can contain changes that are not in the project yet. Its sealed checkpoint records what it was built on. The host reads that record, down to the first change the project already holds, for every decision about the result:
+
+- Landing a result lands everything it carries in the same transaction. A change that landed before is not applied again.
+- A result that carries rejected work cannot land. Rejecting a result also rejects its worker's later results that carry it, and sets aside other workers' results that do.
+- A worker whose changes were rejected goes on from the newest point that holds no rejected work, or from the project if there is none. If that happens to the result a stacked worker was to start on, its round is told so.
+- A result that shares changes with an unfinished landing waits for it. A landing that was interrupted is undone first.
+- A result whose record cannot be read, or that contains work belonging to no result, cannot land.
 
 ---
 

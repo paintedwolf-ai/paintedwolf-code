@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -340,7 +339,13 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
-	rc.PartialWorkers = len(surface.PartialWorkerSummaryJobIDs(msgs))
+	if m.state != nil {
+		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
+			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
+			rc.PartialWorkers = len(names)
+			rc.PartialWorkerNames = names
+		}
+	}
 	if !sess.IsWorkerChild() {
 		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
 		if len(paths) > 0 {

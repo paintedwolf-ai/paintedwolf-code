@@ -328,6 +328,24 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	if !handled {
 		t.Fatal("the rebuilt view does not publish")
 	}
+
+	// A rebuilt branch is as evictable as the first one.
+	journal, err := mgr.recovery.LoadWorkerJournal("job-evict")
+	testutil.FailErr(t, "read journal", err)
+	testutil.FailErr(t, "evict rebuilt", mgr.EvictWorkerBranch(t.Context(), root))
+	if _, err := os.Stat(journal.BackingDir); !os.IsNotExist(err) {
+		t.Fatalf("the rebuilt view's storage %q survived eviction: %v", journal.BackingDir, err)
+	}
+	rebuilt, err = mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
+	testutil.FailErr(t, "rebuild again", err)
+	if !rebuilt {
+		t.Fatal("no second rebuild")
+	}
+	raw, err = os.ReadFile(filepath.Join(root, "kept", "untouched.go"))
+	testutil.FailErr(t, "read rebuilt again", err)
+	if string(raw) != "package changed\n" {
+		t.Fatalf("rebuilt again = %q", raw)
+	}
 	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-evict", Root: root}))
 }
 
@@ -338,7 +356,8 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	testutil.FailErr(t, "retain", mgr.RetainCanceledWork(t.Context(), "job-cancel", binding.Root, "", projectroot.RootRef{ID: projectroot.SingleRootID}))
+	_, err = mgr.RetainCanceledWork(t.Context(), StoppedBranch{JobID: "job-cancel", Root: binding.Root, Primary: projectroot.RootRef{ID: projectroot.SingleRootID}})
+	testutil.FailErr(t, "retain", err)
 	records, err := mgr.recovery.ListInterruptedRecords("job-cancel")
 	testutil.FailErr(t, "list", err)
 	if len(records) != 1 || records[0].UnknownScope || len(records[0].AffectedPaths) != 2 {

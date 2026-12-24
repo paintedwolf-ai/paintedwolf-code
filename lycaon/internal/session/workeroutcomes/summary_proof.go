@@ -41,6 +41,13 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 		changeErr = summaryErr
 		observation.Err = summaryErr
 	}
+	if task != nil && task.Result != nil && task.Result.ChangeReport != nil && task.Result.ChangeReport.ChangesInRecoveryFolder {
+		// The branch is gone, so only its result still says what changed.
+		report := task.Result.ChangeReport
+		proof.ChangedPaths, proof.Changed = report.ChangedPaths, report.Changed
+		proof.WorkspaceDirty, proof.ChangesInRecoveryFolder = report.WorkspaceDirty, true
+		return proof, workercompletion.WorkspaceChangeObservation{Paths: report.ChangedPaths}
+	}
 	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
 	proof.DeclaredCommand = &command
 	if changeErr != nil {

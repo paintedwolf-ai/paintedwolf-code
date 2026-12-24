@@ -743,6 +743,96 @@ func TestDeferredTaskSpawnAllowlistMatchesPostLoadRequestAndNoProjectionFailsClo
 	}
 }
 
+func TestDeferredCommandMutatingFormClaims(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	testutil.FailErr(t, "catalog", err)
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
+	testutil.FailErr(t, "profiles", err)
+	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
+	testutil.FailErr(t, "schemas", err)
+	catalog, err := toolvocab.NewCatalog(schemas, profiles, toolvocab.Provenance{})
+	testutil.FailErr(t, "toolvocab catalog", err)
+	prunable, err := toolvocabtest.DiscoverPrunableSchemaIndex(t.Context(), eff)
+	testutil.FailErr(t, "prunable index", err)
+	vocab, err := toolvocabtest.NewBacktickVocab(eff)
+	testutil.FailErr(t, "backtick vocab", err)
+
+	reqMeta, _ := schemas.ToolMeta("request_tools")
+	cmdMeta, _ := schemas.ToolMeta("command")
+	reqOnlyMetas := []tools.ToolMeta{{Name: "request_tools", ArgsSchema: reqMeta.ArgsSchema}}
+	plan := toolsurface.Compile([]string{"recall", "request_tools"}, []string{"command"})
+
+	implAuth, err := toolvocabtest.ResolveWorkerAuthorityForSession(t.Context(), eff, api.SessionModeAgent, api.SessionPostureBuild, 1, true, true, true, false, "implementer")
+	testutil.FailErr(t, "implementer auth", err)
+	implReader, err := prompts.NewReader(prompts.HostFacts{
+		SessionMode: string(api.SessionModeAgent),
+		Profiles:    profiles,
+		Schemas:     schemas,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+	}, prompts.TurnProjection{
+		ProfileID: "implement",
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	testutil.FailErr(t, "implement deferred reader", err)
+
+	implPostSchemas := map[string]map[string]any{"command": toolschema.ProjectArgsSchema(cmdMeta.ArgsSchema)}
+	implCtx := toolvocabtest.ClaimEvaluationContext{
+		Catalog: catalog, Prunable: prunable, Vocab: vocab,
+		Self: toolvocabtest.AuthorityFromReaderAndMetas(
+			implReader, nil, reqOnlyMetas,
+			toolvocabtest.WithPostLoadAuthority(implPostSchemas, implAuth.PostLoadPrograms),
+		),
+		SessionMode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
+	}
+
+	loadedProse := `Load ` + "`command`" + ` via ` + "`request_tools(need=\"command\")`" + ` before running ` + "`jq-edit --path FILE --query '.key = $value' --arg value '<reference>'`" + `.`
+	if got := toolvocabtest.EvaluateClaimBlock(implCtx, toolvocabtest.ClaimBlock{
+		Label: "deferred-command-jq-edit", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
+	}); len(got) > 0 {
+		t.Fatalf("expected deferred mutating command jq-edit after request_tools to pass, got %+v", got)
+	}
+
+	unloadedProse := `Use ` + "`jq-edit --path FILE --query '.key = $value' --arg value '<reference>'`" + ` in command.`
+	if got := toolvocabtest.EvaluateClaimBlock(implCtx, toolvocabtest.ClaimBlock{
+		Label: "deferred-command-jq-edit-without-loader", Subject: toolvocabtest.SubjectSelfNow(), Text: unloadedProse,
+	}); len(got) == 0 {
+		t.Fatalf("control failed: expected jq-edit without prior request_tools(need=\"command\") to fail")
+	}
+
+	roAuth, err := toolvocabtest.ResolveWorkerAuthorityForSession(t.Context(), eff, api.SessionModeAgent, api.SessionPostureSpec, 1, true, true, true, false, "path-explorer")
+	testutil.FailErr(t, "readonly worker auth", err)
+	roReader, err := prompts.NewReader(prompts.HostFacts{
+		SessionMode: string(api.SessionModeAgent),
+		Profiles:    profiles,
+		Schemas:     schemas,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+	}, prompts.TurnProjection{
+		ProfileID: "explore_readonly",
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	testutil.FailErr(t, "readonly deferred reader", err)
+	roPostSchemas := map[string]map[string]any{"command": toolschema.PruneCommandReadOnlySchema(cmdMeta.ArgsSchema)}
+	roCtx := toolvocabtest.ClaimEvaluationContext{
+		Catalog: catalog, Prunable: prunable, Vocab: vocab,
+		Self: toolvocabtest.AuthorityFromReaderAndMetas(
+			roReader, nil, reqOnlyMetas,
+			toolvocabtest.WithPostLoadAuthority(roPostSchemas, roAuth.PostLoadPrograms),
+		),
+		SessionMode: api.SessionModeAgent, Posture: api.SessionPostureSpec,
+	}
+	if got := toolvocabtest.EvaluateClaimBlock(roCtx, toolvocabtest.ClaimBlock{
+		Label: "deferred-readonly-jq-edit", Subject: toolvocabtest.SubjectSelfNow(), Text: loadedProse,
+	}); !hasViolationClaim(got, "jq-edit") {
+		t.Fatalf("control failed: expected readonly deferred command jq-edit to report unreachable jq-edit, got %+v", got)
+	}
+}
+
 func hasViolationClaim(violations []toolvocabtest.SubjectViolation, want string) bool {
 	for _, v := range violations {
 		if v.Claim == want {

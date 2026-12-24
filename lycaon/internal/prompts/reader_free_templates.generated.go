@@ -14,6 +14,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"curator/system":                    readerfactspec.ReaderFreeKind("utility"),
 	"curator/user":                      readerfactspec.ReaderFreeKind("utility"),
 	"enrich/overlay-parent-rejected":    readerfactspec.ReaderFreeKind("structural_guidance"),
+	"enrich/sqlite3-incomplete":         readerfactspec.ReaderFreeKind("structural_guidance"),
 	"execution-state":                   readerfactspec.ReaderFreeKind("structural_inject"),
 	"reject/_reject":                    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"reject/spec-posture-block":         readerfactspec.ReaderFreeKind("structural_guidance"),
@@ -41,6 +42,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/worker-result-system":      readerfactspec.ReaderFreeKind("utility"),
 	"utility/worker-result-user":        readerfactspec.ReaderFreeKind("utility"),
 	"view-context":                      readerfactspec.ReaderFreeKind("structural_inject"),
+	"worker-charter":                    readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-messages":                   readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-round":                      readerfactspec.ReaderFreeKind("structural_inject"),
 }

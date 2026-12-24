@@ -39,7 +39,7 @@ type OpenWorkerDecisionFact struct {
 type SettledWorkerFact struct {
 	WorkerHandle string
 	JobID        string
-	Status       api.WorkerStatus
+	Status       api.WorkerSummaryStatus
 	Summary      string
 }
 
@@ -51,9 +51,8 @@ const (
 )
 
 // TerminalWorkerOutcome classifies a settled worker round's status into the
-// outcome its watches report. A live event carries the round's summary status
-// and a replay carries its job status; the failed values of the two sets are
-// the same word, so both classify through this one function.
+// outcome its watches report. A live event and a replay both carry the round's
+// summary status.
 func TerminalWorkerOutcome(status string) string {
 	switch status {
 	case string(api.WorkerSummaryStatusFailed):

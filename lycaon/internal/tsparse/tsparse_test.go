@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,4 +126,33 @@ func TestParseRetainsCancellationIdentityAndCause(t *testing.T) {
 			t.Fatalf("cancellation lost its identity or cause: tree_present=%t error=%v", tree != nil, err)
 		}
 	}
+}
+
+func TestWithParseObserverScopedPerContextConcurrently(t *testing.T) {
+	lang := grammars.DetectLanguageByName("go").Language()
+	src := []byte("package p\nfunc f() {}\n")
+
+	var wg sync.WaitGroup
+	for worker := range 8 {
+		wg.Add(1)
+		go func(expected int) {
+			defer wg.Done()
+			var count atomic.Int64
+			ctx := WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
+				count.Add(1)
+			})
+			for range expected {
+				tree, err := Parse(ctx, lang, src, Analysis)
+				if err != nil {
+					t.Errorf("parse: %v", err)
+					return
+				}
+				tree.Release()
+			}
+			if got := int(count.Load()); got != expected {
+				t.Errorf("observed parses = %d, want %d", got, expected)
+			}
+		}(worker + 1)
+	}
+	wg.Wait()
 }

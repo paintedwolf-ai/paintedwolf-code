@@ -24,6 +24,9 @@ type State struct {
 	Role Role
 	// ModelProjected prevents repeated data marking within one request.
 	ModelProjected bool
+	// MessageStdoutDigest identifies the command stdout this projection presents
+	// when the command's receipt names worker messages.
+	MessageStdoutDigest string
 	// NoticeMessageID preserves the persisted notice message ID on a projected
 	// live tail kick without exposing it on the wire.
 	NoticeMessageID string
@@ -41,6 +44,7 @@ var roleProperties = map[Role]Properties{
 // preserving the producer-assigned frame Role.
 func (s *State) ClearProjection() {
 	s.ModelProjected = false
+	s.MessageStdoutDigest = ""
 	s.NoticeMessageID = ""
 }
 

@@ -49,7 +49,10 @@ func (m *Journal) Begin(ctx context.Context, sess *api.Session, in promptinput.I
 func durableTurnOrigin(sess *api.Session, in promptinput.Input) (store.TurnOrigin, error) {
 	if sess != nil && sess.IsWorkerChild() {
 		if in.IsHostTurn() {
-			return store.TurnOriginWorkerCloseout, nil
+			// The host opens a continuation round, but the turn is the worker's own work.
+			if origin, _ := in.HostSignal.Kind.HostTurnOrigin(); store.TurnOrigin(origin) != store.TurnOriginWorker {
+				return store.TurnOriginWorkerCloseout, nil
+			}
 		}
 		return store.TurnOriginWorker, nil
 	}

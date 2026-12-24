@@ -87,6 +87,8 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 
 		wf := addWorker(t, f, "rev-failed", "child-f")
 		admitAndSettleForWorker(t, f, wf, "child-f", "job-2", "")
+		_, err = f.records.AccountResult(ctx, f.coord, op("acct-2"), "result-job-2")
+		testutil.FailErr(t, "account failed", err)
 
 		resolved, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{
 			HasPlan:            true,
@@ -115,6 +117,38 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 		testutil.FailErr(t, "superseded affordances", err)
 		if got := superseded.ToolNames(); len(got) != 0 {
 			t.Fatalf("superseded intent with unrelated progress must not inherit stale worker: %v", got)
+		}
+	})
+
+	// The host's advice names every worker that needs the coordinator, so the
+	// request must offer the tool that advice uses, whatever the user asked since.
+	t.Run("a worker that needs the coordinator can be instructed until its result is accounted", func(t *testing.T) {
+		t.Parallel()
+		later := time.Now().UTC().Add(time.Hour)
+		for ending, leg := range map[string]string{"no report": "", "blocked": "blocked", "partial": "partial"} {
+			for request, scope := range map[string]workerops.AffordanceScope{
+				"unscoped":      {},
+				"newer request": {ActiveIntentSince: later},
+				"finished plan": {ActiveIntentSince: later, HasPlan: true},
+			} {
+				t.Run(ending+"/"+request, func(t *testing.T) {
+					t.Parallel()
+					f := newFixture(t)
+					f.round(t, "job-1", leg, "")
+					before, err := f.svc.Reader.SessionAffordances(ctx, f.coord, scope)
+					testutil.FailErr(t, "affordances", err)
+					if !before.InstructWorker || !before.WorkerHistory {
+						t.Fatalf("unaccounted worker offers %v, want instruct_worker and worker_history", before.ToolNames())
+					}
+					_, err = f.records.AccountResult(ctx, f.coord, op("acct"), "result-job-1")
+					testutil.FailErr(t, "account", err)
+					after, err := f.svc.Reader.SessionAffordances(ctx, f.coord, scope)
+					testutil.FailErr(t, "affordances after accounting", err)
+					if got := after.ToolNames(); len(got) != 0 {
+						t.Fatalf("accounted worker of an earlier request offers %v, want none", got)
+					}
+				})
+			}
 		}
 	})
 
