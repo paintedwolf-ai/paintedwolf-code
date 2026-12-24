@@ -44,6 +44,8 @@ def go_flags(environment, flags=()):
     # enables the flag without consuming the following argument.
     race = False
     for name, group in options:
+        if name == "-args":
+            break
         if name == "-race":
             race = group[0].partition("=")[2] not in {"0", "f", "F", "false", "False", "FALSE"}
     defaults = tuple(token for name, group in inherited if name != "-p" for token in group)

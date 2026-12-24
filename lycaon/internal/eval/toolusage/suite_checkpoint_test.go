@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -139,7 +138,7 @@ func TestSuiteRetainsHumanInputBeforeAborting(t *testing.T) {
 			defer server.Close()
 			suite := &Suite{ID: "suite", root: root, Cases: []SuiteCase{{CorpusTask: CorpusTask{ID: "case", Prompt: "inspect"}, Project: "."}}}
 			report, err := RunSuite(t.Context(), SuiteOptions{
-				LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 1, Timeout: time.Minute},
+				LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 1},
 				Suite:       suite, ExpectedModel: "fixture", Label: "test", Output: out,
 			})
 			want := "blocked"

@@ -37,6 +37,14 @@
       "patch": "wgpu-hal-renderdoc.patch",
       "patch_sha256": "751f05fe370cadd042f5c9be1afd4c4e2d5c2a68a887e1c52091a54049ae94b1",
       "summary": "Validate non-null aligned RenderDoc API output pointer before dereference and retain the loaded library."
+    },
+    {
+      "crate": "cubecl-wgpu",
+      "version": "0.11.3",
+      "file": "cubecl-wgpu/src/runtime.rs",
+      "patch": "cubecl-wgpu-instance.patch",
+      "patch_sha256": "e21e17bab0766b728aaf32153b27e77d7e18c1c181c4cb823b62dfd4ccc390c3",
+      "summary": "List adapters and open devices through one Vulkan instance per process."
     }
   ]
 }
