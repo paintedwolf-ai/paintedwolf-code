@@ -104,7 +104,7 @@ func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 					Broker:    broker,
 					Budget:    p,
 					Validate:  func(ctx context.Context) error { return ctx.Err() },
-					Refusal:   func(err error) string { return string(shell.Kind(err)) },
+					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 					CopyState: cs,
 				}, nil
 			}},
@@ -218,7 +218,7 @@ func TestF26NamespaceBoundaryInvariant(t *testing.T) {
 			Broker:    &guestCopyBroker{readers: guestCopyReaders("unused")},
 			Budget:    p,
 			Validate:  func(ctx context.Context) error { return ctx.Err() },
-			Refusal:   func(err error) string { return string(shell.Kind(err)) },
+			Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 		}, latch, p)
 		if s == nil {
 			t.Fatal("newWorkspaceSession returned nil")
