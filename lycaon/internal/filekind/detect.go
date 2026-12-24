@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/logoutline"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -47,10 +48,14 @@ type DetectResult struct {
 	Log     logoutline.LogFormat
 }
 
-// Detect selects the first matching detection tier.
+// Detect selects the first matching detection tier. Binary bytes are never
+// source, whatever the name says.
 func Detect(ctx context.Context, req DetectReq) DetectResult {
 	name := strings.TrimSpace(req.Filename)
 	if name == "" {
+		return DetectResult{Tier: TierRegexDegraded}
+	}
+	if textfile.Classify(truncateHeadSample(req.HeadSample)).Class == textfile.Binary {
 		return DetectResult{Tier: TierRegexDegraded}
 	}
 	if entry := GrammarForPath(filepath.Base(name)); entry != nil {

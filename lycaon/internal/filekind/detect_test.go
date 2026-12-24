@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/logoutline"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDetectTier1Extension(t *testing.T) {
@@ -171,5 +172,25 @@ func TestDetectDepthShallowSkipsRealJSONLog(t *testing.T) {
 	})
 	if res.Tier == filekind.TierLogClassifier {
 		t.Fatalf("tier = %d want not log classifier under shallow", res.Tier)
+	}
+}
+
+// Bytes that are not text have no language, whether the name or the bytes would
+// suggest one. The same source in an encoding that names itself keeps its own.
+func TestDetectBinaryHasNoLanguage(t *testing.T) {
+	source := "package main\n\nfunc main() {}\n"
+	for _, name := range []string{"main.go", "font.ttf"} {
+		for _, mode := range []filekind.DepthMode{filekind.DepthShallow, filekind.DepthDeep} {
+			res := filekind.Detect(t.Context(), filekind.DetectReq{Filename: name, HeadSample: []byte(source + "\x00\x01"), Mode: mode})
+			if res.Grammar != nil || res.Log != logoutline.FormatNone {
+				t.Errorf("%s, mode %d: %+v, want no language", name, mode, res)
+			}
+		}
+	}
+	for _, encoding := range testutil.SelfIdentifyingTextEncodings() {
+		res := filekind.Detect(t.Context(), filekind.DetectReq{Filename: "main.go", HeadSample: testutil.EncodeTextFixture(t, source, encoding), Mode: filekind.DepthDeep})
+		if res.Grammar == nil || res.Grammar.Name != "go" {
+			t.Errorf("%s: %+v, want Go", encoding, res)
+		}
 	}
 }
