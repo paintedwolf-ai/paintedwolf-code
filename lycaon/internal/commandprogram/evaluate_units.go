@@ -157,6 +157,15 @@ func (e *evaluation) recordSource(executionID string, pin toolcontract.SourcePin
 	e.mu.Unlock()
 }
 
+type backgroundJobKey struct{}
+
+// InBackgroundJob reports whether ctx belongs to a job that a trailing &
+// started, whose results no longer reach the call that wrote it.
+func InBackgroundJob(ctx context.Context) bool {
+	background, _ := ctx.Value(backgroundJobKey{}).(bool)
+	return background
+}
+
 // background hands a trailing & statement to host job supervision. The job runs
 // in an isolated frame with captured variables and directory, its own status
 // and host-stop latch, and the streams the supervisor owns for it. The parent
@@ -181,6 +190,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		defer release()
 		defer job.wait.finish()
 		job.wait.Job(handle)
+		jobCtx = context.WithValue(jobCtx, backgroundJobKey{}, true)
 		job.io.streams = streams.withDefaults()
 		_, err := job.statement(jobCtx, statement)
 		if trapErr := runExitTrap(jobCtx, job, err); trapErr != nil && err == nil {

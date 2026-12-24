@@ -448,7 +448,7 @@ func TestLaterRowsSeeTheScopesBeforeThem(t *testing.T) {
 	f := newRowsFixture(t)
 	preparer := f.preparer("call")
 	var seen []int
-	preparer.Admit = func(_ context.Context, _ map[string]any, earlier []api.TaskScope) error {
+	preparer.Admit = func(_ context.Context, _ map[string]any, earlier []api.WorkerTask) error {
 		seen = append(seen, len(earlier))
 		return nil
 	}

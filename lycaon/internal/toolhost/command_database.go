@@ -192,7 +192,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
 					origin.MessageID = parent.MessageID
 				}
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: records()}
+				requests := records()
+				if commandprogram.InBackgroundJob(ctx) {
+					requests = requests.In(recordrelations.WriteContextBackgroundJob)
+				}
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))

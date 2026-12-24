@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -75,6 +76,13 @@ type Preparer interface {
 // refusal decides the requests.
 type Gated interface {
 	Enter(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (leave func(), err error)
+}
+
+// Acting is a Service with requests that a person's approval rules judge.
+type Acting interface {
+	// Act names the tool that a request stands for and the arguments its approval
+	// shows. An empty name is a request that no rule judges.
+	Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error)
 }
 
 // Notified is a Service that wakes what works on its rows once they are
@@ -181,10 +189,40 @@ func New(handle db.Handle, queries *db.Queries, opts Options) *Store {
 			return t.C, func() { t.Stop() }
 		}
 	}
+	services := maps.Clone(opts.Services)
+	if services == nil {
+		services = map[string]Service{}
+	}
 	return &Store{
-		db: handle, queries: queries, services: opts.Services, roots: opts.Roots, after: after,
+		db: handle, queries: queries, services: services, roots: opts.Roots, after: after,
 		holder: uuid.NewString(), live: map[callKey]*liveCall{}, moved: make(chan struct{}),
 	}
+}
+
+// Bind adds the service that applies a relation's writes. It belongs to the
+// host's assembly, before anything commits or recovers.
+func (s *Store) Bind(name string, service Service) error {
+	if name == "" || service == nil {
+		return errors.New("a record service needs a name")
+	}
+	if _, bound := s.services[name]; bound {
+		return fmt.Errorf("record service %s is bound twice", name)
+	}
+	s.services[name] = service
+	return nil
+}
+
+// Act returns the tool that approval rules judge a request by, or no name when
+// its service has none.
+func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error) {
+	service, ok := s.services[r.Service]
+	if !ok {
+		return "", nil, &ServiceError{Service: r.Service}
+	}
+	if acting, ok := service.(Acting); ok {
+		return acting.Act(r)
+	}
+	return "", nil, nil
 }
 
 // leaveToCall hands a record's end part to its call when that call is running.

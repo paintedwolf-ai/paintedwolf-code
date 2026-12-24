@@ -304,11 +304,15 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return err
 	}
-	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, worker.CancelToolDeps{
+	cancelDeps := worker.CancelToolDeps{
 		Cancel:  b.workerRuntime.Cancel,
 		Workers: workerOps,
-	}); err != nil {
+	}
+	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, cancelDeps); err != nil {
 		return fmt.Errorf("worker_cancel tool: %w", err)
+	}
+	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue)); err != nil {
+		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)
 	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{

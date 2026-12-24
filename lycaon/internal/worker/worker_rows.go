@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -48,6 +50,7 @@ var (
 	_ recordcommits.Service  = (*WorkerRows)(nil)
 	_ recordcommits.Gated    = (*WorkerRows)(nil)
 	_ recordcommits.Notified = (*WorkerRows)(nil)
+	_ recordcommits.Acting   = (*WorkerRows)(nil)
 	_ recordcommits.Preparer = WorkerRowPreparer{}
 )
 
@@ -66,14 +69,14 @@ type WorkerRowPreparer struct {
 	Rows *WorkerRows
 	Tool tools.ToolContext
 	// Admit applies what the host checks before the task tool runs. earlier are
-	// the scopes the same commit already starts, which count as occupied.
-	Admit func(ctx context.Context, args map[string]any, earlier []api.TaskScope) error
+	// the workers that the same commit starts before this one.
+	Admit func(ctx context.Context, args map[string]any, earlier []api.WorkerTask) error
 }
 
 // Prepare completes each inserted worker. An update needs nothing worked out.
 func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
 	out := make([]json.RawMessage, len(requests))
-	var earlier []api.TaskScope
+	var earlier []api.WorkerTask
 	for i, r := range requests {
 		if r.Op != recordrelations.RequestInsert {
 			continue
@@ -85,12 +88,12 @@ func (p WorkerRowPreparer) Prepare(ctx context.Context, c recordcommits.Commit, 
 		if out[i], err = json.Marshal(start); err != nil {
 			return nil, fmt.Errorf("encode prepared worker start: %w", err)
 		}
-		earlier = append(earlier, start.Task.EffectiveScope())
+		earlier = append(earlier, start.Task)
 	}
 	return out, nil
 }
 
-func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.TaskScope) (PreparedStart, error) {
+func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, r recordrelations.WriteRequest, earlier []api.WorkerTask) (PreparedStart, error) {
 	args, err := startArgs(r.Values)
 	if err != nil {
 		return PreparedStart{}, err
@@ -159,6 +162,29 @@ func rowRefusal(r recordrelations.WriteRequest, err error) error {
 	}
 	id, _ := r.Before["worker_id"].(string)
 	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: reason, RowID: id}
+}
+
+// Act names the task or worker_cancel call that a request stands for. Changing
+// how far a worker runs ahead stands for neither.
+func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
+	switch {
+	case r.Op == recordrelations.RequestInsert:
+		args, err := startArgs(r.Values)
+		if err != nil {
+			return "", nil, rowRefusal(r, err)
+		}
+		if ahead := r.Values["results_ahead"]; ahead != nil && slices.Contains(r.Columns, "results_ahead") {
+			args["results_ahead"] = ahead
+		}
+		return toolcontract.ToolTask, args, nil
+	case r.Values["stop"] == stopRequested && r.Before["stop"] != stopRequested:
+		args := map[string]any{"worker": r.Before["name"]}
+		if reason := r.Values["stop_reason"]; reason != nil && reason != "" {
+			args["reason"] = reason
+		}
+		return toolcontract.ToolWorkerCancel, args, nil
+	}
+	return "", nil, nil
 }
 
 // Enter admits the commit against a stop of the session, and checks what the

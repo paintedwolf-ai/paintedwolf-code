@@ -205,6 +205,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		Store:        deps.Storage.Sessions,
 		PromptEngine: promptEngine,
 		Invocations:  invocations,
+		Records:      records,
 	}, nil
 }
 

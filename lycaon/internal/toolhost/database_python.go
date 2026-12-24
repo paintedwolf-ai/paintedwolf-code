@@ -7,10 +7,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -107,6 +109,10 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
+		writes := recordrelations.WriteContextForegroundPython
+		if commandprogram.InBackgroundJob(ctx) {
+			writes = recordrelations.WriteContextBackgroundJob
+		}
 		return portablepython.Databases{
 			Namespace:      f.Namespace(),
 			Roots:          bindings,
@@ -117,7 +123,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			Refusal:        databaseGuestRefusal,
 			RefusalCode:    databaseGuestRefusalCode,
 			OperationID:    execution,
-			RecordRequests: tc.Host.RecordRequests,
+			RecordRequests: tc.Host.RecordRequests.In(writes),
 			ToolCallID:     tc.Identity.ToolCallID,
 		}, nil
 	}

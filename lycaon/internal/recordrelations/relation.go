@@ -106,6 +106,21 @@ func Lookup(name string) (Relation, bool) {
 	return Relation{}, false
 }
 
+// WriteService names the one service that applies every write of a relation.
+func WriteService(name Name) (string, error) {
+	rel, ok := Lookup(string(name))
+	if !ok || rel.Write == nil || len(rel.Write.Operations) == 0 {
+		return "", fmt.Errorf("relation %s has no writes", name)
+	}
+	service := rel.Write.Operations[0].Service
+	for _, op := range rel.Write.Operations[1:] {
+		if op.Service != service {
+			return "", fmt.Errorf("relation %s has writes of two services", name)
+		}
+	}
+	return service, nil
+}
+
 // Request carries the equality constraints SQLite pushed to a read, keyed by
 // column or argument name. Values are SQLite values (string, int64, float64,
 // []byte or nil).

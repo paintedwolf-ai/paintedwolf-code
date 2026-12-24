@@ -22,7 +22,8 @@ import (
 )
 
 // bindRecordsAuthority gives every owner under this executor the one approval
-// gate for host records and the one card that asks for them.
+// gate for host records, the one card that asks for them and the one host that
+// applies their writes.
 func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
 	if policy, ok := e.Metadata.policy.(*ApprovalPolicyEngine); ok && tc.Host.RecordsApprovalGate == nil {
 		tc.Host.RecordsApprovalGate = policy.gate
@@ -31,6 +32,7 @@ func (e *Executor) bindRecordsAuthority(tc *tools.ToolContext) {
 	tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
 		return e.Approvals.ApproveRecordsKinds(ctx, call, kinds, rels)
 	}
+	tc.Host.RecordRequests = e.recordRequests(call)
 }
 
 // applyPreInvokeBoundary prepares and reviews confinement.

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sshproxy"
@@ -131,7 +132,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		}
 		recordCopyState := shell.NewCopyState()
 		// The program's sqlite3 commands share one call, opened by the first.
-		records := sync.OnceValue(func() *shell.RecordRequests { return tc.Host.RecordRequests.Begin(tc.Identity.ToolCallID) })
+		records := sync.OnceValue(func() *shell.RecordRequests { return tc.Host.RecordRequests.In(recordrelations.WriteContextForegroundSQLite).Begin(tc.Identity.ToolCallID) })
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,

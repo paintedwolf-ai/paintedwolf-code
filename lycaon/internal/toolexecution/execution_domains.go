@@ -38,6 +38,7 @@ type Executor struct {
 	Network        *Network
 	Rejections     *Rejections
 	Secrets        *Secrets
+	recordWrites   RecordWrites
 	defaultProfile string
 	// programEntries are tools whose handler is a command program entry: the
 	// outer call is only envelope-validated and each reached child is admitted.

@@ -32,8 +32,9 @@ type RecordRequestHost struct {
 	IDMinter func(ctx context.Context, relation, column string) (any, error)
 	// Preparers complete requests before their approval, by service.
 	Preparers map[string]recordcommits.Preparer
-	// Approve reviews a commit's complete requests. It is synchronous and does not wait
-	// for a person.
+	// Approve reviews a commit's complete requests and may wait for a person. No
+	// lease, gate or main transaction is held meanwhile. A typed refusal refuses
+	// the commit.
 	Approve func(context.Context, []recordrelations.WriteRequest) error
 }
 
@@ -66,6 +67,16 @@ func (h *RecordRequestHost) writeHost() recordsql.WriteHost {
 	return recordsql.WriteHost{Context: h.Context, Mode: h.Mode}
 }
 
+// In returns the host for one kind of call.
+func (h *RecordRequestHost) In(c recordrelations.WriteContext) *RecordRequestHost {
+	if h == nil {
+		return nil
+	}
+	in := *h
+	in.Context = c
+	return &in
+}
+
 // Begin opens the tool call that the call's connections share. The caller ends
 // it once, after the last connection has closed.
 func (h *RecordRequestHost) Begin(toolCallID string) *RecordRequests {
@@ -79,6 +90,14 @@ func (h *RecordRequestHost) Begin(toolCallID string) *RecordRequests {
 type RecordRequests struct {
 	host *RecordRequestHost
 	call *recordcommits.Call
+}
+
+// In returns the call's requests for another kind of execution within it.
+func (r *RecordRequests) In(c recordrelations.WriteContext) *RecordRequests {
+	if r == nil {
+		return nil
+	}
+	return &RecordRequests{host: r.host.In(c), call: r.call}
 }
 
 // End settles what the call left for its end.
@@ -137,7 +156,7 @@ func (r *RecordRequests) approved(ctx context.Context, operationID string, reque
 		return proposal, nil
 	case errors.Is(err, ErrReviewDenied), Kind(err) == ReviewDenied:
 		return nil, classify(ReviewDenied, err)
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case recordcommits.Refused(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return nil, err
 	default:
 		return nil, classify(Admission, err)
