@@ -12,15 +12,13 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 `command` is the single entry point for filesystem, search, structural edit, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `write` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans and web research.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, journals, database state, live resources or a person in the loop): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans and web research.
 
 Prefer the highest-level capability that expresses the action: a domain tool, then a confined MCP tool, then `command`.
 
 ### Native catalog
 
-`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog, so this page keeps no roster; discovery, surfaces and training exports all read the one roster. Registration fails unless metadata, schema, contract and handler close over one name.
-
-A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-public-vocabulary)): a name is never reused for different behavior.
+`native-tools.yaml` is the complete source for each tool's identity, schema, subsystem owner, lifecycle, batch policy, evidence kind and profile membership. Extensions, MCP providers and project configuration change the effective catalog; discovery, surfaces and training exports read that one roster. Registration fails unless metadata, schema, contract and handler close over one name.
 
 ## Path addressing
 
@@ -28,8 +26,8 @@ One rule, keyed to the session's attached folders, resolves every path, so the m
 
 - A bare relative path resolves in the session folder.
 - Structured path fields, citations, and worker results use `@label/path` (`@scratch`, `@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
-- One session keeps at most 256 MiB in `@output`. New output replaces the oldest, file and stored text together; what the last two model steps returned, or a message or compaction still names, stays and counts, so a `cp` in the next call always finds the file. A removed path is refused with the tool that made it, and a call that lists or searches the folder states how many files are missing.
-- Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text.
+- `@output` holds at most 256 MiB per session. New output replaces the oldest, file and stored text together, but never what the last two model steps returned or a message or compaction names. Reading a removed path names the tool that made it; listings and searches state how many files are missing.
+- Command source uses `$name` variables; direct Python reads usable folders from `os.environ["name"]`. Both treat `@` as literal text.
 - Absolute paths are accepted; prompts never print them.
 
 Git pathspecs stay repository-relative because they name index entries and revisions ([Git](git.md)). Neither expansion nor a label grants anything: scope is checked again where the effect occurs ([path grants](authorization.md#path-grants)), and a schema, prompt or earlier classification never authorizes a later write. A folder that was removed or renamed refuses with the current list ([Projects](projects.md)).
@@ -51,7 +49,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 ### HTTP actions
 
-HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks so an agent does not build polling loops.
+HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, and HTTP is never replayed. `wait` handles readiness checks so an agent does not build polling loops.
 
 ### Web research sources
 
@@ -62,10 +60,10 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
 
 - **A fresh guest per call.** No interpreter state, open file, or secret value survives across calls.
-- **Host-spelled mounts.** Admitted project folders, session scratch, and read-only session output mount at their host paths (workers see their branch view); direct Python receives usable folder variables in `os.environ`. Literal `/workspace` and `/tmp` name host paths when admitted, not synthetic storage. Reserved image subtrees (`/usr/local/lib`, `/packages`, `/dev`, `/.pw_http`) are never shadowed; attachments under them use host file tools.
+- **Host-spelled mounts.** Admitted project folders, session scratch, and read-only session output mount at their host paths (workers see their branch view). Literal `/workspace` and `/tmp` name host paths when admitted, not synthetic storage. Reserved image subtrees (`/usr/local/lib`, `/packages`, `/dev`, `/.pw_http`) are never shadowed; attachments under them use host file tools.
 - **Temporary storage.** Writable runs with session scratch mount `$scratch/.tmp` (`TMPDIR`/`TMP`/`TEMP`) as confined, untracked temp shared with `command`. Read-only or scratchless runs get a private per-call temp directory removed on exit.
 - **Files cross one boundary.** Reads use a per-call pinned view. Writes and explicit timestamp updates (`set_times`) publish in order through file-edit and metadata doors only on exit 0 without a host stop; conflicts stop publication.
-- **Network & effects.** `requests` uses the native HTTP owner (egress approval, screening, secret refs at credential positions; see [Secrets](secrets.md#value-metadata-and-reference)). Read-only surfaces permit code and reads; writes and network refuse.
+- **Network & effects.** `requests` uses the [native HTTP owner](#http-actions), with [secret references](secrets.md#value-metadata-and-reference) at credential positions. Read-only surfaces permit code and reads; writes and network refuse.
 - **Receipts & preview.** The host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display, records root-qualified preview directories, and preserves historical receipt readability.
 
 Migration examples:
@@ -75,7 +73,6 @@ Migration examples:
 | Current directory | `Path.cwd() / "report.json"` |
 | Another folder (direct Python) | `Path(os.environ["api"]) / "input.json"` |
 | Tracked scratch / temp | `Path(os.environ["scratch"]) / "out.json"` / `tempfile.TemporaryDirectory()` |
-| Structured `cwd` + `script` | `cwd: "$api/tests"`, `script: "check.py"` |
 | Image package asset | `/packages/fonts/DejaVuSans.ttf` |
 
 Each call leaves a durable, screened receipt (reads, changes, conflicts, refusals, network, exit, stop); activity rows title from `purpose` and show host-fact outcomes.
@@ -86,13 +83,11 @@ Dispatch selects one definition, freezes it with the arguments, and opens a rece
 
 If the ledger refuses settlement, the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, remaining calls settle as not run, and the turn ends with `host_fault`.
 
-Result prose is presentation; outcomes, codes, handles, verdicts, and evidence ride typed fields. Den builds action cards from typed facts (`tool-presentation.yaml`).
-
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed.
 
 Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.
 
@@ -116,9 +111,9 @@ While the process runs, secret screening can withhold the last 64 KiB of those f
 
 ### The open document is the file
 
-A file open in the editor has one text, the one the person sees. Agent reads and native utilities serve the draft; agent writes land in the document and save through the person's save door, with each contributor recorded. Installed programs, Git working-tree forms and terminals read disk, so a launch first saves the person's drafts and reports any it could not. The design is in [Files live](files-live.md).
+A file open in the editor has one text, the one the person sees. Agent reads and native utilities serve the draft; agent writes land in the document and save through the person's save door, with each contributor recorded. Installed programs, Git working-tree forms and terminals read disk, so a launch first saves the person's drafts and reports any it could not. See [Files live](files-live.md).
 
-Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `internal/toolcontract` (refusing members without contracts). OAR facts (`tool_is_task`, `tool_is_delegation`, etc.), workflow conditions, guards, execution state and prompt facts all read those generated contracts; `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state` or `handoff`). A tool belongs to a class only through its catalogued contract, so an MCP or other uncatalogued tool belongs to none. File-changing tools are those declaring `file_change`.
+Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `internal/toolcontract`. OAR facts (`tool_is_task`, `tool_is_delegation`, etc.), workflow conditions, guards, execution state and prompt facts all read those generated contracts; `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state` or `handoff`). A class refuses members without a catalogued contract, so MCP and other uncatalogued tools belong to none. File-changing tools are those declaring `file_change`.
 
 ### Source provenance
 
@@ -134,7 +129,7 @@ Turn briefs, read receipts, edit rejects and `source_history` report ledger acto
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A `path` naming a folder selects everything below it, to preview or to drop. Dropped paths report `dropped`, and the project keeps what it had. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists what the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A `path` naming a folder selects everything below it, to preview or to drop. Dropped paths report `dropped`, and the project keeps what it had. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
 
 ### Scan visibility (host inject)
 
@@ -144,7 +139,7 @@ The host projects scan summary and freshness into the board and workflow. Findin
 
 ### Capability request
 
-Some authority cannot be inferred from a program: an outside write root, a listener, a direct IP route, a named socket, process control, the OS credential store or host execution. The call declares it in `capability_request` before anything starts. Declaring is not receiving: the host checks what the surface can provide, asks where needed and compiles the result into the boundary. A reusable grant matches typed facts, never similar prose or program names ([Authorization](authorization.md)).
+Some authority cannot be inferred from a program: an outside write root, a listener, a direct IP route, a named socket, process control, the OS credential store or host execution. The call declares it in `capability_request` before anything starts. The host checks what the surface can provide, asks where needed and compiles the result into the boundary. A reusable grant matches typed facts, never similar prose or program names ([Authorization](authorization.md)).
 
 ### Managed secret references
 
@@ -153,25 +148,25 @@ Secret tools return references, never values, and in a program each managed secr
 ## Invariants
 
 - Every dimension is bounded, and truncation is stated.
-- The host decides from typed facts, never from output prose.
-- A name, code or vocabulary term keeps its meaning; nothing is silently reused.
+- Outcomes, codes, handles, verdicts and evidence ride typed fields; the host decides from them, never from output prose.
+- A name, code or [vocabulary term](compatibility.md#agent-public-vocabulary) keeps its meaning; nothing is reused.
 
 ## Adding a tool
 
 Choose by dependency:
 
 - **First-party Go operation** via `command` when it reads, writes, or runs within ordinary boundaries.
-- **Structured tool with a subsystem owner** only for host lifecycle (database state, journals, live resources, or a person in the loop).
+- **Structured tool with a subsystem owner** only for [host lifecycle](#model-and-altitude).
 - **Confined MCP server** for external logic; the host confines it, advertises `roots` at launch, and applies caps, shaping, and the code bridge per call (remote servers get the per-call part). See the website's SDK MCP page.
 
-Every tool except the worker tools declares a label in `tool-presentation.yaml`. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field, so a new one needs only its catalog entry.
+Every tool except the worker tools declares a label in `tool-presentation.yaml`, from which Den builds action cards. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field.
 
 ### Safe-command envelope
 
-Every bounded capability shares one envelope in [`internal/tools/safecmd`](../lycaon/internal/tools/safecmd/safecmd.go): confinement, path resolution, caps, result shaping, structured rejects and gating. An operation whose only dependencies are the boundary and read roots must use it. `forbidden-calls/native-programs-take-their-bounds-from-the-host` holds the native programs to it: a package that declares its `Owners`, or that uses `safecmd`, never opens paths or builds confinement on its own. An operation that touches worker coordination, file-edit recording, the session ledger or the process registry is host-coupled and takes that wiring from its owner.
+Every bounded capability shares one envelope in [`internal/tools/safecmd`](../lycaon/internal/tools/safecmd/safecmd.go): confinement, path resolution, caps, result shaping, structured rejects and gating. An operation that depends only on the boundary and read roots must use it. `forbidden-calls/native-programs-take-their-bounds-from-the-host` enforces it: a package that declares its `Owners`, or that uses `safecmd`, never opens paths or builds confinement on its own. An operation that touches worker coordination, file-edit recording, the session ledger or the process registry is host-coupled and takes that wiring from its owner.
 
 - Choose `projectpaths.ResolveRead`, `ResolveWrite` or `ResolveGitStage` by the effect on the source. Mutations go through the write door after review; never hold a destination lock while awaiting a person.
 - Caps are shipping constants. Change one as a deliberate product decision, never to make a call fit.
-- Return a machine code with typed data, and add `policy/<CODE>.yaml` for each. The host never infers a code from prose; an MCP error's declared `code` becomes `mcp_error_code`, and an undeclared one gets the generic contract.
-- Metadata is catalog data: the schema, the `native-tools.yaml` entry, command forms in `command-language-v1/`, profile and surface membership, and presentation. Run `./task codegen:native-tool-contracts` and its drift check.
+- Return a machine code with typed data, and add `policy/<CODE>.yaml` for each. An MCP error's declared `code` becomes `mcp_error_code`, and an undeclared one gets the generic contract.
+- Metadata lives in the catalog files named at the top. Run `./task codegen:native-tool-contracts` and its drift check.
 - The host never redirects a program to a structured tool.
