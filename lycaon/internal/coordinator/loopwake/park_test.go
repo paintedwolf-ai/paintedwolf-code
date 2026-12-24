@@ -29,14 +29,14 @@ const parkSession = "parked-session"
 
 // parkFixture is one coordinator session over a real wait store.
 type parkFixture struct {
-	loop      *LoopEngine
-	store     *awaitstore.Store
-	database  *db.Store
+	loop     *LoopEngine
+	store    *awaitstore.Store
+	database *db.Store
 	// workerJobID makes the session's parked calls a worker's.
 	workerJobID string
-	resumed   chan WaitDelivery
-	mu        sync.Mutex
-	published []WaitLease
+	resumed     chan WaitDelivery
+	mu          sync.Mutex
+	published   []WaitLease
 }
 
 func newParkFixture(t *testing.T) *parkFixture {
