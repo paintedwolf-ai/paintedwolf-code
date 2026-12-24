@@ -53,7 +53,7 @@ func scaffoldVarsFromJSON(raw string) (map[string]any, error) {
 	}
 	var vars map[string]any
 	if err := json.Unmarshal([]byte(raw), &vars); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", runstate.ErrVariablesDamaged, err)
 	}
 	if vars == nil {
 		return map[string]any{}, nil

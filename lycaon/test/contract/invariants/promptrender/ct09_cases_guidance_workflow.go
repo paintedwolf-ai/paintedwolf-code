@@ -42,10 +42,10 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator on an active run")
 	}
-	gateStates := []string{"open", "failed", "satisfied", "dormant", "none", "open-two", "dormant-two", "failed-two", "failed-coordinator"}
+	gateStates := []string{"open", "failed", "satisfied", "dormant", "none", "open-two", "dormant-two", "unread", "unread-two", "open-unread", "failed-two", "failed-coordinator"}
 	knobs := []casegen.Knob{
 		repKnob([]string{"profile_has_promote_overlay", "profile_has_ask_user", "profile_has_workflow_advance", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
-		indexKnob("gates", []string{"unsatisfied_gate_leaves", "failed_leaves", "current_phase_gates", "phase_exit.open_gates", "phase_exit.dormant_gates"}, gateStates),
+		indexKnob("gates", []string{"unsatisfied_gate_leaves", "failed_leaves", "current_phase_gates", "phase_exit.open_gates", "phase_exit.dormant_gates", "phase_exit.unread_gates"}, gateStates),
 		indexKnob("complete_when", []string{"complete_when", "phase_exit.complete_when"}, []string{"none", "set"}),
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"no", "yes"}),
@@ -101,6 +101,15 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid"}, {ID: "hitl_consulted:intake"}}
 				exit.OpenGates = []string{"plan_stub_valid", "hitl_consulted:intake"}
 				runCtx.FailedLeaves = []string{"plan_stub_valid", "hitl_consulted:intake"}
+			case "unread":
+				row.Gates = []inject.WorkflowGateState{{ID: "worker_cycle_ready", Unread: true}}
+				exit.UnreadGates = []string{"worker_cycle_ready"}
+			case "unread-two":
+				row.Gates = []inject.WorkflowGateState{{ID: "worker_cycle_ready", Unread: true}, {ID: "plan_stub_valid", Unread: true}}
+				exit.UnreadGates = []string{"worker_cycle_ready", "plan_stub_valid"}
+			case "open-unread":
+				row.Gates = []inject.WorkflowGateState{{ID: "plan_stub_valid"}, {ID: "worker_cycle_ready", Unread: true}}
+				exit.OpenGates, exit.UnreadGates = []string{"plan_stub_valid"}, []string{"worker_cycle_ready"}
 			case "dormant-two":
 				row.Gates = []inject.WorkflowGateState{{ID: "evidence_passed:plan_review", Dormant: true}, {ID: "evidence_passed:survey_claims", Dormant: true}}
 				exit.DormantGates = []string{"evidence_passed:plan_review", "evidence_passed:survey_claims"}

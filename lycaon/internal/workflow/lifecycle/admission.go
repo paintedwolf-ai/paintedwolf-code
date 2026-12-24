@@ -223,7 +223,14 @@ func (m *Admission) initializeWorkflowStart(
 			"session_id", sess.ID, "workflow_id", run.WorkflowID,
 			"blueprint_path", blueprintPath, "blueprint_title", req.BlueprintTitle)
 	}
-	baselinePosture := m.Controls.BaselinePosture(ctx, m.Controls.RootRun(ctx, active), sess.Posture)
+	root, err := m.Controls.RootRun(ctx, active)
+	if err != nil {
+		return nil, err
+	}
+	baselinePosture, err := m.Controls.BaselinePosture(ctx, root, sess.Posture)
+	if err != nil {
+		return nil, err
+	}
 	vars := runstate.InitializeRequestVars(nil, manifest.Request, req.Request, activationOnly)
 	if state, ok := runstate.RequestStateFromVars(vars); ok && state.Text != "" {
 		storedText := m.Requests.ScreenRequest(ctx, sess.ID, state.Text)
@@ -299,7 +306,11 @@ func (m *Admission) reviewedReplacementTarget(ctx context.Context, sessionID str
 	}
 	runID := strings.TrimSpace(req.ReplaceRunID)
 	if runID == "" || req.ExpectedRevision < 1 {
-		if runstate.IsAmbientRun(m.Controls.RootRun(ctx, active)) {
+		root, err := m.Controls.RootRun(ctx, active)
+		if err != nil {
+			return nil, err
+		}
+		if runstate.IsAmbientRun(root) {
 			return active, nil
 		}
 		return nil, runstate.ErrWorkflowReplacementTargetRequired

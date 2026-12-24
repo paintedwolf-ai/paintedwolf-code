@@ -61,6 +61,8 @@ type PhaseExitView struct {
 	// DormantGates are event-scoped gates that have not activated. They are not
 	// failures: the phase work is what activates them.
 	DormantGates []string
+	// UnreadGates are declared gates whose evidence could not be read.
+	UnreadGates []string
 	// CompleteWhen is a non-gate completion expression, when the phase declares one.
 	CompleteWhen     string
 	ReviewLoopKey    string
@@ -80,6 +82,7 @@ type PhaseGateSnapshot struct {
 	ID        string
 	Satisfied bool
 	Dormant   bool
+	Unread    bool
 }
 
 // ProjectPhaseExit derives phase controls from gates and the resolved reviewer roster.
@@ -126,6 +129,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 		out.AdvancesOnGates = true
 		out.OpenGates = openProofGates(phase.Gates, gates)
 		out.DormantGates = dormantProofGates(gates)
+		out.UnreadGates = unreadProofGates(gates)
 		if cw := strings.TrimSpace(phase.CompleteWhen); cw != "" &&
 			cw != vocabulary.CompleteWhenGatesSatisfied && len(phase.Gates) == 0 {
 			out.CompleteWhen = cw
@@ -149,7 +153,7 @@ func openProofGates(declared []string, live []PhaseGateSnapshot) []string {
 	var out []string
 	for _, g := range live {
 		id := strings.TrimSpace(g.ID)
-		if id == "" || g.Dormant || g.Satisfied {
+		if id == "" || g.Dormant || g.Satisfied || g.Unread {
 			continue
 		}
 		out = append(out, id)
@@ -163,6 +167,16 @@ func dormantProofGates(live []PhaseGateSnapshot) []string {
 		id := strings.TrimSpace(g.ID)
 		if id != "" && g.Dormant && !g.Satisfied {
 			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func unreadProofGates(live []PhaseGateSnapshot) []string {
+	var out []string
+	for _, g := range live {
+		if g.Unread {
+			out = append(out, strings.TrimSpace(g.ID))
 		}
 	}
 	return out
@@ -197,6 +211,7 @@ func (exit PhaseExitView) InjectView() *inject.PhaseExitView {
 		AdvancesOnGates:     exit.AdvancesOnGates,
 		OpenGates:           append([]string(nil), exit.OpenGates...),
 		DormantGates:        append([]string(nil), exit.DormantGates...),
+		UnreadGates:         append([]string(nil), exit.UnreadGates...),
 		CompleteWhen:        exit.CompleteWhen,
 		ReviewLoopKey:       exit.ReviewLoopKey,
 		ReviewLoopCap:       exit.ReviewLoopCap,

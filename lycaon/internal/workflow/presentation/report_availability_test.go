@@ -17,7 +17,8 @@ func TestReportRuntimeAndUIFollowEffectiveManifest(t *testing.T) {
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"reporttest@1.0.0": manifest})
 	run, err := startRun(t.Context(), mgr, "sess-1", manifest.ID, manifest.Version)
 	testutil.FailErr(t, "start report workflow", err)
-	snap := mgr.Snapshots.Project(t.Context(), run, manifest, nil)
+	snap, err := mgr.Snapshots.Project(t.Context(), run, manifest, nil)
+	testutil.FailErr(t, "project running report", err)
 	if !snap.ReportDocumentEnabled {
 		t.Fatal("enabled report phase missing document contract")
 	}
@@ -36,7 +37,9 @@ func TestReportRuntimeAndUIFollowEffectiveManifest(t *testing.T) {
 	if !available || !ui.ReportAvailable {
 		t.Fatal("delivered report must be available to UI and endpoint")
 	}
-	if mgr.Snapshots.Project(t.Context(), run, manifest, nil).ReportDocumentEnabled {
+	snap, err = mgr.Snapshots.Project(t.Context(), run, manifest, nil)
+	testutil.FailErr(t, "project delivered report", err)
+	if snap.ReportDocumentEnabled {
 		t.Fatal("terminal phase must not request another document")
 	}
 	manifest.Controls.Report.Enabled = false

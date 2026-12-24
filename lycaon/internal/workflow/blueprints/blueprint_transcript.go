@@ -120,7 +120,11 @@ func (m *Service) SyncBlueprintTranscript(ctx context.Context, projectID, bluepr
 }
 
 func (m *Service) SyncTranscriptForRun(ctx context.Context, active *api.WorkflowRun, changedWarning bool) error {
-	return m.syncBlueprintTranscript(ctx, m.Controls.RootRun(ctx, active), nil, changedWarning)
+	root, err := m.Controls.RootRun(ctx, active)
+	if err != nil {
+		return err
+	}
+	return m.syncBlueprintTranscript(ctx, root, nil, changedWarning)
 }
 
 // vars overrides persisted state during an in-flight transition.

@@ -1,12 +1,12 @@
 package workflow
 
 import (
-	"context"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -137,18 +137,21 @@ func TestWorkflowRuntimeSnapshotProjectsPlanOnlyForWorkerPhase(t *testing.T) {
 	})
 	snapshots := &workflowruntime.Snapshots{}
 	run := &api.WorkflowRun{CurrentPhase: "execute"}
-	snap := snapshots.Project(context.Background(), run, manifest, vars)
+	snap, err := snapshots.Project(t.Context(), run, manifest, vars)
+	testutil.FailErr(t, "project execute phase", err)
 	if !strings.Contains(snap.FanoutPlan, "Map the runtime") {
 		t.Fatalf("execute fanout plan = %q", snap.FanoutPlan)
 	}
 	vars = runstate.SetHostVar(vars, "fanout_coverage", []runstate.FanoutLegCoverage{{ID: "leg-1", Status: "partial"}})
-	snap = snapshots.Project(context.Background(), run, manifest, vars)
+	snap, err = snapshots.Project(t.Context(), run, manifest, vars)
+	testutil.FailErr(t, "project phase", err)
 	if !strings.Contains(snap.FanoutPlan, `"status":"partial"`) {
 		t.Fatalf("execute snapshot omitted recorded coverage: %q", snap.FanoutPlan)
 	}
 
 	run.CurrentPhase = "plan"
-	snap = snapshots.Project(context.Background(), run, manifest, vars)
+	snap, err = snapshots.Project(t.Context(), run, manifest, vars)
+	testutil.FailErr(t, "project phase", err)
 	if snap.FanoutPlan != "" {
 		t.Fatalf("plan phase should not dispatch stamped fanout: %q", snap.FanoutPlan)
 	}

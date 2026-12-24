@@ -114,8 +114,9 @@ func (m *Service) evaluateFinishEligibility(
 		reportPhase, reportPhaseErr = m.workflows.Policy.ReportPhase(ctx, sess.ID)
 	}
 	var blockedVerificationRowIDs map[string]struct{}
+	var blockedVerificationErr error
 	if m.Verification != nil {
-		blockedVerificationRowIDs = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
+		blockedVerificationRowIDs, blockedVerificationErr = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
 	}
 
 	hostCycleTurn := surface.HostCycleTurn(history)
@@ -137,6 +138,7 @@ func (m *Service) evaluateFinishEligibility(
 		ReportPhaseActive:         reportPhase.Declared && !reportPhase.Ahead,
 		ReportPhaseUnread:         reportPhaseErr,
 		BlockedVerificationRowIDs: blockedVerificationRowIDs,
+		BlockedVerificationUnread: blockedVerificationErr,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
 	return decision, implState

@@ -24,6 +24,7 @@ type PhaseExitView struct {
 	AdvancesOnGates     bool
 	OpenGates           []string
 	DormantGates        []string
+	UnreadGates         []string
 	CompleteWhen        string
 	ReviewLoopKey       string
 	ReviewLoopCap       int
@@ -81,11 +82,12 @@ type BlueprintApprovalView struct {
 }
 
 // WorkflowGateState is one gate's live state.
-// Dormant gates block advancement without rendering an obligation.
+// Dormant and unread gates block advancement without rendering an obligation.
 type WorkflowGateState struct {
 	ID        string
 	Satisfied bool
 	Dormant   bool
+	Unread    bool
 }
 
 // WorkflowPhaseRow carries live phase state for the template.
@@ -166,7 +168,7 @@ type ActiveWorkflowInjectData struct {
 	BlueprintApproval *BlueprintApprovalView
 }
 
-// UnsatisfiedGateIDs returns current-phase gate ids that are not yet satisfied.
+// UnsatisfiedGateIDs returns current-phase gate ids known not to be satisfied.
 func UnsatisfiedGateIDs(gates []WorkflowGateState) []string {
 	if len(gates) == 0 {
 		return nil
@@ -174,7 +176,7 @@ func UnsatisfiedGateIDs(gates []WorkflowGateState) []string {
 	out := make([]string, 0, len(gates))
 	for _, g := range gates {
 		id := strings.TrimSpace(g.ID)
-		if id == "" || g.Satisfied || g.Dormant {
+		if id == "" || g.Satisfied || g.Dormant || g.Unread {
 			continue
 		}
 		out = append(out, id)
@@ -255,6 +257,7 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		pe := *snap.PhaseExit
 		pe.OpenGates = append([]string(nil), snap.PhaseExit.OpenGates...)
 		pe.DormantGates = append([]string(nil), snap.PhaseExit.DormantGates...)
+		pe.UnreadGates = append([]string(nil), snap.PhaseExit.UnreadGates...)
 		pe.ReviewAgents = append([]string(nil), snap.PhaseExit.ReviewAgents...)
 		if len(snap.PhaseExit.ChoiceTransitions) > 0 {
 			pe.ChoiceTransitions = make([]PhaseExitChoiceArm, len(snap.PhaseExit.ChoiceTransitions))
@@ -351,7 +354,7 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 	}
 	gateRows := make([]map[string]any, len(data.CurrentGates))
 	for i, g := range data.CurrentGates {
-		gateRows[i] = map[string]any{"id": g.ID, "satisfied": g.Satisfied}
+		gateRows[i] = map[string]any{"id": g.ID, "satisfied": g.Satisfied, "unread": g.Unread}
 	}
 	m := map[string]any{
 		"workflow_id":             data.WorkflowID,
@@ -402,6 +405,7 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 			"advances_on_gates":    data.PhaseExit.AdvancesOnGates,
 			"open_gates":           append([]string(nil), data.PhaseExit.OpenGates...),
 			"dormant_gates":        append([]string(nil), data.PhaseExit.DormantGates...),
+			"unread_gates":         append([]string(nil), data.PhaseExit.UnreadGates...),
 			"complete_when":        data.PhaseExit.CompleteWhen,
 			"verdict_outline":      data.PhaseExit.VerdictOutline,
 			"review_loop_key":      data.PhaseExit.ReviewLoopKey,

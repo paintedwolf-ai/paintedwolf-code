@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
@@ -34,6 +35,28 @@ func TestProgramProgressUsesLiveRootStoreAndWorkerFacts(t *testing.T) {
 	testutil.FailErr(t, "read current root facts", err)
 	if state.Missing || state.OpenSteps != 0 || state.WorkerChild {
 		t.Fatalf("stale or invented session facts: %+v", state)
+	}
+}
+
+type unreadProgress struct{ err error }
+
+func (p *unreadProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	return progress.Snapshot{Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending}}}, p.err
+}
+
+// Unread progress is neither a missing plan nor a plan without open steps.
+func TestProgramProgressNeedsItsProgressRead(t *testing.T) {
+	steps := &unreadProgress{err: errors.New("store cannot be read")}
+	svc := &Service{store: programSessions{"session": {ID: "session"}}, progress: steps}
+	var unread *noticeerr.UnreadError
+	if state, err := svc.ProgramProgressState(t.Context(), "session"); !errors.Is(err, steps.err) || !errors.As(err, &unread) {
+		t.Fatalf("unread progress answered %+v, %v", state, err)
+	}
+	steps.err = nil
+	state, err := svc.ProgramProgressState(t.Context(), "session")
+	testutil.FailErr(t, "read progress again", err)
+	if state.Missing || state.OpenSteps != 1 {
+		t.Fatalf("progress = %+v", state)
 	}
 }
 

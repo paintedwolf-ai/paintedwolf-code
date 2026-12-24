@@ -61,6 +61,9 @@ type ReportEligibilityRequest struct {
 	ReportPhaseUnread error
 	// Only current, host-verified failures permit a blocked report.
 	BlockedVerificationRowIDs map[string]struct{}
+	// BlockedVerificationUnread is why those failures are not known; open steps
+	// then neither refuse nor allow the report.
+	BlockedVerificationUnread error
 }
 
 // ReportEligibilityDecision is the single shared assignment report eligibility
@@ -194,6 +197,10 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	case d.HasActiveWorkers:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockActiveWorkers
+		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
+	case d.PendingProgressCount > 0 && req.BlockedVerificationUnread != nil:
+		d.Status = promptresult.EligibilityStatusUnknown
+		d.BlockReason = EligibilityBlockUnknownProgressRead
 		d.RemedyCode = policycode.CoordinatorHostTurnRequiresWait.String()
 	case d.PendingProgressCount > 0:
 		if allPendingBlockedVerif && !(req.HostCycleTurn && !req.SurfaceMayFinish) {

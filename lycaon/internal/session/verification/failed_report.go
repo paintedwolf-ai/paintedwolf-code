@@ -5,15 +5,16 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/progress"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // CurrentFailedVerificationRowIDs requires a matching failed settlement on the current source.
-func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api.Session, snap progress.Snapshot) map[string]struct{} {
+func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api.Session, snap progress.Snapshot) (map[string]struct{}, error) {
 	if m == nil || sess == nil || m.settlements == nil || len(snap.Rows) == 0 {
-		return nil
+		return nil, nil
 	}
 	var candidates []progress.Row
 	for _, row := range snap.Rows {
@@ -34,11 +35,11 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 		candidates = append(candidates, row)
 	}
 	if len(candidates) == 0 {
-		return nil
+		return nil, nil
 	}
 	currentRev, currentRoot := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
 	if strings.TrimSpace(currentRev) == "" || strings.TrimSpace(currentRoot) == "" {
-		return nil
+		return nil, nil
 	}
 	rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
 	if strings.TrimSpace(rootID) == "" {
@@ -46,7 +47,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 	}
 	settlements, err := m.settlements.ListVerificationSettlements(ctx, rootID)
 	if err != nil {
-		return nil
+		return nil, &noticeerr.UnreadError{Fact: "verification results", Cause: err}
 	}
 	var out map[string]struct{}
 	for _, row := range candidates {
@@ -67,7 +68,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 		}
 		out[id] = struct{}{}
 	}
-	return out
+	return out, nil
 }
 
 func hasCurrentFailedSettlement(

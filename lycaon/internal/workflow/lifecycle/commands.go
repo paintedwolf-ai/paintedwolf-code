@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -33,7 +34,8 @@ type Commands struct {
 	OnRunResumed func(context.Context, *api.WorkflowRun)
 }
 
-func (m *Commands) RootRun(ctx context.Context, run *api.WorkflowRun) *api.WorkflowRun {
+// RootRun returns the run that started a tree of workflows.
+func (m *Commands) RootRun(ctx context.Context, run *api.WorkflowRun) (*api.WorkflowRun, error) {
 	root := run
 	seen := map[string]struct{}{}
 	for root != nil && root.ParentRunID != nil && strings.TrimSpace(*root.ParentRunID) != "" {
@@ -42,12 +44,15 @@ func (m *Commands) RootRun(ctx context.Context, run *api.WorkflowRun) *api.Workf
 		}
 		seen[root.ID] = struct{}{}
 		parent, err := m.Runs.Get(ctx, strings.TrimSpace(*root.ParentRunID))
-		if err != nil || parent == nil {
+		if errors.Is(err, runstate.ErrNotFound) || err == nil && parent == nil {
 			break
+		}
+		if err != nil {
+			return nil, runstate.Unread("parent workflow run", err)
 		}
 		root = parent
 	}
-	return root
+	return root, nil
 }
 
 func (m *Commands) AfterCanceled(ctx context.Context, run *api.WorkflowRun, reason string) {
@@ -96,6 +101,10 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 	if target.Revision != expectedRevision {
 		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, runID, expectedRevision, target.Revision)
 	}
+	posture, err := m.BaselinePosture(ctx, target, api.SessionPostureSpec)
+	if err != nil {
+		return nil, err
+	}
 	if reason != runstate.ExitReasonSupersededByWorkflowStart {
 		m.Scaffold.ClearStartState(ctx, sessionID)
 	}
@@ -107,7 +116,6 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 		return m.Settlement.ResumeParentAfterChildExit(ctx, run, string(api.WorkflowRunStatusCanceled))
 	}
 	wasCatalog := !runstate.IsAmbientRun(target)
-	posture := m.BaselinePosture(ctx, target, api.SessionPostureSpec)
 	teardowns, err := m.Cleanup.ForSession(ctx, sessionID, reason)
 	if err != nil {
 		return nil, err
@@ -411,17 +419,22 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 	return run, nil
 }
 
-func (m *Commands) BaselinePosture(ctx context.Context, active *api.WorkflowRun, fallback api.SessionPosture) api.SessionPosture {
+// BaselinePosture is the posture the chat returns to when its workflow ends,
+// the fallback when the run records none that can be used.
+func (m *Commands) BaselinePosture(ctx context.Context, active *api.WorkflowRun, fallback api.SessionPosture) (api.SessionPosture, error) {
 	if active == nil {
-		return fallback
+		return fallback, nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, active.ID)
+	if errors.Is(err, runstate.ErrVariablesDamaged) {
+		return fallback, nil
+	}
 	if err != nil {
-		return fallback
+		return "", runstate.Unread("posture before the workflow", err)
 	}
 	raw, _ := vars[runstate.BaselinePostureKey].(string)
 	if sessionposture.ValidSessionPosture(raw) {
-		return api.SessionPosture(raw)
+		return api.SessionPosture(raw), nil
 	}
-	return fallback
+	return fallback, nil
 }

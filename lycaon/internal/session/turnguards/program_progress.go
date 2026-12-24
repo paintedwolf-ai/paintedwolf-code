@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/progress"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,7 +34,10 @@ func (m *Service) progressPrerequisitesWithSnapshot(ctx context.Context, sess *a
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
 	var snapshot progress.Snapshot
 	if m.progress != nil {
-		snapshot, _ = m.progress.Snapshot(ctx, root)
+		var err error
+		if snapshot, err = m.progress.Snapshot(ctx, root); err != nil {
+			return progress.PrerequisiteState{}, progress.Snapshot{}, &noticeerr.UnreadError{Fact: "progress", Cause: err}
+		}
 	}
 	state := progress.PrerequisiteState{
 		SessionID:     sess.ID,
