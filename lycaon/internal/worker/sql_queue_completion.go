@@ -119,7 +119,8 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	if err != nil {
 		return false, err
 	}
-	msg, failure := q.executionFailure(claimed, runErr, spent)
+	// The attempt whose report was accepted no longer counts, but it did fail.
+	msg, failure := q.executionFailure(claimed, runErr, max(spent, 1))
 	won, err := q.store.RetryJob(ctx, claimed, msg, failure)
 	if err != nil || !won {
 		return won, err
