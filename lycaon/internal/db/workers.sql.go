@@ -197,6 +197,37 @@ func (q *Queries) CloseWorker(ctx context.Context, arg CloseWorkerParams) (int64
 	return result.RowsAffected()
 }
 
+const countCoordinatorUnreadMessages = `-- name: CountCoordinatorUnreadMessages :one
+SELECT COUNT(*) AS messages, COUNT(DISTINCT m.worker_id) AS workers
+FROM workers w
+JOIN worker_messages m ON m.worker_id = w.id
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
+WHERE w.session_id = ?2
+  AND m.recipient_role = 'coordinator'
+  AND r.seq IS NULL
+  AND b.seq IS NULL
+`
+
+type CountCoordinatorUnreadMessagesParams struct {
+	ReaderSessionID string `json:"reader_session_id"`
+	SessionID       string `json:"session_id"`
+}
+
+type CountCoordinatorUnreadMessagesRow struct {
+	Messages int64 `json:"messages"`
+	Workers  int64 `json:"workers"`
+}
+
+func (q *Queries) CountCoordinatorUnreadMessages(ctx context.Context, arg CountCoordinatorUnreadMessagesParams) (CountCoordinatorUnreadMessagesRow, error) {
+	row := q.db.QueryRowContext(ctx, countCoordinatorUnreadMessages, arg.ReaderSessionID, arg.SessionID)
+	var i CountCoordinatorUnreadMessagesRow
+	err := row.Scan(&i.Messages, &i.Workers)
+	return i, err
+}
+
 const countSessionWorkersByAgent = `-- name: CountSessionWorkersByAgent :one
 SELECT COUNT(*) FROM workers WHERE session_id = ? AND agent_type = ?
 `
@@ -1539,56 +1570,6 @@ func (q *Queries) ListOutstandingWorkerMessages(ctx context.Context, arg ListOut
 	return items, nil
 }
 
-const listPendingCoordinatorMessageWorkers = `-- name: ListPendingCoordinatorMessageWorkers :many
-SELECT w.id, w.name, CAST(COALESCE(MIN(m.created_at), '') AS TEXT) AS oldest_unread_at
-FROM workers w
-JOIN worker_messages m ON m.worker_id = w.id
-LEFT JOIN worker_message_reads r
-  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?1
-LEFT JOIN worker_message_blocks b
-  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?1
-WHERE w.session_id = ?2
-  AND m.recipient_role = 'coordinator'
-  AND r.seq IS NULL
-  AND b.seq IS NULL
-GROUP BY w.id, w.name, w.created_at
-ORDER BY oldest_unread_at, w.created_at, w.id
-`
-
-type ListPendingCoordinatorMessageWorkersParams struct {
-	ReaderSessionID string `json:"reader_session_id"`
-	SessionID       string `json:"session_id"`
-}
-
-type ListPendingCoordinatorMessageWorkersRow struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	OldestUnreadAt string `json:"oldest_unread_at"`
-}
-
-func (q *Queries) ListPendingCoordinatorMessageWorkers(ctx context.Context, arg ListPendingCoordinatorMessageWorkersParams) ([]ListPendingCoordinatorMessageWorkersRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingCoordinatorMessageWorkers, arg.ReaderSessionID, arg.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListPendingCoordinatorMessageWorkersRow
-	for rows.Next() {
-		var i ListPendingCoordinatorMessageWorkersRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.OldestUnreadAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRecentSettledWorkerResultIDsBefore = `-- name: ListRecentSettledWorkerResultIDsBefore :many
 SELECT res.id
 FROM worker_rounds r JOIN worker_results res ON res.worker_job_id = r.job_id
@@ -1897,6 +1878,86 @@ func (q *Queries) ListWorkerDependencies(ctx context.Context, workerID string) (
 			&i.BaseResultID,
 			&i.OperationID,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkerInstructionsToPlace = `-- name: ListWorkerInstructionsToPlace :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at,
+       CAST(r.seq IS NOT NULL AS INTEGER) AS was_read
+FROM worker_messages m
+LEFT JOIN worker_round_openings o
+  ON o.worker_id = m.worker_id AND o.round = ?1 AND o.seq = m.seq
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?2
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?2
+WHERE m.worker_id = ?3
+  AND m.recipient_role = 'worker'
+  AND o.seq IS NULL
+  AND b.seq IS NULL
+  AND (r.seq IS NULL OR m.round_ordinal = ?1)
+ORDER BY m.seq
+`
+
+type ListWorkerInstructionsToPlaceParams struct {
+	RoundOrdinal    int64  `json:"round_ordinal"`
+	ReaderSessionID string `json:"reader_session_id"`
+	WorkerID        string `json:"worker_id"`
+}
+
+type ListWorkerInstructionsToPlaceRow struct {
+	ID            string        `json:"id"`
+	WorkerID      string        `json:"worker_id"`
+	Seq           int64         `json:"seq"`
+	SenderRole    string        `json:"sender_role"`
+	SenderID      string        `json:"sender_id"`
+	RecipientRole string        `json:"recipient_role"`
+	RoundOrdinal  sql.NullInt64 `json:"round_ordinal"`
+	Body          string        `json:"body"`
+	ArtifactRef   string        `json:"artifact_ref"`
+	NeedsReply    int64         `json:"needs_reply"`
+	OperationID   string        `json:"operation_id"`
+	CreatedAt     string        `json:"created_at"`
+	WasRead       int64         `json:"was_read"`
+}
+
+// The instructions a running round's conversation holds beside its opening set:
+// those the round received while it ran, and any still unread.
+func (q *Queries) ListWorkerInstructionsToPlace(ctx context.Context, arg ListWorkerInstructionsToPlaceParams) ([]ListWorkerInstructionsToPlaceRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkerInstructionsToPlace, arg.RoundOrdinal, arg.ReaderSessionID, arg.WorkerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkerInstructionsToPlaceRow
+	for rows.Next() {
+		var i ListWorkerInstructionsToPlaceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkerID,
+			&i.Seq,
+			&i.SenderRole,
+			&i.SenderID,
+			&i.RecipientRole,
+			&i.RoundOrdinal,
+			&i.Body,
+			&i.ArtifactRef,
+			&i.NeedsReply,
+			&i.OperationID,
+			&i.CreatedAt,
+			&i.WasRead,
 		); err != nil {
 			return nil, err
 		}
@@ -2499,6 +2560,40 @@ func (q *Queries) ListWorkerRoundsBefore(ctx context.Context, arg ListWorkerRoun
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkersAwaitingReply = `-- name: ListWorkersAwaitingReply :many
+SELECT w.name
+FROM workers w
+JOIN worker_reply_requests q ON q.worker_id = w.id AND q.state = 'waiting'
+JOIN worker_messages m ON m.worker_id = q.worker_id AND m.seq = q.seq
+WHERE w.session_id = ?1 AND m.recipient_role = 'coordinator'
+GROUP BY w.id, w.name
+ORDER BY MIN(m.created_at), w.id
+`
+
+// The session's workers with a question still waiting for an answer, longest wait first.
+func (q *Queries) ListWorkersAwaitingReply(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkersAwaitingReply, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

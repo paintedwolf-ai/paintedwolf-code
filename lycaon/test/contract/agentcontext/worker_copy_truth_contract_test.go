@@ -31,15 +31,12 @@ func TestWorkerCopyInterpolationSensitivity(t *testing.T) {
 		t.Fatalf("turn-state interpolation failed:\nb1=%s\nb2=%s", b1, b2)
 	}
 
-	m1 := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s1", "coordinator", []inject.WorkerMessageLine{
-		{Worker: "scout-alpha", Seq: 11, NeedsReply: true, Body: "payload-alpha"},
-	}, false)
-	m2 := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s2", "coordinator", []inject.WorkerMessageLine{
-		{Worker: "scout-beta", Seq: 22, NeedsReply: true, Body: "payload-beta"},
-		{Worker: "scout-beta", Seq: 23, Body: "second-beta"},
-	}, true)
-	if m1.Header == m2.Header || m1.Messages == m2.Messages || !strings.Contains(m1.Messages, "scout-alpha") || strings.Contains(m1.Messages, "scout-beta") {
-		t.Fatalf("worker-messages interpolation failed:\nm1=%+v\nm2=%+v", m1, m2)
+	m1, err := inject.RenderCoordinatorMessageStatus(context.Background(), renderer, prompts.Reader{}, "s1", inject.CoordinatorMessageStatus{UnreadMessages: 11, UnreadWorkers: 2, AwaitingReply: []string{"scout-alpha"}})
+	contractcheck.FailErr(t, "message status 1", err)
+	m2, err := inject.RenderCoordinatorMessageStatus(context.Background(), renderer, prompts.Reader{}, "s2", inject.CoordinatorMessageStatus{UnreadMessages: 22, UnreadWorkers: 3, AwaitingReply: []string{"scout-beta"}})
+	contractcheck.FailErr(t, "message status 2", err)
+	if m1 == m2 || !strings.Contains(m1, "scout-alpha") || !strings.Contains(m1, "11") || strings.Contains(m1, "scout-beta") || strings.Contains(m1, "22") {
+		t.Fatalf("worker-messages interpolation failed:\nm1=%s\nm2=%s", m1, m2)
 	}
 
 	r1, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "c1", inject.WorkerRoundFrame{

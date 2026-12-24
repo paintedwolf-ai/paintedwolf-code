@@ -477,8 +477,8 @@ func (m *Messages) CoordinatorStatus(ctx context.Context, actor Actor) (Coordina
 // beside its opening set.
 type PlacedInstruction struct {
 	Message
-	// Read reports that an answered request carried it.
-	Read bool
+	// Shown reports that an answered request carried it, whole or screened.
+	Shown bool
 }
 
 // InstructionsToPlace lists the instructions the running round of the actor's
@@ -520,7 +520,7 @@ func (m *Messages) InstructionsToPlace(ctx context.Context, actor Actor) (round 
 		return 0, nil, err
 	}
 	for i, message := range messages {
-		out = append(out, PlacedInstruction{Message: message, Read: rows[i].WasRead != 0})
+		out = append(out, PlacedInstruction{Message: message, Shown: rows[i].WasShown != 0})
 	}
 	return current.Ordinal, out, nil
 }

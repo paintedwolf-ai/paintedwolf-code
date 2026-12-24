@@ -570,10 +570,10 @@ ORDER BY MIN(m.created_at), w.id;
 
 -- name: ListWorkerInstructionsToPlace :many
 -- The instructions a running round's conversation holds beside its opening set:
--- those the round received while it ran, and any still unread.
+-- those the round received while it ran, and any not shown yet.
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at,
-       CAST(r.seq IS NOT NULL AS INTEGER) AS was_read
+       CAST(r.seq IS NOT NULL OR b.seq IS NOT NULL AS INTEGER) AS was_shown
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
   ON o.worker_id = m.worker_id AND o.round = sqlc.arg(round_ordinal) AND o.seq = m.seq
@@ -584,8 +584,7 @@ LEFT JOIN worker_message_blocks b
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'worker'
   AND o.seq IS NULL
-  AND b.seq IS NULL
-  AND (r.seq IS NULL OR m.round_ordinal = sqlc.arg(round_ordinal))
+  AND ((r.seq IS NULL AND b.seq IS NULL) OR m.round_ordinal = sqlc.arg(round_ordinal))
 ORDER BY m.seq;
 
 -- name: GetWorkerRoundWireByJob :one

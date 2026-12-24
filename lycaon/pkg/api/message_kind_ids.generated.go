@@ -54,6 +54,11 @@ const (
 	// MessageKindWorkerContinuation tags the host's continuation entry that opens
 	// a worker round admitted at settlement.
 	MessageKindWorkerContinuation MessageKind = "worker_continuation"
+	// MessageKindWorkerInstruction tags an instruction the coordinator sent while
+	// the worker's round was running, stored where the worker was shown it. The
+	// row takes the instruction's own id. Den shows the instruction from the
+	// worker's messages.
+	MessageKindWorkerInstruction MessageKind = "worker_instruction"
 	// MessageKindWorkerDecisionAnswer tags the answer to a worker's
 	// request_decision; workflow_feedback carries the question, the answer and who
 	// gave it.
@@ -86,6 +91,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindUserContinuation,
 	MessageKindWorkerAssignment,
 	MessageKindWorkerContinuation,
+	MessageKindWorkerInstruction,
 	MessageKindWorkerDecisionAnswer,
 	MessageKindCloseoutBlocked,
 }
@@ -150,6 +156,7 @@ var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindUserContinuation:          false,
 	MessageKindWorkerAssignment:          false,
 	MessageKindWorkerContinuation:        false,
+	MessageKindWorkerInstruction:         false,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindCloseoutBlocked:           true,
 }
@@ -183,6 +190,7 @@ var messageKindHiddenFromPerson = map[MessageKind]bool{
 	MessageKindUserContinuation:          false,
 	MessageKindWorkerAssignment:          false,
 	MessageKindWorkerContinuation:        true,
+	MessageKindWorkerInstruction:         true,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindCloseoutBlocked:           false,
 }

@@ -103,7 +103,7 @@ func (d *Delivery) TakeInstructions(ctx context.Context, sessionID string) ([]ap
 }
 
 // chooseInstructions marks the instructions the conversation should contain
-// now: the oldest unread ones and then the newest read ones, within the bound
+// now: the oldest ones not shown yet and then the newest shown ones, within the bound
 // that keeps them pinned. One always fits, because a body is capped when sent.
 func chooseInstructions(instructions []workerrecords.PlacedInstruction, rows []api.Message) []bool {
 	left := workerrecords.MaxFrameInstructionBytes
@@ -117,12 +117,12 @@ func chooseInstructions(instructions []workerrecords.PlacedInstruction, rows []a
 		return true
 	}
 	for i := range instructions {
-		if !instructions[i].Read && !take(i) {
+		if !instructions[i].Shown && !take(i) {
 			return chosen
 		}
 	}
 	for i := len(instructions) - 1; i >= 0; i-- {
-		if instructions[i].Read && !take(i) {
+		if instructions[i].Shown && !take(i) {
 			break
 		}
 	}
@@ -130,7 +130,7 @@ func chooseInstructions(instructions []workerrecords.PlacedInstruction, rows []a
 }
 
 func (d *Delivery) instructionMessage(ctx context.Context, sessionID string, instruction workerrecords.PlacedInstruction) (api.Message, error) {
-	block, err := inject.RenderWorkerInstruction(ctx, d.Injects, sessionID, instructionLine(instruction.Message), instruction.Read)
+	block, err := inject.RenderWorkerInstruction(ctx, d.Injects, sessionID, instructionLine(instruction.Message), instruction.Shown)
 	if err != nil {
 		return api.Message{}, err
 	}
@@ -220,7 +220,7 @@ func (d *Delivery) placedOutcomes(ctx context.Context, actor workerrecords.Actor
 	}
 	for _, instruction := range instructions {
 		shown, delivered := content[instruction.ID]
-		if !delivered || instruction.Read {
+		if !delivered || instruction.Shown {
 			continue
 		}
 		ref := workerrecords.MessageRef{WorkerID: instruction.WorkerID, Seq: instruction.Seq}

@@ -1325,6 +1325,7 @@ export const MESSAGE_KIND_GROUPS = {
   user_continuation: [],
   worker_assignment: [],
   worker_continuation: [],
+  worker_instruction: [],
   worker_decision_answer: [],
   closeout_blocked: ["structured_host_remedy"],
 } as const satisfies Record<MessageKind, readonly MessageKindGroup[]>;
