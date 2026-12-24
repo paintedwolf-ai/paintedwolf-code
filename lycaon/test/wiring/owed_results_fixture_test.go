@@ -178,8 +178,8 @@ func startOwedWork(t *testing.T, h *Harness, m *owedModel) string {
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o600))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
-	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	ctx := h.OwnerCtx(t, context.WithoutCancel(t.Context()))
+	h.SeedProgress(t, ctx, sess.ID)
 	ended := make(chan error, 1)
 	go func() {
 		// The turn's end is read from the store.
