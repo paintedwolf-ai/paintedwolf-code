@@ -329,7 +329,7 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 	slices.SortFunc(ordered, func(a, b targetUndo) int { return len(b.Path.Rel) - len(a.Path.Rel) })
 	// Remove only recorded entries, never an unobserved child added concurrently.
 	for _, target := range ordered {
-		current, err := txn.captureTarget(target.Path)
+		current, noted, err := txn.captureNoted(target.Path)
 		if err != nil {
 			return err
 		}
@@ -343,7 +343,7 @@ func (txn *Transaction) restoreTargets(targets []targetUndo) error {
 			return fmt.Errorf("checkpoint: target changed during recovery: %s", pathKey(target.Path))
 		}
 		if current.Kind != layeredfs.EntryAbsent && (target.Before.Kind == layeredfs.EntryAbsent || target.Before.Kind == "" || current.Kind != target.Before.Kind) {
-			if err := txn.removeTargetEntry(target.Path); err != nil {
+			if err := txn.removeTargetEntry(target.Path, noted); err != nil {
 				return err
 			}
 		}

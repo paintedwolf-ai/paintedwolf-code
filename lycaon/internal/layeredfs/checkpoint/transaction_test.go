@@ -2,6 +2,8 @@ package checkpoint
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -493,6 +495,34 @@ func TestLandingOverAFileKeepsWhatIsSavedMeanwhile(t *testing.T) {
 				t.Fatalf("project holds %v, %v", entries, err)
 			}
 		})
+	}
+}
+
+// A crash between the exchange of names and the look at what came out leaves the other program's
+// save displaced. Recovery returns it and refuses to restore an older file over it.
+func TestRecoveryReturnsASaveTheCrashLeftDisplaced(t *testing.T) {
+	primary, dir := t.TempDir(), filepath.Join(t.TempDir(), "tx")
+	target := filepath.Join(primary, "a.txt")
+	testutil.FailErr(t, "write target", os.WriteFile(target, []byte("before"), 0o600))
+	txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "crash"})
+	testutil.FailErr(t, "begin", err)
+	testutil.FailErr(t, "add roots", txn.addRoots(map[string]string{"primary": primary}))
+	path := layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}
+	testutil.FailErr(t, "add targets", txn.addTargets([]PlannedChange{{Path: path, Action: ActionWriteRegular, MergedBytes: []byte("ours"), Mode: 0o600}}))
+	txn.journal.Phase = transactionPhaseApplying
+	testutil.FailErr(t, "save journal", txn.saveJournal(txn.journal))
+	sum := sha256.Sum256([]byte(txn.targets.exchange(path)))
+	displaced := filepath.Join(primary, ".a.txt."+hex.EncodeToString(sum[:12])+".displaced")
+	testutil.FailErr(t, "write our file", os.WriteFile(target, []byte("ours"), 0o600))
+	testutil.FailErr(t, "write the other program's save", os.WriteFile(displaced, []byte("theirs"), 0o600))
+	if _, err := RecoverTransaction(t.Context(), TransactionConfig{Dir: dir}); err == nil {
+		t.Fatal("recovery restored over another program's save")
+	}
+	if body, err := os.ReadFile(target); err != nil || string(body) != "theirs" {
+		t.Fatalf("file = %q, %v", body, err)
+	}
+	if entries, err := os.ReadDir(primary); err != nil || len(entries) != 1 {
+		t.Fatalf("project holds %v, %v", entries, err)
 	}
 }
 

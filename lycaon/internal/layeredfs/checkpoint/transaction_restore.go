@@ -340,17 +340,23 @@ func (txn *Transaction) readOriginal(sha string) ([]byte, error) {
 	return body, nil
 }
 
-func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {
+func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath, noted fseffect.Noted) error {
 	root, err := txn.targets.openTargetRoot(path.RootID)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	return withWritableParent(root, path.Rel, func() error {
-		if err := root.Remove(path.Rel); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		var err error
+		if noted.Directory() {
+			err = root.Remove(path.Rel) // It fails on a folder that has gained an entry.
+		} else {
+			err = root.RemoveNoted(path.Rel, noted, txn.targets.exchange(path))
 		}
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	})
 }
 
