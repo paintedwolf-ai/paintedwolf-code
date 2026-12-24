@@ -82,7 +82,7 @@ func (u *unit) readLoss(unread [][2]int) {
 		switch {
 		case n.Start < end:
 		case u.fault(i):
-			u.loss.read(u.raw(i))
+			u.loss.read(u.around(n))
 			end = n.End
 		case n.Damage&callform.Header != 0:
 			u.loss.read(u.header(i))
@@ -90,6 +90,16 @@ func (u *unit) readLoss(unread [][2]int) {
 			u.loss.read(u.raw(max(i, u.callee(i))))
 		}
 	}
+}
+
+// around is the text of an error with the words it touches. An error can begin
+// after the name of a broken declaration.
+func (u *unit) around(n Node) string {
+	before := strings.TrimRight(u.text[:n.Start], " \t")
+	before = strings.TrimRightFunc(before, wordRune)
+	after := strings.TrimLeft(u.text[n.End:], " \t")
+	after = strings.TrimLeftFunc(after, wordRune)
+	return u.text[len(before) : len(u.text)-len(after)]
 }
 
 // header is the text of a declaration up to its body.

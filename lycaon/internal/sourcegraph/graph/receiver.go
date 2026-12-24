@@ -1,5 +1,7 @@
 package graph
 
+import "strings"
+
 // Member invocation syntax by grammar. A member node's first child is its
 // receiver. Variables are run-time values by construction. Invocations are
 // call kinds that carry their receiver and member directly. Grammars absent
@@ -210,7 +212,7 @@ func (u *unit) receiverOf(j int) (int, int) {
 // Expressions that produce a callee value at run time: a parenthesized or
 // dereferenced expression, an operator, a number, an element, an expansion or
 // an optional chain.
-const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain array_literal dictionary_literal simple_expansion expansion command_substitution tuple_expression comparison_expression additive_expression multiplicative_expression equality_expression conjunction_expression disjunction_expression infix_expression nil_coalescing_expression range_expression ternary_expression numeric_literal"
+const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain array_literal dictionary_literal simple_expansion expansion command_substitution tuple_expression comparison_expression additive_expression multiplicative_expression equality_expression conjunction_expression disjunction_expression infix_expression nil_coalescing_expression range_expression ternary_expression"
 
 // computed reports a callee whose value its own syntax produces at run time:
 // a call result, a variable, a function literal, an expression of
@@ -221,6 +223,13 @@ func (u *unit) computed(j int) bool {
 		return false
 	}
 	form, provider := memberSyntax[u.file.Lang], providers[u.file.Lang]
+	value := j
+	for u.first[value] != 0 && u.next[u.first[value]] == 0 {
+		value = u.first[value]
+	}
+	if kind := u.nodes[value].Kind; strings.HasPrefix(kind, "number") || strings.HasPrefix(kind, "numeric") || strings.HasPrefix(kind, "integer") {
+		return true
+	}
 	// Nodes are in preorder, so the callee's subtree follows it contiguously.
 	for k := j; k == j || k < len(u.nodes) && u.nodes[k].Parent >= j; k++ {
 		kind := u.nodes[k].Kind

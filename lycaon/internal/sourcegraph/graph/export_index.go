@@ -3,6 +3,8 @@ package graph
 import (
 	"context"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/callform"
 )
 
 // summaryFileChargeBytes is the up-front per-file charge for inventory listing,
@@ -194,7 +196,10 @@ func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *expor
 		}
 	}
 	for _, d := range m.exports.decls {
-		if d.index == 0 || (!d.exported && !reexportKeys[symbol{d.scope, d.name}]) {
+		// The scope of a macro follows from where it is written, not from a
+		// visibility.
+		shared := d.exported || callform.Apart(f.Lang, d.kind) || reexportKeys[symbol{d.scope, d.name}]
+		if d.index == 0 || !shared {
 			continue
 		}
 		copied := cloneSummaryDecl(d)

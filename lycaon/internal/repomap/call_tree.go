@@ -30,7 +30,8 @@ func newCallTree(name string, lang *gotreesitter.Language, tree *gotreesitter.Tr
 }
 
 func (t *callTree) add(n *gotreesitter.Node, lang *gotreesitter.Language, parent int) {
-	if n == nil || !n.IsNamed() || n.IsExtra() {
+	// Text the parser skipped can be extra and unnamed, and still holds calls.
+	if n == nil || !n.IsError() && (!n.IsNamed() || n.IsExtra()) {
 		return
 	}
 	i := len(t.nodes)
