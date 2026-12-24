@@ -83,7 +83,7 @@ func sameRootFD(fd int, osRoot *os.Root) bool {
 	if err != nil {
 		return false
 	}
-	return uint64(st.Dev) == uint64(rootSys.Dev) && uint64(st.Ino) == uint64(rootSys.Ino)
+	return st.Dev == rootSys.Dev && st.Ino == rootSys.Ino
 }
 
 func isSymlinkOrEscapeErr(err error) bool {
