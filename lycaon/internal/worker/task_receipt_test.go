@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -23,6 +25,17 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// bindWorkflow binds tasks that review nothing.
+type bindWorkflow func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+
+func (b bindWorkflow) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
+	return nil, b(ctx, tctx, workID, task)
+}
+
+func (bindWorkflow) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
+	return errors.New("a task that reviews nothing recorded a review")
+}
 
 type receiptWorkflowChecker struct{}
 
@@ -37,15 +50,15 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run", "parent-1", testdbseed.DefaultProjectID)
 	bound := 0
 	deps := worker.TaskToolDeps{
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
+		Workflow: bindWorkflow(func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
 			bound++
 			if bound > 1 {
 				return errors.New("workflow has moved on")
 			}
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run", "execute", id
 			return nil
-		},
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, _ api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		}),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, _ api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			if bound != 1 || task.WorkflowRunID != "run" || task.WorkflowWorkID != "leg-1" {
 				t.Fatal("prompt composed before workflow binding")
 			}
@@ -204,17 +217,17 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Queue: q,
 		Tasks: services.Tasks,
 		Plan:  planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			if task != nil && task.Prompt != "" {
 				return task.Prompt, nil
 			}
 			return brief.Goal, nil
 		},
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: bindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			boundInstruct = workID == "leg-1"
 			task.WorkflowRunID = "run-plan"
 			return nil
-		},
+		}),
 	}))
 	aff, err := ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
 	testutil.FailErr(t, "observe planned worker roster", err)
@@ -225,57 +238,58 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	}, tctx)
 	testutil.FailErr(t, "instruct planned worker", err)
 	if !boundInstruct {
-		t.Fatal("expected BindWorkflowTask on planned worker instruction")
+		t.Fatal("expected a workflow binding on planned worker instruction")
 	}
 }
 
-// closeWhenQueued closes the session's one worker once its job is queued.
-type closeWhenQueued struct {
+// refuseAfterInsert fails a start whose worker and job are already written.
+type refuseAfterInsert struct {
 	worker.WorkerQueue
-	queued func(jobID string)
+	err *error
 }
 
-func (q closeWhenQueued) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
-	id, err := q.WorkerQueue.Enqueue(ctx, task)
-	if err == nil {
-		q.queued(id)
+func (q refuseAfterInsert) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
+	if err := q.WorkerQueue.InsertTaskTx(ctx, tx, task); err != nil {
+		return err
 	}
-	return id, err
+	return *q.err
 }
 
-// A worker closed while its first job is being queued leaves no job behind and
-// reports no outcome beyond the task call's own refusal.
-func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
+// A start that is refused part way leaves no worker, no job and no taken name.
+func TestRefusedStartLeavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := taskStore(t, dir, "parent-1")
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
 	tasks := worker.NewSQLServices(sqlDB, 4).Tasks
-	var queued string
+	refusal := errors.New("refused")
 	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
-		return closeWhenQueued{q, func(jobID string) {
-			queued = jobID
-			w, err := records.Resolve(t.Context(), actor, "surveyor")
-			testutil.FailErr(t, "resolve worker", err)
-			_, err = records.Close(t.Context(), actor, workerrecords.Op{ID: "close"}, w.ID, "no longer needed")
-			testutil.FailErr(t, "close worker", err)
-		}}
+		return refuseAfterInsert{q, &refusal}
 	}, worker.TaskToolDeps{})
-	tctx := toolContext("parent-1", dir)
-	tctx.Identity.ToolCallID = "call-1"
-	_, err := reg.Run(t.Context(), "task", map[string]any{
-		"agent_type": "repo-researcher", "name": "surveyor", "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
-	}, tctx)
-	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
-		t.Fatalf("task err = %v, want the closed worker's refusal", err)
+	start := func() error {
+		tctx := toolContext("parent-1", dir)
+		tctx.Identity.ToolCallID = "call-1"
+		_, err := reg.Run(t.Context(), "task", map[string]any{
+			"agent_type": "repo-researcher", "name": "surveyor", "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
+		}, tctx)
+		return err
 	}
-	job, ok := tasks.Get(queued)
-	if !ok || job.Status != api.WorkerStatusCanceled {
-		t.Fatalf("queued job = %+v, want it ended", job)
+	counts := func() [2]int {
+		workers, err := records.Workers(t.Context(), actor)
+		testutil.FailErr(t, "list workers", err)
+		jobs, err := tasks.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent-1")
+		testutil.FailErr(t, "list jobs", err)
+		return [2]int{len(workers), len(jobs)}
 	}
-	pending, err := tasks.ListPendingOutcomes(t.Context())
-	testutil.FailErr(t, "pending outcomes", err)
-	if len(pending) != 0 {
-		t.Fatalf("pending outcomes = %+v, want none", pending)
+	if err := start(); !errors.Is(err, refusal) {
+		t.Fatalf("task err = %v, want the refusal", err)
+	}
+	if got := counts(); got != [2]int{} {
+		t.Fatalf("workers and jobs after a refused start = %v", got)
+	}
+	refusal = nil
+	testutil.FailErr(t, "start again under the same name", start())
+	if got := counts(); got != [2]int{1, 1} {
+		t.Fatalf("workers and jobs after the start = %v", got)
 	}
 }

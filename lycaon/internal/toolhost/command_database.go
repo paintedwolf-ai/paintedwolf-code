@@ -96,7 +96,7 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState, records func() *shell.RecordRequests) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -192,7 +192,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
 					origin.MessageID = parent.MessageID
 				}
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: records()}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
@@ -218,8 +218,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
-					outcome.EffectCertainty = toolcontract.EffectCompleted
 					outcome.Evidence = toolcontract.OperationEvidence{Owner: spec.Owner, OwnerRef: execution, Kind: "session-database", EvidenceRef: fmt.Sprintf("%s/%d/%d", receipt.OperationID, receipt.Ordinal, receipt.Generation)}
+				}
+				if result.Confirmed() != 0 {
+					outcome.EffectCertainty = toolcontract.EffectCompleted
 				}
 				if shell.Kind(err) == shell.Uncertain {
 					outcome.EffectCertainty = toolcontract.EffectUnknown
@@ -245,7 +247,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has
 					// no commits.
-					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.RecoverySafeAfterCommit() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
+					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.RecoverySafeAfterCommit() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
 						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
@@ -332,6 +334,14 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, err
 	}
 	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
+	if tc.Host.BindRecordReadersForReach != nil {
+		var readers recordrelations.Readers
+		if tc.Host.RecordReaders != nil {
+			readers = *tc.Host.RecordReaders
+		}
+		tc.Host.BindRecordReadersForReach(reach, &readers)
+		tc.Host.RecordReaders = &readers
+	}
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
 	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
 		if entry.Records() {

@@ -30,6 +30,9 @@ type Plan struct {
 	Writes  map[Object]bool
 	// ThroughView holds the objects a view read on the statement's behalf.
 	ThroughView        map[Object]bool
+	RequestWrites      map[Object]bool
+	RequestWriteCols   map[Object]map[string]bool
+	RequestForm        recordrelations.WriteFormKind
 	Control, Savepoint string
 	DDL                bool
 	Intent             string
@@ -60,9 +63,13 @@ type Refusal struct {
 	ReadOnly bool
 	// Records is set for a write to a record relation or into the records
 	// database; Target names the object the statement tried to change.
-	Records      bool
-	Target       string
-	NotAvailable *recordrelations.NotAvailableError
+	Records bool
+	Target  string
+	// ReservedName is the record relation whose name a new object asked for.
+	ReservedName   string
+	NotAvailable   *recordrelations.NotAvailableError
+	HostOwned      *recordrelations.HostOwnedError
+	RequestInvalid *recordrelations.RequestInvalidError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -92,8 +99,13 @@ type Policy struct {
 	Sourceless map[string]bool
 	// Reach pins the actor's record-kind, execution-capability and command-scope
 	// authority for this invocation. Nil means unrestricted (legacy callers).
-	Reach    *recordrelations.Reach
-	metadata bool
+	Reach *recordrelations.Reach
+	// WritableRecords holds the record relations this invocation may write, by
+	// folded name. Every other relation is read-only.
+	WritableRecords map[string]recordrelations.Relation
+	// RecordsSchemas tracks attached schema aliases bound to the records database.
+	RecordsSchemas map[string]bool
+	metadata       bool
 }
 
 // Fold implements SQLite's ASCII case-insensitive identifier comparison.
@@ -175,8 +187,8 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 			}
 		}
 	}
-	if code, target, ok := a.recordTarget(tokens); ok {
-		return nil, &Refusal{Code: code, Records: true, Target: target}
+	if ref := a.checkRecordTargetDDL(tokens); ref != nil {
+		return nil, ref
 	}
 	var denied error
 	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
@@ -186,8 +198,12 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 				denied = &Refusal{Code: code, NotAvailable: denyErr}
 				return sqlite.AuthorizerDeny
 			}
+			if ref := a.checkRecordWriteRefusal(p, action); ref != nil {
+				denied = ref
+				return sqlite.AuthorizerDeny
+			}
 			if !a.record(p, action) {
-				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
+				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action), ReservedName: a.reservedRecordName(action)}
 				if target, ok := a.recordWrite(action); ok {
 					refusal.Records, refusal.Target = true, target
 				}
@@ -324,6 +340,9 @@ func (a Policy) record(p *Plan, v Action) bool {
 		if isSchema(x) || x == "sqlite_sequence" {
 			return p.DDL && (db == "temp" || db == "main")
 		}
+		if a.recordRequestWrite(p, v) {
+			return true
+		}
 		if a.Objects[x].Kind == schema.Intent {
 			if db != "main" || a.ReadOnly || v.Code != sqlite.AuthInsert || v.Origin != "" || p.DDL {
 				return false
@@ -332,6 +351,12 @@ func (a Policy) record(p *Plan, v Action) bool {
 			p.Writes[o] = true
 			return true
 		}
+	case sqlite.AuthCreateTempTrigger, sqlite.AuthDropTempTrigger:
+		if !a.admitTempTrigger(v) {
+			return false
+		}
+		p.Writes[Object{"temp", x}] = true
+		return true
 	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthDropTable, sqlite.AuthDropTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthDropView, sqlite.AuthDropTempView:
 		if x == "sqlite_sequence" && v.Code == sqlite.AuthCreateTable {
 			return p.DDL
@@ -409,6 +434,18 @@ func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, stri
 		return 0, "", false
 	}
 	return code, name, true
+}
+
+// reservedRecordName returns the record relation a new object would share its
+// name with. The name is reserved in every database.
+func (a Policy) reservedRecordName(v Action) string {
+	switch v.Code {
+	case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView, sqlite.AuthCreateIndex, sqlite.AuthCreateTempIndex:
+		if name := Fold(v.X); a.Objects[name].Kind == schema.Record {
+			return name
+		}
+	}
+	return ""
 }
 
 // recordWrite reports a refused change to a record relation, or a persistent

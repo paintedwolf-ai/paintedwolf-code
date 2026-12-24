@@ -13,12 +13,15 @@ type peerRegistry interface {
 
 // Assignment binds both opaque actor views, one attachment and the exact
 // ledger generations displayed at review. Guard is the host task owner's
-// noninteractive assignment check held through the destination commit.
+// noninteractive assignment check held through the destination commit. Admit
+// holds back a stop of the session while the destination is written. It runs
+// once the destination's writer lease is held, the order every commit keeps.
 type Assignment struct {
 	ID, Table, As, From, To                    string
 	Project, SourceSession, DestinationSession string
 	Input, Output                              int64
 	Guard                                      func(context.Context, func() error) error
+	Admit                                      func(context.Context) (leave func(), err error)
 }
 type handoffGuard struct {
 	peer       *Frame
@@ -59,7 +62,7 @@ func Handoff(ctx context.Context, from, to shell.Invocation, a Assignment) (shel
 	denied := shell.Result{Status: 1}
 	src, ok := from.Broker.(*broker)
 	dst, valid := to.Broker.(*broker)
-	if !ok || !valid || src == nil || dst == nil || src.paired != nil || dst.paired != nil || a.Guard == nil || a.ID == "" || a.From == "" || a.To == "" || a.Input < 0 || a.Output < 0 {
+	if !ok || !valid || src == nil || dst == nil || src.paired != nil || dst.paired != nil || a.Guard == nil || a.Admit == nil || a.ID == "" || a.From == "" || a.To == "" || a.Input < 0 || a.Output < 0 {
 		return denied, ErrUnavailable
 	}
 	x, y := src.frame.area.scope, dst.frame.area.scope

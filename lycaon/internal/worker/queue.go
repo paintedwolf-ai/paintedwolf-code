@@ -3,6 +3,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -40,8 +41,14 @@ type ClaimRequest struct {
 type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
+	// EnqueueWith adds a job and runs record before it in one transaction.
+	EnqueueWith(ctx context.Context, task api.WorkerTask, record func(tx *sql.Tx) error) (string, error)
 	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
 	PublishEnqueued(ctx context.Context, jobID string)
+	// CommitStart runs write in one transaction behind the session's admission
+	// gate and wakes claimers after it commits.
+	CommitStart(ctx context.Context, task api.WorkerTask, write func(tx *sql.Tx) error) error
+	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
 	ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error)
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.

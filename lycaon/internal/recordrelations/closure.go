@@ -54,7 +54,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
 		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence, ReadColumns: e.ReadColumns,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires}
+			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires, Write: e.Write}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -85,7 +85,15 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 				errs = append(errs, fmt.Errorf("record relation %s: argument %s cannot carry content", name, col))
 			}
 		}
+		if e.Write != nil {
+			errs = append(errs, validateWriteClosure(name, e.Write, r.Columns, r.Arguments)...)
+		}
 		out = append(out, r)
+	}
+	errs = append(errs, validateCrossRelationWriteShapes(out, tables)...)
+	errs = append(errs, validateUniqueWriteOperationIDs(out)...)
+	if _, _, err := ResolveReleasedToolOperations(out, nil, nil); err != nil {
+		errs = append(errs, err)
 	}
 	for _, r := range out {
 		for _, q := range r.Requires {
@@ -102,6 +110,110 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		}
 	}
 	return out, errors.Join(errs...)
+}
+
+func validateWriteClosure(name Name, w *WriteSpec, visible, args []string) []error {
+	var errs []error
+	if err := w.validate(); err != nil {
+		errs = append(errs, fmt.Errorf("record relation %s: %w", name, err))
+	}
+	for _, col := range visible {
+		if _, ok := w.Columns[col]; !ok {
+			errs = append(errs, fmt.Errorf("record relation %s: write block omits visible column %s", name, col))
+		}
+	}
+	for col := range w.Columns {
+		if slices.Contains(args, col) {
+			errs = append(errs, fmt.Errorf("record relation %s: write block cannot classify hidden argument %s", name, col))
+		} else if !slices.Contains(visible, col) {
+			errs = append(errs, fmt.Errorf("record relation %s: write block names undeclared column %s", name, col))
+		}
+	}
+	for _, op := range w.Operations {
+		for _, f := range op.Forms {
+			if f.Kind != WriteFormUpdate {
+				continue
+			}
+			for _, col := range f.Columns {
+				spec, ok := w.Columns[col]
+				if !ok {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s update form names undeclared column %s", name, op.ID, col))
+					continue
+				}
+				if spec.Authority != ColumnAgent {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s update form cannot target host column %s", name, op.ID, col))
+				}
+			}
+		}
+		for _, owner := range op.Owner {
+			for _, col := range slices.Concat(owner.RequiredColumns, owner.HostColumns, owner.ForbiddenColumns) {
+				if !slices.Contains(visible, col) {
+					errs = append(errs, fmt.Errorf("record relation %s: operation %s owner %s names undeclared column %s", name, op.ID, owner.Role, col))
+				}
+			}
+		}
+	}
+	return errs
+}
+
+func validateUniqueWriteOperationIDs(relations []Relation) []error {
+	var errs []error
+	seen := map[string]Name{}
+	for _, r := range relations {
+		if r.Write == nil {
+			continue
+		}
+		for _, op := range r.Write.Operations {
+			if prev, exists := seen[op.ID]; exists {
+				errs = append(errs, fmt.Errorf("write operation id %q declared on both %s and %s", op.ID, prev, r.Name))
+			} else {
+				seen[op.ID] = r.Name
+			}
+		}
+	}
+	return errs
+}
+
+func effectiveWriteShape(spec WriteColumnSpec, ddlType string) ColumnShape {
+	if spec.Shape != "" {
+		return spec.Shape
+	}
+	if ddlType == "INTEGER" {
+		return ShapeInteger
+	}
+	return ShapeText
+}
+
+func validateCrossRelationWriteShapes(relations []Relation, tables map[Name]Table) []error {
+	var errs []error
+	type seenShape struct {
+		rel   Name
+		shape ColumnShape
+	}
+	seen := map[string]seenShape{}
+	for _, r := range relations {
+		if r.Write == nil {
+			continue
+		}
+		ddlByName := map[string]string{}
+		for _, c := range tables[r.Name].Columns {
+			ddlByName[c.Name] = c.Type
+		}
+		for _, col := range r.Columns {
+			spec, ok := r.Write.Columns[col]
+			if !ok || spec.Authority != ColumnAgent {
+				continue
+			}
+			shape := effectiveWriteShape(spec, ddlByName[col])
+			if prev, exists := seen[col]; exists && prev.shape != shape {
+				errs = append(errs, fmt.Errorf("agent-written column %q has conflicting shapes: %s (%s) vs %s (%s)",
+					col, prev.rel, prev.shape, r.Name, shape))
+			} else if !exists {
+				seen[col] = seenShape{rel: r.Name, shape: shape}
+			}
+		}
+	}
+	return errs
 }
 
 // Verify checks that the compiled catalog matches the DDL a session loads, so a

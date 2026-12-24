@@ -200,6 +200,9 @@ func (s *SQLStore) settleWorkerRoundTx(
 				return settlementOutcome{}, err
 			}
 		}
+		if err := workerrecords.SettleWithdrawal(ctx, q, w, completedAt); err != nil {
+			return settlementOutcome{}, err
+		}
 		return settlementOutcome{nextRefused: decision.Refused}, nil
 	}
 
@@ -217,7 +220,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 
 	nextTask := buildContinuationTask(settledTask, nextJobID)
-	if err := insertTask(ctx, q, nextTask, true); err != nil {
+	if err := insertTask(ctx, tx, q, nextTask, true); err != nil {
 		return settlementOutcome{}, err
 	}
 

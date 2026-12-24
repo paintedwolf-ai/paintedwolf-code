@@ -353,6 +353,29 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 	return result.RowsAffected()
 }
 
+const fenceIdleWorkerJob = `-- name: FenceIdleWorkerJob :execrows
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
+WHERE id = ?2 AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+)
+`
+
+type FenceIdleWorkerJobParams struct {
+	RequestedAt sql.NullString `json:"requested_at"`
+	ID          string         `json:"id"`
+}
+
+// A stopped job that no executor holds has no turn left to close out.
+func (q *Queries) FenceIdleWorkerJob(ctx context.Context, arg FenceIdleWorkerJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, fenceIdleWorkerJob, arg.RequestedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getFollowingUnfinishedRoundJob = `-- name: GetFollowingUnfinishedRoundJob :one
 WITH RECURSIVE following(worker_id, next_round) AS (
     SELECT origin.worker_id, origin.next_round FROM worker_rounds origin WHERE origin.job_id = ?1
@@ -462,6 +485,37 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 		&i.MergeClaimToken,
 		&i.MergeHeartbeatAt,
 		&i.MergeLeaseExpiresAt,
+	)
+	return i, err
+}
+
+const getWorkerCompletionSubject = `-- name: GetWorkerCompletionSubject :one
+SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
+       CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
+       CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
+       CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+FROM worker_jobs j
+WHERE j.id = ?
+`
+
+type GetWorkerCompletionSubjectRow struct {
+	ParentSessionID string `json:"parent_session_id"`
+	ChildSessionID  string `json:"child_session_id"`
+	LegID           string `json:"leg_id"`
+	DelegationID    string `json:"delegation_id"`
+	Round           int64  `json:"round"`
+}
+
+func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (GetWorkerCompletionSubjectRow, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerCompletionSubject, id)
+	var i GetWorkerCompletionSubjectRow
+	err := row.Scan(
+		&i.ParentSessionID,
+		&i.ChildSessionID,
+		&i.LegID,
+		&i.DelegationID,
+		&i.Round,
 	)
 	return i, err
 }

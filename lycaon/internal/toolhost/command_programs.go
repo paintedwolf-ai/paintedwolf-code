@@ -2,12 +2,14 @@ package toolhost
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -127,10 +129,20 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		if t.spills != nil {
 			spills = t.spills(spills)
 		}
+		recordCopyState := shell.NewCopyState()
+		// The program's sqlite3 commands share one call, opened by the first.
+		records := sync.OnceValue(func() *shell.RecordRequests { return tc.Host.RecordRequests.Begin(tc.Identity.ToolCallID) })
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
-			Natives:         map[string]command.NativeOperation{},
+			SettleInvocation: func(ctx context.Context) error {
+				settled, err := records().End(ctx)
+				if err != nil {
+					return DatabaseStop(shell.Kind(err), err, shell.Result{Records: settled})
+				}
+				return nil
+			},
+			Natives: map[string]command.NativeOperation{},
 			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
 				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 			},
@@ -140,7 +152,9 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				builtinTC := ports.ToolContext
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
-				release := func() { _ = baseSpills.Close() }
+				release := func() {
+					_ = baseSpills.Close()
+				}
 				builtins := textOwners.Builtins(text)
 				var bound hostenv.NativeBindings
 				if b, ok := ports.Nested.(hostenv.NativeBindings); ok {
@@ -158,7 +172,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
-		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths)
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, recordCopyState, records)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue

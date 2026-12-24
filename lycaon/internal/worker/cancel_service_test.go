@@ -47,7 +47,6 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 		Queue:         queue,
 		Tasks:         queue.reads,
 		Events:        mgr.Coordinator.Workers,
-		Graceful:      mgr.Workers.Cancel,
 		Cancellations: mgr.Workers.Cancellations,
 		Reports: ChangeReportDeps{
 			Messages: func(context.Context, string) ([]api.Message, error) { return nil, nil },

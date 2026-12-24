@@ -138,7 +138,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 	q := cancellationQueue(t)
 	id := enqueueCancellationWorker(t, q)
 	setter := q
-	setter.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
+	setter.SetSessionAdmission(func(context.Context, string) (func(), error) { return nil, lifecycle.ErrStopping })
 	if _, err := q.ClaimNext(t.Context(), ClaimRequest{}); !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("claim during stop: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 	}
 	setter.SetSessionAdmission(nil)
 	task := claimCancellationWorker(t, q)
-	setter.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
+	setter.SetSessionAdmission(func(context.Context, string) (func(), error) { return nil, lifecycle.ErrStopping })
 	actions := []func() (bool, error){
 		func() (bool, error) { return q.Retry(t.Context(), task, errors.New("provider")) },
 		func() (bool, error) { return q.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}) },
@@ -223,7 +223,7 @@ func TestLeaseRecoveryHonorsSessionStop(t *testing.T) {
 				task = claimCancellationWorker(t, q)
 			}
 			expireCancellationClaim(t, q, id)
-			q.SetSessionAdmission(func(context.Context, string, func() error) error { return lifecycle.ErrStopping })
+			q.SetSessionAdmission(func(context.Context, string) (func(), error) { return nil, lifecycle.ErrStopping })
 			recovered, err := q.RecoverExpiredClaims(t.Context())
 			testutil.FailErr(t, "recover lease during stop", err)
 			got, _ := q.reads.Get(id)

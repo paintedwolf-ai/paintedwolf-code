@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -168,7 +169,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 			task.LegID,
 			task.Round,
 			resultID,
-			standing == workeroutcomes.StandingComplete,
+			standing == workerstate.StandingComplete,
 		)
 		return
 	}

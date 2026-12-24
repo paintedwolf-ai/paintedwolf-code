@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -54,7 +53,7 @@ type Results struct {
 
 // ResultNotices describes a settled worker round for its coordinator's
 // notice. The attempt identifies the job claim that produced it.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
+type ResultNotices func(ctx context.Context, jobID string) (notice *anchor.FinishedWorker, attempt int, err error)
 
 type ResultPorts struct {
 	Presentation   WorkerPresentation
@@ -147,8 +146,9 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		return env
 	}
 	env.Subject = jobID
-	now := time.Now().UTC()
-	env.CompletedAt = &now
+	if task, ok := m.TaskByID(jobID); ok {
+		env.CompletedAt = task.CompletedAt
+	}
 	if digest := m.digests.Take(jobID); digest != "" {
 		env.WorkerDigest = digest
 	}
@@ -206,6 +206,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
+		CompletedAt:     task.CompletedAt,
 	}
 	if task.Result != nil {
 		out.NextRound = task.Result.NextRound

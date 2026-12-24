@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,7 +114,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		return MessageReceipt{}, err
 	}
 	spec.ReplyTo = replyTargets
-	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
+	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, tx *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return MessageReceipt{}, err
@@ -184,6 +185,16 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
 		}); err != nil {
 			return MessageReceipt{}, err
+		}
+		if round.Valid && jobID != "" {
+			if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+				Kind:           "message",
+				TaskID:         jobID,
+				Round:          round.Int64,
+				SourceRecordID: id,
+			}); err != nil {
+				return MessageReceipt{}, err
+			}
 		}
 		if err := recordMessageReplies(ctx, q, w, actor, seq, spec.NeedsReply, replyTargets, now); err != nil {
 			return MessageReceipt{}, err

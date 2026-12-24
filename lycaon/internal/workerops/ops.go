@@ -2,6 +2,7 @@ package workerops
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -559,54 +560,51 @@ type Stop struct {
 }
 
 // Stop stops a worker for worker_cancel. A working or asking worker's round
-// is stopped through cancel and keeps its work. A waiting worker's round is
-// cancelled, which settles it, and the worker is closed; a planned worker is
-// closed.
+// keeps its work. A waiting worker's round is cancelled and the worker is
+// closed; a planned worker is closed. cancel carries out the recorded stop.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
-	snap, err := s.resolve(ctx, actor, name)
+	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
 	if err != nil {
 		return Stop{}, err
 	}
-	defer s.lockWorker(snap.Worker.ID)()
-	if snap, err = s.resolve(ctx, actor, name); err != nil {
+	defer s.lockWorker(w.ID)()
+	out, err := s.recordStop(ctx, s.Reader.Records, actor, op, w.ID, reason)
+	if err != nil || out.JobID == "" {
+		return out, err
+	}
+	return out, cancel(ctx, out.JobID)
+}
+
+// StopTx records the same stop in the caller's transaction. The caller cancels
+// the round it returns after the commit; recovery does when the host ends
+// before that.
+func (s *Service) StopTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
+	return s.recordStop(ctx, s.Reader.Records.Within(tx), actor, op, workerID, reason)
+}
+
+func (s *Service) recordStop(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, op workerrecords.Op, workerID, reason string) (Stop, error) {
+	w, err := records.Worker(ctx, actor, workerID)
+	if err != nil {
 		return Stop{}, err
 	}
-	out := Stop{Worker: snap.Worker.Name}
-	latest, hasRound := snap.Latest()
+	snap, err := s.Reader.Read(ctx, actor, w)
+	if err != nil {
+		return Stop{}, err
+	}
+	out := Stop{Worker: w.Name}
 	switch {
 	case snap.View.Admits(workerstate.OpCancel):
-		jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID)
-		if err != nil {
-			return Stop{}, err
-		}
-		if jobID == "" {
-			return out, nil
-		}
-		out.JobID = jobID
-		return out, cancel(ctx, jobID)
+		out.JobID, err = records.RequestStop(ctx, actor, w.ID, reason)
 	case snap.View.Admits(workerstate.OpWithdraw):
-		if hasRound && latest.SettledAt == "" {
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID)
-			if err != nil {
-				return Stop{}, err
-			}
-			if jobID != "" {
-				out.JobID = jobID
-				if err := cancel(ctx, jobID); err != nil {
-					return Stop{}, err
-				}
-			}
-		}
-		if strings.TrimSpace(reason) == "" {
-			reason = "withdrawn"
-		}
-		if _, err := s.Reader.Records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
-			return Stop{}, err
-		}
 		out.Withdrawn = true
-		return out, nil
+		out.JobID, err = records.Withdraw(ctx, actor, op, w.ID, reason)
+	default:
+		err = refusal(snap, workerstate.OpCancel)
 	}
-	return Stop{}, refusal(snap, workerstate.OpCancel)
+	if err != nil {
+		return Stop{}, err
+	}
+	return out, nil
 }
 
 // AdjustReceipt confirms an updated results_ahead bound on a worker.
@@ -711,14 +709,20 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	return subject, nil
 }
 
-// ReviewStarted accounts for the reviewed result: starting its review is how
-// the coordinator dealt with it. A replay finds it accounted already.
-func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {
-	if _, err := s.Reader.Records.AccountResult(ctx, actor, op, subject.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-		return err
+// AccountReviewedTx accounts for the reviewed result in the transaction that
+// starts its review: that is how the coordinator dealt with it. ReviewStarted
+// follows once the transaction has committed.
+func (s *Service) AccountReviewedTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {
+	_, err := s.Reader.Records.Within(tx).AccountResult(ctx, actor, op, subject.ResultID)
+	if errors.Is(err, workerrecords.ErrAlreadyAccounted) {
+		return nil
 	}
+	return err
+}
+
+// ReviewStarted tells the progress latch that the reviewed result is dealt with.
+func (s *Service) ReviewStarted(actor workerrecords.Actor, subject workerrecords.ReviewSubject) {
 	s.accounted(actor.SessionID, subject.JobID)
-	return nil
 }
 
 // Publish the whole accepted set to the progress latch after all receipts are durable.

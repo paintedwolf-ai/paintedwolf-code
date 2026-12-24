@@ -161,6 +161,8 @@ UPDATE workers
 SET stop_requested_at = NULL,
     stop_requested_seq = NULL,
     stopped_by_coordinator = 0,
+    stop_reason = '',
+    stop_withdraws = 0,
     updated_at = ?1
 WHERE id = ?2 AND stop_requested_at IS NOT NULL
 `
@@ -321,19 +323,6 @@ func (q *Queries) CountWorkerUnhandledResults(ctx context.Context, workerID stri
 	return count, err
 }
 
-const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
-`
-
-func (q *Queries) DeleteRoundlessWorker(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteRoundlessWorker, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const deleteRoundlessWorkerProducerDependencies = `-- name: DeleteRoundlessWorkerProducerDependencies :exec
 DELETE FROM worker_dependencies
 WHERE worker_id = ?1
@@ -343,15 +332,6 @@ WHERE worker_id = ?1
 
 func (q *Queries) DeleteRoundlessWorkerProducerDependencies(ctx context.Context, workerID string) error {
 	_, err := q.db.ExecContext(ctx, deleteRoundlessWorkerProducerDependencies, workerID)
-	return err
-}
-
-const deleteWorkerOperation = `-- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?
-`
-
-func (q *Queries) DeleteWorkerOperation(ctx context.Context, operationID string) error {
-	_, err := q.db.ExecContext(ctx, deleteWorkerOperation, operationID)
 	return err
 }
 
@@ -610,6 +590,20 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 	return i, err
 }
 
+const getRequestedWorkerStop = `-- name: GetRequestedWorkerStop :one
+SELECT w.stop_reason FROM workers w
+WHERE w.child_session_id = ? AND w.stopped_by_coordinator = 1 AND w.closed_at IS NULL
+  AND EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id AND r.settled_at IS NULL)
+`
+
+// A coordinator's stop applies to the round that was running, until it settles.
+func (q *Queries) GetRequestedWorkerStop(ctx context.Context, childSessionID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, getRequestedWorkerStop, childSessionID)
+	var stop_reason string
+	err := row.Scan(&stop_reason)
+	return stop_reason, err
+}
+
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
@@ -645,7 +639,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE id = ?
 `
 
@@ -682,6 +676,8 @@ func (q *Queries) GetWorker(ctx context.Context, id string) (Workers, error) {
 		&i.StopRequestedAt,
 		&i.StopRequestedSeq,
 		&i.StoppedByCoordinator,
+		&i.StopReason,
+		&i.StopWithdraws,
 	)
 	return i, err
 }
@@ -691,7 +687,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE child_session_id = ?
 `
 
@@ -728,6 +724,8 @@ func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sq
 		&i.StopRequestedAt,
 		&i.StopRequestedSeq,
 		&i.StoppedByCoordinator,
+		&i.StopReason,
+		&i.StopWithdraws,
 	)
 	return i, err
 }
@@ -737,7 +735,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE session_id = ? AND name = ?
 `
 
@@ -779,6 +777,8 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 		&i.StopRequestedAt,
 		&i.StopRequestedSeq,
 		&i.StoppedByCoordinator,
+		&i.StopReason,
+		&i.StopWithdraws,
 	)
 	return i, err
 }
@@ -1102,6 +1102,17 @@ func (q *Queries) GetWorkerStateSummary(ctx context.Context, id string) (GetWork
 		&i.HasShelvedChanges,
 	)
 	return i, err
+}
+
+const getWorkerStopReasonByJob = `-- name: GetWorkerStopReasonByJob :one
+SELECT w.stop_reason FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = ?
+`
+
+func (q *Queries) GetWorkerStopReasonByJob(ctx context.Context, jobID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerStopReasonByJob, jobID)
+	var stop_reason string
+	err := row.Scan(&stop_reason)
+	return stop_reason, err
 }
 
 const getWorkflowRunSessionID = `-- name: GetWorkflowRunSessionID :one
@@ -1612,7 +1623,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id
 `
 
@@ -1660,6 +1671,8 @@ func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessi
 			&i.StopRequestedAt,
 			&i.StopRequestedSeq,
 			&i.StoppedByCoordinator,
+			&i.StopReason,
+			&i.StopWithdraws,
 		); err != nil {
 			return nil, err
 		}
@@ -1679,7 +1692,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE session_id = ? ORDER BY created_at, id
 `
 
@@ -1722,6 +1735,8 @@ func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]W
 			&i.StopRequestedAt,
 			&i.StopRequestedSeq,
 			&i.StoppedByCoordinator,
+			&i.StopReason,
+			&i.StopWithdraws,
 		); err != nil {
 			return nil, err
 		}
@@ -2608,7 +2623,7 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
        closed_at, closed_reason, next_round_ordinal, next_message_seq,
-       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq, stopped_by_coordinator, stop_reason, stop_withdraws
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id
 `
 
@@ -2651,6 +2666,8 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 			&i.StopRequestedAt,
 			&i.StopRequestedSeq,
 			&i.StoppedByCoordinator,
+			&i.StopReason,
+			&i.StopWithdraws,
 		); err != nil {
 			return nil, err
 		}
@@ -2759,19 +2776,23 @@ UPDATE workers
 SET stop_requested_at = COALESCE(stop_requested_at, ?1),
     stop_requested_seq = next_message_seq - 1,
     stopped_by_coordinator = 1,
+    stop_reason = ?2,
+    stop_withdraws = ?3,
     updated_at = ?1
-WHERE id = ?2 AND closed_at IS NULL
+WHERE id = ?4 AND closed_at IS NULL
 `
 
 type RecordWorkerStopRequestedParams struct {
 	RequestedAt string `json:"requested_at"`
+	Reason      string `json:"reason"`
+	Withdraws   int64  `json:"withdraws"`
 	ID          string `json:"id"`
 }
 
 // A coordinator stop always advances stop_requested_seq to the current message
 // sequence so an instruction sent before this stop does not restart the worker.
 func (q *Queries) RecordWorkerStopRequested(ctx context.Context, arg RecordWorkerStopRequestedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested, arg.RequestedAt, arg.ID)
+	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested, arg.RequestedAt, arg.Reason, arg.Withdraws, arg.ID)
 	if err != nil {
 		return 0, err
 	}

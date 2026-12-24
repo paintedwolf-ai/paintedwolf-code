@@ -409,6 +409,13 @@ func (t WorkerTask) EffectiveScope() TaskScope {
 	return readScope()
 }
 
+// SameStart reports whether both jobs come from one request of one tool call. A
+// command can start several workers, so the call alone does not say it.
+func (t WorkerTask) SameStart(other WorkerTask) bool {
+	return t.SourceToolCallID != "" && t.SourceToolCallID == other.SourceToolCallID &&
+		t.SourceArgsDigest == other.SourceArgsDigest && t.ParentSessionID == other.ParentSessionID
+}
+
 // PrimaryRootPath returns the active workspace root path denormalized on the job row.
 func (t WorkerTask) PrimaryRootPath() string {
 	return strings.TrimSpace(t.WorkspacePath)

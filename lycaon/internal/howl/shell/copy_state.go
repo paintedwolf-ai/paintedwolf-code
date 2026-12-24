@@ -233,10 +233,6 @@ var writableColumnRegistry = []WritableColumnSpec{
 	{Table: "plan_checks", Column: "minimum", Domain: CopyDomainInteger},
 	{Table: "plan_checks", Column: "maximum", Domain: CopyDomainInteger},
 	{Table: "plan_checks", Column: "selector", Domain: CopyDomainProtected},
-	// shared_findings (all content-bearing fields are protected)
-	{Table: "shared_findings", Column: "summary", Domain: CopyDomainProtected},
-	{Table: "shared_findings", Column: "body", Domain: CopyDomainProtected},
-	{Table: "shared_findings", Column: "ref", Domain: CopyDomainProtected},
 }
 
 var hostOwnedColumnRegistry = map[string]map[string]bool{
@@ -252,12 +248,6 @@ var hostOwnedColumnRegistry = map[string]map[string]bool{
 		"subject_kind":    true,
 		"same_generation": true,
 	},
-	"shared_findings": {
-		"finding_id": true,
-		"seq":        true,
-		"worker_id":  true,
-		"created_at": true,
-	},
 }
 
 // FoldIdentifier applies SQLite's ASCII case-folding to an identifier.
@@ -268,6 +258,9 @@ func FoldIdentifier(s string) string {
 // IsHostOwnedColumn reports whether (table, column) is a host-owned column
 // that agent statements may never specify.
 func IsHostOwnedColumn(table, column string) bool {
+	if rel, ok := recordrelations.Lookup(admit.Fold(table)); ok && rel.Write != nil {
+		return rel.Write.IsHostColumn(column)
+	}
 	cols := hostOwnedColumnRegistry[admit.Fold(table)]
 	return cols != nil && cols[admit.Fold(column)]
 }
@@ -277,6 +270,9 @@ func IsHostOwnedColumn(table, column string) bool {
 func IsKnownWritableColumn(table, column string) bool {
 	t := admit.Fold(table)
 	c := admit.Fold(column)
+	if rel, ok := recordrelations.Lookup(t); ok && rel.Write != nil {
+		return rel.Write.Columns[c].Authority == recordrelations.ColumnAgent
+	}
 	for _, s := range writableColumnRegistry {
 		if s.Table == t && s.Column == c {
 			return true
@@ -494,4 +490,26 @@ func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, co
 		return cs.CheckWrite(admit.Fold(req.Table), extraNonPersistable)
 	}
 	return cs.checkFrozenHostRequest(frozen, isMintedID, extraNonPersistable)
+}
+
+// checkRequest refuses to write what must not be saved into a column that
+// keeps it.
+func (cs *CopyState) checkRequest(p *admit.Plan, sources []string) error {
+	if !cs.HasNonPersistable() && len(sources) == 0 {
+		return nil
+	}
+	if ref, ok := cs.Refused(); ok {
+		return classify(RecordsCopyRefused, ref)
+	}
+	for o, cols := range p.RequestWriteCols {
+		for col := range cols {
+			if LookupWritableColumn(o.Name, col).Domain != CopyDomainProtected {
+				continue
+			}
+			if err := cs.CheckWrite(o.Name, sources); err != nil {
+				return classify(RecordsCopyRefused, err)
+			}
+		}
+	}
+	return nil
 }

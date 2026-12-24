@@ -14,28 +14,30 @@ import (
 
 func reviewWorkID(agent string) string { return "review/" + url.PathEscape(agent) }
 
-func (r Assignments) Bind(ctx context.Context, run *api.WorkflowRun, task *api.WorkerTask) error {
+// Bind works out what a review task reviews, or nil for any other task. It
+// records nothing.
+func (r Assignments) Bind(ctx context.Context, run *api.WorkflowRun, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
 	m := r
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	phase, ok := manifest.PhaseByID(task.WorkflowPhase)
 	if !ok || phase.ReviewLoop == nil {
-		return nil
+		return nil, nil
 	}
 	def := *phase.ReviewLoop
 	if len(def.CoverageReviewers) == 0 && def.FollowupAttempts == 0 && def.AssignmentBinding != workflowdef.AssignmentBindingExplicit {
-		return nil
+		return nil, nil
 	}
 	binding := reviewcoverage.Binding{ID: task.ID, RunID: run.ID, Phase: task.WorkflowPhase, WorkID: task.WorkflowWorkID, Agent: task.AgentType, Purpose: reviewcoverage.IndependentReview, CoverageRequired: slices.Contains(def.CoverageReviewers, task.AgentType)}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	questions, err := reviewQuestions(vars, run.CurrentPhase)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var scope []string
 	for _, q := range questions {
@@ -52,21 +54,21 @@ func (r Assignments) Bind(ctx context.Context, run *api.WorkflowRun, task *api.W
 		}
 	}
 	if def.AssignmentBinding == workflowdef.AssignmentBindingExplicit && task.WorkflowWorkID == "" {
-		return nil
+		return nil, nil
 	}
 	if binding.QuestionID == "" && !slices.Contains(runstate.DedupeReviewAgents(def.RequiredAgents, def.IfSpawnable), task.AgentType) {
-		return nil
+		return nil, nil
 	}
 	subject, err := r.subject(ctx, run, manifest, def)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	binding.Subject = *subject
 	if binding.QuestionID != "" {
 		binding.Subject = reviewcoverage.Scoped(*subject, scope, binding.ClaimIDs...)
 		tasks, err := m.WorkerTasks(ctx, run.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, prior := range tasks {
 			if prior.WorkflowPhase != task.WorkflowPhase || !api.WorkerReviewSucceeded(prior) {
@@ -78,7 +80,7 @@ func (r Assignments) Bind(ctx context.Context, run *api.WorkflowRun, task *api.W
 			if prior.AgentType == task.AgentType {
 				priorBinding, err := m.Records.ReviewBinding(ctx, prior.ID)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				if priorBinding != nil && (priorBinding.Purpose == reviewcoverage.IndependentReview || priorBinding.QuestionID == binding.QuestionID && priorBinding.Purpose == reviewcoverage.QuestionReview) {
 					binding.PredecessorJobs = append(binding.PredecessorJobs, prior.ID)
@@ -93,10 +95,10 @@ func (r Assignments) Bind(ctx context.Context, run *api.WorkflowRun, task *api.W
 			task.AfterWorkers = slices.Compact(task.AfterWorkers)
 		}
 	}
-	return m.Records.RecordReviewBinding(ctx, run, binding)
+	return &reviewcoverage.Reservation{Binding: binding, RunRevision: run.Revision}, nil
 }
 
-// TaskCoverageAssignment reads the exact context recorded before prompt composition.
+// TaskCoverageAssignment reads the exact context recorded with the task's job.
 func (m *Assignments) TaskCoverageAssignment(ctx context.Context, task *api.WorkerTask) (*reviewcoverage.Binding, error) {
 	binding, err := m.Records.ReviewBinding(ctx, task.ID)
 	if err != nil || binding == nil {
@@ -117,7 +119,7 @@ func (r Assignments) AssertInitial(ctx context.Context, run *api.WorkflowRun, ta
 		return err
 	}
 	for _, prior := range tasks {
-		if prior.ID == task.ID || prior.SourceToolCallID != "" && prior.SourceToolCallID == task.SourceToolCallID {
+		if prior.ID == task.ID || prior.SameStart(*task) {
 			continue
 		}
 		if prior.WorkflowPhase == task.WorkflowPhase && prior.AgentType == task.AgentType && prior.WorkflowWorkID == task.WorkflowWorkID && !prior.Status.IsTerminal() {

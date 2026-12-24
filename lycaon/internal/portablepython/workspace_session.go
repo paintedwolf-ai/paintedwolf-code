@@ -26,6 +26,7 @@ type workspaceSession struct {
 	observer               pythonruntime.OperationObserver
 	reader                 *shell.Reader
 	copyState              *shell.CopyState
+	records                *shell.RecordRequests
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
 	usage                  WorkspaceUsage
@@ -60,6 +61,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 		s.cancel()
 		return nil
 	}
+	s.records = d.RecordRequests.Begin(d.ToolCallID)
 	return s
 }
 func (s *workspaceSession) alive() bool {
@@ -221,7 +223,27 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget, CopyState: s.copyState})
+		inv := shell.Invocation{
+			Args:        []string{q.Root},
+			Broker:      guestBroker{s.access.Broker, s.access},
+			Budget:      s.access.Budget,
+			CopyState:   s.copyState,
+			OperationID: s.access.OperationID,
+		}
+		readOnly := true
+		if s.records != nil {
+			inv.Records = s.records
+			readOnly = !s.access.writableRecordsEnabled() || !s.access.isRecordsPublicPath(q.Root)
+		}
+		var (
+			r   *shell.Reader
+			err error
+		)
+		if readOnly {
+			r, err = shell.OpenReader(s.ctx, inv)
+		} else {
+			r, err = shell.OpenSession(s.ctx, inv, false)
+		}
 		if err != nil {
 			return out, nil, err
 		}

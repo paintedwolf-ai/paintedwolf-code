@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -31,13 +33,13 @@ const (
 
 // WorkerToolDeps wires the worker tools.
 type WorkerToolDeps struct {
-	Ops              *workerops.Service
-	Queue            WorkerQueue
-	Tasks            WorkerTasks
-	Workers          WorkersConfig
-	Plan             *workerplan.Service
-	BindWorkflowTask func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
-	ComposePrompt    func(context.Context, tools.ToolContext, string, api.WorkerTaskCharter, *api.WorkerTask) (string, error)
+	Ops           *workerops.Service
+	Queue         WorkerQueue
+	Tasks         WorkerTasks
+	Workers       WorkersConfig
+	Plan          *workerplan.Service
+	Workflow      WorkflowTasks
+	ComposePrompt ComposePrompt
 }
 
 // RegisterWorkerTools registers instruct_worker, shelve_overlay and
@@ -203,18 +205,25 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		if err := ApplyEnqueueDefaults(&task, scope, deps.Workers); err != nil {
 			return "", "", err
 		}
-		if deps.BindWorkflowTask != nil && (w.WorkflowRunID != "" || w.WorkflowWorkID != "") {
-			if err := deps.BindWorkflowTask(ctx, tctx, w.WorkflowWorkID, &task); err != nil {
+		var review *reviewcoverage.Binding
+		record := func(*sql.Tx) error { return nil }
+		if deps.Workflow != nil && (w.WorkflowRunID != "" || w.WorkflowWorkID != "") {
+			reservation, err := deps.Workflow.BindWorkflowTask(ctx, tctx, w.WorkflowWorkID, &task)
+			if err != nil {
 				return "", "", err
+			}
+			if reservation != nil {
+				review = &reservation.Binding
+				record = func(tx *sql.Tx) error { return deps.Workflow.RecordReviewTx(ctx, tx, *reservation) }
 			}
 		}
 		task.Prompt = job.Instructions
-		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
+		composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task, review)
 		if err != nil {
 			return "", "", err
 		}
 		task.Prompt = composed
-		id, err := deps.Queue.Enqueue(ctx, task)
+		id, err := deps.Queue.EnqueueWith(ctx, task, record)
 		if err != nil {
 			return "", "", err
 		}
