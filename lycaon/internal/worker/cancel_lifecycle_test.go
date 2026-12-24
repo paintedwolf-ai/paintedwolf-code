@@ -204,9 +204,8 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			base := cancellationQueue(t)
+			base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
 			jobID := enqueueCancellationWorker(t, base)
-			testdbseed.InsertSession(t, base.db, "child", testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "bind child", base.SetChildSessionID(t.Context(), jobID, "child"))
 			end, recorded := arrange(base, &failingReads{WorkerTasks: base.reads, failures: 1}, jobID)
 			if err := end(t.Context()); !errors.Is(err, errJobUnreadable) || recorded() != 0 {
