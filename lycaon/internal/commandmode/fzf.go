@@ -6,8 +6,6 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // FzfMode classifies the effect tier of an fzf invocation.
@@ -165,53 +163,9 @@ func FzfModeFromBound(bound commandprogram.BoundArgv) (string, bool) {
 	if bound.Command != "fzf" {
 		return "", false
 	}
-	words := make([]string, 0, len(bound.Items)+1)
-	words = append(words, "fzf")
-	for _, item := range bound.Items {
-		if item.Operand != nil {
-			words = append(words, item.Operand.Value)
-		} else if item.Option != nil {
-			words = append(words, item.Option.Key)
-			for _, v := range item.Option.Values {
-				words = append(words, v.Value)
-			}
-		}
-	}
-	classified, err := ClassifyFzfInvocation(words, nil, nil, false)
+	classified, err := ClassifyFzfInvocation(commandprogram.FzfWords(bound), nil, nil, false)
 	if err != nil || !classified.Known || classified.Mode == "" {
 		return "", false
 	}
 	return string(classified.Mode), true
-}
-
-func bindFzfArgv(argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
-	raw := make([]string, 0, max(0, len(argv)-1))
-	for i := 1; i < len(argv); i++ {
-		raw = append(raw, argv[i].Value)
-	}
-	opts, err := fzf.ParseHostOptions(raw, nil, nil, false)
-	if err != nil {
-		word := ""
-		var span toolcontract.SourceSpan
-		if len(argv) > 1 {
-			word = argv[1].Value
-			span = argv[1].Span
-		}
-		return commandprogram.BoundArgv{Command: "fzf"}, &commandprogram.ArgvError{
-			Code:     policycode.CommandOperandInvalid,
-			Word:     word,
-			Expected: err.Error(),
-			Span:     span,
-		}
-	}
-	items := make([]commandprogram.BoundItem, 0, len(raw))
-	for i := 1; i < len(argv); i++ {
-		field := argv[i]
-		items = append(items, commandprogram.BoundItem{Operand: &field})
-	}
-	return commandprogram.BoundArgv{
-		Command: "fzf",
-		Items:   items,
-		Help:    opts.Help,
-	}, nil
 }

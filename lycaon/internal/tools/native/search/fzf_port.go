@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -44,14 +43,7 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 			Terminal:        toolcontract.ProducerFailed,
 			EffectCertainty: toolcontract.EffectNone,
 		}
-		rej := &toolrejection.ToolReject{
-			Code: policycode.FzfTerminalRequired,
-			Data: map[string]any{
-				"reason":  "interactive_effect_requires_terminal",
-				"reasons": req.Classification.Reasons,
-			},
-		}
-		return res, rej
+		return res, fzfTerminalRequired(req.Classification.Reasons)
 	}
 
 	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{

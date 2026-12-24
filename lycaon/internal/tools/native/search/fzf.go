@@ -81,17 +81,14 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 
 	classified, err := commandmode.ClassifyFzfInvocation(rawArgs, env, optFileBytes, optionFileKnown)
 	if err != nil {
-		word := ""
-		var span toolcontract.SourceSpan
-		if len(request.Argv) > 1 {
-			word = request.Argv[1].Value
-			span = request.Argv[1].Span
-		}
+		// The words bound on their own, so the refusal is about the defaults
+		// they were read with.
 		return nil, "", &commandprogram.ArgvError{
 			Code:     policycode.CommandOperandInvalid,
-			Word:     word,
+			Command:  request.Argv[0].Value,
+			Word:     request.Argv[0].Value,
 			Expected: err.Error(),
-			Span:     span,
+			Span:     request.Argv[0].Span,
 		}
 	}
 
@@ -165,33 +162,25 @@ func runFzf(inv *invocation) error {
 
 	switch plan.classified.Mode {
 	case commandmode.FzfModeInteractive:
-		return runFzfInteractive(inv, plan.classified)
+		return fzfTerminalRequired(plan.classified.Reasons)
 	case commandmode.FzfModeEffect:
 		return runFzfEffect(inv, plan.classified)
 	case commandmode.FzfModeReadOnly:
 	}
 
 	if opts.Filter == nil {
-		return runFzfInteractive(inv, plan.classified)
+		return fzfTerminalRequired(plan.classified.Reasons)
 	}
 	return runFzfFilter(inv, opts)
 }
 
-func runFzfInteractive(inv *invocation, classified commandmode.FzfClassification) error {
-	if inv.owners.FzfTerminal == nil {
-		return nativeutility.Unsupported(inv.spec, inv.request.Argv[0], "interactive fzf requires an admitted terminal port (use -f/--filter for non-interactive filtering)")
+// fzfTerminalRequired refuses a selection a person or an agent would have to
+// make on a screen: a command has none.
+func fzfTerminalRequired(reasons []string) error {
+	return &toolrejection.ToolReject{
+		Code: policycode.FzfTerminalRequired,
+		Data: map[string]any{"command": "fzf", "reasons": reasons},
 	}
-	res, err := inv.owners.FzfTerminal.RunInteractive(inv.ctx, FzfTerminalRequest{
-		Options:        classified.Options,
-		Classification: classified,
-		Streams: commandprogram.Streams{
-			Input:  io.NopCloser(inv.input),
-			Output: inv.out,
-			Error:  inv.stderr,
-		},
-		ToolContext: inv.tc,
-	})
-	return applyFzfPortResult(inv, res, err)
 }
 
 func runFzfEffect(inv *invocation, classified commandmode.FzfClassification) error {

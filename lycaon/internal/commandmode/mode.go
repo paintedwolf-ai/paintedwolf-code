@@ -60,12 +60,8 @@ func SelectAuthorityMode(spec toolcontract.CommandSpecification, readOnly bool) 
 }
 
 // BindSearchArgv binds an invocation whose declared forms take a signed count
-// operand (find -depth -2) without reading a negative count as an option, and
-// a command under the fzf option grammar with fzf's own parser.
+// operand (find -depth -2) without reading a negative count as an option.
 func BindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
-	if spec.OptionGrammar == toolcontract.OptionGrammarFzf {
-		return bindFzfArgv(argv)
-	}
 	signed := map[string]bool{}
 	for _, form := range spec.Forms {
 		if form.SignedCountOperand {
