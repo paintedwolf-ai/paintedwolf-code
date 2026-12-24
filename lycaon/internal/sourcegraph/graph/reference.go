@@ -258,7 +258,7 @@ func (u *unit) calledName(site int) int {
 		return u.namedLeaf(member, u.name(member), true)
 	}
 	root := u.callee(site)
-	if u.file.Lang == "dart" && u.nodes[site].Kind == "new_expression" {
+	if root > 0 && u.file.Lang == "dart" && u.nodes[site].Kind == "new_expression" {
 		// The class follows the prefix of its import.
 		for next := u.next[root]; next != 0 && isName(u.nodes[next].Kind); next = u.next[root] {
 			root = next
