@@ -77,26 +77,6 @@ func newMultiWorkerMessagingFixture(t *testing.T) *multiWorkerMessagingFixture {
 	return f
 }
 
-type saturatedFindingsSpy struct {
-	pages     [][]inject.SiblingNote
-	cursor    int
-	committed int
-}
-
-func (s *saturatedFindingsSpy) PrepareSiblingNotes(context.Context, string, int) (inject.SiblingNotePage, error) {
-	if s.cursor >= len(s.pages) {
-		return inject.SiblingNotePage{Cursor: int64(s.cursor)}, nil
-	}
-	notes := s.pages[s.cursor]
-	return inject.SiblingNotePage{Notes: notes, Cursor: int64(s.cursor + 1)}, nil
-}
-
-func (s *saturatedFindingsSpy) CommitSiblingNotes(_ context.Context, _, _ string, cursor int64, notes []inject.SiblingNote) error {
-	s.cursor = int(cursor)
-	s.committed += len(notes)
-	return nil
-}
-
 type staticWorkerLegCtx struct {
 	leg inject.WorkerLegContext
 }
@@ -105,9 +85,9 @@ func (c staticWorkerLegCtx) BuildWorkerPromptContext(context.Context, string, *a
 	return c.leg, nil
 }
 
-// Findings page through requests while every instruction stays in the
-// conversation and the round keeps its brief; neither settles the other.
-func TestFindingsAndInstructionsNeverStarveOrCrossAcknowledge(t *testing.T) {
+// Every instruction stays in the conversation, the round keeps its brief, and
+// only an answered request settles them.
+func TestSaturatedInstructionsSettleOnlyWithAnAnswer(t *testing.T) {
 	f := newMultiWorkerMessagingFixture(t)
 	delivery := newDelivery(t, f.sqlDB)
 
@@ -116,13 +96,6 @@ func TestFindingsAndInstructionsNeverStarveOrCrossAcknowledge(t *testing.T) {
 			Body: "instruction-token-" + strconv.Itoa(i),
 		})
 		testutil.FailErr(t, "append instruction", err)
-	}
-
-	findings := &saturatedFindingsSpy{
-		pages: [][]inject.SiblingNote{
-			{{ID: 101, HasBody: true, Agent: "beta", Summary: "finding-page-one", Ref: "a.go:1"}},
-			{{ID: 102, HasBody: true, Agent: "beta", Summary: "finding-page-two", Ref: "b.go:2"}},
-		},
 	}
 
 	moduleRoot := testpath.ModuleRoot()
@@ -136,10 +109,7 @@ func TestFindingsAndInstructionsNeverStarveOrCrossAcknowledge(t *testing.T) {
 		TurnReader: turnreadertest.Fixture{}.TurnReader,
 		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		Workers:    assembly.Workers{Leg: staticWorkerLegCtx{leg: inject.WorkerLegContext{LegID: "job-alpha-1", Checklist: []string{"step"}}}},
-		Deliveries: assembly.Deliveries{
-			SiblingNotes: findings,
-			Messages:     delivery,
-		},
+		Deliveries: assembly.Deliveries{Messages: delivery},
 	})
 	sess := &api.Session{
 		ID: "child-alpha", ParentSessionID: "coord", ProjectID: testdbseed.DefaultProjectID,
@@ -149,12 +119,12 @@ func TestFindingsAndInstructionsNeverStarveOrCrossAcknowledge(t *testing.T) {
 	taken, err := delivery.TakeInstructions(t.Context(), sess.ID)
 	testutil.FailErr(t, "take instructions", err)
 	conversation := append([]api.Message{{Role: api.MessageRoleUser, Content: "work"}}, taken...)
-	request := func(finding string) []api.Message {
+	request := func() []api.Message {
 		eng.BeginPromptTurn(sess.ID)
 		msgs, err := eng.BuildCompletionMessages(t.Context(), sess, conversation, nil)
 		testutil.FailErr(t, "assemble request", err)
-		assertWorkerStreamParts(t, msgs, finding, "instruction-token-1", "Fix parser alpha")
-		assertWorkerStreamParts(t, msgs, finding, "instruction-token-70", "Fix parser alpha")
+		assertWorkerStreamParts(t, msgs, "instruction-token-1", "Fix parser alpha")
+		assertWorkerStreamParts(t, msgs, "instruction-token-70", "Fix parser alpha")
 		return msgs
 	}
 	reads := func() int {
@@ -163,36 +133,27 @@ func TestFindingsAndInstructionsNeverStarveOrCrossAcknowledge(t *testing.T) {
 		return len(stored)
 	}
 
-	// An unanswered request settles neither stream.
 	for range 2 {
-		request("finding-page-one")
+		request()
 	}
-	if findings.committed != 0 || reads() != 0 {
-		t.Fatalf("unanswered request settled %d findings and %d instructions", findings.committed, reads())
+	if reads() != 0 {
+		t.Fatalf("unanswered requests settled %d instructions", reads())
 	}
-	for i, finding := range []string{"finding-page-one", "finding-page-two"} {
-		delivered := request(finding)
-		testutil.FailErr(t, "commit "+finding, eng.CommitTurnContext(t.Context(), sess.ID, "resp-"+strconv.Itoa(i+1), delivered))
-		if findings.committed != i+1 || reads() != 70 {
-			t.Fatalf("after answer %d: %d findings, %d instructions read", i+1, findings.committed, reads())
-		}
+	testutil.FailErr(t, "commit answer", eng.CommitTurnContext(t.Context(), sess.ID, "resp-1", request()))
+	if reads() != 70 {
+		t.Fatalf("answer settled %d of 70 instructions", reads())
 	}
 }
 
-func assertWorkerStreamParts(t *testing.T, msgs []api.Message, wantFinding, wantPageToken, wantRoundToken string) {
+func assertWorkerStreamParts(t *testing.T, msgs []api.Message, wantPageToken, wantRoundToken string) {
 	t.Helper()
-	var sawFinding, sawMessagePage, sawRoundFrame bool
+	var sawMessagePage, sawRoundFrame bool
 	for _, msg := range msgs {
 		if msg.ContextPinned && strings.Contains(msg.Content, wantRoundToken) {
 			sawRoundFrame = true
 		}
 		for _, part := range msg.ContentParts {
 			switch part.Source {
-			case "sibling_notes":
-				if part.Authority != api.ContentAuthorityNone || part.TrustTier != api.ContentTrustTierUntrusted {
-					t.Fatalf("sibling_notes authority = %+v", part)
-				}
-				sawFinding = sawFinding || strings.Contains(part.Content, wantFinding)
 			case "worker_messages":
 				if part.Authority != api.ContentAuthorityUser || part.TrustTier != api.ContentTrustTierTrusted {
 					t.Fatalf("worker_messages authority = %+v", part)
@@ -201,7 +162,7 @@ func assertWorkerStreamParts(t *testing.T, msgs []api.Message, wantFinding, want
 			}
 		}
 	}
-	if !sawFinding || !sawMessagePage || !sawRoundFrame {
-		t.Fatalf("missing stream in assembled request: finding=%v messagePage=%v roundFrame=%v", sawFinding, sawMessagePage, sawRoundFrame)
+	if !sawMessagePage || !sawRoundFrame {
+		t.Fatalf("missing stream in assembled request: messagePage=%v roundFrame=%v", sawMessagePage, sawRoundFrame)
 	}
 }

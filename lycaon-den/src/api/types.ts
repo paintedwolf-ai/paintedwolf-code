@@ -9859,11 +9859,28 @@ export interface components {
             id?: number;
             has_body?: boolean;
             body?: string;
-            agent: string;
+            /** @description The worker that shared the finding. Absent when none is recorded. */
+            worker_id?: string;
+            worker_name?: string;
+            /** @description The workers this finding is addressed to. */
+            readers?: components["schemas"]["FindingReader"][];
             summary: string;
             ref?: string;
             /** Format: date-time */
             recorded_at?: string;
+        };
+        FindingReader: {
+            worker_id: string;
+            /**
+             * @description Whether the worker's model has read the summary, has not read it yet, or had text of it replaced by a screening notice.
+             * @enum {string}
+             */
+            read_state: "unread" | "read" | "blocked";
+            /**
+             * Format: date-time
+             * @description Absent until it is read
+             */
+            read_at?: string;
         };
         FindingsDigest: {
             findings: components["schemas"]["Finding"][];
@@ -12708,26 +12725,24 @@ export interface components {
             inline_budget_bytes: number;
             limit?: components["schemas"]["CommandProgramOutputLimit"];
         };
-        CommandMessageRead: {
-            /** Format: uuid */
-            worker_id: string;
-            /** Format: int64 */
-            round: number;
-            /** Format: int64 */
-            seq: number;
+        CommandRecordRead: {
+            /** @description The record relation the row belongs to. */
+            relation: string;
+            /** @description The values of the relation's identity columns for this row, each percent-encoded, joined by /. */
+            identity: string;
             /**
-             * @description Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+             * @description Whether the record's content arrived whole, was cut, or had text replaced by a screening notice.
              * @enum {string}
              */
             state: "read_complete" | "read_incomplete" | "read_blocked";
-            /** @description Command that reads this one message whole. Present when the body was cut and fits one result. */
+            /** @description Command that reads this one record whole. Present when it was cut and fits one result. */
             read_command?: string;
         };
-        /** @description Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged. */
-        CommandMessageReads: {
+        /** @description Records in the delivered stdout that their reader had not read, such as a worker's message or a finding another worker shared. One counts as read once a model answers a request that still carries this stdout unchanged. */
+        CommandRecordReads: {
             /** @description SHA-256 of the stdout text delivered with this result. */
             stdout_digest: string;
-            messages: components["schemas"]["CommandMessageRead"][];
+            records: components["schemas"]["CommandRecordRead"][];
         };
         CommandProgramReceipt: {
             /** Format: uuid */
@@ -12757,7 +12772,7 @@ export interface components {
             activity_revision?: number;
             /** @description Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence. */
             outputs?: components["schemas"]["CommandProgramOutputWindow"][];
-            message_reads?: components["schemas"]["CommandMessageReads"];
+            record_reads?: components["schemas"]["CommandRecordReads"];
         };
         /** @description Measured discovery work. Counts are observations, not a completion estimate. */
         ToolProgress: {
@@ -35704,6 +35719,7 @@ export type CitationGroundingEvidenceRecord = components["schemas"]["CitationGro
 export type WorkflowBoundaryMeta = components["schemas"]["WorkflowBoundaryMeta"];
 export type WorkflowBoundaryKind = components["schemas"]["WorkflowBoundaryKind"];
 export type Finding = components["schemas"]["Finding"];
+export type FindingReader = components["schemas"]["FindingReader"];
 export type FindingsDigest = components["schemas"]["FindingsDigest"];
 export type FindingsEvent = components["schemas"]["FindingsEvent"];
 export type ProgressStep = components["schemas"]["ProgressStep"];
@@ -35961,8 +35977,8 @@ export type ChatContentReference = components["schemas"]["ChatContentReference"]
 export type CommandActivity = components["schemas"]["CommandActivity"];
 export type CommandProgramOutputLimit = components["schemas"]["CommandProgramOutputLimit"];
 export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOutputWindow"];
-export type CommandMessageRead = components["schemas"]["CommandMessageRead"];
-export type CommandMessageReads = components["schemas"]["CommandMessageReads"];
+export type CommandRecordRead = components["schemas"]["CommandRecordRead"];
+export type CommandRecordReads = components["schemas"]["CommandRecordReads"];
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
 export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];

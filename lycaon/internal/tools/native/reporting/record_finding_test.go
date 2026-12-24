@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -23,9 +22,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func recentFindings(t *testing.T, store findings.Store, sessionID string) []findings.Finding {
+func recentFindings(t *testing.T, store findings.Store, sessionID string) []findings.Shared {
 	t.Helper()
-	rows, _, err := store.Recent(context.Background(), sessionID, "", 0, 10, time.Time{})
+	rows, err := store.Shared(context.Background(), findings.SharedQuery{RootSession: sessionID, WithBody: true})
 	testutil.FailErr(t, "recent findings", err)
 	return rows
 }

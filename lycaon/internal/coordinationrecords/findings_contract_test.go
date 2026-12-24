@@ -298,7 +298,7 @@ func TestFindingsAtomicRollbackReopenAndLostAck(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected row 2 failure to abort batch")
 	}
-	if list, err := store.List(t.Context(), "sess-durable", 0); err != nil || len(list) != 0 {
+	if list, err := store.Shared(t.Context(), findings.SharedQuery{RootSession: "sess-durable"}); err != nil || len(list) != 0 {
 		t.Fatalf("rollback left %d findings, want 0 (err=%v)", len(list), err)
 	}
 	var findingOutboxCount, totalOutboxCount int

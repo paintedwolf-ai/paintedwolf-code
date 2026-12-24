@@ -37,7 +37,7 @@ func TestAppendIsIdempotent(t *testing.T) {
 	if !appendFinding(t, store, session, "job-b", "same note", "pkg/foo.go") {
 		t.Fatal("different agent should insert")
 	}
-	got, err := store.List(context.Background(), session, 10)
+	got, err := store.Shared(context.Background(), SharedQuery{RootSession: session})
 	if err != nil {
 		t.Fatalf("list findings: %v", err)
 	}

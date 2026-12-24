@@ -1440,14 +1440,15 @@ type PromptSubmissions struct {
 }
 
 type PublishedFindings struct {
-	ID        int64  `json:"id"`
-	SessionID string `json:"session_id"`
-	Agent     string `json:"agent"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
-	WorkerID  string `json:"worker_id"`
+	ID         int64  `json:"id"`
+	SessionID  string `json:"session_id"`
+	Agent      string `json:"agent"`
+	Summary    string `json:"summary"`
+	Ref        string `json:"ref"`
+	Body       string `json:"body"`
+	CreatedAt  string `json:"created_at"`
+	WorkerID   string `json:"worker_id"`
+	WorkerName string `json:"worker_name"`
 }
 
 type PythonReceipts struct {
@@ -2741,13 +2742,6 @@ type WorkerDependencies struct {
 	BaseResultID     sql.NullString `json:"base_result_id"`
 	OperationID      string         `json:"operation_id"`
 	CreatedAt        string         `json:"created_at"`
-}
-
-type WorkerFindingDelivery struct {
-	WorkerJobID string `json:"worker_job_id"`
-	ResponseID  string `json:"response_id"`
-	Cursor      int64  `json:"cursor"`
-	NotesJson   string `json:"notes_json"`
 }
 
 type WorkerJobs struct {

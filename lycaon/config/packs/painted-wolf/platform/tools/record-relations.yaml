@@ -341,8 +341,8 @@ relations:
       - { field: api.Finding.id, column: seq }
       - { field: api.Finding.has_body, column: has_body }
       - { field: api.Finding.worker_id, column: worker_id }
-      - { field: api.Finding.worker_name, drop: other_relation }
-      - { field: api.Finding.readers, drop: other_readers }
+      - { field: api.Finding.worker_name, drop: related }
+      - { field: api.Finding.readers, drop: related }
       - { field: api.Finding.recorded_at, column: created_at }
 
   review_runs:

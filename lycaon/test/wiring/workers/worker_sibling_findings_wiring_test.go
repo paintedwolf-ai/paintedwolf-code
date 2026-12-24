@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,17 +11,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
+func TestSharedFindingReachesTheOtherWorkerAndThePerson(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -70,6 +69,17 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 	testutil.FailErr(t, "link a", h.Workers.Queue.SetChildSessionID(ctx, taskA.ID, childA.ID))
 	testutil.FailErr(t, "link b", h.Workers.Queue.SetChildSessionID(ctx, taskB.ID, childB.ID))
 
+	records := workerrecords.New(h.DB)
+	coordinator := workerrecords.Actor{SessionID: parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parent.ID}
+	ids := map[string]string{}
+	for job, child := range map[string]string{taskA.ID: childA.ID, taskB.ID: childB.ID} {
+		created, err := records.CreateWorker(ctx, coordinator, workerrecords.Op{ID: "create-" + job}, workerrecords.WorkerSpec{Name: job, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child})
+		testutil.FailErr(t, "create worker record", err)
+		_, err = records.AdmitRound(ctx, coordinator, workerrecords.Op{ID: "admit-" + job}, created.WorkerID, workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit round", err)
+		ids[child] = created.WorkerID
+	}
+
 	configDir := filepath.Join(dir, "internal", "config")
 	testutil.FailErr(t, "create config dir", os.MkdirAll(configDir, 0o755))
 	testutil.FailErr(t, "write resolver", os.WriteFile(
@@ -89,27 +99,22 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 	}, tctx)
 	testutil.FailErr(t, "record_finding worker a", err)
 
-	notes, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(ctx, childB.ID, 0, 5)
-	testutil.FailErr(t, "read sibling notes", err)
-	if len(notes) != 1 || notes[0].Summary != summary {
-		t.Fatalf("sibling notes for B = %+v want summary %q", notes, summary)
-	}
-
-	page, err := h.Sessions.Manager.Workers.Notes.PrepareSiblingNotes(workercontext.WithJob(ctx, taskB.ID), childB.ID, 5)
-	testutil.FailErr(t, "prepare sibling notes", err)
-	if len(page.Notes) != 1 || page.Notes[0].Summary != summary || page.Notes[0].Ref != "internal/config/resolve.go:1" {
-		t.Fatalf("prepared sibling notes for B = %+v", page.Notes)
-	}
-	leg, err := h.Workers.ContextLoader.BuildWorkerPromptContext(workercontext.WithJob(ctx, taskB.ID), childB.ID, childB)
-	testutil.FailErr(t, "build worker leg context", err)
-	leg.SiblingNotes = page.Notes
-	reader, err := prompts.DeclaredReader(nil, "implement")
-	testutil.FailErr(t, "DeclaredReader implement", err)
-	block, err := inject.RenderWorkerLegInject(ctx, prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})), reader, childB.ID, leg)
-	testutil.FailErr(t, "render worker leg", err)
-	for _, want := range []string{summary, page.Notes[0].Ref} {
-		if !strings.Contains(block, want) {
-			t.Fatalf("worker leg inject missing %q: %q", want, block)
+	notes := h.Sessions.Manager.Workers.Notes
+	for child, want := range map[string]inject.FindingCounts{childA.ID: {}, childB.ID: {Total: 1, Unread: 1}} {
+		counts, err := notes.FindingCounts(ctx, child)
+		testutil.FailErr(t, "count findings", err)
+		if counts != want {
+			t.Fatalf("worker %s has %+v, want %+v", ids[child], counts, want)
 		}
+	}
+	digest, err := notes.FindingsDigest(ctx, parent.ID)
+	testutil.FailErr(t, "read digest", err)
+	if len(digest.Findings) != 1 {
+		t.Fatalf("digest = %+v", digest)
+	}
+	shown := digest.Findings[0]
+	if shown.Summary != summary || shown.WorkerID != ids[childA.ID] || len(shown.Readers) != 1 ||
+		shown.Readers[0].WorkerID != ids[childB.ID] || shown.Readers[0].ReadState != string(findings.ReadStateUnread) {
+		t.Fatalf("person sees %+v", shown)
 	}
 }

@@ -11,11 +11,9 @@ import (
 
 func TestMain(m *testing.M) {
 	testutil.SelectRaceTests(
-		"TestCoordinatorParallelWorkersReplaySiblingNotes",
 		"TestCoordinatorParallelWorkersReplayRootSessionKeyParity",
 		"TestCoordinatorParallelWorkersReplayOverlayPathReadForbidden",
 		"TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection",
-		"TestCoordinatorParallelWorkersReplayPriorRunFindingsExcluded",
 		"TestCoordinatorParallelTaskCapMixedAgents",
 		"TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed",
 		"TestWorkflowVersionDualRun_Concurrent100And200Isolation",

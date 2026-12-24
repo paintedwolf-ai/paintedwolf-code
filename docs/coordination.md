@@ -25,7 +25,9 @@ Write workers change private views, and the host lands observed changes only aft
 | **Board** | What is true about the project and active work now? | Query-time projection |
 | **Blueprints** | What governing plan has been reviewed? | Project overlay file |
 
-A finding does not close a progress item, a checklist is not a governing plan, and the board is derived orientation, not a notebook. Findings carry a resolvable evidence or path reference and reach other workers as untrusted observations.
+A finding does not close a progress item, a checklist is not a governing plan, and the board is derived orientation, not a notebook. Findings carry a resolvable evidence or path reference, and other workers treat them as untrusted observations.
+
+A finding is addressed to each other worker of the chat when it was shared after the request that worker was created under. That boundary is stored with the worker, so editing or removing the request later does not move it. A worker's assignment states how many findings are addressed to it and how many it has not read; it reads them from `shared_findings` in the records database, which also shows who shared each and the reading worker's `unread`, `read_state` and `read_at`. The view `finding_addressees` is the one answer to who a finding is addressed to; the worker's counts, the relation, the recording of reads and the worklog in Den all use it. A finding is read under the same rule as a [worker message](#worker-model-and-rounds): when a request that carried its whole summary was answered.
 
 ---
 

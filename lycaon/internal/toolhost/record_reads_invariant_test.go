@@ -18,9 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/turnreadertest"
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordreads"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -123,6 +125,7 @@ type messageReadWorld struct {
 	rng      *rand.Rand
 	records  *workerrecords.Store
 	delivery *workermessaging.Delivery
+	ledgers  *recordreads.Ledgers
 	engine   *assembly.AssemblyEngine
 	coord    workerrecords.Actor
 	workers  []workerrecords.Actor
@@ -180,7 +183,12 @@ func newMessageReadWorld(t *testing.T, seed uint64) *messageReadWorld {
 
 	w.records = workerrecords.New(w.Database)
 	w.delivery = &workermessaging.Delivery{Records: w.records}
-	w.Runtime.UnreadMessages = w.delivery.Unread
+	reads, err := recordreads.New(map[recordrelations.Name]recordreads.Ledger{
+		recordrelations.WorkerRounds: w.delivery, recordrelations.SharedFindings: findings.NewSQLStore(w.Database),
+	})
+	testutil.FailErr(t, "bind read ledgers", err)
+	w.ledgers = reads
+	w.Runtime.UnreadRecords = reads.NotRead
 	w.coord = workerrecords.Actor{SessionID: w.Session, Role: workerrecords.RoleCoordinator, PrincipalID: w.Session}
 	for _, name := range []string{"alpha", "beta"} {
 		child := "child-" + name
@@ -216,7 +224,7 @@ func (w *messageReadWorld) restart() {
 	w.engine.SetDeps(assembly.AssemblyDeps{
 		Prompts: templates, Injects: prompts.NewInjectRenderer(templates), TurnReader: turnreadertest.Fixture{}.TurnReader,
 		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		Deliveries: assembly.Deliveries{Messages: w.delivery},
+		Deliveries: assembly.Deliveries{Messages: w.delivery, Records: w.ledgers},
 	})
 }
 
@@ -275,11 +283,19 @@ func (w *messageReadWorld) run(script string, wholeRows bool, selected []*sentMe
 	}
 	screened := strings.Contains(string(full), w.notice)
 	reads := map[workerrecords.MessageRef]api.CommandRecordRead{}
-	if receipt.MessageReads != nil {
-		for _, read := range receipt.MessageReads.Messages {
-			reads[workerrecords.MessageRef{WorkerID: read.WorkerID, Seq: read.Seq}] = read
+	if receipt.RecordReads != nil {
+		rel, _ := recordrelations.Lookup(string(recordrelations.WorkerRounds))
+		for _, read := range receipt.RecordReads.Records {
+			identity, ok := rel.SplitIdentity(read.Identity)
+			if !ok || read.Relation != string(rel.Name) {
+				w.t.Fatalf("receipt names %+v", read)
+			}
+			seq, err := strconv.ParseInt(identity[2], 10, 64)
+			testutil.FailErr(w.t, "message sequence", err)
+			ref := workerrecords.MessageRef{WorkerID: identity[0], Seq: seq}
+			reads[ref] = read
 			if read.State != toolcontract.RecordReadIncomplete {
-				got = append(got, fmt.Sprintf("%s/%d %s", read.WorkerID, read.Seq, read.State))
+				got = append(got, fmt.Sprintf("%s/%d %s", ref.WorkerID, ref.Seq, read.State))
 			}
 		}
 	}

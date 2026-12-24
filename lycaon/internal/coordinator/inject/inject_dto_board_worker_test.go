@@ -41,17 +41,14 @@ func TestRenderWorkerLegInject(t *testing.T) {
 			t.Fatalf("missing %q in block = %q", want, block)
 		}
 	}
-	if strings.Contains(block, "## Sibling notes") {
-		t.Fatalf("sibling notes block rendered with no notes: %q", block)
-	}
 }
 
-func TestRenderWorkerLegInjectSiblingNotes(t *testing.T) {
+func TestRenderWorkerLegInjectPeerRefusals(t *testing.T) {
 	renderer := testInjectRenderer(t)
 	block, err := RenderWorkerLegInject(context.Background(), renderer, testWorkerReader(t), "sess-inject-test", WorkerLegContext{
 		LegID:    "leg-1",
 		LegTools: []string{"read"},
-		SiblingNotes: []SiblingNote{
+		PeerRefusals: []PeerRefusal{
 			{Agent: "repo-researcher", Summary: "config in resolve.go:40", Ref: "resolve.go:40"},
 		},
 	})

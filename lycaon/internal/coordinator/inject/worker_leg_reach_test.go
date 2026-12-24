@@ -16,7 +16,7 @@ import (
 func TestPeerFindingsOfferOnlyReadableRelation(t *testing.T) {
 	leg := inject.WorkerLegContext{
 		LegID: "leg-1", LegTools: []string{"read"},
-		SiblingNotes: []inject.SiblingNote{{ID: 7, Agent: "worker-1", Summary: "auth token rotates", Ref: "src/auth.go", HasBody: true}},
+		Findings: inject.FindingCounts{Total: 9173, Unread: 4261},
 	}
 	for kind, readable := range map[recordrelations.Kind]bool{
 		recordrelations.CoordinationKind: true,
@@ -27,8 +27,8 @@ func TestPeerFindingsOfferOnlyReadableRelation(t *testing.T) {
 		}, "", projectroot.RootRef{ID: "root", Label: "app", Variable: "app", Path: "/work/app"})
 		block, err := inject.RenderWorkerLegInject(t.Context(), promptstest.InjectRenderer(t), reader, "sess", leg)
 		testutil.FailErr(t, "render worker leg", err)
-		if !strings.Contains(block, leg.SiblingNotes[0].Summary) {
-			t.Fatalf("%s: peer finding missing from %q", kind, block)
+		if !strings.Contains(block, "9173") || !strings.Contains(block, "4261") {
+			t.Fatalf("%s: finding counts missing from %q", kind, block)
 		}
 		if got := strings.Contains(block, string(recordrelations.SharedFindings)); got != readable {
 			t.Fatalf("%s: relation offered=%v, want %v", kind, got, readable)

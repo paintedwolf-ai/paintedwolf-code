@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -759,13 +760,19 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 // result under review, isolated or not, over each overlay view kind.
 func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
-		func(wr workerRep) string { return offers(wr.auth, "record_finding", "read_findings", "recall") })
+		func(wr workerRep) string { return offers(wr.auth, "record_finding", "message_coordinator", "recall") + fmt.Sprint(wr.auth.Reader.CanReadRecordRelation(recordrelations.SharedFindings))
+		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
 		indexKnob("partial", []string{"partial_collections", "item.list"}, []string{"none", "cut"}),
+		{Name: "findings", Facts: []string{"findings_total", "findings_unread"}, Values: []any{
+			inject.FindingCounts{}, inject.FindingCounts{Total: 1}, inject.FindingCounts{Total: 1, Unread: 1},
+			inject.FindingCounts{Total: 7, Unread: 1}, inject.FindingCounts{Total: 7, Unread: 7},
+		}},
+		indexKnob("refusals", []string{"peer_refusals"}, []string{"none", "some"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-leg", recipient: interactions.RecipientWorker, knobs: knobs,
@@ -775,6 +782,10 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 				LegID: "leg-1", AgentType: wr.ws.AgentID, WorkflowID: "implement", PhaseID: "execute",
 				RequiresIsolation: knobValue[int](knobs, set, "isolation") == 0,
 				LegTools:          wr.auth.Offered, ViewKind: knobValue[string](knobs, set, "view"),
+				Findings: knobValue[inject.FindingCounts](knobs, set, "findings"),
+			}
+			if knobValue[int](knobs, set, "refusals") == 1 {
+				lc.PeerRefusals = []inject.PeerRefusal{{Agent: "explorer", Summary: "Path does not exist", Ref: "pkg/a.go"}, {Summary: "Quick note"}}
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"
@@ -800,9 +811,9 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 					}
 					lc.LegTools = tools
 				}
-				lc.SiblingNotes = make([]inject.SiblingNote, over)
-				for i := range lc.SiblingNotes {
-					lc.SiblingNotes[i] = inject.SiblingNote{ID: int64(i + 1), Agent: "explorer", Summary: fmt.Sprintf("note %d", i)}
+				lc.PeerRefusals = make([]inject.PeerRefusal, over)
+				for i := range lc.PeerRefusals {
+					lc.PeerRefusals[i] = inject.PeerRefusal{Agent: "explorer", Summary: fmt.Sprintf("note %d", i)}
 				}
 				lc.ReservedPaths = make([]inject.ReservedPath, over)
 				for i := range lc.ReservedPaths {

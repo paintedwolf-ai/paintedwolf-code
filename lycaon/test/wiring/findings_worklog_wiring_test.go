@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/findings"
@@ -59,7 +58,7 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 	testutil.FailErr(t, "drain findings worker", DrainPendingWorkerJobs(ctx, h, sess1.ProjectID, ""))
 
 	store := findings.NewSQLStore(h.DB)
-	recorded, _, err := store.Recent(ctx, sess1.ID, "", 0, 2, time.Time{})
+	recorded, err := store.Shared(ctx, findings.SharedQuery{RootSession: sess1.ID})
 	testutil.FailErr(t, "read recorded finding", err)
 	if len(recorded) != 1 || recorded[0].Ref != ref {
 		t.Fatalf("finding with observed bare-path ref %q was not recorded: %+v", ref, recorded)

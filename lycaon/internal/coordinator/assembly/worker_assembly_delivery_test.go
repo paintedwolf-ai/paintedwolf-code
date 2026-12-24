@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -14,123 +13,63 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type deliverySpy struct {
-	called bool
-	got    []inject.SiblingNote
-	notes  []inject.SiblingNote
+type peerFixture struct {
+	counts   inject.FindingCounts
+	refusals []inject.PeerRefusal
 }
 
-func (s *deliverySpy) PrepareSiblingNotes(context.Context, string, int) (inject.SiblingNotePage, error) {
-	return inject.SiblingNotePage{Notes: s.notes, Cursor: int64(len(s.notes))}, nil
-}
-func (s *deliverySpy) CommitSiblingNotes(_ context.Context, _, _ string, _ int64, notes []inject.SiblingNote) error {
-	s.called = true
-	s.got = notes
-	return nil
+func (p peerFixture) FindingCounts(context.Context, string) (inject.FindingCounts, error) {
+	return p.counts, nil
 }
 
-func TestWorkerLegInjectRecordsDeliveredSiblingNotes(t *testing.T) {
-	root := testpath.ModuleRoot()
-	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+func (p peerFixture) PeerRefusals(context.Context, string) []inject.PeerRefusal { return p.refusals }
+
+// Every request states the finding counts as the host's own words and carries
+// what peers were refused only as untrusted peer text.
+func TestWorkerRequestSeparatesFindingCountsFromPeerText(t *testing.T) {
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})
 	inj := prompts.NewInjectRenderer(pe)
-
-	notes := []inject.SiblingNote{{ID: 11, HasBody: true, Agent: "job-2", Summary: "peer note", Ref: "AGENTS.md:1"}}
-	spy := &deliverySpy{notes: notes}
 	boardEng := NewBoardEngine(placementStubBoardBuilder{hash: "worker-board"}, nil, nil)
 	boardEng.SetInjectRenderer(inj)
-
-	deps := AssemblyDeps{
-		Prompts:    pe,
-		Injects:    inj,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		Workers:    Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}},
-		Deliveries: Deliveries{SiblingNotes: spy},
-		Board:      boardEng,
-	}
+	const refused = "refusal sentinel"
+	peers := peerFixture{counts: inject.FindingCounts{Total: 9173, Unread: 4261}, refusals: []inject.PeerRefusal{{Agent: "job-2", Summary: refused, Ref: "a.go:1"}}}
+	eng := &AssemblyEngine{}
+	eng.SetDeps(withTestTurnReader(AssemblyDeps{
+		Prompts: pe, Injects: inj,
+		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Workers: Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}, Peers: peers},
+		Board:   boardEng,
+	}))
 	sess := &api.Session{
 		ID: "delivery-worker", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 		Posture: api.SessionPostureBuild, AgentType: "implementer", WorkspacePath: t.TempDir(),
 	}
-
-	eng := &AssemblyEngine{}
-	eng.SetDeps(withTestTurnReader(deps))
-	eng.BeginPromptTurn(sess.ID, "")
-	if _, err := eng.BuildCompletionMessages(context.Background(), sess, []api.Message{
-		{Role: api.MessageRoleUser, Content: "continue"},
-	}, nil); err != nil {
-		t.Fatalf("BuildCompletionMessages: %v", err)
-	}
-
-	for _, reset := range []bool{false, true} {
-		if reset {
+	for request := range 3 {
+		if request != 1 {
 			eng.BeginPromptTurn(sess.ID, "")
 		}
 		messages, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
 		if err != nil {
-			t.Fatalf("rebuild request: %v", err)
+			t.Fatalf("assemble request %d: %v", request, err)
 		}
-		found := false
+		counted, carried := false, false
 		for _, message := range messages {
 			for _, part := range message.ContentParts {
-				if part.Source == "sibling_notes" {
-					found = strings.Contains(part.Content, "finding 11") && strings.Contains(part.Content, "peer note")
-					if part.Authority != api.ContentAuthorityNone || part.TrustTier != api.ContentTrustTierUntrusted {
-						t.Fatal("peer content promoted to authority")
+				trusted := part.TrustTier == api.ContentTrustTierTrusted
+				if strings.Contains(part.Content, "9173") && strings.Contains(part.Content, "4261") {
+					counted = trusted
+				}
+				if strings.Contains(part.Content, refused) {
+					if trusted || part.Authority != api.ContentAuthorityNone {
+						t.Fatalf("peer text has authority: %+v", part)
 					}
+					carried = true
 				}
 			}
 		}
-		if !found {
-			t.Fatal("request lost retained finding identity or content")
+		if !counted || !carried {
+			t.Fatalf("request %d: counts=%v refusals=%v", request, counted, carried)
 		}
-	}
-
-	if spy.called {
-		t.Fatal("assembly must not acknowledge delivery before a response")
-	}
-	if err := eng.CommitTurnContext(context.Background(), sess.ID, "response-1", nil); err != nil {
-		t.Fatalf("commit worker context: %v", err)
-	}
-	if !spy.called {
-		t.Fatal("Deliveries.SiblingNotes.CommitSiblingNotes was not called for the worker leg")
-	}
-	if len(spy.got) != 1 || spy.got[0].Agent != "job-2" || spy.got[0].Ref != "AGENTS.md:1" {
-		t.Fatalf("delivered notes = %+v want the single peer note", spy.got)
-	}
-}
-
-func TestWorkerLegInjectSkipsDeliveryWhenNoNotes(t *testing.T) {
-	root := testpath.ModuleRoot()
-	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
-	inj := prompts.NewInjectRenderer(pe)
-
-	spy := &deliverySpy{}
-	boardEng := NewBoardEngine(placementStubBoardBuilder{hash: "worker-board"}, nil, nil)
-	boardEng.SetInjectRenderer(inj)
-
-	deps := AssemblyDeps{
-		Prompts:    pe,
-		Injects:    inj,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		Workers:    Workers{Leg: placementWorkerCtx{leg: inject.WorkerLegContext{LegID: "leg-1", Checklist: []string{"step"}}}},
-		Deliveries: Deliveries{SiblingNotes: spy},
-		Board:      boardEng,
-	}
-	sess := &api.Session{
-		ID: "delivery-worker-none", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
-		Posture: api.SessionPostureBuild, AgentType: orchestration.ProfileImplementer, WorkspacePath: t.TempDir(),
-	}
-
-	eng := &AssemblyEngine{}
-	eng.SetDeps(withTestTurnReader(deps))
-	eng.BeginPromptTurn(sess.ID, "")
-	if _, err := eng.BuildCompletionMessages(context.Background(), sess, []api.Message{
-		{Role: api.MessageRoleUser, Content: "continue"},
-	}, nil); err != nil {
-		t.Fatalf("BuildCompletionMessages: %v", err)
-	}
-	if spy.called {
-		t.Fatal("CommitSiblingNotes must not fire when no sibling notes were delivered")
 	}
 }
 

@@ -55,37 +55,20 @@ func (q *Queries) FindFindingID(ctx context.Context, arg FindFindingIDParams) (i
 	return id, err
 }
 
-const getFinding = `-- name: GetFinding :one
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ? AND id = ?
+const findingsRevision = `-- name: FindingsRevision :one
+SELECT CAST(COALESCE(MAX(f.id), 0)
+    + (SELECT COUNT(*) FROM shared_finding_reads r JOIN findings rf ON rf.id = r.finding_id WHERE rf.session_id = ?1)
+    + (SELECT COUNT(*) FROM shared_finding_blocks b JOIN findings bf ON bf.id = b.finding_id WHERE bf.session_id = ?1)
+    AS INTEGER) AS revision
+FROM findings f WHERE f.session_id = ?1
 `
 
-type GetFindingParams struct {
-	SessionID string `json:"session_id"`
-	ID        int64  `json:"id"`
-}
-
-type GetFindingRow struct {
-	ID        int64  `json:"id"`
-	Agent     string `json:"agent"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
-}
-
-func (q *Queries) GetFinding(ctx context.Context, arg GetFindingParams) (GetFindingRow, error) {
-	row := q.db.QueryRowContext(ctx, getFinding, arg.SessionID, arg.ID)
-	var i GetFindingRow
-	err := row.Scan(
-		&i.ID,
-		&i.Agent,
-		&i.Summary,
-		&i.Ref,
-		&i.Body,
-		&i.CreatedAt,
-	)
-	return i, err
+// Advances with every finding of the session and every read or block of one.
+func (q *Queries) FindingsRevision(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, findingsRevision, sessionID)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
 }
 
 const getFindingBatchReceipt = `-- name: GetFindingBatchReceipt :one
@@ -246,31 +229,15 @@ func (q *Queries) InsertSharedFindingRead(ctx context.Context, arg InsertSharedF
 	return result.RowsAffected()
 }
 
-const latestWorkerFindingDelivery = `-- name: LatestWorkerFindingDelivery :one
-SELECT cursor, notes_json FROM worker_finding_delivery WHERE worker_job_id = ?
-`
-
-type LatestWorkerFindingDeliveryRow struct {
-	Cursor    int64  `json:"cursor"`
-	NotesJson string `json:"notes_json"`
-}
-
-func (q *Queries) LatestWorkerFindingDelivery(ctx context.Context, workerJobID string) (LatestWorkerFindingDeliveryRow, error) {
-	row := q.db.QueryRowContext(ctx, latestWorkerFindingDelivery, workerJobID)
-	var i LatestWorkerFindingDeliveryRow
-	err := row.Scan(&i.Cursor, &i.NotesJson)
-	return i, err
-}
-
 const listFindingAddressees = `-- name: ListFindingAddressees :many
 SELECT finding_id, worker_id, read_state, read_at FROM finding_addressees
-WHERE session_id = ? AND finding_id >= ?2
+WHERE session_id = ? AND finding_id > ?2
 ORDER BY finding_id, worker_id
 `
 
 type ListFindingAddresseesParams struct {
 	SessionID string `json:"session_id"`
-	FirstID   int64  `json:"first_id"`
+	AfterID   int64  `json:"after_id"`
 }
 
 type ListFindingAddresseesRow struct {
@@ -281,7 +248,7 @@ type ListFindingAddresseesRow struct {
 }
 
 func (q *Queries) ListFindingAddressees(ctx context.Context, arg ListFindingAddresseesParams) ([]ListFindingAddresseesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listFindingAddressees, arg.SessionID, arg.FirstID)
+	rows, err := q.db.QueryContext(ctx, listFindingAddressees, arg.SessionID, arg.AfterID)
 	if err != nil {
 		return nil, err
 	}
@@ -308,167 +275,24 @@ func (q *Queries) ListFindingAddressees(ctx context.Context, arg ListFindingAddr
 	return items, nil
 }
 
-const listFindingsAfterID = `-- name: ListFindingsAfterID :many
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ? AND id > ?
-  AND (?3 = '' OR agent != ?3)
-ORDER BY id
-LIMIT ?4
+const listFindingsToRead = `-- name: ListFindingsToRead :many
+SELECT finding_id FROM finding_addressees
+WHERE reader_session_id = ? AND read_state != 'read'
 `
 
-type ListFindingsAfterIDParams struct {
-	SessionID    string      `json:"session_id"`
-	ID           int64       `json:"id"`
-	ExcludeAgent interface{} `json:"exclude_agent"`
-	PageLimit    int64       `json:"page_limit"`
-}
-
-type ListFindingsAfterIDRow struct {
-	ID        int64  `json:"id"`
-	Agent     string `json:"agent"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
-}
-
-func (q *Queries) ListFindingsAfterID(ctx context.Context, arg ListFindingsAfterIDParams) ([]ListFindingsAfterIDRow, error) {
-	rows, err := q.db.QueryContext(ctx, listFindingsAfterID,
-		arg.SessionID,
-		arg.ID,
-		arg.ExcludeAgent,
-		arg.PageLimit,
-	)
+func (q *Queries) ListFindingsToRead(ctx context.Context, readerSessionID sql.NullString) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listFindingsToRead, readerSessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListFindingsAfterIDRow
+	var items []int64
 	for rows.Next() {
-		var i ListFindingsAfterIDRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Agent,
-			&i.Summary,
-			&i.Ref,
-			&i.Body,
-			&i.CreatedAt,
-		); err != nil {
+		var finding_id int64
+		if err := rows.Scan(&finding_id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listFindingsSinceAfterID = `-- name: ListFindingsSinceAfterID :many
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ? AND created_at > ? AND id > ?
-  AND (?4 = '' OR agent != ?4)
-ORDER BY id
-LIMIT ?5
-`
-
-type ListFindingsSinceAfterIDParams struct {
-	SessionID    string      `json:"session_id"`
-	CreatedAt    string      `json:"created_at"`
-	ID           int64       `json:"id"`
-	ExcludeAgent interface{} `json:"exclude_agent"`
-	PageLimit    int64       `json:"page_limit"`
-}
-
-type ListFindingsSinceAfterIDRow struct {
-	ID        int64  `json:"id"`
-	Agent     string `json:"agent"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
-}
-
-func (q *Queries) ListFindingsSinceAfterID(ctx context.Context, arg ListFindingsSinceAfterIDParams) ([]ListFindingsSinceAfterIDRow, error) {
-	rows, err := q.db.QueryContext(ctx, listFindingsSinceAfterID,
-		arg.SessionID,
-		arg.CreatedAt,
-		arg.ID,
-		arg.ExcludeAgent,
-		arg.PageLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListFindingsSinceAfterIDRow
-	for rows.Next() {
-		var i ListFindingsSinceAfterIDRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Agent,
-			&i.Summary,
-			&i.Ref,
-			&i.Body,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRecentFindings = `-- name: ListRecentFindings :many
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ?
-ORDER BY id DESC
-LIMIT ?
-`
-
-type ListRecentFindingsParams struct {
-	SessionID string `json:"session_id"`
-	Limit     int64  `json:"limit"`
-}
-
-type ListRecentFindingsRow struct {
-	ID        int64  `json:"id"`
-	Agent     string `json:"agent"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
-}
-
-func (q *Queries) ListRecentFindings(ctx context.Context, arg ListRecentFindingsParams) ([]ListRecentFindingsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listRecentFindings, arg.SessionID, arg.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListRecentFindingsRow
-	for rows.Next() {
-		var i ListRecentFindingsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Agent,
-			&i.Summary,
-			&i.Ref,
-			&i.Body,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
+		items = append(items, finding_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -480,7 +304,7 @@ func (q *Queries) ListRecentFindings(ctx context.Context, arg ListRecentFindings
 }
 
 const listSharedFindings = `-- name: ListSharedFindings :many
-SELECT f.id, f.worker_id, f.summary, f.ref, f.created_at,
+SELECT f.id, f.worker_id, f.worker_name, f.summary, f.ref, f.created_at,
     CAST(f.body != '' AS INTEGER) AS has_body,
     CAST(CASE WHEN CAST(?1 AS INTEGER) != 0 THEN f.body ELSE '' END AS TEXT) AS body,
     CAST(COALESCE(a.read_state, '') AS TEXT) AS read_state,
@@ -503,15 +327,16 @@ type ListSharedFindingsParams struct {
 }
 
 type ListSharedFindingsRow struct {
-	ID        int64  `json:"id"`
-	WorkerID  string `json:"worker_id"`
-	Summary   string `json:"summary"`
-	Ref       string `json:"ref"`
-	CreatedAt string `json:"created_at"`
-	HasBody   int64  `json:"has_body"`
-	Body      string `json:"body"`
-	ReadState string `json:"read_state"`
-	ReadAt    string `json:"read_at"`
+	ID         int64  `json:"id"`
+	WorkerID   string `json:"worker_id"`
+	WorkerName string `json:"worker_name"`
+	Summary    string `json:"summary"`
+	Ref        string `json:"ref"`
+	CreatedAt  string `json:"created_at"`
+	HasBody    int64  `json:"has_body"`
+	Body       string `json:"body"`
+	ReadState  string `json:"read_state"`
+	ReadAt     string `json:"read_at"`
 }
 
 // One page of a session's findings in order, with the state of the reader's
@@ -535,6 +360,7 @@ func (q *Queries) ListSharedFindings(ctx context.Context, arg ListSharedFindings
 		if err := rows.Scan(
 			&i.ID,
 			&i.WorkerID,
+			&i.WorkerName,
 			&i.Summary,
 			&i.Ref,
 			&i.CreatedAt,
@@ -556,28 +382,21 @@ func (q *Queries) ListSharedFindings(ctx context.Context, arg ListSharedFindings
 	return items, nil
 }
 
-const recordWorkerFindingDelivery = `-- name: RecordWorkerFindingDelivery :exec
-INSERT INTO worker_finding_delivery(worker_job_id, response_id, cursor, notes_json)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(worker_job_id) DO UPDATE SET
-  response_id = excluded.response_id, cursor = excluded.cursor, notes_json = excluded.notes_json
-WHERE excluded.cursor > worker_finding_delivery.cursor
-  AND excluded.response_id != worker_finding_delivery.response_id
+const newestFindingsAfter = `-- name: NewestFindingsAfter :one
+SELECT CAST(COALESCE(MIN(newest.id), 1) - 1 AS INTEGER) AS after_id FROM (
+    SELECT id FROM findings WHERE session_id = ? ORDER BY id DESC LIMIT ?
+) newest
 `
 
-type RecordWorkerFindingDeliveryParams struct {
-	WorkerJobID string `json:"worker_job_id"`
-	ResponseID  string `json:"response_id"`
-	Cursor      int64  `json:"cursor"`
-	NotesJson   string `json:"notes_json"`
+type NewestFindingsAfterParams struct {
+	SessionID string `json:"session_id"`
+	Limit     int64  `json:"limit"`
 }
 
-func (q *Queries) RecordWorkerFindingDelivery(ctx context.Context, arg RecordWorkerFindingDeliveryParams) error {
-	_, err := q.db.ExecContext(ctx, recordWorkerFindingDelivery,
-		arg.WorkerJobID,
-		arg.ResponseID,
-		arg.Cursor,
-		arg.NotesJson,
-	)
-	return err
+// The id that a session's newest findings follow.
+func (q *Queries) NewestFindingsAfter(ctx context.Context, arg NewestFindingsAfterParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, newestFindingsAfter, arg.SessionID, arg.Limit)
+	var after_id int64
+	err := row.Scan(&after_id)
+	return after_id, err
 }

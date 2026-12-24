@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -27,22 +26,6 @@ import (
 	workerpeercoord "github.com/lycaon/lycaon/test/wiring/fixtures/worker_peer_coordination"
 )
 
-func TestCoordinatorParallelWorkersReplaySiblingNotes(t *testing.T) {
-	fix := workerpeercoord.Load(t)
-	h, ctx, _, childA, childB, overlayA := parallelWorkersHarness(t, fix)
-	_, err := h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
-		"summary": fix.NoteSummary,
-		"ref":     fix.NoteRef,
-	}, wiring.WiringToolContext(childA.ID, overlayA, fix.WorkerA.JobID))
-	testutil.FailErr(t, "record_finding", err)
-
-	notes, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(workercontext.WithJob(ctx, fix.WorkerB.JobID), childB.ID, 0, 5)
-	testutil.FailErr(t, "read sibling notes", err)
-	if len(notes) != 1 || notes[0].Summary != fix.NoteSummary {
-		t.Fatalf("notes=%+v want %q", notes, fix.NoteSummary)
-	}
-}
-
 func TestCoordinatorParallelWorkersReplayRootSessionKeyParity(t *testing.T) {
 	fix := workerpeercoord.Load(t)
 	h, ctx, _, childA, _, overlayA := parallelWorkersHarness(t, fix)
@@ -54,17 +37,17 @@ func TestCoordinatorParallelWorkersReplayRootSessionKeyParity(t *testing.T) {
 
 	root := childA.ParentSessionID
 	store := findings.NewSQLStore(h.DB)
-	recent, _, err := store.Recent(ctx, root, "", 0, 5, time.Time{})
+	recent, err := store.Shared(ctx, findings.SharedQuery{RootSession: root})
 	testutil.FailErr(t, "read root findings", err)
 	if len(recent) != 1 {
 		t.Fatalf("root session recent = %+v want 1", recent)
 	}
-	childRecent, _, err := store.Recent(ctx, childA.ID, "", 0, 5, time.Time{})
+	childRecent, err := store.Shared(ctx, findings.SharedQuery{RootSession: childA.ID})
 	testutil.FailErr(t, "read child findings", err)
 	if len(childRecent) != 0 {
 		t.Fatalf("child id recent = %+v want empty (findings are root-keyed)", childRecent)
 	}
-	overlayRecent, _, err := store.Recent(ctx, overlayA, "", 0, 5, time.Time{})
+	overlayRecent, err := store.Shared(ctx, findings.SharedQuery{RootSession: overlayA})
 	testutil.FailErr(t, "read overlay findings", err)
 	if len(overlayRecent) != 0 {
 		t.Fatalf("overlay recent = %+v want empty", overlayRecent)
@@ -126,37 +109,6 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 	testutil.FailErr(t, "preview conflict", previewErr)
 	if len(preview.Conflicts) == 0 {
 		t.Fatal("expected shifted.py conflict to remain pending")
-	}
-}
-
-func TestCoordinatorParallelWorkersReplayPriorRunFindingsExcluded(t *testing.T) {
-	fix := workerpeercoord.Load(t)
-	h, ctx, _, childA, childB, overlayA := parallelWorkersHarness(t, fix)
-	root := childB.ParentSessionID
-	oldTime := time.Now().UTC().Add(-2 * time.Hour)
-	_, err := h.DB.ExecContext(t.Context(),
-		`INSERT INTO findings (session_id, agent, summary, ref, created_at) VALUES (?, ?, ?, ?, ?)`,
-		root, "old-job", fix.PriorRunNoteSummary, "legacy.go", oldTime.Format(time.RFC3339Nano),
-	)
-	testutil.FailErr(t, "insert prior-run finding", err)
-
-	workerBCtx := workercontext.WithJob(ctx, fix.WorkerB.JobID)
-	notes, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(workerBCtx, childB.ID, 0, 5)
-	testutil.FailErr(t, "read prior-run notes", err)
-	if len(notes) != 0 {
-		t.Fatalf("prior-run notes = %+v want none", notes)
-	}
-
-	_, err = h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
-		"summary": "fresh batch note",
-		"ref":     "pkg/new.go",
-	}, wiring.WiringToolContext(childA.ID, overlayA, fix.WorkerA.JobID))
-	testutil.FailErr(t, "record_finding fresh", err)
-
-	notes2, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(workerBCtx, childB.ID, 0, 5)
-	testutil.FailErr(t, "read fresh notes", err)
-	if len(notes2) != 1 || notes2[0].Summary != "fresh batch note" {
-		t.Fatalf("post-spawn notes = %+v", notes2)
 	}
 }
 

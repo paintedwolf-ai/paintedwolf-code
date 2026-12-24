@@ -2335,34 +2335,6 @@ type CommandInvokeResponse struct {
 	Error  *CommandInvokeError `json:"error,omitempty"`
 }
 
-// CommandMessageRead
-type CommandMessageRead struct {
-	WorkerID string `json:"worker_id"`
-	Round    int64  `json:"round"`
-	Seq      int64  `json:"seq"`
-	// Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
-	State string `json:"state"`
-	// Command that reads this one message whole. Present when the body was cut and fits one result.
-	ReadCommand string `json:"read_command,omitempty"`
-}
-
-// CommandMessageReads Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
-type CommandMessageReads struct {
-	// SHA-256 of the stdout text delivered with this result.
-	StdoutDigest string               `json:"stdout_digest"`
-	Messages     []CommandMessageRead `json:"messages"`
-}
-
-// MarshalJSON encodes each required array or map that is nil as empty.
-func (v CommandMessageReads) MarshalJSON() ([]byte, error) {
-	type wire CommandMessageReads
-	value := wire(v)
-	if value.Messages == nil {
-		value.Messages = []CommandMessageRead{}
-	}
-	return literaljson.Marshal(value)
-}
-
 // CommandObservationStatus
 type CommandObservationStatus struct {
 	Settling bool                    `json:"settling"`
@@ -2456,8 +2428,8 @@ type CommandProgramReceipt struct {
 	// Monotonic receipt trace revision for live snapshot reconciliation.
 	ActivityRevision int64 `json:"activity_revision,omitempty"`
 	// Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
-	Outputs      []CommandProgramOutputWindow `json:"outputs,omitempty"`
-	MessageReads *CommandMessageReads         `json:"message_reads,omitempty"`
+	Outputs     []CommandProgramOutputWindow `json:"outputs,omitempty"`
+	RecordReads *CommandRecordReads          `json:"record_reads,omitempty"`
 }
 
 // CommandProgramReceiptPage
@@ -2541,6 +2513,35 @@ func (v CommandReceiptSearchPage) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.Matches == nil {
 		value.Matches = []CommandReceiptMatch{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// CommandRecordRead
+type CommandRecordRead struct {
+	// The record relation the row belongs to.
+	Relation string `json:"relation"`
+	// The values of the relation's identity columns for this row, each percent-encoded, joined by /.
+	Identity string `json:"identity"`
+	// Whether the record's content arrived whole, was cut, or had text replaced by a screening notice.
+	State string `json:"state"`
+	// Command that reads this one record whole. Present when it was cut and fits one result.
+	ReadCommand string `json:"read_command,omitempty"`
+}
+
+// CommandRecordReads Records in the delivered stdout that their reader had not read, such as a worker's message or a finding another worker shared. One counts as read once a model answers a request that still carries this stdout unchanged.
+type CommandRecordReads struct {
+	// SHA-256 of the stdout text delivered with this result.
+	StdoutDigest string              `json:"stdout_digest"`
+	Records      []CommandRecordRead `json:"records"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandRecordReads) MarshalJSON() ([]byte, error) {
+	type wire CommandRecordReads
+	value := wire(v)
+	if value.Records == nil {
+		value.Records = []CommandRecordRead{}
 	}
 	return literaljson.Marshal(value)
 }
@@ -4981,13 +4982,17 @@ type FileSummariesSettingsResponse struct {
 
 // Finding
 type Finding struct {
-	ID         int64  `json:"id,omitempty"`
-	HasBody    bool   `json:"has_body,omitempty"`
-	Body       string `json:"body,omitempty"`
-	Agent      string `json:"agent"`
-	Summary    string `json:"summary"`
-	Ref        string `json:"ref,omitempty"`
-	RecordedAt string `json:"recorded_at,omitempty"`
+	ID      int64  `json:"id,omitempty"`
+	HasBody bool   `json:"has_body,omitempty"`
+	Body    string `json:"body,omitempty"`
+	// The worker that shared the finding. Absent when none is recorded.
+	WorkerID   string `json:"worker_id,omitempty"`
+	WorkerName string `json:"worker_name,omitempty"`
+	// The workers this finding is addressed to.
+	Readers    []FindingReader `json:"readers,omitempty"`
+	Summary    string          `json:"summary"`
+	Ref        string          `json:"ref,omitempty"`
+	RecordedAt string          `json:"recorded_at,omitempty"`
 }
 
 // FindingAbsence What the host knows about a finding no longer being reported: the coverage the scan that stopped seeing it established, and whether the scanner's execution identity has moved since. Facts, not a verdict — FindingLedgerState reads them into fixed, not_observed, or unverified.
@@ -5149,6 +5154,15 @@ func (v FindingLedgerResponse) MarshalJSON() ([]byte, error) {
 		value.ByLevel = map[string]int{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// FindingReader
+type FindingReader struct {
+	WorkerID string `json:"worker_id"`
+	// Whether the worker's model has read the summary, has not read it yet, or had text of it replaced by a screening notice.
+	ReadState string `json:"read_state"`
+	// Absent until it is read
+	ReadAt string `json:"read_at,omitempty"`
 }
 
 // FindingsDigest

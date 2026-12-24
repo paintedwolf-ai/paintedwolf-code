@@ -470,12 +470,10 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			LegTools:           offered,
 			Checklist:          []string{"Inspect target", "Verify"},
 			ScanDigest:         []string{"0 critical findings"},
-			HasPeerFindings:    true,
-			SiblingNotesMore:   true,
-			SiblingNotesAfter:  8,
-			SiblingNotes: []inject.SiblingNote{
-				{ID: 1, HasBody: true, Agent: "scout", Summary: "Found entrypoint", Ref: "finding#1"},
-				{ID: 0, HasBody: false, Summary: "Quick note"},
+			Findings:           inject.FindingCounts{Total: 3, Unread: 1},
+			PeerRefusals: []inject.PeerRefusal{
+				{Agent: "scout", Summary: "Path does not exist", Ref: "pkg/a.go"},
+				{Summary: "Quick note"},
 			},
 			ReservedPaths: []inject.ReservedPath{
 				{Path: "pkg/a.go", Worker: "peer-a", LegLabel: "slice-a"},

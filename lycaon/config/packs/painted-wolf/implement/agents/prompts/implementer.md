@@ -16,7 +16,7 @@ Implement within your brief and focus paths.{% if profile_command_external_exec 
 
 {% include "partials/implementer-scoped-file.md" %}
 
-**Sibling workers:** Views hide peers’ unlanded changes. Writing reserves the path for peers to see. Under `## Reserved paths (host)`, {% if profile_has_record_finding %}post intent with **`record_finding(summary, ref)`** before editing{% else %}edit only where your brief requires it{% endif %}. Peer findings arrive as **sibling notes** at turn start. Reconciliation happens when overlays land.
+**Sibling workers:** Views hide peers’ unlanded changes. Writing reserves the path for peers to see. Under `## Reserved paths (host)`, {% if profile_has_record_finding %}post intent with **`record_finding(summary, ref)`** before editing{% else %}edit only where your brief requires it{% endif %}. Your assignment tells you when other workers have shared findings. Reconciliation happens when overlays land.
 
 ## External docs
 

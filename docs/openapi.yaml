@@ -26068,8 +26068,16 @@ components:
           type: boolean
         body:
           type: string
-        agent:
+        worker_id:
           type: string
+          description: The worker that shared the finding. Absent when none is recorded.
+        worker_name:
+          type: string
+        readers:
+          type: array
+          description: The workers this finding is addressed to.
+          items:
+            $ref: '#/components/schemas/FindingReader'
         summary:
           type: string
         ref:
@@ -26079,8 +26087,30 @@ components:
           type: string
           format: date-time
       required:
-        - agent
         - summary
+    FindingReader:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - worker_id
+        - read_state
+      properties:
+        worker_id:
+          type: string
+        read_state:
+          type: string
+          enum:
+            - unread
+            - read
+            - blocked
+          description: Whether the worker's model has read the summary, has not read it yet, or had text of it replaced by a screening notice.
+        read_at:
+          type: string
+          format: date-time
+          x-go-type: string
+          description: Absent until it is read
+          and where no time was recorded.: null
     FindingsDigest:
       x-go-generate: true
       type: object
@@ -33365,53 +33395,47 @@ components:
         limit:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandProgramOutputLimit'
-    CommandMessageRead:
+    CommandRecordRead:
       x-go-generate: true
       type: object
       additionalProperties: false
       required:
-        - worker_id
-        - round
-        - seq
+        - relation
+        - identity
         - state
       properties:
-        worker_id:
+        relation:
           type: string
-          format: uuid
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-        seq:
-          type: integer
-          format: int64
-          minimum: 1
+          description: The record relation the row belongs to.
+        identity:
+          type: string
+          description: The values of the relation's identity columns for this row, each percent-encoded, joined by /.
         state:
           type: string
           enum:
             - read_complete
             - read_incomplete
             - read_blocked
-          description: Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+          description: Whether the record's content arrived whole, was cut, or had text replaced by a screening notice.
         read_command:
           type: string
-          description: Command that reads this one message whole. Present when the body was cut and fits one result.
-    CommandMessageReads:
+          description: Command that reads this one record whole. Present when it was cut and fits one result.
+    CommandRecordReads:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+      description: Records in the delivered stdout that their reader had not read, such as a worker's message or a finding another worker shared. One counts as read once a model answers a request that still carries this stdout unchanged.
       required:
         - stdout_digest
-        - messages
+        - records
       properties:
         stdout_digest:
           type: string
           description: SHA-256 of the stdout text delivered with this result.
-        messages:
+        records:
           type: array
           items:
-            $ref: '#/components/schemas/CommandMessageRead'
+            $ref: '#/components/schemas/CommandRecordRead'
     CommandProgramReceipt:
       x-go-generate: true
       type: object
@@ -33479,9 +33503,9 @@ components:
           description: Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
           items:
             $ref: '#/components/schemas/CommandProgramOutputWindow'
-        message_reads:
+        record_reads:
           x-go-pointer: true
-          $ref: '#/components/schemas/CommandMessageReads'
+          $ref: '#/components/schemas/CommandRecordReads'
     ToolProgress:
       x-go-generate: true
       type: object
