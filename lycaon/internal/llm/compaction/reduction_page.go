@@ -26,7 +26,11 @@ func (c *SimpleCompactor) reductionPage(ctx context.Context, info SessionInfo, a
 	for len(bounded) > 0 {
 		prefix := oldestCompactionPrefix(bounded, min(limit, len(bounded)))
 		sources, _, _ := prepareContinuationSources(prefix)
-		record := continuationFor(info, prefix, priorSummary(info.PriorContinuation), sources, ErrNoLiteProvider)
+		var priorGap prefixGapState
+		if info.PriorContinuation != nil {
+			priorGap.unreadGapOrd = info.PriorContinuation.UnsummarizedGapOrd
+		}
+		record := continuationFor(info, prefix, priorSummary(info.PriorContinuation), sources, ErrNoLiteProvider, priorGap, c.cfg.MaxContinuationSources)
 		record.Window = c.cfg.ModelContextWindow
 		text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
 		if err != nil {
