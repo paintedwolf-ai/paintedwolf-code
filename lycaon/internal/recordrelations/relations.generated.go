@@ -29,6 +29,7 @@ const (
 	Messages              Name = "messages"
 	ObservationLines      Name = "observation_lines"
 	Observations          Name = "observations"
+	ObservedFiles         Name = "observed_files"
 	OverlayPaths          Name = "overlay_paths"
 	PathReservations      Name = "path_reservations"
 	Processes             Name = "processes"
@@ -92,6 +93,7 @@ var compiled = []Relation{
 	{Name: Messages, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Requires: nil, Columns: []string{"message_id", "ord", "role", "kind", "worker_id", "created_at", "source_seq", "body"}, Arguments: nil, Watch: &Watch{UnwatchableReason: "feeds_delivery"}},
 	{Name: ObservationLines, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"session_id", "handle_id", "line_no"}, Content: []string{"text"}}, Untrusted: []string{"text"}, Persistable: false, Completeness: "retained_body", Requires: []Require{{Column: "handle_id", From: Source{Relation: "observations", Column: "handle_id", Order: "created_at"}}}, Columns: []string{"handle_id", "session_id", "line_no", "text"}, Arguments: nil},
 	{Name: Observations, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"snippet"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"handle_id", "session_id", "message_id", "worker_id", "agent_type", "leg_id", "run_id", "tool", "operation", "kind", "root_id", "path", "line", "end_line", "url", "status", "exit_code", "rejection_code", "untrusted", "trust", "verified", "resolution", "is_current", "line_count", "complete", "snippet", "created_at"}, Arguments: []string{"scope"}, Watch: &Watch{UnwatchableReason: "feeds_delivery"}},
+	{Name: ObservedFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "ledger_window", Requires: nil, Pattern: "path", Columns: []string{"root_id", "path", "kind", "size", "mode", "content_sha256"}, Arguments: nil, Watch: &Watch{Kind: "state", RevisionInputs: []WatchRevisionInput{{Store: "named_files", Table: "", Contract: "observed", ClockColumn: "", ClockKind: "", StoredInstant: "", Generated: false}}, RevisionScope: "project", Keys: []WatchKey{{Columns: []string{"path"}, Stability: "stable", Disclosure: "retained"}}}},
 	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "complete"}, Arguments: nil},
 	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"path", "task_id", "leg_label"}, Arguments: nil},
 	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pid", "ppid", "name", "state", "owned", "job_id", "started_at"}, Arguments: nil},
@@ -508,6 +510,21 @@ func (r ObservationsRow) values() []any {
 	return []any{r.HandleId, r.SessionId, text(r.MessageId), text(r.WorkerId), text(r.AgentType), text(r.LegId), text(r.RunId), r.Tool, text(r.Operation), r.Kind, text(r.RootId), text(r.Path), integer(r.Line), integer(r.EndLine), text(r.Url), r.Status, integer(r.ExitCode), text(r.RejectionCode), r.Untrusted, text(r.Trust), r.Verified, r.Resolution, integer(r.IsCurrent), r.LineCount, r.Complete, text(r.Snippet), r.CreatedAt}
 }
 func (r ObservationsRow) isUntrusted() bool { return r.Untrusted != 0 }
+
+// ObservedFilesRow is one row of observed_files.
+type ObservedFilesRow struct {
+	RootId        string
+	Path          string
+	Kind          string
+	Size          *int64
+	Mode          *string
+	ContentSha256 *string
+}
+
+func (r ObservedFilesRow) values() []any {
+	return []any{r.RootId, r.Path, r.Kind, integer(r.Size), text(r.Mode), text(r.ContentSha256)}
+}
+func (r ObservedFilesRow) isUntrusted() bool { return false }
 
 // OverlayPathsRow is one row of overlay_paths.
 type OverlayPathsRow struct {
@@ -1308,6 +1325,7 @@ type Readers struct {
 	Messages              func(context.Context, Request) ([]MessagesRow, []Incomplete, error)
 	ObservationLines      func(context.Context, Request) ([]ObservationLinesRow, []Incomplete, error)
 	Observations          func(context.Context, Request) ([]ObservationsRow, []Incomplete, error)
+	ObservedFiles         func(context.Context, Request) ([]ObservedFilesRow, []Incomplete, error)
 	OverlayPaths          func(context.Context, Request) ([]OverlayPathsRow, []Incomplete, error)
 	PathReservations      func(context.Context, Request) ([]PathReservationsRow, []Incomplete, error)
 	Processes             func(context.Context, Request) ([]ProcessesRow, []Incomplete, error)
@@ -1395,6 +1413,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(ObservationLines, r.ObservationLines)
 	case Observations:
 		return adapt(Observations, r.Observations)
+	case ObservedFiles:
+		return adapt(ObservedFiles, r.ObservedFiles)
 	case OverlayPaths:
 		return adapt(OverlayPaths, r.OverlayPaths)
 	case PathReservations:

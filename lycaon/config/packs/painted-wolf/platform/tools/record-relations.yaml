@@ -15,6 +15,8 @@
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
+# pattern       column whose LIKE and GLOB patterns reach the reader, which may
+#               then read less
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
@@ -80,6 +82,23 @@ relations:
       revision_scope: project
       revision_inputs:
         - { store: repository, contract: observed }
+      keys:
+        - { columns: [path], stability: stable, disclosure: retained }
+  observed_files:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+    pattern: path
+    reader: none
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: named_files, contract: observed }
       keys:
         - { columns: [path], stability: stable, disclosure: retained }
   git_worktree:

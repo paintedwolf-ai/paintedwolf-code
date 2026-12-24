@@ -6,6 +6,14 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
+// Live reports whether a subscription can still run.
+func (e *Engine) Live(watchID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sub := e.subsByID[watchID]
+	return sub != nil && sub.State != StateTerminal
+}
+
 // ProjectsReading lists the projects in which a live subscription has an input
 // that matches.
 func (e *Engine) ProjectsReading(matches func(sqlshape.RevisionInput) bool) []string {

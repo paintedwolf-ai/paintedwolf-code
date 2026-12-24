@@ -57,7 +57,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	}
 }
 
-// bindGit attaches one visible root's Git history and status, read from
+// bindGit attaches one visible root's files, Git history and status, read from
 // the checkout this invocation works in, and the session's worktree when the
 // root lies in it.
 func (r recordReaders) bindGit(ctx context.Context, tctx tools.ToolContext, rootID, _ string, readers *recordrelations.Readers) {
@@ -66,7 +66,9 @@ func (r recordReaders) bindGit(ctx context.Context, tctx tools.ToolContext, root
 		return
 	}
 	root := tctx.Source.Roots[i]
-	sourcerelations.BindGit(ctx, readers, tctx, root, rootReadable(r.host, tctx, root))
+	readable := rootReadable(r.host, tctx, root)
+	sourcerelations.BindGit(ctx, readers, tctx, root, readable)
+	sourcerelations.BindFiles(ctx, readers, tctx, root, readable)
 	rootSession := tctx.ChatSessionID()
 	coordinationrecords.Bind(readers, coordinationrecords.Deps{GitWorktree: func(ctx context.Context) (*api.BoardGitWorktree, error) {
 		binding, bound, err := r.sessions.Manager.Workspace.SessionBinding(ctx, rootSession)

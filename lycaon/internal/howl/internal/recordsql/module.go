@@ -349,30 +349,60 @@ type table struct {
 // no other plan, Filter reports the missing value instead of reading.
 const costMissing = 1e12
 
-// BestIndex consumes every usable equality. Omit stays false, so SQLite
-// rechecks each constraint against the returned rows.
+// The kinds of constraint in a plan's IdxStr, each before its column.
+const (
+	equalTo   = "="
+	likeText  = "~"
+	globText  = "*"
+	kindBytes = 1
+)
+
+// constraintKind says how the reader receives a constraint, or "" when only
+// SQLite applies it.
+func (t *table) constraintKind(c vtab.Constraint) string {
+	column := t.rel.object.Columns[c.Column]
+	switch {
+	case c.Op == vtab.OpEQ && (column.Type != "TEXT" || c.Collation == "" || c.Collation == "BINARY"):
+		return equalTo
+	case c.Op == vtab.OpLIKE && column.Name == t.rel.catalog.Pattern:
+		return likeText
+	case c.Op == vtab.OpGLOB && column.Name == t.rel.catalog.Pattern:
+		return globText
+	}
+	return ""
+}
+
+// BestIndex consumes every usable equality, and the patterns the relation's
+// reader takes. Omit stays false, so SQLite rechecks each constraint against
+// the returned rows.
 func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	pinned := map[int]bool{}
 	var used []string
 	arg := 0
 	for i, c := range info.Constraints {
-		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
+		if !c.Usable || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
 			continue
 		}
-		if t.rel.object.Columns[c.Column].Type == "TEXT" && c.Collation != "" && c.Collation != "BINARY" {
+		kind := t.constraintKind(c)
+		if kind == "" || kind == equalTo && pinned[c.Column] {
 			continue
 		}
-		pinned[c.Column] = true
+		if kind == equalTo {
+			pinned[c.Column] = true
+		}
 		info.Constraints[i].ArgIndex = arg
 		if t.rel.object.Columns[c.Column].Hidden {
 			info.Constraints[i].Omit = true
 		}
 		arg++
-		used = append(used, strconv.Itoa(c.Column))
+		used = append(used, kind+strconv.Itoa(c.Column))
 	}
 	info.IdxStr = strings.Join(used, ",")
 	info.EstimatedCost, info.EstimatedRows = 1000, 1000
 	if len(used) > 0 {
+		info.EstimatedCost, info.EstimatedRows = 100, 100
+	}
+	if len(pinned) > 0 {
 		info.EstimatedCost, info.EstimatedRows = 10, 10
 	}
 	if t.missing(pinned) != "" {
@@ -423,14 +453,22 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		return err
 	}
 	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}}
+	req := recordrelations.Request{Equal: map[string]any{}, Columns: t.m.columnsRead(t.rel.object.Name)}
 	if idxStr != "" {
 		for i, field := range strings.Split(idxStr, ",") {
-			col, err := strconv.Atoi(field)
-			if err != nil || col < 0 || col >= len(cols) || i >= len(vals) {
+			if len(field) <= kindBytes || i >= len(vals) {
 				return errors.New("invalid record filter")
 			}
-			req.Equal[cols[col].Name] = vals[i]
+			kind := field[:kindBytes]
+			col, err := strconv.Atoi(field[kindBytes:])
+			if err != nil || col < 0 || col >= len(cols) {
+				return errors.New("invalid record filter")
+			}
+			if kind == equalTo {
+				req.Equal[cols[col].Name] = vals[i]
+			} else if pattern, ok := vals[i].(string); ok {
+				req.Patterns = append(req.Patterns, recordrelations.Pattern{Text: pattern, Glob: kind == globText})
+			}
 		}
 	}
 	// Table-valued arguments are text; optional (non-required) arguments also
@@ -471,7 +509,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: column}
 		}
 	}
-	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
+	key := readCacheKey(t.alias, t.rel.object.Name, req)
 	rows, ok := t.m.reads[key]
 	if !ok {
 		switch t.rel.catalog.Name {
@@ -511,6 +549,18 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		c.args[i] = req.Equal[name]
 	}
 	return nil
+}
+
+// columnsRead lists what the statement reads of a relation, or nil when that
+// is not known.
+func (m *Module) columnsRead(relation string) map[string]bool {
+	if m.readCols == nil {
+		return nil
+	}
+	if cols := m.readCols[relation]; cols != nil {
+		return cols
+	}
+	return map[string]bool{}
 }
 
 func (t *table) hasUntrustedRead() bool {
@@ -604,7 +654,8 @@ func (c *cursor) Close() error { c.rows, c.args = nil, nil; return nil }
 // unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and
 // subject="b", or int64(1) vs string("1")) never collide in the per-statement
 // read cache while equal constraint sets reuse one reader call.
-func readCacheKey(alias, object string, eq map[string]any) string {
+func readCacheKey(alias, object string, req recordrelations.Request) string {
+	eq := req.Equal
 	var b strings.Builder
 	writeLenStr := func(s string) {
 		b.WriteString(strconv.Itoa(len(s)))
@@ -647,6 +698,10 @@ func readCacheKey(alias, object string, eq map[string]any) string {
 			b.WriteString("O:")
 			writeLenStr(fmt.Sprintf("%T=%v", v, v))
 		}
+	}
+	for _, p := range req.Patterns {
+		b.WriteString(strconv.FormatBool(p.Glob))
+		writeLenStr(p.Text)
 	}
 	return b.String()
 }

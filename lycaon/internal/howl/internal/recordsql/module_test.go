@@ -278,6 +278,44 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 	}
 }
 
+// LIKE and GLOB patterns on a relation's pattern column reach its reader,
+// together with the columns the statement reads. SQLite still applies them.
+func TestPatternsAndColumnsReachTheReader(t *testing.T) {
+	ctx := t.Context()
+	var seen []recordrelations.Request
+	m, c := openRecordsWithReaders(t, &recordrelations.Readers{
+		ObservedFiles: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservedFilesRow, []recordrelations.Incomplete, error) {
+			seen = append(seen, req)
+			return []recordrelations.ObservedFilesRow{{Path: "dist/a.js", Kind: "file"}, {Path: "src/a.go", Kind: "file"}}, nil, nil
+		},
+	})
+	for where, want := range map[string][]recordrelations.Pattern{
+		"path LIKE 'dist/%'":                       {{Text: "dist/%"}},
+		"path GLOB 'dist/*'":                       {{Text: "dist/*", Glob: true}},
+		"path LIKE 'dist/%' AND path GLOB '*.js'":  {{Text: "dist/%"}, {Text: "*.js", Glob: true}},
+		"kind LIKE 'file%' AND path = 'dist/a.js'": nil,
+	} {
+		seen = nil
+		m.Begin(ctx)
+		m.SetReadColumns(map[string]map[string]bool{"observed_files": {"path": true, "kind": true}})
+		n, err := drain(ctx, c, "SELECT path FROM observed_files WHERE "+where)
+		m.End()
+		testutil.FailErr(t, where, err)
+		if n != 1 || len(seen) != 1 || len(seen[0].Patterns) != len(want) {
+			t.Errorf("%s: %d rows, requests %+v", where, n, seen)
+			continue
+		}
+		for _, pattern := range want {
+			if !slices.Contains(seen[0].Patterns, pattern) {
+				t.Errorf("%s: patterns %+v, want %+v", where, seen[0].Patterns, want)
+			}
+		}
+		if !seen[0].Reads("kind") || seen[0].Reads("size") {
+			t.Errorf("%s: columns %v", where, seen[0].Columns)
+		}
+	}
+}
+
 // Equal constraint sets reuse a single reader call within a statement, while
 // unequal filters whose fmt.Sprint strings collide (or whose values differ in
 // type) remain isolated so a cached empty result never hides a later match.
@@ -338,10 +376,10 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	}
 
 	// 3. Distinct types (TEXT '1' vs INTEGER 1) do not collide in readCacheKey.
-	if readCacheKey("main", "git_commits", map[string]any{"parent_count": "1"}) == readCacheKey("main", "git_commits", map[string]any{"parent_count": int64(1)}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": "1"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"parent_count": int64(1)}}) {
 		t.Fatal("string \"1\" and int64(1) collided in readCacheKey")
 	}
-	if readCacheKey("main", "git_commits", map[string]any{"sha": "a subject:b"}) == readCacheKey("main", "git_commits", map[string]any{"sha": "a", "subject": "b"}) {
+	if readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a subject:b"}}) == readCacheKey("main", "git_commits", recordrelations.Request{Equal: map[string]any{"sha": "a", "subject": "b"}}) {
 		t.Fatal("colliding string constraint sets produced equal readCacheKey")
 	}
 }

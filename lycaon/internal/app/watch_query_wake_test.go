@@ -208,6 +208,33 @@ func TestOutsideChangesWakeSubscriptionsOfUnattendedProjects(t *testing.T) {
 	}
 }
 
+// Files that neither Git nor the project's history knows wake the
+// subscriptions that name them: a build's output in a folder made later, a new
+// name in a folder, and new content of a file.
+func TestSubscriptionsFollowNamedFiles(t *testing.T) {
+	a := newWatchApp(t)
+	write := func(rel, content string) {
+		t.Helper()
+		name := filepath.Join(a.dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "folder", os.MkdirAll(filepath.Dir(name), 0o755))
+		testutil.FailErr(t, "file", os.WriteFile(name, []byte(content), 0o644))
+	}
+	write("build/log.txt", "started\n")
+	handles := map[string]string{
+		"dist/app.js":   a.subscribe(t, `"$db/watched.db" "SELECT path FROM observed_files WHERE path='dist/app.js'"`),
+		"build/done":    a.subscribe(t, `"$db/watched.db" "SELECT path FROM observed_files WHERE path LIKE 'build/d%'"`),
+		"build/log.txt": a.subscribe(t, `"$db/watched.db" "SELECT path FROM observed_files WHERE path='build/log.txt' AND size>100"`),
+	}
+	write("dist/app.js", "built")
+	write("build/done", "")
+	write("build/log.txt", strings.Repeat("line\n", 100))
+	for path, handle := range handles {
+		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Text != path {
+			t.Errorf("%s delivery = %+v", path, delivery)
+		}
+	}
+}
+
 // Commits that change two root databases together are seen whole: a
 // subscription that joins them never finds one changed without the other.
 func TestSubscriptionsReadAttachedDatabasesTogether(t *testing.T) {
