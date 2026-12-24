@@ -402,7 +402,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 // is previewed as its composed chain: its own bases are its parent's content, not the target's.
 func taskCheckpointPreview(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*checkpoint.PromotionPreview, error) {
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, _, err := svc.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
+		plan, err := svc.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
 		if err != nil {
 			return nil, err
 		}
@@ -447,13 +447,12 @@ func (s *MergeService) stackedPromotionRequest(chat ChatResults, task *api.Worke
 	}, nil
 }
 
-func (s *MergeService) stackedPromotionPlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {
+func (s *MergeService) stackedPromotionPlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter) (*recovery.StackedPromotionPlan, error) {
 	coordinator, request, err := s.stackedPromotionRequest(chat, task, roots, manifest, promoter, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	plan, err := coordinator.ResolveStackedPromotionPlan(ctx, request)
-	return plan, coordinator, err
+	return coordinator.ResolveStackedPromotionPlan(ctx, request)
 }
 
 // applyTaskCheckpoint joins a task's checkpoint effects to its promotion transaction, stacked or not.
