@@ -411,17 +411,6 @@
     }
   },
   {
-    "reason": "A run writes only where its grants allow, and /dev/null is outside them.",
-    "runs": {
-      "oracle-fzf-history": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "fzf: request: The current permissions exclude this operation [COMMAND_EFFECT_NOT_ALLOWED]\n",
-        "refusal": "COMMAND_EFFECT_NOT_ALLOWED"
-      }
-    }
-  },
-  {
     "reason": "The reference was built without its version number.",
     "runs": {
       "oracle-fzf-version": {
