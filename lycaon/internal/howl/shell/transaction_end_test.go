@@ -113,7 +113,7 @@ func TestRefusedCopyEndsEveryTransaction(t *testing.T) {
 		t.Run(next, func(t *testing.T) {
 			broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", copyTestReaders())
 			if _, _, err := runSQL(t, broker, nil, "seed", "root.db", "CREATE TABLE saved(n)"); err != nil {
-				t.Fatal(err)
+				testutil.FailErr(t, "create the table", err)
 			}
 			cs := NewCopyState()
 			open := func(id string) *Reader {
@@ -127,7 +127,7 @@ func TestRefusedCopyEndsEveryTransaction(t *testing.T) {
 			testutil.FailErr(t, "other's work", runOn(other, "CREATE TEMP TABLE held(n)"))
 			cs.RecordRead("messages")
 			if err := runOn(refusing, "INSERT INTO saved VALUES(1)"); Kind(err) != RecordsCopyRefused {
-				t.Fatal(err)
+				t.Fatalf("a write after a records read: %v", err)
 			}
 			if !refusing.s.store.autocommit() || other.s.store.autocommit() {
 				t.Fatal("the refusal ended the wrong transaction")

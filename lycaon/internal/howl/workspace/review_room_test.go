@@ -62,7 +62,7 @@ func TestProposalRoomBelongsToWhatIsUndecided(t *testing.T) {
 	testutil.FailErr(t, "list", err)
 	declined := items[len(items)-1]
 	if _, err := reviews.Decide(ctx, declined.Intent.PlanID, declined.Digest, false, nil); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "decline", err)
 	}
 	testutil.FailErr(t, "admit after a decision", reviews.Admit(ctx, []relation.Intent{next}))
 	testutil.FailErr(t, "store after a decision", enqueue(ctx, reviews, next))
@@ -140,7 +140,7 @@ func TestUnansweredRequestStaysWaiting(t *testing.T) {
 			for range 3 {
 				err := enqueue(ctx, reviews, in)
 				if waits := tc.state == "pending"; waits != errors.Is(err, tc.cause) || !waits && err != nil {
-					t.Fatal(err)
+					t.Fatalf("ask again: %v", err)
 				}
 				if got := proposalStates(t, reviews)[in.PlanID]; got != tc.state {
 					t.Fatalf("state %q", got)

@@ -76,7 +76,7 @@ func TestWaitingRequestBlocksNobodyElse(t *testing.T) {
 func invokePreviews(t *testing.T, h *testHost, q *queue, text string) {
 	t.Helper()
 	if _, err := Run(t.Context(), requestInvocation(h, q, "", text)); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "run the previews", err)
 	}
 }
 
