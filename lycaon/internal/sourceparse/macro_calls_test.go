@@ -150,6 +150,12 @@ func definitionNames(t *testing.T, s callSource) (out []definitionName) {
 	for _, row := range snap.Tables["nodes"] {
 		text[reqString(t, row, cols, "id")] = s.text[reqInt64(t, row, cols, "start_byte"):reqInt64(t, row, cols, "end_byte")]
 	}
+	for _, row := range snap.Tables["nodes"] {
+		// What holds a JavaScript function value also names it.
+		if kind := reqString(t, row, cols, "kind"); kind == "arrow_function" || kind == "function_expression" {
+			text[reqString(t, row, cols, "id")] = text[reqString(t, row, cols, "parent_id")]
+		}
+	}
 	cols = schemaCols(t, "definitions")
 	for _, row := range snap.Tables["definitions"] {
 		// The file itself and a function without a name have a made-up one.

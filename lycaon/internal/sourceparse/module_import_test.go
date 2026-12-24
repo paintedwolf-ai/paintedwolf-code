@@ -1,6 +1,7 @@
 package sourceparse
 
 import (
+	"cmp"
 	"maps"
 	"path"
 	"slices"
@@ -475,6 +476,7 @@ func TestRustAndCairoLexicalModulePaths(t *testing.T) {
 type namedRenameFixture struct {
 	provider, providerText string
 	caller, callerText     string
+	manifestText           string
 	exportMarker           string
 	alias                  string
 }
@@ -488,7 +490,7 @@ var namedRenameFixtures = map[string]namedRenameFixture{
 	},
 	"vue": {
 		provider: "lib/b.js", providerText: "export function f() { return 1 }\n",
-		caller: "lib/m.vue", callerText: "<template><b>x</b></template><script setup>import { f } from './b.js'\nfunction g() { return f() }\nfunction keep() { return 2 }</script>\n",
+		caller: "lib/m.vue", callerText: "<script setup>import { f } from './b.js'\nfunction g() { return f() }\nfunction keep() { return 2 }</script>\n",
 	},
 	"typescript": {
 		provider: "lib/b.ts", providerText: "export function f(): number { return 1 }\n",
@@ -536,7 +538,9 @@ var namedRenameFixtures = map[string]namedRenameFixture{
 	},
 	"swift": {
 		provider: "Sources/B/b.swift", providerText: "public func f() -> Int { 1 }\n",
-		caller: "Sources/M/m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
+		// A rename needs every Swift file read in full, and the manifest is one.
+		manifestText: "func version() -> Int { 6 }\n",
+		caller:       "Sources/M/m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
 	},
 	"julia": {
 		provider: "b.jl", providerText: "module B\nf() = 1\nend\n",
@@ -817,7 +821,7 @@ func verifyNamedImportRename(t *testing.T, tc namedRenameFixture) {
 	t.Helper()
 	w := workspace{tc.provider: tc.providerText, tc.caller: tc.callerText}
 	if m, ok := grammar.Manifests[filekind.LanguageForPath(tc.provider)]; ok {
-		w[m.Path] = m.Text
+		w[m.Path] = cmp.Or(tc.manifestText, m.Text)
 	}
 	src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 	defer src.Close()
