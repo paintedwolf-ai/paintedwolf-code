@@ -190,9 +190,9 @@ type FileTarget struct {
 	// CatalogID and CatalogTitle name the entry that matched, for citation.
 	CatalogID    string
 	CatalogTitle string
-	// OtherTargetCount is how many further crossings a batch action names beyond
-	// this worst one. Card disclosure only; the verdict ignores it.
-	OtherTargetCount int
+	// Others are the further crossings a batch action names beyond this worst
+	// one. Card disclosure only; the verdict ignores them.
+	Others []FileTarget
 	// ResolvedPath is the canonical absolute spelling the host resolved the
 	// target to, when it resolved one. Card disclosure only; grants and verdicts
 	// keep matching on Path.
