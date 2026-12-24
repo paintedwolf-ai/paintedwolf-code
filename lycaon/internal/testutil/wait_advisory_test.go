@@ -203,20 +203,24 @@ func TestWaitAdvisoryDistinguishesSessionIdleAndSourceRecoveryWithBusySiblingAnd
 	now := time.Unix(4000, 0)
 	sampler := newWaitAdvisorySampler(reg, 10*time.Second, func() time.Time { return now })
 
-	// Busy sibling keeps registering and completing short waits; it must never be blamed.
+	// Busy sibling completes its first short wait and enters a fresh one between samples;
+	// because each registration is a distinct short episode, it must never be blamed.
+	siblingFirstEntered := make(chan struct{})
+	siblingAdvance := make(chan struct{})
+	siblingSecondEntered := make(chan struct{})
 	siblingStop := make(chan struct{})
 	var siblingWG sync.WaitGroup
 	siblingWG.Add(1)
 	go func() {
 		defer siblingWG.Done()
-		for {
-			select {
-			case <-siblingStop:
-				return
-			default:
-				reg.track("TestBusySibling", "short sibling step", WaitPhaseUnspecified, false)()
-			}
-		}
+		doneFirst := reg.track("TestBusySibling", "short sibling step", WaitPhaseUnspecified, false)
+		close(siblingFirstEntered)
+		<-siblingAdvance
+		doneFirst()
+		doneSecond := reg.track("TestBusySibling", "short sibling step", WaitPhaseUnspecified, false)
+		close(siblingSecondEntered)
+		<-siblingStop
+		doneSecond()
 	}()
 
 	// Phase 1: Session drain returns before idle publication.
@@ -260,12 +264,16 @@ func TestWaitAdvisoryDistinguishesSessionIdleAndSourceRecoveryWithBusySiblingAnd
 		<-pollRelease
 	}()
 
+	<-siblingFirstEntered
 	<-idleEntered
 	<-resyncConsumed
 	<-pollEntered
 
 	var out bytes.Buffer
 	sampler.sample(&out)
+	// Let the busy sibling finish its first short wait and enter a fresh episode before the next sample.
+	close(siblingAdvance)
+	<-siblingSecondEntered
 	now = now.Add(10 * time.Second)
 	sampler.sample(&out)
 
