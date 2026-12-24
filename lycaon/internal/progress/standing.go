@@ -75,7 +75,6 @@ const (
 	StandingSourceChanged  StandingReason = "source_changed"
 	StandingUnreadable     StandingReason = "unreadable"
 	StandingNoCheck        StandingReason = "no_check"
-	StandingNotApplicable  StandingReason = "not_applicable"
 	StandingDoneUnverified StandingReason = "declared_done_unverified"
 	StandingNoItems        StandingReason = "no_items"
 )
@@ -105,12 +104,10 @@ func (v *VerificationRecord) CheckStanding(sameContent *bool) Standing {
 	return Standing{questionledgers.ReqOpen, StandingCheckPending}
 }
 
-// ItemStanding judges an item by its check, which is nil when it has none. What
+// ItemStanding judges an item that counts by its check, which is nil when it has none. What
 // the agent declared never makes an item met.
 func (r Row) ItemStanding(check *Standing) Standing {
 	switch {
-	case r.State == ProgressStateNA:
-		return Standing{questionledgers.ReqVoid, StandingNotApplicable}
 	case check == nil:
 		return Standing{questionledgers.ReqUnknown, StandingNoCheck}
 	case check.State == questionledgers.ReqMet:

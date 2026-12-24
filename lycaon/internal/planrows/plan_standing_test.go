@@ -3,6 +3,7 @@ package planrows_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/progress"
@@ -28,16 +29,21 @@ type standingModel struct {
 	// established: "", "pass" or "fail".
 	check   uint64
 	verdict string
-	step    int
+	// outcomes are what the finished runs established, by their receipts.
+	outcomes map[string]string
+	step     int
 }
 
 func (m *standingModel) begin() {
 	m.t.Helper()
 	testutil.FailErr(m.t, "clear", m.plans.Clear(m.t.Context(), session))
+	// Orders are independent: the checks of one are not read again in the next.
+	_, err := m.bench.DB().ExecContext(m.t.Context(), `DELETE FROM event_log WHERE session_id = ?`, session)
+	testutil.FailErr(m.t, "clear events", err)
 	item := m.fixture.item("work", "pending", nil)
 	m.must(item, m.fixture.item("nice to have", "optional", nil))
 	m.item, m.declared, m.tree = item.ID.(int64), "pending", declaredTree
-	m.check, m.verdict, m.run = 0, "", nil
+	m.check, m.verdict, m.run, m.outcomes = 0, "", nil, map[string]string{}
 }
 
 func (m *standingModel) declare() {
@@ -68,14 +74,19 @@ func (m *standingModel) end(result string) {
 		ran.Version = m.started
 	}
 	m.step++
+	receipt := fmt.Sprintf("receipt-%d", m.step)
 	_, err := m.plans.Apply(m.t.Context(), session, progress.Mutation{}, progress.ApplyOptions{
 		CurrentArtifact: ran,
 		Observation: &progress.VerificationObservation{
-			CheckID: run.CheckID, ReceiptID: fmt.Sprintf("receipt-%d", m.step), Objective: run.Objective,
+			CheckID: run.CheckID, ReceiptID: receipt, Objective: run.Objective,
 			Method: progress.VerificationMethodTestSuite, Selector: "./...", Observed: result, Count: 1, Executed: true,
 		},
 	})
 	testutil.FailErr(m.t, "end run", err)
+	m.outcomes[receipt] = "partial"
+	if ran.Version == declaredTree {
+		m.outcomes[receipt] = map[string]string{"pass": "succeeded", "fail": "failed"}[result]
+	}
 	switch {
 	case run.CheckID != m.check:
 	case ran.Version == declaredTree:
@@ -91,8 +102,12 @@ func (m *standingModel) state(state string) {
 	m.declared = state
 }
 
-// want returns the state and reason of the check, the item and the plan.
-func (m *standingModel) want() (check, item, plan [2]string) {
+// want returns the state and reason of every requirement, by its kind.
+func (m *standingModel) want() map[string][2]string {
+	if m.declared == "na" || m.declared == "optional" {
+		return map[string][2]string{"plan": {"open", "no_items"}}
+	}
+	var check [2]string
 	switch {
 	case m.check == 0:
 	case m.verdict == "fail":
@@ -106,10 +121,8 @@ func (m *standingModel) want() (check, item, plan [2]string) {
 	default:
 		check = [2]string{"met", ""}
 	}
-	item = check
+	item := check
 	switch {
-	case m.declared == "na":
-		item = [2]string{"void", "not_applicable"}
 	case m.check == 0:
 		item = [2]string{"unknown", "no_check"}
 	case m.declared == "done" && check[0] != "met":
@@ -117,18 +130,18 @@ func (m *standingModel) want() (check, item, plan [2]string) {
 	case check[0] == "open":
 		item[1] = "check_pending"
 	}
-	switch {
-	case m.declared == "na" || m.declared == "optional":
-		plan = [2]string{"open", "no_items"}
-	case item[0] == "met":
-		plan = [2]string{"met", ""}
-	default:
+	plan := [2]string{"met", ""}
+	if item[0] != "met" {
 		plan = [2]string{item[0], "child_" + item[0]}
 	}
-	return check, item, plan
+	want := map[string][2]string{"plan_item": item, "plan": plan}
+	if m.check != 0 {
+		want["objective"] = check
+	}
+	return want
 }
 
-func (m *standingModel) read() (got map[string][2]string, tasks []recordrelations.TasksRow, details []recordrelations.VerificationDetailsRow) {
+func (m *standingModel) read() (requirements map[string][2]string, runs map[string][2]string) {
 	m.t.Helper()
 	tx, err := m.bench.DB().BeginReadTx(m.t.Context())
 	testutil.FailErr(m.t, "begin read", err)
@@ -144,7 +157,7 @@ func (m *standingModel) read() (got map[string][2]string, tasks []recordrelation
 			return declared, m.tree != "", nil
 		},
 	}
-	got = map[string][2]string{}
+	got := map[string][2]string{}
 	rows, err := questionrelations.ReadRequirements(m.t.Context(), rc, recordrelations.Request{})
 	testutil.FailErr(m.t, "read requirements", err)
 	for _, row := range rows {
@@ -161,16 +174,50 @@ func (m *standingModel) read() (got map[string][2]string, tasks []recordrelation
 		}
 		got[key] = [2]string{row.State, reason}
 	}
-	tasks, err = questionrelations.ReadTasks(m.t.Context(), rc, recordrelations.Request{Equal: map[string]any{"kind": "verification"}})
+	return got, m.readRuns(rc)
+}
+
+// wantRuns returns the outcome of every run, and whether what it ran against is
+// there now.
+func (m *standingModel) wantRuns() map[string][2]string {
+	want := map[string][2]string{}
+	for receipt, outcome := range m.outcomes {
+		same := "NULL"
+		if outcome != "partial" && m.tree != "" {
+			same = map[bool]string{true: "1", false: "0"}[m.tree == declaredTree]
+		}
+		want[receipt] = [2]string{outcome, same}
+	}
+	return want
+}
+
+func (m *standingModel) readRuns(rc questionrelations.ReaderContext) map[string][2]string {
+	m.t.Helper()
+	tasks, err := questionrelations.ReadTasks(m.t.Context(), rc, recordrelations.Request{Equal: map[string]any{"kind": "verification"}})
 	testutil.FailErr(m.t, "read tasks", err)
-	details, err = questionrelations.ReadVerificationDetails(m.t.Context(), rc, recordrelations.Request{})
+	details, err := questionrelations.ReadVerificationDetails(m.t.Context(), rc, recordrelations.Request{})
 	testutil.FailErr(m.t, "read details", err)
-	return got, tasks, details
+	outcomes := map[string]string{}
+	for _, task := range tasks {
+		outcomes[task.Id] = *task.Outcome
+	}
+	if len(outcomes) != len(details) {
+		m.t.Fatalf("%d tasks and %d details of runs", len(outcomes), len(details))
+	}
+	got := map[string][2]string{}
+	for _, detail := range details {
+		same := "NULL"
+		if detail.SameContent != nil {
+			same = fmt.Sprint(*detail.SameContent)
+		}
+		got[detail.ReceiptId] = [2]string{outcomes[detail.Id], same}
+	}
+	return got
 }
 
 // In every order of declaring, running, changing the tree and declaring the item
 // done, a plan is met only while a run of its item's present check passed on the
-// tree as it is now.
+// tree as it is now, and a run succeeded only on the content it was declared for.
 func TestAPlanIsMetOnlyByAPassOnTheTreeAsItIs(t *testing.T) {
 	steps := map[string]func(*standingModel){
 		"declare a check":    (*standingModel).declare,
@@ -187,24 +234,26 @@ func TestAPlanIsMetOnlyByAPassOnTheTreeAsItIs(t *testing.T) {
 	}
 	m := &standingModel{fixture: newFixture(t)}
 	met := 0
-	for first, one := range steps {
-		for second, two := range steps {
-			for third, three := range steps {
-				m.begin()
-				m.declare()
-				m.start()
-				for _, step := range []func(*standingModel){one, two, three} {
-					step(m)
-				}
-				got, _, _ := m.read()
-				check, item, plan := m.want()
-				want := map[string][2]string{"objective": check, "plan_item": item, "plan": plan, "optional item": {"unknown", "no_check"}}
-				if fmt.Sprint(got) != fmt.Sprint(want) {
-					t.Fatalf("%s, %s, %s: requirements %v, want %v", first, second, third, got, want)
-				}
-				if plan[0] == "met" {
-					met++
-				}
+	play := func(order ...string) {
+		t.Helper()
+		m.begin()
+		for _, name := range order {
+			steps[name](m)
+		}
+		got, runs := m.read()
+		want, wantRuns := m.want(), m.wantRuns()
+		if fmt.Sprint(got, runs) != fmt.Sprint(want, wantRuns) {
+			t.Fatalf("%s: requirements %v and runs %v, want %v and %v", strings.Join(order, ", "), got, runs, want, wantRuns)
+		}
+		if want["plan"][0] == "met" {
+			met++
+		}
+	}
+	for first := range steps {
+		for second := range steps {
+			play(first, second)
+			for third := range steps {
+				play("declare a check", "start a run", first, second, third)
 			}
 		}
 	}

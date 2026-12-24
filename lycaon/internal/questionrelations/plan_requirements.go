@@ -16,8 +16,8 @@ const (
 	checkRequirement    = "objective"
 )
 
-// readPlanRequirements judges the session's plan, its items and their present
-// checks. An item's subject is its plan.id and a check's its plan_checks.id.
+// readPlanRequirements judges the session's plan, the items it waits for and
+// their present checks. An item's subject is its plan.id and a check's its plan_checks.id.
 func readPlanRequirements(ctx context.Context, rc ReaderContext, sessionID, kind, id string) ([]recordrelations.RequirementsRow, error) {
 	snapshot, err := progress.SnapshotTx(ctx, rc.Tx, sessionID)
 	if err != nil {
@@ -32,6 +32,9 @@ func readPlanRequirements(ctx context.Context, rc ReaderContext, sessionID, kind
 	}
 	var counted []questionledgers.RequirementState
 	for _, item := range snapshot.Rows {
+		if !item.Counted() {
+			continue
+		}
 		number := strings.TrimPrefix(item.ID, "p")
 		itemID := planItemRequirement + ":" + sessionID + ":" + number
 		var check *progress.Standing
@@ -49,9 +52,7 @@ func readPlanRequirements(ctx context.Context, rc ReaderContext, sessionID, kind
 			})
 		}
 		standing := item.ItemStanding(check)
-		if item.Counted() {
-			counted = append(counted, standing.State)
-		}
+		counted = append(counted, standing.State)
 		add(recordrelations.RequirementsRow{
 			Id: itemID, Kind: planItemRequirement, ParentId: &planID, Subject: &number,
 			State: string(standing.State), Reason: optString(string(standing.Reason)),
