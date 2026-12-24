@@ -563,7 +563,6 @@ var (
 	KeyProgressHasOpenSteps                     = NewFactKey[bool]("paintedwolf.progress_has_open_steps", oarcore.TypeBool)
 	KeyProgressMissing                          = NewFactKey[bool]("paintedwolf.progress_missing", oarcore.TypeBool)
 	KeyProgressOpenItems                        = NewFactKey[int64]("paintedwolf.progress_open_items", oarcore.TypeInt)
-	KeyProgressReconcileNeeded                  = NewFactKey[bool]("paintedwolf.progress_reconcile_needed", oarcore.TypeBool)
 	KeyProjectDir                               = NewFactKey[string]("paintedwolf.project_dir", oarcore.TypeString)
 	KeyPromoteOrder                             = NewFactKey[string]("paintedwolf.promote_order", oarcore.TypeString)
 	KeyPromotionInFlight                        = NewFactKey[bool]("paintedwolf.promotion_in_flight", oarcore.TypeBool)

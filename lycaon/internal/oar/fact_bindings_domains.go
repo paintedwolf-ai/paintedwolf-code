@@ -312,8 +312,6 @@ func progressDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Progress.ProgressOpenItems == 1 }),
 		bindScalar(KeyProgressHasOpenSteps, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Progress.ProgressHasOpenSteps }),
-		bindScalar(KeyProgressReconcileNeeded, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Progress.ProgressReconcileNeeded }),
 		bindScalar(KeyProgressClosureArmed, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Progress.ProgressClosureArmed }),
 		bindScalar(KeyProgressGatedTool, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

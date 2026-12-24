@@ -1,8 +1,9 @@
 package progress
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type rowEditOutcome struct {
@@ -107,32 +108,8 @@ func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) 
 		}
 	}
 
-	if err := checkPlanShape(before.Rows, after); err != nil {
-		return rowEditOutcome{}, err
-	}
 	next.rows = after
 	return rowEditOutcome{plan: next, addedIDs: addedIDs, removedIDs: removedIDs}, nil
-}
-
-// checkPlanShape refuses rows that no plan may consist of, however they were
-// written.
-func checkPlanShape(before, after []Row) error {
-	if len(after) > MaxAuthorProgressRows {
-		return &MutationRejection{
-			Code: policycode.ProgressTooManyRows,
-			Data: map[string]any{"row_count": len(after), "max_rows": MaxAuthorProgressRows},
-		}
-	}
-	if len(before) == 0 && len(after) > 0 && OpenStepCount(after) == 0 {
-		return &MutationRejection{Code: policycode.ProgressNoOpenStep, Data: map[string]any{}}
-	}
-	if label, found := FirstPendingAfterOptional(after); found {
-		return &MutationRejection{
-			Code: policycode.ProgressPendingAfterOptional,
-			Data: map[string]any{"label": PreviewLabel(label)},
-		}
-	}
-	return nil
 }
 
 func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBasis) error {

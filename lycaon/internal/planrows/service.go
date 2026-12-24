@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/progress"
@@ -31,27 +32,21 @@ var (
 	_ recordcommits.Preparer  = Preparer{}
 )
 
-// Preparer binds declared checks to the turn that asks for them.
-type Preparer struct{ TurnID string }
+// Preparer binds a commit to the turn that asks for it and to its surface.
+type Preparer struct{ TurnID, SurfaceID string }
 
 type prepared struct {
-	TurnID string `json:"turn_id"`
+	TurnID    string `json:"turn_id"`
+	SurfaceID string `json:"surface_id"`
 }
 
-// Prepare completes the checks. The other rows are complete.
+// Prepare states the turn with each row.
 func (p Preparer) Prepare(_ context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
-	out := make([]json.RawMessage, len(requests))
-	for i, r := range requests {
-		if r.Relation != recordrelations.PlanChecks {
-			continue
-		}
-		raw, err := json.Marshal(prepared(p))
-		if err != nil {
-			return nil, err
-		}
-		out[i] = raw
+	raw, err := json.Marshal(prepared(p))
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return slices.Repeat([]json.RawMessage{raw}, len(requests)), nil
 }
 
 // Hold keeps the other writers of the session's plan waiting.
@@ -143,6 +138,11 @@ func decode(requests []recordrelations.WriteRequest) (progress.Writes, error) {
 		if err != nil {
 			return out, err
 		}
+		var p prepared
+		if err := json.Unmarshal(r.Prepared, &p); err != nil {
+			return out, fmt.Errorf("%w: %s row %d: %w", recordcommits.ErrPreparedUnreadable, r.Relation, r.Position, err)
+		}
+		out.TurnID, out.SurfaceID = p.TurnID, p.SurfaceID
 		switch {
 		case r.Relation == recordrelations.Plan && r.Op != recordrelations.RequestDelete:
 			item := itemFrom(id, r.Values)
@@ -152,11 +152,6 @@ func decode(requests []recordrelations.WriteRequest) (progress.Writes, error) {
 			}
 			out.Items = append(out.Items, item)
 		case r.Relation == recordrelations.PlanChecks && r.Op == recordrelations.RequestInsert:
-			var p prepared
-			if err := json.Unmarshal(r.Prepared, &p); err != nil {
-				return out, fmt.Errorf("%w: plan check %d: %w", recordcommits.ErrPreparedUnreadable, r.Position, err)
-			}
-			out.TurnID = p.TurnID
 			check, err := checkFrom(id, r.Values)
 			if err != nil {
 				return out, err

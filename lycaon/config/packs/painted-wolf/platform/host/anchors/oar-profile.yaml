@@ -209,8 +209,6 @@ host_facts:
    type: bool
  - name: paintedwolf.closeout_surface
    type: bool
- - name: paintedwolf.progress_reconcile_needed
-   type: bool
  - name: paintedwolf.verify_required
    type: bool
  - name: paintedwolf.verifier_pass

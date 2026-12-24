@@ -24,11 +24,10 @@ func (m *Service) ProgramProgressState(ctx context.Context, sessionID string) (p
 	if sess == nil || sess.ID != sessionID {
 		return progress.PrerequisiteState{}, fmt.Errorf("session progress identity unavailable")
 	}
-	state, _ := m.progressPrerequisitesWithSnapshot(ctx, sess)
-	return state, ctx.Err()
+	return m.progressPrerequisites(ctx, sess), ctx.Err()
 }
 
-func (m *Service) progressPrerequisitesWithSnapshot(ctx context.Context, sess *api.Session) (progress.PrerequisiteState, progress.Snapshot) {
+func (m *Service) progressPrerequisites(ctx context.Context, sess *api.Session) progress.PrerequisiteState {
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
 	var snapshot progress.Snapshot
 	if m.progress != nil {
@@ -45,7 +44,7 @@ func (m *Service) progressPrerequisitesWithSnapshot(ctx context.Context, sess *a
 	if m.ProgressClosure != nil {
 		state.Reconciliation = m.ProgressClosure.Reconciliation(root)
 	}
-	return state, snapshot
+	return state
 }
 
 // ProgramProgressStore exposes the session progress store for command-envelope

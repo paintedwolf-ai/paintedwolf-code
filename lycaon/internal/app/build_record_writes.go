@@ -30,9 +30,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: b.workerRowPreparer(workers)},
-		{relation: recordrelations.Plan, service: plan, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
-			return planrows.Preparer{TurnID: tc.Turn.UserIntentID}
-		}},
+		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: b.sessions.Manager.Coordinator.ProgressClosure}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
@@ -58,6 +56,10 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	}
 	b.execution.Host.Executor.Records.SetWrites(writes)
 	return nil
+}
+
+func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
+	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, SurfaceID: tc.Turn.TurnSurfaceID}
 }
 
 func (b *serveBuilder) workerRowPreparer(rows *worker.WorkerRows) func(tools.ToolContext) recordcommits.Preparer {

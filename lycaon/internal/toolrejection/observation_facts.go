@@ -222,6 +222,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.ProgressPendingAfterOptional.String():         "pending_after_optional",
 	policycode.ProgressResultHandleUnknown.String():          "result_handle_unknown",
 	policycode.ProgressStaleBasis.String():                   "stale_basis",
+	policycode.ProgressSynthesisReconcileOnly.String():       "report_turn",
 	policycode.ProgressTooManyRows.String():                  "too_many_rows",
 	policycode.ProjectHasNoRoots.String():                    "has_no_roots",
 	policycode.ReadArgsConflict.String():                     "conflict",

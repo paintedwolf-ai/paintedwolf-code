@@ -24,7 +24,9 @@ type TxReconciler interface {
 
 // ApplyOptions carries optional host context for Store.Apply.
 type ApplyOptions struct {
-	TurnID          string
+	TurnID string
+	// SurfaceID is the surface of the turn that asks. It limits what may change.
+	SurfaceID       string
 	Observation     *VerificationObservation
 	CurrentArtifact VerificationArtifact
 	PrincipalID     string
