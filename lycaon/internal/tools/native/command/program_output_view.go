@@ -80,7 +80,7 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	return &trackedStagedOutput{
 		StagedOutput: staged,
 		run:          p.run,
-		path:         p.run.normalizeProvenancePath("", rawPath),
+		path:         p.run.normalizeProvenancePath(rawPath),
 	}, nil
 }
 
@@ -105,7 +105,7 @@ func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination co
 		ReadCloser: rc,
 		run:        in.run,
 		tracker:    opTrackerFromContext(ctx),
-		path:       in.run.normalizeProvenancePath("", rawPath),
+		path:       in.run.normalizeProvenancePath(rawPath),
 	}, nil
 }
 

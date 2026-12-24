@@ -21,11 +21,11 @@ func TestProgramTreeCustodyReachesLaterReads(t *testing.T) {
 	clone.addExchange(evidence.ExchangeProvenance{External: true, ObservedURLs: []string{origin}, WrittenTrees: []string{filepath.Join(root, "repo")}})
 	run.finishOpTracker(t.Context(), clone, outputStreamClass{}, false, outputStreamClass{}, false)
 
-	inside := run.normalizeProvenancePath("", filepath.Join(root, "repo", "src", "main.go"))
+	inside := run.normalizeProvenancePath(filepath.Join(root, "repo", "src", "main.go"))
 	if urls := mustLookupCustody(t, run, []string{inside}); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("file under the cloned tree: custody %v", urls)
 	}
-	outside := run.normalizeProvenancePath("", filepath.Join(root, "other.go"))
+	outside := run.normalizeProvenancePath(filepath.Join(root, "other.go"))
 	if urls := mustLookupCustody(t, run, []string{outside}); len(urls) != 0 {
 		t.Fatalf("file outside the tree held custody %v", urls)
 	}
@@ -48,7 +48,7 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 	run.finishOpTracker(t.Context(), fetch, outputStreamClass{}, false, outputStreamClass{}, false)
 
 	show := run.beginOpTracker()
-	show.addReadPath(run.normalizeProvenancePath("", objects))
+	show.addReadPath(run.normalizeProvenancePath(objects))
 	if urls := mustLookupCustody(t, run, show.readPaths); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("a read of the fetched store carries custody %v", urls)
 	}
@@ -58,14 +58,14 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 	merge := run.beginOpTracker()
 	joinFile(t, run, objects, merged)
 	run.finishOpTracker(t.Context(), merge, outputStreamClass{}, false, outputStreamClass{}, false)
-	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath("", merged)}); !slices.Equal(urls, []string{origin}) {
+	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath(merged)}); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("a file merged from the fetched store: custody %v", urls)
 	}
 
 	local := run.beginOpTracker()
 	joinFile(t, run, filepath.Join(root, "own", ".git"), filepath.Join(root, "own", "a.go"))
 	run.finishOpTracker(t.Context(), local, outputStreamClass{}, false, outputStreamClass{}, false)
-	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath("", filepath.Join(root, "own", "a.go"))}); len(urls) != 0 {
+	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath(filepath.Join(root, "own", "a.go"))}); len(urls) != 0 {
 		t.Fatalf("a store no network read filled gave custody %v", urls)
 	}
 }

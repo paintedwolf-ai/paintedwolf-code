@@ -81,7 +81,7 @@ func (r *programRun) fileChangeObserver(ctx context.Context) func() (func(...evi
 
 func (r *programRun) recordFileChange(change evidence.FileChange, stored evidence.RecordedOrigins) {
 	origins := &r.provenance.origins
-	path := r.normalizeProvenancePath("", change.Path)
+	path := r.normalizeProvenancePath(change.Path)
 	switch change.Kind {
 	case evidence.FileWritten:
 		if urls := r.originsOfContent(change.From, stored); !slices.Equal(origins.of(path, stored), urls) {
@@ -90,13 +90,13 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 	case evidence.FileJoined:
 		urls := r.originsOfContent(change.From, stored)
 		for _, from := range change.From {
-			for _, inside := range origins.within(r.normalizeProvenancePath("", from), stored) {
+			for _, inside := range origins.within(r.normalizeProvenancePath(from), stored) {
 				urls = appendUniqueProvenanceStrings(urls, inside.URLs...)
 			}
 		}
 		origins.add(path, urls, change.Folder)
 	case evidence.FileMoved:
-		origins.move(r.normalizeProvenancePath("", change.From[0]), path, change.Folder, stored)
+		origins.move(r.normalizeProvenancePath(change.From[0]), path, change.Folder, stored)
 	case evidence.FileRemoved:
 		origins.replace(path, nil, change.Folder)
 	}
@@ -105,9 +105,9 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 func (r *programRun) originsOfContent(paths []string, stored evidence.RecordedOrigins) []string {
 	var urls []string
 	for _, path := range paths {
-		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath("", path), stored)...)
+		urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath(path), stored)...)
 		if content, err := filepath.EvalSymlinks(path); err == nil && content != path {
-			urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath("", content), stored)...)
+			urls = appendUniqueProvenanceStrings(urls, r.provenance.origins.of(r.normalizeProvenancePath(content), stored)...)
 		}
 	}
 	return urls
