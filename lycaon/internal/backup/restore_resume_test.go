@@ -148,7 +148,6 @@ func TestStoppedRestoreEndsAtItsDecisionFromEveryStep(t *testing.T) {
 		},
 	}
 	changes := map[string]func(*testing.T, string){
-		"kept":    func(*testing.T, string) {},
 		"missing": func(t *testing.T, path string) { testutil.FailErr(t, "remove path", os.RemoveAll(path)) },
 		"changed": func(t *testing.T, path string) { replaceFixture(t, path); writeFixture(t, path, "changed") },
 		"unreadable": func(t *testing.T, path string) {
@@ -168,18 +167,22 @@ func TestStoppedRestoreEndsAtItsDecisionFromEveryStep(t *testing.T) {
 		for recordName, record := range records {
 			t.Run(fmt.Sprintf("after %d steps/%s", steps, recordName), func(t *testing.T) {
 				t.Parallel()
+				resume := func(changeName, rel string, change func(*testing.T, string)) {
+					root, decision := stageSmallRestore(t)
+					stopRestoreAfter(t, root, steps, func(restore *pendingRestore) { record(t, restore) })
+					change(t, filepath.Join(root, filepath.FromSlash(rel)))
+					if err := ApplyPending(t.Context(), root); err != nil {
+						t.Fatalf("resume with %s %s: %v", rel, changeName, err)
+					}
+					requireRestored(t, root, decision)
+					if _, err := os.Lstat(filepath.Join(root, "drafts", "stale")); !os.IsNotExist(err) {
+						t.Fatalf("restore with %s %s kept a replaced directory's file: %v", rel, changeName, err)
+					}
+				}
+				resume("untouched", "", func(*testing.T, string) {})
 				for changeName, change := range changes {
 					for _, rel := range paths {
-						root, decision := stageSmallRestore(t)
-						stopRestoreAfter(t, root, steps, func(restore *pendingRestore) { record(t, restore) })
-						change(t, filepath.Join(root, filepath.FromSlash(rel)))
-						if err := ApplyPending(t.Context(), root); err != nil {
-							t.Fatalf("resume with %s %s: %v", rel, changeName, err)
-						}
-						requireRestored(t, root, decision)
-						if _, err := os.Lstat(filepath.Join(root, "drafts", "stale")); !os.IsNotExist(err) {
-							t.Fatalf("restore with %s %s kept a replaced directory's file: %v", rel, changeName, err)
-						}
+						resume(changeName, rel, change)
 					}
 				}
 			})
