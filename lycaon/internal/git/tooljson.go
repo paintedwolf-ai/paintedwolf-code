@@ -30,7 +30,6 @@ type StatusToolResponse struct {
 	Groups          []StatusToolGroup `json:"groups,omitempty"`
 	GroupsTotal     int               `json:"groups_total,omitempty"`
 	GroupsTruncated bool              `json:"groups_truncated,omitempty"`
-	RecentCommits   []string          `json:"recent_commits,omitempty"`
 	Ignored         bool              `json:"ignored,omitempty"`
 	Error           string            `json:"error,omitempty"`
 }

@@ -6262,7 +6262,6 @@ export interface components {
             dirty: boolean;
             staged_count: number;
             unstaged_count: number;
-            recent_commits?: string[];
             others: components["schemas"]["BoardGitRepoLine"][];
             others_truncated: number;
             worktree?: components["schemas"]["BoardGitWorktree"];

@@ -17266,10 +17266,6 @@ components:
         unstaged_count:
           type: integer
           minimum: 0
-        recent_commits:
-          type: array
-          items:
-            type: string
         others:
           type: array
           items:

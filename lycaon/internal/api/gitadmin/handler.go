@@ -112,7 +112,7 @@ func (s *Handler) WarmStatus(background *taskgroup.Group, ctx context.Context, d
 		return
 	}
 	background.Go(ctx, func(ctx context.Context) {
-		if _, err := s.Board.StatusCache.GetOrLoad(ctx, dir, false); err != nil {
+		if _, err := s.Board.StatusCache.GetOrLoad(ctx, dir); err != nil {
 			slog.DebugContext(ctx, "warm git status", "path", dir, "err", err)
 		}
 	})

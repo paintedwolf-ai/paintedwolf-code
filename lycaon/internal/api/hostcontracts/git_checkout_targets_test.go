@@ -59,7 +59,7 @@ func waitCheckoutStatus(t *testing.T, srv *hostapi.Server, projectID, repoID, wo
 				return summary, changes
 			}
 		}
-		srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), "", false)
+		srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), "")
 	}
 	t.Fatalf("status never converged for repo=%s worktree=%s", repoID, worktreeID)
 	return wire.GitStatusSummary{}, wire.GitChangesPage{}
@@ -144,9 +144,9 @@ func TestGitWorktreeTargetsStatusDiffCommitDiscardCursorAndRemoval(t *testing.T)
 	contractfixture.RunGitIn(t, siblingB, "add", "shared.txt")
 	testutil.FailErr(t, "unstaged B", os.WriteFile(filepath.Join(siblingB, "shared.txt"), []byte("unstaged-B\n"), 0o644))
 
-	_, _ = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), primaryRoot, true)
-	_, _ = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), siblingA, true)
-	_, _ = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), siblingB, true)
+	_, _ = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), primaryRoot)
+	_, _ = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), siblingA)
+	_, _ = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), siblingB)
 
 	sumPrimary, _ := waitCheckoutStatus(t, srv, projectID, repoID, "")
 	if sumPrimary.Dirty || sumPrimary.WorktreeID != idPrimary {
@@ -413,7 +413,7 @@ func TestGitWorktreeListCachedStatusUntrackedDiffAndValidation(t *testing.T) {
 	contractfixture.RunGitIn(t, primaryRoot, "worktree", "add", "-b", "feat/cached", sibling)
 	testutil.FailErr(t, "write untracked", os.WriteFile(filepath.Join(sibling, "newfile.txt"), []byte("hello-untracked\n"), 0o644))
 
-	_, err = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), sibling, true)
+	_, err = srv.Admin.Git.Board.StatusCache.GetOrLoad(t.Context(), sibling)
 	testutil.FailErr(t, "warm sibling status cache", err)
 
 	wtView := getAuthedJSON[wire.GitWorktreesView](t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/worktrees", projectID, repoID), http.StatusOK)
