@@ -2,8 +2,8 @@ package gate
 
 import (
 	"path/filepath"
-	"sort"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
