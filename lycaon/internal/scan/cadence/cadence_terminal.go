@@ -212,7 +212,7 @@ func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackS
 	out := []proofRecipient{{audience: scanbase.PassCompletionAudience, visible: true}}
 	for _, sid := range sessions {
 		if audience := scanbase.SessionProofAudience(sid); audience != "" {
-			out = append(out, proofRecipient{audience: audience, visible: c.RootVisible == nil || c.RootVisible(ctx, sid, rootID)})
+			out = append(out, proofRecipient{audience: audience, visible: c.RootVisible != nil && c.RootVisible(ctx, sid, rootID)})
 		}
 	}
 	return out, nil

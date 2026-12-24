@@ -28,6 +28,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	testutil.FailErr(t, "CanonicalPath", err)
 
 	svc, store := newTestCadenceOn(t, clock, rawDB)
+	svc.RootVisible = func(context.Context, string, string) bool { return true }
 	svc.RootIdentity = func(_ context.Context, _, cp string) (scanbase.RequiredRoot, bool, error) {
 		if cp == canonical {
 			return scanbase.RequiredRoot{RootID: "root-app", Incarnation: "inc-1"}, true, nil

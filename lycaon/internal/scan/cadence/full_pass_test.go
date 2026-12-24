@@ -248,6 +248,7 @@ func TestFullPassGoesOnWithoutAMemberDeselectedWhileWaiting(t *testing.T) {
 func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
 	cadence, store, dir, _ := attachedCadence(t)
 	unread := errors.New("projects unread")
+	cadence.RootVisible = func(context.Context, string, string) bool { return true }
 	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
 		return scanbase.RequiredRoot{}, false, unread
 	}
@@ -273,6 +274,7 @@ func TestFullPassOwnRootJoinsAfterAnotherRootStarted(t *testing.T) {
 		canonical:      {RootID: "root-own", Incarnation: "v1"},
 		otherCanonical: {RootID: "root-other", Incarnation: "v1"},
 	}
+	cadence.RootVisible = func(context.Context, string, string) bool { return true }
 	cadence.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool, error) {
 		root, ok := roots[path]
 		return root, ok, nil
