@@ -2020,13 +2020,17 @@ host_facts:
  - name: paintedwolf.registry_refusal
    type: string
    diagnostic: true
-   observation: Why the host cannot settle which registry a package comes from - not_named, unreadable, conflict or unsupported.
+   observation: Why the host cannot settle which registry a package comes from - not_named, unreadable, unread, conflict or unsupported.
  - name: paintedwolf.registry_file
    type: string
    diagnostic: true
  - name: paintedwolf.registry_address
    type: string
    diagnostic: true
+ - name: paintedwolf.registry_problem
+   type: string
+   diagnostic: true
+   observation: What is wrong with an unreadable settings file - format, variable, address, several, access or no_reader.
  - name: paintedwolf.registry_flag
    type: string
    diagnostic: true

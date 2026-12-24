@@ -84,7 +84,7 @@ func (e *Boundary) preflightPackageExecution(
 			Data: map[string]any{
 				"manager": refusal.Manager, "command": commandsurface.PrimaryCommandLine(args, nil),
 				"registry_refusal": string(refusal.Reason), "registry_file": refusal.File,
-				"registry_address": refusal.Address, "registry_flag": refusal.Flag,
+				"registry_address": refusal.Address, "registry_problem": refusal.Problem, "registry_flag": refusal.Flag,
 			},
 		})
 	}

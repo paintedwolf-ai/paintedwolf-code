@@ -33,23 +33,24 @@ func TestSettingsInAnUnreadFormAreAnError(t *testing.T) {
 	cases := map[string]struct {
 		read func([]byte) (Settings, error)
 		raw  string
+		want SettingsProblem
 	}{
-		"npmrc variable address": {ParseNpmrc, "registry=${REGISTRY}"},
-		"npmrc variable key":     {ParseNpmrc, "${KEY}=https://packages.example.test/"},
-		"npmrc no address":       {ParseNpmrc, "@acme:registry=packages"},
-		"npmrc section":          {ParseNpmrc, "[section]\nregistry=https://packages.example.test/"},
-		"yarnrc variable":        {ParseYarnrc, "npmRegistryServer: ${REGISTRY}"},
-		"yarnrc broken":          {ParseYarnrc, "npmRegistryServer: [\n"},
-		"bunfig number":          {ParseBunfig, "[install]\nregistry = 4\n"},
-		"bunfig broken":          {ParseBunfig, "[install\n"},
-		"pip two defaults":       {ParsePipConfig, "[global]\nindex-url = https://a.example.test/\n[install]\nindex-url = https://b.example.test/\n"},
-		"pip folder":             {ParsePipConfig, "[global]\nfind-links = ./wheels\n"},
-		"pip broken":             {ParsePipConfig, "[global]\nindex-url\n"},
+		"npmrc variable address": {ParseNpmrc, "registry=${REGISTRY}", ProblemVariable},
+		"npmrc variable key":     {ParseNpmrc, "${KEY}=https://packages.example.test/", ProblemVariable},
+		"npmrc no address":       {ParseNpmrc, "@acme:registry=packages", ProblemAddress},
+		"npmrc section":          {ParseNpmrc, "[section]\nregistry=https://packages.example.test/", ProblemFormat},
+		"yarnrc variable":        {ParseYarnrc, "npmRegistryServer: ${REGISTRY}", ProblemVariable},
+		"yarnrc broken":          {ParseYarnrc, "npmRegistryServer: [\n", ProblemFormat},
+		"bunfig number":          {ParseBunfig, "[install]\nregistry = 4\n", ProblemAddress},
+		"bunfig broken":          {ParseBunfig, "[install\n", ProblemFormat},
+		"pip two defaults":       {ParsePipConfig, "[global]\nindex-url = https://a.example.test/\n[install]\nindex-url = https://b.example.test/\n", ProblemSeveral},
+		"pip folder":             {ParsePipConfig, "[global]\nfind-links = ./wheels\n", ProblemAddress},
+		"pip broken":             {ParsePipConfig, "[global]\nindex-url\n", ProblemFormat},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got, err := test.read([]byte(test.raw)); !errors.Is(err, ErrUnreadableSettings) {
-				t.Fatalf("settings = %+v, %v; want unreadable", got, err)
+			if got, err := test.read([]byte(test.raw)); !errors.Is(err, test.want) {
+				t.Fatalf("settings = %+v, %v; want %v", got, err, test.want)
 			}
 		})
 	}

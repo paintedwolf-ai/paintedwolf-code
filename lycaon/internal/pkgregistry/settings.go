@@ -2,7 +2,6 @@ package pkgregistry
 
 import (
 	"encoding/xml"
-	"errors"
 	"net/url"
 	"strings"
 
@@ -10,8 +9,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ErrUnreadableSettings reports settings in a form the host does not read.
-var ErrUnreadableSettings = errors.New("the settings are in a form the host does not read")
+// SettingsProblem says why the host cannot tell which registry settings name.
+type SettingsProblem string
+
+const (
+	// ProblemFormat: the file is not in its manager's format.
+	ProblemFormat SettingsProblem = "format"
+	// ProblemVariable: a registry is built from a variable.
+	ProblemVariable SettingsProblem = "variable"
+	// ProblemAddress: a registry is not a plain web address.
+	ProblemAddress SettingsProblem = "address"
+	// ProblemSeveral: one file names several default registries.
+	ProblemSeveral SettingsProblem = "several"
+)
+
+func (p SettingsProblem) Error() string { return "package registry settings: " + string(p) }
 
 // Settings are the registries a package manager's own settings name. Addresses
 // never carry a sign-in.
@@ -29,7 +41,7 @@ func ParseNpmrc(raw []byte) (Settings, error) {
 	out := Settings{Scopes: map[string]string{}}
 	for _, line := range settingLines(raw) {
 		if strings.HasPrefix(line, "[") {
-			return Settings{}, ErrUnreadableSettings
+			return Settings{}, ProblemFormat
 		}
 		key, value, _ := strings.Cut(line, "=")
 		key, value = unquoted(key), unquoted(value)
@@ -38,7 +50,7 @@ func ParseNpmrc(raw []byte) (Settings, error) {
 		if key != "registry" && !scoped {
 			// A key built from a variable could be any key.
 			if strings.Contains(key, "${") {
-				return Settings{}, ErrUnreadableSettings
+				return Settings{}, ProblemVariable
 			}
 			continue
 		}
@@ -73,7 +85,7 @@ func ParsePipConfig(raw []byte) (Settings, error) {
 			}
 			at := strings.IndexAny(text, "=:")
 			if at < 0 {
-				return Settings{}, ErrUnreadableSettings
+				return Settings{}, ProblemFormat
 			}
 			key = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(text[:at])), "_", "-")
 			value = strings.TrimSpace(text[at+1:])
@@ -87,8 +99,11 @@ func ParsePipConfig(raw []byte) (Settings, error) {
 				continue
 			}
 			address, err := Address(value)
-			if err != nil || (out.Default != "" && out.Default != address) {
-				return Settings{}, ErrUnreadableSettings
+			if err != nil {
+				return Settings{}, err
+			}
+			if out.Default != "" && out.Default != address {
+				return Settings{}, ProblemSeveral
 			}
 			out.Default = address
 		case "extra-index-url", "find-links":
@@ -126,11 +141,11 @@ func unquoted(value string) string {
 // Address reads a registry address and drops a sign-in from it.
 func Address(raw string) (string, error) {
 	if strings.Contains(raw, "${") {
-		return "", ErrUnreadableSettings
+		return "", ProblemVariable
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", ErrUnreadableSettings
+		return "", ProblemAddress
 	}
 	parsed.User = nil
 	parsed.Host = strings.ToLower(parsed.Host)
@@ -146,7 +161,7 @@ func ParseYarnrc(raw []byte) (Settings, error) {
 		} `yaml:"npmScopes"`
 	}
 	if err := yaml.Unmarshal(raw, &file); err != nil {
-		return Settings{}, ErrUnreadableSettings
+		return Settings{}, ProblemFormat
 	}
 	scopes := map[string]string{}
 	for name, scope := range file.Scopes {
@@ -164,7 +179,7 @@ func ParseBunfig(raw []byte) (Settings, error) {
 		} `toml:"install"`
 	}
 	if err := toml.Unmarshal(raw, &file); err != nil {
-		return Settings{}, ErrUnreadableSettings
+		return Settings{}, ProblemFormat
 	}
 	address := func(value any) string {
 		if table, ok := value.(map[string]any); ok {
@@ -219,7 +234,7 @@ func ParseMavenSettings(raw []byte) (Settings, error) {
 		} `xml:"profiles>profile"`
 	}
 	if err := xml.Unmarshal(raw, &file); err != nil {
-		return Settings{}, ErrUnreadableSettings
+		return Settings{}, ProblemFormat
 	}
 	var mirrors, extra []string
 	for _, mirror := range file.Mirrors {
@@ -243,7 +258,7 @@ func ParseNugetConfig(raw []byte) (Settings, error) {
 		} `xml:"packageSources>add"`
 	}
 	if err := xml.Unmarshal(raw, &file); err != nil {
-		return Settings{}, ErrUnreadableSettings
+		return Settings{}, ProblemFormat
 	}
 	registries, err := Bundled()
 	if err != nil {
@@ -253,7 +268,7 @@ func ParseNugetConfig(raw []byte) (Settings, error) {
 	for _, source := range file.Sources {
 		parsed, err := url.Parse(source.Value)
 		if err != nil {
-			return Settings{}, ErrUnreadableSettings
+			return Settings{}, ProblemAddress
 		}
 		if _, public := registries.ForHost(strings.ToLower(parsed.Hostname())); public && len(defaults) == 0 {
 			defaults = append(defaults, source.Value)
@@ -271,7 +286,7 @@ func ParseNugetConfig(raw []byte) (Settings, error) {
 func ParseBundlerConfig(raw []byte) (Settings, error) {
 	var file map[string]any
 	if err := yaml.Unmarshal(raw, &file); err != nil {
-		return Settings{}, ErrUnreadableSettings
+		return Settings{}, ProblemFormat
 	}
 	var mirrors []string
 	for key, value := range file {
@@ -280,7 +295,7 @@ func ParseBundlerConfig(raw []byte) (Settings, error) {
 		}
 		mirror, ok := value.(string)
 		if !ok {
-			return Settings{}, ErrUnreadableSettings
+			return Settings{}, ProblemFormat
 		}
 		mirrors = append(mirrors, mirror)
 	}
@@ -292,8 +307,11 @@ func settingsFromLists(defaults, extra []string) (Settings, error) {
 	var out Settings
 	for _, named := range defaults {
 		address, err := Address(named)
-		if err != nil || (out.Default != "" && out.Default != address) {
-			return Settings{}, ErrUnreadableSettings
+		if err != nil {
+			return Settings{}, err
+		}
+		if out.Default != "" && out.Default != address {
+			return Settings{}, ProblemSeveral
 		}
 		out.Default = address
 	}

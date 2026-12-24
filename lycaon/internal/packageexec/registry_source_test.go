@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -66,8 +67,11 @@ func TestEveryRegistryFileSettlesOrRefusesEveryCommand(t *testing.T) {
 						path = filepath.Join(home, rest)
 					}
 					settle := func(match classified) (map[string]string, *RegistryRefusal) {
-						settings, unknown := readRegistrySettings(m, rule, home, filepath.Join(project, "sub"), project)
-						registries, _, refusal := match.settleRegistries(settings, unknown)
+						settings, refusal := readRegistrySettings(m, rule, registryPlaces{home: home, folder: filepath.Join(project, "sub"), project: project})
+						if refusal != nil {
+							return nil, refusal
+						}
+						registries, _, refusal := match.settleRegistries(settings)
 						return registries, refusal
 					}
 					plain := classified{manager: m, rule: rule, packages: []string{"demo"}}
@@ -76,13 +80,16 @@ func TestEveryRegistryFileSettlesOrRefusesEveryCommand(t *testing.T) {
 					}
 					writeSettings(t, path, privateSettings[file.Reader])
 					_, refusal := settle(plain)
-					if refusal == nil || refusal.File != file.Path || refusal.Flag != rule.registryFlag(false) {
+					if refusal == nil || refusal.File != file.Path {
 						t.Fatalf("refusal = %+v, want one naming %s", refusal, file.Path)
 					}
 					if known := file.Reader != "none"; known != (refusal.Address == privateRegistry) {
 						t.Fatalf("refusal address = %q with reader %s", refusal.Address, file.Reader)
 					}
 					flag := rule.registryFlag(false)
+					if file.Reader != "none" && refusal.Flag != flag {
+						t.Fatalf("refusal offers %q, want %q", refusal.Flag, flag)
+					}
 					if flag == "" {
 						return
 					}
@@ -98,6 +105,10 @@ func TestEveryRegistryFileSettlesOrRefusesEveryCommand(t *testing.T) {
 					}
 					if registries, refusal := settle(named); refusal != nil || registries["demo"] != privateRegistry {
 						t.Fatalf("with the registry named: registries %v, refusal %+v", registries, refusal)
+					}
+					writeSettings(t, path, "[<{: unread")
+					if _, refusal := settle(named); refusal == nil || refusal.Problem == "" || refusal.Flag != "" {
+						t.Fatalf("an unreadable file with the registry named: refusal %+v", refusal)
 					}
 				})
 			}
@@ -128,9 +139,12 @@ func TestSettingsThatNameNoOtherRegistryChangeNothing(t *testing.T) {
 				}
 				home := t.TempDir()
 				writeSettings(t, filepath.Join(home, rest), unnamedSettings[file.Reader])
-				settings, unknown := readRegistrySettings(command.manager, command.rule, home, "", "")
+				settings, unreadable := readRegistrySettings(command.manager, command.rule, registryPlaces{home: home})
+				if unreadable != nil {
+					t.Fatalf("%s %s: refusal %+v", command.manager.ID, file.Path, unreadable)
+				}
 				match := classified{manager: command.manager, rule: command.rule, packages: []string{"demo"}}
-				if registries, environment, refusal := match.settleRegistries(settings, unknown); refusal != nil || registries["demo"] != "" || len(environment) > 0 {
+				if registries, environment, refusal := match.settleRegistries(settings); refusal != nil || registries["demo"] != "" || len(environment) > 0 {
 					t.Errorf("%s %s: registries %v, environment %v, refusal %+v", command.manager.ID, file.Path, registries, environment, refusal)
 				}
 			}
@@ -146,24 +160,25 @@ func TestOnlyPublicPackagesAreLookedUp(t *testing.T) {
 		lookup                 bool
 		registry               string
 	}{
-		"no settings":                  {command: "npx demo", lookup: true},
-		"public registry in settings":  {home: "registry=https://registry.npmjs.org/\n", command: "npx demo", lookup: true},
-		"private default":              {home: privateSettings["npmrc"], command: "npx demo", reason: RegistryNotNamed},
-		"private default, named":       {home: privateSettings["npmrc"], command: "npx --registry " + privateRegistry + " demo", registry: privateRegistry},
-		"sign-in in the command":       {command: "npx --registry https://user:secret@packages.example.test/ demo", registry: privateRegistry},
-		"private scope":                {home: scoped, command: "npx @acme/demo", reason: RegistryNotNamed},
-		"private scope, named":         {home: scoped, command: "npx --registry " + privateRegistry + " @acme/demo", registry: privateRegistry},
-		"private scope, public name":   {home: scoped, command: "npx demo", lookup: true},
-		"private scope for bun":        {home: scoped, command: "bunx demo", reason: RegistryUnsupported},
-		"project settings":             {project: privateSettings["npmrc"], command: "npx demo", reason: RegistryNotNamed},
-		"project against home":         {home: privateSettings["npmrc"], project: "registry=https://registry.npmjs.org/\n", command: "npx demo", reason: RegistryConflict},
-		"unread form":                  {home: "registry=${REGISTRY}\n", command: "npx demo", reason: RegistryUnreadable},
-		"unread form, named":           {home: "registry=${REGISTRY}\n", command: "npx --registry " + privateRegistry + " demo", registry: privateRegistry},
-		"unread form, scope to public": {home: "registry=${REGISTRY}\n", command: "npx --registry https://registry.npmjs.org/ @acme/demo", reason: RegistryUnreadable},
-		"variable":                     {command: "NPM_CONFIG_REGISTRY=" + privateRegistry + " npx demo", reason: RegistryUnreadable},
-		"variable through env":         {command: "env npm_config_registry=" + privateRegistry + " npx demo", reason: RegistryUnreadable},
-		"other settings file":          {command: "npx --userconfig other demo", reason: RegistryUnreadable},
-		"folder as source":             {command: "dotnet tool install --add-source ./built demo", registry: "named with --add-source"},
+		"no settings":                 {command: "npx demo", lookup: true},
+		"public registry in settings": {home: "registry=https://registry.npmjs.org/\n", command: "npx demo", lookup: true},
+		"private default":             {home: privateSettings["npmrc"], command: "npx demo", reason: RegistryNotNamed},
+		"private default, named":      {home: privateSettings["npmrc"], command: "npx --registry " + privateRegistry + " demo", registry: privateRegistry},
+		"sign-in in the command":      {command: "npx --registry https://user:secret@packages.example.test/ demo", registry: privateRegistry},
+		"private scope":               {home: scoped, command: "npx @acme/demo", reason: RegistryNotNamed},
+		"private scope, named":        {home: scoped, command: "npx --registry " + privateRegistry + " @acme/demo", registry: privateRegistry},
+		"private scope, public name":  {home: scoped, command: "npx demo", lookup: true},
+		"private scope for bun":       {home: scoped, command: "bunx demo", reason: RegistryUnsupported},
+		"project settings":            {project: privateSettings["npmrc"], command: "npx demo", reason: RegistryNotNamed},
+		"project against home":        {home: privateSettings["npmrc"], project: "registry=https://registry.npmjs.org/\n", command: "npx demo", reason: RegistryConflict},
+		"unread form":                 {home: "registry=${REGISTRY}\n", command: "npx demo", reason: RegistryUnreadable},
+		"unread form, named":          {home: "registry=${REGISTRY}\n", command: "npx --registry " + privateRegistry + " demo", reason: RegistryUnreadable},
+		"variable":                    {command: "NPM_CONFIG_REGISTRY=" + privateRegistry + " npx demo", reason: RegistryUnread},
+		"variable through env":        {command: "env npm_config_registry=" + privateRegistry + " npx demo", reason: RegistryUnread},
+		"variable, named":             {command: "env npm_config_registry=https://other.example.test/ npx --registry " + privateRegistry + " demo", registry: privateRegistry},
+		"scope variable, named":       {command: "env npm_config_@acme:registry=https://other.example.test/ npx --registry " + privateRegistry + " demo", reason: RegistryUnread},
+		"other settings file":         {command: "npx --userconfig other demo", reason: RegistryUnread},
+		"folder as source":            {command: "dotnet tool install --add-source ./built demo", registry: "named with --add-source"},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -219,5 +234,40 @@ func TestEveryClosedRegistryFileIsDeclared(t *testing.T) {
 			}
 			cat.registryPaths[path] = struct{}{}
 		}
+	}
+}
+
+func TestTheInheritedEnvironmentCounts(t *testing.T) {
+	cat, err := loadCatalog()
+	testutil.FailErr(t, "load package execution catalog", err)
+	for _, commands := range cat.byExecutable {
+		for _, command := range commands {
+			for _, variable := range slices.Concat(command.manager.RegistryEnvironment, command.manager.SettingsEnvironment) {
+				t.Setenv(strings.ToUpper(variable), privateRegistry)
+			}
+		}
+	}
+	service, asked := registryService(t)
+	service.environment = exec.AgentCommandEnviron
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	for _, program := range []string{"npx demo", "pip install demo"} {
+		got, err := service.Preflight(t.Context(), map[string]any{"command": program}, "", "")
+		testutil.FailErr(t, "preflight", err)
+		if got.RegistryRefusal != nil || len(*asked) == 0 {
+			t.Errorf("%s: a variable that does not reach the program counted: %+v", program, got.RegistryRefusal)
+		}
+	}
+	writeSettings(t, filepath.Join(config, "pip", "pip.conf"), privateSettings["pip"])
+	got, err := service.Preflight(t.Context(), map[string]any{"command": "pip install demo"}, "", "")
+	testutil.FailErr(t, "preflight with moved settings", err)
+	if got.RegistryRefusal == nil || got.RegistryRefusal.Reason != RegistryNotNamed {
+		t.Errorf("moved settings: refusal %+v", got.RegistryRefusal)
+	}
+	service.environment = func() []string { return []string{"NPM_CONFIG_REGISTRY=" + privateRegistry} }
+	got, err = service.Preflight(t.Context(), map[string]any{"command": "npx demo"}, "", "")
+	testutil.FailErr(t, "preflight with an inherited registry", err)
+	if got.RegistryRefusal == nil || got.RegistryRefusal.Reason != RegistryUnread {
+		t.Errorf("a variable that reaches the program: refusal %+v", got.RegistryRefusal)
 	}
 }

@@ -27,7 +27,7 @@ func (s *Service) PreflightStages(ctx context.Context, stages []exec.Stage, fold
 	if s == nil || s.catalog == nil {
 		return nil, nil
 	}
-	execution, ok := s.catalog.classify(stages)
+	execution, ok := s.catalog.classify(stages, s.launchVariables()...)
 	if !ok {
 		return nil, nil
 	}
@@ -38,10 +38,20 @@ func (s *Service) resolveExecution(ctx context.Context, execution *Execution, fo
 	if folder == "" {
 		folder = projectDir
 	}
+	places := registryPlaces{home: s.home, folder: folder, project: projectDir}
+	for _, entry := range s.launchEnvironment() {
+		if name, value, _ := strings.Cut(entry, "="); name == "XDG_CONFIG_HOME" {
+			places.config = value
+		}
+	}
 	registries := map[string]string{}
 	for _, match := range execution.matches {
-		settings, unknown := readRegistrySettings(match.manager, match.rule, s.home, folder, projectDir)
-		private, environment, refusal := match.settleRegistries(settings, unknown)
+		settings, refusal := readRegistrySettings(match.manager, match.rule, places)
+		var private map[string]string
+		var environment []string
+		if refusal == nil {
+			private, environment, refusal = match.settleRegistries(settings)
+		}
 		if refusal != nil {
 			execution.RegistryRefusal = refusal
 			return execution, nil
@@ -87,7 +97,7 @@ func (s *Service) classifyArgs(args map[string]any) (*Execution, bool) {
 			stages[i].Env = merged
 		}
 	}
-	return s.catalog.classify(stages)
+	return s.catalog.classify(stages, s.launchVariables()...)
 }
 
 // ClassifyTerminalInput identifies package execution in PTY input.
@@ -111,4 +121,21 @@ func (s *Service) ClassifyTerminalInput(input string) (*Execution, bool) {
 		}
 	}
 	return nil, false
+}
+
+// launchEnvironment is what every agent command inherits, as its launch builds it.
+func (s *Service) launchEnvironment() []string {
+	if s.environment == nil {
+		return nil
+	}
+	return s.environment()
+}
+
+func (s *Service) launchVariables() []string {
+	var names []string
+	for _, entry := range s.launchEnvironment() {
+		name, _, _ := strings.Cut(entry, "=")
+		names = append(names, name)
+	}
+	return names
 }

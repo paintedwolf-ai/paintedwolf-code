@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,11 +34,13 @@ var errIdentityNotFound = errors.New("package identity not found")
 
 // Service classifies command plans and resolves package identities for approval.
 type Service struct {
-	catalog   *catalog
-	client    *http.Client
-	home      string
-	now       func() time.Time
-	sensitive *sensitivepath.Catalog
+	catalog *catalog
+	client  *http.Client
+	home    string
+	// environment is what an agent command inherits from the host.
+	environment func() []string
+	now         func() time.Time
+	sensitive   *sensitivepath.Catalog
 }
 
 // NewService loads the bundled manager and sensitive-path catalogs.
@@ -58,11 +61,12 @@ func NewService() (*Service, error) {
 		return nil, fmt.Errorf("package execution home folder: %w", err)
 	}
 	return &Service{
-		home:      home,
-		catalog:   cat,
-		client:    httpclient.Bounded(egressclass.PackageIdentityLookup, lookupTimeout),
-		now:       time.Now,
-		sensitive: sensitive,
+		home:        home,
+		environment: exec.AgentCommandEnviron,
+		catalog:     cat,
+		client:      httpclient.Bounded(egressclass.PackageIdentityLookup, lookupTimeout),
+		now:         time.Now,
+		sensitive:   sensitive,
 	}, nil
 }
 

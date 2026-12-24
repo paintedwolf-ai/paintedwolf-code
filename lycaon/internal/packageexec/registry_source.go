@@ -44,6 +44,8 @@ const (
 	RegistryNotNamed RegistryRefusalReason = "not_named"
 	// RegistryUnreadable: the host cannot read which registry the file names.
 	RegistryUnreadable RegistryRefusalReason = "unreadable"
+	// RegistryUnread: a variable or flag names a registry or settings file.
+	RegistryUnread RegistryRefusalReason = "unread"
 	// RegistryConflict: two settings files name different registries.
 	RegistryConflict RegistryRefusalReason = "conflict"
 	// RegistryUnsupported: the manager cannot be given these registries.
@@ -56,6 +58,8 @@ type RegistryRefusal struct {
 	Manager string
 	// File is where the registry is named, home-relative for the person's file.
 	File string
+	// Problem says what is wrong with an unreadable file.
+	Problem string
 	// Address is the registry the command would have to name, when known.
 	Address string
 	// Flag is the manager's own way to name it.
@@ -67,45 +71,54 @@ type registrySettings struct {
 	pkgregistry.Settings
 	defaultFile, extraFile string
 	scopeFiles             map[string]string
+	// defaultConflict is the file whose default registry differs from another's.
+	defaultConflict string
 }
 
 // readRegistrySettings merges the settings files a manager reads. A registry
 // named differently in two of them is a conflict, since the closed file cannot
-// take part in the manager's own order of precedence.
-func readRegistrySettings(m manager, rule commandRule, home, folder, project string) (registrySettings, *RegistryRefusal) {
+// take part in the manager's own order of precedence. A file the host cannot
+// read refuses every run: it may name the registry of a scope a dependency uses.
+func readRegistrySettings(m manager, rule commandRule, places registryPlaces) (registrySettings, *RegistryRefusal) {
 	out := registrySettings{Settings: pkgregistry.Settings{Scopes: map[string]string{}}, scopeFiles: map[string]string{}}
 	for _, declared := range m.RegistryFiles {
 		if len(declared.Executables) > 0 && !slices.Contains(declared.Executables, rule.Executable) {
 			continue
 		}
-		for _, path := range registryFilePaths(declared.Path, home, folder, project) {
+		for _, path := range places.paths(declared.Path) {
 			raw, err := os.ReadFile(path) // #nosec G304 -- a declared settings file in the home folder or project
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			refuse := func(reason RegistryRefusalReason) *RegistryRefusal {
-				return &RegistryRefusal{Reason: reason, Manager: m.ID, File: declared.Path, Flag: rule.registryFlag(false)}
+			read, known := registryReaders[declared.Reader]
+			var named pkgregistry.Settings
+			problem := ""
+			switch {
+			case !known:
+				problem = "no_reader"
+			case err != nil:
+				problem = "access"
+			default:
+				if named, err = read(raw); err != nil {
+					problem = string(pkgregistry.ProblemFormat)
+					var reported pkgregistry.SettingsProblem
+					if errors.As(err, &reported) {
+						problem = string(reported)
+					}
+				}
 			}
-			if err != nil {
-				return out, refuse(RegistryUnreadable)
-			}
-			read, ok := registryReaders[declared.Reader]
-			if !ok {
-				return out, refuse(RegistryUnreadable)
-			}
-			named, err := read(raw)
-			if err != nil {
-				return out, refuse(RegistryUnreadable)
+			if problem != "" {
+				return out, &RegistryRefusal{Reason: RegistryUnreadable, Manager: m.ID, File: declared.Path, Problem: problem}
 			}
 			if named.Default != "" {
 				if out.Default != "" && out.Default != named.Default {
-					return out, refuse(RegistryConflict)
+					out.defaultConflict = declared.Path
 				}
 				out.Default, out.defaultFile = named.Default, declared.Path
 			}
 			for scope, address := range named.Scopes {
 				if prior := out.Scopes[scope]; prior != "" && prior != address {
-					return out, refuse(RegistryConflict)
+					return out, &RegistryRefusal{Reason: RegistryConflict, Manager: m.ID, File: declared.Path}
 				}
 				out.Scopes[scope], out.scopeFiles[scope] = address, declared.Path
 			}
@@ -117,20 +130,26 @@ func readRegistrySettings(m manager, rule commandRule, home, folder, project str
 	return out, nil
 }
 
-// registryFilePaths lists where a declared file may lie. A project file counts
-// in the command's folder and in every folder above it within the project.
-func registryFilePaths(declared, home, folder, project string) []string {
+// registryPlaces are the folders in which a run's settings files may lie.
+type registryPlaces struct{ home, config, folder, project string }
+
+// paths lists where a declared file may lie. A project file counts in the
+// command's folder and in every folder above it within the project.
+func (p registryPlaces) paths(declared string) []string {
 	if rest, ok := strings.CutPrefix(declared, "~/"); ok {
-		if home == "" {
-			return nil
+		var out []string
+		if p.home != "" {
+			out = append(out, filepath.Join(p.home, rest))
 		}
-		return []string{filepath.Join(home, rest)}
+		if own, ok := strings.CutPrefix(rest, ".config/"); ok && filepath.IsAbs(p.config) {
+			out = append(out, filepath.Join(p.config, own))
+		}
+		return normalizedStrings(out)
 	}
-	if project == "" {
+	if p.project == "" {
 		return nil
 	}
-	project = filepath.Clean(project)
-	folder = filepath.Clean(folder)
+	project, folder := filepath.Clean(p.project), filepath.Clean(p.folder)
 	if rel, err := filepath.Rel(project, folder); err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 		folder = project
 	}
@@ -147,7 +166,7 @@ func registryFilePaths(declared, home, folder, project string) []string {
 // from the command first and the settings second. It returns the private
 // registry of each package, empty for the public one, and the variables that
 // tell the manager about registries of names it may meet on the way.
-func (m classified) settleRegistries(settings registrySettings, unknown *RegistryRefusal) (map[string]string, []string, *RegistryRefusal) {
+func (m classified) settleRegistries(settings registrySettings) (map[string]string, []string, *RegistryRefusal) {
 	refuse := func(reason RegistryRefusalReason, file, address, flag string) (map[string]string, []string, *RegistryRefusal) {
 		return nil, nil, &RegistryRefusal{Reason: reason, Manager: m.manager.ID, File: file, Address: address, Flag: flag}
 	}
@@ -156,32 +175,25 @@ func (m classified) settleRegistries(settings registrySettings, unknown *Registr
 	}
 	named := func(address string) bool { return slices.Contains(m.registryHosts, registryHost(address)) }
 
+	if m.settingsSource != "" {
+		return refuse(RegistryUnread, m.settingsSource, "", "")
+	}
+	if !m.replacesDefault {
+		flag := m.rule.registryFlag(false)
+		switch {
+		case m.registryVariable != "":
+			return refuse(RegistryUnread, m.registryVariable, "", flag)
+		case settings.defaultConflict != "":
+			return refuse(RegistryConflict, settings.defaultConflict, "", flag)
+		case private(settings.Default):
+			return refuse(RegistryNotNamed, settings.defaultFile, settings.Default, flag)
+		}
+	}
 	fallback := ""
 	for _, address := range m.registryAddresses {
 		if private(address) {
 			fallback = address
 		}
-	}
-	if m.unreadSource != "" {
-		unknown = &RegistryRefusal{Reason: RegistryUnreadable, Manager: m.manager.ID, File: m.unreadSource, Flag: m.rule.registryFlag(false)}
-	}
-	if unknown != nil {
-		// The command settles the default registry. A scope may still have its own.
-		if !m.replacesDefault {
-			return nil, nil, unknown
-		}
-		registries := map[string]string{}
-		for _, spec := range m.packages {
-			name, _ := splitPackageSpec(m.manager.SpecSyntax, spec, m.version)
-			if fallback == "" && strings.HasPrefix(name, "@") {
-				return refuse(unknown.Reason, unknown.File, "", "")
-			}
-			registries[name] = fallback
-		}
-		return registries, nil, nil
-	}
-	if private(settings.Default) && !m.replacesDefault {
-		return refuse(RegistryNotNamed, settings.defaultFile, settings.Default, m.rule.registryFlag(false))
 	}
 	for _, address := range settings.Extra {
 		if private(address) && !named(address) {
@@ -218,25 +230,26 @@ func (m classified) settleRegistries(settings registrySettings, unknown *Registr
 	return registries, environment, nil
 }
 
-// unreadRegistrySource returns the variable or flag with which a command may
-// name a registry the host does not read.
-func (m manager) unreadRegistrySource(variables, args []string) string {
+// readSources records the variables and flags that name a registry or another
+// settings file. The host does not read their values.
+func (m *classified) readSources(variables, args []string) {
 	for _, variable := range variables {
 		lower := strings.ToLower(variable)
-		scoped := strings.HasPrefix(lower, "npm_config_@") && m.ScopeEnvironment != ""
-		if scoped || slices.Contains(m.RegistryEnvironment, lower) {
-			return variable
+		switch {
+		case slices.Contains(m.manager.RegistryEnvironment, lower):
+			m.registryVariable = variable
+		case slices.Contains(m.manager.SettingsEnvironment, lower), strings.HasPrefix(lower, "npm_config_@"):
+			m.settingsSource = variable
 		}
 	}
 	for _, arg := range args {
 		if arg == "--" {
-			break
+			return
 		}
-		if key, _, _ := strings.Cut(arg, "="); slices.Contains(m.SettingsFlags, key) {
-			return key
+		if key, _, _ := strings.Cut(arg, "="); slices.Contains(m.manager.SettingsFlags, key) {
+			m.settingsSource = key
 		}
 	}
-	return ""
 }
 
 // registryFlag is the first flag with which the command names a registry:

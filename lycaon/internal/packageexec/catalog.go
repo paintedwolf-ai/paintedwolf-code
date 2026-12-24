@@ -45,8 +45,10 @@ type manager struct {
 	ScopeEnvironment string `yaml:"scope_environment"`
 	// RegistryEnvironment are variables, in lower case, that name registries.
 	RegistryEnvironment []string `yaml:"registry_environment"`
-	// SettingsFlags name another settings file.
-	SettingsFlags []string `yaml:"settings_flags"`
+	// SettingsEnvironment are variables, in lower case, and SettingsFlags are
+	// flags that name another settings file.
+	SettingsEnvironment []string `yaml:"settings_environment"`
+	SettingsFlags       []string `yaml:"settings_flags"`
 	// registryHosts is resolved from Registry at load.
 	registryHosts []string
 }
@@ -176,11 +178,11 @@ func validPackageMode(mode string) bool {
 	}
 }
 
-func (c *catalog) classify(stages []exec.Stage) (*Execution, bool) {
+func (c *catalog) classify(stages []exec.Stage, inherited ...string) (*Execution, bool) {
 	if c == nil {
 		return nil, false
 	}
-	matches := c.classifyStages(stages, nil, 0)
+	matches := c.classifyStages(stages, inherited, 0)
 	if len(matches) == 0 {
 		return nil, false
 	}
@@ -198,7 +200,7 @@ func (c *catalog) classifyStages(stages []exec.Stage, variables []string, depth 
 		matched := false
 		for _, candidate := range c.byExecutable[executable] {
 			if found, ok := classifyRule(candidate, stage.Args); ok {
-				found.unreadSource = found.manager.unreadRegistrySource(variables, stage.Args)
+				found.readSources(variables, stage.Args)
 				matches = append(matches, found)
 				matched = true
 				break
@@ -319,8 +321,9 @@ type classified struct {
 	registryAddresses []string
 	// replacesDefault reports that one of them replaces the default registry.
 	replacesDefault bool
-	// unreadSource is a variable or flag that may name a registry unseen.
-	unreadSource string
+	// registryVariable names a default registry; settingsSource, a variable or
+	// flag, names another settings file or the registry of a scope.
+	registryVariable, settingsSource string
 }
 
 func classifyRule(candidate compiledRule, args []string) (classified, bool) {
