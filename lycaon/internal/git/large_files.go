@@ -163,6 +163,36 @@ func bringLargeFilesFor(ctx context.Context, dir, remote, commit string) error {
 	return bringLargeFiles(ctx, dir, remote, commit, paths)
 }
 
+// bringCommittedLargeFiles fetches what putting changed files back to head will
+// write. A repository without a commit has no head.
+func bringCommittedLargeFiles(ctx context.Context, dir, head string) error {
+	if head == "" {
+		return nil
+	}
+	changed, err := gitPaths(ctx, dir, "diff", "--name-only", "--no-renames", "--diff-filter=a", "-z", head, "--")
+	if err != nil {
+		return err
+	}
+	return bringLargeFiles(ctx, dir, "", head, changed)
+}
+
+// bringMergeLargeFiles fetches what merging source writes, and what taking the
+// merge back would write.
+func bringMergeLargeFiles(ctx context.Context, dir, source string) error {
+	if err := bringLargeFilesFor(ctx, dir, "", source); err != nil {
+		return err
+	}
+	head, err := ReadHeadSHA(dir)
+	if err != nil {
+		return err
+	}
+	replaced, err := gitPaths(ctx, dir, "diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=d", "-z", source, head, "--")
+	if err != nil {
+		return err
+	}
+	return bringLargeFiles(ctx, dir, "", head, replaced)
+}
+
 // bringAllLargeFiles fetches what a new checkout of commit will write.
 func bringAllLargeFiles(ctx context.Context, dir, commit string) error {
 	paths, err := gitPaths(ctx, dir, "ls-tree", "-r", "--name-only", "-z", commit)

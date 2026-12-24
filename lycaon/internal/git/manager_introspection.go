@@ -135,31 +135,25 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return err
 		}
 	}
+	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
+	if err != nil {
+		return err
+	}
+	defer prepared.close()
 	if opts.Review != nil {
-		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
-		if err != nil {
-			return err
-		}
-		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return err
 		}
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
-		if err := prepared.validate(ctx, dir); err != nil {
-			return err
-		}
-		source = prepared.source
-	} else {
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return err
-		}
-		defer release()
 	}
+	release, err := gitlease.Repository(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := prepared.validate(ctx, dir); err != nil {
+		return err
+	}
+	source = prepared.source
 	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
 	if err != nil {
 		return err
