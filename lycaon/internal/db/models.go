@@ -2636,6 +2636,7 @@ type WatchQueryDeliveries struct {
 	OwnerID               string         `json:"owner_id"`
 	VisibilityFingerprint string         `json:"visibility_fingerprint"`
 	EnvelopeJson          string         `json:"envelope_json"`
+	RowBytes              int64          `json:"row_bytes"`
 	CreatedAt             string         `json:"created_at"`
 	OfferedAt             sql.NullString `json:"offered_at"`
 	ShownAt               sql.NullString `json:"shown_at"`
@@ -2678,6 +2679,7 @@ type WatchQuerySubscriptions struct {
 	Standing               int64  `json:"standing"`
 	State                  string `json:"state"`
 	Paused                 int64  `json:"paused"`
+	Held                   int64  `json:"held"`
 	TerminalReason         string `json:"terminal_reason"`
 	PositionJson           string `json:"position_json"`
 	Complete               int64  `json:"complete"`
