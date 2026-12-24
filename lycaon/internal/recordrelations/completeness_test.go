@@ -8,7 +8,7 @@ import (
 func TestCompletenessRulesValidateClosedReasons(t *testing.T) {
 	want := map[Completeness][]IncompleteReason{
 		DeliveryOnly:      {ReasonBudget},
-		RetainedBody:      {ReasonUnrecordedHistory, ReasonBudget},
+		RetainedBody:      {ReasonSettling, ReasonUnrecordedHistory, ReasonBudget},
 		LedgerWindow:      {ReasonSettling, ReasonUnrecordedHistory, ReasonLedgerUnavailable, ReasonBudget},
 		GitHistory:        {ReasonShallowHistory, ReasonLedgerUnavailable, ReasonBudget},
 		InventoryRevision: {ReasonInventoryRevisionMoved, ReasonBudget},
