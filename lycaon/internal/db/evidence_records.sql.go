@@ -226,3 +226,34 @@ func (q *Queries) NextEvidenceOrdinalForKind(ctx context.Context, arg NextEviden
 	err := row.Scan(&next_ordinal)
 	return next_ordinal, err
 }
+
+const replaceEvidenceRecordText = `-- name: ReplaceEvidenceRecordText :execrows
+UPDATE evidence_records
+SET path = ?, url = ?, line_ranges = ?, content_blob_sha256 = ?
+WHERE session_id = ? AND handle = ?
+`
+
+type ReplaceEvidenceRecordTextParams struct {
+	Path              string `json:"path"`
+	Url               string `json:"url"`
+	LineRanges        string `json:"line_ranges"`
+	ContentBlobSha256 string `json:"content_blob_sha256"`
+	SessionID         string `json:"session_id"`
+	Handle            string `json:"handle"`
+}
+
+// ReplaceEvidenceRecordText stores the screened copy of what a record says.
+func (q *Queries) ReplaceEvidenceRecordText(ctx context.Context, arg ReplaceEvidenceRecordTextParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replaceEvidenceRecordText,
+		arg.Path,
+		arg.Url,
+		arg.LineRanges,
+		arg.ContentBlobSha256,
+		arg.SessionID,
+		arg.Handle,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

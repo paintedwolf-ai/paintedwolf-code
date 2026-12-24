@@ -27,8 +27,13 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	fact := rec.SourceDelivery
 	q := s.queries.WithTx(tx)
+	projectID, err := q.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	// The stored identity is the screened one.
+	fact := screenedEvidenceText(ctx, projectID, sessionID, rec).Index.SourceDelivery
 	roots, err := evidenceCitationRoots(ctx, q, sessionID)
 	if err != nil {
 		return "", err
@@ -42,10 +47,6 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 		return existing, tx.Commit()
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-	projectID, err := q.GetSessionProjectID(ctx, sessionID)
-	if err != nil {
 		return "", err
 	}
 	ordinal, err := nextEvidenceOrdinal(ctx, q, sessionID, rec.Kind)
