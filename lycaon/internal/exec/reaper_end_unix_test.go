@@ -42,7 +42,7 @@ func (m *mortalProcesses) end(inc osprocess.Incarnation) {
 }
 
 func (m *mortalProcesses) companion() reaperOps {
-	ops := reaperOps{sessionOps: m.ops(), drainLimit: 4 * sessionEndPoll}
+	ops := reaperOps{sessionOps: m.ops(), everyoneListed: func() error { return nil }, drainLimit: 4 * sessionEndPoll}
 	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if _, running := m.sessions[inc]; !running {
 			return os.ErrProcessDone
@@ -173,6 +173,23 @@ func TestReaperAsksForTheSessionOfALeaderThatIsGone(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// A supervisor hears from the kernel when nobody is left. In place of one that is
+// gone, a process table that hides processes proves nothing.
+func TestReaperTrustsNoListingThatHidesProcessesForASupervisorThatIsGone(t *testing.T) {
+	supervisor := osprocess.Incarnation{PID: trackedSession, Start: 1}
+	for _, gone := range []bool{true, false} {
+		table := newMortalProcesses()
+		if !gone {
+			table.sessions[supervisor] = trackedSession
+		}
+		ops := table.companion()
+		ops.everyoneListed = func() error { return errors.New("processes are hidden") }
+		if removed := removesDirectory(t, fmt.Sprintf("+s%d:%d\n", supervisor.PID, supervisor.Start), ops); removed == gone {
+			t.Errorf("with the supervisor gone: %t, the directory was removed: %t", gone, removed)
 		}
 	}
 }

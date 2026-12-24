@@ -243,10 +243,18 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			marks = append(marks, entry.path)
 			looks = append(looks, func() error { return ops.killMarked(entry.path) })
 		case reaperSupervisor:
-			// It ends the programs below it by itself. Should it be gone, its session
-			// shows who is left, except programs that started a session of their own.
-			ops.signalSupervisor(entry.leader, true)
-			looks = append(looks, ops.newSessionEnd(entry.leader, false, []osprocess.Incarnation{entry.leader}).lookAgain)
+			// It ends the programs below it by itself, and the kernel tells it when none
+			// is left. Should it be gone, only a listing of its session shows who is
+			// left, except programs that started a session of their own.
+			asked := ops.signalSupervisor(entry.leader, true)
+			end := ops.newSessionEnd(entry.leader, false, []osprocess.Incarnation{entry.leader})
+			looks = append(looks, func() error {
+				err := end.lookAgain()
+				if err == nil && !asked {
+					err = ops.everyoneListed()
+				}
+				return err
+			})
 		case reaperProcess:
 			_ = ops.signalProcess(entry.leader, syscall.SIGKILL)
 			looks = append(looks, func() error {

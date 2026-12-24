@@ -20,7 +20,9 @@ type reaperOps struct {
 	sessionOps
 	markedProcesses  func(string) ([]osprocess.Incarnation, error)
 	signalSupervisor func(osprocess.Incarnation, bool) bool
-	drainLimit       time.Duration
+	// everyoneListed says why a listing could leave out a process.
+	everyoneListed func() error
+	drainLimit     time.Duration
 }
 
 func defaultReaperOps() reaperOps {
@@ -29,6 +31,7 @@ func defaultReaperOps() reaperOps {
 		sessionOps:       platform.sessionOps,
 		markedProcesses:  sandboxmark.Processes,
 		signalSupervisor: platform.signalSupervisor,
+		everyoneListed:   osprocess.EveryoneListed,
 		drainLimit:       reaperDrainTimeout,
 	}
 }
