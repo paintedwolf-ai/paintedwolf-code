@@ -1469,7 +1469,7 @@ SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_ke
        w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
        w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
        w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
-       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason
 FROM worker_jobs w
 WHERE w.project_id = ?1
   AND w.parent_session_id IN (SELECT id FROM family)
@@ -1491,57 +1491,7 @@ type ListSessionFamilyWorkerPageParams struct {
 	RootSessionID   string `json:"root_session_id"`
 }
 
-type ListSessionFamilyWorkerPageRow struct {
-	ID                  string         `json:"id"`
-	ProjectID           string         `json:"project_id"`
-	WorkspaceRootID     sql.NullString `json:"workspace_root_id"`
-	WorkspacePath       string         `json:"workspace_path"`
-	WorkspaceKey        string         `json:"workspace_key"`
-	DelegationID        sql.NullString `json:"delegation_id"`
-	LegID               sql.NullString `json:"leg_id"`
-	ParentSessionID     sql.NullString `json:"parent_session_id"`
-	SourceToolCallID    string         `json:"source_tool_call_id"`
-	SourceArgsDigest    string         `json:"source_args_digest"`
-	ChildSessionID      sql.NullString `json:"child_session_id"`
-	WorkflowRunID       sql.NullString `json:"workflow_run_id"`
-	WorkflowPhase       string         `json:"workflow_phase"`
-	WorkflowWorkID      string         `json:"workflow_work_id"`
-	ExecutionTarget     string         `json:"execution_target"`
-	RunnerID            sql.NullString `json:"runner_id"`
-	ClaimedBy           sql.NullString `json:"claimed_by"`
-	ClaimToken          sql.NullString `json:"claim_token"`
-	Attempt             int64          `json:"attempt"`
-	HeartbeatAt         sql.NullString `json:"heartbeat_at"`
-	LeaseExpiresAt      sql.NullString `json:"lease_expires_at"`
-	AgentType           string         `json:"agent_type"`
-	Status              string         `json:"status"`
-	SpawnReason         sql.NullString `json:"spawn_reason"`
-	Prompt              string         `json:"prompt"`
-	Brief               string         `json:"brief"`
-	FilesJson           sql.NullString `json:"files_json"`
-	ScopeJson           sql.NullString `json:"scope_json"`
-	ResultJson          sql.NullString `json:"result_json"`
-	Error               sql.NullString `json:"error"`
-	FailureJson         sql.NullString `json:"failure_json"`
-	CreatedAt           string         `json:"created_at"`
-	StartedAt           sql.NullString `json:"started_at"`
-	CompletedAt         sql.NullString `json:"completed_at"`
-	WorkspaceBaselineID sql.NullString `json:"workspace_baseline_id"`
-	WorkspaceOverlayID  sql.NullString `json:"workspace_overlay_id"`
-	WorkspaceRelpath    sql.NullString `json:"workspace_relpath"`
-	MergeStatus         sql.NullString `json:"merge_status"`
-	OverlayID           sql.NullString `json:"overlay_id"`
-	MaxToolLoops        sql.NullInt64  `json:"max_tool_loops"`
-	BudgetRequestJson   string         `json:"budget_request_json"`
-	ToolLoopsUsed       sql.NullInt64  `json:"tool_loops_used"`
-	ToolCallsUsed       sql.NullInt64  `json:"tool_calls_used"`
-	CancelRequestedAt   sql.NullString `json:"cancel_requested_at"`
-	MergeClaimToken     sql.NullString `json:"merge_claim_token"`
-	MergeHeartbeatAt    sql.NullString `json:"merge_heartbeat_at"`
-	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
-}
-
-func (q *Queries) ListSessionFamilyWorkerPage(ctx context.Context, arg ListSessionFamilyWorkerPageParams) ([]ListSessionFamilyWorkerPageRow, error) {
+func (q *Queries) ListSessionFamilyWorkerPage(ctx context.Context, arg ListSessionFamilyWorkerPageParams) ([]WorkerJobs, error) {
 	rows, err := q.db.QueryContext(ctx, listSessionFamilyWorkerPage,
 		arg.ProjectID,
 		arg.Status,
@@ -1555,9 +1505,9 @@ func (q *Queries) ListSessionFamilyWorkerPage(ctx context.Context, arg ListSessi
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSessionFamilyWorkerPageRow
+	var items []WorkerJobs
 	for rows.Next() {
-		var i ListSessionFamilyWorkerPageRow
+		var i WorkerJobs
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
@@ -1606,6 +1556,7 @@ func (q *Queries) ListSessionFamilyWorkerPage(ctx context.Context, arg ListSessi
 			&i.MergeClaimToken,
 			&i.MergeHeartbeatAt,
 			&i.MergeLeaseExpiresAt,
+			&i.HoldReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1816,7 +1767,7 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 const listWorkerDependents = `-- name: ListWorkerDependents :many
 SELECT dependency.worker_job_id FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND consumer.status = 'pending'
+WHERE dependency.prerequisite_id = ? AND (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
 ORDER BY dependency.worker_job_id
 `
 
