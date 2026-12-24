@@ -27079,6 +27079,7 @@ components:
         - field_sources
         - defaults
         - rejected
+        - refused_protection_files
       type: object
       required:
         - scope
@@ -27134,6 +27135,12 @@ components:
             $ref: '#/components/schemas/ApprovalOverlayRejectedRow'
           description: |
             Present on project scope. Parts of the project's approvals.yaml the host did not apply. Repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed.
+        refused_protection_files:
+          type: array
+          items:
+            $ref: '#/components/schemas/RefusedProtectionFile'
+          description: |
+            Present on global scope. Files with the person's own protections that the host could not use when it started.
     DetectionPackList:
       x-go-generate: true
       type: object
@@ -45116,6 +45123,25 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the part.
+    RefusedProtectionFile:
+      x-go-generate: true
+      type: object
+      required:
+        - file
+        - detail
+        - kept
+      additionalProperties: false
+      properties:
+        file:
+          type: string
+          description: Path below the configuration directory.
+        detail:
+          type: string
+          description: What is wrong and on which line.
+        kept:
+          type: boolean
+          description: |
+            The last version the host could use applies instead. When false, the file's protections do not apply.
     SocketCapabilityAuthority:
       type: string
       enum:

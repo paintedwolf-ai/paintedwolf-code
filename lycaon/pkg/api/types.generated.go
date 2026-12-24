@@ -564,6 +564,8 @@ type ApprovalConfigResponse struct {
 	Defaults *ApprovalDefaults `json:"defaults,omitempty"`
 	// Present on project scope. Parts of the project's approvals.yaml the host did not apply. Repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed.
 	Rejected []ApprovalOverlayRejectedRow `json:"rejected,omitempty"`
+	// Present on global scope. Files with the person's own protections that the host could not use when it started.
+	RefusedProtectionFiles []RefusedProtectionFile `json:"refused_protection_files,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -8090,6 +8092,16 @@ type RedactedSpan struct {
 	RuleID string `json:"rule_id,omitempty"`
 	// Human-readable rule name for presentation.
 	RuleTitle string `json:"rule_title,omitempty"`
+}
+
+// RefusedProtectionFile
+type RefusedProtectionFile struct {
+	// Path below the configuration directory.
+	File string `json:"file"`
+	// What is wrong and on which line.
+	Detail string `json:"detail"`
+	// The last version the host could use applies instead. When false, the file's protections do not apply.
+	Kept bool `json:"kept"`
 }
 
 // ReissueHomeStartFirstPromptRequest
