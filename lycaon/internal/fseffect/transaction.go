@@ -214,9 +214,12 @@ const (
 	stageFileClosed stage = "file-closed"
 	stageValidated  stage = "validated"
 	stageCopied     stage = "copied"
-	stageRenamed    stage = "renamed"
-	stageDirSynced  stage = "directory-synced"
-	stageVerified   stage = "verified"
+	// The next two occur only where the replaced file is compared.
+	stageExchanged   stage = "exchanged"
+	stagePuttingBack stage = "putting-back"
+	stageRenamed     stage = "renamed"
+	stageDirSynced   stage = "directory-synced"
+	stageVerified    stage = "verified"
 )
 
 func injectAt(inject func(stage) error, at stage) error {

@@ -108,12 +108,12 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		return nil, Result{}, err
 	}
 	closed := false
-	committed := false
+	keep := false // The staged name holds nothing, or another program's file.
 	cleanup := func() {
 		if !closed {
 			_ = unix.Close(tmpFD)
 		}
-		if !committed {
+		if !keep {
 			_ = unix.Unlinkat(parent.fd, tmpName, 0)
 		}
 		held.retire()
@@ -192,6 +192,13 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageFileClosed); err != nil {
 			return result, err
 		}
+		var noted entryNote
+		if req.BeforeCommit != nil && !req.CreateOnly {
+			// Noted before the comparison, so that a save during it is a change too.
+			if noted, err = noteEntry(parent.fd, parent.name); err != nil {
+				return result, err
+			}
+		}
 		if err := req.precondition(targetAt{parent: parent}, result); err != nil {
 			return result, err
 		}
@@ -218,7 +225,8 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("staged file changed: %w", err)
 			}
 		}
-		if req.CreateOnly {
+		switch {
+		case req.CreateOnly || req.BeforeCommit != nil && !noted.present:
 			err = renameNoReplace(parent.fd, tmpName, parent.fd, parent.name)
 			if exclusiveRenameUnavailable(err) {
 				result.Publication, err = createInPlace(&openedParent{fd: parent.fd, name: tmpName}, parent, req.CopyBuffer, func(_, out int, digest string) error {
@@ -234,7 +242,12 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 					return fsyncFD(out)
 				})
 			}
-		} else {
+			if errors.Is(err, os.ErrExist) && !req.CreateOnly {
+				err = errors.Join(ErrPredicateChanged, err)
+			}
+		case req.BeforeCommit != nil && noted.stat.Mode&unix.S_IFMT != unix.S_IFDIR:
+			result.Publication, keep, err = replaceNoted(parent, tmpName, noted, inject)
+		default:
 			err = unix.Renameat(parent.fd, tmpName, parent.fd, parent.name)
 		}
 		if result.Publication == PublicationIncomplete {
@@ -243,7 +256,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
-		committed = true
+		keep = true
 		result.Publication = PublicationReplaced
 		if err := injectAt(inject, stageRenamed); err != nil {
 			return result, err
