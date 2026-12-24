@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -25,6 +27,10 @@ func (p programEffectPolicy) Evaluate(context.Context, platform.PolicyContext) (
 }
 func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, sandbox.CommandAuthority, error) {
 	return ctx, sandbox.CommandAuthority{Effects: p.effects}, nil
+}
+
+func (programEffectPolicy) TurnRecordsReach(context.Context, string, hitl.ActionScope) (recordrelations.Reach, error) {
+	return recordrelations.Reach{}, nil
 }
 
 func (programEffectPolicy) CommandOperationAllowed(context.Context, string, string, string) (bool, error) {

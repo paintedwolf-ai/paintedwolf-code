@@ -91,12 +91,28 @@ func ProfileReach(
 		Kinds:            kinds,
 		DeniedKinds:      deniedKinds,
 		AskKinds:         askKinds,
+		Withheld:         relationsWithoutTool(live, frozen),
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
 		LoopbackProbe:    loopbackProbe,
 		Topology:         topology,
 	}
+}
+
+// relationsWithoutTool lists the relations whose required tool the live or the
+// frozen profile does not allow.
+func relationsWithoutTool(live ToolProfile, frozen *ToolProfile) map[recordrelations.Name]bool {
+	out := map[recordrelations.Name]bool{}
+	for _, rel := range recordrelations.All() {
+		if rel.RequiresTool == "" {
+			continue
+		}
+		if !live.ToolAllowed(rel.RequiresTool) || frozen != nil && !frozen.ToolAllowed(rel.RequiresTool) {
+			out[rel.Name] = true
+		}
+	}
+	return out
 }
 
 func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {

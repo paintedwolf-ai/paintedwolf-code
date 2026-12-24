@@ -104,6 +104,10 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, ho
 			t.Errorf("%s: a step may run %q = %v, want %v", profile.ID, statement, got, want)
 		}
 	}
+	secrets := profile.ToolAllowed("secret_generate")
+	if got := turn.ProgramInvocation(ctx, "sqlite3", "-readonly", host.RecordsDatabase, "SELECT name FROM secrets"); got != secrets {
+		t.Errorf("%s: a step may list secrets = %v, holds the secret tools = %v", profile.ID, got, secrets)
+	}
 	// One withheld relation withholds the whole statement.
 	if denied != "" && turn.ProgramInvocation(ctx, "sqlite3", "-readonly", `"$db/records.db"`,
 		"SELECT m.message_id FROM messages m JOIN workers w ON w.worker_id = m.worker_id") {

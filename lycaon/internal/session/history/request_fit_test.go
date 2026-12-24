@@ -225,7 +225,7 @@ func TestActiveToolBodyCanBecomeARecoverableProjection(t *testing.T) {
 		_, _ = w.Write([]byte(`{"models":[]}`))
 	}))
 	defer server.Close()
-	provider := ollama.New("local", server.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma4:e4b", ContextLength: 16384}})
+	provider := ollama.New("local", server.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma4:e4b", ContextLength: 32768}})
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{ProviderID: "local", Model: "gemma4:e4b"}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create active session", err)
