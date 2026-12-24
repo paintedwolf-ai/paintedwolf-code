@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -519,6 +520,9 @@ func TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T)
 		t.Run(fmt.Sprintf("settling/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
 			checkF19Settling(t, metaOnly)
 		})
+		t.Run(fmt.Sprintf("exchange/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
+			checkF19Exchange(t, metaOnly)
+		})
 	}
 	t.Run("cancellation", checkF19CancellationBetweenFiles)
 	t.Run("invalidations_and_restart", checkF19InvalidationsNeverDecide)
@@ -592,6 +596,36 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	}
 	h.maxFileBytes = 0
 	h.assertMatchesOracle(t, "after the limit rose", h.query(t, nil), nil)
+}
+
+// Some file systems keep every time of two files that change places, so only
+// the file number at each path tells them apart.
+func checkF19Exchange(t *testing.T, catalogMetaOnly bool) {
+	h := newF19DeclHarness(t, catalogMetaOnly)
+	h.pinnedChanged.Store(h.origMod.UnixNano())
+	h.addFiles(t, 1, "DECL function BBBB\n")
+	other := filepath.Join(h.rootDir, "extra00.go")
+	testutil.FailErr(t, "age other file", os.Chtimes(other, h.origMod, h.origMod))
+	expect := func(want map[string]string) {
+		t.Helper()
+		got := map[string]string{}
+		for _, row := range h.query(t, nil).Rows {
+			got[row.Path] = row.Name
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("declarations = %v, want %v", got, want)
+		}
+	}
+	expect(map[string]string{"same.go": "AAAA", "extra00.go": "BBBB"})
+	if opened := h.opensDuring(t); opened != 0 {
+		t.Fatalf("opened %d settled files", opened)
+	}
+
+	aside := filepath.Join(t.TempDir(), "aside")
+	testutil.FailErr(t, "move aside", os.Rename(h.target, aside))
+	testutil.FailErr(t, "move other", os.Rename(other, h.target))
+	testutil.FailErr(t, "move back", os.Rename(aside, other))
+	expect(map[string]string{"same.go": "BBBB", "extra00.go": "AAAA"})
 }
 
 func checkF19CancellationBetweenFiles(t *testing.T) {
