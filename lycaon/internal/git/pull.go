@@ -14,11 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-<<<<<<< HEAD
 	"github.com/lycaon/lycaon/internal/gitstate"
-=======
 	"github.com/lycaon/lycaon/internal/policycode"
->>>>>>> pull-takes-what-the-fetch-marked
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
