@@ -9,11 +9,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // appendWorkerCompletionEventsTx records that a job finished, in the transaction
-// that finished it, with what its result declared.
+// that finished it, with what its result declared and what it asks of its
+// coordinator. The job's round must be settled: what follows it decides that.
 func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, jobID, resultID string, jobStatus api.WorkerStatus, resultStatus string, hasOverlay bool, mergeStatus api.WorkerMergeStatus) error {
 	subject, err := qtx.GetWorkerCompletionSubject(ctx, jobID)
 	if err != nil {
@@ -31,6 +33,11 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 		return fmt.Errorf("worker completion event for job %s: status %q is not final", jobID, jobStatus)
 	}
 
+	standings, err := workeroutcomes.ResultStandings(ctx, tx, []string{jobID})
+	if err != nil {
+		return fmt.Errorf("worker completion event for job %s: %w", jobID, err)
+	}
+
 	now := time.Now().UTC()
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "worker_finished",
@@ -38,6 +45,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 		Round:          subject.Round,
 		SourceRecordID: resultID,
 		TaskOutcome:    string(mapped.Outcome),
+		Reason:         string(standings[jobID]),
 		CreatedAt:      now,
 	}); err != nil {
 		return err

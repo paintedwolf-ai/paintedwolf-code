@@ -90,6 +90,24 @@ type settlementOutcome struct {
 	nextRefused api.WorkerRoundNextRefused
 }
 
+// settledRound is a round settled in the running transaction, with what the
+// round that follows it needs. A nil next admits none.
+type settledRound struct {
+	refused api.WorkerRoundNextRefused
+	next    *nextRound
+}
+
+type nextRound struct {
+	worker        db.Workers
+	settled       *api.WorkerTask
+	startedBy     api.WorkerRoundStartedBy
+	reviewSubject string
+	ordinal       int64
+}
+
+// settleWorkerRoundTx records that jobID's round ended and what follows it.
+// admitNextRoundTx then starts the round that follows, once the events of the
+// settled one are written: a round starts after the one before it ended.
 func (s *SQLStore) settleWorkerRoundTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -98,25 +116,25 @@ func (s *SQLStore) settleWorkerRoundTx(
 	result api.WorkerResult,
 	mergeStatus api.WorkerMergeStatus,
 	overlayPath, checkpointID, completedAt string,
-) (settlementOutcome, error) {
+) (settledRound, error) {
 	roundRow, err := q.GetWorkerRoundByJob(ctx, jobID)
 	if db.IsNoRows(err) {
-		return settlementOutcome{}, nil
+		return settledRound{}, nil
 	}
 	if err != nil {
-		return settlementOutcome{}, err
+		return settledRound{}, err
 	}
 	w, err := q.GetWorker(ctx, roundRow.WorkerID)
 	if err != nil {
-		return settlementOutcome{}, err
+		return settledRound{}, err
 	}
 	settledRow, err := q.GetWorkerJob(ctx, jobID)
 	if err != nil {
-		return settlementOutcome{}, err
+		return settledRound{}, err
 	}
 	settledTask, err := s.jobs.FromRow(ctx, tx, settledRow)
 	if err != nil {
-		return settlementOutcome{}, err
+		return settledRound{}, err
 	}
 
 	legStatus := ""
@@ -128,7 +146,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 
 	unhandled, err := q.CountWorkerUnhandledResults(ctx, w.ID)
 	if err != nil {
-		return settlementOutcome{}, err
+		return settledRound{}, err
 	}
 
 	var opening workerrecords.OutstandingPage
@@ -136,12 +154,12 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if s.records != nil {
 		opening, err = s.records.Messages.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
 		if err != nil {
-			return settlementOutcome{}, err
+			return settledRound{}, err
 		}
 		if w.StopRequestedAt.Valid && w.StopRequestedSeq.Valid {
 			postStop, err := s.records.Messages.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, w.ID, w.StopRequestedSeq.Int64, 1, workerrecords.MaxFrameInstructionBytes)
 			if err != nil {
-				return settlementOutcome{}, err
+				return settledRound{}, err
 			}
 			postStopCount = len(postStop.Messages)
 		}
@@ -175,7 +193,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 			WorkflowRunID:   settledTask.WorkflowRunID,
 		})
 		if checkErr != nil {
-			return settlementOutcome{}, checkErr
+			return settledRound{}, checkErr
 		}
 		facts.Refusal = refusal
 	}
@@ -189,7 +207,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 			NextRefused:  string(decision.Refused),
 			JobID:        jobID,
 		}); err != nil {
-			return settlementOutcome{}, err
+			return settledRound{}, err
 		}
 		// The coordinator knows how a round it stopped itself ended. A refused
 		// instruction is news to it.
@@ -197,50 +215,61 @@ func (s *SQLStore) settleWorkerRoundTx(
 			if _, err := q.AccountWorkerResultsByJob(ctx, db.AccountWorkerResultsByJobParams{
 				OperationID: "settlement:" + jobID + ":stopped", AccountedAt: db.NullString(completedAt), JobID: jobID,
 			}); err != nil {
-				return settlementOutcome{}, err
+				return settledRound{}, err
 			}
 		}
-		return settlementOutcome{nextRefused: decision.Refused}, nil
+		return settledRound{refused: decision.Refused}, nil
 	}
 
-	nextJobID := NextRoundJobID(jobID)
-	expectedOrdinal := w.NextRoundOrdinal
-
+	next := &nextRound{
+		worker: w, settled: settledTask, startedBy: decision.StartedBy,
+		reviewSubject: strings.TrimSpace(roundRow.ReviewSubjectJson), ordinal: w.NextRoundOrdinal,
+	}
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 		SettledAt:    db.NullString(completedAt),
 		CheckpointID: checkpointID,
-		NextRound:    sql.NullInt64{Int64: expectedOrdinal, Valid: true},
+		NextRound:    sql.NullInt64{Int64: next.ordinal, Valid: true},
 		NextRefused:  "",
 		JobID:        jobID,
 	}); err != nil {
-		return settlementOutcome{}, err
+		return settledRound{}, err
 	}
+	return settledRound{next: next}, nil
+}
 
-	nextTask := buildContinuationTask(settledTask, nextJobID)
+// admitNextRoundTx starts the round that follows a settled one, when one does.
+func (s *SQLStore) admitNextRoundTx(ctx context.Context, tx *sql.Tx, q *db.Queries, round settledRound) (settlementOutcome, error) {
+	next := round.next
+	if next == nil {
+		return settlementOutcome{nextRefused: round.refused}, nil
+	}
+	settledJobID := next.settled.ID
+	nextJobID := NextRoundJobID(settledJobID)
+	nextTask := buildContinuationTask(next.settled, nextJobID)
 	if err := insertTask(ctx, tx, q, nextTask, true); err != nil {
 		return settlementOutcome{}, err
 	}
 
 	hostActor := workerrecords.Actor{
-		SessionID:   w.SessionID,
+		SessionID:   next.worker.SessionID,
 		Role:        workerrecords.RoleHost,
-		PrincipalID: "settlement:" + jobID,
+		PrincipalID: "settlement:" + settledJobID,
 	}
 	var reviewSubject json.RawMessage
-	if strings.TrimSpace(roundRow.ReviewSubjectJson) != "" {
-		reviewSubject = json.RawMessage(roundRow.ReviewSubjectJson)
+	if next.reviewSubject != "" {
+		reviewSubject = json.RawMessage(next.reviewSubject)
 	}
-	receipt, err := s.records.AdmitRoundTx(ctx, tx, hostActor, "settlement:"+jobID, w.ID, workerrecords.RoundSpec{
+	receipt, err := s.records.AdmitRoundTx(ctx, tx, hostActor, "settlement:"+settledJobID, next.worker.ID, workerrecords.RoundSpec{
 		JobID:           nextJobID,
-		StartedBy:       decision.StartedBy,
+		StartedBy:       next.startedBy,
 		ExecutionTarget: string(nextTask.ExecutionTarget),
 		ReviewSubject:   reviewSubject,
 	})
 	if err != nil {
 		return settlementOutcome{}, err
 	}
-	if receipt.Ordinal != expectedOrdinal {
-		return settlementOutcome{}, fmt.Errorf("settlement next round ordinal %d != expected %d", receipt.Ordinal, expectedOrdinal)
+	if receipt.Ordinal != next.ordinal {
+		return settlementOutcome{}, fmt.Errorf("settlement next round ordinal %d != expected %d", receipt.Ordinal, next.ordinal)
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, nextJobID); err != nil {
 		return settlementOutcome{}, err

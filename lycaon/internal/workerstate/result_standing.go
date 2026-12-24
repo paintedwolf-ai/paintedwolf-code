@@ -14,6 +14,11 @@ const (
 	StandingStopped ResultStanding = "stopped"
 )
 
+// ResultStandings lists every standing a finished result can have.
+func ResultStandings() []ResultStanding {
+	return []ResultStanding{StandingContinues, StandingNeedsCoordinator, StandingComplete, StandingStopped}
+}
+
 // CarriesOn reports whether the worker works on by itself, so nothing waits on this result.
 func (s ResultStanding) CarriesOn() bool { return s == StandingContinues }
 

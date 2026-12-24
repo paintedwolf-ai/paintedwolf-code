@@ -234,6 +234,7 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 		Round:          1,
 		SourceRecordID: "res-old",
 		TaskOutcome:    "succeeded",
+		Reason:         "complete",
 	}); err != nil {
 		testutil.FailErr(t, "append old event", err)
 	}
@@ -339,7 +340,7 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 	// 4. First event of job-1 is completion itself (worker_finished -> seq 3) + result_published (seq 4),
 	// then settle watermark ONCE after result_published!
 	if _, err := questionledgers.AppendEventTx(ctx, wtx, questionledgers.EventInput{
-		Kind: "worker_finished", TaskID: "job-1", Round: 1, SourceRecordID: "res-1", TaskOutcome: "succeeded",
+		Kind: "worker_finished", TaskID: "job-1", Round: 1, SourceRecordID: "res-1", TaskOutcome: "succeeded", Reason: "complete",
 	}); err != nil {
 		testutil.FailErr(t, "append worker_finished", err)
 	}
@@ -642,7 +643,7 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	}
 	// Allowed coordination kind #2 (worker_finished) and kind #3 (result_published).
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "job-1", TaskOutcome: "succeeded",
+		Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "job-1", TaskOutcome: "succeeded", Reason: "complete",
 	}); err != nil {
 		testutil.FailErr(t, "append worker_finished", err)
 	}
@@ -787,7 +788,7 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 		testutil.FailErr(t, "complete job-late", err)
 	}
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "worker_finished", TaskID: "job-late", SourceRecordID: "job-late", TaskOutcome: "succeeded",
+		Kind: "worker_finished", TaskID: "job-late", SourceRecordID: "job-late", TaskOutcome: "succeeded", Reason: "complete",
 	}); err != nil {
 		testutil.FailErr(t, "append worker_finished", err)
 	}

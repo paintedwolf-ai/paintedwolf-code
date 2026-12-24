@@ -127,6 +127,14 @@ func optString(s string) *string {
 	return &s
 }
 
+func nullInt64Ptr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Int64
+	return &v
+}
+
 func nullStrPtr(ns sql.NullString) *string {
 	if !ns.Valid {
 		return nil

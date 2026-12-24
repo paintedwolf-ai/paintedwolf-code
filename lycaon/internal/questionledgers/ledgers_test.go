@@ -92,8 +92,11 @@ func TestAppendEventRejectsUnknownKindsBlankSourceAndMismatchedShape(t *testing.
 	}{
 		{"unknown kind", questionledgers.EventInput{Kind: "invented_kind", SourceRecordID: "s1"}},
 		{"blank source_record_id", questionledgers.EventInput{Kind: "notice", TaskID: "job-1"}},
-		{"missing task_outcome on worker_finished", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1"}},
-		{"invalid task_outcome", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1", TaskOutcome: "bogus"}},
+		{"missing task_outcome on worker_finished", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1", Reason: "complete"}},
+		{"invalid task_outcome", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1", TaskOutcome: "bogus", Reason: "complete"}},
+		{"missing reason on worker_finished", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1", TaskOutcome: "succeeded"}},
+		{"invalid reason", questionledgers.EventInput{Kind: "worker_finished", TaskID: "job-1", SourceRecordID: "r1", TaskOutcome: "succeeded", Reason: "bogus"}},
+		{"unexpected reason on notice", questionledgers.EventInput{Kind: "notice", TaskID: "job-1", SourceRecordID: "n1", Reason: "complete"}},
 		{"unexpected task_outcome on notice", questionledgers.EventInput{Kind: "notice", TaskID: "job-1", SourceRecordID: "n1", TaskOutcome: "succeeded"}},
 		{"missing requirement_id on promotion_opened", questionledgers.EventInput{Kind: "promotion_opened", TaskID: "job-1", SourceRecordID: "p1", RequirementState: "open"}},
 		{"unknown worker job topology", questionledgers.EventInput{Kind: "notice", TaskID: "job-missing", SourceRecordID: "n2"}},
@@ -123,6 +126,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetryAfterPrune(t *t
 		Round:          1,
 		SourceRecordID: "res-1",
 		TaskOutcome:    "succeeded",
+		Reason:         "complete",
 	})
 	if err != nil {
 		testutil.FailErr(t, "append ev1", err)
@@ -213,6 +217,7 @@ func TestEventLogAuthoritativeAudienceGaplessSeqAndImmutableRetryAfterPrune(t *t
 		Round:          1,
 		SourceRecordID: "res-1",
 		TaskOutcome:    "succeeded",
+		Reason:         "complete",
 	})
 	if err != nil {
 		testutil.FailErr(t, "retry after prune", err)

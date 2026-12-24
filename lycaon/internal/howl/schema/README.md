@@ -624,7 +624,7 @@ CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id T
 ## records.events
 
 ```sql
-CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, reason TEXT, PRIMARY KEY(epoch,seq));
+CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, worker_id TEXT, round INTEGER, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, reason TEXT, PRIMARY KEY(epoch,seq));
 ```
 
 ## records.requirements

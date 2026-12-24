@@ -79,10 +79,11 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 		args = append(args, kind)
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT vs.seq, vs.visible_epoch, e.kind, e.task_id, e.requirement_id,
+		SELECT vs.seq, vs.visible_epoch, e.kind, e.task_id, r.worker_id, r.ordinal, e.requirement_id,
 		       e.task_outcome, e.requirement_state, e.reason
 		FROM event_log_visible_seq vs
 		JOIN event_log e ON e.global_seq = vs.global_seq
+		LEFT JOIN worker_rounds r ON r.job_id = e.task_id
 		WHERE vs.visible_epoch = ? AND e.epoch = ?
 		  AND e.kind IN (`+db.INPlaceholders(len(allowedKinds))+`)
 		ORDER BY vs.seq ASC`, args...)
@@ -95,8 +96,9 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 	for rows.Next() {
 		var seq int64
 		var epoch, kind string
-		var taskID, reqID, taskOutcome, reqState, reason sql.NullString
-		if err := rows.Scan(&seq, &epoch, &kind, &taskID, &reqID, &taskOutcome, &reqState, &reason); err != nil {
+		var round sql.NullInt64
+		var taskID, workerID, reqID, taskOutcome, reqState, reason sql.NullString
+		if err := rows.Scan(&seq, &epoch, &kind, &taskID, &workerID, &round, &reqID, &taskOutcome, &reqState, &reason); err != nil {
 			return nil, err
 		}
 		if _, ok := questionledgers.LookupEventKind(kind); !ok {
@@ -107,6 +109,8 @@ func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeL
 			Epoch:            epoch,
 			Kind:             kind,
 			TaskId:           nullStrPtr(taskID),
+			WorkerId:         nullStrPtr(workerID),
+			Round:            nullInt64Ptr(round),
 			RequirementId:    nullStrPtr(reqID),
 			TaskOutcome:      nullStrPtr(taskOutcome),
 			RequirementState: nullStrPtr(reqState),

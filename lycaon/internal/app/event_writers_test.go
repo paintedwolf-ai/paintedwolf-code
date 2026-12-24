@@ -246,7 +246,6 @@ func TestEveryOfferedEventKindIsWrittenByItsTransition(t *testing.T) {
 var alwaysNull = map[string]string{
 	"tasks.parent_id":              "worker and scan tasks have no parent task",
 	"tasks.current_attempt":        "only a task that can restart as a new attempt has one",
-	"events.reason":                "no offered kind carries a reason",
 	"requirements.parent_id":       "no offered kind groups other requirements",
 	"requirements.target":          "no offered kind asks for a separate object",
 	"requirements.same_generation": "only a check of an objective compares generations",

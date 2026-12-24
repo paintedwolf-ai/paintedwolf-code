@@ -4,13 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionrelations"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -361,5 +366,149 @@ func TestSettledRoundsEventsPrecedeTheNextRound(t *testing.T) {
 	next, nextSettled := marks(NextRoundJobID("job-1"))
 	if settled <= started || next < settled || nextSettled != 0 {
 		t.Fatalf("round 1 spans events %d to %d and round 2 starts at %d (end %d); want round 2 to start open, at or after round 1's end", started, settled, next, nextSettled)
+	}
+}
+
+// roundEnd is one way the store settles the round of job-1.
+type roundEnd struct {
+	name   string
+	settle func(t *testing.T, f *settlementFixture, claimed *api.WorkerTask) error
+}
+
+// everyRoundEnd crosses what a finished round declares with whether another is
+// refused and whether an instruction waits, and adds the failed and stopped rounds.
+func everyRoundEnd() []roundEnd {
+	ends := []roundEnd{
+		{"failed", func(t *testing.T, f *settlementFixture, claimed *api.WorkerTask) error {
+			_, err := f.q.store.FailJob(t.Context(), claimed, "boom", nil, nil, "", "")
+			return err
+		}},
+		{"stopped", func(t *testing.T, f *settlementFixture, _ *api.WorkerTask) error {
+			f.requestStop(t)
+			f.fence(t)
+			return f.q.FinishCanceled(t.Context(), "job-1", nil)
+		}},
+		{"stopped, then instructed", func(t *testing.T, f *settlementFixture, _ *api.WorkerTask) error {
+			f.requestStop(t)
+			f.fence(t)
+			f.instruct(t, "after-stop", "do this instead")
+			return f.q.FinishCanceled(t.Context(), "job-1", nil)
+		}},
+	}
+	for _, summary := range api.AllWorkerSummaryStatusValues() {
+		if summary == api.WorkerSummaryStatusNeedsDecision {
+			continue // the round is suspended, not settled
+		}
+		for _, leg := range api.AllCompletionLegStatusValues() {
+			for _, refused := range []api.WorkerRoundNextRefused{"", api.WorkerRoundNextRefusedSpendLimit} {
+				for _, instructed := range []bool{false, true} {
+					ends = append(ends, roundEnd{
+						fmt.Sprintf("%s, leg %s, refused %q, instructed %v", summary, leg, refused, instructed),
+						func(t *testing.T, f *settlementFixture, claimed *api.WorkerTask) error {
+							f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+								return refused, nil
+							}
+							if instructed {
+								f.instruct(t, "waiting", "and then this")
+							}
+							_, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+								Status: string(summary), Provenance: api.WorkerResultProvenanceCompleteLeg,
+								CompletionReport: &api.WorkerCompletionReport{LegStatus: leg},
+							}, claimed.ClaimToken, "", false, "", "", "")
+							return err
+						},
+					})
+				}
+			}
+		}
+	}
+	return ends
+}
+
+// roundFinishes reads the finish events the coordinator sees, and what the
+// stored records say the round's result asks of it.
+func (f *settlementFixture) roundFinishes(t *testing.T) ([]recordrelations.EventsRow, workerstate.ResultStanding) {
+	t.Helper()
+	tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	testutil.FailErr(t, "begin read", err)
+	defer func() { _ = tx.Rollback() }()
+	events, err := questionrelations.ReadEvents(t.Context(), questionrelations.ReaderContext{Tx: tx, Reach: recordrelations.Reach{
+		Topology: recordrelations.Topology{SessionID: f.coord.SessionID},
+		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true},
+	}}, recordrelations.Request{Equal: map[string]any{"kind": "worker_finished"}})
+	testutil.FailErr(t, "read finishes", err)
+	standings, err := workeroutcomes.ResultStandings(t.Context(), tx, []string{"job-1"})
+	testutil.FailErr(t, "read standing", err)
+	return events, standings["job-1"]
+}
+
+// A round's finish names its worker and round and says what the stored records
+// say its result asks of the coordinator. The next round starts after it.
+func TestRoundFinishSaysWhatItsResultAsks(t *testing.T) {
+	reached := map[workerstate.ResultStanding]bool{}
+	for _, end := range everyRoundEnd() {
+		t.Run(end.name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+			testutil.FailErr(t, "settle", end.settle(t, f, claimed))
+
+			finishes, standing := f.roundFinishes(t)
+			if len(finishes) != 1 {
+				t.Fatalf("finishes = %+v, want one", finishes)
+			}
+			got := finishes[0]
+			if got.Reason == nil || *got.Reason != string(standing) {
+				t.Fatalf("finish %+v, want reason %q", got, standing)
+			}
+			if got.WorkerId == nil || *got.WorkerId != f.worker.WorkerID || got.Round == nil || *got.Round != 1 {
+				t.Fatalf("finish %+v, want round 1 of %s", got, f.worker.WorkerID)
+			}
+			reached[standing] = true
+
+			var nextStart sql.NullInt64
+			testutil.FailErr(t, "read next round's start", f.db.QueryRowContext(t.Context(),
+				`SELECT MIN(started_seq) FROM task_visible_watermarks WHERE task_id = ? AND visible_epoch = ?`,
+				NextRoundJobID("job-1"), got.Epoch).Scan(&nextStart))
+			if nextStart.Valid != (standing == workerstate.StandingContinues) {
+				t.Fatalf("next round started = %v with reason %q", nextStart.Valid, standing)
+			}
+			if nextStart.Valid && nextStart.Int64 < got.Seq {
+				t.Fatalf("next round starts at %d, before the finish at %d", nextStart.Int64, got.Seq)
+			}
+		})
+	}
+	for _, standing := range workerstate.ResultStandings() {
+		if !reached[standing] {
+			t.Errorf("no round ends with reason %q", standing)
+		}
+	}
+}
+
+// A settlement that does not commit reports no finish.
+func TestRolledBackSettlementReportsNoFinish(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+	_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_next_round BEFORE INSERT ON worker_rounds
+		WHEN NEW.ordinal > 1 BEGIN SELECT RAISE(ABORT, 'no next round'); END`)
+	testutil.FailErr(t, "refuse the next round", err)
+	complete := func() error {
+		_, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
+			Status: string(api.WorkerSummaryStatusPartial), Provenance: api.WorkerResultProvenanceCompleteLeg,
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusPartial},
+		}, claimed.ClaimToken, "", false, "", "", "")
+		return err
+	}
+	if complete() == nil {
+		t.Fatal("settlement committed without its next round")
+	}
+	if finishes, _ := f.roundFinishes(t); len(finishes) != 0 {
+		t.Fatalf("finishes = %+v after a rollback", finishes)
+	}
+
+	_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER refuse_next_round`)
+	testutil.FailErr(t, "allow the next round", err)
+	testutil.FailErr(t, "settle again", complete())
+	if finishes, _ := f.roundFinishes(t); len(finishes) != 1 {
+		t.Fatalf("finishes = %+v, want one", finishes)
 	}
 }

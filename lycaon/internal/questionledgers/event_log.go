@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -619,7 +620,11 @@ func validateEventInput(in *EventInput) (EventKindSpec, error) {
 	} else if in.RequirementState != "" {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: %s does not accept requirement_state", in.Kind)
 	}
-	if !spec.HasReason && in.Reason != "" {
+	if len(spec.Reasons) > 0 {
+		if !slices.Contains(spec.Reasons, in.Reason) {
+			return EventKindSpec{}, fmt.Errorf("questionledgers: %s invalid reason %q", in.Kind, in.Reason)
+		}
+	} else if in.Reason != "" {
 		return EventKindSpec{}, fmt.Errorf("questionledgers: %s does not accept reason", in.Kind)
 	}
 	return spec, nil

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -193,8 +194,13 @@ type EventKindSpec struct {
 	HasRequirementID    bool
 	HasTaskOutcome      bool
 	HasRequirementState bool
-	HasReason           bool
+	Reasons             []string // the closed set the kind requires one of; empty for a kind without a reason
 	IsVerification      bool
+}
+
+// NamesWorker reports whether the kind's task is a round of a worker.
+func (s EventKindSpec) NamesWorker() bool {
+	return s.Audience == AudienceWorkerJob || s.Audience == AudienceWorkerCoordinator
 }
 
 // eventCatalog is the single authoritative catalog of closed event kinds,
@@ -207,6 +213,7 @@ var eventCatalog = map[string]EventKindSpec{
 		Audience:       AudienceWorkerJob,
 		HasTaskID:      true,
 		HasTaskOutcome: true,
+		Reasons:        resultStandingReasons(),
 	},
 	"leg_finished": {
 		Kind:           "leg_finished",
@@ -263,6 +270,16 @@ var eventCatalog = map[string]EventKindSpec{
 		HasTaskID:      true,
 		HasTaskOutcome: true,
 	},
+}
+
+// resultStandingReasons are the reasons of a finished round: what its result
+// asks of its coordinator.
+func resultStandingReasons() []string {
+	var reasons []string
+	for _, standing := range workerstate.ResultStandings() {
+		reasons = append(reasons, string(standing))
+	}
+	return reasons
 }
 
 // LookupEventKind returns the catalog specification for kind.

@@ -139,14 +139,18 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	} else if !db.IsNoRows(decErr) {
 		return false, settlementOutcome{}, decErr
 	}
-	if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, api.WorkerStatusCanceled, result.Status, false, settledMergeStatus(keptCheckpoint, alreadyOrphaned)); err != nil {
-		return false, settlementOutcome{}, err
-	}
 	var mergeStatus api.WorkerMergeStatus
 	if keptCheckpoint != "" {
 		mergeStatus = api.WorkerMergeStatusPending
 	}
-	next, err := s.settleWorkerRoundTx(ctx, tx, q, id, *result, mergeStatus, "", keptCheckpoint, completedAt)
+	round, err := s.settleWorkerRoundTx(ctx, tx, q, id, *result, mergeStatus, "", keptCheckpoint, completedAt)
+	if err != nil {
+		return false, settlementOutcome{}, err
+	}
+	if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, api.WorkerStatusCanceled, result.Status, false, settledMergeStatus(keptCheckpoint, alreadyOrphaned)); err != nil {
+		return false, settlementOutcome{}, err
+	}
+	next, err := s.admitNextRoundTx(ctx, tx, q, round)
 	if err != nil {
 		return false, settlementOutcome{}, err
 	}

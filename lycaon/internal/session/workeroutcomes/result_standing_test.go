@@ -89,9 +89,7 @@ func TestEveryFinishedResultHasOneStanding(t *testing.T) {
 		}
 		seen[got] = true
 	}
-	for _, standing := range []workerstate.ResultStanding{
-		workerstate.StandingContinues, workerstate.StandingNeedsCoordinator, workerstate.StandingComplete, workerstate.StandingStopped,
-	} {
+	for _, standing := range workerstate.ResultStandings() {
 		if !seen[standing] {
 			t.Fatalf("no finished job has standing %q", standing)
 		}

@@ -123,7 +123,8 @@ func eventKinds() []sqlshape.KindSpec {
 		spec := sqlshape.KindSpec{Kind: kind}
 		for column, filled := range map[string]bool{
 			"task_id": event.HasTaskID, "requirement_id": event.HasRequirementID, "task_outcome": event.HasTaskOutcome,
-			"requirement_state": event.HasRequirementState, "reason": event.HasReason,
+			"requirement_state": event.HasRequirementState, "reason": len(event.Reasons) > 0,
+			"worker_id": event.NamesWorker(), "round": event.NamesWorker(),
 		} {
 			if !filled {
 				spec.InapplicableColumns = append(spec.InapplicableColumns, column)
