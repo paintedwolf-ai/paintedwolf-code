@@ -59,8 +59,7 @@ func Zone(name string) (string, *time.Location, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("unknown time zone %q", name)
 	}
-	name := loc.String()
-	return name, loc, nil
+	return loc.String(), loc, nil
 }
 
 // A calendar minute is numbered by its wall-clock time in its zone, so numbers
