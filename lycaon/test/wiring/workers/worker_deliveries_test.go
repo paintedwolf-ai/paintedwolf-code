@@ -33,6 +33,14 @@ func (f *workerFlow) settledReport(name string) api.WorkerResult {
 	return out
 }
 
+// deliveredSource is the workspace content that the worker's round delivered.
+func (f *workerFlow) deliveredSource(name string) (revision, rootDigest string) {
+	f.t.Helper()
+	testutil.FailErr(f.t, "read delivery of "+name, f.h.DB.QueryRowContext(f.ctx,
+		`SELECT source_revision, source_root_digest FROM worker_deliveries WHERE job_id = ?`, f.worker(name).Rounds[0].JobID).Scan(&revision, &rootDigest))
+	return revision, rootDigest
+}
+
 func (f *workerFlow) toolResults(name string) []*api.ToolResult {
 	f.t.Helper()
 	task, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, f.worker(name).Rounds[0].JobID)
@@ -74,6 +82,11 @@ func TestADeliveredRowIsTheToolsResult(t *testing.T) {
 				}
 				if byRow.CompletionReport == nil || byRow.CompletionReport.Brief != "Read main" {
 					t.Errorf("row delivered %+v", byRow.CompletionReport)
+				}
+				for _, name := range []string{tool, row} {
+					if revision, root := f.deliveredSource(name); revision == "" || root == "" {
+						t.Errorf("%s delivered unnamed source %q in %q", name, revision, root)
+					}
 				}
 				if got := f.toolResults(row); len(got) != 1 {
 					t.Errorf("the round made %d calls, want the delivery alone", len(got))
