@@ -2,6 +2,7 @@ package detectionpack
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
