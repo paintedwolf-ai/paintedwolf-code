@@ -25,6 +25,54 @@ const (
 	staleSeedDetachWithoutReopen
 )
 
+type staleSeedReattachFixture struct {
+	t             *testing.T
+	sink          *recordingSourceSink
+	watch         *Watch
+	proj          *project.Project
+	targetProj    *project.Project
+	partialDetach bool
+	rootA         string
+	rootB         string
+	liveA         repochange.WatchCoverage
+	liveADTO      wire.SourceWatchCoverage
+	degradedA     repochange.WatchCoverage
+	degradedADTO  wire.SourceWatchCoverage
+	liveBDTO      wire.SourceWatchCoverage
+	covMu         sync.Mutex
+	covByRoot     map[string]repochange.WatchCoverage
+	finishSeed    func()
+	oldState      *projectWatchCoverage
+	oldGen        uint64
+	eventsCount   int
+}
+
+func (f *staleSeedReattachFixture) setCov(root string, c repochange.WatchCoverage) {
+	f.covMu.Lock()
+	defer f.covMu.Unlock()
+	f.covByRoot[root] = c
+}
+
+func (f *staleSeedReattachFixture) getCov(root string) repochange.WatchCoverage {
+	f.covMu.Lock()
+	defer f.covMu.Unlock()
+	return f.covByRoot[root]
+}
+
+func (f *staleSeedReattachFixture) requireDelta(wantDelta int) {
+	f.t.Helper()
+	f.eventsCount = requireResyncEventDelta(
+		f.t, f.sink, f.eventsCount, wantDelta, f.proj.ID, f.targetProj.WorkspaceID(),
+	)
+}
+
+func (f *staleSeedReattachFixture) requireRetainedRootB(roots map[string]wire.SourceWatchCoverage) {
+	f.t.Helper()
+	if f.partialDetach {
+		requireRootCoverage(f.t, roots, f.rootB, f.liveBDTO)
+	}
+}
+
 func watchCoverageSnapshot(w *Watch, projectID string) (*projectWatchCoverage, uint64, map[string]wire.SourceWatchCoverage) {
 	w.sourceWatchMu.Lock()
 	defer w.sourceWatchMu.Unlock()
@@ -72,25 +120,257 @@ func requireRootAbsent(t *testing.T, roots map[string]wire.SourceWatchCoverage, 
 	}
 }
 
-func verifyFollowUpLiveTransition(
-	t *testing.T,
-	watch *Watch,
-	sink *recordingSourceSink,
-	targetProj *project.Project,
-	rootA string,
-	liveA repochange.WatchCoverage,
-	setCov func(string, repochange.WatchCoverage),
-	truncated int,
-	eventsCount int,
-) int {
+func newStaleSeedReattachFixture(t *testing.T, partialDetach bool) *staleSeedReattachFixture {
 	t.Helper()
-	followUp := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: truncated, WatchLimit: true}
-	setCov(rootA, followUp)
-	publishWatchCoverageForTest(t.Context(), watch, targetProj)
-	eventsCount = requireResyncEventDelta(t, sink, eventsCount, 1, targetProj.ID, targetProj.WorkspaceID())
-	setCov(rootA, liveA)
-	publishWatchCoverageForTest(t.Context(), watch, targetProj)
-	return requireResyncEventDelta(t, sink, eventsCount, 1, targetProj.ID, targetProj.WorkspaceID())
+	f := &staleSeedReattachFixture{
+		t:             t,
+		sink:          &recordingSourceSink{},
+		partialDetach: partialDetach,
+		covByRoot:     map[string]repochange.WatchCoverage{},
+	}
+	t.Cleanup(sourcefeed.Bind(f.sink))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var pauseOnce sync.Once
+	server := newSourceHandlerFixture(t, func(d *Deps) {
+		d.SourceInventory = &countingInventory{}
+		d.WatchNeedsSeed = func(string) bool { return true }
+		d.CatalogSnapshot = func(ctx context.Context, _ string, _ []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
+			pauseOnce.Do(func() {
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			})
+			return sourcecatalog.Snapshot{}, nil
+		}
+	})
+	f.watch = server.Watch
+	f.watch.CoverageForRoot = f.getCov
+
+	proj, err := projecttest.CreateWithRoot(t.Context(), f.watch.ProjectRegistry, linkedRoot(t))
+	testutil.FailErr(t, "create project", err)
+	f.proj = proj
+	f.targetProj = proj
+	f.rootA = proj.Roots[0].Path
+	f.liveA = repochange.WatchCoverage{Root: f.rootA, Watching: true, Complete: true}
+	f.liveADTO = SourceWatchCoverageDTO(f.liveA)
+	f.degradedA = repochange.WatchCoverage{Root: f.rootA, Watching: true, Truncated: 56, WatchLimit: true}
+	f.degradedADTO = SourceWatchCoverageDTO(f.degradedA)
+	f.setCov(f.rootA, f.liveA)
+
+	if partialDetach {
+		rootB, err := project.ResolveExistingDir(t.TempDir())
+		testutil.FailErr(t, "resolve root B", err)
+		liveB := repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true}
+		f.rootB = rootB
+		f.liveBDTO = SourceWatchCoverageDTO(liveB)
+		f.setCov(rootB, liveB)
+		projWithTwo := *proj
+		projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)
+		projWithTwo.Roots = append(projWithTwo.Roots, project.Root{ID: "root-b", Path: rootB})
+		f.targetProj = &projWithTwo
+	}
+
+	// Bind first so first-bind resync is separated from coverage notifications.
+	bindCoverageFixture(t, f.watch, f.targetProj)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "stop watch", f.watch.StopProjectWatch(context.Background(), f.proj.ID))
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.watch.ensureWorkspaceWatch(t.Context(), f.targetProj)
+	}()
+	f.finishSeed = sync.OnceFunc(func() {
+		close(release)
+		<-done
+	})
+	// Register after StopProjectWatch so LIFO cleanup releases and joins any
+	// parked snapshot before tearing down watches even if setup fails early.
+	t.Cleanup(f.finishSeed)
+
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("watch returned without entering CatalogSnapshot")
+	}
+
+	f.requireDelta(0)
+	oldState, oldGen, oldRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	if oldState == nil {
+		t.Fatal("expected initial watch coverage state to be bound")
+	}
+	f.oldState = oldState
+	f.oldGen = oldGen
+	requireRootCoverage(t, oldRoots, f.rootA, f.liveADTO)
+	f.requireRetainedRootB(oldRoots)
+	return f
+}
+
+func (f *staleSeedReattachFixture) detachMidSeed() {
+	f.t.Helper()
+	if f.partialDetach {
+		onlyB := *f.proj
+		onlyB.Roots = []project.Root{{ID: "root-b", Path: f.rootB}}
+		testutil.FailErr(f.t, "partial detach rootA mid-seed", f.watch.RebindProjectWatch(f.t.Context(), &onlyB))
+		detachedState, detachedGen, detachedRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+		if detachedState != f.oldState {
+			f.t.Fatal("partial detach replaced project coverage state instead of retaining it")
+		}
+		if detachedGen <= f.oldGen {
+			f.t.Fatalf("partial detach generation=%d, want > %d", detachedGen, f.oldGen)
+		}
+		requireRootAbsent(f.t, detachedRoots, f.rootA)
+		f.requireRetainedRootB(detachedRoots)
+		return
+	}
+	detached := &project.Project{ID: f.proj.ID, Roots: nil}
+	testutil.FailErr(f.t, "detach rootA mid-seed", f.watch.RebindProjectWatch(f.t.Context(), detached))
+	if detachedState, _, _ := watchCoverageSnapshot(f.watch, f.proj.ID); detachedState != nil {
+		f.t.Fatal("full detach retained project coverage state")
+	}
+}
+
+func (f *staleSeedReattachFixture) reattachAndPublishDegraded(failDelivery bool) map[string]wire.SourceWatchCoverage {
+	f.t.Helper()
+	// Reattach the original generated root and exercise replacement coverage
+	// directly through the production publication path before releasing the stale seed.
+	bindCoverageFixture(f.t, f.watch, f.targetProj)
+	f.setCov(f.rootA, f.degradedA)
+	if failDelivery {
+		f.sink.setHook(func(context.Context, wire.SourceChangesEvent) error {
+			return errors.New("transient replacement delivery failure")
+		})
+	}
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+
+	newState, newGen, newRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	if f.partialDetach {
+		if newState != f.oldState {
+			f.t.Fatal("partial reattach replaced retained coverage state")
+		}
+		if newGen <= f.oldGen {
+			f.t.Fatalf("partial reattach generation=%d, want > %d", newGen, f.oldGen)
+		}
+		f.requireRetainedRootB(newRoots)
+	} else if newState == nil || newState == f.oldState {
+		f.t.Fatal("full reattach did not bind a new coverage state identity")
+	}
+	return newRoots
+}
+
+func (f *staleSeedReattachFixture) verifyDetachWithoutReopen() {
+	f.t.Helper()
+	f.setCov(f.rootA, f.degradedA)
+	f.finishSeed()
+	f.requireDelta(0)
+	requireDetachedCoverage(f.t, f.watch, f.proj.ID, f.rootA, f.rootB)
+	if f.partialDetach {
+		_, _, roots := watchCoverageSnapshot(f.watch, f.proj.ID)
+		f.requireRetainedRootB(roots)
+	}
+}
+
+func (f *staleSeedReattachFixture) verifyFailedDeliveryRetry() {
+	f.t.Helper()
+	newRoots := f.reattachAndPublishDegraded(true)
+	f.requireDelta(0)
+	requireRootAbsent(f.t, newRoots, f.rootA)
+
+	// Permit delivery before releasing the stale seed so an obsolete check
+	// would visibly consume the replacement's pending retry.
+	f.sink.setHook(nil)
+	f.finishSeed()
+	f.requireDelta(0)
+	_, _, afterStaleRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	requireRootAbsent(f.t, afterStaleRoots, f.rootA)
+	f.requireRetainedRootB(afterStaleRoots)
+
+	// Explicitly drive the replacement retry, then confirm live recovery.
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(1)
+	_, _, afterRetryRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	requireRootCoverage(f.t, afterRetryRoots, f.rootA, f.degradedADTO)
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(0)
+
+	f.setCov(f.rootA, f.liveA)
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(1)
+}
+
+func (f *staleSeedReattachFixture) verifyPendingRecovery() {
+	f.t.Helper()
+	newRoots := f.reattachAndPublishDegraded(false)
+	f.requireDelta(1)
+	requireRootCoverage(f.t, newRoots, f.rootA, f.degradedADTO)
+
+	// Move rootA to live before the stale seed returns, without publishing yet.
+	f.setCov(f.rootA, f.liveA)
+	f.finishSeed()
+	f.requireDelta(0)
+	_, _, afterStaleRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	requireRootCoverage(f.t, afterStaleRoots, f.rootA, f.degradedADTO)
+	f.requireRetainedRootB(afterStaleRoots)
+
+	// Explicitly drive current recovery, then assert via a subsequent live change.
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(1)
+	_, _, recoveredRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	requireRootCoverage(f.t, recoveredRoots, f.rootA, f.liveADTO)
+	f.verifyFollowUpLiveTransition(7)
+}
+
+func (f *staleSeedReattachFixture) verifyCommittedRecovery() {
+	f.t.Helper()
+	newRoots := f.reattachAndPublishDegraded(false)
+	f.requireDelta(1)
+	requireRootCoverage(f.t, newRoots, f.rootA, f.degradedADTO)
+
+	// Commit current recovery first, then release stale seed and require no duplicate.
+	f.setCov(f.rootA, f.liveA)
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(1)
+	_, _, recoveredRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	requireRootCoverage(f.t, recoveredRoots, f.rootA, f.liveADTO)
+
+	f.finishSeed()
+	f.requireDelta(0)
+	_, _, afterStaleRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	requireRootCoverage(f.t, afterStaleRoots, f.rootA, f.liveADTO)
+	f.requireRetainedRootB(afterStaleRoots)
+	f.verifyFollowUpLiveTransition(9)
+}
+
+func (f *staleSeedReattachFixture) verifyFollowUpLiveTransition(truncated int) {
+	f.t.Helper()
+	followUp := repochange.WatchCoverage{Root: f.rootA, Watching: true, Truncated: truncated, WatchLimit: true}
+	f.setCov(f.rootA, followUp)
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(1)
+	f.setCov(f.rootA, f.liveA)
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(1)
+}
+
+func (f *staleSeedReattachFixture) verifyFinalLiveAndDrain() {
+	f.t.Helper()
+	_, _, finalRoots := watchCoverageSnapshot(f.watch, f.proj.ID)
+	requireRootCoverage(f.t, finalRoots, f.rootA, f.liveADTO)
+	f.requireRetainedRootB(finalRoots)
+	publishWatchCoverageForTest(f.t.Context(), f.watch, f.targetProj)
+	f.requireDelta(0)
+	f.drain()
+}
+
+func (f *staleSeedReattachFixture) drain() {
+	f.t.Helper()
+	f.watch.background.Wait(f.t.Context())
+	testutil.FailErr(f.t, "drain watch workers", f.watch.Wait(f.t.Context()))
 }
 
 func TestWatchCoverageStaleSeedIgnoredAfterReattachBeforeReturn(t *testing.T) {
@@ -118,239 +398,21 @@ func TestWatchCoverageStaleSeedIgnoredAfterReattachBeforeReturn(t *testing.T) {
 
 func runStaleSeedReattachCase(t *testing.T, partialDetach bool, mode staleSeedReattachMode) {
 	t.Helper()
-	sink := &recordingSourceSink{}
-	t.Cleanup(sourcefeed.Bind(sink))
-
-	var covMu sync.Mutex
-	covByRoot := map[string]repochange.WatchCoverage{}
-	setCov := func(root string, c repochange.WatchCoverage) {
-		covMu.Lock()
-		defer covMu.Unlock()
-		covByRoot[root] = c
-	}
-	getCov := func(root string) repochange.WatchCoverage {
-		covMu.Lock()
-		defer covMu.Unlock()
-		return covByRoot[root]
-	}
-
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var pauseOnce sync.Once
-
-	server := newSourceHandlerFixture(t, func(d *Deps) {
-		d.SourceInventory = &countingInventory{}
-		d.WatchNeedsSeed = func(string) bool { return true }
-		d.CatalogSnapshot = func(ctx context.Context, _ string, _ []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
-			pauseOnce.Do(func() {
-				close(entered)
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-			})
-			return sourcecatalog.Snapshot{}, nil
-		}
-	})
-	server.Watch.CoverageForRoot = getCov
-
-	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
-	testutil.FailErr(t, "create project", err)
-	rootA := proj.Roots[0].Path
-	liveA := repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true}
-	liveADTO := SourceWatchCoverageDTO(liveA)
-	degradedA := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 56, WatchLimit: true}
-	degradedADTO := SourceWatchCoverageDTO(degradedA)
-	setCov(rootA, liveA)
-
-	var rootB string
-	var liveBDTO wire.SourceWatchCoverage
-	targetProj := proj
-	if partialDetach {
-		rootB, err = project.ResolveExistingDir(t.TempDir())
-		testutil.FailErr(t, "resolve root B", err)
-		liveB := repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true}
-		liveBDTO = SourceWatchCoverageDTO(liveB)
-		setCov(rootB, liveB)
-		projWithTwo := *proj
-		projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)
-		projWithTwo.Roots = append(projWithTwo.Roots, project.Root{ID: "root-b", Path: rootB})
-		targetProj = &projWithTwo
-	}
-
-	// Bind first so first-bind resync is separated from coverage notifications.
-	bindCoverageFixture(t, server.Watch, targetProj)
-	t.Cleanup(func() {
-		testutil.FailErr(t, "stop watch", server.Watch.StopProjectWatch(context.Background(), proj.ID))
-	})
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		server.Watch.ensureWorkspaceWatch(t.Context(), targetProj)
-	}()
-	finishSeed := sync.OnceFunc(func() {
-		close(release)
-		<-done
-	})
-	defer finishSeed()
-
-	select {
-	case <-entered:
-	case <-done:
-		t.Fatal("watch returned without entering CatalogSnapshot")
-	}
-
-	eventsCount := requireResyncEventDelta(t, sink, 0, 0, proj.ID, targetProj.WorkspaceID())
-	oldState, oldGen, oldRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-	if oldState == nil {
-		t.Fatal("expected initial watch coverage state to be bound")
-	}
-	requireRootCoverage(t, oldRoots, rootA, liveADTO)
-	if partialDetach {
-		requireRootCoverage(t, oldRoots, rootB, liveBDTO)
-	}
-
-	// Detach rootA while the original CatalogSnapshot is still blocked.
-	if partialDetach {
-		onlyB := *proj
-		onlyB.Roots = []project.Root{{ID: "root-b", Path: rootB}}
-		testutil.FailErr(t, "partial detach rootA mid-seed", server.Watch.RebindProjectWatch(t.Context(), &onlyB))
-		detachedState, detachedGen, detachedRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-		if detachedState != oldState {
-			t.Fatal("partial detach replaced project coverage state instead of retaining it")
-		}
-		if detachedGen <= oldGen {
-			t.Fatalf("partial detach generation=%d, want > %d", detachedGen, oldGen)
-		}
-		requireRootAbsent(t, detachedRoots, rootA)
-		requireRootCoverage(t, detachedRoots, rootB, liveBDTO)
-	} else {
-		detached := &project.Project{ID: proj.ID, Roots: nil}
-		testutil.FailErr(t, "detach rootA mid-seed", server.Watch.RebindProjectWatch(t.Context(), detached))
-		if detachedState, _, _ := watchCoverageSnapshot(server.Watch, proj.ID); detachedState != nil {
-			t.Fatal("full detach retained project coverage state")
-		}
-	}
-
-	if mode == staleSeedDetachWithoutReopen {
-		setCov(rootA, degradedA)
-		finishSeed()
-		requireResyncEventDelta(t, sink, eventsCount, 0, proj.ID, targetProj.WorkspaceID())
-		requireDetachedCoverage(t, server.Watch, proj.ID, rootA, rootB)
-		if partialDetach {
-			_, _, roots := watchCoverageSnapshot(server.Watch, proj.ID)
-			requireRootCoverage(t, roots, rootB, liveBDTO)
-		}
-		server.Watch.background.Wait(t.Context())
-		testutil.FailErr(t, "drain watch after detach control", server.Watch.Wait(t.Context()))
-		return
-	}
-
-	// Reattach the original generated root and exercise replacement coverage
-	// directly through the production publication path before releasing the stale seed.
-	bindCoverageFixture(t, server.Watch, targetProj)
-	setCov(rootA, degradedA)
-	if mode == staleSeedFailedDeliveryRetry {
-		sink.setHook(func(context.Context, wire.SourceChangesEvent) error {
-			return errors.New("transient replacement delivery failure")
-		})
-	}
-	publishWatchCoverageForTest(t.Context(), server.Watch, targetProj)
-
-	newState, newGen, newRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-	if partialDetach {
-		if newState != oldState {
-			t.Fatal("partial reattach replaced retained coverage state")
-		}
-		if newGen <= oldGen {
-			t.Fatalf("partial reattach generation=%d, want > %d", newGen, oldGen)
-		}
-		requireRootCoverage(t, newRoots, rootB, liveBDTO)
-	} else if newState == nil || newState == oldState {
-		t.Fatal("full reattach did not bind a new coverage state identity")
-	}
+	f := newStaleSeedReattachFixture(t, partialDetach)
+	f.detachMidSeed()
 
 	switch mode {
 	case staleSeedFailedDeliveryRetry:
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 0, proj.ID, targetProj.WorkspaceID())
-		requireRootAbsent(t, newRoots, rootA)
-
-		// Permit delivery before releasing the stale seed so an obsolete check
-		// would visibly consume the replacement's pending retry.
-		sink.setHook(nil)
-		finishSeed()
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 0, proj.ID, targetProj.WorkspaceID())
-		_, _, afterStaleRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-		requireRootAbsent(t, afterStaleRoots, rootA)
-		if partialDetach {
-			requireRootCoverage(t, afterStaleRoots, rootB, liveBDTO)
-		}
-
-		// Explicitly drive the replacement retry, then confirm live recovery.
-		publishWatchCoverageForTest(t.Context(), server.Watch, targetProj)
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 1, proj.ID, targetProj.WorkspaceID())
-		_, _, afterRetryRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-		requireRootCoverage(t, afterRetryRoots, rootA, degradedADTO)
-		publishWatchCoverageForTest(t.Context(), server.Watch, targetProj)
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 0, proj.ID, targetProj.WorkspaceID())
-
-		setCov(rootA, liveA)
-		publishWatchCoverageForTest(t.Context(), server.Watch, targetProj)
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 1, proj.ID, targetProj.WorkspaceID())
-
+		f.verifyFailedDeliveryRetry()
+		f.verifyFinalLiveAndDrain()
 	case staleSeedPendingRecovery:
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 1, proj.ID, targetProj.WorkspaceID())
-		requireRootCoverage(t, newRoots, rootA, degradedADTO)
-
-		// Move rootA to live before the stale seed returns, without publishing yet.
-		setCov(rootA, liveA)
-		finishSeed()
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 0, proj.ID, targetProj.WorkspaceID())
-		_, _, afterStaleRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-		requireRootCoverage(t, afterStaleRoots, rootA, degradedADTO)
-		if partialDetach {
-			requireRootCoverage(t, afterStaleRoots, rootB, liveBDTO)
-		}
-
-		// Explicitly drive current recovery, then assert via a subsequent live change.
-		publishWatchCoverageForTest(t.Context(), server.Watch, targetProj)
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 1, proj.ID, targetProj.WorkspaceID())
-		_, _, recoveredRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-		requireRootCoverage(t, recoveredRoots, rootA, liveADTO)
-
-		eventsCount = verifyFollowUpLiveTransition(t, server.Watch, sink, targetProj, rootA, liveA, setCov, 7, eventsCount)
-
+		f.verifyPendingRecovery()
+		f.verifyFinalLiveAndDrain()
 	case staleSeedCommittedRecovery:
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 1, proj.ID, targetProj.WorkspaceID())
-		requireRootCoverage(t, newRoots, rootA, degradedADTO)
-
-		// Commit current recovery first, then release stale seed and require no duplicate.
-		setCov(rootA, liveA)
-		publishWatchCoverageForTest(t.Context(), server.Watch, targetProj)
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 1, proj.ID, targetProj.WorkspaceID())
-		_, _, recoveredRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-		requireRootCoverage(t, recoveredRoots, rootA, liveADTO)
-
-		finishSeed()
-		eventsCount = requireResyncEventDelta(t, sink, eventsCount, 0, proj.ID, targetProj.WorkspaceID())
-		_, _, afterStaleRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-		requireRootCoverage(t, afterStaleRoots, rootA, liveADTO)
-		if partialDetach {
-			requireRootCoverage(t, afterStaleRoots, rootB, liveBDTO)
-		}
-
-		eventsCount = verifyFollowUpLiveTransition(t, server.Watch, sink, targetProj, rootA, liveA, setCov, 9, eventsCount)
+		f.verifyCommittedRecovery()
+		f.verifyFinalLiveAndDrain()
+	case staleSeedDetachWithoutReopen:
+		f.verifyDetachWithoutReopen()
+		f.drain()
 	}
-
-	_, _, finalRoots := watchCoverageSnapshot(server.Watch, proj.ID)
-	requireRootCoverage(t, finalRoots, rootA, liveADTO)
-	if partialDetach {
-		requireRootCoverage(t, finalRoots, rootB, liveBDTO)
-	}
-	publishWatchCoverageForTest(t.Context(), server.Watch, targetProj)
-	requireResyncEventDelta(t, sink, eventsCount, 0, proj.ID, targetProj.WorkspaceID())
-
-	server.Watch.background.Wait(t.Context())
-	testutil.FailErr(t, "drain watch workers", server.Watch.Wait(t.Context()))
 }
