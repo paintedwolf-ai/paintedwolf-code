@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func contentSHA256Hex(data []byte) string {
@@ -31,7 +33,7 @@ type persistedRows struct {
 	osRoot   *os.Root
 	opener   *rootFileOpener
 	stampOf  func(os.FileInfo) FileStamp
-	floorOf  func(*os.File) (int64, bool)
+	floorOf  func(*os.File) ChangeFloor
 	maxBytes int64
 }
 
@@ -86,20 +88,19 @@ func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fil
 		return verdict{}
 	}
 	defer func() { _ = file.Close() }()
-	floor, known := p.floorOf(file)
+	floor := p.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil || !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return verdict{}
 	}
-	stamp := p.stampOf(openedInfo)
-	if FormatRevisionKey(openedInfo, stamp) != rec.revisionKey {
+	if FormatRevisionKey(openedInfo, p.stampOf(openedInfo)) != rec.revisionKey {
 		return verdict{}
 	}
 	data, err := readFileBounded(file, openedInfo.Size(), p.maxBytes)
 	if err != nil || contentSHA256Hex(data) != rec.contentSHA256 {
 		return verdict{}
 	}
-	return verdict{reuse: true, settles: settledBy(stamp, floor, known)}
+	return verdict{reuse: true, settles: floor.Settles(fspath.ObserveFile(openedInfo))}
 }
 
 // checkAll checks files[i] against recs[i] with bounded concurrency, stopping

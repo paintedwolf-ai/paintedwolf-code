@@ -2,7 +2,6 @@
 package sourceparse
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -55,7 +54,7 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 	if err != nil {
 		return graph.Syntax{}, err
 	}
-	return p.regions(ctx, src, r, listed, nil)
+	return p.regions(ctx, src, r, listed)
 }
 
 // Scope coalesces overlapping parses for readers sharing an authorized scope.
@@ -104,9 +103,6 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	}
 	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
 		return err
-	}
-	if name == "yaml" && yamlLostScalar(out.Nodes, src) {
-		out.Malformed = true
 	}
 	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
 	for _, d := range facts.Definitions {
@@ -176,25 +172,4 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx))
 	}
 	return nil
-}
-
-// The grammar normalizes recovered documents into apparently clean plain
-// scalars. A single terminal must account for the scalar's entire payload.
-func yamlLostScalar(nodes []graph.Node, src []byte) bool {
-	for i, n := range nodes {
-		if n.Kind != "plain_scalar" || i+1 >= len(nodes) || nodes[i+1].Parent != i {
-			continue
-		}
-		terminal := nodes[i+1]
-		if i+2 < len(nodes) && nodes[i+2].Parent == i {
-			continue
-		}
-		if n.Start < 0 || n.Start > terminal.Start || terminal.Start > terminal.End || terminal.End > n.End || n.End > len(src) {
-			return true
-		}
-		if len(bytes.TrimSpace(src[n.Start:terminal.Start])) != 0 || len(bytes.TrimSpace(src[terminal.End:n.End])) != 0 {
-			return true
-		}
-	}
-	return false
 }
