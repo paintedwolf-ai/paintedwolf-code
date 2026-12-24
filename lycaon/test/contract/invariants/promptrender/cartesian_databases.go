@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -61,13 +62,14 @@ type databaseProjection struct {
 	revision, profile            string
 	mode                         api.SessionMode
 	command, query, save, folder bool
+	attached                     bool
 }
 
 func databaseCellCount() int { return len(databaseTopologies) }
 func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEngine, label, revision string, mode api.SessionMode, auth hoststate.TurnAuthority, cache *hoststate.RenderCache, sum *CartesianSummary) error {
 	read := auth.Reach.Status("command") == toolreach.Callable && auth.Reach.AcceptsField("command", "command") && auth.Reach.ProgramMode("sqlite3", "query")
 	save := read && mode != api.SessionModeAsk && auth.Reach.ProgramMode("sqlite3", "session")
-	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code")}
+	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code"), auth.Reader.RootCount() > 0}
 	if sum.databaseProjections == nil {
 		sum.databaseProjections = map[databaseProjection]bool{}
 	}
@@ -128,6 +130,18 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 			return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
 		}
 		vars := map[string]any{"root_count": len(rows), "profile_has_command": auth.Reader.Held()["command"]}
+		// A reader without a folder has no folder rows to explain.
+		if len(rows) == 0 || pk.attached {
+			facts, err := prompts.Vars(auth.Reader, map[string]any{"workspace_roots": rows})
+			if err != nil {
+				return err
+			}
+			for _, name := range []string{"databases", "records_database", "can_read"} {
+				if fact, ok := facts[name]; ok {
+					vars[name] = fact
+				}
+			}
+		}
 		prompts.SetWorkspaceRootRows(vars, projected, omitted)
 		key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
 		rendered, reused, err := cache.RenderOrReuse(key, func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })
@@ -172,7 +186,11 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		if err := checkPythonFolder(rendered, folderKey); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
-		if err := checkDatabasePrograms(rendered, roots, read, !first); err != nil {
+		listed, index := roots, !first
+		if records, ok := vars["records_database"].(prompts.RecordsClaim); ok && records.Index {
+			listed, index = []databaseAxis{{"records", "db", workspace.RecordsName, records.Operand, false, false}}, true
+		}
+		if err := checkDatabasePrograms(rendered, listed, read, index); err != nil {
 			return fmt.Errorf("database commands %s axis %d: %w", label, axis, err)
 		}
 		if n := len(pythonPrograms(rendered)); n != 0 {

@@ -68,10 +68,11 @@ type RecordsClaim struct {
 	Subjects []string
 }
 
-// DatabasesClaim says what the listed databases hold for this reader, for the
-// explanation below them. Python reports that the help on opening them can run.
+// DatabasesClaim selects the explanation below the listed databases. Folders
+// reports a folder's database among them, Python that the help on opening them
+// can run.
 type DatabasesClaim struct {
-	Folders, Records, Several, Python bool
+	Folders, Python bool
 }
 
 // PythonDatabase carries independent string literals for an environment key and a path component.
@@ -150,20 +151,16 @@ func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
 // databasesClaim describes the databases listed for reader, or nothing when none
 // is. Python opens them only where a folder is attached.
 func databasesClaim(reader Reader, folders []map[string]any, records bool) *DatabasesClaim {
-	listed := 0
-	for _, row := range folders {
-		if _, ok := row["database"].(DatabaseClaim); ok {
-			listed++
-		}
-	}
-	if listed == 0 && !records {
+	listed := slices.ContainsFunc(folders, func(row map[string]any) bool {
+		_, ok := row["database"].(DatabaseClaim)
+		return ok
+	})
+	if !listed && !records {
 		return nil
 	}
 	return &DatabasesClaim{
-		Folders: listed > 0,
-		Records: records,
-		Several: listed > 1 || listed == 1 && records,
-		Python: listed > 0 && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
+		Folders: listed,
+		Python: listed && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
 			toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "module"),
 	}
 }

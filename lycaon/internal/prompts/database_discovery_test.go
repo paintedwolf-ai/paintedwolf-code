@@ -52,6 +52,16 @@ func TestDatabaseRowTokenBudget(t *testing.T) {
 				}
 				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 				testutil.FailErr(t, "workspace", err)
+				// The explanation is shared by all rows; this budget is one row's.
+				if bound {
+					explained, err := engine.Render(ctx, "partials/database-standing.md", vars)
+					testutil.FailErr(t, "explanation", err)
+					row, rest, found := strings.Cut(text, strings.TrimSpace(explained))
+					if !found {
+						t.Fatal("the bound row has no explanation")
+					}
+					text = row + rest
+				}
 				// The row must never consume the first word of the following block.
 				address, err := engine.Render(ctx, "partials/multi-root-addressing.md", vars)
 				testutil.FailErr(t, "addressing", err)
