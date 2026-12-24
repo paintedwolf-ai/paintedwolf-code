@@ -120,8 +120,7 @@ func (r *Output) recordSettled(ctx context.Context, proc *Process) {
 	end.Signal, end.At = proc.exitSignal, proc.finishedAt
 	confinement := proc.confinementLocked()
 	r.jobs.mu.Unlock()
-	refusals := confinement.SettledRefusals(ctx)
-	end.Refusals = len(refusals.Refusals) + refusals.Omitted
+	end.Refusals = confinement.SettledRefusals(ctx).Counted()
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}

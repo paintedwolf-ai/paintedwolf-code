@@ -6669,7 +6669,7 @@ CREATE TABLE IF NOT EXISTS process_runs (
     CHECK (outcome IS NOT NULL OR (reason IS NULL AND failure IS NULL AND exit_code IS NULL AND signal IS NULL)),
     -- Nobody saw a lost run end.
     CHECK ((ended_at IS NOT NULL) = (outcome IS NOT NULL AND outcome != 'lost')),
-    CHECK ((refusals IS NOT NULL) = (ended_at IS NOT NULL))
+    CHECK (refusals IS NULL OR ended_at IS NOT NULL)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_process_runs_session ON process_runs(session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_process_runs_open ON process_runs(incarnation) WHERE outcome IS NULL;
