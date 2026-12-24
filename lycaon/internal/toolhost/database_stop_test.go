@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -76,8 +75,9 @@ type scriptStep struct {
 	noRow bool
 }
 
-// missing is the statement that stops each script.
-const missing = "INSERT INTO missing VALUES(0)"
+// missing is the statement that stops each script. Its backquotes need a
+// longer fence when the stop quotes it.
+const missing = "INSERT INTO missing VALUES('``')"
 
 // continueScript does what a stop tells the author: rebuild the connection
 // state it names, then run the script from the statement it quotes. Without a
@@ -177,7 +177,7 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 		"temporary":    {{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held VALUES(5)", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, begin, {text: "INSERT INTO held VALUES(6)", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, commit, insert(1)},
 		"attached":     {insert(1), {text: "ATTACH '@db/peer.db' AS peer", carries: attached}, {text: "INSERT INTO kept SELECT i FROM peer.facts"}, begin, {text: "INSERT INTO kept SELECT i FROM peer.facts"}, commit, {text: "DETACH peer", carries: attached}, insert(2)},
 	}
-	for _, function := range hardening.ConnectionFunctions() {
+	for _, function := range []string{"changes", "last_insert_rowid"} {
 		use := scriptStep{text: "INSERT INTO kept SELECT 50+" + function + "()"}
 		change := scriptStep{text: "INSERT INTO kept SELECT i+100 FROM kept WHERE i<3"}
 		idle := scriptStep{text: "INSERT INTO kept SELECT 0 WHERE 0", noRow: true}
@@ -187,7 +187,6 @@ func TestDatabaseStopContinuesWithoutSkippingOrRepeatingAWrite(t *testing.T) {
 	}
 	scripts["temporary from saved"] = []scriptStep{insert(1), insert(2), {text: "CREATE TEMP TABLE held AS SELECT i FROM kept", carries: temporary}, insert(7), {text: "INSERT INTO kept SELECT i+10 FROM held"}, begin, {text: "INSERT INTO held SELECT i FROM kept", carries: temporary}, {text: "INSERT INTO kept SELECT i+20 FROM held"}, commit, insert(3)}
 	scripts["temporary first"] = []scriptStep{{text: "CREATE TEMP TABLE held(i)", carries: temporary}, {text: "INSERT INTO held SELECT i FROM seeds", carries: temporary}, {text: "INSERT INTO kept SELECT i FROM held"}, {text: "DROP TABLE held", carries: temporary}, insert(1), insert(2)}
-	scripts["backquotes"] = []scriptStep{insert(1), {text: "INSERT INTO kept SELECT length('``')"}, {text: "INSERT INTO kept SELECT length('`')"}, insert(2)}
 	for name, steps := range scripts {
 		t.Run(name, func(t *testing.T) {
 			n := newNamespaceFixture(t)
