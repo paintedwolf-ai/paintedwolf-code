@@ -121,7 +121,8 @@ func putDrafts(ctx context.Context, tx *sql.Tx, extractor DeclarationExtractor, 
 		if err := putFacts(w, fileUpdate{path: path, facts: ext.Facts}); err != nil {
 			return nil, err
 		}
-		files = append(files, FactFile{Path: path, Digest: contentSHA256Hex(drafts[path]), State: DeclarationStateComplete, Draft: true})
+		state, _ := ext.outcome()
+		files = append(files, FactFile{Path: path, Digest: contentSHA256Hex(drafts[path]), State: state, Draft: true})
 	}
 	return files, nil
 }

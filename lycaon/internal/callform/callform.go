@@ -111,7 +111,7 @@ func IsCall(lang string, t Tree, i int) bool {
 		if first == 0 || Quoted(t, i) || RecursiveBinding(lang, t, i) || formSyntax(lang, t, i) {
 			return false
 		}
-		if !has("symbol sym_lit", t.Kind(first)) {
+		if !has("symbol sym_lit package_lit", t.Kind(first)) {
 			return computedHead(lang, t, i)
 		}
 		return !isSpecial(lang, Head(lang, t, i))
@@ -255,7 +255,10 @@ func Head(lang string, t Tree, list int) string {
 	}
 	head := t.Text(t.First(list))
 	if lang == "commonlisp" {
-		return strings.ToLower(head)
+		head = strings.ToLower(head)
+		for _, standard := range []string{"cl:", "common-lisp:"} {
+			head = strings.TrimPrefix(head, standard)
+		}
 	}
 	return head
 }

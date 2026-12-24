@@ -452,10 +452,8 @@ func (s *Stored) importTarget(file *storedFile, imp filefacts.Import) (module, t
 	if has("rust cairo", file.Lang) && imp.Name != "" && !imp.Local {
 		// A path can name a module or a member of one.
 		whole := ref.member(imp.Name)
-		if name, _ := s.layout.place(file.File, whole); name != "" {
-			if matched, _, _ := lookup(file.Lang, name, ""); len(matched) > 0 {
-				ref, imp.Name = whole, ""
-			}
+		if name, _ := s.layout.place(file.File, whole); name != "" && namesModule(lookup(file.Lang, name, "")) {
+			ref, imp.Name = whole, ""
 		}
 	}
 	module, ok := s.layout.place(file.File, ref)

@@ -68,6 +68,7 @@ function declFn(x) { return callFn(x); }
 (deftype DeclType [a])
 ### commonlisp d.lisp
 (defun decl-fn (x) (call-fn x))
+(defun decl-user (x) (pkg:call-exported x) (pkg::call-internal x))
 (defmacro decl-macro (x) x)
 (defgeneric decl-generic (x))
 (defmethod decl-method ((x t)) (call-other x))

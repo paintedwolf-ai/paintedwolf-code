@@ -149,6 +149,9 @@ func (d *document) formLookup(i int, target string) (string, bool) {
 	if d.unit.file.Lang == "clojure" {
 		return strings.ReplaceAll(target, "/", "."), true
 	}
+	if d.unit.file.Lang == "commonlisp" {
+		target = strings.ReplaceAll(target, ":", ".")
+	}
 	head, tail, qualified := strings.Cut(target, ".")
 	if !qualified {
 		return target, true

@@ -193,7 +193,7 @@ func bindModule(d *document, i, nameNode int, ref moduleRef, name, alias string)
 			module = name
 		}
 	}
-	matched, cert := d.importOrigins(ref)
+	matched, cert, _ := d.importOrigins(ref)
 	invalid := !valid || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
@@ -306,7 +306,7 @@ func bindRustCairoUse(d *document, i int) {
 		alias = written[strings.LastIndexByte(written, ':')+1:]
 	}
 	nameNode := -1
-	if matched, _ := d.importOrigins(full); len(matched) > 0 || parent.name == "" && parent.from == asWritten {
+	if namesModule(d.importOrigins(full)) || parent.name == "" && parent.from == asWritten {
 		parent, member = full, ""
 	} else {
 		nameNode = d.unit.field(pathNode, "name")

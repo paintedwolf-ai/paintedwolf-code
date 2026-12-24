@@ -110,5 +110,7 @@ func (u *unit) name(i int) string {
 	if len(text) > 1024 {
 		return ""
 	}
-	return strings.Trim(text, " `'\"\t\n")
+	return unquoted(text)
 }
+
+func unquoted(name string) string { return strings.Trim(name, " `'\"\t\n") }
