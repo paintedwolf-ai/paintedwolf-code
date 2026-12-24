@@ -6152,6 +6152,8 @@ export interface components {
             owner: string;
             digest: string;
             worker: string;
+            /** @description The worker round that holds or receives the table. */
+            round?: number;
             table: string;
             adopt: boolean;
             /** Format: int64 */

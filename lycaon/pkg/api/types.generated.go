@@ -6000,9 +6000,11 @@ type InvestigationGap struct {
 
 // InvestigationOffer
 type InvestigationOffer struct {
-	Owner                 string `json:"owner"`
-	Digest                string `json:"digest"`
-	Worker                string `json:"worker"`
+	Owner  string `json:"owner"`
+	Digest string `json:"digest"`
+	Worker string `json:"worker"`
+	// The worker round that holds or receives the table.
+	Round                 int    `json:"round,omitempty"`
 	Table                 string `json:"table"`
 	Adopt                 bool   `json:"adopt"`
 	SourceGeneration      int64  `json:"source_generation"`

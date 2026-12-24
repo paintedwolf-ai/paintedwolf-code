@@ -561,10 +561,10 @@ func TestRecordCompletenessAllRulesMatrix(t *testing.T) {
 			},
 		},
 		{
-			rule: recordrelations.DeliveryOnly, rel: recordrelations.Diagnostics, table: "diagnostics", col: "reason", reason: recordrelations.ReasonBudget,
+			rule: recordrelations.DeliveryOnly, rel: recordrelations.CostPricing, table: "cost_pricing", col: "source", reason: recordrelations.ReasonBudget,
 			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
-				return &recordrelations.Readers{Diagnostics: func(context.Context, recordrelations.Request) ([]recordrelations.DiagnosticsRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.DiagnosticsRow{{Reason: "ok", Stage: "s", Relation: "git_commits"}}, inc, nil
+				return &recordrelations.Readers{CostPricing: func(context.Context, recordrelations.Request) ([]recordrelations.CostPricingRow, []recordrelations.Incomplete, error) {
+					return []recordrelations.CostPricingRow{{Source: "ok"}}, inc, nil
 				}}
 			},
 		},

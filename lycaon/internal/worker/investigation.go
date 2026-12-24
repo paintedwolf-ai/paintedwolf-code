@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,7 +70,11 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	}
 	defer func() { err = errors.Join(err, tx.Rollback()) }()
 	look := s.queries.WithTx(tx)
-	row, err := s.databaseJob(ctx, look, task.ProjectID, task.ParentSessionID, task.ChildSessionID)
+	settled := ""
+	if result != "" {
+		settled = task.ID
+	}
+	row, err := s.databaseJob(ctx, look, task.ProjectID, task.ParentSessionID, task.ChildSessionID, settled)
 	if err != nil {
 		return err
 	}
@@ -109,11 +114,12 @@ func assignmentRead(ctx context.Context, err error) error {
 }
 
 // settledResultID finds the result that the task's own attempt completed. It is
-// empty when that attempt has none.
+// empty when that attempt has none or its change was rejected.
 func settledResultID(ctx context.Context, queries *db.Queries, task api.WorkerTask) (string, error) {
 	id, err := queries.GetWorkerAttemptResultID(ctx, db.GetWorkerAttemptResultIDParams{
 		WorkerJobID: task.ID, ResultStatus: string(api.WorkerStatusComplete),
 		Attempt: int64(task.Attempt), AttemptStatus: string(db.WorkerAttemptStatusSucceeded),
+		RejectedState: workerrecords.ChangeRejected,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -152,21 +158,30 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 }
 
 // DatabaseAssignment projects only durable identity, without hydrating a
-// task, its evidence, or any result data in the project registry guard.
-// ErrStale means the child holds no current assignment.
-func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, err error) {
+// task, its evidence, or any result data in the project registry guard. An
+// empty settled job selects the child's current one. ErrStale means that the
+// child does not hold the selected assignment.
+func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (id string, attempt int64, status api.WorkerStatus, err error) {
 	if r == nil || r.store == nil {
 		return "", 0, "", workspace.ErrUnavailable
 	}
-	row, err := r.store.databaseJob(ctx, r.store.queries, project, parent, child)
+	row, err := r.store.databaseJob(ctx, r.store.queries, project, parent, child, settled)
 	if err != nil {
 		return "", 0, "", err
 	}
 	return row.ID, row.Attempt, api.WorkerStatus(row.Status), nil
 }
 
-func (s *SQLStore) databaseJob(ctx context.Context, queries *db.Queries, project, parent, child string) (db.WorkerJobs, error) {
-	row, err := queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(child))
+// Work belongs to the child's current job. A finished round is read by its own
+// job, because the worker may already be running the next one.
+func (s *SQLStore) databaseJob(ctx context.Context, queries *db.Queries, project, parent, child, settled string) (db.WorkerJobs, error) {
+	var row db.WorkerJobs
+	var err error
+	if settled == "" {
+		row, err = queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(child))
+	} else {
+		row, err = queries.GetWorkerJob(ctx, settled)
+	}
 	if err != nil {
 		return db.WorkerJobs{}, assignmentRead(ctx, err)
 	}
@@ -174,7 +189,7 @@ func (s *SQLStore) databaseJob(ctx context.Context, queries *db.Queries, project
 	if err != nil {
 		return db.WorkerJobs{}, workspace.Unreadable(err)
 	}
-	if !valid {
+	if !valid || settled != "" && row.Status != string(api.WorkerStatusComplete) {
 		return db.WorkerJobs{}, workspace.ErrStale
 	}
 	return row, nil

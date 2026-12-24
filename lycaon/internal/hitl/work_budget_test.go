@@ -1,4 +1,4 @@
-package command
+package hitl
 
 import (
 	"sync"
@@ -55,7 +55,7 @@ func (c *budgetClock) advance(d time.Duration) {
 	}
 }
 
-func expired(b *foregroundBudget) bool {
+func expired(b *WorkBudget) bool {
 	select {
 	case <-b.Expired():
 		return true
@@ -66,9 +66,9 @@ func expired(b *foregroundBudget) bool {
 
 // Only run time spends the budget: overlapping waits on a person pause it
 // once, and it resumes with what was left.
-func TestForegroundBudgetCountsOnlyRunTime(t *testing.T) {
+func TestWorkBudgetCountsOnlyRunTime(t *testing.T) {
 	clock := &budgetClock{now: time.Unix(0, 0), timers: map[int]budgetTimer{}}
-	b := newForegroundBudget(clock, 30*time.Second)
+	b := NewWorkBudget(clock, 30*time.Second)
 	clock.advance(20 * time.Second)
 	endFirst := b.BeginHumanWait()
 	endSecond := b.BeginHumanWait()
@@ -92,38 +92,11 @@ func TestForegroundBudgetCountsOnlyRunTime(t *testing.T) {
 	if len(clock.timers) != 0 {
 		t.Fatalf("spent budget rescheduled: %d timers", len(clock.timers))
 	}
-	closed := newForegroundBudget(clock, time.Second)
+	closed := NewWorkBudget(clock, time.Second)
 	closed.Close()
 	closed.BeginHumanWait()()
 	clock.advance(time.Minute)
 	if expired(closed) || len(clock.timers) != 0 {
 		t.Fatal("closed budget expired or rescheduled")
-	}
-}
-
-// After promotion, a program's waits on a person mark its job; one open at
-// promotion is reported from then.
-func TestProgramWaitsFollowTheProgramIntoTheBackground(t *testing.T) {
-	clock := &budgetClock{now: time.Unix(0, 0), timers: map[int]budgetTimer{}}
-	waits := &programWaits{budget: newForegroundBudget(clock, 30*time.Second)}
-	begun, ended := 0, 0
-	job := func() func() {
-		begun++
-		return func() { ended++ }
-	}
-	endOpen := waits.BeginHumanWait()
-	waits.promoted(job)
-	if begun != 1 || ended != 0 {
-		t.Fatalf("open wait at promotion: begun=%d ended=%d", begun, ended)
-	}
-	endOverlap := waits.BeginHumanWait()
-	endOpen()
-	if begun != 1 || ended != 0 {
-		t.Fatalf("overlapping wait reached the job separately: begun=%d ended=%d", begun, ended)
-	}
-	endOverlap()
-	waits.BeginHumanWait()()
-	if begun != 2 || ended != 2 {
-		t.Fatalf("job waits: begun=%d ended=%d, want 2 and 2", begun, ended)
 	}
 }
