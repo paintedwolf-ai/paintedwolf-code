@@ -36,7 +36,7 @@ func (b *promotionProbe) Load(_ context.Context, names []string) (relation.Snaps
 }
 
 func (b *promotionProbe) Reserve(_ context.Context, _ string, n int64) (func(), error) {
-	if n <= 0 || n > 256<<20-b.held {
+	if n < 0 || n > 256<<20-b.held {
 		return nil, errors.New("budget")
 	}
 	b.held += n
