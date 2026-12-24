@@ -162,6 +162,16 @@ fn changed_open_engine_and_invalid_manifest_are_refused() {
 }
 
 #[test]
+fn every_manifest_size_the_package_may_have_is_admitted() {
+    let (root, desktop) = fixture();
+    let path = root.join("manifest.json");
+    let mut raw = std::fs::read(&path).unwrap();
+    raw.resize(crate::sidecar::manifest::MANIFEST_LIMIT as usize, b' ');
+    std::fs::write(&path, raw).unwrap();
+    assert!(capture(&root, &desktop, false).is_ok());
+}
+
+#[test]
 fn duplicate_identity_rows_and_unsafe_permissions_are_refused() {
     let (root, desktop) = fixture();
     let mut manifest: serde_json::Value =
