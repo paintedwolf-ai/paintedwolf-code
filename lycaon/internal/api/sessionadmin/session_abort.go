@@ -35,6 +35,9 @@ func (s *Lifecycle) HandleAbortSession(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	s.SessionView.EnrichSession(readCtx, sess)
+	if err := s.SessionView.EnrichSession(readCtx, sess); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, sess)
 }

@@ -1108,7 +1108,6 @@
     },
     "gocache:trim": {
       "locks": [
-        "gocache",
         "lint"
       ],
       "workers": 1

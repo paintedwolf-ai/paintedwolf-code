@@ -33,23 +33,28 @@ func coverControlledRoots(t *testing.T, store *Store, roots ...string) {
 	for _, r := range roots {
 		covered[filepath.Clean(r)] = true
 	}
-	prevCoverage := store.coverageComplete
-	store.ensureRoot = func(context.Context, string) {}
-	store.coverageComplete = func(p string) bool {
+	prevCoverage := store.watcher.complete
+	store.watcher.ensure = func(context.Context, string) {}
+	store.watcher.complete = func(p string) bool {
 		if covered[filepath.Clean(p)] {
 			return true
 		}
-		if prevCoverage != nil {
-			return prevCoverage(p)
-		}
-		return false
+		return prevCoverage(p)
 	}
-	store.deltas.coverageComplete = store.coverageComplete
-	store.settleRoot = func(_ context.Context, p string, _ time.Duration) repochange.SettleStatus {
-		if store.coverageComplete(p) {
+	store.watcher.settle = func(_ context.Context, p string, _ time.Duration) repochange.SettleStatus {
+		if store.watcher.complete(p) {
 			return repochange.SettleQuiet
 		}
 		return repochange.SettleUnwatched
+	}
+}
+
+// controlWatcher answers for the watcher; only a quiet root has complete coverage.
+func controlWatcher(store *Store, status func(root string) repochange.SettleStatus) {
+	*store.watcher = sourceWatcher{
+		ensure:   func(context.Context, string) {},
+		settle:   func(_ context.Context, root string, _ time.Duration) repochange.SettleStatus { return status(root) },
+		complete: func(root string) bool { return status(root) == repochange.SettleQuiet },
 	}
 }
 
