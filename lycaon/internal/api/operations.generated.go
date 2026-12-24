@@ -150,6 +150,7 @@ var (
 	operationGetFileBriefing                    = generatedOperation{ID: "getFileBriefing", Method: "GET", Path: "/v1/projects/{id}/source/file-briefings", Params: []string{"id"}}
 	operationGetFileSummariesSettings           = generatedOperation{ID: "getFileSummariesSettings", Method: "GET", Path: "/v1/settings/file-summaries"}
 	operationGetGitDiff                         = generatedOperation{ID: "getGitDiff", Method: "GET", Path: "/v1/projects/{id}/git/repos/{repo_id}/diff", Params: []string{"id", "repo_id"}}
+	operationGetGitDiscardReview                = generatedOperation{ID: "getGitDiscardReview", Method: "GET", Path: "/v1/projects/{id}/git/repos/{repo_id}/discard", Params: []string{"id", "repo_id"}}
 	operationGetGitStatus                       = generatedOperation{ID: "getGitStatus", Method: "GET", Path: "/v1/projects/{id}/git/repos/{repo_id}/status", Params: []string{"id", "repo_id"}}
 	operationGetGitWorktree                     = generatedOperation{ID: "getGitWorktree", Method: "GET", Path: "/v1/sessions/{id}/git-worktree", Params: []string{"id"}}
 	operationGetHealth                          = generatedOperation{ID: "getHealth", Method: "GET", Path: "/health"}
@@ -526,6 +527,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationGetFileBriefing,
 	operationGetFileSummariesSettings,
 	operationGetGitDiff,
+	operationGetGitDiscardReview,
 	operationGetGitStatus,
 	operationGetGitWorktree,
 	operationGetHealth,

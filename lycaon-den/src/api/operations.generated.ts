@@ -152,8 +152,7 @@ export const API_OPERATIONS = {
   digestSourceComparisons: { method: "POST", path: "/v1/projects/{id}/source/comparison-digests" },
   discardEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/discard" },
   discardGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/discard", query: [
-    {"name":"expected_head","type":"string"},
-    {"name":"expected_revision","type":"integer"},
+    {"name":"expected_version","type":"string","required":true},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string"},
   ] },
@@ -246,6 +245,10 @@ export const API_OPERATIONS = {
   getGitDiff: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/diff", query: [
     {"name":"mode","type":"string","enum":["unstaged","staged","commit"]},
     {"name":"path","type":"string"},
+    {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string"},
+  ] },
+  getGitDiscardReview: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/discard", query: [
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string"},
   ] },
@@ -1001,6 +1004,7 @@ export type OperationPathParameters = {
   getFileBriefing: { id: string | number; };
   getFileSummariesSettings: Record<string, never>;
   getGitDiff: { id: string | number; repo_id: string | number; };
+  getGitDiscardReview: { id: string | number; repo_id: string | number; };
   getGitStatus: { id: string | number; repo_id: string | number; };
   getGitWorktree: { id: string | number; };
   getHealth: Record<string, never>;

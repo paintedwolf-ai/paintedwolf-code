@@ -5255,6 +5255,15 @@ func (v GitDiffView) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// GitDiscardReview
+type GitDiscardReview struct {
+	WorktreeID string `json:"worktree_id,omitempty"`
+	// True when discarding every change would lose a text that neither Git nor source history can restore.
+	LosesText bool `json:"loses_text"`
+	// Identifies the reviewed commit, index and files. Discarding requires it.
+	Version string `json:"version"`
+}
+
 // GitFileEntry
 type GitFileEntry struct {
 	// Repo-toplevel-relative path of the changed file (exactly what porcelain printed).
@@ -5403,8 +5412,6 @@ type GitStatusSummary struct {
 	StagedCount   int    `json:"staged_count"`
 	UnstagedCount int    `json:"unstaged_count"`
 	ChangedCount  int    `json:"changed_count"`
-	// True when discarding every change would lose a text that neither Git nor source history can restore.
-	DiscardLosesText bool `json:"discard_loses_text,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
