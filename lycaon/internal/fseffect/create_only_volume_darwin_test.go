@@ -10,23 +10,50 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// exFAT has neither exclusive renames nor hard links on macOS, as on a memory
-// card or a USB stick.
-func TestCreateOnlyOnAVolumeWithoutExclusiveRenames(t *testing.T) {
-	volume := filepath.Join(t.TempDir(), "volume")
-	testutil.FailErr(t, "create mount point", os.Mkdir(volume, 0o700))
-	testutil.MountDiskImage(t, volume, "ExFAT")
-	target := filepath.Join(volume, "document.txt")
-	for _, content := range []string{"first", "second"} {
-		result, err := Replace(ReplaceRequest{
-			Location: PathLocation(target), Source: strings.NewReader(content), Mode: 0o644, CreateOnly: true,
+// Memory cards and USB sticks often use filesystems that have neither exclusive
+// renames nor hard links on macOS.
+func TestCreateOnlyOnVolumesWithoutExclusiveRenames(t *testing.T) {
+	for _, filesystem := range []string{"ExFAT", "MS-DOS"} {
+		t.Run(filesystem, func(t *testing.T) {
+			volume := filepath.Join(t.TempDir(), "volume")
+			testutil.FailErr(t, "create mount point", os.Mkdir(volume, 0o700))
+			testutil.MountDiskImage(t, volume, filesystem)
+			save := func(name, content string, at func(string)) (Result, error) {
+				target := filepath.Join(volume, name)
+				return replace(ReplaceRequest{
+					Location: PathLocation(target), Source: strings.NewReader(content), Mode: 0o644, CreateOnly: true,
+				}, func(now stage) error {
+					if now == stageCopied && at != nil {
+						at(target)
+					}
+					return nil
+				})
+			}
+			holds := func(name, want string) {
+				t.Helper()
+				if body, err := os.ReadFile(filepath.Join(volume, name)); err != nil || string(body) != want {
+					t.Fatalf("%s = %q, %v, want %q", name, body, err, want)
+				}
+			}
+			result, err := save("document.txt", "first", nil)
+			if err != nil || result.Publication != PublicationVerified {
+				t.Fatalf("new file = %v, %v", result.Publication, err)
+			}
+			result, err = save("document.txt", "second", nil)
+			if !errors.Is(err, os.ErrExist) || result.Publication.Committed() {
+				t.Fatalf("taken name = %v, %v", result.Publication, err)
+			}
+			holds("document.txt", "first")
+			result, err = save("contested.txt", "ours", func(target string) {
+				other := filepath.Join(volume, "other")
+				testutil.FailErr(t, "write the other file", os.WriteFile(other, []byte("theirs"), 0o600))
+				testutil.FailErr(t, "save the other file", os.Rename(other, target))
+			})
+			if !errors.Is(err, os.ErrExist) || result.Publication.Committed() {
+				t.Fatalf("contested name = %v, %v", result.Publication, err)
+			}
+			holds("contested.txt", "theirs")
+			assertNoStagedSiblings(t, volume)
 		})
-		if free := content == "first"; result.Publication.Committed() != free || errors.Is(err, os.ErrExist) == free || (free && err != nil) {
-			t.Fatalf("%s publication = %v, %v", content, result.Publication, err)
-		}
 	}
-	if saved, err := os.ReadFile(target); err != nil || string(saved) != "first" {
-		t.Fatalf("document = %q, %v", saved, err)
-	}
-	assertNoStagedSiblings(t, volume)
 }

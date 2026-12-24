@@ -53,6 +53,8 @@ type ReplaceRequest struct {
 	CopyBuffer []byte
 	Mode       os.FileMode
 	// CreateOnly publishes only at a free name; a taken one returns os.ErrExist.
+	// A volume that cannot rename exclusively gets the content written at the
+	// name itself, where a stop can leave a partial file.
 	CreateOnly bool
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool
@@ -211,6 +213,7 @@ const (
 	stageFileSynced stage = "file-synced"
 	stageFileClosed stage = "file-closed"
 	stageValidated  stage = "validated"
+	stageCopied     stage = "copied"
 	stageRenamed    stage = "renamed"
 	stageDirSynced  stage = "directory-synced"
 	stageVerified   stage = "verified"
