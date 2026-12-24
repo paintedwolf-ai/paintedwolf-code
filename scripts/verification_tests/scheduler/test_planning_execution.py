@@ -16,6 +16,7 @@ from verification_results import package_results
 from verification_execute import shared_peers
 from verification_state import read_json, write_json
 from verification_tests import support
+from verification_tests.ci import fixture_plan, workflows
 
 execution = support.execution
 SCRIPT = support.SCRIPT
@@ -110,12 +111,31 @@ class PlanningTests(unittest.TestCase):
                         self.assertRaisesRegex(ValueError, "this host has glibc 2.35; the Den shell needs 2.39"):
                     execution.main()
 
-    def test_catalog_declares_resources_for_every_stage(self):
-        catalog = planning.catalog()
-        self.assertLessEqual(set(catalog["tasks"]) | {"go", "go:bundled"}, set(catalog["resources"]))
-        for name in set(catalog["resources"]) - set(catalog["tasks"]) - {"go", "go:bundled"}:
-            with self.subTest(invocation=name):
-                self.assertNotIn(name, planning.declared_names(catalog))
+    def test_the_plan_refuses_a_queued_target_without_a_declaration(self):
+        live = json.loads(planning.CATALOG.read_text())
+        for name in ("build", "go", "go:bundled", "den:harness", "e2e:den"):
+            with self.subTest(target=name), \
+                    fixture_plan.plan(mutate=lambda data, name=name: data["resources"].pop(name)), \
+                    self.assertRaisesRegex(ValueError, f"what these targets hold: {name}$"):
+                planning.catalog()
+        with tempfile.TemporaryDirectory() as root, patch.object(planning, "TASKFILE", Path(root) / "Taskfile.yml"):
+            planning.TASKFILE.write_text("version: '3'\ntasks:\n  test:new:\n    cmds: [true]\n"
+                                         "  test:part:\n    internal: true\n  den:unqueued:\n    cmds: [true]\n")
+            with self.assertRaisesRegex(ValueError, "what these targets hold: test:new$"):
+                planning.catalog()
+        self.assertEqual(planning.undeclared_targets(live), [])
+
+    def test_every_target_a_person_can_name_is_read_from_the_taskfile(self):
+        self.assertEqual(planning.taskfile_targets(),
+                         {name for name, task in workflows.taskfile().items()
+                          if not (isinstance(task, dict) and task.get("internal"))})
+
+    def test_harness_preparation_starts_beside_a_long_test(self):
+        with patch.object(resources, "capacity", return_value=48):
+            running = {"ticket": "1", "name": "test:digest", "state": "running", "locks": ["go"],
+                       "shared_locks": ["go"], "workers": 1}
+            harness = {**planning.invocation_profile(["den:harness"], ["--prepare"]), "ticket": "2", "state": "queued"}
+            self.assertIsNone(resources.blocked_reason(harness, [running, harness]))
 
     def test_invocations_hold_what_their_stages_declare(self):
         catalog = planning.catalog()
@@ -130,12 +150,13 @@ class PlanningTests(unittest.TestCase):
             self.assertIn("lint", gate["locks"])
             self.assertNotIn("frontend", gate["shared_locks"])
             self.assertEqual(gate["workers"], 3)
-            for names in (["test:unknown"], ["build:lycaon-dev", "perf:bench"], ["den:harness"]):
-                with self.subTest(names=names):
-                    self.assertEqual(planning.invocation_profile(names), resources.EXCLUSIVE)
+            self.assertEqual(planning.invocation_profile(["check:workspace"]), planning.invocation_profile(["check"]))
+            self.assertIn("*", planning.invocation_profile(["build:lycaon-dev", "perf:bench"])["locks"])
+            with self.assertRaisesRegex(ValueError, "den:app does not wait for admission; run it separately"):
+                planning.invocation_profile(["build", "den:app"])
 
-    def test_unclassified_stage_still_requires_exclusive_admission(self):
-        spec = resources.profile({"kind": "task", "name": "unknown"}, planning.catalog())
+    def test_a_measurement_waits_for_the_whole_host(self):
+        spec = planning.catalog()["resources"]["perf:bench"]
         with patch.object(resources, "capacity", return_value=6):
             candidate = {**spec, "workers": resources.demand(spec, 6), "ticket": "2", "state": "queued"}
             running = {"locks": [], "workers": 1, "ticket": "1", "state": "running", "name": "check"}
