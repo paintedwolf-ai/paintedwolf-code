@@ -10,15 +10,12 @@ import (
 
 const legacyCategoryWriteRoot ApprovalCategory = "write_root"
 
+// normalizeApprovalConfig gives each entry its stored spelling. It keeps an
+// incomplete one, which validation then refuses by name.
 func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 	out := make([]ApprovalRule, 0, len(cfg.Rules))
 	for _, r := range cfg.Rules {
-		r.Category = ApprovalCategory(strings.TrimSpace(string(r.Category)))
-		r.Pattern = strings.TrimSpace(r.Pattern)
-		r.Effect = ApprovalEffect(strings.TrimSpace(string(r.Effect)))
-		if r.Category == "" || r.Pattern == "" || r.Effect == "" {
-			continue
-		}
+		r = trimApprovalRule(r)
 		if r.Category == legacyCategoryWriteRoot && filepath.IsAbs(r.Pattern) {
 			if canonical := pathgrant.Canonical(r.Pattern); canonical != "" {
 				r.Category = ApprovalCategoryPath
@@ -40,9 +37,6 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 		grant.OwnerOperationID = strings.TrimSpace(grant.OwnerOperationID)
 		grant.GrantedByPersonID = strings.TrimSpace(grant.GrantedByPersonID)
 		grant = normalizePathGrant(grant)
-		if grant.ID == "" || grant.Category == "" || grant.Pattern == "" || grant.Scope == "" {
-			continue
-		}
 		grants = append(grants, grant)
 	}
 	cfg.Grants = grants
