@@ -61,18 +61,6 @@ func (s *folderStream) Add(folder string) error {
 	return nil
 }
 
-// indexReports collects the roots whose index was reported as changed.
-func indexReports(t *testing.T) <-chan string {
-	t.Helper()
-	reported := make(chan string, 16)
-	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.Kind == IndexChanged {
-			reported <- ev.ProjectDir
-		}
-	}))
-	return reported
-}
-
 func newRepositoryFixture(t *testing.T) *repositoryFixture {
 	t.Helper()
 	f := &repositoryFixture{t: t, added: map[string]int{}}
@@ -433,7 +421,12 @@ func TestAReplacedLinkedCheckoutIsFollowedAgain(t *testing.T) {
 	f := newRepositoryFixture(t)
 	_, linked := f.repository(t, 1, 1)
 	refs := f.checkout(linked[0])
-	reported := indexReports(t)
+	reported := 0
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.Kind == IndexChanged && ev.ProjectDir == linked[0] {
+			reported++
+		}
+	}))
 	admin, logs := refs.surfaces.gitDir, refs.surfaces.logs()
 	before := f.added[logs]
 	aside := filepath.Join(filepath.Dir(linked[0]), "aside")
@@ -441,8 +434,8 @@ func TestAReplacedLinkedCheckoutIsFollowedAgain(t *testing.T) {
 	testutil.FailErr(t, "restore checkout folder", os.Rename(aside, admin))
 	testutil.FailErr(t, "write index", os.WriteFile(refs.surfaces.index(), []byte("staged"), 0o600))
 	refs.repository.observe(t.Context(), fsnotify.Event{Name: admin, Op: fsnotify.Remove})
-	if got := testutil.Receive(t, "the index written in between is reported", reported); got != linked[0] {
-		t.Errorf("reported the index of %s", got)
+	if reported != 1 {
+		t.Errorf("the index written in between was reported %d times, want once", reported)
 	}
 	if f.added[logs] == before {
 		t.Error("the logs of the new folder have no watch")
