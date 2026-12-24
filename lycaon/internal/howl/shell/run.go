@@ -168,15 +168,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
-	if err := s.transact(ctx, func(own bool) error {
-		if err := s.admitWrite(ctx, p, deps, own); err != nil {
-			return err
-		}
-		if p.Intent != "" && deps.incomplete() {
-			return errors.New("incomplete edit selection")
-		}
-		return s.write(ctx, p, deps)
-	}); err != nil {
+	if err := s.perform(ctx, p, deps); err != nil {
 		return err
 	}
 	s.store.retainViews()
@@ -194,6 +186,20 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	}
 	s.result.Statements = append(s.result.Statements, stmt)
 	return nil
+}
+
+// perform runs one admitted statement in the open transaction, or in one of its
+// own.
+func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof) error {
+	return s.transact(ctx, func(own bool) error {
+		if err := s.admitWrite(ctx, p, deps, own); err != nil {
+			return err
+		}
+		if p.Intent != "" && deps.incomplete() {
+			return errors.New("incomplete edit selection")
+		}
+		return s.write(ctx, p, deps)
+	})
 }
 
 // write runs one statement and its bookkeeping. A staged write also runs

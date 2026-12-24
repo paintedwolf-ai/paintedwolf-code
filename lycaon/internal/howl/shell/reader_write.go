@@ -262,7 +262,7 @@ func (r *Reader) executeManyRow(ctx context.Context, p *admit.Plan) error {
 		if deps.incomplete() {
 			return ErrPartial
 		}
-		if err := s.settleWrite(ctx, p, deps); err != nil {
+		if err := s.perform(ctx, p, deps); err != nil {
 			return err
 		}
 		s.store.retainViews()
