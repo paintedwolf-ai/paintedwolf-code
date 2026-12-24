@@ -32,17 +32,16 @@ var (
 	_ recordcommits.Preparer  = Preparer{}
 )
 
-// Preparer binds a commit to the turn that asks for it and to its surface.
-type Preparer struct{ TurnID, SurfaceID string }
-
-type prepared struct {
+// Preparer binds a commit to the turn that asks for it. ReportTurn says that
+// progress.OnReportTurn holds for that turn.
+type Preparer struct {
 	TurnID     string `json:"turn_id"`
 	ReportTurn bool   `json:"report_turn,omitempty"`
 }
 
 // Prepare states the turn with each row.
 func (p Preparer) Prepare(_ context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
-	raw, err := json.Marshal(prepared{TurnID: p.TurnID, ReportTurn: progress.OnReportTurn(p.SurfaceID)})
+	raw, err := json.Marshal(p)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +137,7 @@ func decode(requests []recordrelations.WriteRequest) (progress.Writes, error) {
 		if err != nil {
 			return out, err
 		}
-		var p prepared
+		var p Preparer
 		if err := json.Unmarshal(r.Prepared, &p); err != nil {
 			return out, fmt.Errorf("%w: %s row %d: %w", recordcommits.ErrPreparedUnreadable, r.Relation, r.Position, err)
 		}

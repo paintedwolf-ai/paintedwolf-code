@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/planrows"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
@@ -62,7 +63,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 }
 
 func planRowPreparer(tc tools.ToolContext) recordcommits.Preparer {
-	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, SurfaceID: tc.Turn.TurnSurfaceID}
+	return planrows.Preparer{TurnID: tc.Turn.UserIntentID, ReportTurn: progress.OnReportTurn(tc.Turn.TurnSurfaceID)}
 }
 
 func (b *serveBuilder) workerRowPreparer(rows *worker.WorkerRows) func(tools.ToolContext) recordcommits.Preparer {

@@ -156,7 +156,7 @@ func (e *Executor) ApplyProgramProgress(
 	result.OwnerInvoked = true
 	result.Outcome, err = store.Apply(ctx, current.RootSessionID, mutation, progress.ApplyOptions{
 		TurnID:      tc.Turn.UserIntentID,
-		SurfaceID:   tc.Turn.TurnSurfaceID,
+		ReportTurn:  progress.OnReportTurn(tc.Turn.TurnSurfaceID),
 		PrincipalID: current.RootSessionID,
 		Basis:       p.basis,
 		Reconciler:  reconciler,

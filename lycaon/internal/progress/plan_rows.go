@@ -213,7 +213,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 			next.rows[slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == itemID(w.Number) })].skipCheck()
 		}
 	}
-	return next, outcomes, planRefusal(checkPlan(writes.ReportTurn, before.Rows, next))
+	return next, outcomes, planRefusal(checkPlan(writes.ReportTurn, before.Rows, next.rows))
 }
 
 // moves reports whether an update asks for another place.

@@ -43,7 +43,6 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		accountedJobIDs     []string
 		stoppedWithWorkLeft []string
 	)
-	reportTurn := OnReportTurn(opts.SurfaceID)
 	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
 		var txErr error
 		before, txErr = querySnapshot(ctx, tx, key)
@@ -83,7 +82,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 			return nil, txErr
 		}
 		if mutation.HasRowEdits() {
-			if txErr := checkPlan(reportTurn, before.Rows, edited.plan); txErr != nil {
+			if txErr := checkPlan(opts.ReportTurn, before.Rows, edited.plan.rows); txErr != nil {
 				return nil, txErr
 			}
 		}
