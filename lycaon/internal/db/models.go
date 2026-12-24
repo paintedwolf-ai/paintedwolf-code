@@ -1397,7 +1397,6 @@ type ProcessRuns struct {
 	Backgrounded int64          `json:"backgrounded"`
 	Command      string         `json:"command"`
 	StartedAt    string         `json:"started_at"`
-	Phase        string         `json:"phase"`
 	EndedAt      sql.NullString `json:"ended_at"`
 	Outcome      sql.NullString `json:"outcome"`
 	SubState     sql.NullString `json:"sub_state"`
@@ -1405,7 +1404,7 @@ type ProcessRuns struct {
 	Failure      sql.NullString `json:"failure"`
 	ExitCode     sql.NullInt64  `json:"exit_code"`
 	Signal       sql.NullString `json:"signal"`
-	Refusals     int64          `json:"refusals"`
+	Refusals     sql.NullInt64  `json:"refusals"`
 }
 
 type ProjectPromotions struct {
