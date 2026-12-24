@@ -199,7 +199,7 @@ func TestExportCarriesWorkerResultsAndFileChanges(t *testing.T) {
 		Worker: "Ada", AgentType: "implementer", State: string(wire.WorkerSummaryStatusComplete),
 		Summary: "Parser repaired", Body: "The <empty> input is accepted & tested.",
 	})
-	before := "package a\n\nfunc old() {}\n"
+	before, removed := "package a\n\nfunc old() {}\n", "package gone\n"
 	after := "package a\n\nfunc renamed() {}\n"
 	rows := []wire.Message{
 		{ID: "calls", Role: wire.MessageRoleAssistant, ToolCalls: []wire.ToolCall{
@@ -211,7 +211,8 @@ func TestExportCarriesWorkerResultsAndFileChanges(t *testing.T) {
 		{ID: "written", Role: wire.MessageRoleTool, ToolResult: &wire.ToolResult{
 			Tool: "write", ToolCallID: "c2", AssistantMessageID: "calls", Content: "ok",
 			FileEdits:        []wire.FileEditSnapshot{{Path: "a.go", Before: &before, After: after}, {Path: "new.go", After: "package fresh\n"}},
-			OverlayPromotion: &wire.OverlayPromotion{Files: []wire.FileEditSnapshot{{Path: "gone.go", Before: &before, Deleted: true}}},
+			OverlayPromotion: &wire.OverlayPromotion{Files: []wire.FileEditSnapshot{{Path: "gone.go", Before: &removed, Deleted: true}}, FilesOmitted: 4000},
+			FileEditsOmitted: 113,
 		}},
 		{ID: "reported", Role: wire.MessageRoleUser, Visibility: wire.MessageVisibilityInternal, WorkerID: job, Content: envelope, WorkerSummary: &wire.WorkerSummaryMeta{
 			WorkerID: job, WorkerName: "Ada", ChildSessionID: "child", AgentType: "implementer", Status: wire.WorkerSummaryStatusComplete, Envelope: envelope,
@@ -248,7 +249,7 @@ func TestExportCarriesWorkerResultsAndFileChanges(t *testing.T) {
 	for _, line := range []string{
 		"Parser repaired", "The <empty> input is accepted & tested.",
 		"+++ b/a.go", "-func old() {}", "+func renamed() {}",
-		"+++ b/new.go", "+package fresh", "--- a/gone.go", "-package a",
+		"+++ b/new.go", "+package fresh", "--- a/gone.go", "-package gone", "4113",
 	} {
 		if strings.Count(markdown, line+"\n") != 1 {
 			t.Errorf("Markdown export does not carry %q once", line)
