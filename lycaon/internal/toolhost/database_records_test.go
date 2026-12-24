@@ -861,7 +861,7 @@ func TestCommandSettlesEndOfCallRequestsAfterItsLastProgram(t *testing.T) {
 		t.Fatalf("the trailing false succeeded: %+v", got)
 	}
 	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"one", "two"}) || len(bench.Unsettled()) != 0 {
-		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
+		t.Fatalf("applied %v, unsettled %v: %+v", applied, bench.Unsettled(), got)
 	}
 }
 
@@ -871,10 +871,10 @@ func TestCommandReportsUnsettledEndOfCallRequests(t *testing.T) {
 	f, bench := recordWriteFixture(t)
 	// The commit is the first durable step and the end of the call the second.
 	bench.Faults.Arm(2, recordcommitstest.FailBefore)
-	_, err := f.Call(t, t.Context(), insertResource("late"))
+	out, err := f.Call(t, t.Context(), insertResource("late"))
 	var stop *toolrejection.ToolReject
 	if !errors.As(err, &stop) || stop.Code != policycode.CommandDatabaseStateUnverified {
-		t.Fatalf("command result %v", err)
+		t.Fatalf("command result %v: %v", err, out)
 	}
 	if applied := bench.Effects(recordcommitstest.Resources, ""); len(applied) != 0 || !slices.Equal(bench.Unsettled(), []string{"committed:"}) {
 		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
