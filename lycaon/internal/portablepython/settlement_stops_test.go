@@ -575,8 +575,9 @@ func TestAStoppedDatabaseIsWholeBeforeItIsRead(t *testing.T) {
 }
 
 // A step that fails ends in the answer of its own program: each change is either
-// made and named as made, or not made and named as missing. What the host still
-// owes arrives with the next program of the chat.
+// made and named as made, or not made and named as missing, and no text is lost
+// that the program keeps. What the host still owes arrives with the next program
+// of the chat.
 func TestAFailedStepIsNamedByItsProgram(t *testing.T) {
 	eachStep(t, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
 		chat := newChangedChat(t, svc, shape)
@@ -614,6 +615,12 @@ func TestAFailedStepIsNamedByItsProgram(t *testing.T) {
 		for name, want := range chat.after {
 			if (got[name] == want) == named[name] {
 				t.Errorf("%s holds %q, named as missing: %t", name, got[name], named[name])
+			}
+		}
+		kept, left := slices.Collect(maps.Values(chat.after)), slices.Collect(maps.Values(got))
+		for name, text := range chat.before {
+			if slices.Contains(kept, text) && !slices.Contains(left, text) {
+				t.Errorf("the text of %s is lost: %q", name, got)
 			}
 		}
 		if chat.count(t, "SELECT count(*) FROM python_settlements WHERE outcome='decided'") != 0 || len(chat.images(t)) != 0 {
