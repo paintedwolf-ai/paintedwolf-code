@@ -70,7 +70,7 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		}
 		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
 		if err != nil {
-			b.forget(p.ConsumerJobID)
+			b.forget(key)
 			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
 			continue
 		}
@@ -105,9 +105,9 @@ func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	return true
 }
 
-// forget lets a later check raise the job's notice.
-func (b *BlockedPrerequisites) forget(jobID string) {
+// forget lets a later check raise the notice for key.
+func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.raised, jobID)
+	delete(b.raised, key)
 }
