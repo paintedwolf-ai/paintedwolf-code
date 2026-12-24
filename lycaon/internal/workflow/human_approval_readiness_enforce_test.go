@@ -176,10 +176,10 @@ func approvePlanEditedBeforeRead(t *testing.T, step int) bool {
 	}
 	saved, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
 	testutil.FailErr(t, "read edited plan", err)
-	after, err := mgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "read run", err)
-	if saved.Status == api.BlueprintStatusApproved || after.CurrentPhase != "approve" {
-		t.Errorf("edited before read %d: plan is %q and the run is in %q, for text nobody was shown", step, saved.Status, after.CurrentPhase)
+	working, err := mgr.Store.Runs.LatestChildByParentRunID(ctx, run.ID)
+	testutil.FailErr(t, "read the run that carries out the plan", err)
+	if saved.Status == api.BlueprintStatusApproved || working != nil {
+		t.Errorf("edited before read %d: plan is %q and work on it has begun = %v, for text nobody was shown", step, saved.Status, working != nil)
 	}
 	return true
 }
