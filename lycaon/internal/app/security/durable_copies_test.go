@@ -231,18 +231,23 @@ func TestARediscoveredSecretIsScreenedAgain(t *testing.T) {
 }
 
 // The numbers a file-reading tool puts before each line part the bytes of a
-// secret that spans lines.
+// secret that spans lines. The last line is too short to be found alone.
 func TestASecretOverNumberedLinesIsMaskedInMessageAndRecord(t *testing.T) {
 	r := newRecordedResults(t)
-	const first, second = "orchard-numbered-key-aa17", "short-end"
+	const first, second = "orchard-numbered-key-aa17", "#~q"
 	content := "     1: public opening\n     2: " + first + "\n     3: " + second + "\n     4: public closing"
 	handle := r.deliver("root-1", "read", map[string]any{"path": "notes.txt"}, jsonText(t, map[string]any{"path": "notes.txt", "content": content, "offset": 1, "end_line": 4}))
 	r.learn("Numbered key", first+"\n"+second)
 	r.service.SweepSessionTree(t.Context(), "root-1", 1)
 	r.reclaim()
-	r.assertGone(first, second)
+	r.assertGone(first)
 	message, err := r.store.Transcript.GetMessage(t.Context(), "root-1", "root-1-"+handle)
 	testutil.FailErr(t, "read message", err)
+	for where, stored := range map[string]string{"message": message.Content, "record": strings.Join(r.record("root-1", handle).Body, "\n")} {
+		if strings.Contains(stored, second) {
+			t.Errorf("the %s holds the last line of the secret: %s", where, stored)
+		}
+	}
 	for _, kept := range []string{"1: public opening", "2: ", "3: ", "4: public closing"} {
 		if !strings.Contains(message.Content, kept) {
 			t.Errorf("the message lost %q: %s", kept, message.Content)

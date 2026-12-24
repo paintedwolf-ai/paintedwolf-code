@@ -127,7 +127,7 @@ func (r *ProgramOutputRetention) maskBody(ctx context.Context, row retainedOutpu
 	}
 	masked := r.ownSpill(spill, release)
 	body, err := spill.TransferBody(ctx, func(ctx context.Context, reference tooloutput.RetainedStreamReference) error {
-		return r.recorder.replaceProgramOutput(ctx, row, reference, spill.Display)
+		return r.replaceBody(ctx, row, reference, spill.Display)
 	})
 	if err != nil {
 		return err
@@ -136,13 +136,13 @@ func (r *ProgramOutputRetention) maskBody(ctx context.Context, row retainedOutpu
 	return nil
 }
 
-func (r *SQLRecorder) replaceProgramOutput(ctx context.Context, row retainedOutputRow, reference tooloutput.RetainedStreamReference, display tooloutput.StreamDisplay) error {
+func (r *ProgramOutputRetention) replaceBody(ctx context.Context, row retainedOutputRow, reference tooloutput.RetainedStreamReference, display tooloutput.StreamDisplay) error {
 	blob, err := json.Marshal(reference.Blob)
 	if err != nil {
 		return err
 	}
 	preview, _ := outputPreview(display.Preview, reference.Blob.Size)
-	return r.replaceOutputRow(ctx, row, `UPDATE invocation_program_outputs SET retention_claim_id=?,blob_id=?,blob_json=?,
+	return r.replaceRow(ctx, row, `UPDATE invocation_program_outputs SET retention_claim_id=?,blob_id=?,blob_json=?,
 		preview=CASE preview WHEN '' THEN '' ELSE ? END,tail_preview=CASE tail_preview WHEN '' THEN '' ELSE ? END,redacted=1
 		WHERE id=? AND retention_claim_id=?`,
 		reference.RetentionClaimID, reference.Blob.ID, string(blob), preview, outputTail(display.Tail, reference.Blob.Size), row.id, row.claim)
@@ -155,15 +155,15 @@ func (r *ProgramOutputRetention) rescreenInline(ctx context.Context, row retaine
 	}
 	maskRanges(row.inline, 0, found)
 	digest := sha256.Sum256(row.inline)
-	err = r.recorder.replaceOutputRow(ctx, row, `UPDATE invocation_program_outputs SET inline_body=?,inline_digest=?,redacted=1 WHERE id=? AND inline_digest=?`,
+	err = r.replaceRow(ctx, row, `UPDATE invocation_program_outputs SET inline_body=?,inline_digest=?,redacted=1 WHERE id=? AND inline_digest=?`,
 		row.inline, hex.EncodeToString(digest[:]), row.id, row.digest)
 	return err == nil, err
 }
 
-// replaceOutputRow runs update and withdraws the claim that a masked source is
+// replaceRow runs update and withdraws the claim that a masked source is
 // the exact program text.
-func (r *SQLRecorder) replaceOutputRow(ctx context.Context, row retainedOutputRow, update string, args ...any) error {
-	tx, err := r.database.BeginTx(ctx, nil)
+func (r *ProgramOutputRetention) replaceRow(ctx context.Context, row retainedOutputRow, update string, args ...any) error {
+	tx, err := r.recorder.database.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
