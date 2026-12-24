@@ -26,11 +26,11 @@ func TestPytestReportsWhatItChanged(t *testing.T) {
 		{name: "scratch", body: "    open(os.environ['scratch'] + '/left.txt', 'w').write('x')\n    assert False\n", status: 1, effects: 1},
 	} {
 		run.seed(t, "test_"+tc.name+".py", "import os\ndef test_it():\n"+tc.body)
-		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "PYTHONDONTWRITEBYTECODE=1 pytest -q -p no:cacheprovider test_" + tc.name + ".py"})
+		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Command: "pytest -q test_" + tc.name + ".py"})
 		promptAnsweringCards(t, session, "run the "+tc.name+" test")
 		got := session.outcome(t, "call-"+string(rune('b'+i)))
 		if got.Status != tc.status || got.CompletedEffects != tc.effects || got.UncertainEffects != 0 {
-			t.Errorf("%s: status %d completed %d uncertain %d, want status %d completed %d", tc.name, got.Status, got.CompletedEffects, got.UncertainEffects, tc.status, tc.effects)
+			t.Errorf("%s: status %d completed %d uncertain %d, want status %d completed %d\n%s%s", tc.name, got.Status, got.CompletedEffects, got.UncertainEffects, tc.status, tc.effects, got.Stdout, got.Stderr)
 		}
 		if _, err := os.Stat(filepath.Join(run.dir, tc.name+".txt")); (err == nil) != tc.saved {
 			t.Errorf("%s: file saved = %t, want %t", tc.name, err == nil, tc.saved)
