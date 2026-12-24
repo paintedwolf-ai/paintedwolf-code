@@ -7,7 +7,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import types
 import unittest
 from unittest.mock import patch
@@ -303,17 +302,16 @@ class AdmissionTests(unittest.TestCase):
                     self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL if name == 'itself' else 3)
                     self.assertGreater(violation['measured_bytes'], limit)
                     self.assertGreater(memory['peak_bytes'], limit)
-            tool = subprocess.Popen(['/bin/sh', '-c', f'"$0" -c \'{grow}\'; exit', sys.executable], start_new_session=True)
+            told = grow.replace('signal.pause()', 'print("grown", flush=True); signal.pause()')
+            tool = subprocess.Popen(['/bin/sh', '-c', f'"$0" -c \'{told}\'; exit', sys.executable],
+                                    start_new_session=True, stdout=subprocess.PIPE, text=True)
             try:
-                deadline = time.monotonic() + 30
-                while not (tools := resources.child_processes(tool.pid)) or \
-                        (resources.proc_status_memory(tools[0])[0] or 0) <= limit:
-                    self.assertLess(time.monotonic(), deadline, 'the tool never grew')
-                    time.sleep(0.05)
+                self.assertEqual(tool.stdout.readline(), 'grown\n')
+                self.assertGreater(resources.proc_status_memory(resources.child_processes(tool.pid)[0])[0], limit)
                 self.assertEqual(resources.Monitor(tool.pid, limit).observe(), [])
             finally:
                 os.killpg(tool.pid, signal.SIGKILL)
-                tool.wait()
+                tool.communicate()
 
     @unittest.skipUnless(sys.platform == 'linux', 'per-PID /proc/<pid>/status scope requires Linux')
     def test_go_test_exec_excludes_reaped_descendant_rss_from_package_peak(self):
