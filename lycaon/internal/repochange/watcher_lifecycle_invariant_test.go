@@ -27,7 +27,7 @@ func TestSeedExistingDoesNotResurrectClosedRootWatcher(t *testing.T) {
 	var mu sync.Mutex
 	var survivingChanges []string
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == surviving && event.Kind == WorktreeChanged && event.Source == SourceWatcher {
+		if event.ProjectDir == surviving && event.Kind == WorktreeChanged && slices.Contains(event.Sources(), SourceWatcher) {
 			mu.Lock()
 			survivingChanges = append(survivingChanges, event.Paths...)
 			mu.Unlock()
@@ -93,7 +93,7 @@ func TestWatcherTransitionsToFaultedOnRootOutageAndRecoversOnRebind(t *testing.T
 	var paths []string
 	var resyncs atomic.Int32
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir != root || event.Kind != WorktreeChanged || event.Source != SourceWatcher {
+		if event.ProjectDir != root || event.Kind != WorktreeChanged || !slices.Contains(event.Sources(), SourceWatcher) {
 			return
 		}
 		mu.Lock()
@@ -164,7 +164,7 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == root && event.Kind == WorktreeChanged && event.Source == SourceWatcher {
+		if event.ProjectDir == root && event.Kind == WorktreeChanged && slices.Contains(event.Sources(), SourceWatcher) {
 			mu.Lock()
 			paths = append(paths, event.Paths...)
 			mu.Unlock()

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -35,7 +34,7 @@ func TestCompletedSubmissionWithoutAnswerStopsWaiting(t *testing.T) {
 		}
 		return true, nil
 	}
-	testutil.FailErr(t, "finish without fabricating an answer", client.postPromptAndWait(t.Context(), "root", "task", time.Second))
+	testutil.FailErr(t, "finish without fabricating an answer", client.postPromptAndWait(t.Context(), "root", "task", DefaultLiveTimeout))
 }
 
 func TestIdleCoordinatorStillServicesChildCheckpoint(t *testing.T) {
@@ -65,7 +64,7 @@ func TestIdleCoordinatorStillServicesChildCheckpoint(t *testing.T) {
 		return nil
 	}
 	client.observeCompletion = func(context.Context, string, string) (bool, error) { return responded, nil }
-	testutil.FailErr(t, "resolve child input while root is idle", client.postPromptAndWait(t.Context(), "root", "task", time.Second))
+	testutil.FailErr(t, "resolve child input while root is idle", client.postPromptAndWait(t.Context(), "root", "task", DefaultLiveTimeout))
 	if !responded {
 		t.Fatal("child checkpoint was ignored")
 	}
