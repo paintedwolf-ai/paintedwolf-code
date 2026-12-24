@@ -54,6 +54,11 @@ func linkPath(c *Core, oldPath, newPath QualifiedPath) (EntryAttr, error) {
 		if err != nil {
 			return EntryAttr{}, err
 		}
+		if across, err := acrossGitStorage(c, oldTarget, newTarget); err != nil {
+			return EntryAttr{}, err
+		} else if across {
+			return EntryAttr{}, syscall.EXDEV
+		}
 		if _, lookErr := lookupExactComponent(c, newTarget); lookErr == nil {
 			return EntryAttr{}, os.ErrExist
 		} else if !os.IsNotExist(lookErr) {

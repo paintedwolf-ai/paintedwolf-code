@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
@@ -28,6 +30,8 @@ type workerFolder struct {
 
 func newWorkerFolder(t *testing.T, mounted bool) *workerFolder {
 	t.Helper()
+	admissiontest.Enable(t)
+	testutil.RequireConfinement(t, confine.Available())
 	source, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve source", err)
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
@@ -43,6 +47,7 @@ func newWorkerFolder(t *testing.T, mounted bool) *workerFolder {
 	if mounted {
 		selector = workspace.HostSelector()
 		selector.BudgetFor = adaptertest.ZeroBudget
+		adaptertest.RequireMount(t, selector)
 	}
 	records := filepath.Join(branches, ".adapter", "recovery")
 	store, err := checkpoint.NewStore(filepath.Join(records, "checkpoints"))

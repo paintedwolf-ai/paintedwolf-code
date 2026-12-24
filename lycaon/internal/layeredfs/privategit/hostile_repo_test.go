@@ -173,6 +173,42 @@ func TestAWorkersRepositoryIsOnlyASourceOfObjects(t *testing.T) {
 	}
 }
 
+// A person's own project may borrow its history from another repository, as a clone made with
+// --shared or --reference does. What the person's alternates name is followed.
+func TestAWorkerContinuesAPersonsBorrowingClone(t *testing.T) {
+	for _, option := range []string{"--shared", "--reference"} {
+		t.Run(option, func(t *testing.T) {
+			tmp, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve", err)
+			base, trunk := filepath.Join(tmp, "base"), filepath.Join(tmp, "trunk")
+			testutil.FailErr(t, "mkdir", os.MkdirAll(base, 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(base, "file"), []byte("base\n"), 0o644))
+			gittest.InitCommit(t, base, "initial")
+			args := []string{"clone", "-q", option, base, trunk}
+			if option == "--reference" {
+				args = []string{"clone", "-q", option, base, "file://" + base, trunk}
+			}
+			gittest.Run(t, tmp, args...)
+			if _, err := os.Stat(filepath.Join(trunk, ".git", "objects", "info", "alternates")); err != nil {
+				t.Fatalf("the clone borrows nothing: %v", err)
+			}
+			h := &hostileRepo{t: t, mgr: newTestManager(t, tmp), viewID: "view-borrowing", trunk: trunk}
+			newMountedViewWithManager(t, h.mgr, h.viewID, trunk, base)
+			testutil.FailErr(t, "first operation", h.operation(gitexec.AgentEntry(t.Context())))
+			h.git = privateGitDirUnder(h.mgr.cfg.BackingDir, h.viewID, ".")
+			borrowed := h.run("rev-parse", "HEAD")
+			h.head = h.commit("worker's own", borrowed)
+			h.run("update-ref", "HEAD", h.head)
+			testutil.FailErr(t, "next operation", h.operation(gitexec.AgentEntry(t.Context())))
+			for _, oid := range []string{borrowed, h.head} {
+				if !storeHasObjectOnDisk(h.mgr.store, oid) {
+					t.Fatalf("%s was not kept", oid)
+				}
+			}
+		})
+	}
+}
+
 func TestARepositorySwappedDuringTheCheckIsRefused(t *testing.T) {
 	h := newHostileRepo(t)
 	view, err := getManagedView(h.mgr, h.viewID)

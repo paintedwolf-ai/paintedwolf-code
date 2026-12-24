@@ -71,6 +71,11 @@ func renamePath(c *Core, oldPath, newPath QualifiedPath) error {
 		if err != nil {
 			return err
 		}
+		if across, err := acrossGitStorage(c, srcPath, dstPath); err != nil {
+			return err
+		} else if across {
+			return syscall.EXDEV
+		}
 		var dstRes resolvedLayerEntry
 		dstErr := error(os.ErrNotExist)
 		if !caseOnly {

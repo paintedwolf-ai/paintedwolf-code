@@ -1,0 +1,137 @@
+package layeredfs
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// gitInPlace keeps the files below .git on the host under their own names, as a private
+// repository does.
+type gitInPlace struct {
+	LowerProvider
+	trunk string
+}
+
+func (g gitInPlace) ResolveMutableGitTarget(rel string) (string, bool, bool, error) {
+	if rel != ".git" && !strings.HasPrefix(rel, ".git/") {
+		return "", false, false, nil
+	}
+	return filepath.Join(g.trunk, filepath.FromSlash(rel)), rel == ".git", true, nil
+}
+
+func (f logFixture) withGitInPlace(c *Core) *Core {
+	c.roots.providers["primary"] = gitInPlace{LowerProvider: c.roots.providers["primary"], trunk: f.trunk}
+	return c
+}
+
+// A file with two names stays that file when one of them goes, whatever takes the name away and
+// whatever happens to the file afterwards.
+func TestAFileKeepsItsBytesUnderTheNameItHasLeft(t *testing.T) {
+	goes := map[string]func(*Core, string) error{
+		"removed": func(c *Core, name string) error { return c.Unlink(primary(name), false) },
+		"renamed": func(c *Core, name string) error { return c.Rename(primary(name), primary(name+"-moved")) },
+		"replaced": func(c *Core, name string) error {
+			if _, err := c.WriteFile(primary(name+"-new"), []byte("another file"), 0o644); err != nil {
+				return err
+			}
+			return c.Rename(primary(name+"-new"), primary(name))
+		},
+	}
+	for _, folder := range []string{"work", ".git/objects"} {
+		first, second := folder+"/first", folder+"/second"
+		for how, drop := range goes {
+			for gone, left := range map[string]string{first: second, second: first} {
+				t.Run(filepath.Base(folder)+"/"+filepath.Base(gone)+" "+how, func(t *testing.T) {
+					f := newLogFixture(t, map[string]string{"work/seed": "", ".git/objects/seed": ""})
+					c := f.withGitInPlace(f.open(t))
+					expect := func(when, want string) {
+						t.Helper()
+						if raw, err := c.ReadFile(primary(left)); err != nil || string(raw) != want {
+							t.Fatalf("%s: %q, %v, want %q", when, raw, err, want)
+						}
+					}
+					_, err := c.WriteFile(primary(first), []byte("one"), 0o644)
+					testutil.FailErr(t, "write", err)
+					_, err = c.Link(primary(first), primary(second))
+					testutil.FailErr(t, "link", err)
+					held, _, err := c.Open(primary(gone), OpenReadWrite, 0o644)
+					testutil.FailErr(t, "open", err)
+
+					testutil.FailErr(t, "drop a name", drop(c, gone))
+					expect("read", "one")
+					_, err = c.WriteHandle(held, []byte("two"), 0)
+					testutil.FailErr(t, "write through the open file", err)
+					expect("read after a write through the open file", "two")
+					testutil.FailErr(t, "sync", c.SyncGitOverlayTo("primary", ".", filepath.Join(f.trunk, ".git")))
+					expect("read after a sync", "two")
+					_, err = c.WriteHandle(held, []byte("six"), 0)
+					testutil.FailErr(t, "write through the file open across the sync", err)
+					testutil.FailErr(t, "close", c.CloseHandle(held))
+					expect("read after closing", "six")
+					_, err = c.WriteFile(primary(left), []byte("last"), 0o600)
+					testutil.FailErr(t, "write under the name left", err)
+					testutil.FailErr(t, "rename the name left", c.Rename(primary(left), primary(left+"-kept")))
+					left += "-kept"
+					expect("read under a new name", "last")
+
+					exit(c)
+					c, _ = f.resume(t)
+					f.withGitInPlace(c)
+					expect("read after resuming", "last")
+				})
+			}
+		}
+	}
+}
+
+func TestAResumedViewKeepsAFileThatLostAName(t *testing.T) {
+	for _, folder := range []string{"work", ".git/objects"} {
+		t.Run(filepath.Base(folder), func(t *testing.T) {
+			f := newLogFixture(t, map[string]string{"work/seed": "", ".git/objects/seed": ""})
+			c := f.withGitInPlace(f.open(t))
+			_, err := c.WriteFile(primary(folder+"/temporary"), []byte("one"), 0o644)
+			testutil.FailErr(t, "write", err)
+			_, err = c.Link(primary(folder+"/temporary"), primary(folder+"/final"))
+			testutil.FailErr(t, "link", err)
+			testutil.FailErr(t, "unlink", c.Unlink(primary(folder+"/temporary"), false))
+			exit(c)
+			c, _ = f.resume(t)
+			f.withGitInPlace(c)
+			if raw, err := c.ReadFile(primary(folder + "/final")); err != nil || string(raw) != "one" {
+				t.Fatalf("after resuming: %q, %v", raw, err)
+			}
+			if _, err := c.Lstat(primary(folder + "/temporary")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the removed name is back: %v", err)
+			}
+		})
+	}
+}
+
+// A private repository keeps its files apart from the work tree's, so a file cannot be in both.
+// Programs that move files copy them across devices themselves.
+func TestAFileIsNotSharedBetweenTheWorkTreeAndItsRepository(t *testing.T) {
+	f := newLogFixture(t, map[string]string{"work/file": "work", ".git/file": "git", "work/folder/x": "", ".git/folder/x": ""})
+	c := f.withGitInPlace(f.open(t))
+	t.Cleanup(func() { _ = c.ReleaseView() })
+	for from, to := range map[string]string{"work/file": ".git/new", ".git/file": "work/new"} {
+		if _, err := c.Link(primary(from), primary(to)); !errors.Is(err, syscall.EXDEV) {
+			t.Errorf("link %s to %s: %v", from, to, err)
+		}
+	}
+	for from, to := range map[string]string{"work/file": ".git/new", ".git/file": "work/new", "work/folder": ".git/moved", ".git/folder": "work/moved"} {
+		if err := c.Rename(primary(from), primary(to)); !errors.Is(err, syscall.EXDEV) {
+			t.Errorf("rename %s to %s: %v", from, to, err)
+		}
+	}
+	for path, want := range map[string]string{"work/file": "work", ".git/file": "git"} {
+		if raw, err := c.ReadFile(primary(path)); err != nil || string(raw) != want {
+			t.Errorf("%s afterwards: %q, %v", path, raw, err)
+		}
+	}
+}
