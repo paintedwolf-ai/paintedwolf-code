@@ -95,6 +95,10 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		}
 		return keptChanges{}, nil
 	}
+	if reserve, ok := b.spaceReserve(); ok && !reserve.HoldSpaceReserve() {
+		// Even asking what changed copies files into the view, and ending the round needs that room.
+		return keptChanges{unpublished: true}, nil
+	}
 	if _, status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}, settled); status != api.WorkerMergeStatusPending {
 		return keptChanges{}, nil
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -40,6 +41,10 @@ type countingBranches struct {
 	entered   chan struct{}
 	enterOnce sync.Once
 	exited    atomic.Bool
+}
+
+func (c *countingBranches) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
+	return c.inner.Lineage(ctx, projectID, sessionID)
 }
 
 func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
@@ -515,7 +520,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	b2, err := lanes.Admit(t.Context(), workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "admit-2"}, WorkerID: wRec.WorkerID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerrecords.ChangeLanded, LastResultID: ""},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: b1.Generation},
 		Roots: roots, ActiveRootID: p.Roots[0].ID,
 	})
 	testutil.FailErr(t, "admit gen 2", err)

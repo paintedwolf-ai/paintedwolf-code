@@ -138,7 +138,7 @@ func retainRegularFile(c *Coordinator, src, staging, rel string, info fs.FileInf
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return 0, err
 	}
-	written, err := copyWorkingFile(src, dst)
+	written, err := copyWorkingFile(src, dst, info.Mode().Perm())
 	if err != nil {
 		return written, err
 	}

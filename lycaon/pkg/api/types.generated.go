@@ -13278,7 +13278,7 @@ type WorkerChangeReport struct {
 	ChangedPaths   []string            `json:"changed_paths,omitempty"`
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	// A stopped worker changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
+	// A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result.
 	ChangesInRecoveryFolder bool             `json:"changes_in_recovery_folder,omitempty"`
 	MutationTools           []string         `json:"mutation_tools,omitempty"`
 	SurveyTools             []string         `json:"survey_tools,omitempty"`
