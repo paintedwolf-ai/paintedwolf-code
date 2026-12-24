@@ -120,13 +120,12 @@ func (r recordReaders) hostResources(ctx context.Context, tctx tools.ToolContext
 
 // bindProcesses attaches the commands this session started.
 func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
-	processes := r.sessions.Manager.Processes
-	if processes == nil || processes.Background == nil || r.database == nil {
+	if r.jobs == nil || r.database == nil {
 		return
 	}
 	processrelations.Bind(readers, processrelations.Source{
 		SessionID: tctx.Identity.SessionID,
-		Jobs:      processes.Background,
+		Jobs:      r.jobs,
 		Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
 			tx, err := r.database.BeginReadTx(ctx)
 			if err != nil {

@@ -33,6 +33,8 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
+	// evicted is the number of the last chunk dropped.
+	evicted uint64
 	// screened is the end of the last window screening saw. The buffer keeps
 	// everything until screening has seen it.
 	screened int64
@@ -147,6 +149,12 @@ func (b *RingBuffer) Head() int64 {
 	return b.chunks[0].Cursor
 }
 
+func (b *RingBuffer) lastEvicted() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.evicted
+}
+
 // Overflowing reports whether the next append will evict retained bytes.
 func (b *RingBuffer) Overflowing() bool {
 	b.mu.Lock()
@@ -165,7 +173,7 @@ func (b *RingBuffer) evictLocked() {
 		drop := b.chunks[0]
 		b.chunks = b.chunks[1:]
 		b.totalBytes -= len(drop.Text)
-		b.truncated = true
+		b.truncated, b.evicted = true, drop.Seq
 	}
 }
 
