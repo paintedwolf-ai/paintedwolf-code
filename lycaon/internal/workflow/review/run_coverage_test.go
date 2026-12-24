@@ -86,7 +86,7 @@ func TestCoverageAdmissionWaitsForBoundScansAsARejection(t *testing.T) {
 // whose revision differs from the raw facts; admission must judge it there.
 
 func TestCoverageAdmissionJudgesReviewersAgainstTheirAssignment(t *testing.T) {
-	mgr, _, blueprints, _ := testManager(t)
+	mgr, blueprints, database := receiptManager(t)
 	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
 	manifest := reviewLoopTestManifest()
 	candidate := manifest.PhaseDefs[0]
@@ -123,7 +123,7 @@ func TestCoverageAdmissionJudgesReviewersAgainstTheirAssignment(t *testing.T) {
 	// the sealed assignment, so the assignment is read first and the
 	// coordinator's verdict is built after the reviewer's leg is final.
 	reviewerTasks = []api.WorkerTask{reviewerTask("")}
-	testutil.FailErr(t, "bind reviewer", mgr.Assignments.Bind(t.Context(), run, &reviewerTasks[0]))
+	bindReview(t, mgr, database, run, &reviewerTasks[0])
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &reviewerTasks[0])
 	assignment := binding.Subject
 	testutil.FailErr(t, "load assignment", err)

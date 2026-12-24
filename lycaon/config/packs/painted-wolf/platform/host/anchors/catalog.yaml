@@ -258,7 +258,7 @@ anchors:
 
   - id: worker.prerequisite.blocked
     title: Worker prerequisite blocked
-    description: A waiting worker's prerequisite can no longer be met because its producer was closed or its changes were rejected; the worker keeps waiting until the coordinator replaces or withdraws it.
+    description: A waiting worker's prerequisite cannot proceed because its producer failed, was closed, had its changes rejected, or has shelved changes; the worker keeps waiting until the coordinator acts.
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
@@ -633,6 +633,12 @@ anchors:
         verify_required: { type: bool }
         pending_overlays: { type: int }
         partial_workers: { type: int }
+        workers: { type: "object[]" }
+        workers_omitted: { type: int }
+        has_admitted_result_changes: { type: bool }
+        result_admits_promote: { type: bool }
+        result_admits_reject: { type: bool }
+        result_admits_shelve: { type: bool }
 
   - id: inject.command_jobs
     title: Live handles inject
@@ -668,6 +674,18 @@ anchors:
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
 
+  - id: inject.worker_charter
+    title: Worker charter inject
+    description: >-
+      A worker's standing brief and optional coordinator supplement, rendered
+      through the pack's shared charter template.
+    trigger_class: assembly_inject
+    surface: agent
+    planes: [inform]
+    envelope:
+      vars:
+        charter: { type: "object[]", required: true }
+
   - id: inject.worker_round
     title: Worker round inject
     description: >-
@@ -681,11 +699,30 @@ anchors:
     envelope:
       vars:
         round: { type: int, required: true }
+        started_by: { type: string }
         has_brief: { type: bool, required: true }
         instruction_count: { type: int, required: true }
         workspace: { type: string }
         prior_change: { type: string }
         earlier_results: { type: "string[]" }
+        results_ahead: { type: int, required: true }
+        unhandled_results: { type: int, required: true }
+        next_result_reaches_limit: { type: bool, required: true }
+        carried_subscriptions: { type: "string[]" }
+
+  - id: inject.worker_continuation
+    title: Worker continuation entry
+    description: >-
+      Host-authored opening entry for a worker round admitted at settlement,
+      either as a continuation after a partial result or for a waiting
+      instruction from the coordinator. The round frame carries the standing
+      brief, delivered result, and opening instructions.
+    trigger_class: assembly_inject
+    surface: worker
+    planes: [inform]
+    envelope:
+      vars:
+        started_by: { type: string, required: true, description: "How the round started: continuation or instruction." }
 
   - id: inject.source_changes
     title: Source change brief inject

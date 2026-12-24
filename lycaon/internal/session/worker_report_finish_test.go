@@ -6,6 +6,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,24 +17,22 @@ func TestWorkerFinishRequiresCurrentJobAcceptanceWhileToolsRemain(t *testing.T) 
 		name        string
 		invoke      bool
 		acceptedJob string
-		outcome     api.ToolResultOutcome
 		blocked     bool
 	}{
 		{name: "prose only", invoke: true, blocked: true},
-		{name: "accepted", invoke: true, acceptedJob: "job-worker", outcome: api.ToolResultOutcomeCompleted},
-		{name: "other job", invoke: true, acceptedJob: "other", outcome: api.ToolResultOutcomeCompleted, blocked: true},
-		{name: "rejected", invoke: true, acceptedJob: "job-worker", outcome: api.ToolResultOutcomeRejected, blocked: true},
+		{name: "accepted", invoke: true, acceptedJob: "job-worker"},
+		{name: "other job", invoke: true, acceptedJob: "other", blocked: true},
 		{name: "budget exhausted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, child, task, history := workerSourceEvidenceCloseoutHarness(t)
+			mgr, child, task, repositories := workerCloseoutHarness(t)
 			if tc.acceptedJob != "" {
-				history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
-					Tool: "complete_leg", Outcome: tc.outcome,
-					WorkerReport: &api.WorkerReportAcceptance{WorkerID: tc.acceptedJob, Report: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "Observed result"}, Grounding: &api.CitationGrounding{}},
-				}})
+				testdbseed.InsertWorkerJob(t, repositories.DB(), tc.acceptedJob, child.ID)
+				testutil.FailErr(t, "deliver", repositories.Deliveries.Accept(t.Context(), workerdeliveries.Delivery{JobID: tc.acceptedJob, Report: &api.WorkerReportAcceptance{
+					WorkerID: tc.acceptedJob, Report: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "Observed result"}, Grounding: &api.CitationGrounding{},
+				}}))
 			}
-			reject, blocked := mgr.Coordinator.Guards.BeforeFinish(workercontext.WithJob(t.Context(), task.ID), child, history, "Worker prose", guidance.CloseoutDraft{}, "", true, nil, tc.invoke)
+			reject, blocked := mgr.Coordinator.Guards.BeforeFinish(workercontext.WithJob(t.Context(), task.ID), child, nil, "Worker prose", guidance.CloseoutDraft{}, "", true, nil, tc.invoke)
 			if blocked != tc.blocked || (blocked && (reject == nil || reject.Code() != policycode.WorkerReportRequired)) {
 				t.Fatalf("finish blocked=%v refusal=%v; want blocked=%v", blocked, reject, tc.blocked)
 			}

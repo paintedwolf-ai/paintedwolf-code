@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -82,6 +83,10 @@ func (f *fakePromptRunner) PromptWorker(ctx context.Context, sessionID, jobID, t
 	return f.Prompt(ctx, sessionID, text)
 }
 
+func (f *fakePromptRunner) PromptWorkerContinuation(ctx context.Context, sessionID, jobID, text string) (*promptresult.Result, error) {
+	return f.PromptWorker(ctx, sessionID, jobID, text)
+}
+
 func (f *fakePromptRunner) Cancel(sessionID string) {
 	f.mu.Lock()
 	f.cancelCalls = append(f.cancelCalls, sessionID)
@@ -111,18 +116,16 @@ func (f *fakePromptRunner) GetWorkerJobMessages(context.Context, string, string)
 }
 
 func (f *fakePromptRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
-	return workercloseout.WorkerSummaryFinalizeOpts{}, nil
+	return workercloseout.WorkerSummaryFinalizeOpts{Deliveries: deliverytest.Of()}, nil
 }
 
 func (f *fakePromptRunner) ProjectRoots(context.Context, string) []projectroot.RootRef {
 	return nil
 }
 
-func (f *fakePromptRunner) Closeout(string) (string, string, bool) {
-	return "", "", false
+func (f *fakePromptRunner) RequestedStop(context.Context, string) (string, bool, error) {
+	return "", false, nil
 }
-
-func (f *fakePromptRunner) Finish(string) {}
 
 func newTestWorkerExecutor(t *testing.T, runner interface {
 	WorkerExecutionSessions
@@ -130,7 +133,7 @@ func newTestWorkerExecutor(t *testing.T, runner interface {
 	WorkerPromptExecution
 	workercloseout.WorkerSummaryResolver
 	WorkerPromptCancellation
-	WorkerGracefulCloseout
+	WorkerStops
 	WorkerCancellationRuntime
 }) *LocalWorkerExecutor {
 	t.Helper()
@@ -264,6 +267,8 @@ func TestExecuteResumeInjectsAssignmentPrompt(t *testing.T) {
 type outcomeRunner struct {
 	fakePromptRunner
 	msgs []api.Message
+	// turn holds the messages that the worker's turn adds.
+	turn []api.Message
 }
 
 func (o *outcomeRunner) Prompt(ctx context.Context, sessionID, text string) (*promptresult.Result, error) {
@@ -272,6 +277,7 @@ func (o *outcomeRunner) Prompt(ctx context.Context, sessionID, text string) (*pr
 		sessionID string
 		text      string
 	}{sessionID, text})
+	o.msgs = append(o.msgs, o.turn...)
 	o.mu.Unlock()
 
 	return &promptresult.Result{MessageID: "msg-1"}, nil
@@ -303,6 +309,7 @@ func (o *outcomeRunner) GetWorkerJobMessages(ctx context.Context, sessionID, _ s
 
 func (o *outcomeRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
 	return workercloseout.WorkerSummaryFinalizeOpts{
+		Deliveries: deliverytest.FromCalls(func() []api.Message { return o.msgs }),
 		Ledger: ledgertest.ChildMessagesReader("", func(id string) []api.Message {
 			if strings.TrimSpace(id) == "" {
 				return nil
@@ -346,25 +353,37 @@ func TestExecuteFailsWithoutAcceptedReport(t *testing.T) {
 	}
 }
 
-func TestExecuteRetainsAcceptedReportWithoutAnotherTurn(t *testing.T) {
+// A job settles on the report it delivered: in this turn, or before its engine
+// stopped, when it is claimed again and needs no turn at all.
+func TestExecuteSettlesOnTheDeliveredReport(t *testing.T) {
 	report := &api.WorkerReportAcceptance{
 		WorkerID:  "job-accepted",
 		Report:    &api.WorkerCompletionReport{LegStatus: "complete", Brief: "Inspected assigned source"},
 		Grounding: &api.CitationGrounding{Traced: true},
 	}
-	runner := &outcomeRunner{msgs: []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+	delivery := []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 		Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: report,
-	}}}}
-	exec := newTestWorkerExecutor(t, runner)
-	result, err := exec.Execute(t.Context(), api.WorkerTask{
-		ID: "job-accepted", ParentSessionID: "parent-1", Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer",
-	}, WorkerRunContext{ProjectDir: t.TempDir()})
-	testutil.FailErr(t, "execute accepted report", err)
-	if result.Status != "complete" || result.CompletionReport == nil || result.CompletionReport.Brief != report.Report.Brief {
-		t.Fatalf("accepted report changed: %+v", result)
-	}
-	if len(runner.promptCalls) != 1 {
-		t.Fatalf("promptCalls = %d want one primary turn", len(runner.promptCalls))
+	}}}
+	for name, tc := range map[string]struct {
+		runner *outcomeRunner
+		child  string
+		turns  int
+	}{
+		"in the turn":      {runner: &outcomeRunner{turn: delivery}, turns: 1},
+		"before the claim": {runner: &outcomeRunner{msgs: delivery}, child: "child-1", turns: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := newTestWorkerExecutor(t, tc.runner).Execute(t.Context(), api.WorkerTask{
+				ID: "job-accepted", ParentSessionID: "parent-1", ChildSessionID: tc.child, Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer",
+			}, WorkerRunContext{ProjectDir: t.TempDir()})
+			testutil.FailErr(t, "execute accepted report", err)
+			if result.Status != "complete" || result.CompletionReport == nil || result.CompletionReport.Brief != report.Report.Brief {
+				t.Fatalf("accepted report changed: %+v", result)
+			}
+			if len(tc.runner.promptCalls) != tc.turns {
+				t.Fatalf("the job ran %d turns, want %d", len(tc.runner.promptCalls), tc.turns)
+			}
+		})
 	}
 }
 

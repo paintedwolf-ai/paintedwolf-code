@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -52,7 +53,6 @@ type Decisions interface {
 type Service struct {
 	Harness       *workerharness.Service
 	Workspaces    *workerworkspace.Service
-	Cancel        *workerresults.GracefulCancel
 	Cards         *workerresults.Cards
 	Cancellations *workeroutcomes.Cancellations
 	Delivery      *workeroutcomes.DeliveryPolicy
@@ -66,6 +66,7 @@ type Service struct {
 	sessionStore   Sessions
 	evidenceStore  Evidence
 	workspace      Workspace
+	deliveries     workerdeliveries.Reader
 	gate           Admission
 	guidance       Guidance
 	router         *llm.StaticModelRouter
@@ -80,7 +81,7 @@ type Service struct {
 }
 
 func New(sessionStore Sessions, evidenceStore Evidence, workspace Workspace, gate Admission, guidance Guidance, limits Limits, router *llm.StaticModelRouter, peers PeerServices) *Service {
-	return &Service{Workspaces: peers.Workspaces, Cancel: peers.Cancel, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Digests: peers.Digests, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
+	return &Service{Workspaces: peers.Workspaces, Cards: peers.Cards, Cancellations: peers.Cancellations, Delivery: peers.Delivery, Summaries: peers.Summaries, Results: peers.Results, Digests: peers.Digests, State: peers.State, Notes: peers.Notes, Rejections: peers.Rejections, deliveries: peers.Deliveries, sessionStore: sessionStore, evidenceStore: evidenceStore, workspace: workspace, gate: gate, guidance: guidance, limits: limits, router: router}
 }
 func (m *Service) SessionByID(ctx context.Context, id string) (*api.Session, error) {
 	return m.sessionStore.Get(ctx, id)
@@ -138,8 +139,8 @@ func (m *Service) SetEvaluation(check workercompletion.WorkspaceChangeChecker, h
 }
 
 type PeerServices struct {
+	Deliveries    workerdeliveries.Reader
 	Workspaces    *workerworkspace.Service
-	Cancel        *workerresults.GracefulCancel
 	Cards         *workerresults.Cards
 	Cancellations *workeroutcomes.Cancellations
 	Delivery      *workeroutcomes.DeliveryPolicy

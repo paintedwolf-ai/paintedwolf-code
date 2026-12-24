@@ -57,7 +57,13 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && (task.EffectiveScope().IsWrite() || (m.branches != nil && m.branches.ReviewsWorker(ctx, task))) {
+	ownWorkspace := task.EffectiveScope().IsWrite()
+	if !ownWorkspace && m.branches != nil {
+		if ownWorkspace, err = m.branches.ReviewsWorker(ctx, task); err != nil {
+			return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+		}
+	}
+	if strings.TrimSpace(task.WorkspaceRoot) == "" && ownWorkspace {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -72,6 +78,21 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
 	tctx.Identity.WorkerJobID = task.ID
+	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
+	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
+	// SandboxID is left empty until an actual isolation-owner binding supplies it;
+	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
+	if m.reviewAssignments != nil {
+		binding, err := m.reviewAssignments.ReviewBinding(ctx, task.ID)
+		if err != nil {
+			return tctx, fmt.Errorf("review assignment lookup: %w", err)
+		}
+		if binding != nil {
+			if aid := strings.TrimSpace(binding.ID); aid != "" {
+				tctx.Host.ReviewAssignments = map[string]bool{aid: true}
+			}
+		}
+	}
 	// A worker addresses its own workspace only once it has a private branch;
 	// a read-scoped worker reads the project tree and its open documents.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject

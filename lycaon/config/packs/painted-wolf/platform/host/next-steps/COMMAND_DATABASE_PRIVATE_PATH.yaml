@@ -1,0 +1,6 @@
+steps:
+  - when: 'paintedwolf.database_visible_more > 0'
+    program: ["ls", "{{ paintedwolf.database_namespace }}"]
+    operands: [1]
+    complete: true
+    say: "List every visible name with {% if load %}{{ load }}, then {% endif %}{{ call }}."

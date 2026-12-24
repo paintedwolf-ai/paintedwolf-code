@@ -9,53 +9,93 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+// WorkerDeliverySubmission carries the typed values of a worker's result
+// submission, independent of any tool handler or tool context.
+type WorkerDeliverySubmission struct {
+	SessionID        string
+	WorkerJobID      string
+	Report           workercompletion.WorkerCompletionReport
+	ValidateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error
+}
+
+// DecodeCompleteLeg accepts a report given as complete_leg arguments and records
+// it as what the job delivered.
 func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
+	report, err := r.CheckCompleteLeg(ctx, args, tctx, validateCoverage)
+	if err != nil {
+		return nil, err
+	}
+	err = r.deps.Storage.Sessions.Deliveries.Accept(ctx, workerdeliveries.Delivery{JobID: report.WorkerID, Report: report, ToolCallID: tctx.Identity.ToolCallID})
+	if err != nil {
+		return nil, err
+	}
+	return report, nil
+}
+
+// CheckCompleteLeg decides whether a report given as complete_leg arguments is
+// acceptable. It records nothing.
+func (r *Runtime) CheckCompleteLeg(ctx context.Context, args map[string]any, tctx tools.ToolContext, validateCoverage func(context.Context, *wire.WorkerTask, *wire.CoverageReview) error) (*wire.WorkerReportAcceptance, error) {
 	report, err := workercompletion.DecodeCompleteLegArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	task, ok := r.Queue.Lookup(ctx, tctx.Identity.WorkerJobID)
-	if !ok {
-		return nil, fmt.Errorf("worker job %q unavailable", tctx.Identity.WorkerJobID)
+	return r.SubmitWorkerDelivery(ctx, WorkerDeliverySubmission{
+		SessionID:        tctx.Identity.SessionID,
+		WorkerJobID:      tctx.Identity.WorkerJobID,
+		Report:           report,
+		ValidateCoverage: validateCoverage,
+	})
+}
+
+// SubmitWorkerDelivery decides whether a worker's result is acceptable, for the
+// complete_leg tool and for a deliveries row.
+func (r *Runtime) SubmitWorkerDelivery(ctx context.Context, sub WorkerDeliverySubmission) (*wire.WorkerReportAcceptance, error) {
+	task, ok, err := r.Tasks.ReadTask(ctx, sub.WorkerJobID)
+	if err != nil {
+		return nil, fmt.Errorf("read worker job %q: %w", sub.WorkerJobID, err)
 	}
-	if len(report.CitedResults) > 0 {
-		actor := workerrecords.Actor{SessionID: tctx.Identity.SessionID, Role: workerrecords.RoleWorker, PrincipalID: tctx.Identity.SessionID}
+	if !ok {
+		return nil, fmt.Errorf("worker job %q unavailable", sub.WorkerJobID)
+	}
+	if len(sub.Report.CitedResults) > 0 {
+		actor := workerrecords.Actor{SessionID: sub.SessionID, Role: workerrecords.RoleWorker, PrincipalID: sub.SessionID}
 		earlier, err := r.Records.EarlierResults(ctx, actor)
 		if err != nil && !errors.Is(err, workerrecords.ErrWorkerNotFound) {
 			return nil, err
 		}
-		if err := workercompletion.CheckCitedResults(report.CitedResults, earlier); err != nil {
+		if err := workercompletion.CheckCitedResults(sub.Report.CitedResults, earlier); err != nil {
 			return nil, err
 		}
 	}
-	if report.LegStatus == "complete" && validateCoverage != nil {
-		if err := validateCoverage(ctx, task, report.CoverageReview); err != nil {
+	if sub.Report.LegStatus == "complete" && sub.ValidateCoverage != nil {
+		if err := sub.ValidateCoverage(ctx, task, sub.Report.CoverageReview); err != nil {
 			return nil, err
 		}
 	}
-	input, err := r.workerReportInput(ctx, task, tctx, report)
+	input, err := r.workerReportInput(ctx, task, sub.SessionID, sub.Report)
 	if err != nil {
 		return nil, err
 	}
 	return workercompletion.AcceptWorkerReport(ctx, task.ID, input)
 }
 
-func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, tctx tools.ToolContext, report workercompletion.WorkerCompletionReport) (workercompletion.WorkerSummaryEvalInput, error) {
+func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, sessionID string, report workercompletion.WorkerCompletionReport) (workercompletion.WorkerSummaryEvalInput, error) {
 	if r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil {
 		return workercompletion.WorkerSummaryEvalInput{}, fmt.Errorf("worker report services unavailable")
 	}
-	child, err := r.deps.Storage.Sessions.Sessions.Get(ctx, tctx.Identity.SessionID)
+	child, err := r.deps.Storage.Sessions.Sessions.Get(ctx, sessionID)
 	if err != nil {
 		return workercompletion.WorkerSummaryEvalInput{}, err
 	}
 	if child == nil {
-		return workercompletion.WorkerSummaryEvalInput{}, fmt.Errorf("worker session %q unavailable", tctx.Identity.SessionID)
+		return workercompletion.WorkerSummaryEvalInput{}, fmt.Errorf("worker session %q unavailable", sessionID)
 	}
 	if task.ChildSessionID != child.ID || task.ProjectID != child.ProjectID {
 		return workercompletion.WorkerSummaryEvalInput{}, fmt.Errorf("worker report identity does not match job %q", task.ID)

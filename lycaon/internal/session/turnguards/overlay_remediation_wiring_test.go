@@ -105,7 +105,7 @@ func newRealOverlayMetadata(t *testing.T) (*toolexecution.Metadata, *toolschema.
 }
 
 func newOverlayPolicyService(ws Workspace, meta *toolexecution.Metadata) *Service {
-	svc := New(nil, policyfacts.New(nil), nil, policyfeedback.New(), nil, nil, ws, nil, nil, nil, profiles.New(nil, nil, nil), nil)
+	svc := New(nil, nil, policyfacts.New(nil), nil, policyfeedback.New(), nil, nil, ws, nil, nil, nil, profiles.New(nil, nil, nil), nil)
 	svc.SetToolMetadata(meta)
 	svc.SetRules(overlayFormatRuleEvaluator{err: settingsoverlay.ErrFormatInvalid})
 	return svc

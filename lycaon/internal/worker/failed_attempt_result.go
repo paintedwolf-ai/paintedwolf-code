@@ -2,35 +2,28 @@ package worker
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // failedAttemptResult reads only findings committed to this job's root worklog
-// and a host-accepted report attached to this job's child tool result. Raw
+// and the report that the host accepted from this job. Raw
 // child input, command output and unaccepted model reports remain child-local.
 func failedAttemptResult(ctx context.Context, q *db.Queries, jobID string) (api.WorkerResult, error) {
 	result := api.WorkerResult{Status: "failed"}
 	report := &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusBlocked}
-	encoded, err := q.LastFailedWorkerAcceptedReport(ctx, jobID)
-	if err == nil {
-		var acceptance api.WorkerReportAcceptance
-		if err := json.Unmarshal([]byte(encoded), &acceptance); err != nil {
-			return result, err
-		}
-		if acceptance.WorkerID == jobID && acceptance.Report != nil && acceptance.Grounding != nil {
-			report = acceptance.Report
-			result.Grounding = acceptance.Grounding
-			result.ReportEvaluated = true
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	delivery, delivered, err := workerdeliveries.Read(ctx, q, jobID)
+	if err != nil {
 		return result, err
+	}
+	if delivered {
+		report = delivery.Report.Report
+		result.Grounding = delivery.Report.Grounding
+		result.ReportEvaluated = true
 	}
 	notes, err := q.ListFailedWorkerFindingNotes(ctx, jobID)
 	if err != nil {

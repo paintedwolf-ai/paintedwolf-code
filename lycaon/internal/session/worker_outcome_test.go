@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/stream"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -101,6 +102,12 @@ func finalizeOpts(resolver *stubSummaryResolver, childID string, opts workerclos
 		resolver.projectDir = opts.ProjectDir
 		resolver.stampEvidenceHandles()
 	}
+	opts.Deliveries = deliverytest.FromCalls(func() []api.Message {
+		if resolver == nil {
+			return nil
+		}
+		return resolver.msgs
+	})
 	opts.Ledger = ledgertest.ChildMessagesReader(opts.ProjectDir, func(id string) []api.Message {
 		if id == childID && resolver != nil {
 			return resolver.msgs
@@ -185,28 +192,6 @@ func TestFinalizeWorkerSummaryScopesReusedChildToWorkerJob(t *testing.T) {
 	}
 }
 
-func TestFinalizeWorkerSummaryCompleteLegSurvivesCompactedBody(t *testing.T) {
-	// Compaction preserves the host acceptance receipt.
-	row := completeLegToolRow(map[string]any{
-		"leg_status": "complete",
-		"brief":      "Triaged all three scans.",
-	})
-	compacted := "[compacted tool_result — original ~2240 tokens; map + verbatim head/tail below are the working set]"
-	row.Content = compacted
-	row.ToolResult.Content = compacted
-	resolver := &stubSummaryResolver{
-		msgs: append(scoutSurveyFixtureMessages(), row),
-	}
-	out, workerEvalErr := workercloseout.FinalizeWorkerSummaryForChild(context.Background(), resolver, resolver, "child", "security-reviewer", finalizeOpts(resolver, "child", workercloseout.WorkerSummaryFinalizeOpts{}))
-	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if out.Provenance != "complete_leg" || out.Status != "complete" || out.Summary != "Triaged all three scans." {
-		t.Fatalf("out = %+v want complete_leg complete", out)
-	}
-	if resolver.prompts != 0 {
-		t.Fatalf("prompts = %d want 0 — no closeout turn after an accepted complete_leg", resolver.prompts)
-	}
-}
-
 func TestFinalizeWorkerSummaryBlockedLegMapsToPartialStatus(t *testing.T) {
 	resolver := &stubSummaryResolver{
 		msgs: append(scoutSurveyFixtureMessages(), completeLegToolRow(map[string]any{
@@ -261,11 +246,11 @@ func TestFinalizeWithoutReportFailsWithItsReason(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		spent      bool
-		provenance string
+		provenance api.WorkerResultProvenance
 		code       string
 	}{
-		{"report missing", false, "report_missing", policycode.WorkerCompletionReportMissing.String()},
-		{"spend limit", true, "spend_limit", policycode.WorkerSpendLimitReached.String()},
+		{"report missing", false, api.WorkerResultProvenanceReportMissing, policycode.WorkerCompletionReportMissing.String()},
+		{"spend limit", true, api.WorkerResultProvenanceSpendLimit, policycode.WorkerSpendLimitReached.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver := &stubSummaryResolver{msgs: msgs}

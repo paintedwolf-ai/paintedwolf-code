@@ -174,6 +174,16 @@ func (m *Summaries) completeWorkerSummary(
 	if decisionReq != nil {
 		digest = workercompletion.AppendWorkerDecisionDigest(digest, *decisionReq)
 	}
+	nextRound := draft.input.NextRound
+	nextRefused := draft.input.NextRefused
+	if draft.task != nil && draft.task.Result != nil {
+		if nextRound == 0 && draft.task.Result.NextRound > 0 {
+			nextRound = draft.task.Result.NextRound
+		}
+		if nextRefused == "" && draft.task.Result.NextRefused != "" {
+			nextRefused = draft.task.Result.NextRefused
+		}
+	}
 	env := workercompletion.WorkerCompletionEnvelope{
 		Worker:          worker,
 		JobID:           draft.input.JobID,
@@ -181,6 +191,8 @@ func (m *Summaries) completeWorkerSummary(
 		AgentType:       draft.input.AgentType,
 		State:           draft.status,
 		HintCode:        draft.hintCode,
+		NextRound:       nextRound,
+		NextRefused:     string(nextRefused),
 		Summary:         draft.summary,
 		Body:            draft.body,
 		Digest:          digest,
@@ -227,6 +239,11 @@ func (m *Summaries) completeWorkerSummary(
 		SourceContext:  sourceref.ForResponseWithAreas(draft.childMessages, envelope, childAreas, areasForSession),
 		DelegationID:   draft.input.DelegationID,
 		LegID:          draft.input.LegID,
+		WorkerRecordID: draft.input.WorkerRecordID,
+		Round:          draft.input.Round,
+		NextRound:      nextRound,
+		NextRefused:    nextRefused,
+		ResultHandle:   draft.input.ResultHandle,
 		WorkerID:       draft.input.JobID,
 		ChildSessionID: draft.input.ChildSessionID,
 		AgentType:      draft.input.AgentType,
@@ -250,8 +267,11 @@ func (m *Summaries) completeWorkerSummary(
 	if err := MergeWorkerSecretExposureIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {
 		return "", fmt.Errorf("merge worker secret-exposure state: %w", err)
 	}
-	// Completed child transcripts remain durable; turn state does not.
-	_ = m.resources.DisposeRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID)
+	// Completed child transcripts remain durable; turn state and background
+	// processes reset at each round boundary while leaving the child scope open.
+	if err := m.resources.ResetRuntime(bgprocess.WithTerminationReason(ctx, bgprocess.TerminationWorkerCompleted), draft.input.ChildSessionID); err != nil {
+		return "", fmt.Errorf("reset worker runtime: %w", err)
+	}
 	// Worker events refresh the parent without a session-status edge.
 	if m.grounding != nil && draft.input.DelegationID != "" {
 		m.grounding.Reset(parentID)

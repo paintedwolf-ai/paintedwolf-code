@@ -150,7 +150,12 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 		t.Fatalf("initial SettledVerificationState empty: rev=%q root=%q", initRev, initRoot)
 	}
 
-	batch := &toolBatch{Tools: &toolInvocations{}}
+	batch := &toolBatch{Tools: &toolInvocations{Deps: ToolsDeps{SealWorkerReport: func(_ context.Context, jobID, revision, rootDigest string) error {
+		if jobID != "job" || revision != "" || rootDigest != "" {
+			t.Errorf("sealed the delivery of %q with rev=%q root=%q", jobID, revision, rootDigest)
+		}
+		return nil
+	}}}}
 	tc := api.ToolCall{ID: "call-complete-leg", Name: "complete_leg"}
 	toolCtx := tools.ToolContext{
 		Source: tools.InvocationSource{WorkerBranchRoot: root, Observations: ledger.Inventory},
@@ -163,7 +168,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
 	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
-	settledLag, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true})
+	settledLag, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true, captures: toolCaptures{workerReport: &api.WorkerReportAcceptance{WorkerID: "job"}}})
 	testutil.FailErr(t, "settleToolResult during lag", err)
 	if settledLag.sourceRevision != "" || settledLag.sourceRootDigest != "" {
 		t.Fatalf("complete_leg stamped revision during watcher lag: rev=%q root=%q (init=%q)",

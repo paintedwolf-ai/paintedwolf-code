@@ -65,7 +65,7 @@ func TestDigestSummaryForConflictPrefersBranchDeltaOnLineShift(t *testing.T) {
 // Each side that was not read or is too large is named as such, and none is shown
 // as if it were an empty file.
 func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
-	store := openRecoveryCheckpointStore(t)
+	store := openRecoveryCheckpointStore(t, &BranchService{})
 	blob := func(content string) string {
 		sha, _, err := store.WriteBlobBytes([]byte(content))
 		testutil.FailErr(t, "store version", err)

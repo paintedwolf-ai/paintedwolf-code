@@ -220,3 +220,21 @@ func InsertWorkerJob(t testing.TB, sqlDB store, jobID, childSessionID string) {
 	`, jobID, DefaultProjectID, childSessionID, now)
 	testutil.FailErr(t, "insert worker job", err)
 }
+
+// InsertWorkerRound gives a worker job the worker and first round that its
+// decisions are recorded against.
+func InsertWorkerRound(t testing.TB, sqlDB store, jobID string) {
+	t.Helper()
+	now, workerID := formatTime(time.Now().UTC()), "worker-"+jobID
+	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers
+		(id, project_id, session_id, child_session_id, name, agent_type, scope_mode, next_round_ordinal, operation_id, created_at, updated_at)
+		SELECT ?, project_id, COALESCE(parent_session_id, child_session_id), child_session_id, substr(?, 1, 64), 'implementer', 'write', 2, ?, ?, ?
+		FROM worker_jobs WHERE id = ? ON CONFLICT(id) DO NOTHING`,
+		workerID, workerID, workerID, now, now, jobID)
+	testutil.FailErr(t, "insert worker", err)
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_rounds
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
+		VALUES (?, 1, ?, 'local', ?, ?, 'work') ON CONFLICT(worker_id, ordinal) DO NOTHING`,
+		workerID, jobID, "round-"+jobID, now)
+	testutil.FailErr(t, "insert worker round", err)
+}

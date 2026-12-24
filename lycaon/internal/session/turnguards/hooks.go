@@ -14,10 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,6 +29,32 @@ func (m *Service) BeforeTool(
 
 	tool string,
 	args map[string]any,
+) (string, bool, error) {
+	return m.beforeTool(ctx, sess, history, tool, args, nil)
+}
+
+// BeforeWorkerRow applies to a row that starts a worker what BeforeTool applies
+// to a task call. starting are the workers that the same commit starts before it.
+func (m *Service) BeforeWorkerRow(ctx context.Context, sessionID string, args map[string]any, starting []api.WorkerTask) error {
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	// Only a wait reads the history.
+	_, blocked, err := m.beforeTool(ctx, sess, nil, toolcontract.ToolTask, args, starting)
+	if err == nil && blocked {
+		err = errors.New("a worker start was stopped without a reason")
+	}
+	return err
+}
+
+func (m *Service) beforeTool(
+	ctx context.Context,
+	sess *api.Session,
+	history []api.Message,
+	tool string,
+	args map[string]any,
+	starting []api.WorkerTask,
 ) (string, bool, error) {
 	var identity workeradmission.TaskIdentity
 	if tool == "task" && sess != nil {
@@ -54,6 +80,7 @@ func (m *Service) BeforeTool(
 	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
 	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
 	guardDeps := m.WorkerAdmission()
+	guardDeps.Starting = starting
 	declaredVerify := ""
 	if tool == "verify" {
 		declaredVerify = m.Verification.SourceVerifyCommand(ctx, m.Workspace.SettingsPath(ctx, sess))
@@ -108,7 +135,14 @@ func (m *Service) BeforeFinish(
 	if sess.IsWorkerChild() {
 		return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 			if invokeAllowed {
-				if _, _, accepted := workercompletion.AcceptedWorkerReport(history, workercontext.Job(ctx)); workercontext.Job(ctx) == "" || !accepted {
+				delivered := false
+				if job := workercontext.Job(ctx); job != "" {
+					var err error
+					if _, delivered, err = m.deliveries.Get(ctx, job); err != nil {
+						return err
+					}
+				}
+				if !delivered {
 					gc.Rejection.RejectObservation = "worker_report_required"
 				}
 			}

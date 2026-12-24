@@ -18,7 +18,7 @@ func TestBuildWorkerCompletionProofIncludesReceiptsAndDigest(t *testing.T) {
 		},
 		{Role: api.MessageRoleTool, Content: receiptOut},
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, nil, workercompletion.SourceRevision{})
 	if proof.ReceiptCount != 1 || len(proof.SurveyTools) != 1 {
 		t.Fatalf("proof = %+v", proof)
 	}
@@ -59,7 +59,7 @@ func TestCollectPresentableVisualArtifactIDsSkipsLiveRecording(t *testing.T) {
 	if len(ids) != 2 || ids[0] != "still-1" || ids[1] != "render-1" {
 		t.Fatalf("ids = %#v", ids)
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, nil, workercompletion.SourceRevision{})
 	if len(proof.VisualArtifactIDs) != 2 {
 		t.Fatalf("proof.VisualArtifactIDs = %#v", proof.VisualArtifactIDs)
 	}
@@ -81,7 +81,7 @@ func TestBuildWorkerCompletionProofReadsStatedCommandVerdict(t *testing.T) {
 			},
 		},
 	}}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, nil, workercompletion.SourceRevision{})
 	if len(proof.InvocationReceipts) != 1 || proof.InvocationReceipts[0].Verdict != api.SourceVerdictPassed {
 		t.Fatalf("command verdict = %+v", proof.InvocationReceipts)
 	}
@@ -95,7 +95,7 @@ func TestBuildWorkerCompletionProofChangedPathsRequireBaseline(t *testing.T) {
 		},
 		{Role: api.MessageRoleTool, Content: `{"ok":true}`},
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, workercompletion.SourceRevision{})
+	proof := workercompletion.BuildWorkerCompletionProof(msgs, nil, nil, workercompletion.SourceRevision{})
 	if len(proof.ChangedPaths) != 0 {
 		t.Fatalf("ChangedPaths = %v, want none without leg-start baseline", proof.ChangedPaths)
 	}

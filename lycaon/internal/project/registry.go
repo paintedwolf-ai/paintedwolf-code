@@ -3,7 +3,9 @@ package project
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -49,6 +51,13 @@ type Root struct {
 	GitRemoteHash string
 	AddedAt       time.Time
 	Kind          RootKind
+}
+
+// Incarnation names this root's current life. It stays the same while other
+// roots come and go, and changes when the root is attached again or repointed.
+func (r Root) Incarnation() string {
+	sum := sha256.Sum256([]byte(r.ID + "\x00" + r.Path))
+	return hex.EncodeToString(sum[:8])
 }
 
 // RootChange is the atomic result of one root-membership transition.

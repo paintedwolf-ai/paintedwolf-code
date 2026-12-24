@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"reflect"
@@ -18,26 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func TestAcceptedWorkerReportSurvivesStoreReload(t *testing.T) {
-	database := testdbfixture.Open(t, "accepted-report.db")
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	writer := store.NewSQL(database)
-	sess, err := writer.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create report session", err)
-	receipt := &api.WorkerReportAcceptance{
-		WorkerID:  "job",
-		Report:    &api.WorkerCompletionReport{LegStatus: "partial", Brief: "Bounded inspection", Verification: &api.CitationVerification{Method: "inspection", Reason: "Read the assigned source"}, Findings: []api.WorkerCompletionFinding{{Path: "main.go", Line: 7, Excerpt: "return nil", Cite: "[main.go:7](main.go#L7)"}}},
-		Grounding: &api.CitationGrounding{Traced: true},
-	}
-	testutil.FailErr(t, "persist accepted report", writer.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: receipt, Content: "compacted acknowledgement"}}))
-	messages, err := store.NewSQL(database).Transcript.GetMessages(t.Context(), sess.ID)
-	testutil.FailErr(t, "reload accepted report", err)
-	got, _, ok := workercompletion.AcceptedWorkerReport(messages, "job")
-	if !ok || !reflect.DeepEqual(got, receipt) {
-		t.Fatalf("accepted report changed after reload: got=%+v want=%+v", got, receipt)
-	}
-}
 
 func TestCompleteLegFindingAccountingSurvivesParentDeliveryAndReload(t *testing.T) {
 	ctx := t.Context()
@@ -84,14 +65,14 @@ func TestCompleteLegFindingAccountingSurvivesParentDeliveryAndReload(t *testing.
 	if ack.Rows[8].Disposition != "invalid" || ack.Rows[8].Reason != "missing_claim_text" || ack.Rows[9].Disposition != "equivalent" || ack.Rows[9].RetainedRow != 3 {
 		t.Fatalf("omissions: %+v", ack.Rows[8:])
 	}
-	testutil.FailErr(t, "record acceptance", writer.Transcript.AppendMessages(ctx, sess.ID, api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "complete_leg", Outcome: api.ToolResultOutcomeCompleted, WorkerReport: tc.Effects.Out.WorkerReport, Content: raw}}))
-	msgs, err := store.NewSQL(db).Transcript.GetMessages(ctx, sess.ID)
+	testdbseed.InsertWorkerJob(t, db, "job", sess.ID)
+	testutil.FailErr(t, "record acceptance", workerdeliveries.New(db).Accept(ctx, workerdeliveries.Delivery{JobID: "job", Report: tc.Effects.Out.WorkerReport}))
+	reopened, ok, err := workerdeliveries.New(db).Get(ctx, "job")
 	testutil.FailErr(t, "reload", err)
-	reopened, _, ok := workercompletion.AcceptedWorkerReport(msgs, "job")
-	if !ok || !reflect.DeepEqual(reopened, tc.Effects.Out.WorkerReport) {
-		t.Fatalf("reopened report differs: %+v", reopened)
+	if !ok || !reflect.DeepEqual(reopened.Report, tc.Effects.Out.WorkerReport) {
+		t.Fatalf("reopened report differs: %+v", reopened.Report)
 	}
-	parent := workercompletion.ReportFromWire(reopened.Report).ParentReport()
+	parent := workercompletion.ReportFromWire(reopened.Report.Report).ParentReport()
 	if !reflect.DeepEqual(parent.FindingDispositions, ack.Rows) || len(parent.Findings) != 8 {
 		t.Fatalf("parent rows: %+v", parent)
 	}

@@ -30,22 +30,16 @@ func SnapshotWorkspaceFromRoots(roots []projectroot.RootRef) (map[string]Workspa
 			out[key] = fp
 		}
 	}
-	if len(out) == 0 {
-		return nil, nil
-	}
 	return out, nil
 }
 
 // DiffBranchWorkspaceSnapshot returns root-qualified changed paths under a worker branch.
-func DiffBranchWorkspaceSnapshot(roots []projectroot.RootRef, branchRoot string, baseline map[string]WorkspaceFileFingerprint) []string {
-	if baseline == nil || strings.TrimSpace(branchRoot) == "" {
-		return nil
-	}
+func DiffBranchWorkspaceSnapshot(roots []projectroot.RootRef, branchRoot string, baseline map[string]WorkspaceFileFingerprint) ([]string, error) {
 	current, err := snapshotBranchWorkspace(roots, branchRoot)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return diffWorkspaceSnapshots(baseline, current)
+	return diffWorkspaceSnapshots(baseline, current), nil
 }
 
 func snapshotBranchWorkspace(roots []projectroot.RootRef, branchRoot string) (map[string]WorkspaceFileFingerprint, error) {

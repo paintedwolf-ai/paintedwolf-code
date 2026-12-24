@@ -513,6 +513,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect or approve a scoped database export, import or checkpoint restoration */
+        post: operations["reviewSessionDatabaseArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/investigations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find committed tables eligible for a worker handoff */
+        get: operations["listSessionInvestigations"];
+        put?: never;
+        /** Copy one reviewed investigation into a new table */
+        post: operations["transferSessionInvestigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/rewind": {
         parameters: {
             query?: never;
@@ -809,6 +844,40 @@ export interface paths {
         get: operations["getSessionProgress"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List authorized chat database metadata and source preview dispositions */
+        get: operations["listSessionDatabases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect, explicitly apply or cancel one source edit proposal by digest */
+        post: operations["reviewSessionDatabase"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6079,6 +6148,71 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        InvestigationOffer: {
+            owner: string;
+            digest: string;
+            worker: string;
+            /** @description The worker round that holds or receives the table. */
+            round?: number;
+            table: string;
+            adopt: boolean;
+            /** Format: int64 */
+            source_generation: number;
+            /** Format: int64 */
+            destination_generation: number;
+            partial: boolean;
+        };
+        InvestigationOptions: {
+            next_cursor?: string;
+            offers: components["schemas"]["InvestigationOffer"][];
+        };
+        InvestigationTransfer: {
+            /** @enum {string} */
+            action: "copy" | "check";
+            /** Format: uuid */
+            root_id: string;
+            adopt: boolean;
+            /** Format: uuid */
+            operation_id: string;
+            owner: string;
+            digest: string;
+            destination: string;
+        };
+        InvestigationReceipt: {
+            /** Format: int64 */
+            generation: number;
+            partial: boolean;
+        };
+        DatabaseArchiveRequest: {
+            /** @enum {string} */
+            action: "export" | "import" | "restore";
+            /** @enum {string} */
+            mode: "inspect" | "apply" | "check";
+            /** Format: uuid */
+            root_id: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: uuid */
+            operation_id: string;
+            table: string;
+            digest: string;
+            /** @description Base64 of the approved SQLite file for import */
+            image: string;
+        };
+        DatabaseArchiveResult: {
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            source_generation: number;
+            digest: string;
+            tables: string[];
+            sources: string[];
+            /** Format: int64 */
+            replaced_rows: number;
+            partial: boolean;
+            /** @description Base64 SQLite image only on approved export */
+            image: string;
+        };
         /** @description A human who acts on this host. Durable authorship names a person by id; the window or tab they used is a separate client id. */
         Person: {
             /** Format: uuid */
@@ -6237,7 +6371,10 @@ export interface components {
             checked_at: string;
             fingerprint: string;
         };
-        /** @enum {string} */
+        /**
+         * @description How much board detail a read renders.
+         * @enum {string}
+         */
         BoardDetailLevel: "status" | "compact" | "full" | "forensic";
         /** @description Present only when detail_level is forensic. Full worker job records for host debugging — not for routine coordination. */
         BoardForensicWorkers: {
@@ -6408,8 +6545,15 @@ export interface components {
             disposition_label?: string;
             /** @description Derived display label for workspace_state. */
             workspace_label?: string;
-            /** @description Worker messages not yet delivered to a coordinator turn. */
+            /** @description Worker messages not yet read by the coordinator. */
             unread_message_count?: number;
+            /** @description Open worker reply requests waiting for a coordinator answer. */
+            replies_waiting?: number;
+            /**
+             * Format: int64
+             * @description Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
+             */
+            message_history_revision?: number;
             /**
              * Format: date-time
              * @description Most recent activity timestamp for recency ordering.
@@ -8659,7 +8803,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_continuation" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -9324,7 +9468,7 @@ export interface components {
             egress?: "proxy_only" | "direct" | "local_only";
             /** @description worker: the worker's role. */
             role?: string;
-            /** @description worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
+            /** @description worker: the worker's state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
             state?: string;
             /**
              * Format: int64
@@ -9531,6 +9675,52 @@ export interface components {
             /** @description Producer session IDs for live artifacts in the project, newest first. */
             session_ids: string[];
         };
+        SessionDatabases: {
+            entries: components["schemas"]["SessionDatabase"][];
+        };
+        SessionDatabase: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            bytes: number;
+            last_commit: string;
+            partial: boolean;
+            read_only: boolean;
+            plans: components["schemas"]["DatabasePlan"][];
+        };
+        DatabaseImpact: {
+            table: string;
+            effect: string;
+            /** Format: int64 */
+            existing_rows: number;
+        };
+        DatabasePlan: {
+            proposal_id: string;
+            digest: string;
+            operation: string;
+            state: string;
+            files: number;
+            reason: string;
+            /** Format: int64 */
+            generation: number;
+            parameter_count: number;
+            impacts: components["schemas"]["DatabaseImpact"][];
+        };
+        DatabaseReviewRequest: {
+            /** Format: uuid */
+            root_id: string;
+            proposal_id: string;
+            digest: string;
+            action: string;
+        };
+        DatabaseReviewResult: {
+            plan: components["schemas"]["DatabasePlan"];
+            changes: components["schemas"]["ApprovalFileChange"][];
+        };
         ArtifactListResponse: {
             artifacts: components["schemas"]["ArtifactListItem"][];
             /** @description Opaque cursor for the next project artifact page; empty at the end. */
@@ -9545,6 +9735,11 @@ export interface components {
          */
         WorkerBlockerClass: "decision" | "checkpoint" | "sandbox";
         WorkerDecisionRequest: {
+            /**
+             * Format: uuid
+             * @description Host-assigned durable identifier for this worker decision request
+             */
+            decision_id?: string;
             /** Format: uuid */
             worker_id: string;
             /** Format: uuid */
@@ -9572,6 +9767,10 @@ export interface components {
             worker_record_id?: string;
             worker_name?: string;
             round?: number;
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             /** Format: uuid */
             result_handle?: string;
             /** Format: uuid */
@@ -11058,6 +11257,12 @@ export interface components {
             response?: string;
             status?: string;
             hint_code?: string;
+            /** @description Host-recorded origin of the result. */
+            provenance?: components["schemas"]["WorkerResultProvenance"];
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
             /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
             report_evaluated?: boolean;
@@ -11195,6 +11400,8 @@ export interface components {
             promote_after?: string[];
             /** @description Handles of results these changes must land before. */
             blocked_by?: string[];
+            /** @description Handles of the same worker's earlier results that landed with this one. */
+            carried_results?: string[];
             conflict_digest?: components["schemas"]["WorkerPromoteConflictDigest"][];
             conflicts?: components["schemas"]["WorkerMergeConflict"][];
             overlay_intent?: components["schemas"]["WorkerOverlayIntent"];
@@ -11342,8 +11549,6 @@ export interface components {
         };
         /** @enum {string} */
         WorkerMessageSenderRole: "coordinator" | "worker" | "person" | "host";
-        /** @enum {string} */
-        WorkerInstructionStatus: "applied" | "queued" | "not_applied";
         WorkerHistoryRound: {
             ordinal: number;
             /**
@@ -11363,6 +11568,11 @@ export interface components {
             review_of?: string;
             /** @description The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded. */
             brief?: string;
+            started_by?: components["schemas"]["WorkerRoundStartedBy"];
+            /** @description The round ordinal admitted in this round's settlement. Absent when none was admitted. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -11375,12 +11585,25 @@ export interface components {
             seq: number;
             sender_role: components["schemas"]["WorkerMessageSenderRole"];
             round_ordinal?: number;
+            /** @description Latest later round whose opening set carried this instruction. */
+            opened_round?: number;
             body: string;
             artifact_ref?: string;
             needs_reply?: boolean;
-            reply_to_seq?: number;
-            delivered: boolean;
-            instruction_status?: components["schemas"]["WorkerInstructionStatus"];
+            /** @description Earlier message numbers this message answers. */
+            reply_to?: number[];
+            /** @description Reply request state when needs_reply is true. */
+            reply_state?: components["schemas"]["WorkerReplyState"];
+            /** @description True exactly when read_at is present. */
+            read: boolean;
+            read_state: components["schemas"]["WorkerMessageReadState"];
+            /**
+             * Format: date-time
+             * @description When the recipient's model read the complete body; absent until read.
+             */
+            read_at?: string;
+            /** @description Why the message could not be shown whole when read_state is blocked. */
+            blocked_reason?: components["schemas"]["WorkerMessageBlockReason"];
             /** Format: date-time */
             created_at: string;
         };
@@ -12492,6 +12715,27 @@ export interface components {
             inline_budget_bytes: number;
             limit?: components["schemas"]["CommandProgramOutputLimit"];
         };
+        CommandMessageRead: {
+            /** Format: uuid */
+            worker_id: string;
+            /** Format: int64 */
+            round: number;
+            /** Format: int64 */
+            seq: number;
+            /**
+             * @description Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+             * @enum {string}
+             */
+            state: "read_complete" | "read_incomplete" | "read_blocked";
+            /** @description Command that reads this one message whole. Present when the body was cut and fits one result. */
+            read_command?: string;
+        };
+        /** @description Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged. */
+        CommandMessageReads: {
+            /** @description SHA-256 of the stdout text delivered with this result. */
+            stdout_digest: string;
+            messages: components["schemas"]["CommandMessageRead"][];
+        };
         CommandProgramReceipt: {
             /** Format: uuid */
             id: string;
@@ -12520,6 +12764,7 @@ export interface components {
             activity_revision?: number;
             /** @description Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence. */
             outputs?: components["schemas"]["CommandProgramOutputWindow"][];
+            message_reads?: components["schemas"]["CommandMessageReads"];
         };
         /** @description Measured discovery work. Counts are observations, not a completion estimate. */
         ToolProgress: {
@@ -13513,6 +13758,11 @@ export interface components {
             truncated: boolean;
             view?: components["schemas"]["ViewContext"];
         };
+        /**
+         * @description Why a next round called for at settlement was not admitted.
+         * @enum {string}
+         */
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap";
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
         /**
@@ -13740,11 +13990,15 @@ export interface components {
             changed_paths?: string[];
             changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
+            /** @description A worker that was stopped or failed changed files that no checkpoint could hold, so they are in the recovery folder and not in its result. */
+            changes_in_recovery_folder?: boolean;
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;
             diff_stat?: components["schemas"]["WorkerDiffStat"][];
         };
+        /** @enum {string} */
+        WorkerResultProvenance: "complete_leg" | "cancel_complete_leg" | "decision_pending" | "stopped" | "report_missing" | "spend_limit";
         /** @description Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices. */
         WorkerFailure: {
             code?: string;
@@ -13767,6 +14021,8 @@ export interface components {
             scope?: components["schemas"]["NoticeScope"];
             /** @description Which declared resolution produced `tier`/`scope`. */
             resolution?: string;
+            /** @description Policy refusal that prevented a settlement-admitted round from claiming. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
         };
         /** @enum {string} */
         ApprovalPathAccess: "read" | "write";
@@ -13791,7 +14047,7 @@ export interface components {
          * @description What one reviewed target of an approval subject is.
          * @enum {string}
          */
-        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
         /**
          * @description Registry identity the host resolved for a package target.
          * @enum {string}
@@ -17533,6 +17789,23 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
+        /** @enum {string} */
+        WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
+        /**
+         * @description Lifecycle state of a message's reply request.
+         * @enum {string}
+         */
+        WorkerReplyState: "waiting" | "answered" | "ended";
+        /**
+         * @description Whether a message's complete body reached its recipient's model.
+         * @enum {string}
+         */
+        WorkerMessageReadState: "read" | "unread" | "blocked";
+        /**
+         * @description Why a message could not be shown whole to its recipient.
+         * @enum {string}
+         */
+        WorkerMessageBlockReason: "screened";
         /**
          * @description Derived workspace state for this worker.
          * @enum {string}
@@ -21606,6 +21879,105 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    reviewSessionDatabaseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Review details or final operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseArchiveResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionInvestigations: {
+        parameters: {
+            query: {
+                root_id: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized parent and worker transfers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSessionInvestigation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvestigationTransfer"];
+            };
+        };
+        responses: {
+            /** @description Committed destination generation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     rewindSession: {
         parameters: {
             query?: never;
@@ -22053,6 +22425,63 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Committed metadata without SQL, query rows or private paths */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDatabases"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reviewSessionDatabase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact source diff for review or settled disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseReviewResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             default: components["responses"]["Error"];
         };
     };
@@ -34939,6 +35368,12 @@ export interface operations {
 // ---------------------------------------------------------------------------
 // Flat named exports — call sites import these names directly.
 // ---------------------------------------------------------------------------
+export type InvestigationOffer = components["schemas"]["InvestigationOffer"];
+export type InvestigationOptions = components["schemas"]["InvestigationOptions"];
+export type InvestigationTransfer = components["schemas"]["InvestigationTransfer"];
+export type InvestigationReceipt = components["schemas"]["InvestigationReceipt"];
+export type DatabaseArchiveRequest = components["schemas"]["DatabaseArchiveRequest"];
+export type DatabaseArchiveResult = components["schemas"]["DatabaseArchiveResult"];
 export type Person = components["schemas"]["Person"];
 export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
@@ -35252,6 +35687,12 @@ export type ExternalAccessDirectScope = components["schemas"]["ExternalAccessDir
 export type ExternalAccessDetection = components["schemas"]["ExternalAccessDetection"];
 export type ArtifactListItem = components["schemas"]["ArtifactListItem"];
 export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
+export type SessionDatabases = components["schemas"]["SessionDatabases"];
+export type SessionDatabase = components["schemas"]["SessionDatabase"];
+export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
+export type DatabasePlan = components["schemas"]["DatabasePlan"];
+export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];
+export type DatabaseReviewResult = components["schemas"]["DatabaseReviewResult"];
 export type ArtifactListResponse = components["schemas"]["ArtifactListResponse"];
 export type WorkerSummaryStatus = components["schemas"]["WorkerSummaryStatus"];
 export type WorkerBlockerClass = components["schemas"]["WorkerBlockerClass"];
@@ -35421,7 +35862,6 @@ export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathSt
 export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
-export type WorkerInstructionStatus = components["schemas"]["WorkerInstructionStatus"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];
 export type WorkerHistoryMessage = components["schemas"]["WorkerHistoryMessage"];
 export type WorkerHistoryResponse = components["schemas"]["WorkerHistoryResponse"];
@@ -35522,6 +35962,8 @@ export type ChatContentReference = components["schemas"]["ChatContentReference"]
 export type CommandActivity = components["schemas"]["CommandActivity"];
 export type CommandProgramOutputLimit = components["schemas"]["CommandProgramOutputLimit"];
 export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOutputWindow"];
+export type CommandMessageRead = components["schemas"]["CommandMessageRead"];
+export type CommandMessageReads = components["schemas"]["CommandMessageReads"];
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
 export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];
@@ -35627,6 +36069,7 @@ export type NavigationEntryKind = components["schemas"]["NavigationEntryKind"];
 export type NavigationTarget = components["schemas"]["NavigationTarget"];
 export type ViewWorkerFile = components["schemas"]["ViewWorkerFile"];
 export type SourceContext = components["schemas"]["SourceContext"];
+export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type NavigationStatus = components["schemas"]["NavigationStatus"];
 export type NavigationUnavailableReason = components["schemas"]["NavigationUnavailableReason"];
 export type NavigationReference = components["schemas"]["NavigationReference"];
@@ -35652,6 +36095,7 @@ export type ChangedPathGroup = components["schemas"]["ChangedPathGroup"];
 export type ChangedPathSummary = components["schemas"]["ChangedPathSummary"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
+export type WorkerResultProvenance = components["schemas"]["WorkerResultProvenance"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
@@ -35972,6 +36416,10 @@ export type WorkflowTopologyLeg = components["schemas"]["WorkflowTopologyLeg"];
 export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
+export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
+export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
+export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
+export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];

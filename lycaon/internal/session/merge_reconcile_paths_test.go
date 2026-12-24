@@ -3,8 +3,10 @@ package session_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -80,7 +83,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 
 func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
 	sess := &api.Session{ID: "catalog-stacked-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	job, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 	testutil.FailErr(t, "enqueue base", err)
@@ -93,7 +96,7 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 		{"scope rejected before base lookup", "absent", "path-explorer", "write", policycode.TaskScopeProfileReadOnly.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{q, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
+			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{qReads, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
 			requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, tc.code)
 		})
 	}
@@ -101,12 +104,12 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 
 // finishedBase reports one queued worker as finished and awaiting promotion.
 type finishedBase struct {
-	*worker.SQLQueue
+	*worker.TaskReads
 	id string
 }
 
 func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
-	task, ok := f.SQLQueue.Get(id)
+	task, ok := f.TaskReads.Get(id)
 	if ok && task != nil && id == f.id {
 		finished := *task
 		finished.MergeStatus = api.WorkerMergeStatusPending
@@ -117,12 +120,12 @@ func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
 
 func TestCatalogReadCapacityDoesNotMeanWorkersIdle(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
 	sess := &api.Session{ID: "catalog-cap-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	_, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "path-explorer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})
 	testutil.FailErr(t, "enqueue read worker", err)
 	for _, cap := range []int{1, 2} {
-		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: q, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
+		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: qReads, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
 		if gc.Workers.WorkersIdle || gc.Workers.ActiveReadCount != 1 || gc.Workers.ActiveWriteCount != 0 {
 			t.Fatalf("roster facts: idle=%v read=%d write=%d", gc.Workers.WorkersIdle, gc.Workers.ActiveReadCount, gc.Workers.ActiveWriteCount)
 		}
@@ -189,7 +192,7 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	if paths := session.OverlayWorkspaceChangedPaths(ctx, task, nil, ""); len(paths) != 0 {
 		t.Fatalf("canceled inspection continued: %v", paths)
 	}
-	if _, err := session.OverlaySourceProofWithWorkspaces(ctx, nil, task, nil, nil, "", workercompletion.SourceRevision{}); !errors.Is(err, context.Canceled) {
+	if _, err := session.OverlaySourceProofWithWorkspaces(ctx, nil, task, nil, nil, nil, "", workercompletion.SourceRevision{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled inspection error = %v", err)
 	}
 	if !session.OverlayAwaitingPromote(ctx, task) {
@@ -269,9 +272,64 @@ func TestOverlayDivergencePathsSafetyNet(t *testing.T) {
 		WorkspaceRoot: overlay,
 		Scope:         &scope,
 	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
+	div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, nil)
+	testutil.FailErr(t, "compare with the project", err)
 	if len(div) != 2 {
 		t.Fatalf("divergence = %v want index.html + extra.js", div)
+	}
+}
+
+// Whatever part of the worker's tree or the project cannot be read, comparing
+// them fails. It never answers that nothing changed.
+func TestAComparisonFailsWhenAnyPartOfItCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder without permissions")
+	}
+	for _, rootCount := range []int{1, 2} {
+		for _, projectHasFiles := range []bool{true, false} {
+			for _, unreadable := range []string{"nothing", "worker", "project"} {
+				t.Run(fmt.Sprintf("roots=%d/project files=%v/unreadable %s", rootCount, projectHasFiles, unreadable), func(t *testing.T) {
+					overlay := t.TempDir()
+					var roots []projectroot.RootRef
+					var project, worker string
+					for i := range rootCount {
+						root := projectroot.RootRef{ID: fmt.Sprintf("root-%d", i), Label: fmt.Sprintf("root%d", i), Path: t.TempDir(), IsPrimary: i == 0}
+						roots = append(roots, root)
+						project, worker = root.Path, overlay
+						if rootCount > 1 {
+							dir, err := projectroot.BranchDirForID(root.ID)
+							testutil.FailErr(t, "branch folder", err)
+							worker = filepath.Join(overlay, dir)
+						}
+						testutil.FailErr(t, "make the worker's root", os.MkdirAll(filepath.Join(worker, "kept"), 0o755))
+						testutil.FailErr(t, "make the project's folder", os.MkdirAll(filepath.Join(project, "kept"), 0o755))
+						if projectHasFiles {
+							testutil.FailErr(t, "write the project", os.WriteFile(filepath.Join(project, "kept", "old.txt"), []byte("old"), 0o644))
+						}
+					}
+					testutil.FailErr(t, "write the worker's change", os.WriteFile(filepath.Join(worker, "kept", "new.txt"), []byte("new"), 0o644))
+					if closed, ok := map[string]string{"worker": worker, "project": project}[unreadable]; ok {
+						closed = filepath.Join(closed, "kept")
+						testutil.FailErr(t, "close "+closed, os.Chmod(closed, 0))
+						t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+					}
+					task := &api.WorkerTask{
+						ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: overlay,
+						Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+					}
+					changed, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, roots)
+					if unreadable == "nothing" {
+						if err != nil || !slices.ContainsFunc(changed, func(path string) bool { return strings.HasSuffix(path, "kept/new.txt") }) {
+							t.Fatalf("changes = %v, %v, want the worker's new file", changed, err)
+						}
+						return
+					}
+					if err == nil {
+						t.Fatalf("the comparison gave %v without an error", changed)
+					}
+				})
+			}
+		}
 	}
 }
 
@@ -324,7 +382,7 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected no promote without changes")
 	}
-	proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{})
+	proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, nil, "", workercompletion.SourceRevision{})
 	testutil.FailErr(t, "inspect unchanged overlay", err)
 	if status, _, refs := workercompletion.SourceEvidenceView(proof); proof.Changed != nil || proof.WorkspaceDirty || status != workercompletion.EvidenceStatusSatisfied || len(refs) != 0 {
 		t.Fatalf("unchanged overlay has unexpected evidence: %+v %s %v", proof, status, refs)
@@ -345,7 +403,7 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected false when branch directory is missing")
 	}
-	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{}); err == nil {
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, nil, "", workercompletion.SourceRevision{}); err == nil {
 		t.Fatal("missing overlay was treated as unchanged")
 	}
 }

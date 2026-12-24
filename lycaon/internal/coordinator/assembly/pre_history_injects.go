@@ -164,7 +164,10 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 		}
 	}
 
-	if msg, ok, err := e.workerRoundInject(ctx, sess); err != nil {
+	if turn != nil {
+		turn.PendingMessages = nil
+	}
+	if msg, ok, err := e.workerRoundInject(ctx, sess, turn); err != nil {
 		return tail, closeoutObs, err
 	} else if ok {
 		tail = append(tail, msg)
@@ -238,7 +241,7 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		}
 		f.Roster = e.surface.resolveTurnRoster(ctx, sess, *f, history, turn)
 		r, _ := e.surface.turnReader(ctx, sess, *f, history, turn)
-		return r
+		return e.surface.withWorkspaceRoots(ctx, sess, r, turn)
 	}
 	run := frame.RunContext
 	block, changed := deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), run)

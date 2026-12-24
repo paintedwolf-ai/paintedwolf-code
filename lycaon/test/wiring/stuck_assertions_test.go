@@ -5,6 +5,7 @@ import (
 
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,13 +39,15 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			Prompt:    "Check auth.",
 		})
 		testutil.FailErr(t, "create child", err)
+		testdbseed.InsertWorkerRound(t, h.DB, id)
 		testutil.FailErr(t, "bind child", h.Workers.Queue.SetChildSessionID(ctx, id, child.ID))
-		testutil.FailErr(t, "record decision", sessiondecisions.NewSQL(h.DB).Put(ctx, api.WorkerDecisionRequest{
+		_, err = sessiondecisions.NewSQL(h.DB).Put(ctx, api.WorkerDecisionRequest{
 			ChildSessionID: child.ID,
 			WorkerID:       id,
 			Question:       "Choose",
 			Options:        []string{"A", "B"},
-		}))
+		})
+		testutil.FailErr(t, "record decision", err)
 		won, err := h.Workers.Queue.Complete(ctx, claimed, api.WorkerResult{Status: "needs_decision", Summary: "choose"})
 		testutil.FailErr(t, "suspend worker asking", err)
 		if !won {
@@ -56,7 +59,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			ProjectID:            sess.ProjectID,
 			CoordinatorSessionID: sess.ID,
 			WorkerEnabled:        true,
-			Ledger:               h.Workers.Queue,
+			Ledger:               h.Workers.Tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records:      reader.Records,
 				Decisions:    reader.Decisions,
@@ -66,7 +69,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		})
 		testutil.FailErr(t, "ReadParent asking", err)
 		if reading.Work().AskingCount != 1 {
-			t.Fatalf("fixture AskingCount = %d, want 1", reading.Work().AskingCount)
+			t.Fatalf("the worker that asks reads as %+v", reading.Workers)
 		}
 
 		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
@@ -138,22 +141,6 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		testutil.FailErr(t, "inspectSessionForwardProgress", err)
 		if st.inFlightWorkers != 1 || !st.hasForwardProgress() {
 			t.Fatalf("running producer did not report forward progress: %+v", st)
-		}
-	})
-
-	t.Run("nil worker queue does not dereference typed-nil ledger", func(t *testing.T) {
-		h := BuildForTest(t, WithoutCoordinatorLoop())
-		ctx := h.OwnerCtx(t, t.Context())
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "nil-queue"))
-		testutil.FailErr(t, "create session", err)
-		origQueue := h.Workers.Queue
-		h.Workers.Queue = nil
-		t.Cleanup(func() { h.Workers.Queue = origQueue })
-
-		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
-		testutil.FailErr(t, "inspectSessionForwardProgress nil queue", err)
-		if st.inFlightWorkers != 0 {
-			t.Fatalf("nil queue reported inFlightWorkers=%d, want 0", st.inFlightWorkers)
 		}
 	})
 }

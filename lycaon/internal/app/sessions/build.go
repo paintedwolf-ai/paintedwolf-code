@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/hostresources"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session"
@@ -49,7 +51,7 @@ type Dependencies struct {
 }
 
 // Build creates the session manager, prompt engine, and crash recovery handlers.
-func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
+func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) {
 	if configdir.IsHarnessChannel() && deps.Providers.Service != nil {
 		preparation, err := harnessfixture.NewPreludeController(deps.Storage.Directory, deps.Storage.Sessions.Transcript)
 		if err != nil {
@@ -73,6 +75,8 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	invocations := invocation.NewSQLRecorder(deps.Storage.Database)
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
+	records := recordcommits.New(deps.Storage.Database, db.New(deps.Storage.Database), recordcommits.Options{Roots: mgr.Workspace.RecordRoots()})
+	mgr.Stops.SetRecordStop(records)
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
@@ -91,9 +95,22 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}); err != nil {
 			return nil, err
 		}
+		// An interrupted call's result says what its record commits changed, so
+		// they settle before that result is written.
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "record-commits", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+			Run: func(c context.Context) error {
+				if err := records.RecoverAll(c); err != nil {
+					slog.WarnContext(c, "record commits left for a later attempt", "error", err)
+				}
+				return nil
+			},
+		}); err != nil {
+			return nil, err
+		}
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "transcript-invocations", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-			After: []string{"tool-invocations", "session-turns"},
+			After: []string{"tool-invocations", "session-turns", "record-commits"},
 			Run:   mgr.Stops.Recovery.RecoverSettledToolResults,
 		}); err != nil {
 			return nil, err
@@ -136,6 +153,17 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
 	}
+	complete := false
+	defer func() {
+		if !complete {
+			if err := mgr.Workspace.CloseDatabases(); err != nil {
+				buildErr = errors.Join(buildErr, err)
+			}
+		}
+	}()
+	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
+		return nil, fmt.Errorf("restore session database reservations: %w", err)
+	}
 	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)
@@ -148,6 +176,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	}
 	mgr.Coordinator.Guards.SetToolMetadata(deps.Execution.Host.Executor.Metadata)
 	mgr.ReaderFacts.PythonServices = deps.Execution.Host.Executor.Metadata.PythonServices
+	mgr.ReaderFacts.RecordServices = records.Services
 	mgr.Profiles.SetCommandExternalHidden(deps.Execution.Host.Executor.Metadata.CommandExternalHidden)
 	if deps.Settings.Service != nil {
 		if deps.TestSessionLimits == nil {
@@ -171,11 +200,13 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		mgr.Runner.History.SetCompactor(compactor)
 	}
 
+	complete = true
 	return &Runtime{
 		Manager:      mgr,
 		Store:        deps.Storage.Sessions,
 		PromptEngine: promptEngine,
 		Invocations:  invocations,
+		Records:      records,
 	}, nil
 }
 

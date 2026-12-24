@@ -88,34 +88,6 @@ type WorkerFinding struct {
 	Cite string `json:"cite,omitempty"`
 }
 
-// LastCompleteLegReport reads the latest host-accepted report.
-func LastCompleteLegReport(msgs []api.Message) (WorkerCompletionReport, string, bool) {
-	accepted, id, ok := AcceptedWorkerReport(msgs, "")
-	if !ok {
-		return WorkerCompletionReport{}, "", false
-	}
-	return ReportFromWire(accepted.Report), id, true
-}
-
-// AcceptedWorkerReport excludes rejected calls and other worker jobs.
-func AcceptedWorkerReport(msgs []api.Message, jobID string) (*api.WorkerReportAcceptance, string, bool) {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		tr := msgs[i].ToolResult
-		if msgs[i].Role != api.MessageRoleTool || tr == nil || tr.Tool != workertools.CompleteLegTool || tr.Outcome != api.ToolResultOutcomeCompleted {
-			continue
-		}
-		accepted := tr.WorkerReport
-		if accepted == nil || accepted.WorkerID == "" || accepted.Report == nil || accepted.Grounding == nil {
-			continue
-		}
-		if jobID != "" && accepted.WorkerID != jobID {
-			continue
-		}
-		return accepted, msgs[i].ID, true
-	}
-	return nil, "", false
-}
-
 // ReportFromCompleteLegArgs decodes a complete_leg argument snapshot.
 func ReportFromCompleteLegArgs(args map[string]any) (WorkerCompletionReport, bool) {
 	if len(args) == 0 {
@@ -360,6 +332,15 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 		obligation.Reason = assessment.Reason
 		return []EvidenceObligation{obligation}
 	}
+	if assessment.Valid() && assessment.Method == verification.Inspection {
+		// The worker read its work back, so its delivery is the evidence.
+		if d := proof.Delivery; d != nil && proof.SourceRevision != "" && proof.SourceRootDigest != "" &&
+			d.Source == (SourceRevision{Revision: proof.SourceRevision, RootDigest: proof.SourceRootDigest}) {
+			obligation.Status, obligation.Reason = EvidenceStatusSatisfied, ""
+			obligation.EvidenceRefs = []string{d.CallID}
+		}
+		return []EvidenceObligation{obligation}
+	}
 	failed := false
 	for _, receipt := range currentValidationReceipts(proof) {
 		if !validationReceipt(receipt, proof) {
@@ -369,7 +350,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 			receipt.SourceRevision != proof.SourceRevision || receipt.SourceRootDigest != proof.SourceRootDigest {
 			continue
 		}
-		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != api.SourceVerdictPassed {
+		if receipt.Verdict != api.SourceVerdictPassed {
 			failed = true
 			continue
 		}
@@ -397,7 +378,7 @@ func sourceRunReceipt(receipt WorkerInvocationReceipt) bool {
 func validationReceipt(receipt WorkerInvocationReceipt, proof WorkerCompletionProof) bool {
 	assessment := proof.Verification
 	if assessment.Valid() && assessment.Method == verification.Inspection {
-		return receipt.Status == api.InvocationStatusCompleted && receipt.Tool == toolcontract.ToolCompleteLeg
+		return false
 	}
 	if !sourceRunReceipt(receipt) || receipt.Verdict == "" {
 		return false

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/completioncues"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -87,6 +88,7 @@ type Repositories struct {
 	Evidence           EvidenceRepository
 	Rewind             RewindRepository
 	Checkpoints        *checkpointrefs.Store
+	Deliveries         *workerdeliveries.Store
 }
 
 func mutationShard(id string) uint {
@@ -163,6 +165,7 @@ func NewSQL(database db.ReadHandle) *Repositories {
 		Evidence:           &sqlEvidence{core: core},
 		Rewind:             &sqlRewind{core: core},
 		Checkpoints:        checkpointrefs.New(database),
+		Deliveries:         workerdeliveries.New(database),
 	}
 }
 
