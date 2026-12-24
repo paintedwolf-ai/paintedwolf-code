@@ -136,8 +136,7 @@ components:
         refreshing: {type: boolean}
         diverged:
           x-go-pointer: true
-          allOf:
-            - $ref: '#/components/schemas/GitPullDiverged'
+          $ref: '#/components/schemas/GitPullDiverged'
         conflicts:
           type: array
           description: Repo-toplevel-relative paths that conflicted.
