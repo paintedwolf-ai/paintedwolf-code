@@ -225,7 +225,8 @@ func startupRecordFixture(t *testing.T) rustHostWireFixture {
 	contractcheck.FailErr(t, "start startup reporter", err)
 	contractcheck.FailErr(t, "report store phase", ready.Phase(startupprotocol.PhaseStore))
 	contractcheck.FailErr(t, "report ready", ready.Ready(8787))
-	contractcheck.FailErr(t, "report a running change", ready.Finishing())
+	contractcheck.FailErr(t, "report a running change", ready.Changing(true))
+	contractcheck.FailErr(t, "report its end", ready.Changing(false))
 	contractcheck.FailErr(t, "report the shutdown", ready.Stopping())
 	ready.Close()
 	failed, err := startupprotocol.FromEnvironment(&out, nil)
@@ -246,8 +247,8 @@ func startupRecordFixture(t *testing.T) rustHostWireFixture {
 		record["sequence"] = len(examples) + 1
 		examples = append(examples, record)
 	}
-	if len(examples) != 7 {
-		t.Fatalf("startup reporter wrote %d non-heartbeat records, want launch, store, ready, finishing, stopping, launch, failed", len(examples))
+	if len(examples) != 8 {
+		t.Fatalf("startup reporter wrote %d non-heartbeat records, want launch, store, ready, changing, settled, stopping, launch, failed", len(examples))
 	}
 	// Re-encode so pinned ints match the float64 shape of decoded JSON.
 	var normalized []map[string]any

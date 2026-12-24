@@ -35,7 +35,7 @@ func TestCommitOnlyWalkRecordsInvocationAndTurn(t *testing.T) {
 	for i := range 13 {
 		actor := Contributor{SessionID: "s1", Turn: 1, ToolCallID: fmt.Sprintf("call-%d", i), ToolName: "git_commit"}
 		invocation := store.Git.GitMutationContext(ctx, "p1", testRoots, actor)
-		_, finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
+		_, finish, err := gitstate.BeginMutation(invocation, gitstate.Change{Command: "merge", Dir: root.Path}, nil)
 		testutil.FailErr(t, "begin commit", err)
 		previous := reader.states[root.Path].HeadCommit
 		next := fmt.Sprintf("commit-%d", i)
@@ -156,7 +156,7 @@ func TestGitMutationSerializesObservationAndSettlesAfterCancellation(t *testing.
 	reader := &fakeGitReader{states: map[string]gitstate.State{root.Path: {Repo: gitstate.RepoPresent, HeadCommit: "before"}}}
 	store.Git.SetGitReader(reader)
 	invocation, cancel := context.WithCancel(store.Git.GitMutationContext(ctx, "p1", testRoots, Contributor{SessionID: "s1", Turn: 1}))
-	_, finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
+	_, finish, err := gitstate.BeginMutation(invocation, gitstate.Change{Command: "merge", Dir: root.Path}, nil)
 	testutil.FailErr(t, "begin mutation", err)
 	probe, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer stop()
@@ -210,7 +210,7 @@ func TestGitMutationSeparatesPriorDriftAndPagesLinkedEffects(t *testing.T) {
 	invocation := store.Git.GitMutationContext(ctx, "p1", onDiskRoots(root), Contributor{
 		Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1, ToolCallID: "switch", ToolName: "git_checkout",
 	})
-	_, finish, err := gitstate.BeginMutation(invocation, root, []string{"a.txt"})
+	_, finish, err := gitstate.BeginMutation(invocation, gitstate.Change{Command: "merge", Dir: root}, []string{"a.txt"})
 	testutil.FailErr(t, "begin checkout", err)
 	writeRootFile(t, root, "a.txt", "new branch")
 	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "checkout"}

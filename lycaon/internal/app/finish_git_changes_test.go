@@ -1,56 +1,40 @@
 package app
 
 import (
-	"os"
 	"slices"
-	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// The engine reports a running Git change before it waits for it, and starts
-// its ordered shutdown only once the change is finished.
+// The engine starts its ordered shutdown only once a running change is
+// finished, whether or not a desktop is there to hear of it.
 func TestShutdownFinishesARunningGitChange(t *testing.T) {
-	_, finish, err := gitstate.BeginMutation(t.Context(), t.TempDir(), nil)
-	testutil.FailErr(t, "begin a change", err)
-	sink := newRecordingSink()
-	reported := make(chan struct{})
-	sink.onEnding = func(step string) {
-		if step == "finishing" && len(sink.ending) == 1 {
-			close(reported)
-		}
-	}
-	app := &ServeApp{startup: sink}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		app.finishGitChanges(t.Context(), nil)
-	}()
-	<-reported
-	select {
-	case <-done:
-		t.Fatal("the shutdown did not wait for the change")
-	default:
-	}
-	finish()
-	<-done
-	if last := sink.ending[len(sink.ending)-1]; last != "stopping" || slices.Index(sink.ending, "stopping") != len(sink.ending)-1 {
-		t.Fatalf("reported %v, want stopping once, at the end", sink.ending)
-	}
-}
-
-// A person who asks a second time to stop is not kept by a change that hangs.
-func TestASecondStopLeavesARunningGitChange(t *testing.T) {
-	_, finish, err := gitstate.BeginMutation(t.Context(), t.TempDir(), nil)
-	testutil.FailErr(t, "begin a change", err)
-	defer finish()
-	again := make(chan os.Signal, 1)
-	again <- syscall.SIGTERM
-	sink := newRecordingSink()
-	(&ServeApp{startup: sink}).finishGitChanges(t.Context(), again)
-	if want := []string{"finishing", "stopping"}; !slices.Equal(sink.ending, want) {
-		t.Fatalf("reported %v, want %v", sink.ending, want)
+	for name, sink := range map[string]*recordingSink{"desktop": newRecordingSink(), "no desktop": nil} {
+		t.Run(name, func(t *testing.T) {
+			_, finish, err := gitstate.BeginMutation(t.Context(), gitstate.Change{Command: "merge", Dir: t.TempDir()}, nil)
+			testutil.FailErr(t, "begin a change", err)
+			app := &ServeApp{}
+			if sink != nil {
+				app.startup = sink
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				app.finishGitChanges(t.Context())
+			}()
+			select {
+			case <-done:
+				t.Error("the shutdown did not wait for the change")
+			case <-t.Context().Done():
+			default:
+			}
+			finish()
+			<-done
+			if sink != nil && !slices.Equal(sink.ending, []string{"stopping"}) {
+				t.Fatalf("reported %v, want the shutdown", sink.ending)
+			}
+		})
 	}
 }

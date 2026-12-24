@@ -90,7 +90,9 @@ pub(super) enum StartupKind {
     Ready,
     Failed,
     /// A change runs that must not be cut short; the engine ends after it.
-    Finishing,
+    Changing,
+    /// No such change runs any more.
+    Settled,
     /// The engine's ordered shutdown began.
     Stopping,
 }
@@ -213,7 +215,8 @@ pub(super) fn read_startup_records<R: Read>(
                         StartupKind::Failed => return,
                         StartupKind::Phase
                         | StartupKind::Heartbeat
-                        | StartupKind::Finishing
+                        | StartupKind::Changing
+                        | StartupKind::Settled
                         | StartupKind::Stopping => {}
                     }
                 }
@@ -233,8 +236,8 @@ pub(super) fn read_startup_records<R: Read>(
 fn follow_ending<R: BufRead>(reader: &mut R, ending: &EngineEnding) {
     while let Ok(Some(line)) = read_bounded_startup_line(reader) {
         match serde_json::from_str::<StartupRecord>(&line).map(|record| record.kind) {
-            Ok(StartupKind::Finishing) => ending.finishing(),
-            Ok(StartupKind::Stopping) => ending.stopping(),
+            Ok(StartupKind::Changing) => ending.report(true),
+            Ok(StartupKind::Settled | StartupKind::Stopping) => ending.report(false),
             _ => {}
         }
     }
@@ -282,7 +285,7 @@ pub(super) fn validate_startup_record(
                 return Err("engine failure record carries ready fields".into());
             }
         }
-        StartupKind::Finishing | StartupKind::Stopping => {
+        StartupKind::Changing | StartupKind::Settled | StartupKind::Stopping => {
             return Err("engine reported its end before it was ready".into());
         }
         StartupKind::Phase | StartupKind::Heartbeat => {
@@ -364,7 +367,7 @@ where
                     StartupKind::Ready => {
                         return Ok(record.port);
                     }
-                    StartupKind::Finishing | StartupKind::Stopping => {}
+                    StartupKind::Changing | StartupKind::Settled | StartupKind::Stopping => {}
                     StartupKind::Phase | StartupKind::Heartbeat => {
                         emit(StartupProgress {
                             protocol: STARTUP_PROTOCOL_VERSION,

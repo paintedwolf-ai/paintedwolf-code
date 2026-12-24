@@ -154,6 +154,17 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
+// command is the Git command a person knows the operation by.
+func (p *preparedOperation) command() string {
+	switch {
+	case p.request.Pull:
+		return "pull"
+	case p.request.Kind == "stage":
+		return "add"
+	}
+	return p.request.Kind
+}
+
 func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (OperationResult, error) {
 	result := p.result
 	release, err := gitlease.Repository(ctx, repo.Root)
@@ -172,7 +183,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (Opera
 	if err := p.validateRefs(ctx, repo.Root); err != nil {
 		return result, err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, repo.Root, result.Paths)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: p.command(), Dir: repo.Root}, result.Paths)
 	if err != nil {
 		return result, err
 	}

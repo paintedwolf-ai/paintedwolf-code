@@ -24,7 +24,7 @@ struct ExitState {
     committing: bool,
     opening: usize,
     confirming: bool,
-    changing: bool,
+    changes: Option<Vec<confirmation::GitChangeFact>>,
 }
 
 impl ExitState {
@@ -69,7 +69,7 @@ impl ExitState {
             && self
                 .pending
                 .is_some_and(|pending| pending.request_id == request_id)
-            && (self.changing || self.opening > 0 || !self.missing(labels).is_empty())
+            && (self.changes.is_some() || self.opening > 0 || !self.missing(labels).is_empty())
     }
 
     fn preservation_request(&self) -> Option<ExitRequest> {
@@ -94,7 +94,7 @@ impl ExitState {
         self.pending = None;
         self.confirming = false;
         self.committing = false;
-        self.changing = false;
+        self.changes = None;
         self.ready.clear();
         true
     }
@@ -159,17 +159,17 @@ impl PreparedExit {
                 loop {
                     tokio::time::sleep(Duration::from_secs(reminder_delay)).await;
                     let labels = app.webview_windows().keys().cloned().collect();
-                    let waiting = app
-                        .state::<ExitCoordinator>()
-                        .0
-                        .lock()
-                        .is_ok_and(|mut state| state.preserving(request.request_id, &labels));
-                    if !waiting {
+                    let description = app.state::<ExitCoordinator>().0.lock().ok().and_then(|mut state| {
+                        state
+                            .preserving(request.request_id, &labels)
+                            .then(|| confirmation::waiting_description(state.changes.as_deref()))
+                    });
+                    let Some(description) = description else {
                         return;
-                    }
+                    };
                     let result = rfd::AsyncMessageDialog::new()
                 .set_title("Preserving your work")
-                .set_description("Painted Wolf Code is still preserving work before exit. You can keep waiting or return to your workspace.")
+                .set_description(description)
                 .set_buttons(rfd::MessageButtons::OkCancelCustom("Keep waiting".into(), "Keep working".into()))
                 .show().await;
                     if result == rfd::MessageDialogResult::Custom("Keep working".into()) {
@@ -198,18 +198,16 @@ impl PreparedExit {
             };
             if missing.is_empty() && opening == 0 {
                 // The windows stay until a running Git change is finished, so
-                // the person sees what the exit waits for. An engine that does
-                // not answer has its own time to end.
-                let changing = confirmation::active_work(&self.app)
-                    .await
-                    .is_ok_and(|facts| facts.git_change_running);
+                // the person sees what the exit waits for.
+                let changes = confirmation::running_changes(&self.app).await;
+                let settled = changes.is_none();
                 self.app
                     .state::<ExitCoordinator>()
                     .0
                     .lock()
                     .map_err(|_| "Application preservation lock failed.")?
-                    .changing = changing;
-                if !changing {
+                    .changes = changes;
+                if settled {
                     return Ok(());
                 }
             }
@@ -495,9 +493,9 @@ mod tests {
         assert!(state.preserving(request.request_id, &labels));
         state.acknowledge("main", request.request_id);
         assert!(!state.preserving(request.request_id, &labels));
-        state.changing = true;
+        state.changes = Some(Vec::new());
         assert!(state.preserving(request.request_id, &labels));
-        state.changing = false;
+        state.changes = None;
         state.opening = 1;
         assert!(state.preserving(request.request_id, &labels));
         state.cancel(request.request_id);

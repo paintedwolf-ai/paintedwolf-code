@@ -26,7 +26,7 @@ func TestATimeLimitNeverEndsAChangeThatHasBegun(t *testing.T) {
 	e.lfsPath = func() (string, error) { return filter, nil }
 	e.timeLimit = 100 * time.Millisecond
 
-	begun, finish, err := gitstate.BeginMutation(t.Context(), dir, nil)
+	begun, finish, err := gitstate.BeginMutation(t.Context(), gitstate.Change{Command: "add", Dir: dir}, nil)
 	testutil.FailErr(t, "begin", err)
 	defer finish()
 	own := Opts{Timeout: 100 * time.Millisecond}

@@ -82,10 +82,11 @@ const (
 	kindHeartbeat kind = "heartbeat"
 	kindReady     kind = "ready"
 	kindFailed    kind = "failed"
-	// The parent ends an engine that takes longer than its shutdown budget. The
-	// budget starts at stopping; finishing has none.
-	kindFinishing kind = "finishing"
-	kindStopping  kind = "stopping"
+	// The parent never ends an engine while a change is running. Its time for
+	// an engine to stop starts at the last of these.
+	kindChanging kind = "changing"
+	kindSettled  kind = "settled"
+	kindStopping kind = "stopping"
 )
 
 type event struct {
@@ -104,8 +105,8 @@ type Sink interface {
 	Phase(Phase) error
 	Ready(int) error
 	Failed(string) error
-	// Finishing reports that a change is running which must not be cut short.
-	Finishing() error
+	// Changing reports whether a change is running that must not be cut short.
+	Changing(running bool) error
 	// Stopping reports the start of the ordered shutdown.
 	Stopping() error
 }
@@ -212,11 +213,16 @@ func (r *Reporter) Failed(code string) error {
 	return err
 }
 
-func (r *Reporter) Finishing() error { return r.closing(kindFinishing) }
+func (r *Reporter) Changing(running bool) error {
+	if running {
+		return r.afterReady(kindChanging)
+	}
+	return r.afterReady(kindSettled)
+}
 
-func (r *Reporter) Stopping() error { return r.closing(kindStopping) }
+func (r *Reporter) Stopping() error { return r.afterReady(kindStopping) }
 
-func (r *Reporter) closing(eventKind kind) error {
+func (r *Reporter) afterReady(eventKind kind) error {
 	if r == nil {
 		return nil
 	}

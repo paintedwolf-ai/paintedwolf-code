@@ -207,7 +207,7 @@ func (m *Manager) PullRef(ctx context.Context, projectDir, remote, ref string) e
 	// The plan's own options leave large files as pointers for a review.
 	opts := hermeticOpts(0)
 	opts.ReflogAction = plan.opts.ReflogAction
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "pull", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}

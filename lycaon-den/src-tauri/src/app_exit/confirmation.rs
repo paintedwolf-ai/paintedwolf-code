@@ -50,7 +50,37 @@ pub(super) struct WorkFacts {
     #[serde(default)]
     pub background_processes: Vec<BackgroundCommandFact>,
     #[serde(default)]
-    pub git_change_running: bool,
+    pub git_changes: Vec<GitChangeFact>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(super) struct GitChangeFact {
+    pub command: String,
+    pub project_name: String,
+}
+
+/// The Git changes an exit waits for. The engine's own report decides whether
+/// one runs; an engine that answers nothing leaves them unnamed.
+pub(super) async fn running_changes(app: &AppHandle) -> Option<Vec<GitChangeFact>> {
+    if !app.state::<crate::SidecarState>().change_running() {
+        return None;
+    }
+    Some(active_work(app).await.map(|facts| facts.git_changes).unwrap_or_default())
+}
+
+pub(super) fn waiting_description(changes: Option<&[GitChangeFact]>) -> String {
+    let waits = match changes {
+        None => "is still preserving work before exit".to_string(),
+        Some([]) => "is finishing a Git change before exit".to_string(),
+        Some(changes) => {
+            let names: Vec<_> = changes
+                .iter()
+                .map(|change| format!("git {} in {}", change.command, change.project_name))
+                .collect();
+            format!("is finishing {} before exit", names.join(", "))
+        }
+    };
+    format!("Painted Wolf Code {waits}. You can keep waiting or return to your workspace.")
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,6 +432,19 @@ pub(super) async fn approve(parent: Option<WebviewWindow>, facts: Result<WorkFac
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
+
+    #[test]
+    fn the_exit_names_the_changes_it_waits_for() {
+        let facts = decode(
+            br#"{"active_work_count":0,"git_changes":[{"command":"merge","project_name":"Alpha"},{"command":"checkout","project_name":"Beta"}]}"#,
+        )
+        .expect("changes");
+        let described = waiting_description(Some(&facts.git_changes));
+        for name in ["git merge", "Alpha", "git checkout", "Beta"] {
+            assert!(described.contains(name), "{described}");
+        }
+        assert_ne!(waiting_description(Some(&[])), waiting_description(None));
+    }
 
     #[tokio::test]
     async fn work_observation_authenticates_and_refuses_failed_redirected_or_unbounded_responses() {

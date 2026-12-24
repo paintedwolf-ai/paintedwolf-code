@@ -45,30 +45,31 @@ pub(super) fn child_alive(child: Option<&mut Child>) -> bool {
 /// Slow shutdowns remain visible after the window closes.
 const GRACEFUL_STOP_NOTE_AFTER: Duration = Duration::from_secs(2);
 
-/// How far a running engine is with ending, as it reports itself.
+/// What a running engine last reported about changes and its end.
 #[derive(Default)]
 pub(super) struct EngineEnding(Mutex<Ending>);
 
 #[derive(Clone, Copy, Default)]
 struct Ending {
-    finishing: bool,
-    stopping_since: Option<Instant>,
+    changing: bool,
+    reported: Option<Instant>,
 }
 
 impl EngineEnding {
-    pub(super) fn finishing(&self) {
-        *self.0.lock().unwrap() = Ending { finishing: true, stopping_since: None };
+    pub(super) fn report(&self, changing: bool) {
+        *self.0.lock().unwrap() = Ending { changing, reported: Some(Instant::now()) };
     }
 
-    pub(super) fn stopping(&self) {
-        *self.0.lock().unwrap() = Ending { finishing: false, stopping_since: Some(Instant::now()) };
+    pub(super) fn changing(&self) -> bool {
+        self.0.lock().unwrap().changing
     }
 
-    /// When the engine has used up its time. There is no such moment while it
-    /// finishes a change: a kill then leaves files half changed.
+    /// When the engine has used up its time to stop. There is no such moment
+    /// while a change runs: a kill then leaves files half changed. The engine
+    /// reports a change before it begins, so silence never hides one.
     pub(super) fn deadline(&self, asked: Instant, timeout: Duration) -> Option<Instant> {
         let ending = *self.0.lock().unwrap();
-        (!ending.finishing).then(|| ending.stopping_since.unwrap_or(asked) + timeout)
+        (!ending.changing).then(|| ending.reported.map_or(asked, |at| at.max(asked)) + timeout)
     }
 }
 

@@ -154,7 +154,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		return err
 	}
 	source = prepared.source
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "restore", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}

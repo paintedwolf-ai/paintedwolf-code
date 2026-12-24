@@ -19,10 +19,8 @@ type recordingSink struct {
 	port   int
 	failed string
 	ending []string
-	// onEnding hears each reported step of the end.
-	onEnding func(step string)
-	ready    chan struct{}
-	once     sync.Once
+	ready  chan struct{}
+	once   sync.Once
 }
 
 func TestRecoveryCompletionFailurePreventsServing(t *testing.T) {
@@ -77,7 +75,12 @@ func (s *recordingSink) Failed(code string) error {
 	return nil
 }
 
-func (s *recordingSink) Finishing() error { return s.end("finishing") }
+func (s *recordingSink) Changing(running bool) error {
+	if running {
+		return s.end("changing")
+	}
+	return s.end("settled")
+}
 
 func (s *recordingSink) Stopping() error { return s.end("stopping") }
 
@@ -85,9 +88,6 @@ func (s *recordingSink) end(step string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ending = append(s.ending, step)
-	if s.onEnding != nil {
-		s.onEnding(step)
-	}
 	return nil
 }
 

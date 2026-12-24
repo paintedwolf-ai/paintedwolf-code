@@ -373,7 +373,7 @@ func (m *gitBranchManager) InitCommand(ctx context.Context, projectDir, target s
 		return nil, -1, err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, leaseDir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "init", Dir: leaseDir}, nil)
 	if err != nil {
 		return nil, -1, err
 	}
@@ -449,7 +449,7 @@ func (m *gitBranchManager) Stash(ctx context.Context, projectDir string, message
 	if err := bringCommittedLargeFiles(ctx, dir, head); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "stash", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}
@@ -491,7 +491,7 @@ func (m *gitBranchManager) DiscardAll(ctx context.Context, projectDir string) er
 	if err := bringCommittedLargeFiles(ctx, dir, head); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "reset", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}
@@ -592,7 +592,7 @@ func (m *gitBranchManager) Checkout(ctx context.Context, projectDir string, bran
 	if err := bringLargeFilesForBranch(ctx, dir, branch); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "checkout", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}
@@ -685,7 +685,7 @@ func (m *gitBranchManager) CreateBranch(ctx context.Context, projectDir string, 
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "checkout", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}

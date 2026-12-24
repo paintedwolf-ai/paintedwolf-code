@@ -178,7 +178,7 @@ func changeBisect(ctx context.Context, dir string, change func(gitstate.Effect) 
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "bisect", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}

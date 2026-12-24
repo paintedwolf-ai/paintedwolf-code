@@ -76,7 +76,7 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 			return err
 		}
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "worktree add", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "worktree remove", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}
@@ -296,7 +296,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 	if len(stale) == 0 {
 		return nil
 	}
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "worktree prune", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}
@@ -330,7 +330,7 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 		return err
 	}
 	defer release()
-	effect, finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	effect, finish, err := gitstate.BeginMutation(ctx, gitstate.Change{Command: "worktree prune", Dir: dir}, nil)
 	if err != nil {
 		return err
 	}

@@ -261,6 +261,9 @@ func (a *ServeApp) Run(ctx context.Context) error {
 		}
 	}
 	startupReady = true
+	defer gitstate.Listen(func(changing bool) {
+		a.reportToDesktop(ctx, func(sink startupprotocol.Sink) error { return sink.Changing(changing) })
+	})()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGTERM, syscall.SIGINT)
@@ -304,7 +307,7 @@ func (a *ServeApp) Run(ctx context.Context) error {
 
 	a.Server.StopBackground(context.WithoutCancel(ctx))
 
-	a.finishGitChanges(ctx, sigChan)
+	a.finishGitChanges(ctx)
 	// One deadline covers runner and HTTP draining.
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serveDrainTimeout)
 	defer cancel()
@@ -314,36 +317,29 @@ func (a *ServeApp) Run(ctx context.Context) error {
 	}
 	// A request that outlasted the drain may still have begun a change.
 	endRequests()
-	if gitstate.Running() != nil {
-		a.finishGitChanges(ctx, sigChan)
+	if changes, _ := gitstate.Running(); len(changes) > 0 {
+		a.finishGitChanges(ctx)
 	}
 	return runErr
 }
 
 // finishGitChanges waits for every Git change that has begun: ending the engine
 // ends Git with files half changed and its locks held. Only the disk decides
-// how long that takes, so there is no limit, but a person who asks again to
-// stop is not kept.
-func (a *ServeApp) finishGitChanges(ctx context.Context, again <-chan os.Signal) {
-	stopping := false
-	for changes := gitstate.Running(); changes != nil && !stopping; changes = gitstate.Running() {
-		slog.InfoContext(ctx, "shutdown waits for a running Git change")
-		a.reportEnding(ctx, startupprotocol.Sink.Finishing)
-		select {
-		case <-changes:
-		case sig := <-again:
-			slog.WarnContext(ctx, "shutdown leaves a running Git change", "signal", sig.String())
-			stopping = true
-		}
+// how long that takes, so there is no limit. The wait needs nothing from the
+// desktop, which may be gone.
+func (a *ServeApp) finishGitChanges(ctx context.Context) {
+	for changes, idle := gitstate.Running(); idle != nil; changes, idle = gitstate.Running() {
+		slog.InfoContext(ctx, "shutdown waits for running Git changes", "changes", changes)
+		<-idle
 	}
-	a.reportEnding(ctx, startupprotocol.Sink.Stopping)
+	a.reportToDesktop(ctx, startupprotocol.Sink.Stopping)
 }
 
-func (a *ServeApp) reportEnding(ctx context.Context, report func(startupprotocol.Sink) error) {
+func (a *ServeApp) reportToDesktop(ctx context.Context, report func(startupprotocol.Sink) error) {
 	if a.startup == nil {
 		return
 	}
 	if err := report(a.startup); err != nil {
-		slog.WarnContext(ctx, "shutdown progress was not reported", "err", err)
+		slog.WarnContext(ctx, "the desktop was not told of a Git change or the shutdown", "err", err)
 	}
 }

@@ -3,6 +3,8 @@ package gitstate
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -45,38 +47,80 @@ func Changing(ctx context.Context) bool {
 	return changing
 }
 
-// running counts the changes of this process that have begun.
+// Change names a change that has begun.
+type Change struct {
+	// Command is the Git command a person knows it by, without "git".
+	Command string
+	Dir     string
+}
+
+// running are the changes of this process that have begun, and who hears when
+// the first begins and the last ends.
 var running = struct {
 	sync.Mutex
-	changes int
-	idle    chan struct{}
-}{}
+	next      uint64
+	changes   map[uint64]Change
+	idle      chan struct{}
+	listeners map[uint64]func(changing bool)
+}{changes: map[uint64]Change{}, listeners: map[uint64]func(bool){}}
 
-func changeBegan() {
+func changeBegan(change Change) (ended func()) {
 	running.Lock()
 	defer running.Unlock()
-	if running.changes++; running.changes == 1 {
+	running.next++
+	id := running.next
+	running.changes[id] = change
+	if len(running.changes) == 1 {
 		running.idle = make(chan struct{})
+		tellListeners(true)
+	}
+	return func() {
+		running.Lock()
+		defer running.Unlock()
+		if delete(running.changes, id); len(running.changes) == 0 {
+			tellListeners(false)
+			close(running.idle)
+		}
 	}
 }
 
-func changeEnded() {
-	running.Lock()
-	defer running.Unlock()
-	if running.changes--; running.changes == 0 {
-		close(running.idle)
+func tellListeners(changing bool) {
+	for _, listener := range running.listeners {
+		listener(changing)
 	}
 }
 
-// Running returns a channel that closes when no change is running any more, or
-// nil when none is.
-func Running() <-chan struct{} {
+// Listen calls hear before the first change begins and after the last ends,
+// and at once when one is running. hear must not begin a change.
+func Listen(hear func(changing bool)) (stop func()) {
 	running.Lock()
 	defer running.Unlock()
-	if running.changes == 0 {
-		return nil
+	running.next++
+	id := running.next
+	running.listeners[id] = hear
+	if len(running.changes) > 0 {
+		hear(true)
 	}
-	return running.idle
+	return func() {
+		running.Lock()
+		defer running.Unlock()
+		delete(running.listeners, id)
+	}
+}
+
+// Running lists the changes that have begun, the oldest first, and a channel
+// that closes when none is left. The channel is nil when none is running.
+func Running() ([]Change, <-chan struct{}) {
+	running.Lock()
+	defer running.Unlock()
+	if len(running.changes) == 0 {
+		return nil, nil
+	}
+	changes := make([]Change, 0, len(running.changes))
+	for _, id := range slices.Sorted(maps.Keys(running.changes)) {
+		changes = append(changes, running.changes[id])
+	}
+	return changes, running.idle
 }
 
 // BeginMutation is the point after which a change to a repository runs to its
@@ -87,13 +131,13 @@ func Running() <-chan struct{} {
 // before it ends.
 //
 // Defer finish; it records the change in the history.
-func BeginMutation(ctx context.Context, dir string, paths []string) (effect Effect, finish func(), err error) {
+func BeginMutation(ctx context.Context, change Change, paths []string) (effect Effect, finish func(), err error) {
 	// Counted before the check: an engine that ends its requests and then sees
 	// no change running can rely on none beginning.
-	changeBegan()
+	ended := changeBegan(change)
 	defer func() {
 		if err != nil {
-			changeEnded()
+			ended()
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -102,14 +146,14 @@ func BeginMutation(ctx context.Context, dir string, paths []string) (effect Effe
 	effect = Effect{context.WithValue(context.WithoutCancel(ctx), changingKey{}, true)}
 	observer, ok := ctx.Value(mutationObserverKey{}).(MutationObserver)
 	if !ok {
-		return effect, changeEnded, nil
+		return effect, ended, nil
 	}
-	record, err := observer(ctx, dir, paths)
+	record, err := observer(ctx, change.Dir, paths)
 	if err != nil {
 		return Effect{}, nil, err
 	}
 	return effect, func() {
-		defer changeEnded()
+		defer ended()
 		err := record(effect)
 		if err == nil {
 			return

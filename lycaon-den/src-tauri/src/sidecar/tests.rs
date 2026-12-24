@@ -463,8 +463,9 @@ fn an_engine_that_finishes_a_change_is_not_killed() {
     };
     let script = [
         record(1, "ready", r#","port":43123"#),
+        "read begin".into(),
+        record(2, "changing", ""),
         "read line".into(),
-        record(2, "finishing", ""),
         "read released".into(),
         record(3, "stopping", ""),
         "exec sleep 1000000".into(),
@@ -487,11 +488,12 @@ fn an_engine_that_finishes_a_change_is_not_killed() {
     let none = Duration::ZERO;
     assert!(ending.deadline(asked, none).is_some());
 
-    control.write_all(b"shutdown\n").expect("ask the engine to stop");
+    control.write_all(b"begin\n").expect("begin a change");
     while ending.deadline(asked, none).is_some() {
         std::thread::sleep(GRACEFUL_STOP_POLL);
     }
-    control.write_all(b"released\n").expect("finish the change");
+    assert!(state.change_running());
+    control.write_all(b"shutdown\nreleased\n").expect("finish the change");
     let stopping = loop {
         if let Some(deadline) = ending.deadline(asked, none) {
             break deadline;

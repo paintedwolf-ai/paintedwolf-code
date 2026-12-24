@@ -20,7 +20,7 @@ func (p *phaseLog) Phase(phase startupprotocol.Phase) error {
 }
 func (*phaseLog) Ready(int) error     { return nil }
 func (*phaseLog) Failed(string) error { return nil }
-func (*phaseLog) Finishing() error    { return nil }
+func (*phaseLog) Changing(bool) error { return nil }
 func (*phaseLog) Stopping() error     { return nil }
 
 // A floor pack that does not load completely stops boot at the credentials phase.

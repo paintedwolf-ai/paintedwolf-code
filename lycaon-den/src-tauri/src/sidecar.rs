@@ -149,6 +149,11 @@ impl SidecarState {
         self.watch_queue.lock().unwrap().take()
     }
 
+    /// Whether the engine reports a change that a stop waits for.
+    pub(crate) fn change_running(&self) -> bool {
+        self.ending.lock().unwrap().changing()
+    }
+
     /// Starts following how the engine just launched ends.
     fn follow_ending(&self) -> Arc<EngineEnding> {
         let ending = Arc::new(EngineEnding::default());
