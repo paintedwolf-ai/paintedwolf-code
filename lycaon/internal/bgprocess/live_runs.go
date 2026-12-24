@@ -1,6 +1,8 @@
 package bgprocess
 
 import (
+	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -10,6 +12,14 @@ import (
 var monotonicOrigin = time.Now()
 
 func monotonic() time.Duration { return time.Since(monotonicOrigin) }
+
+// RecordOwedEnds writes the ends the database refused before. LiveRuns still
+// has those it refuses again.
+func (r *Output) RecordOwedEnds(ctx context.Context) {
+	if err := r.runs.WriteOwed(ctx); err != nil {
+		slog.DebugContext(ctx, "process ends are still not recorded", "err", err)
+	}
+}
 
 // LiveRuns reports what the registry knows of the session's jobs that their run
 // records do not hold, and the time on the clock LastWrite uses.
