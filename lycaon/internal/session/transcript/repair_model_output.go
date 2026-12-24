@@ -48,7 +48,7 @@ func (m *Service) repairModelOutputProjection(ctx context.Context, item store.Pe
 	}
 	project := func(msg *api.Message) (bool, error) {
 		msg.Content, msg.ModelReasoning = output.Content, reasoning
-		if len(toolCalls) > 0 {
+		if toolCalls != nil {
 			msg.ToolCalls = toolCalls
 		}
 		return true, nil
