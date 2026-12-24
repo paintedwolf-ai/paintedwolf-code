@@ -36,7 +36,7 @@ function chatHost(loaded: boolean) {
     },
     deliver: () => {
       for (const message of messages.slice(delivered)) {
-        applyMessageEvent(store, { session_id: session.id, message });
+        applyMessageEvent(store, { session_id: session.id, op: "append", message });
       }
       delivered = messages.length;
     },
