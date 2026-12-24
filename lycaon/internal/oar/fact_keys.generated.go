@@ -99,7 +99,6 @@ var (
 	KeyCanPageSnapshot                          = NewFactKey[bool]("paintedwolf.can_page_snapshot", oarcore.TypeBool)
 	KeyCanPreviewOverlay                        = NewFactKey[bool]("paintedwolf.can_preview_overlay", oarcore.TypeBool)
 	KeyCanRead                                  = NewFactKey[bool]("paintedwolf.can_read", oarcore.TypeBool)
-	KeyCanRecall                                = NewFactKey[bool]("paintedwolf.can_recall", oarcore.TypeBool)
 	KeyCanRenderView                            = NewFactKey[bool]("paintedwolf.can_render_view", oarcore.TypeBool)
 	KeyCanRequestTools                          = NewFactKey[bool]("paintedwolf.can_request_tools", oarcore.TypeBool)
 	KeyCanSecretGenerate                        = NewFactKey[bool]("paintedwolf.can_secret_generate", oarcore.TypeBool)
@@ -130,8 +129,11 @@ var (
 	KeyChangedIds                               = NewFactKey[[]string]("paintedwolf.changed_ids", oarcore.TypeListString)
 	KeyChildSessionID                           = NewFactKey[string]("paintedwolf.child_session_id", oarcore.TypeString)
 	KeyChmodAllowedModes                        = NewFactKey[[]string]("paintedwolf.chmod_allowed_modes", oarcore.TypeListString)
+	KeyCitationUncreditedColumns                = NewFactKey[[]string]("paintedwolf.citation_uncredited_columns", oarcore.TypeListString)
+	KeyCitationUncreditedDatabase               = NewFactKey[string]("paintedwolf.citation_uncredited_database", oarcore.TypeString)
 	KeyCitationUncreditedQuery                  = NewFactKey[string]("paintedwolf.citation_uncredited_query", oarcore.TypeString)
 	KeyCitationUncreditedReason                 = NewFactKey[string]("paintedwolf.citation_uncredited_reason", oarcore.TypeString)
+	KeyCitationUncreditedRelation               = NewFactKey[string]("paintedwolf.citation_uncredited_relation", oarcore.TypeString)
 	KeyCitationUnverifiable                     = NewFactKey[bool]("paintedwolf.citation_unverifiable", oarcore.TypeBool)
 	KeyCitedHandleRanges                        = NewFactKey[string]("paintedwolf.cited_handle_ranges", oarcore.TypeString)
 	KeyClaimsCompletion                         = NewFactKey[bool]("paintedwolf.claims_completion", oarcore.TypeBool)
@@ -908,7 +910,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_page_snapshot":    KeyCanPageSnapshot,
 	"can_preview_overlay":  KeyCanPreviewOverlay,
 	"can_read":             KeyCanRead,
-	"can_recall":           KeyCanRecall,
 	"can_render_view":      KeyCanRenderView,
 	"can_request_tools":    KeyCanRequestTools,
 	"can_secret_generate":  KeyCanSecretGenerate,
