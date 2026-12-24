@@ -154,6 +154,7 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
           onDraftMessage={api.onDraftMessage}
           onListBranches={api.onListBranches}
           onCheckout={api.onCheckout}
+          onReviewDiscard={api.onReviewDiscard}
           onDiscard={api.onDiscard}
           onPush={api.onPush}
           onPull={api.onPull}

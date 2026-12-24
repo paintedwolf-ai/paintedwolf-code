@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -46,7 +47,6 @@ func (s *Handler) HandleGitBranches(w http.ResponseWriter, r *http.Request) {
 
 // HandleGitCheckout switches to a branch, creating it first when create is set.
 func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
 	var req wire.GitCheckoutRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
@@ -82,14 +82,8 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 		v := strings.TrimSpace(req.ExpectedHead)
 		expectedHead = &v
 	}
-	ctx := s.lockedMutationContext(r.Context(), target, expectedHead, 0)
-	var err error
-	if req.Create {
-		err = mgr.CreateBranch(ctx, target.Repo.Toplevel, req.Branch)
-	} else {
-		err = mgr.Checkout(ctx, target.Repo.Toplevel, req.Branch)
-	}
-	if err != nil {
+	ctx := s.changeContext(r.Context(), target, expectedHead, 0)
+	if _, err := s.operate(ctx, target, git.OperationRequest{Kind: "checkout", Branch: strings.TrimSpace(req.Branch), Create: req.Create}); err != nil {
 		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitCheckoutFailed, "Git could not switch branches.", err)
 		return
 	}
@@ -97,27 +91,47 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
-// HandleGitDiscard reverts the working tree to a clean state.
-func (s *Handler) HandleGitDiscard(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
+// HandleGitDiscardReview tells a person what a discard would take away now.
+func (s *Handler) HandleGitDiscardReview(w http.ResponseWriter, r *http.Request) {
 	target, ok := s.requireGitCheckoutTarget(w, r)
 	if !ok {
 		return
 	}
-	var expectedHead *string
-	if r.URL.Query().Has("expected_head") {
-		v := strings.TrimSpace(r.URL.Query().Get("expected_head"))
-		expectedHead = &v
-	}
-	expectedRevision := uint64(0)
-	if parsed, present, err := httpio.OptionalUint64Query(r, "expected_revision", 1); err != nil {
-		s.responses.InvalidQuery(w, err)
+	work, err := s.git.UncommittedWork(r.Context(), target.Repo.Toplevel)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
 		return
-	} else if present {
-		expectedRevision = parsed
 	}
-	ctx := s.lockedMutationContext(r.Context(), target, expectedHead, expectedRevision)
-	if err := mgr.DiscardAll(ctx, target.Repo.Toplevel); err != nil {
+	project := target.ProjectedProject
+	roots := historyRoots(project)
+	// The review of an agent's change asks history the same.
+	losesText := slices.ContainsFunc(work.Files, func(file git.UncommittedFile) bool {
+		return file.Unreadable || !s.SourceLedger.Git.KeepsText(r.Context(), project.ID, roots, target.Repo.Toplevel, file.Path, file.Size)
+	})
+	httpio.WriteJSON(w, http.StatusOK, wire.GitDiscardReview{WorktreeID: target.Checkout.ID, LosesText: losesText, Version: work.Version})
+}
+
+// HandleGitDiscard returns the working tree to its last commit without
+// untracked files, provided it is still what the person reviewed. History keeps
+// the text each file held.
+func (s *Handler) HandleGitDiscard(w http.ResponseWriter, r *http.Request) {
+	target, ok := s.requireGitCheckoutTarget(w, r)
+	if !ok {
+		return
+	}
+	reviewed := strings.TrimSpace(r.URL.Query().Get("expected_version"))
+	if reviewed == "" {
+		s.responses.InvalidQueryParam(w, "expected_version", "is required")
+		return
+	}
+	ctx := git.WithLockedVerify(s.changeContext(r.Context(), target, nil, 0), func(ctx context.Context) error {
+		work, err := s.git.UncommittedWork(ctx, target.Repo.Toplevel)
+		if err == nil && work.Version != reviewed {
+			err = git.ErrExpectedHeadMismatch
+		}
+		return err
+	})
+	if _, err := s.operate(ctx, target, git.OperationRequest{Kind: "reset", Mode: "hard", IncludeUntracked: true}); err != nil {
 		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitDiscardFailed, "Git could not discard the changes.", err)
 		return
 	}
@@ -126,7 +140,6 @@ func (s *Handler) HandleGitDiscard(w http.ResponseWriter, r *http.Request) {
 
 // HandleGitPush publishes the current branch to its upstream or an explicit remote/ref.
 func (s *Handler) HandleGitPush(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
 	target, ok := s.requireGitCheckoutTarget(w, r)
 	if !ok {
 		return
@@ -137,8 +150,8 @@ func (s *Handler) HandleGitPush(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQueryParam(w, "remote", "is required when ref is specified")
 		return
 	}
-	ctx := s.lockedMutationContext(r.Context(), target, nil, 0)
-	if err := mgr.PushRef(ctx, target.Repo.Toplevel, remote, ref); err != nil {
+	ctx := s.changeContext(r.Context(), target, nil, 0)
+	if err := s.exchange(ctx, target, "push", remote, ref); err != nil {
 		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitPushFailed, "Git could not push to the upstream branch.", err)
 		return
 	}
@@ -147,7 +160,6 @@ func (s *Handler) HandleGitPush(w http.ResponseWriter, r *http.Request) {
 
 // HandleGitPull fast-forwards the current branch from its upstream or an explicit remote/ref.
 func (s *Handler) HandleGitPull(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
 	target, ok := s.requireGitCheckoutTarget(w, r)
 	if !ok {
 		return
@@ -158,8 +170,12 @@ func (s *Handler) HandleGitPull(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQueryParam(w, "remote", "is required when ref is specified")
 		return
 	}
-	ctx := s.lockedMutationContext(r.Context(), target, nil, 0)
-	if err := mgr.PullRef(ctx, target.Repo.Toplevel, remote, ref); err != nil {
+	ctx := s.changeContext(r.Context(), target, nil, 0)
+	err := s.exchange(ctx, target, "fetch", remote, ref)
+	if err == nil {
+		_, err = s.operate(ctx, target, git.OperationRequest{Kind: "merge", Mode: "ff_only", Ref: "FETCH_HEAD"})
+	}
+	if err != nil {
 		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitPullFailed, "Git could not pull from the upstream branch.", err)
 		return
 	}
@@ -195,7 +211,7 @@ func (s *Handler) HandleCreateGitRepo(w http.ResponseWriter, r *http.Request) {
 		s.responses.Fail(w, wire.ApiErrorCodeRootNotFound, "root not found")
 		return
 	}
-	if err := mgr.Init(r.Context(), root.Path); err != nil {
+	if err := mgr.Init(s.personHistoryContext(r.Context(), p, ""), root.Path); err != nil {
 		s.gitCommandFailed(w, r, wire.ApiErrorCodeGitInitFailed, "Git could not create a repository in this folder.", err)
 		return
 	}
@@ -252,7 +268,7 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 		v := strings.TrimSpace(req.ExpectedHead)
 		expectedHead = &v
 	}
-	ctx := s.lockedMutationContext(r.Context(), target, expectedHead, req.ExpectedRevision)
+	ctx := s.changeContext(r.Context(), target, expectedHead, req.ExpectedRevision)
 	if _, err := mgr.Commit(ctx, target.Repo.Toplevel, git.GitCommitOpts{
 		Message:    req.Message,
 		Paths:      req.Paths,
@@ -272,7 +288,6 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 
 // HandleGitStash saves, applies, pops, or drops stash entries in the target checkout.
 func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
-	mgr := s.git
 	var req wire.GitStashRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
@@ -287,53 +302,34 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 		v := strings.TrimSpace(req.ExpectedHead)
 		expectedHead = &v
 	}
-	ctx := s.lockedMutationContext(r.Context(), target, expectedHead, 0)
-	action := strings.TrimSpace(req.Action)
-	if action == "" {
-		action = "push"
-	}
-	switch action {
-	case "push":
-		if err := mgr.Stash(ctx, target.Repo.Toplevel, req.Message); err != nil {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not stash the changes.", err)
-			return
-		}
+	ctx := s.changeContext(r.Context(), target, expectedHead, 0)
+	ref := strings.TrimSpace(req.Ref)
+	message := "Git could not update the stash."
+	var err error
+	switch action := strings.TrimSpace(req.Action); action {
+	case "", "push":
+		message = "Git could not stash the changes."
+		_, err = s.operate(ctx, target, git.OperationRequest{Kind: "stash", Action: "save", Message: req.Message, IncludeUntracked: true})
 	case "apply", "drop":
-		res, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:           "stash",
-			Action:         action,
-			Ref:            strings.TrimSpace(req.Ref),
-			ReinstateIndex: req.ReinstateIndex,
-		})
-		if err != nil || res.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not update the stash.", err)
-			return
-		}
+		_, err = s.operate(ctx, target, git.OperationRequest{Kind: "stash", Action: action, Ref: ref, ReinstateIndex: req.ReinstateIndex})
 	case "pop":
-		ref := strings.TrimSpace(req.Ref)
 		if ref == "" {
 			ref = "stash@{0}"
 		}
-		applied, err := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:           "stash",
-			Action:         "apply",
-			Ref:            ref,
-			ReinstateIndex: req.ReinstateIndex,
-		})
-		if err != nil || applied.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not pop the stash.", err)
-			return
-		}
-		if dropped, dErr := mgr.Operate(ctx, target.Repo.Toplevel, git.OperationRequest{
-			Kind:   "stash",
-			Action: "drop",
-			Ref:    ref,
-		}); dErr != nil || dropped.Status == git.OperationFailed {
-			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git applied the stash, then could not drop the stash entry.", dErr)
-			return
+		message = "Git could not pop the stash."
+		var applied git.OperationStatus
+		applied, err = s.operate(ctx, target, git.OperationRequest{Kind: "stash", Action: "apply", Ref: ref, ReinstateIndex: req.ReinstateIndex})
+		// Git keeps the entry while its changes conflict.
+		if err == nil && applied != git.OperationConflicts {
+			message = "Git applied the stash, then could not drop the stash entry."
+			_, err = s.operate(ctx, target, git.OperationRequest{Kind: "stash", Action: "drop", Ref: ref})
 		}
 	default:
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "action"}, "action must be push, apply, pop, or drop")
+		return
+	}
+	if err != nil {
+		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, message, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))

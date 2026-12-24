@@ -3,15 +3,19 @@ package git
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // CommitStatus holds Git's current index/worktree facts against one HEAD.
 type CommitStatus struct {
 	Head  string
 	Files []CommitStatusFile
+	// Unnamed counts the changes that Files cannot name; see NamedPath.
+	Unnamed int
 }
 
 type CommitStatusFile struct {
@@ -39,7 +43,7 @@ type commitStatusParser struct {
 
 func (p *commitStatusParser) record(raw []byte) error {
 	if p.renameSource {
-		path, err := parseRepoPath(raw)
+		path, err := gitstate.ParsePath(raw)
 		if err != nil {
 			return err
 		}
@@ -70,20 +74,32 @@ func (p *commitStatusParser) record(raw []byte) error {
 	return nil
 }
 
-func (p *commitStatusParser) finish() (CommitStatus, error) {
+func (p *commitStatusParser) complete() error {
 	if p.renameSource {
-		return CommitStatus{}, fmt.Errorf("git status rename source missing")
+		return fmt.Errorf("git status rename source missing")
 	}
 	if !p.seenHead {
-		return CommitStatus{}, fmt.Errorf("git status did not report HEAD")
+		return fmt.Errorf("git status did not report HEAD")
 	}
+	return nil
+}
+
+func (p *commitStatusParser) finish() (CommitStatus, error) {
+	if err := p.complete(); err != nil {
+		return CommitStatus{}, err
+	}
+	changed := len(p.out.Files)
+	p.out.Files = slices.DeleteFunc(p.out.Files, func(file CommitStatusFile) bool {
+		return !NamedPath(file.Path) || !NamedPath(file.FromPath)
+	})
+	p.out.Unnamed = changed - len(p.out.Files)
 	return p.out, nil
 }
 
 func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	var file CommitStatusFile
 	if strings.HasPrefix(record, "? ") {
-		path, err := parseRepoPath([]byte(record[2:]))
+		path, err := gitstate.ParsePath([]byte(record[2:]))
 		return CommitStatusFile{Path: path, Status: "??"}, false, err
 	}
 	n := 9
@@ -100,7 +116,7 @@ func parseCommitStatusFile(record string) (CommitStatusFile, bool, error) {
 	if len(fields) != n || len(fields[1]) != 2 {
 		return file, false, fmt.Errorf("malformed git status record")
 	}
-	path, err := parseRepoPath([]byte(fields[n-1]))
+	path, err := gitstate.ParsePath([]byte(fields[n-1]))
 	if err != nil {
 		return file, false, err
 	}

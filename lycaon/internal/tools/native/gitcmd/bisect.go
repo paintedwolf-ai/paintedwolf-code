@@ -149,13 +149,13 @@ func (b *bisect) start() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, entry := range status.Files {
+	for _, entry := range status.Changes() {
 		if entry.Status != "??" {
 			return 0, &toolrejection.ToolReject{
 				Code: policycode.GitBisectDirtyTree,
 				Data: map[string]any{
 					"command":           "git bisect start",
-					"path":              entry.Path,
+					"path":              git.PathText(entry.Path),
 					"scratch_available": strings.TrimSpace(b.tc.Host.SessionScratchDir) != "",
 				},
 			}

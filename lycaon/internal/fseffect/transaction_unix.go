@@ -505,6 +505,19 @@ func refuseSymlinkTarget(parent *openedParent) error {
 	return nil
 }
 
+// refuseSharedMetadata rejects a target whose metadata other names or a link's
+// target would share.
+func refuseSharedMetadata(parent *openedParent) error {
+	if err := refuseSymlinkTarget(parent); err != nil {
+		return err
+	}
+	info, err := (targetAt{parent: parent}).Lstat()
+	if err != nil {
+		return err
+	}
+	return requireSingleName(info)
+}
+
 // UpdateMode applies a guarded permission transition to a held regular file.
 func UpdateMode(req ModeUpdateRequest) (ModeUpdateResult, error) {
 	unlock := lockTarget(req.Location)
@@ -529,6 +542,9 @@ func UpdateMode(req ModeUpdateRequest) (ModeUpdateResult, error) {
 	if !info.Mode().IsRegular() && !info.IsDir() {
 		return ModeUpdateResult{}, &fs.PathError{Op: "chmod effect target", Path: parent.name, Err: unix.EINVAL}
 	}
+	if err := requireSingleName(info); err != nil {
+		return ModeUpdateResult{}, err
+	}
 	if req.BeforeCommit != nil {
 		if err := req.BeforeCommit(f, info); err != nil {
 			return ModeUpdateResult{}, err
@@ -550,7 +566,7 @@ func platformChown(loc Location, uid, gid int) error {
 		return err
 	}
 	defer parent.close()
-	if err := refuseSymlinkTarget(parent); err != nil {
+	if err := refuseSharedMetadata(parent); err != nil {
 		return err
 	}
 	if err := unix.Fchownat(parent.fd, parent.name, uid, gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -566,7 +582,7 @@ func platformTimes(req TimesRequest) error {
 		return err
 	}
 	defer parent.close()
-	if err := refuseSymlinkTarget(parent); err != nil {
+	if err := refuseSharedMetadata(parent); err != nil {
 		return err
 	}
 	if req.BeforeCommit != nil {

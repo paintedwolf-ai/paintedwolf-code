@@ -79,7 +79,7 @@ func (b CheckoutBinding) Project(absPath string) (CatalogAddress, bool) {
 	found := false
 	ambiguous := false
 	for _, base := range b.Bases {
-		rel, ok := relWithin(base.BasePath, cand)
+		rel, ok := RelWithin(base.BasePath, cand)
 		if !ok {
 			continue
 		}
@@ -160,7 +160,7 @@ func (r *CheckoutResolver) Resolve(targetDir, admittedDir string) (CheckoutBindi
 	if targetCanon == "" || admittedCanon == "" {
 		return CheckoutBinding{}, false
 	}
-	if _, ok := relWithin(admittedCanon, targetCanon); !ok {
+	if _, ok := RelWithin(admittedCanon, targetCanon); !ok {
 		return CheckoutBinding{}, false
 	}
 	if info, err := os.Stat(admittedCanon); err != nil || !info.IsDir() {

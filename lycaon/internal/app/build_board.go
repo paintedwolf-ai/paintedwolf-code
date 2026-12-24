@@ -19,7 +19,7 @@ func (b *serveBuilder) wireBoardAndResearch() error {
 		Events:                   b.events,
 		Settings:                 b.settings,
 		Resources:                b.startup.resources,
-		GitMgr:                   b.git.mgr,
+		GitMgr:                   b.storage.Git,
 		GitStatusCache:           b.git.status,
 		GitRepoSets:              b.git.repoSets,
 		WorkersCfg:               b.worker.cfg,

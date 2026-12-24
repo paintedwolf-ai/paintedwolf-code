@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // A stash is a working-tree commit with HEAD, index, and optional untracked
@@ -122,7 +123,7 @@ func (p *operationPlan) stashUntracked(ctx context.Context, dir string, opts git
 	paths := []string{}
 	args := append([]string{"--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"}, p.request.Paths...)
 	err := gitexec.RunRecords(ctx, dir, args, p.opts, func(raw []byte) error {
-		path, err := parseRepoPath(raw)
+		path, err := gitstate.ParsePath(raw)
 		if err != nil {
 			return err
 		}

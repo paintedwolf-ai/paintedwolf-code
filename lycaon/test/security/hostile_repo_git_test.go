@@ -60,11 +60,13 @@ func TestHostileRepoGitJourney(t *testing.T) {
 	if _, err := mgr.Commit(ctx, dir, git.GitCommitOpts{Message: "hostile-commit", Paths: []string{"work.txt"}}); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
-	if err := mgr.CreateBranch(ctx, dir, "topic"); err != nil {
-		t.Fatalf("CreateBranch: %v", err)
-	}
-	if err := mgr.Checkout(ctx, dir, "topic"); err != nil {
-		t.Fatalf("Checkout: %v", err)
+	for _, req := range []git.OperationRequest{
+		{Kind: "checkout", Branch: "topic", Create: true},
+		{Kind: "checkout", Branch: "topic"},
+	} {
+		if _, err := mgr.Operate(ctx, dir, req); err != nil {
+			t.Fatalf("checkout (create %v): %v", req.Create, err)
+		}
 	}
 	if _, err := mgr.Log(ctx, dir, git.GitLogOpts{Limit: 5}); err != nil {
 		t.Fatalf("Log: %v", err)

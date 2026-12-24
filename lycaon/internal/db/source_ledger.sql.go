@@ -1265,8 +1265,8 @@ func (q *Queries) InsertSourceFile(ctx context.Context, arg InsertSourceFilePara
 const insertSourceGitTransition = `-- name: InsertSourceGitTransition :exec
 INSERT INTO source_git_transitions (
     id, project_id, branch_id, root_id, kind, from_commit, to_commit, from_ref, to_ref,
-    detail, ordinal, observed_ts, session_id, turn, tool_call_id, tool_name, command_window_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    detail, ordinal, observed_ts, session_id, turn, tool_call_id, tool_name, command_window_id, origin, person_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertSourceGitTransitionParams struct {
@@ -1287,6 +1287,8 @@ type InsertSourceGitTransitionParams struct {
 	ToolCallID      string         `json:"tool_call_id"`
 	ToolName        string         `json:"tool_name"`
 	CommandWindowID sql.NullString `json:"command_window_id"`
+	Origin          string         `json:"origin"`
+	PersonID        sql.NullString `json:"person_id"`
 }
 
 func (q *Queries) InsertSourceGitTransition(ctx context.Context, arg InsertSourceGitTransitionParams) error {
@@ -1308,6 +1310,8 @@ func (q *Queries) InsertSourceGitTransition(ctx context.Context, arg InsertSourc
 		arg.ToolCallID,
 		arg.ToolName,
 		arg.CommandWindowID,
+		arg.Origin,
+		arg.PersonID,
 	)
 	return err
 }
@@ -3959,7 +3963,7 @@ func (q *Queries) ListSourceGitHeads(ctx context.Context, projectID string) ([]L
 const listSourceGitTransitionChain = `-- name: ListSourceGitTransitionChain :many
 SELECT source_git_transitions.id, source_git_transitions.branch_id, source_git_transitions.project_id, source_git_transitions.root_id, source_git_transitions.kind, source_git_transitions.from_commit,
        source_git_transitions.to_commit, source_git_transitions.from_ref, source_git_transitions.to_ref, source_git_transitions.detail, source_git_transitions.session_id,
-       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts
+       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts, source_git_transitions.origin, source_git_transitions.person_id
 FROM source_git_transitions
 WHERE project_id = ? AND root_id = ?
 ORDER BY ordinal ASC LIMIT ?
@@ -4000,6 +4004,8 @@ func (q *Queries) ListSourceGitTransitionChain(ctx context.Context, arg ListSour
 			&i.CommandWindowID,
 			&i.Ordinal,
 			&i.ObservedTs,
+			&i.Origin,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}
@@ -4022,7 +4028,7 @@ scoped_roots AS (
 )
 SELECT source_git_transitions.id, source_git_transitions.branch_id, source_git_transitions.project_id, source_git_transitions.root_id, source_git_transitions.kind, source_git_transitions.from_commit,
        source_git_transitions.to_commit, source_git_transitions.from_ref, source_git_transitions.to_ref, source_git_transitions.detail, source_git_transitions.session_id,
-       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts
+       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts, source_git_transitions.origin, source_git_transitions.person_id
 FROM source_git_transitions
 WHERE project_id = ?1 AND ordinal > ?2
   AND ((SELECT roots FROM scope_input)='' OR EXISTS (
@@ -4073,6 +4079,8 @@ func (q *Queries) ListSourceGitTransitionsBetween(ctx context.Context, arg ListS
 			&i.CommandWindowID,
 			&i.Ordinal,
 			&i.ObservedTs,
+			&i.Origin,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}
@@ -4095,7 +4103,7 @@ WITH page AS (
 )
 SELECT t.id, t.branch_id, t.project_id, t.root_id, t.kind, t.from_commit,
        t.to_commit, t.from_ref, t.to_ref, t.detail, t.session_id,
-       t.turn, t.tool_call_id, t.tool_name, t.command_window_id, t.ordinal, t.observed_ts
+       t.turn, t.tool_call_id, t.tool_name, t.command_window_id, t.ordinal, t.observed_ts, t.origin, t.person_id
 FROM requested
 JOIN source_git_transitions t ON t.id = requested.id
 `
@@ -4128,6 +4136,8 @@ func (q *Queries) ListSourceGitTransitionsByIDs(ctx context.Context, ids string)
 			&i.CommandWindowID,
 			&i.Ordinal,
 			&i.ObservedTs,
+			&i.Origin,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}

@@ -3,6 +3,8 @@ package gitadmin
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -61,13 +64,63 @@ func (s *Handler) requireGitCheckoutTarget(w http.ResponseWriter, r *http.Reques
 	return resolveGitCheckoutTarget(s, w, r)
 }
 
-func (s *Handler) lockedMutationContext(
+// changeContext guards one change to the target checkout and records it as the
+// person's: the state they acted on is checked under the repository lease.
+func (s *Handler) changeContext(
 	ctx context.Context,
 	target CheckoutTarget,
 	expectedHead *string,
 	expectedRevision uint64,
 ) context.Context {
+	ctx = s.personHistoryContext(ctx, target.ProjectedProject, target.SessionID)
 	return buildLockedMutationContext(s, ctx, target, expectedHead, expectedRevision)
+}
+
+// historyRoots are p's folders as source history addresses them.
+func historyRoots(p *project.Project) []sourceledger.RootSpec {
+	roots := make([]sourceledger.RootSpec, 0, len(p.Roots))
+	for _, root := range p.SourceRoots() {
+		roots = append(roots, sourceledger.RootSpec{ID: root.ID, BranchID: p.BranchForRoot(root.ID), Path: root.Path})
+	}
+	return roots
+}
+
+// personHistoryContext records Git changes in p's folders under the person who
+// asked, and under their chat when they worked from one.
+func (s *Handler) personHistoryContext(ctx context.Context, p *project.Project, sessionID string) context.Context {
+	chat, turn, err := requestscope.ChatAffiliation(ctx, s.SessionStore, p.ID, sessionID)
+	if err != nil {
+		s.responses.Logger.WarnContext(ctx, "git change has no chat affiliation", "session_id", sessionID, "err", err)
+	}
+	return s.SourceLedger.Git.GitMutationContext(ctx, p.ID, historyRoots(p), sourceledger.Contributor{
+		Origin: wire.SourceChangeOriginUser, SessionID: chat, Turn: turn,
+	})
+}
+
+// operate runs one change through the same operation the agent's Git uses. The
+// person already asked for it, so nothing reviews it.
+func (s *Handler) operate(ctx context.Context, target CheckoutTarget, req git.OperationRequest) (git.OperationStatus, error) {
+	result, err := s.git.Operate(ctx, target.Repo.Toplevel, req)
+	if err != nil {
+		return result.Status, err
+	}
+	return result.Status, result.Failure()
+}
+
+// exchange runs one fetch or push between the checkout and its remote.
+func (s *Handler) exchange(ctx context.Context, target CheckoutTarget, verb, remote, ref string) error {
+	args, err := git.RemoteCommand(verb, remote, ref)
+	if err != nil {
+		return err
+	}
+	diagnostics, code, err := s.git.NetworkCommand(ctx, target.Repo.Toplevel, args, io.Discard)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("git %s failed: %s", verb, strings.TrimSpace(string(diagnostics)))
+	}
+	return nil
 }
 
 func (s *Handler) writeMutationGuardOrCommandError(

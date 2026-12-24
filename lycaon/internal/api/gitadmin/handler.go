@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/worktrees"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
 // Deps are the Git routes' dependencies, fixed at construction.
@@ -31,6 +32,7 @@ type Deps struct {
 	RepoSetCache    *git.RepoSetCache
 	SessionStore    *sessionstore.Repositories
 	Sessions        *session.Host
+	SourceLedger    *sourceledger.Store
 	Worktrees       *worktrees.Inventory
 	DataDir         string
 }
@@ -45,6 +47,7 @@ type Handler struct {
 	RepoSetCache    *git.RepoSetCache
 	SessionStore    sessionstore.SessionRepository
 	Sessions        *session.Host
+	SourceLedger    *sourceledger.Store
 	Worktrees       *worktrees.Inventory
 	DataDir         string
 	// git is the board's Git manager; worktree verbs need the concrete manager.
@@ -67,6 +70,7 @@ func New(responses *httpio.Responder, deps Deps) Handler {
 		httpio.Required{Name: "ProjectRegistry", Present: deps.ProjectRegistry != nil},
 		httpio.Required{Name: "SessionStore.Sessions", Present: deps.SessionStore != nil && deps.SessionStore.Sessions != nil},
 		httpio.Required{Name: "Sessions", Present: deps.Sessions != nil},
+		httpio.Required{Name: "SourceLedger", Present: deps.SourceLedger != nil},
 	)
 	wt := deps.Worktrees
 	if wt == nil && deps.Database != nil {
@@ -75,7 +79,7 @@ func New(responses *httpio.Responder, deps Deps) Handler {
 	return Handler{
 		Board: deps.Board, CommitDrafter: deps.CommitDrafter, Database: deps.Database, LLMService: deps.LLMService,
 		MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, RepoSetCache: deps.RepoSetCache,
-		SessionStore: deps.SessionStore.Sessions, Sessions: deps.Sessions, Worktrees: wt, DataDir: deps.DataDir,
+		SessionStore: deps.SessionStore.Sessions, Sessions: deps.Sessions, SourceLedger: deps.SourceLedger, Worktrees: wt, DataDir: deps.DataDir,
 		git: manager, responses: responses,
 	}
 }

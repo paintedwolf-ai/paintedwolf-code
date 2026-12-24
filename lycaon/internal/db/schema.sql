@@ -681,7 +681,7 @@ CREATE TABLE IF NOT EXISTS source_mutations (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN (
         -- codegen:SourceMutationKind:start
-        'write', 'batch_write', 'create', 'rename', 'copy', 'delete', 'restore'
+        'write', 'batch_write', 'create', 'rename', 'copy', 'delete', 'restore', 'mode'
         -- codegen:SourceMutationKind:end
     )),
     input_digest TEXT NOT NULL,
@@ -712,7 +712,7 @@ CREATE TABLE IF NOT EXISTS source_history_entries (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN (
         -- codegen:SourceHistoryKind:start
-        'create', 'rename', 'move', 'copy', 'trash', 'delete'
+        'create', 'rename', 'move', 'copy', 'trash', 'delete', 'mode'
         -- codegen:SourceHistoryKind:end
     )),
     state TEXT NOT NULL CHECK (state IN (
@@ -3846,7 +3846,14 @@ CREATE TABLE IF NOT EXISTS source_git_transitions (
     tool_name TEXT NOT NULL DEFAULT '',
     command_window_id TEXT REFERENCES source_command_windows(id),
     ordinal INTEGER NOT NULL CHECK (ordinal > 0),
-    observed_ts TEXT NOT NULL
+    observed_ts TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'external' CHECK (origin IN (
+        -- codegen:SourceChangeOrigin:start
+        'agent', 'user', 'external'
+        -- codegen:SourceChangeOrigin:end
+    )),
+    -- The person behind a movement made in the app; agents and outside movements name none.
+    person_id TEXT REFERENCES people(id) CHECK ((origin = 'user') = (person_id IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_source_git_transitions_project_ordinal
     ON source_git_transitions(project_id, ordinal);
@@ -3857,6 +3864,8 @@ CREATE INDEX idx_source_git_transitions_session
     ON source_git_transitions(project_id, session_id, turn, ordinal DESC) WHERE session_id != '';
 CREATE INDEX idx_source_git_transitions_command_window
     ON source_git_transitions(command_window_id) WHERE command_window_id IS NOT NULL;
+CREATE INDEX idx_source_git_transitions_person
+    ON source_git_transitions(person_id) WHERE person_id IS NOT NULL;
 
 -- One host-run command's observation window on the project's source clock.
 -- Reconcile passes attribute drift observed while it is open to it and admit

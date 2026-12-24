@@ -119,8 +119,9 @@ func (s *Mutations) HandleMakeProjectSourceEditable(w http.ResponseWriter, r *ht
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "path, root_id, and base_sha256 are required")
 		return
 	}
-	result, err := projectsource.MakeSourceEditable(p, projectsource.SourceMakeEditableRequest{
-		Path: req.Path, RootID: req.RootID, BaseSHA256: req.BaseSHA256,
+	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
+	result, err := s.SourceMutations.MakeEditable(r.Context(), p, projectsource.SourceMakeEditableRequest{
+		Path: req.Path, RootID: req.RootID, BaseSHA256: req.BaseSHA256, SessionID: sessionID, Turn: turn,
 	})
 	if err != nil {
 		s.Workspace.WriteProjectSourceError(w, r, err)

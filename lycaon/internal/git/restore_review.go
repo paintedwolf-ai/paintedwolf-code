@@ -22,6 +22,13 @@ type RestoreFile struct {
 	IndexOnly     bool
 	IndexStage    int
 	Before, After RestoreContent
+	// Unsaved reports that Git keeps no copy of the text Before holds.
+	Unsaved bool
+}
+
+// LosesText reports a change after which Git no longer has the file's text.
+func (f RestoreFile) LosesText() bool {
+	return f.Unsaved && !f.IndexOnly && f.Before.Exists && (!f.After.Exists || f.Before.SHA256 != f.After.SHA256)
 }
 
 type RestoreContent struct {
@@ -144,6 +151,14 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 	if err != nil {
 		return err
 	}
+	local, err := readPorcelainStatus(ctx, top, false)
+	if err != nil {
+		return err
+	}
+	unsaved := make(map[string]bool, len(local.Changes))
+	for _, change := range local.Changes {
+		unsaved[change.Path] = true
+	}
 	all := make(map[string]bool)
 	for _, path := range append(beforePaths, afterPaths...) {
 		all[path] = true
@@ -167,7 +182,7 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 			if err != nil {
 				return err
 			}
-			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before, After: after})
+			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before, After: after, Unsaved: unsaved[path]})
 		}
 		if staged {
 			before, err := readRestoreTreeFile(ctx, top, r.indexTree, path)

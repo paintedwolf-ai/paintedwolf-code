@@ -7,57 +7,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
-
-// from is the rename or copy source recorded after the destination.
-type porcelainEntry struct {
-	status string
-	path   string
-	from   string
-}
-
-type porcelainParser struct {
-	branch       string
-	entries      []porcelainEntry
-	renameSource bool
-}
-
-func (p *porcelainParser) record(record []byte) error {
-	if p.renameSource {
-		from, err := parseRepoPath(record)
-		if err != nil {
-			return err
-		}
-		p.entries[len(p.entries)-1].from = from
-		p.renameSource = false
-		return nil
-	}
-	if len(record) == 0 {
-		return nil
-	}
-	if bytes.HasPrefix(record, []byte("## ")) {
-		p.branch = string(record[3:])
-		return nil
-	}
-	if len(record) < 4 || record[2] != ' ' {
-		return fmt.Errorf("parse git status: malformed porcelain record")
-	}
-	path, err := parseRepoPath(record[3:])
-	if err != nil {
-		return err
-	}
-	status := string(record[:2])
-	p.entries = append(p.entries, porcelainEntry{status: status, path: path})
-	p.renameSource = status[0] == 'R' || status[0] == 'C' || status[1] == 'R' || status[1] == 'C'
-	return nil
-}
-
-func (p *porcelainParser) finish() (string, []porcelainEntry, error) {
-	if p.renameSource {
-		return "", nil, fmt.Errorf("parse git status: rename source missing")
-	}
-	return p.branch, p.entries, nil
-}
 
 type numstatParser struct {
 	stats       []GitDiffStatEntry
@@ -67,7 +19,7 @@ type numstatParser struct {
 
 func (p *numstatParser) record(record []byte) error {
 	if p.renameStage != 0 {
-		path, err := parseRepoPath(record)
+		path, err := gitstate.ParsePath(record)
 		if err != nil {
 			return err
 		}
@@ -93,7 +45,7 @@ func (p *numstatParser) record(record []byte) error {
 		p.renameStage = 1
 		return nil
 	}
-	path, err := parseRepoPath(fields[2])
+	path, err := gitstate.ParsePath(fields[2])
 	if err != nil {
 		return err
 	}
@@ -132,7 +84,7 @@ func normalizeDiffOID(raw string) string {
 
 func (p *rawDiffParser) record(record []byte) error {
 	if p.pathStage != 0 {
-		parsed, err := parseRepoPath(record)
+		parsed, err := gitstate.ParsePath(record)
 		if err != nil {
 			return err
 		}
@@ -208,7 +160,7 @@ func (p *lastTouchParser) record(record []byte) error {
 		record = record[1:]
 	}
 	p.firstPath = false
-	path, err := parseRepoPath(record)
+	path, err := gitstate.ParsePath(record)
 	if err != nil {
 		return err
 	}
@@ -221,12 +173,9 @@ func (p *lastTouchParser) record(record []byte) error {
 	return nil
 }
 
-func parseRepoPath(raw []byte) (string, error) {
-	if len(raw) == 0 {
-		return "", fmt.Errorf("parse git path: empty path")
-	}
-	if !utf8.Valid(raw) {
-		return "", fmt.Errorf("parse git path: non-UTF-8 path is unsupported")
-	}
-	return string(raw), nil
-}
+// NamedPath reports whether a path can be shown, stored and asked for. A list
+// of changes counts the files that fail it.
+func NamedPath(path string) bool { return utf8.ValidString(path) }
+
+// PathText is the path for a message.
+func PathText(path string) string { return strings.ToValidUTF8(path, "\uFFFD") }

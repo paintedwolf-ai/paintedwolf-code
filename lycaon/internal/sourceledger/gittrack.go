@@ -11,7 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/keylock"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type GitStateReader interface {
@@ -51,10 +53,10 @@ func (s *Git) observeGitState(ctx context.Context, projectID string, roots []Roo
 	terminal := make(map[string]string)
 	var failures []error
 	for _, root := range roots {
-		attribution := gitAttribution{}
+		attribution := outsideGitChange
 		if window := s.commands.attributionWindow(projectID, []RootSpec{root}); window != nil {
-			attribution = gitAttribution{actor: Contributor{SessionID: window.sessionID, Turn: window.turn,
-				ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id}
+			attribution = gitAttribution{actor: Contributor{Origin: api.SourceChangeOriginExternal, SessionID: window.sessionID,
+				Turn: window.turn, ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id}
 		}
 		transitionID, err := s.observeRootGitState(ctx, projectID, root, attribution)
 		if err != nil {
@@ -114,6 +116,11 @@ func (s *Git) commitGitTransitions(
 	now time.Time,
 	attribution gitAttribution,
 ) (string, error) {
+	origin := attribution.actor.Origin
+	person, err := actorPerson(ctx, s.people, origin, attribution.actor.PersonID)
+	if err != nil {
+		return "", err
+	}
 	s.recordMu.Lock()
 	defer s.recordMu.Unlock()
 	tx, err := s.sqlDB.BeginTx(ctx, nil)
@@ -148,6 +155,7 @@ func (s *Git) commitGitTransitions(
 			SessionID:  attribution.actor.SessionID, Turn: int64(attribution.actor.Turn),
 			ToolCallID: attribution.actor.ToolCallID, ToolName: attribution.actor.ToolName,
 			CommandWindowID: db.NullString(attribution.commandWindowID),
+			Origin:          string(origin), PersonID: db.NullString(person),
 		}); err != nil {
 			return "", err
 		}
@@ -176,6 +184,8 @@ func (s *Git) storeGitHead(ctx context.Context, projectID string, root RootSpec,
 // GitTransition is one recorded ref movement, read back for briefs and walk
 // enrichment.
 type GitTransition struct {
+	Origin          api.SourceChangeOrigin
+	PersonID        string
 	SessionID       string
 	Turn            int
 	ToolCallID      string
@@ -250,6 +260,7 @@ func gitTransitionFromRow(row db.SourceGitTransitions) GitTransition {
 		Detail: row.Detail, Ordinal: row.Ordinal, ObservedTS: ts,
 		SessionID: row.SessionID, Turn: int(row.Turn), ToolCallID: row.ToolCallID,
 		ToolName: row.ToolName, CommandWindowID: row.CommandWindowID.String,
+		Origin: api.SourceChangeOrigin(row.Origin), PersonID: row.PersonID.String,
 	}
 }
 
@@ -258,6 +269,7 @@ type Git struct {
 	gitObservations keylock.Group
 	gitReader       GitStateReader
 	queries         *db.Queries
+	people          people.OwnerSource
 	recordMu        *sync.Mutex
 	sqlDB           db.Handle
 	commands        gitCommandsPort
@@ -269,5 +281,7 @@ type gitCommandsPort interface {
 }
 
 type gitInventoryPort interface {
+	keepsText(ctx context.Context, projectID string, ref PathRef, size int64) bool
+	followPaths(ctx context.Context, projectID string, roots []RootSpec, refs []PathRef) error
 	observePaths(ctx context.Context, projectID string, roots []RootSpec, refs []PathRef, transitionByRoot map[string]string, actor *Contributor) (int, error)
 }

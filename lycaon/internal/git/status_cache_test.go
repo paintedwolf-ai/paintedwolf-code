@@ -3,7 +3,6 @@ package git_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
-	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -245,60 +243,33 @@ func TestManager_RestoreNotifiesWorktreeChanged(t *testing.T) {
 	}
 }
 
-func TestManager_DiscardAllNotifiesWorktreeChanged(t *testing.T) {
+func TestManager_OperateNotifiesWhatMoved(t *testing.T) {
 	t.Parallel()
-	dir := initTestRepo(t)
-	var got repochange.Kind
-	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.ProjectDir == absOr(dir) {
-			got = ev.Kind
-		}
-	}))
-	mgr := git.NewManager()
-	testutil.FailErr(t, "dirty", writeFile(filepath.Join(dir, "a.txt"), "dirty\n"))
-	testutil.FailErr(t, "discard", mgr.DiscardAll(context.Background(), dir))
-	if got != repochange.WorktreeChanged {
-		t.Fatalf("kind = %v want WorktreeChanged", got)
-	}
-}
-
-func TestManager_StashNotifiesWorktreeChanged(t *testing.T) {
-	t.Parallel()
-	dir := initTestRepo(t)
-	var got repochange.Kind
-	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.ProjectDir == absOr(dir) {
-			got = ev.Kind
-		}
-	}))
-	mgr := git.NewManager()
-	testutil.FailErr(t, "dirty", writeFile(filepath.Join(dir, "a.txt"), "dirty\n"))
-	testutil.FailErr(t, "stash", mgr.Stash(context.Background(), dir, "tmp"))
-	if got != repochange.WorktreeChanged {
-		t.Fatalf("kind = %v want WorktreeChanged", got)
-	}
-}
-
-func TestManager_CheckoutNotifiesHeadMoved(t *testing.T) {
-	t.Parallel()
-	dir := initTestRepo(t)
-	mgr := git.NewManager()
-	// Create a second branch with raw git (Manager.Checkout only switches).
-	cmd := exec.CommandContext(context.Background(), "git", "-C", dir, "branch", "topic")
-	cmd.Env = lyexec.InheritedEnviron()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git branch topic: %v %s", err, out)
-	}
-
-	var got repochange.Kind
-	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.ProjectDir == absOr(dir) {
-			got = ev.Kind
-		}
-	}))
-	testutil.FailErr(t, "checkout", mgr.Checkout(context.Background(), dir, "topic"))
-	if got != repochange.HeadMoved {
-		t.Fatalf("kind = %v want HeadMoved", got)
+	for name, tc := range map[string]struct {
+		req   git.OperationRequest
+		moved repochange.Kind
+	}{
+		"discard":       {git.OperationRequest{Kind: "reset", Mode: "hard", IncludeUntracked: true}, repochange.WorktreeChanged},
+		"stash":         {git.OperationRequest{Kind: "stash", Action: "save"}, repochange.WorktreeChanged},
+		"create branch": {git.OperationRequest{Kind: "checkout", Branch: "topic", Create: true}, repochange.HeadMoved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := initTestRepo(t)
+			var got repochange.Kind
+			t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+				if ev.ProjectDir == absOr(dir) {
+					got = ev.Kind
+				}
+			}))
+			testutil.FailErr(t, "dirty", writeFile(filepath.Join(dir, "a.txt"), "dirty\n"))
+			result, err := git.NewManager().Operate(t.Context(), dir, tc.req)
+			testutil.FailErr(t, "operate", err)
+			testutil.FailErr(t, "outcome", result.Failure())
+			if got != tc.moved {
+				t.Fatalf("kind = %v want %v", got, tc.moved)
+			}
+		})
 	}
 }
 

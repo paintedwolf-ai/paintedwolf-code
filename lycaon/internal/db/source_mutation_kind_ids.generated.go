@@ -14,6 +14,7 @@ const (
 	SourceMutationKindCopy       SourceMutationKind = "copy"
 	SourceMutationKindDelete     SourceMutationKind = "delete"
 	SourceMutationKindRestore    SourceMutationKind = "restore"
+	SourceMutationKindMode       SourceMutationKind = "mode"
 )
 
 var allSourceMutationKindValues = []SourceMutationKind{
@@ -24,6 +25,7 @@ var allSourceMutationKindValues = []SourceMutationKind{
 	SourceMutationKindCopy,
 	SourceMutationKindDelete,
 	SourceMutationKindRestore,
+	SourceMutationKindMode,
 }
 
 // AllSourceMutationKindValues returns every SourceMutationKind in vocab order.

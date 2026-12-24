@@ -46,6 +46,16 @@ func runInit(ctx context.Context, p Prepared, tc tools.ToolContext, out *metered
 	if len(args) == 1 {
 		gitTarget = bound.Resolved.Abs
 	}
+	// Only a repository at an attached root moves that root's history.
+	created := dir
+	if gitTarget != "" {
+		created = gitTarget
+	}
+	if _, rel, attached := tc.SourceLocation(created); attached && rel == "." {
+		if ctx, err = tools.GitHistoryContext(ctx, tc); err != nil {
+			return settleMutationError(err, toolcontract.EffectNone)
+		}
+	}
 	diagnostics, code, err := p.owners.Git.InitCommand(ctx, dir, gitTarget, p.command.config, options, out)
 	failed = err != nil || code != 0 || out.err != nil
 	if out.err != nil {

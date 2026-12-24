@@ -3,6 +3,7 @@ import type { OperationQuery } from "../operations.generated.ts";
 import type {
   GitChangesPage,
   GitDiffView,
+  GitDiscardReview,
   GitMutationResult,
   GitStatusSummary,
   GitReposView,
@@ -20,11 +21,6 @@ import type {
   GitWorktreeBindRequest,
 } from "../types.ts";
 
-export type GitDiscardGuard = {
-  expectedHead?: string;
-  expectedRevision?: number;
-};
-
 export type GitRemoteRef = {
   remote?: string;
   ref?: string;
@@ -40,7 +36,8 @@ export interface GitClient {
   listGitBranches(projectId: string, repoId: string, sessionId?: string, worktreeId?: string): Promise<GitBranchesView>;
   checkoutGit(projectId: string, repoId: string, req: GitCheckoutRequest, sessionId?: string, worktreeId?: string): Promise<GitMutationResult>;
   createGitRepo(projectId: string, req: GitInitRequest): Promise<GitRepoEntry>;
-  discardGit(projectId: string, repoId: string, sessionId?: string, worktreeId?: string, guard?: GitDiscardGuard): Promise<GitMutationResult>;
+  getGitDiscardReview(projectId: string, repoId: string, sessionId?: string, worktreeId?: string): Promise<GitDiscardReview>;
+  discardGit(projectId: string, repoId: string, version: string, sessionId?: string, worktreeId?: string): Promise<GitMutationResult>;
   pushGit(projectId: string, repoId: string, sessionId?: string, worktreeId?: string, remoteRef?: GitRemoteRef): Promise<GitMutationResult>;
   pullGit(projectId: string, repoId: string, sessionId?: string, worktreeId?: string, remoteRef?: GitRemoteRef): Promise<GitMutationResult>;
   commitGit(projectId: string, repoId: string, req: GitCommitRequest, sessionId?: string, worktreeId?: string): Promise<GitMutationResult>;
@@ -72,12 +69,13 @@ export function createGitClient(j: JsonRequester): GitClient {
     checkoutGit: (projectId, repoId, req, sessionId, worktreeId) =>
       j(`/v1/projects/${id(projectId)}/git/repos/${id(repoId)}/checkout${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`, jsonRequest("POST", req)),
     createGitRepo: (projectId, req) => j(`/v1/projects/${id(projectId)}/git/repos`, jsonRequest("POST", req)),
-    discardGit: (projectId, repoId, sessionId, worktreeId, guard) =>
+    getGitDiscardReview: (projectId, repoId, sessionId, worktreeId) =>
+      j(`/v1/projects/${id(projectId)}/git/repos/${id(repoId)}/discard${formatQuery({ session_id: sessionId, worktree_id: worktreeId })}`),
+    discardGit: (projectId, repoId, version, sessionId, worktreeId) =>
       j(`/v1/projects/${id(projectId)}/git/repos/${id(repoId)}/discard${formatQuery({
         session_id: sessionId,
         worktree_id: worktreeId,
-        expected_head: guard?.expectedHead,
-        expected_revision: guard?.expectedRevision,
+        expected_version: version,
       })}`, { method: "POST" }),
     pushGit: (projectId, repoId, sessionId, worktreeId, remoteRef) =>
       j(`/v1/projects/${id(projectId)}/git/repos/${id(repoId)}/push${formatQuery({

@@ -600,7 +600,7 @@ ORDER BY v.seq DESC;
 -- name: ListSourceGitTransitionChain :many
 SELECT source_git_transitions.id, source_git_transitions.branch_id, source_git_transitions.project_id, source_git_transitions.root_id, source_git_transitions.kind, source_git_transitions.from_commit,
        source_git_transitions.to_commit, source_git_transitions.from_ref, source_git_transitions.to_ref, source_git_transitions.detail, source_git_transitions.session_id,
-       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts
+       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts, source_git_transitions.origin, source_git_transitions.person_id
 FROM source_git_transitions
 WHERE project_id = ? AND root_id = ?
 ORDER BY ordinal ASC LIMIT ?;
@@ -817,8 +817,8 @@ ON CONFLICT(project_id, branch_id, root_id) DO UPDATE SET repo_state = excluded.
 -- name: InsertSourceGitTransition :exec
 INSERT INTO source_git_transitions (
     id, project_id, branch_id, root_id, kind, from_commit, to_commit, from_ref, to_ref,
-    detail, ordinal, observed_ts, session_id, turn, tool_call_id, tool_name, command_window_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    detail, ordinal, observed_ts, session_id, turn, tool_call_id, tool_name, command_window_id, origin, person_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListSourceGitTransitionsBetween :many
 WITH scope_input AS (SELECT CAST(sqlc.arg(root_branches) AS TEXT) AS roots),
@@ -828,7 +828,7 @@ scoped_roots AS (
 )
 SELECT source_git_transitions.id, source_git_transitions.branch_id, source_git_transitions.project_id, source_git_transitions.root_id, source_git_transitions.kind, source_git_transitions.from_commit,
        source_git_transitions.to_commit, source_git_transitions.from_ref, source_git_transitions.to_ref, source_git_transitions.detail, source_git_transitions.session_id,
-       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts
+       source_git_transitions.turn, source_git_transitions.tool_call_id, source_git_transitions.tool_name, source_git_transitions.command_window_id, source_git_transitions.ordinal, source_git_transitions.observed_ts, source_git_transitions.origin, source_git_transitions.person_id
 FROM source_git_transitions
 WHERE project_id = sqlc.arg(project_id) AND ordinal > sqlc.arg(after_ordinal)
   AND ((SELECT roots FROM scope_input)='' OR EXISTS (
@@ -846,7 +846,7 @@ WITH page AS (
 )
 SELECT t.id, t.branch_id, t.project_id, t.root_id, t.kind, t.from_commit,
        t.to_commit, t.from_ref, t.to_ref, t.detail, t.session_id,
-       t.turn, t.tool_call_id, t.tool_name, t.command_window_id, t.ordinal, t.observed_ts
+       t.turn, t.tool_call_id, t.tool_name, t.command_window_id, t.ordinal, t.observed_ts, t.origin, t.person_id
 FROM requested
 JOIN source_git_transitions t ON t.id = requested.id;
 

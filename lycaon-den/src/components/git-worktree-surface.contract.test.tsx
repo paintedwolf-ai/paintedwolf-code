@@ -92,7 +92,8 @@ describe("git worktree surface contract", () => {
         onDraftMessage={noDraft}
         onListBranches={noBranches}
         onCheckout={async () => {}}
-        onDiscard={noop}
+        onReviewDiscard={async () => undefined}
+        onDiscard={async () => true}
         onPush={noop}
         onPull={noop}
         onGroupCommit={noop}

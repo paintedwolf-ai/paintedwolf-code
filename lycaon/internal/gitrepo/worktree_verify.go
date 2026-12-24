@@ -39,7 +39,7 @@ func findContainingRegisteredWorktree(targetCanon string, att trustedAttachment,
 			if !isStrictDescendant(wtRoot, targetCanon) {
 				continue
 			}
-		} else if _, within := relWithin(wtRoot, targetCanon); !within {
+		} else if _, within := RelWithin(wtRoot, targetCanon); !within {
 			continue
 		}
 		if !verifyLinkedWorktree(wtRoot, att) || hasIntermediateGitBoundary(wtRoot, targetCanon) {
@@ -140,7 +140,7 @@ func anchorAttachment(rootID, rootPath string) (trustedAttachment, bool) {
 	if err != nil || !commonInfo.IsDir() {
 		return trustedAttachment{}, false
 	}
-	repoRel, ok := relWithin(repoRoot, rootCanon)
+	repoRel, ok := RelWithin(repoRoot, rootCanon)
 	if !ok {
 		return trustedAttachment{}, false
 	}
@@ -305,7 +305,8 @@ func sameFileStat(path string, expected os.FileInfo) bool {
 	return err == nil && os.SameFile(info, expected)
 }
 
-func relWithin(base, target string) (string, bool) {
+// RelWithin returns the slash-separated path of target below base, "." for base itself.
+func RelWithin(base, target string) (string, bool) {
 	if base == target {
 		return ".", true
 	}
@@ -317,15 +318,15 @@ func relWithin(base, target string) (string, bool) {
 }
 
 func isStrictDescendant(ancestor, target string) bool {
-	rel, ok := relWithin(ancestor, target)
+	rel, ok := RelWithin(ancestor, target)
 	return ok && rel != "."
 }
 
 func intersectDirs(a, b string) (string, bool) {
-	if _, ok := relWithin(a, b); ok {
+	if _, ok := RelWithin(a, b); ok {
 		return b, true
 	}
-	if _, ok := relWithin(b, a); ok {
+	if _, ok := RelWithin(b, a); ok {
 		return a, true
 	}
 	return "", false

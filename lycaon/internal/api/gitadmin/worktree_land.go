@@ -30,7 +30,7 @@ func (s *Handler) HandleGitWorktreeLand(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	b := scope.binding
-	ahead, err := mgr.LandWorktree(r.Context(), git.WorktreeLandRequest{
+	ahead, err := mgr.LandWorktree(s.personHistoryContext(r.Context(), scope.project, sessionID), git.WorktreeLandRequest{
 		BaseDir: b.Toplevel, BaseBranch: b.BaseBranch,
 		WorktreePath: b.WorktreePath, Branch: b.Branch,
 	})

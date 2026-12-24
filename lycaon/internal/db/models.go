@@ -2001,6 +2001,8 @@ type SourceGitTransitions struct {
 	CommandWindowID sql.NullString `json:"command_window_id"`
 	Ordinal         int64          `json:"ordinal"`
 	ObservedTs      string         `json:"observed_ts"`
+	Origin          string         `json:"origin"`
+	PersonID        sql.NullString `json:"person_id"`
 }
 
 type SourceHeadEntries struct {

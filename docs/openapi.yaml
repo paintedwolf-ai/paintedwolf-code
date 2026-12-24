@@ -13053,6 +13053,57 @@ paths:
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/git/repos/{repo_id}/discard:
+    get:
+      tags:
+        - git
+      operationId: getGitDiscardReview
+      summary: Read what discarding every change would take away
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Canonical project UUID.
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[a-zA-Z0-9_-]+$
+          description: Repository to review.
+        - name: session_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Optional session whose checkout scopes the repository.
+        - name: worktree_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+          description: Explicit checkout incarnation to review.
+      responses:
+        '200':
+          description: The uncommitted work as it is now
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitDiscardReview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/Error'
     post:
       tags:
         - git
@@ -13088,19 +13139,12 @@ paths:
             type: string
             format: uuid
           description: Explicit checkout incarnation to discard changes in.
-        - name: expected_head
+        - name: expected_version
           in: query
-          required: false
+          required: true
           schema:
             type: string
-          description: Optional HEAD commit SHA observed during confirmation.
-        - name: expected_revision
-          in: query
-          required: false
-          schema:
-            type: integer
-            format: uint64
-          description: Optional status revision observed during confirmation.
+          description: The version from the discard review the person confirmed. Work that changed since is refused with git_state_changed.
       responses:
         '200':
           description: Fresh git status after discard
@@ -40688,7 +40732,8 @@ components:
             - copy
             - trash
             - delete
-          description: trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy.
+            - mode
+          description: trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy. mode is a change of a file's permissions.
         root_id:
           type: string
           format: uuid
@@ -45208,6 +45253,23 @@ components:
       enum:
         - stat
         - content
+    GitDiscardReview:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - loses_text
+        - version
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        loses_text:
+          type: boolean
+          description: True when discarding every change would lose a text that neither Git nor source history can restore.
+        version:
+          type: string
+          description: Identifies the reviewed commit, index and files. Discarding requires it.
     LocalDataBucketId:
       type: string
       description: Closed set of rebuildable local-data bucket ids.

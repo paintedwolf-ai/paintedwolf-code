@@ -4864,7 +4864,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read what discarding every change would take away */
+        get: operations["getGitDiscardReview"];
         put?: never;
         /** Revert the working tree to a clean state */
         post: operations["discardGit"];
@@ -16133,10 +16134,10 @@ export interface components {
             /** @description Sentence-case action label suitable for a button tooltip or menu row. */
             label: string;
             /**
-             * @description trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy.
+             * @description trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy. mode is a change of a file's permissions.
              * @enum {string}
              */
-            kind: "create" | "rename" | "move" | "copy" | "trash" | "delete";
+            kind: "create" | "rename" | "move" | "copy" | "trash" | "delete" | "mode";
             /** Format: uuid */
             root_id: string;
             /** @description Root-relative path the history action will create, remove, or move. */
@@ -18184,6 +18185,14 @@ export interface components {
          * @enum {string}
          */
         SourceVerify: "stat" | "content";
+        GitDiscardReview: {
+            /** Format: uuid */
+            worktree_id?: string;
+            /** @description True when discarding every change would lose a text that neither Git nor source history can restore. */
+            loses_text: boolean;
+            /** @description Identifies the reviewed commit, index and files. Discarding requires it. */
+            version: string;
+        };
         /**
          * @description Closed set of rebuildable local-data bucket ids.
          * @enum {string}
@@ -31905,17 +31914,50 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    discardGit: {
+    getGitDiscardReview: {
         parameters: {
             query?: {
+                /** @description Optional session whose checkout scopes the repository. */
+                session_id?: string;
+                /** @description Explicit checkout incarnation to review. */
+                worktree_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Canonical project UUID. */
+                id: string;
+                /** @description Repository to review. */
+                repo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The uncommitted work as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiscardReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    discardGit: {
+        parameters: {
+            query: {
                 /** @description Optional session whose checkout scopes the operation. */
                 session_id?: string;
                 /** @description Explicit checkout incarnation to discard changes in. */
                 worktree_id?: string;
-                /** @description Optional HEAD commit SHA observed during confirmation. */
-                expected_head?: string;
-                /** @description Optional status revision observed during confirmation. */
-                expected_revision?: number;
+                /** @description The version from the discard review the person confirmed. Work that changed since is refused with git_state_changed. */
+                expected_version: string;
             };
             header?: never;
             path: {
@@ -35867,6 +35909,7 @@ export type UpdatePowerSettingsRequest = components["schemas"]["UpdatePowerSetti
 export type VerifySuggestionState = components["schemas"]["VerifySuggestionState"];
 export type DismissVerifySettingsRequest = components["schemas"]["DismissVerifySettingsRequest"];
 export type SourceVerify = components["schemas"]["SourceVerify"];
+export type GitDiscardReview = components["schemas"]["GitDiscardReview"];
 export type LocalDataBucketId = components["schemas"]["LocalDataBucketId"];
 export type LocalDataBucketStatus = components["schemas"]["LocalDataBucketStatus"];
 export type LocalDataStatus = components["schemas"]["LocalDataStatus"];

@@ -15,6 +15,35 @@ func GitHistoryContext(ctx context.Context, tc ToolContext) (context.Context, er
 	if ledger == nil {
 		return ctx, nil
 	}
+	roots, err := gitHistoryRoots(ctx, tc)
+	if err != nil {
+		return nil, err
+	}
+	return ledger.GitMutationContext(ctx, tc.Identity.ProjectID, roots, sourceledger.Contributor{
+		Origin: api.SourceChangeOriginAgent, SessionID: tc.Identity.SessionID, Turn: tc.Identity.UserTurn,
+		ToolCallID: tc.Identity.ToolCallID, ToolName: tc.Invocation.ToolName, JobID: tc.Identity.WorkerJobID,
+	}), nil
+}
+
+// GitTextKeeper answers for the active root's repository whether source history
+// stores the text of a file before a Git effect replaces or removes it.
+func GitTextKeeper(ctx context.Context, tc ToolContext) (func(path string, size int64) bool, error) {
+	ledger := tc.Source.GitMutations
+	if ledger == nil {
+		return func(string, int64) bool { return false }, nil
+	}
+	roots, err := gitHistoryRoots(ctx, tc)
+	if err != nil {
+		return nil, err
+	}
+	dir := HostWriteRoot(tc)
+	return func(path string, size int64) bool {
+		return ledger.KeepsText(ctx, tc.Identity.ProjectID, roots, dir, path, size)
+	}, nil
+}
+
+// gitHistoryRoots are the attached roots as this invocation's Git sees them.
+func gitHistoryRoots(ctx context.Context, tc ToolContext) ([]sourceledger.RootSpec, error) {
 	writeRoot := strings.TrimSpace(HostWriteRoot(tc))
 	privWorktree, finish, managed, _ := privategit.PrepareViewGitOperation(ctx, writeRoot, tc.Identity.WorkerJobID)
 	if finish != nil {
@@ -37,8 +66,5 @@ func GitHistoryContext(ctx context.Context, tc ToolContext) (context.Context, er
 			}
 		}
 	}
-	return ledger.GitMutationContext(ctx, tc.Identity.ProjectID, roots, sourceledger.Contributor{
-		Origin: api.SourceChangeOriginAgent, SessionID: tc.Identity.SessionID, Turn: tc.Identity.UserTurn,
-		ToolCallID: tc.Identity.ToolCallID, ToolName: tc.Invocation.ToolName, JobID: tc.Identity.WorkerJobID,
-	}), nil
+	return roots, nil
 }

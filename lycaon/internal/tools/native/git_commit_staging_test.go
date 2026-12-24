@@ -55,7 +55,7 @@ func stagingCtx(paths []string) tools.ToolContext {
 // A dirty tree carries other writers' work. The default scope is this session's
 // own writes; everything else is reported as left behind, not committed.
 func TestCommitStagingDefaultsToSessionAuthorship(t *testing.T) {
-	gm := changedPathsGit{changed: []string{"mine.go", "peer.go", "user-notes.md"}}
+	gm := changedPathsGit{changed: []string{"mine.go", "peer.go", "user-notes.md", "caf\xe9.txt"}}
 	staging, err := sessionCommitStaging(
 		context.Background(), gm, stagingCtx([]string{"mine.go"}), "/repo", nil)
 	if err != nil {
@@ -64,8 +64,8 @@ func TestCommitStagingDefaultsToSessionAuthorship(t *testing.T) {
 	if len(staging.Paths) != 1 || staging.Paths[0] != "mine.go" {
 		t.Fatalf("staged = %v, want only mine.go", staging.Paths)
 	}
-	if staging.ExcludedCount != 2 {
-		t.Fatalf("ExcludedCount = %d, want 2", staging.ExcludedCount)
+	if staging.ExcludedCount != 3 || len(staging.Excluded) != 2 {
+		t.Fatalf("excluded = %v of %d, want the two that have a usable name of 3", staging.Excluded, staging.ExcludedCount)
 	}
 	for _, p := range staging.Excluded {
 		if p == "mine.go" {

@@ -2,10 +2,13 @@ package sourceledger
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 )
 
@@ -91,6 +94,64 @@ func (s *Inventory) observePaths(ctx context.Context, projectID string, roots []
 		}
 	}
 	return recorded, errors.Join(failures...)
+}
+
+// followedFileBatch bounds the contents held for one transaction.
+const followedFileBatch = 64
+
+// followPaths starts tracking files no history follows yet, so the text they
+// hold now survives the change that comes next.
+func (s *Inventory) followPaths(ctx context.Context, projectID string, roots []RootSpec, refs []PathRef) error {
+	rootPaths := make(map[string]string, len(roots))
+	for _, root := range roots {
+		rootPaths[root.ID] = cleanRootPath(root.Path)
+	}
+	for batch := range slices.Chunk(refs, followedFileBatch) {
+		files := make([]TrackInput, 0, len(batch))
+		for _, ref := range batch {
+			branch := branchForObservedRoot(roots, ref.RootID)
+			_, err := s.queries.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+				ProjectID: projectID, BranchID: branch.String(), RootID: ref.RootID, Path: ref.Path,
+			})
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			observed, kind, err := s.observedNow(ctx, rootPaths[ref.RootID], ref)
+			if err != nil {
+				return fmt.Errorf("read %s: %w", ref.Path, err)
+			}
+			if observed != nil {
+				files = append(files, TrackInput{ProjectID: projectID, BranchID: branch, RootID: ref.RootID, Path: ref.Path,
+					EntryKind: kind, SHA256: observed.sha, Content: observed.bytes, Size: observed.size})
+			}
+		}
+		if err := s.writer.trackFiles(ctx, files); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keepsText reports whether a version of this file would hold its content.
+func (s *Inventory) keepsText(ctx context.Context, projectID string, ref PathRef, size int64) bool {
+	return size <= sourceblob.MaxRevisionContentBytes && !s.writer.contentWithheld(ctx, projectID, ref.RootID, ref.Path)
+}
+
+// observedNow reads the file or link at a path; nil when there is neither.
+func (s *Inventory) observedNow(ctx context.Context, rootPath string, ref PathRef) (*observedFile, string, error) {
+	entry, present, err := s.snapshots.Identify(ctx, rootPath, ref.Path)
+	if err != nil {
+		return nil, "", err
+	}
+	if !present {
+		link, err := observedLink(rootPath, ref.Path)
+		return link, EntryKindLink, err
+	}
+	file, err := s.observedVersion(ctx, ref.RootID, entry)
+	return file, EntryKindFile, err
 }
 
 // recordPathDrift lands one batch of observations in one transaction.

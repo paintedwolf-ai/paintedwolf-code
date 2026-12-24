@@ -224,7 +224,7 @@ var person = []invariants.Invariant{{
 		{Key: "internal/session/transcript:Service.PromptAuthor", Reason: "a prompt without an admission receipt is authored by its request's caller"},
 		{Key: "internal/session/submissions:Service.admitPrompt", Reason: "a user prompt admission names its request's caller"},
 		{Key: "internal/editordoc:authorshipTracker.personActor", Reason: "editor transitions are authored by their client's person"},
-		{Key: "internal/sourceledger:Store.operationPerson", Reason: "user-origin source operations without an explicit person"},
+		{Key: "internal/sourceledger:actorPerson", Reason: "a person's source operations and Git changes that name no other person"},
 		{Key: "internal/projectsource:SourceMutationJournal.insertWith", Reason: "user file mutations journal their person"},
 	},
 	Check: func(r *invariants.Run) {

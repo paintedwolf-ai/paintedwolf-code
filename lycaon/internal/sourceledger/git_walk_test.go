@@ -35,7 +35,7 @@ func TestCommitOnlyWalkRecordsInvocationAndTurn(t *testing.T) {
 	for i := range 13 {
 		actor := Contributor{SessionID: "s1", Turn: 1, ToolCallID: fmt.Sprintf("call-%d", i), ToolName: "git_commit"}
 		invocation := store.Git.GitMutationContext(ctx, "p1", testRoots, actor)
-		finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
+		finish, err := gitstate.BeginMutation(invocation, gitstate.Mutation{Dir: root.Path})
 		testutil.FailErr(t, "begin commit", err)
 		previous := reader.states[root.Path].HeadCommit
 		next := fmt.Sprintf("commit-%d", i)
@@ -75,7 +75,7 @@ func seedWalkGit(t *testing.T, store *Store, id, session string, turn int, branc
 	testutil.FailErr(t, "allocate movement ordinal", err)
 	err = q.InsertSourceGitTransition(t.Context(), db.InsertSourceGitTransitionParams{
 		ID: id, ProjectID: "p1", RootID: "r1", BranchID: branch, Kind: "commit", ToCommit: id,
-		Ordinal: ordinal, ObservedTs: timelayout.Format(ts), SessionID: session, Turn: int64(turn), ToolName: "git_commit",
+		Ordinal: ordinal, ObservedTs: timelayout.Format(ts), SessionID: session, Turn: int64(turn), ToolName: "git_commit", Origin: string(api.SourceChangeOriginAgent),
 	})
 	testutil.FailErr(t, "insert movement", err)
 	testutil.FailErr(t, "commit movement", tx.Commit())
@@ -155,7 +155,7 @@ func TestGitMutationSerializesObservationAndSettlesAfterCancellation(t *testing.
 	reader := &fakeGitReader{states: map[string]gitstate.State{root.Path: {Repo: gitstate.RepoPresent, HeadCommit: "before"}}}
 	store.Git.SetGitReader(reader)
 	invocation, cancel := context.WithCancel(store.Git.GitMutationContext(ctx, "p1", testRoots, Contributor{SessionID: "s1", Turn: 1}))
-	finish, err := gitstate.BeginMutation(invocation, root.Path, nil)
+	finish, err := gitstate.BeginMutation(invocation, gitstate.Mutation{Dir: root.Path})
 	testutil.FailErr(t, "begin mutation", err)
 	probe, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 	defer stop()
@@ -209,7 +209,7 @@ func TestGitMutationSeparatesPriorDriftAndPagesLinkedEffects(t *testing.T) {
 	invocation := store.Git.GitMutationContext(ctx, "p1", onDiskRoots(root), Contributor{
 		Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1, ToolCallID: "switch", ToolName: "git_checkout",
 	})
-	finish, err := gitstate.BeginMutation(invocation, root, []string{"a.txt"})
+	finish, err := gitstate.BeginMutation(invocation, gitstate.Mutation{Dir: root, Paths: []string{"a.txt"}})
 	testutil.FailErr(t, "begin checkout", err)
 	writeRootFile(t, root, "a.txt", "new branch")
 	reader.states[root] = gitstate.State{Repo: gitstate.RepoPresent, HeadCommit: "checkout"}

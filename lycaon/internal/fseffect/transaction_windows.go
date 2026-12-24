@@ -577,6 +577,9 @@ func UpdateMode(req ModeUpdateRequest) (ModeUpdateResult, error) {
 	if !info.Mode().IsRegular() && !info.IsDir() {
 		return ModeUpdateResult{}, ErrInvalidPath
 	}
+	if err := requireSingleName(info); err != nil {
+		return ModeUpdateResult{}, err
+	}
 	if req.BeforeCommit != nil {
 		if err := req.BeforeCommit(f, info); err != nil {
 			return ModeUpdateResult{}, err

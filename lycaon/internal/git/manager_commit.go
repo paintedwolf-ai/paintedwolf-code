@@ -45,7 +45,7 @@ func (m *gitCommitManager) Commit(ctx context.Context, projectDir string, opts G
 	if err := checkLockedVerify(ctx); err != nil {
 		return "", err
 	}
-	finish, err := gitstate.BeginMutation(ctx, dir, nil)
+	finish, err := gitstate.BeginMutation(ctx, gitstate.Mutation{Dir: dir})
 	if err != nil {
 		return "", err
 	}

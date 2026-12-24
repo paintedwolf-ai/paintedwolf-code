@@ -2889,7 +2889,8 @@
         "move",
         "copy",
         "trash",
-        "delete"
+        "delete",
+        "mode"
       ]
     },
     "SourceHistoryState": {
@@ -2906,7 +2907,8 @@
         "rename",
         "copy",
         "delete",
-        "restore"
+        "restore",
+        "mode"
       ]
     },
     "SourceMutationStatus": {

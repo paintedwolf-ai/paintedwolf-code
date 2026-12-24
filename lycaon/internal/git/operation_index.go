@@ -19,6 +19,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 type operationIndexKey struct {
@@ -93,7 +94,7 @@ func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.O
 		if !ok || len(fields) != 3 || !validObjectID(fields[1]) {
 			return fmt.Errorf("malformed Git index entry")
 		}
-		if _, err := parseRepoPath([]byte(path)); err != nil {
+		if _, err := gitstate.ParsePath([]byte(path)); err != nil {
 			return err
 		}
 		mode, err := strconv.ParseUint(fields[0], 8, 32)
@@ -224,7 +225,7 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 			return nil, false, nil
 		}
 		pathBytes := raw[pos+62 : pos+62+nul]
-		if _, err := parseRepoPath(pathBytes); err != nil {
+		if _, err := gitstate.ParsePath(pathBytes); err != nil {
 			return nil, false, nil
 		}
 		stage := int((flags >> 12) & 0x3)

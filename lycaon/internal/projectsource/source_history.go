@@ -196,6 +196,11 @@ func (s *SourceMutationService) applyHistory(ctx context.Context, operationID st
 		if plan.Kind == "restore" && sourceMutationPathExists(plan.AbsPath) {
 			return nil, ErrSourceMutationDiverged
 		}
+		if plan.Kind == sourcePlanMode {
+			if err := readModeTarget(&plan); err != nil {
+				return nil, err
+			}
+		}
 		if plan.Kind == "rename" && req.Prepare != nil {
 			if prepareErr := req.Prepare(ctx, SourceRenamePlan{OperationID: operationID, RootID: plan.RootID, From: plan.FromPath, To: plan.ToPath}); prepareErr != nil {
 				return nil, prepareErr
@@ -225,13 +230,9 @@ func (s *SourceMutationService) applyHistory(ctx context.Context, operationID st
 }
 
 func historyMutationResult(entryID string, plan sourceMutationPlan) SourceHistoryMutationResult {
-	op := plan.Kind
-	if op == "restore" {
-		op = "create"
-	}
 	return SourceHistoryMutationResult{
 		EntryID: entryID, RootID: plan.RootID, Path: plan.Path, FromPath: plan.FromPath,
-		Op: string(op), IsDir: plan.EntryKind == SourceEntryFolder,
+		Op: string(plan.Kind.traits().op), IsDir: plan.EntryKind == SourceEntryFolder,
 	}
 }
 
@@ -419,6 +420,14 @@ func (s *SourceHistory) planSourceHistory(ctx context.Context, operationID strin
 			plans.undoLabel, plans.redoLabel = "Undo move of "+name+" to Trash", "Redo move of "+name+" to Trash"
 		}
 		return plans, nil
+	case sourcePlanMode:
+		original.sourceMutationContent = sourceMutationContent{}
+		undo, redo := original, original
+		undo.Mode = &sourceModeChange{From: original.Mode.To, To: original.Mode.From}
+		return sourceHistoryPlans{
+			undo: historyPlan(undo), redo: historyPlan(redo), kind: "mode",
+			undoLabel: "Undo permission change of " + name, redoLabel: "Redo permission change of " + name,
+		}, nil
 	default:
 		return sourceHistoryPlans{}, nil
 	}

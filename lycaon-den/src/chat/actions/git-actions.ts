@@ -1,8 +1,9 @@
 import type { LycaonClient } from "../../api/client.ts";
-import type { GitDiscardGuard, GitRemoteRef } from "../../api/http-capabilities/git.ts";
+import type { GitRemoteRef } from "../../api/http-capabilities/git.ts";
 import type {
   GitBranchEntry,
   GitCommitRequest,
+  GitDiscardReview,
   GitMutationResult,
   GitRepoEntry,
   GitStashRequest,
@@ -152,20 +153,38 @@ export function checkoutBranch(
       : client.checkoutGit(projectId, repoId, req, sessionId)));
 }
 
-export function discardAll(
+/** Reads what a discard would take away now, for the person to confirm. */
+export function reviewDiscard(
   appStore: AppStore,
   client: LycaonClient,
   projectId: string,
   repoId: string,
   sessionId?: string,
-  worktreeId?: string,
-  guard?: GitDiscardGuard,
-): Promise<GitWorkspaceStatus> {
-  const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
-  return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, (wt) => (wt || guard)
-      ? client.discardGit(projectId, repoId, sessionId, wt, guard)
-      : client.discardGit(projectId, repoId, sessionId)));
+): Promise<GitDiscardReview> {
+  const target = resolveGitWorktreeTarget(appStore.state, projectId, repoId);
+  // A refused pick fails the review: another checkout's work is not the answer.
+  return recoverPickRefusal("write", { projectId, worktreeIds: target }, (wt) =>
+    client.getGitDiscardReview(projectId, repoId, sessionId, wt));
+}
+
+/** Discards the reviewed work; false when it has changed since the review. */
+export async function discardAll(
+  appStore: AppStore,
+  client: LycaonClient,
+  projectId: string,
+  repoId: string,
+  version: string,
+  sessionId?: string,
+): Promise<boolean> {
+  const target = resolveGitWorktreeTarget(appStore.state, projectId, repoId);
+  try {
+    await runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
+      projection, (wt) => client.discardGit(projectId, repoId, version, sessionId, wt)));
+    return true;
+  } catch (err) {
+    if ((err as { code?: unknown }).code === "git_state_changed") return false;
+    throw err;
+  }
 }
 
 export function pushChanges(

@@ -606,10 +606,10 @@ func chownAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 }
 
 func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, target mutationTarget, metadataChange string, apply func() error) error {
-	// Metadata belongs to the inode, which a hard link shares with names the
-	// host cannot see or review.
-	if info, err := os.Lstat(target.Abs); err == nil && info.Mode().IsRegular() && fspath.ObserveFile(info).Links > 1 {
+	if err := fseffect.RequireSingleName(target.Location); errors.Is(err, fseffect.ErrHardLinked) {
 		return &toolrejection.ToolReject{Code: policycode.MetadataTargetHardLinked, Data: map[string]any{"path": filepath.ToSlash(target.Location.Rel)}}
+	} else if err != nil {
+		return err
 	}
 	evidence, err := captureAgentFileAt(target.Location, ctx, nil, true)
 	if err != nil {

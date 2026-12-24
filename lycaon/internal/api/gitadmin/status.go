@@ -120,7 +120,7 @@ func (s *Handler) gitStatusSummary(ctx context.Context, repo git.RepoRef, checko
 		Dirty:         status.Dirty,
 		StagedCount:   status.StagedCount,
 		UnstagedCount: status.UnstagedCount,
-		ChangedCount:  len(status.Files),
+		ChangedCount:  status.ChangedCount(),
 	}, http.StatusOK
 }
 

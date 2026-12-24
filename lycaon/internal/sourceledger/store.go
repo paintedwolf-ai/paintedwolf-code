@@ -83,7 +83,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s := &Store{sqlDB: sqlDB, queries: queries, people: peoplestore.New(sqlDB), Content: blobs, Baselines: baselines, Snapshots: snapshots}
 	s.Inventory = &Inventory{inventoryJobs: make(map[string]*inventoryJob), inventoryNow: time.Now, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, writer: s}
 	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
-	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
+	s.Git = &Git{queries: queries, people: s.people, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.History = &History{queries: queries, sqlDB: sqlDB}
 	s.Walk = &Walk{queries: queries, sqlDB: sqlDB}
 	s.Comparisons = &Comparisons{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
@@ -195,6 +195,38 @@ type AuthorshipReader interface {
 // TrackFile establishes or refreshes a file's tracked baseline.
 func (s *Store) TrackFile(ctx context.Context, raw TrackInput) (TrackedFile, error) {
 	return s.trackFile(ctx, raw, nil)
+}
+
+// trackFiles establishes the baselines of several files in one transaction.
+func (s *Store) trackFiles(ctx context.Context, files []TrackInput) error {
+	if len(files) == 0 {
+		return nil
+	}
+	release := s.Content.AcquireReferenceLease()
+	defer release()
+	prepared := make([]preparedTrack, 0, len(files))
+	for _, raw := range files {
+		in := normalizeTrackInput(raw)
+		object, err := s.prepareContentAt(ctx, in.ProjectID, in.RootID, in.Path, in.SHA256, in.Content, in.EntryKind)
+		if err != nil {
+			return err
+		}
+		prepared = append(prepared, preparedTrack{TrackInput: in, object: object})
+	}
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	tx, err := s.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.queries.WithTx(tx)
+	for _, in := range prepared {
+		if _, err := s.trackFileTx(ctx, q, in); err != nil {
+			return fmt.Errorf("track %s: %w", in.Path, err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) trackFile(ctx context.Context, raw TrackInput, also func(context.Context, *db.Queries, TrackInput, TrackedFile) error) (TrackedFile, error) {

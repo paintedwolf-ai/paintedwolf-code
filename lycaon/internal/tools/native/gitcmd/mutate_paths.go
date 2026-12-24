@@ -178,7 +178,7 @@ func expandStashPaths(ctx context.Context, p Prepared, dir, repoRoot string, raw
 		return nil, err
 	}
 	var dirty []string
-	for _, f := range status.Files {
+	for _, f := range status.Changes() {
 		if strings.HasPrefix(f.Status, "!") {
 			continue
 		}

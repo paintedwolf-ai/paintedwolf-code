@@ -10,7 +10,7 @@ import { checkoutBranch, commitChanges, discardAll, initRepo, landWorktree, pull
 const mutations: Record<string, (store: AppStore, client: LycaonClient) => Promise<unknown>> = {
   checkout: (s, c) => checkoutBranch(s, c, "project", "repo", "branch", false, "chat"),
   commit: (s, c) => commitChanges(s, c, "project", "repo", "message", "chat"),
-  discard: (s, c) => discardAll(s, c, "project", "repo", "chat"),
+  discard: (s, c) => discardAll(s, c, "project", "repo", "version", "chat"),
   initialize: (s, c) => initRepo(s, c, "project", "root", "chat"),
   merge: (s, c) => landWorktree(s, c, "project", "chat"),
   pull: (s, c) => pullChanges(s, c, "project", "repo", "chat"),

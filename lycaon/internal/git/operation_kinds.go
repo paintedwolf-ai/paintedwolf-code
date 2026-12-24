@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -80,12 +81,24 @@ func (p *operationPlan) add() error {
 }
 
 // reset moves HEAD (soft, mixed, hard) to a pinned commit, or with paths
-// resets those index entries from it.
+// resets those index entries from it. A hard reset with IncludeUntracked
+// discards every local change; before the first commit only the untracked files.
 func (p *operationPlan) reset(ctx context.Context, dir string) error {
 	r := p.request
 	ref := r.Ref
 	if ref == "" {
 		ref = "HEAD"
+	}
+	if r.IncludeUntracked {
+		if r.Mode != "hard" || len(r.Paths) > 0 {
+			return operationRefusal("invalid_reset_mode")
+		}
+		if r.Ref == "" {
+			head, err := ResolveOptionalObject(ctx, dir, "HEAD^{commit}")
+			if err != nil || head == "" {
+				return err
+			}
+		}
 	}
 	oid, err := p.pin(ctx, dir, ref)
 	if err != nil {
@@ -112,6 +125,16 @@ func (p *operationPlan) reset(ctx context.Context, dir string) error {
 	}
 	p.args = []string{"reset", "--quiet", "--" + mode, oid, "--"}
 	return nil
+}
+
+func (p *operationPlan) runDiscard(ctx context.Context, dir string) ([]byte, int, error) {
+	if len(p.args) > 0 {
+		out, code, err := gitexec.Run(ctx, dir, p.args, p.opts)
+		if err != nil || code != 0 {
+			return out, code, err
+		}
+	}
+	return gitexec.Run(ctx, dir, []string{"clean", "-f", "-d", "--"}, p.opts)
 }
 
 // clean removes untracked files (Mode "dirs" also directories) under paths.

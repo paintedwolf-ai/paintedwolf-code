@@ -514,6 +514,57 @@ paths:
           $ref: ../components/responses.yaml#/components/responses/UnprocessableContent
 
   /v1/projects/{id}/git/repos/{repo_id}/discard:
+    get:
+      tags:
+      - git
+      operationId: getGitDiscardReview
+      summary: Read what discarding every change would take away
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Canonical project UUID.
+      - name: repo_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[a-zA-Z0-9_-]+$'
+        description: Repository to review.
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+        description: Optional session whose checkout scopes the repository.
+      - name: worktree_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+        description: Explicit checkout incarnation to review.
+      responses:
+        '200':
+          description: The uncommitted work as it is now
+          content:
+            application/json:
+              schema:
+                $ref: ../components/schemas/git.yaml#/components/schemas/GitDiscardReview
+        default:
+          $ref: ../components/responses.yaml#/components/responses/Error
+        '401':
+          $ref: ../components/responses.yaml#/components/responses/Unauthorized
+        '400':
+          $ref: ../components/responses.yaml#/components/responses/BadRequest
+        '404':
+          $ref: ../components/responses.yaml#/components/responses/NotFound
+        '409':
+          $ref: ../components/responses.yaml#/components/responses/Conflict
     post:
       tags:
       - git
@@ -549,19 +600,12 @@ paths:
           type: string
           format: uuid
         description: Explicit checkout incarnation to discard changes in.
-      - name: expected_head
+      - name: expected_version
         in: query
-        required: false
+        required: true
         schema:
           type: string
-        description: Optional HEAD commit SHA observed during confirmation.
-      - name: expected_revision
-        in: query
-        required: false
-        schema:
-          type: integer
-          format: uint64
-        description: Optional status revision observed during confirmation.
+        description: The version from the discard review the person confirmed. Work that changed since is refused with git_state_changed.
       responses:
         '200':
           description: Fresh git status after discard

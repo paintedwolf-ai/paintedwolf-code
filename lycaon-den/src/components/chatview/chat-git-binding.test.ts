@@ -142,8 +142,8 @@ describe("chat Git binding", () => {
     if (operation === "commit") {
       await expect(binding.onCommit("fixture commit")).resolves.toBe(false);
     } else {
-      const run = { stash: binding.onStash, discard: binding.onDiscard, push: binding.onPush }[operation];
-      run();
+      const run = { stash: binding.onStash, discard: () => binding.onDiscard("v1"), push: binding.onPush }[operation];
+      void run();
       await vi.waitFor(() => expect(reportError).toHaveBeenCalled());
     }
     expect(reportError).toHaveBeenCalledTimes(1);
@@ -152,6 +152,27 @@ describe("chat Git binding", () => {
       expect(write, name).toHaveBeenCalledTimes(name === method ? 1 : 0);
     }
     expect(binding.busy()).toBe(false);
+  });
+
+  it("reports changed work as such and not as a failure", async () => {
+    const changed = Object.assign(new Error("Fixture change"), { code: "git_state_changed" });
+    const discardGit = vi.fn<LycaonClient["discardGit"]>(async () => {
+      throw changed;
+    });
+    const client = stubClient({
+      discardGit,
+      getGitStatus: vi.fn(async () => summaryOf({})),
+      listGitChanges: vi.fn(async () => ({ repo_id: REPO_ID, revision: 1, refreshing: false, files: [] })),
+      listGitRepos: vi.fn(async () => repoSet({})),
+    });
+    setLycaonClientForTest(client);
+    const appStore = createAppStore();
+    appStore.actions.setGitRepos([repo], REPO_ID);
+    const reportError = vi.fn();
+
+    await expect(bindingFor(client, appStore, reportError).onDiscard("v1")).resolves.toBe(false);
+    expect(discardGit).toHaveBeenCalledOnce();
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it("pulls the repository whose status is shown before the repository set loads", async () => {

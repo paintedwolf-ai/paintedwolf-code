@@ -5255,6 +5255,15 @@ func (v GitDiffView) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// GitDiscardReview
+type GitDiscardReview struct {
+	WorktreeID string `json:"worktree_id,omitempty"`
+	// True when discarding every change would lose a text that neither Git nor source history can restore.
+	LosesText bool `json:"loses_text"`
+	// Identifies the reviewed commit, index and files. Discarding requires it.
+	Version string `json:"version"`
+}
+
 // GitFileEntry
 type GitFileEntry struct {
 	// Repo-toplevel-relative path of the changed file (exactly what porcelain printed).
@@ -10622,7 +10631,7 @@ type SourceHistoryAction struct {
 	ID string `json:"id"`
 	// Sentence-case action label suitable for a button tooltip or menu row.
 	Label string `json:"label"`
-	// trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy.
+	// trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy. mode is a change of a file's permissions.
 	Kind   string `json:"kind"`
 	RootID string `json:"root_id"`
 	// Root-relative path the history action will create, remove, or move.

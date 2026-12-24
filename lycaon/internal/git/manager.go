@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -24,8 +25,16 @@ type GitStatus struct {
 	StagedCount   int              `json:"staged_count"`
 	UnstagedCount int              `json:"unstaged_count"`
 	Files         []GitStatusEntry `json:"files,omitempty"`
+	// Unnamed holds the changes that Files cannot name; see NamedPath.
+	Unnamed       []GitStatusEntry `json:"-"`
 	RecentCommits []string         `json:"recent_commits,omitempty"`
 }
+
+// Changes lists every changed file, those without a usable name included.
+func (s *GitStatus) Changes() []GitStatusEntry { return slices.Concat(s.Files, s.Unnamed) }
+
+// ChangedCount counts every changed file.
+func (s *GitStatus) ChangedCount() int { return len(s.Files) + len(s.Unnamed) }
 
 // GitDiffStatEntry summarizes line changes for one path. Untracked marks a
 // file git diff itself would not list, included on request as an addition.
@@ -173,11 +182,5 @@ type GitManager interface {
 	Init(ctx context.Context, projectDir string) error
 	Clone(ctx context.Context, url, destDir string) error
 	Commit(ctx context.Context, projectDir string, opts GitCommitOpts) (string, error)
-	Stash(ctx context.Context, projectDir string, message string) error
-	DiscardAll(ctx context.Context, projectDir string) error
-	Push(ctx context.Context, projectDir string) error
-	Pull(ctx context.Context, projectDir string) error
 	Branch(ctx context.Context, projectDir string) (string, error)
-	CreateBranch(ctx context.Context, projectDir string, branch string) error
-	Checkout(ctx context.Context, projectDir string, branch string) error
 }

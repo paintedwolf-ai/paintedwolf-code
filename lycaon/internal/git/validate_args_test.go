@@ -72,14 +72,3 @@ func TestCloneRejectsExtTransportBeforeExec(t *testing.T) {
 		t.Fatalf("Clone(ext::) = %v, want unsafe-transport error", err)
 	}
 }
-
-func TestCheckoutRejectsFlagLikeBranch(t *testing.T) {
-	t.Parallel()
-	mgr := NewManager()
-	if err := mgr.Checkout(context.Background(), t.TempDir(), "--orphan"); err == nil {
-		t.Fatal("Checkout(--orphan) = nil, want error")
-	}
-	if err := mgr.CreateBranch(context.Background(), t.TempDir(), "-B"); err == nil {
-		t.Fatal("CreateBranch(-B) = nil, want error")
-	}
-}
