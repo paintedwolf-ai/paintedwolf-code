@@ -83,10 +83,10 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 			plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
 			contractcheck.FailErr(t, "compile the tool plan", err)
 			tools := plan.ImmediateNames()
-			switch row.Exit {
-			case surfacecatalog.ExitReport:
+			if row.Exit == surfacecatalog.ExitReport {
 				want.forbids = append(slices.Clone(want.forbids), "task")
-			case surfacecatalog.ExitVerdict:
+			}
+			if row.Exit == surfacecatalog.ExitVerdict {
 				want.requires = append(slices.Clone(want.requires), "submit_verdict", "ask_user")
 			}
 			if slices.Contains(tools, "task") {
