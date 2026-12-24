@@ -36,7 +36,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 			d.loadImport(i)
 			d.slots(i)
 		}
-		a.writes.include(d.modifiedModules())
+		a.writes.include(a.layout, d.unit.file, d.modifiedModules())
 		if d.unit.file.Lang == "python" {
 			d.finalizePythonExports()
 		}
@@ -250,10 +250,10 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 		}
 	}
 	if runs != callform.Function {
-		*deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
+		*deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: moduleRef{name: moduleName(d.unit.file)}, name: target}
 		if qualified {
 			// Textual scope holds only names written without a path.
-			deferred.module, deferred.name = "", target[strings.LastIndexByte(target, '.')+1:]
+			deferred.module, deferred.name = moduleRef{}, target[strings.LastIndexByte(target, '.')+1:]
 		}
 	}
 	return nil, undeclared(runs)
@@ -295,17 +295,11 @@ func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file
 // lookupPath takes the meaning of an imported path from its use: alias::name
 // needs the path to be a module, and alias() needs it to be a member.
 func (d *document) lookupPath(imp imported, runs, name string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
-	full := imp.module
-	if imp.name != "" {
-		full += "." + imp.name
-	}
+	full := imp.module.member(imp.name)
 	ref := deferredRef{kind: deferModulePath, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
 	if !qualified {
-		cut := strings.LastIndexByte(full, '.')
-		if cut < 0 {
-			return nil, relation.ReasonImportBinding
-		}
-		ref.kind, ref.module, ref.name = deferImport, full[:cut], full[cut+1:]
+		ref.kind = deferImport
+		ref.module, ref.name = full.parent()
 	}
 	matched := d.localModule(ref.module)
 	if matched == nil {
@@ -357,7 +351,7 @@ func (d *document) invoke(i int) {
 	site := d.callReference(i)
 	target, candidates, basis := site.target, site.options, site.basis
 	if site.deferred.kind != deferNone {
-		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, site.deferred)
+		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, d.analysis.layout.placed(d.unit.file, site.deferred))
 	}
 	if !proven(candidates, basis) {
 		d.unresolved(i, target, candidates, basis)

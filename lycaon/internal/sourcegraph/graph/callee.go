@@ -363,7 +363,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 			return nil, err
 		}
 		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
-		e, err := s.readSummaryPass(ctx, k, v.layout, true)
+		e, err := s.readSummaryPass(ctx, k, true)
 		if err != nil {
 			if errors.Is(err, ErrSourceChanged) {
 				a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
@@ -377,7 +377,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 			}
 			return nil, err
 		}
-		m := e.module
+		m := e.module.inLayout(v.layout)
 		if m.exports.file.Digest != ef.file.Digest || m.exports.file.Size != ef.file.Size {
 			s.cache.unpin(e)
 			a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)

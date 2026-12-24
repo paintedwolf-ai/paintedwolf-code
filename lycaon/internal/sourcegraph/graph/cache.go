@@ -17,13 +17,6 @@ type key struct {
 	file                     File
 }
 
-// summaryKey names a file summary: its syntax and the context fingerprint
-// (all module names, import root, and language options) that shaped its payload.
-type summaryKey struct {
-	key
-	context string
-}
-
 type entry struct {
 	module  *fileSummary
 	summary *declarationSummary
@@ -45,7 +38,7 @@ type work struct {
 // evidence coverage are derived independently for each pinned inventory.
 type Cache struct {
 	residentSyntax int64
-	modules        map[summaryKey]*list.Element
+	modules        map[key]*list.Element
 	compact        list.List
 	mu             sync.Mutex
 	lru            list.List
@@ -67,7 +60,7 @@ type Stats struct {
 }
 
 func NewCacheWithBudget(b relation.Budget) *Cache {
-	return &Cache{modules: make(map[summaryKey]*list.Element),
+	return &Cache{modules: make(map[key]*list.Element),
 		byKey: make(map[key]*list.Element), pending: make(map[key]*work),
 		retired: make(map[string]bool), memory: budget{external: b, roots: make(map[string]int64)}, slots: make(chan struct{}, MaxWorkers),
 	}

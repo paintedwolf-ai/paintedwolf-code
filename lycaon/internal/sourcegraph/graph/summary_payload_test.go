@@ -70,7 +70,7 @@ func TestFileSummaryMeasuredBytesAcrossAllGrammars(t *testing.T) {
 				Size:   int64(len(src)),
 				Digest: fmt.Sprintf("%x", sha256.Sum256(src)),
 			}
-			charged, measured, decls, sites, err := graph.MeasureFileSummary(t.Context(), p, f, src, []graph.File{f})
+			charged, measured, decls, sites, err := graph.MeasureFileSummary(t.Context(), p, f, src)
 			testutil.FailErr(t, "measure file summary", err)
 			if measured <= 0 {
 				t.Fatalf("%s: expected positive measured bytes, got %d", s.Lang, measured)
@@ -80,30 +80,6 @@ func TestFileSummaryMeasuredBytesAcrossAllGrammars(t *testing.T) {
 			}
 			t.Logf("%-14s charged=%5d measured=%5d decls=%2d sites=%2d ratio=%.2f", s.Lang, charged, measured, decls, sites, float64(charged)/float64(measured))
 		})
-	}
-}
-
-// A16 cache-key context check: two contexts with identical file bytes AND the
-// same first module name ("pkg.mod") must produce distinct summaryContext keys
-// because all module names and the import root are part of the payload.
-// Control: keying by layout.moduleNames(f)[0] only fails this test.
-func TestSummaryContextKeyDistinguishesSameFirstModuleName(t *testing.T) {
-	body := []byte("def target():\n    return 1\n")
-	digest := fmt.Sprintf("%x", sha256.Sum256(body))
-	f1 := graph.File{Path: "pkg/mod.py", Lang: "python", Size: int64(len(body)), Digest: digest}
-	inv1 := []graph.File{
-		{Path: "pkg/__init__.py", Lang: "python"},
-		f1,
-	}
-	f2 := graph.File{Path: "src/pkg/mod.py", Lang: "python", Size: int64(len(body)), Digest: digest}
-	inv2 := []graph.File{
-		{Path: "src/pkg/__init__.py", Lang: "python"},
-		f2,
-	}
-	ctx1 := graph.SummaryContextForTest(f1, inv1)
-	ctx2 := graph.SummaryContextForTest(f2, inv2)
-	if ctx1 == ctx2 {
-		t.Fatalf("summaryContext collided for same first module name pkg.mod under different import roots/module lists: %q == %q", ctx1, ctx2)
 	}
 }
 
@@ -294,7 +270,7 @@ type cacheReuseCase struct {
 	wantIDChangeSteps [2]int // indices of two steps whose bound CalleeID must differ
 }
 
-var nonPythonCacheReuseCases = []cacheReuseCase{
+var cacheReuseCases = []cacheReuseCase{
 	{
 		name: "js_reexport_reuse_and_rebind",
 		steps: []cacheReuseStep{
@@ -499,6 +475,177 @@ var nonPythonCacheReuseCases = []cacheReuseCase{
 		},
 		wantIDChangeSteps: [2]int{0, 2},
 	},
+	{
+		// Only the added file is read when a package begins elsewhere.
+		name: "python_names_follow_the_packages",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"src/pkg/a.py":        "def f(): return 1\n",
+					"src/pkg/m.py":        "from .a import f\ndef g(): return f()\n",
+					"src/pkg/__init__.py": "# package\n",
+				},
+				wantHitDelta:   0,
+				wantMissDelta:  3,
+				wantCallCount:  1,
+				wantCalleePath: "src/pkg/m.py",
+			},
+			{
+				snapID: "2",
+				files: memView{
+					"src/pkg/a.py": "def f(): return 1\n",
+					"src/pkg/m.py": "from .a import f\ndef g(): return f()\n",
+				},
+				wantHitDelta:   2,
+				wantMissDelta:  0,
+				wantCallCount:  1,
+				wantCalleePath: "src/pkg/m.py",
+			},
+			{
+				snapID: "3",
+				files: memView{
+					"src/pkg/a.py":        "def f(): return 1\n",
+					"src/pkg/m.py":        "from .a import f\ndef g(): return f()\n",
+					"src/pkg/__init__.py": "# package\n",
+					"src/__init__.py":     "# package\n",
+				},
+				wantHitDelta:   3,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "src/pkg/m.py",
+			},
+		},
+		wantIDChangeSteps: [2]int{0, 1},
+	},
+	{
+		// An import that leaves its package binds once the package reaches further.
+		name: "python_import_above_the_package",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"src/x.py":            "def f(): return 1\n",
+					"src/pkg/m.py":        "from ..x import f\ndef g(): return f()\n",
+					"src/pkg/__init__.py": "# package\n",
+				},
+				wantHitDelta:  0,
+				wantMissDelta: 3,
+				wantCallCount: 0,
+			},
+			{
+				snapID: "2",
+				files: memView{
+					"src/x.py":            "def f(): return 1\n",
+					"src/pkg/m.py":        "from ..x import f\ndef g(): return f()\n",
+					"src/pkg/__init__.py": "# package\n",
+					"src/__init__.py":     "# package\n",
+				},
+				wantHitDelta:   3,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "src/pkg/m.py",
+			},
+			{
+				snapID: "3",
+				files: memView{
+					"src/x.py":            "def f(): return 2\n",
+					"src/pkg/m.py":        "from ..x import f\ndef g(): return f()\n",
+					"src/pkg/__init__.py": "# package\n",
+					"src/__init__.py":     "# package\n",
+				},
+				wantHitDelta:   3,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "src/pkg/m.py",
+			},
+		},
+		wantIDChangeSteps: [2]int{1, 2},
+	},
+	{
+		// crate:: names the directory of the nearest crate entry.
+		name: "rust_paths_follow_the_crate",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"src/net/a.rs": "pub fn f() -> i32 { 1 }\n",
+					"src/net/m.rs": "use crate::a::f;\npub fn g() -> i32 { f() }\n",
+					"src/lib.rs":   "pub const N: i32 = 1;\n",
+				},
+				wantHitDelta:  0,
+				wantMissDelta: 3,
+				wantCallCount: 0,
+			},
+			{
+				snapID: "2",
+				files: memView{
+					"src/net/a.rs":   "pub fn f() -> i32 { 1 }\n",
+					"src/net/m.rs":   "use crate::a::f;\npub fn g() -> i32 { f() }\n",
+					"src/net/lib.rs": "pub const N: i32 = 1;\n",
+				},
+				wantHitDelta:   2,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "src/net/m.rs",
+			},
+			{
+				snapID: "3",
+				files: memView{
+					"src/net/a.rs":   "pub fn f() -> i32 { 2 }\n",
+					"src/net/m.rs":   "use crate::a::f;\npub fn g() -> i32 { f() }\n",
+					"src/net/lib.rs": "pub const N: i32 = 1;\n",
+				},
+				wantHitDelta:   2,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "src/net/m.rs",
+			},
+		},
+		wantIDChangeSteps: [2]int{1, 2},
+	},
+	{
+		// super:: cannot leave the crate.
+		name: "rust_path_above_the_crate",
+		steps: []cacheReuseStep{
+			{
+				snapID: "1",
+				files: memView{
+					"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+					"src/net/m.rs":   "use super::super::b::f;\npub fn g() -> i32 { f() }\n",
+					"src/net/lib.rs": "pub const N: i32 = 1;\n",
+				},
+				wantHitDelta:  0,
+				wantMissDelta: 3,
+				wantCallCount: 0,
+			},
+			{
+				snapID: "2",
+				files: memView{
+					"src/b.rs":     "pub fn f() -> i32 { 1 }\n",
+					"src/net/m.rs": "use super::super::b::f;\npub fn g() -> i32 { f() }\n",
+					"src/lib.rs":   "pub const N: i32 = 1;\n",
+				},
+				wantHitDelta:   2,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "src/net/m.rs",
+			},
+			{
+				snapID: "3",
+				files: memView{
+					"src/b.rs":     "pub fn f() -> i32 { 2 }\n",
+					"src/net/m.rs": "use super::super::b::f;\npub fn g() -> i32 { f() }\n",
+					"src/lib.rs":   "pub const N: i32 = 1;\n",
+				},
+				wantHitDelta:   2,
+				wantMissDelta:  1,
+				wantCallCount:  1,
+				wantCalleePath: "src/net/m.rs",
+			},
+		},
+		wantIDChangeSteps: [2]int{1, 2},
+	},
 }
 
 // A16: Exercise actual Cache.readSummary reuse for re-export and overload
@@ -506,9 +653,9 @@ var nonPythonCacheReuseCases = []cacheReuseCase{
 // the summary cache (verified by ModuleHits/ModuleMisses deltas) while changed
 // surrounding declarations re-bind to updated target identities, matching fresh
 // summary and full analysis on every call/definition field and bound identity.
-func TestNonPythonSummaryCacheReuseForReexportAndOverload(t *testing.T) {
+func TestSummariesAreReusedWhenOnlyOtherFilesChange(t *testing.T) {
 	p := sourceparse.New()
-	for _, tc := range nonPythonCacheReuseCases {
+	for _, tc := range cacheReuseCases {
 		t.Run(tc.name, func(t *testing.T) {
 			warmCache := graph.NewCacheWithBudget(nil)
 			defer func() { testutil.FailErr(t, "close warm cache", warmCache.Close()) }()

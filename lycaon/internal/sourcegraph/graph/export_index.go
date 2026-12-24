@@ -254,6 +254,7 @@ func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *expor
 // every index entry, alias, written-module mark, uncertainty mark, definition
 // row, and charge contributed by this file is rolled back.
 func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSummary, chargeDst *[]func(), defs *pass1DefCollector) error {
+	m = m.inLayout(v.layout)
 	f := m.exports.file
 	tx := exportCopyTx{
 		v:           v,
@@ -292,7 +293,8 @@ func (v *summaryView) copyFileExports(ctx context.Context, s *Source, m *fileSum
 		tx.addedModules = append(tx.addedModules, k)
 	}
 
-	for _, mod := range m.exports.modified {
+	for _, ref := range m.exports.modified {
+		mod := ref.name
 		if v.writes != nil && v.writes[mod] {
 			continue
 		}

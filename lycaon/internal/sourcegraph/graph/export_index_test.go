@@ -37,12 +37,10 @@ func TestCopyFileExportsAtomicRollbackAtEveryChargePoint(t *testing.T) {
 	baseSummary := &fileSummary{
 		exports: fileExports{
 			file:     baseFile,
-			module:   "base",
-			modules:  []string{"base"},
-			modified: []string{"shared_mod"},
+			modified: []moduleRef{{name: "shared_mod"}},
 			decls: []summaryDecl{
 				{point: point{index: 0}, name: "base", qualified: "base", kind: "module", exported: true},
-				{point: point{index: 1, node: Node{Line: 1}}, scope: 0, name: "keep", qualified: "base.keep", kind: "function", exported: true},
+				{point: point{index: 1, node: Node{Line: 1}}, scope: 0, name: "keep", qualified: "keep", kind: "function", exported: true},
 			},
 		},
 		sites: fileSites{nodes: 10, sites: 1},
@@ -55,16 +53,14 @@ func TestCopyFileExportsAtomicRollbackAtEveryChargePoint(t *testing.T) {
 	candSummary := &fileSummary{
 		exports: fileExports{
 			file:        candFile,
-			module:      "pkg.cand",
-			modules:     []string{"pkg.cand", "cand"},
-			modified:    []string{"shared_mod", "cand_only_mod"},
+			modified:    []moduleRef{{name: "shared_mod"}, {name: "cand_only_mod"}},
 			hasText:     true,
 			directProof: true,
 			decls: []summaryDecl{
 				{point: point{index: 0}, name: "pkg.cand", qualified: "pkg.cand", kind: "module", exported: true},
-				{point: point{index: 1, node: Node{Line: 2}}, scope: 0, name: "f1", qualified: "pkg.cand.f1", kind: "function", exported: true},
-				{point: point{index: 2, node: Node{Line: 4}}, scope: 0, name: "f2", qualified: "pkg.cand.f2", kind: "function", exported: true},
-				{point: point{index: 3, node: Node{Line: 6}}, scope: 0, name: "priv", qualified: "pkg.cand.priv", kind: "function", exported: false},
+				{point: point{index: 1, node: Node{Line: 2}}, scope: 0, name: "f1", qualified: "f1", kind: "function", exported: true},
+				{point: point{index: 2, node: Node{Line: 4}}, scope: 0, name: "f2", qualified: "f2", kind: "function", exported: true},
+				{point: point{index: 3, node: Node{Line: 6}}, scope: 0, name: "priv", qualified: "priv", kind: "function", exported: false},
 			},
 			packages:    []packageExport{{name: "pkg.C", index: 1}},
 			goFunctions: []goFuncExport{{dir: "pkg", pkg: "pkg", name: "f1", slot: 1}},
@@ -79,8 +75,6 @@ func TestCopyFileExportsAtomicRollbackAtEveryChargePoint(t *testing.T) {
 	recSummary := &fileSummary{
 		exports: fileExports{
 			file:      recFile,
-			module:    "broken",
-			modules:   []string{"broken"},
 			recovered: true,
 			decls: []summaryDecl{
 				{point: point{index: 0}, name: "broken", qualified: "broken", kind: "module", exported: true},

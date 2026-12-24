@@ -460,7 +460,7 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 	if !ok {
 		return reexport{}, false
 	}
-	return reexport{invalid: imp.invalid, module: imp.module, name: imp.name}, true
+	return reexport{invalid: imp.invalid, module: imp.module.name, name: imp.name}, true
 }
 
 func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, string) {

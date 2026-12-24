@@ -35,7 +35,7 @@ type deferredRef struct {
 	kind     deferredKind
 	runs     string
 	lang     string
-	module   string
+	module   moduleRef
 	name     string
 	dir      string
 	pkg      string
@@ -205,7 +205,10 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), callerModule stri
 			}
 			return kind
 		}
-		if !childEligible(callerModule, ref.module, ref.relative, find) {
+		if ref.module.name == "" {
+			return nil, relation.ReasonDynamicReceiver
+		}
+		if !childEligible(callerModule, ref.module.name, ref.relative, find) {
 			if leftOut {
 				noteLeftOut("python", leftOutSet)
 				return nil, relation.ReasonOriginLeftOut
@@ -215,7 +218,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), callerModule stri
 			}
 			return nil, relation.ReasonUnprovenSubmodule
 		}
-		mods, cert, set := o.moduleOrigins("python", ref.module, ref.name)
+		mods, cert, set := o.moduleOrigins("python", ref.module.name, ref.name)
 		if cert == uncertainLeftOut {
 			noteLeftOut("python", set)
 			return nil, relation.ReasonOriginLeftOut
@@ -233,7 +236,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), callerModule stri
 		return opts, relation.ReasonImportBinding
 
 	case deferModulePath:
-		matched, cert, set := o.moduleOrigins(ref.lang, ref.module, ref.name)
+		matched, cert, set := o.moduleOrigins(ref.lang, ref.module.name, ref.name)
 		return importedMember(o, noteLeftOut, ref.lang, ref.runs, matched, cert, set, ref.name)
 
 	case deferImport:
@@ -241,7 +244,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), callerModule stri
 		if moduleIdentityOf(ref.lang).declared() {
 			lookup = o.packageOrigins
 		}
-		matched, cert, set := lookup(ref.lang, ref.module, ref.name)
+		matched, cert, set := lookup(ref.lang, ref.module.name, ref.name)
 		found, basis := importedMember(o, noteLeftOut, ref.lang, ref.runs, matched, cert, set, ref.name)
 		return narrowDecls(ref.lang, found, ref.args), basis
 	}

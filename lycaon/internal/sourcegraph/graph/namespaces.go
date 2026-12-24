@@ -130,12 +130,16 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) ([]decl, certainty) {
-	if module == "" {
+func (d *document) importOrigins(ref moduleRef) ([]decl, certainty) {
+	if local := d.localModule(ref); local != nil {
+		return local, certain
+	}
+	if d.analysis.alone {
 		return nil, certain
 	}
-	if local := d.localModule(module); local != nil {
-		return local, certain
+	module, _ := d.analysis.layout.place(d.unit.file, ref)
+	if module == "" {
+		return nil, certain
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
@@ -146,11 +150,11 @@ func (d *document) importOrigins(module string) ([]decl, certainty) {
 }
 
 // localModule is the Rust module of that name written inline in this file.
-func (d *document) localModule(module string) []decl {
-	if d.unit.file.Lang != "rust" {
+func (d *document) localModule(ref moduleRef) []decl {
+	if d.unit.file.Lang != "rust" || ref.from != asWritten && !(ref.from == fromCrate && isCrateEntry(d.unit.file)) {
 		return nil
 	}
-	mods := d.symbols[symbol{0, module}]
+	mods := d.symbols[symbol{0, ref.name}]
 	if len(mods) != 1 || d.unit.nodes[mods[0].index].Kind != "mod_item" || d.unit.field(mods[0].index, "body") <= 0 {
 		return nil
 	}

@@ -28,15 +28,18 @@ type analysis struct {
 	leftOut      leftOutIndex
 	goFunctions  map[goFunction][]decl
 	incomplete   bool
-	packages     map[namespace][]decl
-	omissions    []omission
-	request      demand
-	rows         rows
-	counts       map[scope]tally
-	docs         []*document
-	docByPath    map[string]*document
-	modules      map[namespace][]*document
-	layout       sourceLayout
+	// alone marks the analysis of one file for its summary, which leaves every
+	// name that other files decide as it is written.
+	alone     bool
+	packages  map[namespace][]decl
+	omissions []omission
+	request   demand
+	rows      rows
+	counts    map[scope]tally
+	docs      []*document
+	docByPath map[string]*document
+	modules   map[namespace][]*document
+	layout    sourceLayout
 }
 
 func newAnalysis(r rows, request demand) *analysis {

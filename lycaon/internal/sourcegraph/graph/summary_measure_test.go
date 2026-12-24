@@ -69,7 +69,6 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 	jsReMod := summaryDecl{point: point{index: 0}, name: "index", kind: "module", exported: true}
 
 	sumJava := &fileSummary{
-		context: "ctx-java",
 		exports: fileExports{
 			file:     javaFile,
 			packages: []packageExport{{name: "pkg.B", index: 1}},
@@ -77,7 +76,6 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 		},
 	}
 	sumJSReal := &fileSummary{
-		context: "ctx-js-real",
 		exports: fileExports{
 			file:    jsTarget,
 			modules: []string{"real"},
@@ -85,7 +83,6 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 		},
 	}
 	sumJSIdx := &fileSummary{
-		context: "ctx-js-idx",
 		exports: fileExports{
 			file:      jsReexp,
 			modules:   []string{"index"},
@@ -95,7 +92,7 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 		sites: fileSites{
 			calls: []invocation{{
 				deferred: deferredRef{
-					kind: deferImport, lang: "javascript", module: "index", name: "run",
+					kind: deferImport, lang: "javascript", module: moduleRef{name: "index"}, name: "run",
 					args: argShape{count: 1, labels: []string{"x"}, literal: []string{"int"}, exact: true},
 				},
 			}},
@@ -156,10 +153,10 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 1 || got[0].name != "Helper" || reason != relation.ReasonLexicalBinding {
 		t.Fatalf("deferGoPackage got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "java", module: "pkg.B", name: "f"}); len(got) != 1 || got[0].qualified != "pkg.B.f" || reason != relation.ReasonImportBinding {
+	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "java", module: moduleRef{name: "pkg.B"}, name: "f"}); len(got) != 1 || got[0].qualified != "pkg.B.f" || reason != relation.ReasonImportBinding {
 		t.Fatalf("java deferImport got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "javascript", module: "index", name: "run"}); len(got) != 1 || got[0].qualified != "real.run" || reason != relation.ReasonImportBinding {
+	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "javascript", module: moduleRef{name: "index"}, name: "run"}); len(got) != 1 || got[0].qualified != "real.run" || reason != relation.ReasonImportBinding {
 		t.Fatalf("js reexport deferImport got (%+v, %q)", got, reason)
 	}
 

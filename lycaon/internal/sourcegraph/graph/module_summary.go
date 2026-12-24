@@ -57,7 +57,8 @@ type invocation struct {
 
 // fileExports holds the cross-file export payload of one summarized file.
 type fileExports struct {
-	file        File
+	file File
+	// module and modules are empty until inLayout names them.
 	module      string
 	modules     []string
 	recovered   bool
@@ -67,7 +68,7 @@ type fileExports struct {
 	directProof bool
 	root        Node
 	py          pythonModule
-	modified    []string
+	modified    []moduleRef
 	packages    []packageExport
 	goFunctions []goFuncExport
 	decls       []summaryDecl
@@ -100,9 +101,8 @@ func (s *fileSites) leave(reason relation.UnresolvedCallReason) {
 }
 
 // fileSummary is the cached language-neutral summary of one file, split into
-// exports and sites.
+// exports and sites. It says nothing that depends on another file.
 type fileSummary struct {
-	context string
 	// work is the most a statement held at once to build this summary.
 	work    int64
 	exports fileExports
@@ -110,13 +110,13 @@ type fileSummary struct {
 }
 
 func (m *fileSummary) bytes() int64 {
-	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16+cap(m.exports.modified)*16+cap(m.exports.packages)*24+cap(m.exports.goFunctions)*56+cap(m.exports.decls)*216+cap(m.exports.reexports)*72+cap(m.sites.calls)*312+cap(m.sites.unresolved)*24+cap(m.exports.gaps)*32) + m.exports.loss.bytes()
+	n := int64(768 + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
+	n += int64(cap(m.exports.modules)*16+cap(m.exports.modified)*32+cap(m.exports.packages)*24+cap(m.exports.goFunctions)*56+cap(m.exports.decls)*216+cap(m.exports.reexports)*72+cap(m.sites.calls)*328+cap(m.sites.unresolved)*24+cap(m.exports.gaps)*32) + m.exports.loss.bytes()
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
 	}
 	for _, mod := range m.exports.modified {
-		n += int64(len(mod))
+		n += int64(len(mod.name))
 	}
 	for _, p := range m.exports.packages {
 		n += int64(len(p.name))
@@ -137,7 +137,7 @@ func (m *fileSummary) bytes() int64 {
 		n += int64(len(r.alias) + len(r.module) + len(r.name))
 	}
 	for _, c := range m.sites.calls {
-		n += int64(len(c.use) + len(c.deferred.runs) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
+		n += int64(len(c.use) + len(c.deferred.runs) + len(c.deferred.lang) + len(c.deferred.module.name) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
 		for _, l := range c.deferred.args.labels {
 			n += int64(len(l))
 		}
@@ -148,29 +148,16 @@ func (m *fileSummary) bytes() int64 {
 	return n
 }
 
-func summaryContext(f File, layout sourceLayout) string {
-	names := layout.moduleNames(f)
-	parts := make([]string, 0, len(names)+4)
-	parts = append(parts, "summary-ctx/v1", f.Lang, layout.pythonRoot(f), strings.Join(layout.crateRoot(f), "/"))
-	parts = append(parts, names...)
-	return fingerprint(parts...)
-}
-
 // Reuse ordinary declaration lowering, masks, import handling and lexical
 // lookup. Only the cross-file step waits for the complete inventory.
-func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary, error) {
+func summarize(ctx context.Context, u *unit) (*fileSummary, error) {
 	a := newAnalysis(rows{}, demand{})
 	a.origins = a
-	a.layout = layout
+	a.alone = true
 	if err := a.index(ctx, "", u); err != nil {
 		return nil, err
 	}
 	d := a.docs[0]
-	names := layout.moduleNames(d.unit.file)
-	clonedNames := make([]string, len(names))
-	for i, name := range names {
-		clonedNames[i] = strings.Clone(name)
-	}
 	var rootNode Node
 	if len(d.unit.nodes) > 0 {
 		rootNode = d.unit.nodes[0]
@@ -178,11 +165,8 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 		rootNode.Field = strings.Clone(rootNode.Field)
 	}
 	m := &fileSummary{
-		context: summaryContext(d.unit.file, layout),
 		exports: fileExports{
 			file:        d.unit.file,
-			module:      strings.Clone(d.module),
-			modules:     clonedNames,
 			recovered:   d.unit.malformed,
 			loss:        d.unit.loss,
 			gaps:        slices.Clone(d.unit.gaps),
@@ -202,7 +186,10 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 		d.slots(i)
 	}
 	m.exports.py = d.py
-	m.exports.modified = d.modifiedModules()
+	for _, ref := range d.modifiedModules() {
+		ref.name = strings.Clone(ref.name)
+		m.exports.modified = append(m.exports.modified, ref)
+	}
 	if d.unit.file.Lang == "python" {
 		d.finalizePythonExports()
 	}
@@ -244,7 +231,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			scope:   k.scope,
 			alias:   strings.Clone(k.name),
 			invalid: imp.invalid,
-			module:  strings.Clone(imp.module),
+			module:  strings.Clone(imp.module.name),
 			name:    strings.Clone(imp.name),
 		})
 	}
@@ -261,7 +248,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1, deferred: ref.deferred}
 		if site.deferred.kind != deferNone {
 			site.deferred.lang = strings.Clone(site.deferred.lang)
-			site.deferred.module = strings.Clone(site.deferred.module)
+			site.deferred.module.name = strings.Clone(site.deferred.module.name)
 			site.deferred.name = strings.Clone(site.deferred.name)
 			site.deferred.dir = strings.Clone(site.deferred.dir)
 			site.deferred.pkg = strings.Clone(site.deferred.pkg)
@@ -281,23 +268,22 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 
 func (c *Cache) dropModule(el *list.Element) {
 	e := c.compact.Remove(el).(*entry)
-	delete(c.modules, summaryKey{e.key, e.module.context})
+	delete(c.modules, e.key)
 	c.stats.ModuleEvicted++
 	e.drop()
 }
 
-func (s *Source) readSummaryHit(ctx context.Context, k key, layout sourceLayout) (*entry, bool, error) {
+func (s *Source) readSummaryHit(ctx context.Context, k key) (*entry, bool, error) {
 	if err := validateFile(ctx, s.view, k.file); err != nil {
 		return nil, false, err
 	}
 	c := s.cache
-	sk := summaryKey{k, summaryContext(k.file, layout)}
 	c.mu.Lock()
 	if c.retired[k.root] || c.closed {
 		c.mu.Unlock()
 		return nil, false, ErrRevoked
 	}
-	el := c.modules[sk]
+	el := c.modules[k]
 	if el == nil {
 		c.mu.Unlock()
 		return nil, false, nil
@@ -334,12 +320,11 @@ func (s *Source) admitSummary(ctx context.Context, e *entry) error {
 	return nil
 }
 
-func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout, pass2 bool) (*entry, error) {
-	if e, ok, err := s.readSummaryHit(ctx, k, layout); ok || err != nil {
+func (s *Source) readSummaryPass(ctx context.Context, k key, pass2 bool) (*entry, error) {
+	if e, ok, err := s.readSummaryHit(ctx, k); ok || err != nil {
 		return e, err
 	}
 	c := s.cache
-	sk := summaryKey{k, summaryContext(k.file, layout)}
 	body, err := c.get(ctx, k, s.parser, s.view, s.transient)
 	if err != nil {
 		return nil, err
@@ -350,7 +335,7 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 		c.unpin(body)
 		return nil, err
 	}
-	m, err := summarize(ctx, body.data, layout)
+	m, err := summarize(ctx, body.data)
 	free()
 	scratch := body.data.scratch
 	c.unpin(body)
@@ -381,7 +366,7 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 	if pass2 {
 		c.stats.ModuleRebuilds++
 	}
-	if el := c.modules[sk]; el != nil {
+	if el := c.modules[k]; el != nil {
 		release()
 		e := el.Value.(*entry)
 		e.refs++
@@ -390,7 +375,7 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 		return e, nil
 	}
 	e := &entry{key: k, module: m, refs: 2, release: release}
-	c.modules[sk] = c.compact.PushFront(e)
+	c.modules[k] = c.compact.PushFront(e)
 	c.stats.ModulePinned++
 	c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
 	// Leave space in the shared 64 MiB catalog account for declarations

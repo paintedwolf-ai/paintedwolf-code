@@ -10,7 +10,7 @@ import (
 // MeasureFileSummary builds a fileSummary for one file and returns its
 // accounted bytes() charge, its exact measured in-memory size (struct, slice
 // backing arrays, and retained string bytes), declaration count, and site count.
-func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte, inventory []File) (charged, measured int64, decls, sites int, err error) {
+func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte) (charged, measured int64, decls, sites int, err error) {
 	syn, err := p.Parse(ctx, f, src)
 	if err != nil {
 		return 0, 0, 0, 0, err
@@ -19,7 +19,7 @@ func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte, inven
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	m, err := summarize(ctx, u, layoutOf(inventory))
+	m, err := summarize(ctx, u)
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
@@ -29,14 +29,14 @@ func MeasureFileSummary(ctx context.Context, p Parser, f File, src []byte, inven
 func measuredSummaryBytes(m *fileSummary) int64 {
 	var n int64
 	n += int64(unsafe.Sizeof(*m))
-	n += int64(len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
+	n += int64(len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
 	n += int64(cap(m.exports.modules)) * int64(unsafe.Sizeof(""))
 	for _, s := range m.exports.modules {
 		n += int64(len(s))
 	}
-	n += int64(cap(m.exports.modified)) * int64(unsafe.Sizeof(""))
+	n += int64(cap(m.exports.modified)) * int64(unsafe.Sizeof(moduleRef{}))
 	for _, s := range m.exports.modified {
-		n += int64(len(s))
+		n += int64(len(s.name))
 	}
 	n += int64(cap(m.exports.packages)) * int64(unsafe.Sizeof(packageExport{}))
 	for _, p := range m.exports.packages {
@@ -65,7 +65,7 @@ func measuredSummaryBytes(m *fileSummary) int64 {
 	n += int64(cap(m.sites.unresolved)) * int64(unsafe.Sizeof(unresolvedSites{}))
 	n += int64(cap(m.sites.calls)) * int64(unsafe.Sizeof(invocation{}))
 	for _, c := range m.sites.calls {
-		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg))
+		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module.name) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg))
 		n += int64(cap(c.deferred.args.labels)) * int64(unsafe.Sizeof(""))
 		for _, s := range c.deferred.args.labels {
 			n += int64(len(s))
@@ -76,11 +76,6 @@ func measuredSummaryBytes(m *fileSummary) int64 {
 		}
 	}
 	return n
-}
-
-// SummaryContextForTest returns the cache-key context string for f under inventory.
-func SummaryContextForTest(f File, inventory []File) string {
-	return summaryContext(f, layoutOf(inventory))
 }
 
 // SummaryCallRow captures a call row emitted from fileSummary binding,
@@ -140,7 +135,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	defer rollbackSlice(&releases, 0)
 	for _, f := range sorted {
 		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: f}
-		e, err := s.readSummaryPass(ctx, k, layout, false)
+		e, err := s.readSummaryPass(ctx, k, false)
 		if err != nil {
 			return SummaryBindOut{}, err
 		}
@@ -154,11 +149,11 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	note := func(string, string) {}
 	for _, ef := range v.files {
 		k := key{root: id.RootID, visibility: id.Visibility, parser: p.Version(), file: ef.file}
-		e, err := s.readSummaryPass(ctx, k, layout, true)
+		e, err := s.readSummaryPass(ctx, k, true)
 		if err != nil {
 			return SummaryBindOut{}, err
 		}
-		m := e.module
+		m := e.module.inLayout(layout)
 		prefix := filePrefix(root, m.exports.file)
 		for _, b := range m.exports.decls {
 			out.Defs = append(out.Defs, SummaryDefRow{
