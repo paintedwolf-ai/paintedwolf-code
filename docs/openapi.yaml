@@ -30786,6 +30786,7 @@ components:
           type: string
           format: uuid
         status:
+          x-go-type: string
           $ref: '#/components/schemas/WatchRunStatus'
         scheduled_at:
           type: string
