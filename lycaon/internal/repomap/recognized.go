@@ -142,12 +142,12 @@ func parameters(node *gotreesitter.Node, lang *gotreesitter.Language) *gotreesit
 // headerBroken looks from the definition's start to its body. Where no body is
 // known, the header ends with the parameters or the name.
 func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Language) bool {
-	end := name.EndByte()
+	end := int(name.EndByte())
 	start, _, hasBody := findBodySpan(lang.Name, lang, definition)
 	if hasBody {
-		end = uint32(start)
+		end = start
 	} else if list := parameters(definition, lang); list != nil {
-		end = max(end, list.EndByte())
+		end = max(end, int(list.EndByte()))
 	}
 	var broken func(node *gotreesitter.Node) bool
 	broken = func(node *gotreesitter.Node) bool {
@@ -156,12 +156,13 @@ func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Langua
 			if child == nil {
 				continue
 			}
-			if child.StartByte() > end {
+			start := int(child.StartByte())
+			if start > end {
 				break
 			}
 			// A missing token has no width, so one directly before the body
 			// or at the end of the parameters starts where the header ends.
-			before := child.StartByte() < end || child.IsMissing() && (hasBody || node != definition)
+			before := start < end || child.IsMissing() && (hasBody || node != definition)
 			if before && (fault(child) || broken(child)) {
 				return true
 			}
