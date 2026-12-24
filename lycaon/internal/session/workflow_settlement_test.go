@@ -50,9 +50,6 @@ func (q *settlementWorkerQueue) ListBySession(_ context.Context, projectID, sess
 	}
 	return []api.WorkerTask{{ID: "waiting-worker", ProjectID: projectID, ParentSessionID: sessionID, Status: api.WorkerStatusRunning}}, nil
 }
-func (*settlementWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
-}
 func (q *settlementWorkerQueue) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := q.Get(id)
 	return task, found, nil

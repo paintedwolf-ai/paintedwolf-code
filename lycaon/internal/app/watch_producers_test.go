@@ -426,7 +426,7 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 func watchParentReader(database *db.Store) func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 	tasks := worker.NewSQLServices(database, 8).Tasks
 	return workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers: tasks, BoundedLedger: tasks.ParentReads,
+		Workers: tasks,
 		WorkerFacts: workeroutcomes.WorkerFactsPort{
 			Records: workerrecords.New(database), Decisions: sessiondecisions.NewSQL(database),
 		},

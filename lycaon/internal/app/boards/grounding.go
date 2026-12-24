@@ -314,9 +314,6 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
 		ApprovalWait: reader.ApprovalWait,
 	})
-	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {
-		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Tasks.ParentReads)
-	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})

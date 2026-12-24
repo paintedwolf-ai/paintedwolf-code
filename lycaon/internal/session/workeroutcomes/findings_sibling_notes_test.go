@@ -67,7 +67,3 @@ func TestRecentSiblingNotesExcludesOwnAndAdvancesCursor(t *testing.T) {
 		t.Fatalf("notes3 = %+v", notes3)
 	}
 }
-
-func (*stubSiblingQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return nil, nil
-}

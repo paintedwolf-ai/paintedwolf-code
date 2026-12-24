@@ -173,7 +173,7 @@ func buildRecordWorkerReading(
 
 // readJob returns a job of the ledger, or nil when there is none by that ID.
 func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.WorkerTask, error) {
-	if req.Ledger == nil || jobID == "" {
+	if jobID == "" {
 		return nil, nil
 	}
 	job, _, err := req.Ledger.ReadTask(ctx, jobID)

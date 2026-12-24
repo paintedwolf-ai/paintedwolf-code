@@ -133,9 +133,21 @@ func (f *fakeCycleLedger) ListBySession(_ context.Context, projectID, parentID s
 	return out, nil
 }
 
-func (f *fakeCycleLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
-	return append([]api.WorkerTask(nil), f.pending...), nil
+func (f *fakeCycleLedger) ListPendingOutcomesForParent(_ context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	var out []api.WorkerTask
+	for _, task := range f.pending {
+		if task.ProjectID == projectID && task.ParentSessionID == parentSessionID {
+			out = append(out, task)
+		}
+	}
+	return out, nil
 }
+
+func (f *fakeCycleLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
+	return f.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+}
+
+func (f *fakeCycleLedger) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
 
 func (f *fakeCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found := f.Get(id)

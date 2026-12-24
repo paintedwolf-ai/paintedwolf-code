@@ -18,10 +18,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// CycleLedger answers every job read that a reading of a parent's workers makes.
 type CycleLedger interface {
+	FencedTasks
 	ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error)
-	ListPendingOutcomes(context.Context) ([]api.WorkerTask, error)
-	Get(string) (*api.WorkerTask, bool)
+	ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
+	ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error)
 	// ReadTask reports a job that could not be read as an error, not as absent.
 	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
@@ -53,7 +55,6 @@ type StateTranscript interface {
 
 type State struct {
 	workers         CycleLedger
-	boundedLedger   BoundedParentLedger
 	workerFacts     WorkerFactsPort
 	workerEnabled   bool
 	sessionStore    StateSessions
@@ -200,7 +201,6 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 
 type StatePorts struct {
 	Workers         CycleLedger
-	BoundedLedger   BoundedParentLedger
 	WorkerFacts     WorkerFactsPort
 	WorkerEnabled   bool
 	SessionStore    StateSessions
@@ -214,7 +214,7 @@ type StatePorts struct {
 
 func NewState(ports StatePorts) *State {
 	enabled := ports.WorkerEnabled || ports.Workers != nil || ports.WorkerFacts.Records != nil
-	return &State{workers: ports.Workers, boundedLedger: ports.BoundedLedger, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	return &State{workers: ports.Workers, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
 }
 func (m *State) SetWorkers(workers CycleLedger) {
 	m.workers = workers
@@ -222,7 +222,6 @@ func (m *State) SetWorkers(workers CycleLedger) {
 		m.workerEnabled = true
 	}
 }
-func (m *State) SetBoundedLedger(bounded BoundedParentLedger) { m.boundedLedger = bounded }
 func (m *State) SetWorkerFacts(facts WorkerFactsPort) {
 	m.workerFacts = facts
 	if facts.Records != nil {
@@ -330,7 +329,6 @@ func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReadin
 		CoordinatorSessionID: sess.ID,
 		WorkerEnabled:        m.workerEnabled,
 		Ledger:               m.workers,
-		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 }
@@ -365,7 +363,6 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 		CoordinatorSessionID: parentSessionID,
 		WorkerEnabled:        m.workerEnabled,
 		Ledger:               m.workers,
-		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 	if err != nil {
@@ -455,14 +452,13 @@ func (m *State) ShouldNudge(
 		}
 		return true
 	}
-	if m.workers == nil && m.workerFacts.Records == nil {
+	if m.workers == nil {
 		return true
 	}
 	reading, err := ReadParent(ctx, ReadParentRequest{
 		ProjectID:            projectID,
 		CoordinatorSessionID: parentID,
 		Ledger:               m.workers,
-		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 	return err == nil && reading.WholeSetWait("").Satisfied
