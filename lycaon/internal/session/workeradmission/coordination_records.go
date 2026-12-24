@@ -176,14 +176,14 @@ func (g *CoordinationRecordsGate) CheckStart(ctx context.Context, in Coordinatio
 	if err := g.checkRule(ctx, in.ProjectID, in.SessionID, in.RootSessionID, tool, ""); err != nil {
 		return err
 	}
-	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, tool, "", "coordinator_profile_missing_coordination", "caller_profile_unresolved"); err != nil {
+	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, tool, "", "caller_profile_unresolved"); err != nil {
 		return err
 	}
 	workerProfile, err := g.resolveWorkerProfile(in.WorkerProfile, in.AgentType)
 	if err != nil {
 		return err
 	}
-	return g.checkProfile(ctx, in.SessionID, workerProfile, tool, in.AgentType, "worker_profile_missing_coordination", "worker_profile_unresolved")
+	return g.checkProfile(ctx, in.SessionID, workerProfile, tool, in.AgentType, "worker_profile_unresolved")
 }
 
 // CheckInstruct enforces affirmative coordination record eligibility and rule
@@ -199,14 +199,14 @@ func (g *CoordinationRecordsGate) CheckInstruct(ctx context.Context, in Coordina
 	if err := g.checkRule(ctx, in.ProjectID, in.SessionID, in.RootSessionID, tool, in.Worker); err != nil {
 		return err
 	}
-	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, tool, "", "coordinator_profile_missing_coordination", "caller_profile_unresolved"); err != nil {
+	if err := g.checkProfile(ctx, in.SessionID, in.CallerProfile, tool, "", "caller_profile_unresolved"); err != nil {
 		return err
 	}
 	workerProfile, err := g.resolveWorkerProfile(in.WorkerProfile, in.AgentType)
 	if err != nil {
 		return err
 	}
-	return g.checkProfile(ctx, in.SessionID, workerProfile, tool, in.AgentType, "worker_profile_missing_coordination", "worker_profile_unresolved")
+	return g.checkProfile(ctx, in.SessionID, workerProfile, tool, in.AgentType, "worker_profile_unresolved")
 }
 
 func (g *CoordinationRecordsGate) resolveWorkerProfile(explicitProfile, agentType string) (string, error) {
@@ -286,7 +286,7 @@ func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sess
 	}
 }
 
-func (g *CoordinationRecordsGate) checkProfile(ctx context.Context, sessionID, profileID, tool, agentType, omissionReason, unresolvedReason string) error {
+func (g *CoordinationRecordsGate) checkProfile(ctx context.Context, sessionID, profileID, tool, agentType, unresolvedReason string) error {
 	if g.ProfileAllowsCoordination == nil {
 		return &CoordinationAuthorityUnavailableError{Reason: "profile_boundary_unavailable"}
 	}
@@ -302,10 +302,9 @@ func (g *CoordinationRecordsGate) checkProfile(ctx context.Context, sessionID, p
 		return nil
 	}
 	data := map[string]any{
-		"tool":             tool,
-		"records_kind":     string(recordrelations.CoordinationKind),
-		"records_profile":  profileID,
-		"rejection_reason": omissionReason,
+		"tool":            tool,
+		"records_kind":    string(recordrelations.CoordinationKind),
+		"records_profile": profileID,
 	}
 	if s := strings.TrimSpace(agentType); s != "" {
 		data["agent_type"] = s
