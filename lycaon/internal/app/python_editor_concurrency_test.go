@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -76,8 +78,9 @@ func (d *signalingDocuments) OpenDocument(ctx context.Context, projectID string,
 }
 
 // What someone writes in a file while a program runs stays, whatever the
-// program knew of the file and whoever holds its text. The program either
-// saves its change beside it or saves nothing and says so.
+// program knew of the file and whoever holds its text. The program saves its
+// change beside it, or leaves it in the document and names it, or changes
+// nothing and says so.
 func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	useStagedPythonImageInTestApp(t)
 	if _, err := documentcore.Binary(); err != nil {
@@ -121,6 +124,12 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 		"closed":  func(*testing.T, personWindow) {},
 		"open":    func(t *testing.T, p personWindow) { p.open(t) },
 		"unsaved": func(t *testing.T, p personWindow) { p.write(t, func(s string) string { return s + "earlier\n" }) },
+		// The document waits for its person to merge both texts.
+		"changed outside": func(t *testing.T, p personWindow) {
+			p.write(t, func(s string) string { return s + "earlier\n" })
+			testutil.FailErr(t, "change the file", os.WriteFile(p.path(), []byte("base\noutside\n"), 0o600))
+			p.open(t)
+		},
 	}
 	add := func(s string) string { return s + personText + "\n" }
 	replace := func(string) string { return personText + "\n" }
@@ -158,6 +167,9 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	calls := 0
 	for programName, program := range programs {
 		for startName, start := range starts {
+			if startName == "changed outside" && !program.exists {
+				continue
+			}
 			for eventName, event := range events {
 				calls++
 				call := calls
@@ -196,30 +208,43 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						saved = response.CleanCompletion && response.Settlement != nil && response.Settlement.CleanCompletion
 					}
 
-					var held strings.Builder
-					for _, path := range []string{person.path(), person.path() + ".moved"} {
-						onDisk, err := os.ReadFile(path)
-						if err != nil && !os.IsNotExist(err) {
-							testutil.FailErr(t, "read the file", err)
-						}
-						held.Write(onDisk)
+					onDisk, err := os.ReadFile(person.path())
+					if err != nil && !os.IsNotExist(err) {
+						testutil.FailErr(t, "read the file", err)
+					}
+					moved, err := os.ReadFile(person.path() + ".moved")
+					if err != nil && !os.IsNotExist(err) {
+						testutil.FailErr(t, "read the moved file", err)
 					}
 					document, ok, err := documents.OpenDocument(t.Context(), project.ID, sourcebranch.Trunk, rootID, person.rel)
 					testutil.FailErr(t, "read the document", err)
+					text := ""
 					if ok {
-						held.WriteString(document.Text)
+						text = document.Text
 					}
-					if event.writes && !strings.Contains(held.String(), personText) {
-						t.Errorf("the person's text is lost; saved=%t, left %q", saved, held.String())
+					if held := string(onDisk) + string(moved) + text; event.writes && !strings.Contains(held, personText) {
+						t.Errorf("the person's text is lost; saved=%t, left %q", saved, held)
 					}
-					if strings.Contains(held.String(), programText) != saved {
-						t.Errorf("the program answered saved=%t (%v), left %q", saved, runErr, held.String())
+					if strings.Contains(string(onDisk), programText) != saved {
+						t.Errorf("the program answered saved=%t (%v), the file holds %q", saved, runErr, onDisk)
 					}
-					if !event.writes && !saved {
+					if !saved && strings.Contains(text, programText) {
+						reject := toolrejection.AsToolReject(runErr)
+						if reject == nil || !slices.Equal(namedUnsaved(reject), []string{person.rel}) || reject.Data["program_completed_effects"] != int64(1) {
+							t.Errorf("only the document holds the change, and the answer is %v", runErr)
+						}
+					} else if !event.writes && !saved {
 						t.Errorf("a change that meets nothing is not saved: %v, %s", runErr, raw)
 					}
 				})
 			}
 		}
 	}
+}
+
+// namedUnsaved lists the documents whose change the answer says is not on disk.
+func namedUnsaved(reject *toolrejection.ToolReject) []string {
+	unmerged, _ := reject.Data["changes_unmerged"].([]string)
+	unsaved, _ := reject.Data["changes_unsaved"].([]string)
+	return append(slices.Clone(unmerged), unsaved...)
 }
