@@ -40,7 +40,7 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
-	// SourceNav carries typed source read/write/area observations by invocation identity.
+	// SourceNav carries typed source read and area observations by invocation identity.
 	SourceNav SourceNavObservation
 	// ReplacedFeedback records trusted host delivery identities whose raw raised
 	// feedback entry was superseded by screened/bounded post-tool advisory delivery.
