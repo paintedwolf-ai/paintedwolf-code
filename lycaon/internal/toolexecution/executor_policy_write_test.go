@@ -24,7 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -157,33 +157,30 @@ func TestInstructionContentReviewAuthorizesOnlyComposedBytes(t *testing.T) {
 	}
 }
 
-type phaseVars struct {
-	vars map[string]any
-	err  error
+type workflowReview struct {
+	review *workflowdef.PhaseContentReview
+	err    error
 }
 
-func (p phaseVars) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
-	return p.vars, p.err
+func (w workflowReview) ContentReview(context.Context, string) (string, *workflowdef.PhaseContentReview, error) {
+	return "Release", w.review, w.err
 }
 
-// A change lands without review only when the phase's policy was read and does
-// not cover it.
-func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
-	policy := func(value any) phaseVars { return phaseVars{vars: map[string]any{"content_review": value}} }
-	list := func(names ...any) []any { return names }
+// A change lands without review only when the workflow's policy was read and
+// does not cover it.
+func TestWorkflowReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
+	policy := func(review workflowdef.PhaseContentReview) workflowReview { return workflowReview{review: &review} }
 	for name, tc := range map[string]struct {
-		phase            phaseVars
+		workflow         workflowReview
 		reviewed, landed bool
 	}{
-		"no active policy":      {phase: phaseVars{}, landed: true},
-		"policy elsewhere":      {phase: policy(map[string]any{"paths": list("docs/**")}), landed: true},
-		"policy for other tool": {phase: policy(map[string]any{"tools": list("restore_version")}), landed: true},
-		"policy covers path":    {phase: policy(map[string]any{"paths": list("src/**")}), reviewed: true, landed: true},
-		"policy covers all":     {phase: policy(map[string]any{"tools": nil, "paths": nil}), reviewed: true, landed: true},
-		"store read fails":      {phase: phaseVars{err: errors.New("store unavailable")}},
-		"policy malformed":      {phase: policy("src/**")},
-		"paths malformed":       {phase: policy(map[string]any{"paths": list("docs/**", 7)})},
-		"tools malformed":       {phase: policy(map[string]any{"tools": "write"})},
+		"no policy":             {landed: true},
+		"policy of none":        {workflow: policy(workflowdef.PhaseContentReview{None: true}), landed: true},
+		"policy elsewhere":      {workflow: policy(workflowdef.PhaseContentReview{Paths: []string{"docs/**"}}), landed: true},
+		"policy for other tool": {workflow: policy(workflowdef.PhaseContentReview{Tools: []string{"restore_version"}}), landed: true},
+		"policy covers path":    {workflow: policy(workflowdef.PhaseContentReview{Paths: []string{"src/**"}}), reviewed: true, landed: true},
+		"policy covers all":     {workflow: policy(workflowdef.PhaseContentReview{}), reviewed: true, landed: true},
+		"policy unreadable":     {workflow: workflowReview{err: errors.New("store unavailable")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -195,7 +192,7 @@ func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
 			manager := &contentReviewHITL{final: "after\n"}
 			writer := &native.WriteTool{
 				Boundary:     sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t)),
-				ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, PhaseSrc: &workflow.PhaseContentReviewSource{Runs: tc.phase}},
+				ContentApply: &toolhost.ContentApplyService{Mgr: manager, Review: review, Workflow: tc.workflow},
 			}
 			_, err = writer.Run(t.Context(), map[string]any{"path": "src/main.txt", "content": "after\n"}, tools.ToolContext{
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
@@ -211,6 +208,9 @@ func TestPhaseReviewPolicyDecidesOnlyWhenRead(t *testing.T) {
 			}
 			if reviewed := len(manager.requests) == 1; reviewed != tc.reviewed {
 				t.Fatalf("review requests = %+v, want reviewed %v", manager.requests, tc.reviewed)
+			}
+			if tc.reviewed && manager.requests[0].ContentApply.Workflow != "Release" {
+				t.Fatalf("review names %q as the workflow that asks", manager.requests[0].ContentApply.Workflow)
 			}
 		})
 	}
