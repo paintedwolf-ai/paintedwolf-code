@@ -326,13 +326,13 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteAttempt) WriteDecision {
 func (r Reach) matchWriteOwner(rules []WriteOwnerRule, targetRow map[string]any) (WriteOwnerRule, bool) {
 	top := r.Topology
 	_, hasWID, _ := extractBoundID(targetRow, "worker_id")
-	_, hasLID, _ := extractBoundID(targetRow, "leg_id")
+	_, hasLID, _ := boundLeg(targetRow)
 	var fallback *WriteOwnerRule
 	for i := range rules {
 		rule := rules[i]
 		switch rule.Role {
 		case OwnerWorkerLeg:
-			if top.IsWorker && top.WorkerID != "" && top.LegID != "" && top.SessionID != "" {
+			if top.IsWorker && top.WorkerID != "" && top.SessionID != "" {
 				return rule, true
 			}
 		case OwnerCoordinatorWorkers:
@@ -428,6 +428,15 @@ func extractBoundID(row map[string]any, key string) (val string, present bool, o
 	return s, true, true
 }
 
+// boundLeg reads the row's leg. A worker need not have a leg, so a NULL leg is
+// none.
+func boundLeg(row map[string]any) (val string, present bool, ok bool) {
+	if raw, exists := row["leg_id"]; exists && raw == nil {
+		return "", false, true
+	}
+	return extractBoundID(row, "leg_id")
+}
+
 // ownsWriteTarget separates host binding of new rows (INSERT / INSERT ... SELECT)
 // from proof of existing row ownership (UPDATE / DELETE). Existing row mutations
 // require the actual bound relation key and principal pair; malformed, partial
@@ -435,7 +444,7 @@ func extractBoundID(row map[string]any, key string) (val string, present bool, o
 func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, targetRow map[string]any) bool {
 	sid, hasSID, okSID := extractBoundID(targetRow, "session_id")
 	wid, hasWID, okWID := extractBoundID(targetRow, "worker_id")
-	lid, hasLID, okLID := extractBoundID(targetRow, "leg_id")
+	lid, hasLID, okLID := boundLeg(targetRow)
 	if !okSID || !okWID || !okLID {
 		return false
 	}
@@ -447,12 +456,12 @@ func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, ta
 
 	switch role {
 	case OwnerWorkerLeg:
-		if !top.IsWorker || top.SessionID == "" || top.WorkerID == "" || top.LegID == "" {
+		if !top.IsWorker || top.SessionID == "" || top.WorkerID == "" {
 			return false
 		}
 		if isMutation {
-			return hasSID && hasWID && hasLID &&
-				sid == top.SessionID && wid == top.WorkerID && lid == top.LegID
+			return hasSID && hasWID && sid == top.SessionID && wid == top.WorkerID &&
+				(!hasLID || lid == top.LegID)
 		}
 		if hasSID && sid != top.SessionID {
 			return false

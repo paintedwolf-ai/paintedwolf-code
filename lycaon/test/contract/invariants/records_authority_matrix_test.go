@@ -46,6 +46,66 @@ func matrixTopologyCases() []topologyCase {
 			isOwnSelfSession: true,
 		},
 		{
+			name: "own_worker_without_leg",
+			topology: recordrelations.Topology{
+				SessionID:     "sess-w1",
+				RootSessionID: "sess-coord-1",
+				WorkerID:      "w1",
+				IsWorker:      true,
+			},
+			targetRow: map[string]any{
+				"session_id": "sess-w1",
+				"worker_id":  "w1",
+			},
+			isOwnWorkerLeg:   true,
+			isOwnSelfSession: true,
+		},
+		{
+			name: "own_worker_null_leg",
+			topology: recordrelations.Topology{
+				SessionID:     "sess-w1",
+				RootSessionID: "sess-coord-1",
+				WorkerID:      "w1",
+				IsWorker:      true,
+			},
+			targetRow: map[string]any{
+				"session_id": "sess-w1",
+				"worker_id":  "w1",
+				"leg_id":     nil,
+			},
+			isOwnWorkerLeg:   true,
+			isOwnSelfSession: true,
+		},
+		{
+			name: "own_worker_other_leg",
+			topology: recordrelations.Topology{
+				SessionID:     "sess-w1",
+				RootSessionID: "sess-coord-1",
+				WorkerID:      "w1",
+				LegID:         "leg-1",
+				IsWorker:      true,
+			},
+			targetRow: map[string]any{
+				"session_id": "sess-w1",
+				"worker_id":  "w1",
+				"leg_id":     "leg-2",
+			},
+		},
+		{
+			name: "own_worker_unplanned_row_with_leg",
+			topology: recordrelations.Topology{
+				SessionID:     "sess-w1",
+				RootSessionID: "sess-coord-1",
+				WorkerID:      "w1",
+				IsWorker:      true,
+			},
+			targetRow: map[string]any{
+				"session_id": "sess-w1",
+				"worker_id":  "w1",
+				"leg_id":     "leg-1",
+			},
+		},
+		{
 			name: "peer_leg",
 			topology: recordrelations.Topology{
 				SessionID:     "sess-w1",
