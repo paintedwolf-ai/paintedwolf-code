@@ -1,9 +1,11 @@
 package detectionpack
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/ptyinput"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -48,6 +50,73 @@ func TestTerminalSendReachesRulesLikeCommand(t *testing.T) {
 		}
 		if viaSend.RuleID != viaCommand.RuleID {
 			t.Errorf("%q: pty matched %s, command matched %s", command, viaSend.RuleID, viaCommand.RuleID)
+		}
+	}
+}
+
+// Whatever was typed before it, a command on a line of its own is judged like
+// the same command typed alone: the host cannot know whether an open quote still
+// holds when the next line is read.
+func TestTypedTextNeverHidesTheNextCommand(t *testing.T) {
+	t.Parallel()
+	catalog, err := LoadCatalog(shippedInput(t))
+	testutil.FailErr(t, "LoadCatalog", err)
+	source := NewGateSource(NewMatcher(catalog))
+	typed := func(input string) (hitl.DetectionMatch, bool) {
+		return matchTool(t, source, "terminal_send", map[string]any{"id": "t1", "input": input})
+	}
+	before := []string{
+		"echo it's{Enter}", `echo "{Enter}`, "# don't{Enter}", `echo \'{Enter}`, `echo \"; `, `echo "a\"b"; `,
+		"I'm done{Enter}", "echo '{Enter}{Ctrl-C}", "cat <<'END'{Enter}it's{Enter}END{Enter}",
+	}
+	judged := 0
+	for _, pack := range catalog.Packs {
+		if !pack.Enabled {
+			continue
+		}
+		for _, row := range loadFixtures(t, pack.ID).Fixtures {
+			for _, fixture := range row.Positive {
+				command := ptyinput.QuoteLiteral(fixture.Command)
+				alone, ok := typed(command + "{Enter}")
+				if !ok || strings.ContainsAny(command, "\r\n") {
+					continue
+				}
+				judged++
+				for _, text := range before {
+					for _, after := range []string{"{Enter}", "{Enter}it's done{Enter}"} {
+						if hit, ok := typed(text + command + after); !ok || hit.Level != alone.Level {
+							t.Errorf("%s/%s: %q hides %q", pack.ID, row.Rule, text, command)
+						}
+					}
+				}
+			}
+		}
+	}
+	if judged == 0 {
+		t.Fatal("no shipped rule matches a typed command")
+	}
+}
+
+// A command that is only mentioned inside a quoted argument asks no more in a
+// terminal than it does through the command tool.
+func TestTypedMentionAsksNoMoreThanTheCommandTool(t *testing.T) {
+	t.Parallel()
+	catalog, err := LoadCatalog(shippedInput(t))
+	testutil.FailErr(t, "LoadCatalog", err)
+	source := NewGateSource(NewMatcher(catalog))
+	for _, pack := range catalog.Packs {
+		for _, row := range loadFixtures(t, pack.ID).Fixtures {
+			for _, fixture := range row.Positive {
+				if fixture.Command == "" || strings.ContainsAny(fixture.Command, "'\"\\\r\n") {
+					continue
+				}
+				mention := `git commit -m "note; ` + fixture.Command + `"`
+				_, viaCommand := matchTool(t, source, "command", map[string]any{"command": mention})
+				_, viaSend := matchTool(t, source, "terminal_send", map[string]any{"id": "t1", "input": ptyinput.QuoteLiteral(mention) + "{Enter}"})
+				if viaSend && !viaCommand {
+					t.Errorf("%s/%s: typing %q asks, running it does not", pack.ID, row.Rule, mention)
+				}
+			}
 		}
 	}
 }
