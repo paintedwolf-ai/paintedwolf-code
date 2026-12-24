@@ -71,7 +71,7 @@ func TestRequestsNameTheDatabasesOfHeldFolders(t *testing.T) {
 
 	const keptOperand, takenOperand = `"$db/-kept.db"`, `"$db/taken.db"`
 	first := next()
-	if !strings.Contains(first, keptOperand) || !strings.Contains(first, takenOperand) || strings.Contains(first, "sqlite3.connect(") {
+	if !strings.Contains(first, keptOperand) || !strings.Contains(first, takenOperand) || strings.Contains(first, "os.environ[") {
 		t.Fatalf("first request:\n%s", first)
 	}
 	req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/v1/projects/"+sess.ProjectID+"/roots/"+attached.ID, nil)
