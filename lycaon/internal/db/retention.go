@@ -152,8 +152,6 @@ func cutoffTime(now time.Time, retention time.Duration) string {
 type operationJournal struct {
 	name  string
 	query string
-	// args follow the cutoff and batch size.
-	args []any
 }
 
 var operationJournals = []operationJournal{
@@ -184,10 +182,6 @@ var operationJournals = []operationJournal{
 	{
 		name:  "worker_operations",
 		query: retainWorkerOperationsSQL,
-		args: []any{
-			WorkerOperationBatchAbortIntent, WorkerOperationBatchAbortWorker, WorkerOperationBatchAbortJob,
-			WorkerOperationBatchAbortOutcome, WorkerOperationCloseWorker,
-		},
 	},
 	// Purge workflow receipts only after their run terminates.
 	{
@@ -262,7 +256,7 @@ func purgeOperationJournals(ctx context.Context, sqlDB Handle, now time.Time, re
 	cutoff := cutoffTime(now, retention)
 	out := make(map[string]int64, len(operationJournals))
 	for _, journal := range operationJournals {
-		res, err := sqlDB.ExecContext(ctx, journal.query, append([]any{cutoff, batchSize}, journal.args...)...)
+		res, err := sqlDB.ExecContext(ctx, journal.query, cutoff, batchSize)
 		if err != nil {
 			return out, fmt.Errorf("purge %s: %w", journal.name, err)
 		}

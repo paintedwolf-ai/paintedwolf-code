@@ -76,6 +76,11 @@ SELECT COUNT(*) FROM workers WHERE session_id = ? AND agent_type = ?;
 UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 
+-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
+WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
+
 -- name: AllocateWorkerRoundOrdinal :one
 UPDATE workers SET next_round_ordinal = next_round_ordinal + 1, updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
@@ -279,6 +284,12 @@ WHERE worker_id = sqlc.arg(worker_id)
   AND producer_worker_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
 
+-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
+
 -- name: GetWorkerOperation :one
 SELECT operation_id, session_id, kind, request_digest, receipt_json, created_at
 FROM worker_operations WHERE operation_id = ?;
@@ -294,7 +305,8 @@ SELECT project_id, COALESCE(parent_session_id, '') AS parent_session_id FROM ses
 SELECT session_id FROM workflow_runs WHERE id = ?;
 
 -- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
+SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
+       COALESCE(workflow_run_id, '') AS workflow_run_id
 FROM worker_jobs WHERE id = ?;
 
 -- name: GetLandedChangeJobID :one
