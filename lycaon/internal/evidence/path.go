@@ -33,6 +33,23 @@ func NormalizeLedgerPath(token string) string {
 	return strings.TrimPrefix(strings.ReplaceAll(token, `\`, "/"), "./")
 }
 
+// FolderOfKey is the ledger key of the folder that holds key. The active root is
+// ".", another root or session folder its label. Above these there is none.
+func FolderOfKey(key string) string {
+	if key == "" || key == "." || key == "/" || strings.HasPrefix(key, "@") && !strings.Contains(key, "/") {
+		return ""
+	}
+	return path.Dir(key)
+}
+
+// KeyInFolder is the path inside folder of the file or folder that key names.
+func KeyInFolder(folder, key string) (string, bool) {
+	if folder == "." {
+		return key, key != "." && !strings.HasPrefix(key, "@") && !strings.HasPrefix(key, "/")
+	}
+	return strings.CutPrefix(key, folder+"/")
+}
+
 // NormalizeCitationPath maps a citation token to a repo-relative path using sandbox jail rules.
 func NormalizeCitationPath(projectDir, token string) (string, bool) {
 	_, rel, ok := ResolveCitationAbs(projectDir, token)

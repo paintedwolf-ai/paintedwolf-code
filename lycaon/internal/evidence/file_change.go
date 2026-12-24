@@ -1,9 +1,6 @@
 package evidence
 
-import (
-	"context"
-	"strings"
-)
+import "context"
 
 // FileChange is what an operation did to one file or folder. Its paths are
 // absolute.
@@ -64,10 +61,10 @@ func (l LedgerOrigins) Of(path string) []string {
 }
 
 func (l LedgerOrigins) Within(folder string) []FileOrigin {
-	prefix := CustodyKey(l.Roots, folder) + "/"
+	folder = CustodyKey(l.Roots, folder)
 	var origins []FileOrigin
 	for key := range l.Ledger.ByPath {
-		inside, ok := strings.CutPrefix(key, prefix)
+		inside, ok := KeyInFolder(folder, key)
 		if !ok {
 			continue
 		}

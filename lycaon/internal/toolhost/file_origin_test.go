@@ -177,6 +177,16 @@ func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 	})
 }
 
+// The project itself can be the folder that a clone filled.
+func TestAProjectFilledFromOutsideGivesItsFilesTheirOrigin(t *testing.T) {
+	f := originFixture(t)
+	recordOrigin(t, f, ".", repoURL, true)
+	runOriginCommand(t, f, `cp sub/page.txt "$scratch"; echo own > sub/own.txt; echo own > "$scratch/own.txt"`, false)
+	assertFileOrigins(t, f, map[string]string{
+		"local.txt": repoURL, "sub/page.txt": repoURL, "@scratch/page.txt": repoURL, "sub/own.txt": "", "@scratch/own.txt": "",
+	})
+}
+
 // The object store has the origins of every file whose content was put in it,
 // and what Git takes from it has these. That holds for each work tree of the
 // repository, and in a later command.
