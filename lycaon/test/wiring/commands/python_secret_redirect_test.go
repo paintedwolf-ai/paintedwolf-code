@@ -55,6 +55,7 @@ func TestPythonManagedMalformedLocation(t *testing.T) {
 func runManagedRedirectFixture(t *testing.T, location, value string, follow, crossOrigin bool) (string, string, string) {
 	t.Helper()
 	run, sess := newSecretSinkRun(t)
+	requirePythonHTTPRuntime(t, run)
 	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: "redirect", Name: "redirect fixture", Scope: secretcap.ScopeChat, Origin: secretcap.OriginGenerated, Value: value, Format: secretcap.FormatBase64URL, EntropyBits: 128})
 	testutil.FailErr(t, "create redirect fixture", err)
 	ref := put.Metadata.Reference
