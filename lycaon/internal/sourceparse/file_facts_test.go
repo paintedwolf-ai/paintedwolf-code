@@ -54,18 +54,16 @@ func factStore(t *testing.T, files workspace) *sql.Tx {
 
 var storedTables = []string{"calls", "imports"}
 
-// storedRows answers for the calls and imports of a workspace from its facts.
-func storedRows(t *testing.T, files workspace) map[string][][]any {
+// openStored opens the facts of a workspace for one question.
+func openStored(t *testing.T, files workspace) *graph.Stored {
 	t.Helper()
 	listed, err := files.Files(t.Context())
 	testutil.FailErr(t, "list files", err)
 	r := filefacts.NewReader(t.Context(), factStore(t, files))
-	defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
+	t.Cleanup(func() { testutil.FailErr(t, "close reader", r.Close()) })
 	stored, err := graph.NewStored(t.Context(), r, files.Identity(), New().Version(), listed, false, nil)
 	testutil.FailErr(t, "open facts", err)
-	got, err := stored.Rows(storedTables)
-	testutil.FailErr(t, "read rows", err)
-	return got
+	return stored
 }
 
 // assertStoredRows compares the answers from stored facts, which are bound file
@@ -80,10 +78,30 @@ func assertStoredRows(t *testing.T, files workspace) {
 		slices.Sort(out)
 		return out
 	}
-	want, got := loadTables(t, files, storedTables...).Tables, storedRows(t, files)
+	stored, want := openStored(t, files), loadTables(t, files, storedTables...).Tables
+	got, err := stored.Rows(storedTables)
+	testutil.FailErr(t, "read rows", err)
 	for _, table := range []string{"definitions", "imports", "calls", "unresolved_calls", "call_candidates", "diagnostics", "coverage"} {
 		if a, b := lines(want[table]), lines(got[table]); !slices.Equal(a, b) {
 			t.Errorf("%s from stored facts:\n%s\nwant\n%s", table, strings.Join(b, "\n"), strings.Join(a, "\n"))
+		}
+	}
+	// A question by name binds fewer calls and gives the same answer.
+	calls, defs := schemaCols(t, "calls"), schemaCols(t, "definitions")
+	names, byName := map[string]string{}, map[string][][]any{}
+	for _, row := range want["definitions"] {
+		name := reqString(t, row, defs, "name")
+		names[reqString(t, row, defs, "id")], byName[name] = name, nil
+	}
+	for _, row := range want["calls"] {
+		name := names[reqString(t, row, calls, "callee_id")]
+		byName[name] = append(byName[name], row)
+	}
+	for name, rows := range byName {
+		found, err := stored.CallsTo(name)
+		testutil.FailErr(t, "calls to "+name, err)
+		if a, b := lines(rows), lines(found); !slices.Equal(a, b) {
+			t.Errorf("calls to %s:\n%s\nwant\n%s", name, strings.Join(b, "\n"), strings.Join(a, "\n"))
 		}
 	}
 }

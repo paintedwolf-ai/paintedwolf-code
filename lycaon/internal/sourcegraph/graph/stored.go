@@ -325,11 +325,31 @@ func (s *Stored) Rows(tables []string) (map[string][][]any, error) {
 	}
 	if want.calls() {
 		for _, file := range s.files {
-			s.calls(a, file)
+			s.calls(a, file, "")
 		}
 	}
 	a.finish()
 	return a.rows, s.err
+}
+
+// CallsTo answers which calls run a declaration called name. It binds only the
+// calls that can: those of a file that writes one of its spellings.
+func (s *Stored) CallsTo(name string) ([][]any, error) {
+	spellings, err := s.facts.Spellings(name)
+	if err != nil {
+		return nil, err
+	}
+	mentions, err := s.facts.Mentions(spellings)
+	if err != nil {
+		return nil, err
+	}
+	a := newAnalysis(rows{}, demand{"calls": true})
+	for _, file := range s.files {
+		if mentions[file.id] > 0 {
+			s.calls(a, file, name)
+		}
+	}
+	return a.rows["calls"], s.err
 }
 
 // cover states what is known of a file as a whole and lists its declarations.
@@ -366,7 +386,9 @@ func (s *Stored) cover(a *analysis, file *storedFile) {
 	}
 }
 
-func (s *Stored) calls(a *analysis, file *storedFile) {
+// calls binds the calls of a file, or with a name only those that run a
+// declaration called so.
+func (s *Stored) calls(a *analysis, file *storedFile, name string) {
 	if file.problem != "" {
 		return
 	}
@@ -386,6 +408,9 @@ func (s *Stored) calls(a *analysis, file *storedFile) {
 		n := Node{Kind: site.Kind, Parent: site.Parent, Start: site.Start, End: site.End, Line: site.Line, Column: site.Column}
 		at := callPlace{file: file.File, id: nodeID(file.prefix, site.Index, n), node: n, owner: decls[site.Owner]}
 		options, basis := s.options(a, file, site, decls)
+		if name != "" && (!proven(options, basis) || options[0].name != name) {
+			continue
+		}
 		if !proven(options, basis) {
 			a.leaveOpen(at, site.Spelling, options, basis, &remaining)
 			continue

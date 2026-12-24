@@ -297,3 +297,47 @@ func (r *Reader) Imports(file int64) (out []Import, err error) {
 	}, importSelect+" WHERE i.file=? ORDER BY i.ord", file)
 	return out, err
 }
+
+// Spellings are the names that a declaration called name can be called by:
+// its own, and each one that a module gives it when it passes it on.
+func (r *Reader) Spellings(name string) ([]string, error) {
+	names, seen := []string{name}, map[string]bool{name: true}
+	for i := 0; i < len(names); i++ {
+		if err := r.each(func(rows *sql.Rows) error {
+			var alias string
+			err := rows.Scan(&alias)
+			if err == nil && !seen[alias] {
+				seen[alias] = true
+				names = append(names, alias)
+			}
+			return err
+		}, "SELECT a.name FROM fact_forwards r JOIN fact_names a ON a.id=r.alias WHERE r.name="+nameID, names[i]); err != nil {
+			return nil, err
+		}
+	}
+	return names, nil
+}
+
+// Mentions says how many calls each file has that can run a declaration by
+// one of its spellings.
+func (r *Reader) Mentions(spellings []string) (map[int64]int, error) {
+	files := map[int64]int{}
+	for _, name := range spellings {
+		for _, column := range []string{"want", "word"} {
+			query := "SELECT file, count(*) FROM fact_sites WHERE " + column + "=" + nameID
+			if column == "word" {
+				query += " AND word<>want"
+			}
+			if err := r.each(func(rows *sql.Rows) error {
+				var file int64
+				var n int
+				err := rows.Scan(&file, &n)
+				files[file] += n
+				return err
+			}, query+" GROUP BY file", name); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return files, nil
+}
