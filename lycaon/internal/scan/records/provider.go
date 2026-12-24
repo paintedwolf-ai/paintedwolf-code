@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -110,9 +109,6 @@ type Provider struct {
 	Coordinator scanbase.ScanCoordinator
 	Passes      PassStore
 	Accounting  AccountingPreviewer
-	// AccountingWrites counts any mutation triggered by scan_accounting().
-	// Pure read-only evaluation must leave this counter at zero.
-	AccountingWrites atomic.Int64
 	// ScannedDigest returns the SHA-256 of one file as a scan's source revision
 	// held it, or "" when that content can no longer be identified. It is never
 	// the file's digest today: a finding joins current facts only when equal.

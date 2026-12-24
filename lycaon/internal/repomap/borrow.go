@@ -39,7 +39,7 @@ type borrowWork struct {
 // WithAnalysisScope lets overlapping readers of one authorized operation and
 // root share parses. Never carry it over an authority or revision change. It
 // retains nothing once its readers leave. Shared parses follow ctx, not the
-// reader that started them, so attach parse observers to ctx.
+// reader that started them, and count toward the operation labelling ctx.
 func WithAnalysisScope(ctx context.Context, version string) context.Context {
 	return context.WithValue(ctx, analysisKey{}, &analysisScope{parent: ctx, version: version, pending: make(map[borrowKey]*borrowWork)})
 }
@@ -115,7 +115,7 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 		return pressure(entry.Name, len(src))
 	}
 	key := borrowKey{s.version, slot, sha256.Sum256(src)}
-	w, err := s.acquire(key, entry.Name, src)
+	w, err := s.acquire(key, entry.Name, src) //nolint:contextcheck // the shared parse follows the scope and outlives this reader
 	if err != nil {
 		return err
 	}
