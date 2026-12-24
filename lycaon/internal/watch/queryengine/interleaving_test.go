@@ -464,7 +464,7 @@ func TestAChangeIsToldOnceWhereverWritesAndRestartsFall(t *testing.T) {
 // widens, although no data advances.
 func TestAnAnswerThatAWiderViewShowsIsToldOnce(t *testing.T) {
 	database := openQueryEngineTestDB(t)
-	run := func(widen int) *journey {
+	run := func(widen int) (*journey, int) {
 		_, err := database.ExecContext(t.Context(), `DELETE FROM watch_query_subscriptions`)
 		testutil.FailErr(t, "reset", err)
 		j := &journey{t: t, database: database, mode: sqlshape.ModeSatisfied, contract: sqlshape.ContractTransactional, rows: 1, hidden: true}
@@ -480,11 +480,15 @@ func TestAnAnswerThatAWiderViewShowsIsToldOnce(t *testing.T) {
 		j.settle()
 		j.at("between")
 		j.settle()
-		return j
+		steps := j.step
+		// The view may widen in the last step. The host goes on after it.
+		j.onStep = nil
+		j.settle()
+		return j, steps
 	}
 	for widen := 1; ; widen++ {
-		j := run(widen)
-		if widen > j.step {
+		j, steps := run(widen)
+		if widen > steps {
 			return
 		}
 		if len(j.fires) != 1 || !slices.Equal(j.told, []int{1}) {
