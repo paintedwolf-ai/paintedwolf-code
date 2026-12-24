@@ -172,11 +172,11 @@ type flakyTurnStatusStore struct {
 	err       error
 }
 
-func (s *flakyTurnStatusStore) LatestTurnStatus(context.Context, string) (store.TurnStatus, error) {
+func (s *flakyTurnStatusStore) LatestTurnState(context.Context, string) (store.TurnState, error) {
 	if s.failCount < 0 || s.calls.Add(1) <= s.failCount {
-		return "", s.err
+		return store.TurnState{}, s.err
 	}
-	return s.status, nil
+	return store.TurnState{Status: s.status}, nil
 }
 
 // recoveredOwedResult is a worker's result the session was still owed when the
@@ -253,7 +253,7 @@ func unaccountedRecoveryReading(context.Context, *api.Session) (workeroutcomes.P
 	}, nil
 }
 
-func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
+func TestFreshLoopRecoveryRetriesTransientLatestTurnState(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -284,12 +284,12 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 	})
 
 	recoverOwedTurns(t, fresh, owed)
-	testutil.WaitFor(t, "recovered LatestTurnStatus wakes coordinator once", func() bool {
+	testutil.WaitFor(t, "recovered turn state wakes coordinator once", func() bool {
 		return prompts.Load() == 1
 	})
 }
 
-func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t *testing.T) {
+func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStateIntoSettleBlocked(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -344,7 +344,7 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 		return getErr == nil && updated.Status == api.SessionStatusIdle
 	})
 	if prompts.Load() != 0 {
-		t.Fatalf("prompts = %d on persistent LatestTurnStatus error, want 0", prompts.Load())
+		t.Fatalf("prompts = %d on persistent turn state error, want 0", prompts.Load())
 	}
 	var ev api.SessionEvent
 	select {
