@@ -240,7 +240,8 @@ func TestChangesThatNoCheckpointCouldTakeStayInTheirWorkspace(t *testing.T) {
 				assertUnkept := func(when string) {
 					t.Helper()
 					ended, _ := w.engine.Queue.Get(round.ID)
-					if !ended.Status.IsUnsuccessful() || ended.MergeStatus != api.WorkerMergeStatusAborted || ended.KeptWorkspace != round.WorkspaceRoot {
+					if !ended.Status.IsUnsuccessful() || ended.MergeStatus != api.WorkerMergeStatusAborted || ended.KeptWorkspace != round.WorkspaceRoot ||
+						ended.Result == nil || ended.Result.UnsavedChanges == "" {
 						t.Fatalf("%s the round is %+v", when, ended)
 					}
 					if _, err := w.merges(w.lanes).PromoteOverlay(t.Context(), "coord", round.ID, api.PromoteOverlayInput{}); err == nil {

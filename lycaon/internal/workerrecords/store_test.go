@@ -207,6 +207,30 @@ func TestRoundsAdmitOneUnsettledRound(t *testing.T) {
 	}
 }
 
+// A settled round without a checkpoint can gain one, and then nothing exchanges or removes it.
+func TestASettledRoundGainsItsCheckpointOnce(t *testing.T) {
+	f := newFixture(t)
+	f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.settle(t, "job-1", "")
+	set := func(checkpointID string) error {
+		return db.New(f.db).SetSettledWorkerRoundCheckpoint(t.Context(), db.SetSettledWorkerRoundCheckpointParams{CheckpointID: checkpointID, JobID: "job-1"})
+	}
+	testutil.FailErr(t, "save the changes later", set("cp-late"))
+	for _, other := range []string{"cp-other", ""} {
+		if err := set(other); err == nil {
+			t.Errorf("the checkpoint was exchanged for %q", other)
+		}
+	}
+	if _, err := f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = 'later' WHERE job_id = 'job-1'`); err == nil {
+		t.Error("the round was settled again")
+	}
+	round, _, err := f.store.RoundByJob(t.Context(), "job-1")
+	testutil.FailErr(t, "read the round", err)
+	if round.CheckpointID != "cp-late" {
+		t.Fatalf("the round has checkpoint %q", round.CheckpointID)
+	}
+}
+
 // Concurrent admissions on one worker admit exactly one round, and concurrent
 // messages get distinct consecutive sequences.
 func TestConcurrentAllocation(t *testing.T) {

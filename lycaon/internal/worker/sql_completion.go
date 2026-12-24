@@ -177,6 +177,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		if err != nil {
 			return false, err
 		}
+		kept.record(&partial)
 		resultJSON, err = db.MarshalJSON(partial)
 		if err != nil {
 			return false, err

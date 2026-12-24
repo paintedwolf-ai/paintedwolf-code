@@ -15,6 +15,7 @@ import (
 // CancelJob finalizes a job as canceled (CAS on non-terminal status) and
 // records what became of the stopped round's changes.
 func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerResult, kept keptChanges) (bool, error) {
+	kept.record(result)
 	if result == nil {
 		result = &api.WorkerResult{Status: "canceled"}
 	}

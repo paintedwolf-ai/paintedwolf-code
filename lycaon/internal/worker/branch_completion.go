@@ -72,18 +72,25 @@ func (b *BranchService) settledCheckpoints(ctx context.Context, jobID string) (w
 type keptChanges struct {
 	// checkpointID holds the round's changes under its result, which then waits for a decision.
 	checkpointID string
-	// inWorkspace says that no checkpoint could take the changes yet. The workspace stays, and
+	// unsaved is why no checkpoint could take the changes yet. The workspace stays, and
 	// KeepEndedChanges tries again.
-	inWorkspace bool
+	unsaved error
 }
 
-func (k keptChanges) any() bool { return k.checkpointID != "" || k.inWorkspace }
+func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil }
 
 func (k keptChanges) keepWorkspace() int64 {
-	if k.inWorkspace {
+	if k.unsaved != nil {
 		return 1
 	}
 	return 0
+}
+
+// record states in a result why its changes are not saved.
+func (k keptChanges) record(result *api.WorkerResult) {
+	if k.unsaved != nil && result != nil {
+		result.UnsavedChanges = k.unsaved.Error()
+	}
 }
 
 // keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
@@ -102,7 +109,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, settled)
 		if err != nil {
 			workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
-			return keptChanges{inWorkspace: true}, nil
+			return keptChanges{unsaved: err}, nil
 		}
 		if checkpointID != "" {
 			return keptChanges{checkpointID: checkpointID}, nil
@@ -119,7 +126,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 	if err != nil {
 		workerWorkspaceLog.Warn("ended round's changes stay in its workspace: they could not be published", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
 	}
-	return keptChanges{checkpointID: checkpointID, inWorkspace: err != nil}, nil
+	return keptChanges{checkpointID: checkpointID, unsaved: err}, nil
 }
 
 // KeepEndedChanges publishes what an ended round left in a workspace that is opened again, when no
@@ -135,7 +142,7 @@ func (b *BranchService) KeepEndedChanges(ctx context.Context, root string) error
 		return err
 	}
 	kept, err := b.keepChanges(ctx, task)
-	if err != nil || kept.inWorkspace {
+	if err != nil || kept.unsaved != nil {
 		return err
 	}
 	if !kept.any() && workspace.IsMaterializedBranch(root) && !workspace.BranchHasView(root) {

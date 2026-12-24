@@ -28859,6 +28859,9 @@ components:
         report_evaluated:
           type: boolean
           description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
+        unsaved_changes:
+          type: string
+          description: Why the changes of this round could not be saved for landing when it ended.
     ExecutionTarget:
       type: string
       description: Where a worker job runs.
@@ -29502,6 +29505,9 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        kept_workspace:
+          type: string
+          description: Folder that still has the changes of this ended round, because they could not be saved for landing yet.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'

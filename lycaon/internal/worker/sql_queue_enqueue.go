@@ -268,7 +268,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	}
 	if held && !workspace.BranchHasView(task.WorkspaceRoot) {
 		// A mounted view's files went to the recovery folder with it.
-		kept.inWorkspace = false
+		kept.unsaved = nil
 	}
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
