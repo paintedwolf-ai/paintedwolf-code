@@ -89,7 +89,8 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 	}
 }
 
-// Only markers that the vocabulary generator reads identify a domain. A matching list elsewhere remains an independent candidate.
+// Only markers that the vocabulary generator reads identify a domain. A
+// matching list elsewhere remains an independent candidate.
 func yamlBinding(node *yaml.Node, key string) string {
 	if key != "enum" && key != "values" {
 		return ""
