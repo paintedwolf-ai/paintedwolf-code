@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { reconnectDelayMs } from "../../api/reconnect-backoff.ts";
+import { createReconnectBackoff } from "../../api/reconnect-backoff.ts";
 import type { Message, Session } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -10,6 +10,8 @@ import type { LiveStreamChunk } from "./session-live-stream.ts";
 
 const SESSION = "session-1";
 const MESSAGE = "message-1";
+const FIRST_DELAY = createReconnectBackoff().fail();
+const PAST_EVERY_DELAY = 120_000;
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -73,9 +75,9 @@ describe.each(Object.entries(INTERRUPTIONS))("a visible answer whose stream stop
     ]);
     await settle();
     expect(chat.requests).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(reconnectDelayMs(1));
+    await vi.advanceTimersByTimeAsync(FIRST_DELAY);
     expect(chat.message()).toMatchObject({ content: "one two three", status: "complete" });
-    await vi.advanceTimersByTimeAsync(reconnectDelayMs(6));
+    await vi.advanceTimersByTimeAsync(PAST_EVERY_DELAY);
     expect(chat.requests).toHaveLength(2);
     chat.dispose();
   });
@@ -84,7 +86,7 @@ describe.each(Object.entries(INTERRUPTIONS))("a visible answer whose stream stop
     const chat = openChat([interruption]);
     await settle();
     chat.appStore.actions.upsertMessage(row("one two three", "complete"));
-    await vi.advanceTimersByTimeAsync(reconnectDelayMs(6));
+    await vi.advanceTimersByTimeAsync(PAST_EVERY_DELAY);
     expect(chat.requests).toHaveLength(1);
     expect(chat.message()).toMatchObject({ content: "one two three", status: "complete" });
     chat.dispose();
@@ -94,7 +96,7 @@ describe.each(Object.entries(INTERRUPTIONS))("a visible answer whose stream stop
     const chat = openChat([interruption]);
     await settle();
     chat.setActive(false);
-    await vi.advanceTimersByTimeAsync(reconnectDelayMs(6));
+    await vi.advanceTimersByTimeAsync(PAST_EVERY_DELAY);
     expect(chat.requests).toHaveLength(1);
     chat.setActive(true);
     await settle();

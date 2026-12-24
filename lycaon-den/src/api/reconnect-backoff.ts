@@ -1,5 +1,5 @@
 /** Capped exponential reconnect delay. */
-export function reconnectDelayMs(attempt: number): number {
+function reconnectDelayMs(attempt: number): number {
   return Math.min(60_000, 1000 * 2 ** Math.min(attempt, 6));
 }
 
