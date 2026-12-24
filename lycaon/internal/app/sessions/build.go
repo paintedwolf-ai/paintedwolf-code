@@ -75,6 +75,8 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	invocations := invocation.NewSQLRecorder(deps.Storage.Database)
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
+	records := recordcommits.New(deps.Storage.Database, db.New(deps.Storage.Database), recordcommits.Options{Roots: mgr.Workspace.RecordRoots()})
+	mgr.Stops.SetRecordStop(records)
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
@@ -95,7 +97,6 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		}
 		// An interrupted call's result says what its record commits changed, so
 		// they settle before that result is written.
-		records := recordcommits.New(deps.Storage.Database, db.New(deps.Storage.Database), recordcommits.Options{Roots: mgr.Workspace.RecordRoots()})
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "record-commits", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			Run: func(c context.Context) error {

@@ -8,14 +8,14 @@ INSERT INTO record_commits (
 -- name: GetRecordCommit :one
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
 FROM record_commits
 WHERE session_id = ? AND operation_id = ? AND position = ?;
 
 -- name: ListUnsettledRecordCommits :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
 FROM record_commits
 WHERE session_id = ? AND state != 'settled'
 ORDER BY created_at, operation_id, position;
@@ -28,7 +28,7 @@ ORDER BY session_id;
 -- name: ListRecordCommitsForCall :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
 FROM record_commits
 WHERE session_id = ? AND tool_call_id = ?
 ORDER BY created_at, operation_id, position;
@@ -56,3 +56,8 @@ WHERE session_id = sqlc.arg(session_id) AND operation_id = sqlc.arg(operation_id
 -- name: DeletePreparedRecordCommit :execrows
 DELETE FROM record_commits
 WHERE session_id = ? AND operation_id = ? AND position = ? AND state = 'prepared' AND fence = ?;
+
+-- name: StopRecordCommits :exec
+UPDATE record_commits
+SET stopped_at = ?
+WHERE session_id = ? AND state != 'settled' AND stopped_at = '';

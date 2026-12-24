@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -20,6 +21,7 @@ import (
 type observed struct {
 	recordcommits.Service
 	refuse  error
+	closed  error
 	applied []recordrelations.WriteRequest
 	gate    bool
 	woken   []recordcommits.RowResult
@@ -37,7 +39,13 @@ func (o *observed) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit
 	return o.Service.Apply(ctx, tx, c, requests)
 }
 
-func (o *observed) Enter(context.Context, recordcommits.Commit) (func(), error) {
+func (o *observed) Enter(context.Context, recordcommits.Commit, []recordrelations.WriteRequest) (func(), error) {
+	if o.gate {
+		o.t.Error("entered the gate twice")
+	}
+	if o.closed != nil {
+		return nil, o.closed
+	}
 	o.gate = true
 	return func() { o.gate = false }, nil
 }
@@ -47,6 +55,30 @@ func (o *observed) Committed(_ context.Context, _ recordcommits.Commit, rows []r
 		o.t.Error("woken inside the gate")
 	}
 	o.woken = append(o.woken, rows...)
+}
+
+// sized prepares one value of a given size.
+type sized int
+
+func (n sized) Prepare(_ context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
+	out := make([]json.RawMessage, len(requests))
+	out[len(out)-1] = json.RawMessage(`"` + strings.Repeat("a", int(n)-2) + `"`)
+	return out, nil
+}
+
+// A prepared value past the limit refuses the commit before the approval and
+// names its row.
+func TestPreparedValueHasALimit(t *testing.T) {
+	b := recordcommitstest.New(t, "s")
+	call := b.Store.Begin("s", "call", "worker")
+	two := slices.Concat(finding("one"), finding("two"))
+	_, err := call.Propose(t.Context(), "fits", two, map[string]recordcommits.Preparer{recordcommitstest.Findings: sized(recordcommits.MaxPrepared)})
+	testutil.FailErr(t, "at the limit", err)
+	_, err = call.Propose(t.Context(), "op", two, map[string]recordcommits.Preparer{recordcommitstest.Findings: sized(recordcommits.MaxPrepared + 1)})
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Position != 2 || refused.Data["limit_bytes"] != int64(recordcommits.MaxPrepared) {
+		t.Fatalf("past the limit: %v", err)
+	}
 }
 
 // numbering completes each request with a value it never gives twice.
@@ -69,13 +101,18 @@ var routes = map[string]func(t *testing.T, b *recordcommitstest.Bench, call *rec
 	},
 	"after a root": func(t *testing.T, _ *recordcommitstest.Bench, call *recordcommits.Call, p *recordcommits.Proposal) error {
 		pending, err := call.Prepare(t.Context(), p, "root", 1)
-		testutil.FailErr(t, "prepare", err)
+		if err != nil {
+			return err
+		}
 		r, err := pending.Finish(t.Context(), recordcommits.RootCommitted)
 		return errors.Join(err, r.Err())
 	},
 	"recovery": func(t *testing.T, b *recordcommitstest.Bench, call *recordcommits.Call, p *recordcommits.Proposal) error {
-		_, err := call.Prepare(t.Context(), p, "root", 1)
-		testutil.FailErr(t, "prepare", err)
+		pending, err := call.Prepare(t.Context(), p, "root", 1)
+		if err != nil {
+			return err
+		}
+		pending.Release()
 		return b.NewStore().Recover(t.Context(), "s")
 	},
 }
@@ -126,37 +163,43 @@ func TestCodedRefusalSurvivesItsRecord(t *testing.T) {
 		Data: map[string]any{"limit": int64(4), "names": []any{"a", int64(2)}},
 	}
 	for name, route := range routes {
-		t.Run(name, func(t *testing.T) {
-			b := recordcommitstest.New(t, "s")
-			b.Roots = scriptedRoot(committedRoot)
-			seen := &observed{t: t, refuse: want}
-			b.Serve = func(name string, base recordcommits.Service) recordcommits.Service {
-				if name == recordcommitstest.Findings {
-					seen.Service = base
-					return seen
-				}
-				return base
+		for by, seen := range map[string]*observed{"service": {refuse: want}, "gate": {closed: want}} {
+			if name == "recovery" && by == "gate" {
+				// The gate refused before anything was stored.
+				continue
 			}
-			b.Open()
-			call := b.Store.Begin("s", "call", "worker")
-			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), nil)
-			testutil.FailErr(t, "propose", err)
-			err = route(t, b, call, p)
-			if name == "recovery" {
-				testutil.FailErr(t, name, err)
-				if b.Records("op") != 1 || len(b.Unsettled()) != 0 {
-					t.Fatalf("unsettled %v", b.Unsettled())
+			t.Run(name+"/"+by, func(t *testing.T) {
+				seen.t = t
+				b := recordcommitstest.New(t, "s")
+				b.Roots = scriptedRoot(committedRoot)
+				b.Serve = func(name string, base recordcommits.Service) recordcommits.Service {
+					if name == recordcommitstest.Findings {
+						seen.Service = base
+						return seen
+					}
+					return base
 				}
-			} else {
-				var got *recordrelations.RequestRefusedError
-				if !errors.As(err, &got) || !reflect.DeepEqual(got, want) {
-					t.Fatalf("refused with %#v", err)
+				b.Open()
+				call := b.Store.Begin("s", "call", "worker")
+				p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), nil)
+				testutil.FailErr(t, "propose", err)
+				err = route(t, b, call, p)
+				if name == "recovery" {
+					testutil.FailErr(t, name, err)
+					if b.Records("op") != 1 || len(b.Unsettled()) != 0 {
+						t.Fatalf("unsettled %v", b.Unsettled())
+					}
+				} else {
+					var got *recordrelations.RequestRefusedError
+					if !errors.As(err, &got) || !reflect.DeepEqual(got, want) {
+						t.Fatalf("refused with %#v", err)
+					}
 				}
-			}
-			if got := b.Effects(recordcommitstest.Findings, ""); len(got) != 0 || len(seen.woken) != 0 {
-				t.Fatalf("a refused commit applied %v and woke %v", got, seen.woken)
-			}
-		})
+				if got := b.Effects(recordcommitstest.Findings, ""); len(got) != 0 || len(seen.woken) != 0 {
+					t.Fatalf("a refused commit applied %v and woke %v", got, seen.woken)
+				}
+			})
+		}
 	}
 	raw, err := json.Marshal(want)
 	testutil.FailErr(t, "store", err)

@@ -16,7 +16,7 @@ import (
 // durable worker store. Transfer runs through the live queue admission hook.
 type investigationAssignments struct {
 	store *SQLStore
-	admit func(context.Context, api.WorkerTask, func() error) error
+	admit func(ctx context.Context, sessionID string) (leave func(), err error)
 }
 
 // TransferInvestigation accepts a single explicit, parent-reviewed operation.
@@ -41,12 +41,8 @@ func (q *investigationAssignments) TransferInvestigation(ctx context.Context, ta
 	a.Guard = func(ctx context.Context, publish func() error) error {
 		return q.store.guardInvestigation(ctx, task, result, publish)
 	}
-	err = q.admit(ctx, task, func() error {
-		var e error
-		out, e = workspace.Handoff(ctx, src, dst, a)
-		return e
-	})
-	return out, err
+	a.Admit = func(ctx context.Context) (func(), error) { return q.admit(ctx, task.ParentSessionID) }
+	return workspace.Handoff(ctx, src, dst, a)
 }
 
 // Serialize assignment identity with claim turnover and cancellation. Only

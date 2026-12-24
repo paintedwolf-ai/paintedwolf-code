@@ -108,7 +108,7 @@ func (q *Queries) DeletePreparedRecordCommit(ctx context.Context, arg DeletePrep
 const getRecordCommit = `-- name: GetRecordCommit :one
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
 FROM record_commits
 WHERE session_id = ? AND operation_id = ? AND position = ?
 `
@@ -140,6 +140,7 @@ func (q *Queries) GetRecordCommit(ctx context.Context, arg GetRecordCommitParams
 		&i.Fence,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.StoppedAt,
 	)
 	return i, err
 }
@@ -194,7 +195,7 @@ func (q *Queries) InsertRecordCommit(ctx context.Context, arg InsertRecordCommit
 const listRecordCommitsForCall = `-- name: ListRecordCommitsForCall :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
 FROM record_commits
 WHERE session_id = ? AND tool_call_id = ?
 ORDER BY created_at, operation_id, position
@@ -232,6 +233,7 @@ func (q *Queries) ListRecordCommitsForCall(ctx context.Context, arg ListRecordCo
 			&i.Fence,
 			&i.CreatedAt,
 			&i.SettledAt,
+			&i.StoppedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -278,7 +280,7 @@ func (q *Queries) ListSessionsWithUnsettledRecordCommits(ctx context.Context) ([
 const listUnsettledRecordCommits = `-- name: ListUnsettledRecordCommits :many
 SELECT session_id, operation_id, position, tool_call_id, principal, state, set_aside,
     commit_requests, end_requests, commit_outcome, end_outcome,
-    root_id, root_generation, holder, fence, created_at, settled_at
+    root_id, root_generation, holder, fence, created_at, settled_at, stopped_at
 FROM record_commits
 WHERE session_id = ? AND state != 'settled'
 ORDER BY created_at, operation_id, position
@@ -311,6 +313,7 @@ func (q *Queries) ListUnsettledRecordCommits(ctx context.Context, sessionID stri
 			&i.Fence,
 			&i.CreatedAt,
 			&i.SettledAt,
+			&i.StoppedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -354,4 +357,20 @@ func (q *Queries) SetAsideRecordCommit(ctx context.Context, arg SetAsideRecordCo
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const stopRecordCommits = `-- name: StopRecordCommits :exec
+UPDATE record_commits
+SET stopped_at = ?
+WHERE session_id = ? AND state != 'settled' AND stopped_at = ''
+`
+
+type StopRecordCommitsParams struct {
+	StoppedAt string `json:"stopped_at"`
+	SessionID string `json:"session_id"`
+}
+
+func (q *Queries) StopRecordCommits(ctx context.Context, arg StopRecordCommitsParams) error {
+	_, err := q.db.ExecContext(ctx, stopRecordCommits, arg.StoppedAt, arg.SessionID)
+	return err
 }

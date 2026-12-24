@@ -6,8 +6,9 @@
 // call, leaves a record between its steps, and recovery finishes it from there.
 //
 // Lock order is the root's writer lease, then a service's gate, then the main
-// database, in every path including recovery. Nothing here waits for another commit or for a lease
-// while it holds a main-database transaction.
+// database, in every path including recovery. A commit that changes a root
+// holds the gate until its requests are settled. Nothing here waits for another
+// commit while it holds a gate or a main-database transaction.
 package recordcommits
 
 import (
@@ -23,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // HoldWait bounds how long a commit waits for an earlier one that has approved
@@ -55,11 +57,14 @@ type Preparer interface {
 	Prepare(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error)
 }
 
-// Gated is a Service whose rows may only change while a gate is held. The store
-// takes the gate after the root's writer lease and just before the main
-// transaction, and never while a commit waits or a person decides.
+// Gated is a Service whose rows start work that a stop of the session ends.
+// Enter takes the gate that such a stop closes, and may check what a main
+// transaction cannot read. The store holds it from before the first change until
+// the requests are settled, never while a commit waits or a person decides, and
+// calls the service inside it, so the service must not take it again. A typed
+// refusal decides the requests.
 type Gated interface {
-	Enter(ctx context.Context, c Commit) (release func(), err error)
+	Enter(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (leave func(), err error)
 }
 
 // Notified is a Service that wakes what works on its rows once they are
@@ -153,6 +158,8 @@ type liveCall struct {
 	users int
 	// wrote means the call has records for End to look at.
 	wrote bool
+	// stopped means the session was stopped while the call ran.
+	stopped bool
 }
 
 // New binds a store to the main database.
@@ -207,6 +214,10 @@ var ErrOperationConflict = errors.New("operation already recorded a commit here"
 // stays and recovery finishes it.
 var ErrUncertain = errors.New("record commit outcome is not known")
 
+// ErrStopped reports a commit of a call whose session was stopped. Nothing was
+// applied.
+var ErrStopped = errors.New("the session was stopped during this call")
+
 // errStale reports a record another claim has taken over.
 var errStale = errors.New("record commit was claimed elsewhere")
 
@@ -217,27 +228,62 @@ func (e *ServiceError) Error() string {
 	return fmt.Sprintf("record service %q is unavailable", e.Service)
 }
 
-// transactGated runs fn in one transaction while it holds the gates of services.
-func (s *Store) transactGated(ctx context.Context, c Commit, services []string, fn func(q *db.Queries, tx *sql.Tx) error) (answered bool, err error) {
+// enter takes the gates of the services that requests name. leave may be called
+// more than once.
+func (s *Store) enter(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (leave func(), err error) {
 	var held []func()
-	defer func() {
+	leave = func() {
 		for _, release := range slices.Backward(held) {
 			release()
 		}
-	}()
+		held = nil
+	}
 	// One order for every commit, so two of them cannot wait for each other.
-	for _, name := range slices.Sorted(slices.Values(services)) {
-		gate, ok := s.services[name].(Gated)
+	for _, name := range slices.Sorted(slices.Values(servicesOf(requests))) {
+		gated, ok := s.services[name].(Gated)
 		if !ok {
 			continue
 		}
-		release, err := gate.Enter(ctx, c)
+		release, err := gated.Enter(ctx, c, ofService(requests, name))
 		if err != nil {
-			return true, err
+			leave()
+			return leave, err
 		}
 		held = append(held, release)
 	}
-	return s.transact(ctx, fn)
+	return leave, nil
+}
+
+func (s *Store) gated(requests []recordrelations.WriteRequest) bool {
+	return slices.ContainsFunc(servicesOf(requests), func(name string) bool {
+		_, ok := s.services[name].(Gated)
+		return ok
+	})
+}
+
+// Stop keeps what the sessions' commits still owe from starting work. Calls that
+// are still running commit nothing more. The fact is stored, so it also holds
+// for a host that starts later.
+func (s *Store) Stop(ctx context.Context, sessions []string) error {
+	// The flag comes first. A commit that did not see it wrote its record before
+	// the update below.
+	s.mu.Lock()
+	for key, call := range s.live {
+		if slices.Contains(sessions, key.session) {
+			call.stopped = true
+		}
+	}
+	s.mu.Unlock()
+	at := timelayout.Format(time.Now())
+	_, err := s.transact(ctx, func(q *db.Queries, _ *sql.Tx) error {
+		for _, id := range sessions {
+			if err := q.StopRecordCommits(ctx, db.StopRecordCommitsParams{StoppedAt: at, SessionID: id}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 // wake tells each service which of its rows changed.

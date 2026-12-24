@@ -78,6 +78,9 @@ type Outcome struct {
 // reasonCommitRefused is the end part's reason when its commit part was refused.
 const reasonCommitRefused = "commit_refused"
 
+// ReasonStopped refuses requests whose session was stopped before they settled.
+const ReasonStopped = "session_stopped"
+
 func refusal(err error) *Outcome {
 	var owned *recordrelations.HostOwnedError
 	if errors.As(err, &owned) {
@@ -124,6 +127,8 @@ type Record struct {
 	holder     string
 	fence      int64
 	unreadable bool
+	// stopped means the session was stopped while the record was unsettled.
+	stopped bool
 	// commitPart and endPart hold even when the stored requests cannot be read.
 	commitPart, endPart bool
 }
@@ -157,7 +162,7 @@ func readRecord(row db.RecordCommits) Record {
 	r := Record{
 		Commit: Commit{Key: Key{row.SessionID, row.OperationID, row.Position}, ToolCallID: row.ToolCallID, Principal: row.Principal},
 		State:  State(row.State), SetAside: SetAside(row.SetAside), RootID: row.RootID, RootGeneration: row.RootGeneration,
-		holder: row.Holder, fence: row.Fence, commitPart: row.CommitRequests.Valid, endPart: row.EndRequests.Valid,
+		holder: row.Holder, fence: row.Fence, commitPart: row.CommitRequests.Valid, endPart: row.EndRequests.Valid, stopped: row.StoppedAt != "",
 	}
 	var errs [4]error
 	r.CommitRequests, errs[0] = readRequests(row.CommitRequests)

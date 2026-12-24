@@ -14,8 +14,8 @@ import (
 
 func TestWorkerEnqueueRejectedBySessionStopAdmission(t *testing.T) {
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-	queue.SetSessionAdmission(func(context.Context, string, func() error) error {
-		return lifecycle.ErrStopping
+	queue.SetSessionAdmission(func(context.Context, string) (func(), error) {
+		return nil, lifecycle.ErrStopping
 	})
 	_, err := queue.Enqueue(t.Context(), api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",

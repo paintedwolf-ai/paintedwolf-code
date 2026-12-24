@@ -93,7 +93,7 @@ func (s *Store) recoverPrepared(ctx context.Context, r Record) error {
 	if r.unreadable {
 		return s.setAside(ctx, r, RequestsUnreadable)
 	}
-	r, err = s.decideCommit(ctx, r)
+	r, err = s.decideCommit(ctx, r, nil)
 	if err != nil {
 		return s.setAsideService(ctx, r, err)
 	}

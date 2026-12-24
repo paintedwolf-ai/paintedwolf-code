@@ -261,6 +261,7 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if err != nil {
 		return s.rollbackAfter(ctx, err)
 	}
+	defer pending.Release()
 	committed := false
 	err = s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {

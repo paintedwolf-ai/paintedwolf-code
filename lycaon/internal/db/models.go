@@ -1516,6 +1516,7 @@ type RecordCommits struct {
 	Fence          int64          `json:"fence"`
 	CreatedAt      string         `json:"created_at"`
 	SettledAt      string         `json:"settled_at"`
+	StoppedAt      string         `json:"stopped_at"`
 }
 
 type RecoveryStorage struct {

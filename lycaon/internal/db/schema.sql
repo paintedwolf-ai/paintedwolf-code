@@ -6982,6 +6982,7 @@ CREATE TABLE IF NOT EXISTS record_commits (
     fence INTEGER NOT NULL CHECK (fence > 0),
     created_at TEXT NOT NULL,
     settled_at TEXT NOT NULL DEFAULT '',
+    stopped_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, operation_id, position),
     CHECK (commit_requests IS NOT NULL OR end_requests IS NOT NULL),
     CHECK ((root_id = '') = (root_generation = 0)),

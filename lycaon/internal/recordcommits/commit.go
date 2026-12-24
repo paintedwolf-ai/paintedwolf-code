@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -71,6 +72,20 @@ func (p *Proposal) Requests() []recordrelations.WriteRequest {
 	return out
 }
 
+// MaxPrepared bounds the bytes of one prepared value. A record keeps it until
+// the commit settles and the approval shows it.
+const MaxPrepared = 256 << 10
+
+// running fails once the call's session was stopped.
+func (c *Call) running() error {
+	c.store.mu.Lock()
+	defer c.store.mu.Unlock()
+	if c.store.live[callKey{c.sessionID, c.id}].stopped {
+		return ErrStopped
+	}
+	return nil
+}
+
 // Propose gives a commit its identity and completes its requests. It runs
 // outside every main transaction. A service without a preparer takes its
 // requests as the statements left them.
@@ -98,6 +113,12 @@ func (c *Call) Propose(ctx context.Context, operationID string, requests []recor
 			return nil, fmt.Errorf("record service %q prepared %d of %d requests", name, len(prepared), len(own))
 		}
 		for i, r := range own {
+			if size := len(prepared[i]); size > MaxPrepared {
+				return nil, &recordrelations.RequestRefusedError{
+					Relation: r.Relation, Position: r.Position, Code: policycode.ToolArgsInvalid,
+					Data: map[string]any{"limit_bytes": int64(MaxPrepared), "bytes": int64(size)},
+				}
+			}
 			p.requests[r.Position-1].Prepared = bytes.Clone(prepared[i])
 		}
 	}
@@ -121,7 +142,10 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 	s := c.store
 	r := newRecord(commit, p.requests)
 	r.holder, r.fence = s.holder, 1
-	answered, err := s.whenFree(ctx, r, servicesOf(r.CommitRequests), func(q *db.Queries, tx *sql.Tx) error {
+	leave, answered, err := s.whenFree(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
+		if err := c.running(); err != nil {
+			return err
+		}
 		if err := s.validate(ctx, tx, commit, r.requests()); err != nil {
 			return err
 		}
@@ -134,6 +158,7 @@ func (c *Call) Commit(ctx context.Context, p *Proposal) (Record, error) {
 		r.State = r.nextState()
 		return insert(ctx, q, r)
 	})
+	leave()
 	if answered {
 		if err != nil {
 			return Record{}, err
@@ -161,11 +186,21 @@ func (s *Store) answer(ctx context.Context, r Record, cause error) (Record, erro
 }
 
 // Pending is a commit whose requests are approved and whose root has not
-// committed yet. Finish must follow, before the root's writer lease is
-// released.
+// committed yet. It holds the gates of its services, so no stop comes between
+// the root and its requests. Finish must follow, before the root's writer lease
+// is released.
 type Pending struct {
 	store  *Store
 	record Record
+	leave  func()
+}
+
+// Release opens the gates. Finish does so too; a caller that may not reach
+// Finish defers Release.
+func (p *Pending) Release() {
+	if p != nil {
+		p.leave()
+	}
 }
 
 // Prepare records and validates a proposal that also changes a root.
@@ -175,14 +210,17 @@ func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generati
 	s := c.store
 	r := newRecord(commit, p.requests)
 	r.State, r.RootID, r.RootGeneration, r.holder, r.fence = Prepared, rootID, generation, s.holder, 1
-	answered, err := s.whenFree(ctx, r, nil, func(q *db.Queries, tx *sql.Tx) error {
+	leave, answered, err := s.whenFree(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
+		if err := c.running(); err != nil {
+			return err
+		}
 		if err := s.validate(ctx, tx, commit, r.requests()); err != nil {
 			return err
 		}
 		return insert(ctx, q, r)
 	})
 	if err == nil {
-		return &Pending{store: s, record: r}, nil
+		return &Pending{store: s, record: r, leave: leave}, nil
 	}
 	if !answered {
 		// The root has not committed, so the record may only be withdrawn.
@@ -198,9 +236,10 @@ func (c *Call) Prepare(ctx context.Context, p *Proposal, rootID string, generati
 // stays for recovery.
 func (p *Pending) Finish(ctx context.Context, verdict RootVerdict) (Record, error) {
 	ctx = context.WithoutCancel(ctx)
+	defer p.leave()
 	switch verdict {
 	case RootCommitted:
-		r, err := p.store.decideCommit(ctx, p.record)
+		r, err := p.store.decideCommit(ctx, p.record, p.leave)
 		if err != nil {
 			return p.record, errors.Join(ErrUncertain, err)
 		}
@@ -275,51 +314,88 @@ func (c *Call) End(ctx context.Context) ([]Record, error) {
 	return out, errors.Join(errs...)
 }
 
+// part is one half of a record: how it is settled and where its outcome goes.
+type part struct {
+	check, apply []recordrelations.WriteRequest
+	// leave opens gates that are already held. Without it the part takes them.
+	leave func()
+	// endsAtStop means a stop of the session refuses the part.
+	endsAtStop bool
+	// place records the outcome and moves the record on. A record without this
+	// half places no outcome.
+	place   func(next *Record, outcome *Outcome)
+	outcome func(Record) *Outcome
+}
+
 // decideCommit applies a prepared record's commit part and records the outcome,
-// in one transaction.
-func (s *Store) decideCommit(ctx context.Context, r Record) (Record, error) {
-	next, err := s.decidePart(ctx, r, r.CommitRequests, func(tx *sql.Tx, next *Record) (err error) {
-		if r.commitPart {
-			next.CommitOutcome, err = s.settlePart(ctx, tx, r.Commit, r.requests(), r.CommitRequests)
-			if err != nil {
-				return err
+// in one transaction. leave opens the gates that a live commit holds. Recovery
+// holds none and passes nil.
+func (s *Store) decideCommit(ctx context.Context, r Record, leave func()) (Record, error) {
+	return s.decidePart(ctx, r, part{
+		check: r.requests(), apply: r.CommitRequests, leave: leave, endsAtStop: s.gated(r.CommitRequests),
+		place: func(next *Record, outcome *Outcome) {
+			next.CommitOutcome = outcome
+			if outcome != nil && outcome.Status == StatusRefused && r.endPart {
+				next.EndOutcome = &Outcome{Status: StatusRefused, Relation: outcome.Relation, Reason: reasonCommitRefused}
 			}
-			if next.CommitOutcome.Status == StatusRefused && r.endPart {
-				next.EndOutcome = &Outcome{Status: StatusRefused, Relation: next.CommitOutcome.Relation, Reason: reasonCommitRefused}
-			}
-		}
-		next.State = next.nextState()
-		return nil
+			next.State = next.nextState()
+		},
+		outcome: func(r Record) *Outcome { return r.CommitOutcome },
 	})
-	if err == nil {
-		s.wake(ctx, r.Commit, r.CommitRequests, next.CommitOutcome)
-	}
-	return next, err
 }
 
 // decideEnd applies a committed record's end part in the same way.
 func (s *Store) decideEnd(ctx context.Context, r Record) (Record, error) {
-	next, err := s.decidePart(ctx, r, r.EndRequests, func(tx *sql.Tx, next *Record) (err error) {
-		next.EndOutcome, err = s.settlePart(ctx, tx, r.Commit, r.EndRequests, r.EndRequests)
-		next.State = Settled
-		return err
+	return s.decidePart(ctx, r, part{
+		check: r.EndRequests, apply: r.EndRequests, endsAtStop: true,
+		place: func(next *Record, outcome *Outcome) {
+			next.EndOutcome, next.State = outcome, Settled
+		},
+		outcome: func(r Record) *Outcome { return r.EndOutcome },
 	})
-	if err == nil {
-		s.wake(ctx, r.Commit, r.EndRequests, next.EndOutcome)
-	}
-	return next, err
 }
 
-func (s *Store) decidePart(ctx context.Context, r Record, part []recordrelations.WriteRequest, settle func(tx *sql.Tx, next *Record) error) (Record, error) {
+func (s *Store) decidePart(ctx context.Context, r Record, p part) (Record, error) {
 	defer s.announce()
-	next := r
-	next.SetAside = ""
-	answered, err := s.transactGated(ctx, r.Commit, servicesOf(part), func(q *db.Queries, tx *sql.Tx) error {
-		if err := settle(tx, &next); err != nil {
-			return err
-		}
+	var next Record
+	place := func(ctx context.Context, q *db.Queries, outcome *Outcome) error {
+		next = r
+		next.SetAside = ""
+		p.place(&next, outcome)
 		return decide(ctx, q, r, next)
-	})
+	}
+	leave, answered := p.leave, true
+	var err error
+	if leave == nil {
+		leave, err = s.enter(ctx, r.Commit, p.apply)
+	}
+	defer leave()
+	if err == nil {
+		answered, err = s.transact(ctx, func(q *db.Queries, tx *sql.Tx) error {
+			if len(p.apply) == 0 {
+				return place(ctx, q, nil)
+			}
+			// The session may have been stopped since r was read.
+			current, found, err := fetch(ctx, q, r.Key)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return errStale
+			}
+			if current.stopped && p.endsAtStop {
+				return place(ctx, q, &Outcome{Status: StatusRefused, Relation: string(p.apply[0].Relation), Reason: ReasonStopped})
+			}
+			outcome, err := s.settlePart(ctx, tx, r.Commit, p.check, p.apply)
+			if err != nil {
+				return err
+			}
+			return place(ctx, q, outcome)
+		})
+	}
+	if refused := refusal(err); answered && refused != nil {
+		answered, err = s.transact(ctx, func(q *db.Queries, _ *sql.Tx) error { return place(ctx, q, refused) })
+	}
 	if err != nil && (!answered || errors.Is(err, errStale)) {
 		stored, readErr := s.answer(ctx, r, err)
 		if readErr != nil {
@@ -333,6 +409,8 @@ func (s *Store) decidePart(ctx context.Context, r Record, part []recordrelations
 	if err != nil {
 		return r, err
 	}
+	leave()
+	s.wake(ctx, r.Commit, p.apply, p.outcome(next))
 	return next, nil
 }
 
@@ -418,15 +496,16 @@ func servicesOf(requests []recordrelations.WriteRequest) []string {
 
 // whenFree runs fn in a transaction that found no earlier commit holding the
 // same services in this session. A held commit waits outside the transaction for
-// a record to move and then looks again. HoldWait is only its deadline. gated
-// are the services whose gates each attempt holds.
-func (s *Store) whenFree(ctx context.Context, r Record, gated []string, fn func(q *db.Queries, tx *sql.Tx) error) (answered bool, err error) {
+// a record to move and then looks again. HoldWait is only its deadline. Each
+// attempt takes the gates of the commit part and opens them before it waits. On
+// success they stay closed until the caller calls leave.
+func (s *Store) whenFree(ctx context.Context, r Record, fn func(q *db.Queries, tx *sql.Tx) error) (leave func(), answered bool, err error) {
 	services := servicesOf(r.requests())
 	expired, stop := s.after(HoldWait)
 	defer stop()
 	for {
 		moved := s.movement()
-		answered, err = s.transactGated(ctx, r.Commit, gated, func(q *db.Queries, tx *sql.Tx) error {
+		leave, answered, err = s.attempt(ctx, r, func(q *db.Queries, tx *sql.Tx) error {
 			if _, found, err := fetch(ctx, q, r.Key); err != nil {
 				return err
 			} else if found {
@@ -444,16 +523,34 @@ func (s *Store) whenFree(ctx context.Context, r Record, gated []string, fn func(
 			return fn(q, tx)
 		})
 		if !errors.Is(err, ErrHeld) {
-			return answered, err
+			return leave, answered, err
 		}
 		select {
 		case <-moved:
 		case <-expired:
-			return true, ErrHeld
+			return leave, true, ErrHeld
 		case <-ctx.Done():
-			return true, ctx.Err()
+			return leave, true, ctx.Err()
 		}
 	}
+}
+
+// attempt runs fn in one transaction behind the gates of r's commit part, and
+// keeps them closed when it succeeds.
+func (s *Store) attempt(ctx context.Context, r Record, fn func(q *db.Queries, tx *sql.Tx) error) (leave func(), answered bool, err error) {
+	leave, err = s.enter(ctx, r.Commit, r.CommitRequests)
+	if err != nil {
+		return leave, true, err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			leave()
+		}
+	}()
+	answered, err = s.transact(ctx, fn)
+	keep = err == nil
+	return leave, answered, err
 }
 
 // holds reports whether r keeps other commits away from services. A record that
