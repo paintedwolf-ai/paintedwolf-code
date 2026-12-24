@@ -432,18 +432,18 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 		a.recordScopeFor(m.exports.file, "calls", m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
 	}
 	var unresolvedByReason map[relation.UnresolvedCallReason]int
-	for _, left := range m.sites.unresolved {
-		if err := v.charge(ctx, chargeDst, int64(256*left.count)); err != nil {
+	if n := len(m.sites.unresolved); n > 0 {
+		if err := v.charge(ctx, chargeDst, int64(256*n)); err != nil {
 			if errors.Is(err, ErrLimit) {
 				rollbackFile()
 				return nil
 			}
 			return err
 		}
-		if unresolvedByReason == nil {
-			unresolvedByReason = map[relation.UnresolvedCallReason]int{}
+		unresolvedByReason = map[relation.UnresolvedCallReason]int{}
+		for _, site := range m.sites.unresolved {
+			unresolvedByReason[site.reason]++
 		}
-		unresolvedByReason[left.reason] += left.count
 	}
 	var leftOutSets []namespace
 	noteLeftOut := func(lang, set string) {
