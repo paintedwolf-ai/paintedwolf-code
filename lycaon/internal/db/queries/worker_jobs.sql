@@ -638,7 +638,7 @@ SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_ke
        w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
        w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
        w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
-       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason
 FROM worker_jobs w
 WHERE w.project_id = sqlc.arg(project_id)
   AND w.parent_session_id IN (SELECT id FROM family)
@@ -655,7 +655,7 @@ INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?);
 -- name: ListWorkerDependents :many
 SELECT dependency.worker_job_id FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND consumer.status = 'pending'
+WHERE dependency.prerequisite_id = ? AND (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
 ORDER BY dependency.worker_job_id;
 
 -- name: ListBlockedWorkerPrerequisites :many
