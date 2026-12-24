@@ -373,6 +373,10 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
 	}
+	// The first call may have stopped before it asked.
+	if !reflect.DeepEqual(f.woken, []string{"job-2", "job-2"}) {
+		t.Fatalf("woken = %v", f.woken)
+	}
 }
 
 // A worker name resolves to the job of its latest result, and delivered

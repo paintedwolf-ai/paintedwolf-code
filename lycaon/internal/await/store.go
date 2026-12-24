@@ -437,14 +437,15 @@ func (s *Store) ForSession(ctx context.Context, sessionID string) (Lease, bool, 
 	return lease, true, nil
 }
 
-// WorkerWaitWithUnreadInstruction returns the armed wait of a parked worker
-// job whose running round holds an instruction the worker has not been shown.
-// A job that is still running is not parked yet and has none.
-func (s *Store) WorkerWaitWithUnreadInstruction(ctx context.Context, workerJobID string) (Lease, bool, error) {
+// ParkedWorkerWait returns the armed wait of a parked worker job. A job that is
+// still running is not parked yet and has none.
+func (s *Store) ParkedWorkerWait(ctx context.Context, workerJobID string) (Lease, bool, error) {
 	if s == nil || s.DB == nil {
 		return Lease{}, false, nil
 	}
-	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+` `+workerWaitUnreadInstructionSQL, strings.TrimSpace(workerJobID)))
+	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+` FROM wait_leases
+		WHERE worker_job_id = ? AND status = 'armed'
+		  AND EXISTS (SELECT 1 FROM worker_jobs j WHERE j.id = wait_leases.worker_job_id AND j.status = 'waiting')`, strings.TrimSpace(workerJobID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Lease{}, false, nil
 	}
@@ -588,9 +589,6 @@ var pendingAgentResumesSQL string
 
 //go:embed pending_worker_resume.sql
 var pendingWorkerResumeSQL string
-
-//go:embed worker_wait_unread_instruction.sql
-var workerWaitUnreadInstructionSQL string
 
 //go:embed resume_candidate.sql
 var resumeCandidateSQL string

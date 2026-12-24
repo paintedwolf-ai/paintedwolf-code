@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,6 +53,7 @@ func newParkFixtureOn(t *testing.T, database *db.Store) *parkFixture {
 	t.Helper()
 	f := &parkFixture{loop: NewLoopEngine(), store: &awaitstore.Store{DB: database}, database: database, resumed: make(chan WaitDelivery, 4)}
 	f.loop.Subscriptions.SetWaitStore(f.store)
+	f.loop.Subscriptions.SetUnreadInstruction(workerrecords.New(database).HasUnreadInstruction)
 	t.Cleanup(func() { f.loop.ForgetSession(context.Background(), parkSession) })
 	deps := loopDepsForTest()
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {

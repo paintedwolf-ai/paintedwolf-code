@@ -288,6 +288,9 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 				receipt.JobID = r.JobID
 			}
 		}
+		if err := s.WakeParked(ctx, receipt.JobID); err != nil {
+			return Receipt{}, false, err
+		}
 		return receipt, true, nil
 	}
 	return Receipt{}, false, workerrecords.ErrOperationConflict

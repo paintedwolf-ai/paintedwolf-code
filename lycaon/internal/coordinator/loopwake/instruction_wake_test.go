@@ -136,6 +136,29 @@ func TestUnreadInstructionEndsAParkedWorkersWait(t *testing.T) {
 	}
 }
 
+// A wake the store could not record is reported, and the next one still ends
+// the wait with what the program had produced.
+func TestWakeSurvivesAStoreThatRefusedIt(t *testing.T) {
+	const partial = `{"program_id":"program-1","state":"interrupted","stdout":"start\n"}`
+	f := newParkedWorkerFixture(t)
+	leaseID := f.park(t, "program-1", partial).parked.LeaseID()
+	f.jobStatus(t, api.WorkerStatusWaiting)
+	f.instruct(t)
+	_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER refuse BEFORE UPDATE ON wait_leases BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse lease writes", err)
+	if woken, err := f.loop.Subscriptions.WakeParkedWorker(t.Context(), parkedWorkerJob); woken || err == nil {
+		t.Fatalf("refused wake reported woken=%v err=%v", woken, err)
+	}
+	_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER refuse`)
+	testutil.FailErr(t, "accept lease writes", err)
+	if !f.wake(t) {
+		t.Fatal("the worker stays parked after its wake was refused once")
+	}
+	if status, winner := f.lease(t, leaseID); status != "resolved" || winner.Report != partial {
+		t.Fatalf("lease %s %+v", status, winner)
+	}
+}
+
 func TestReadInstructionLeavesTheWorkerParked(t *testing.T) {
 	f := newParkedWorkerFixture(t)
 	f.instruct(t)
