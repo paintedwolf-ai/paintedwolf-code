@@ -2,6 +2,7 @@ package recordrelations_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -284,8 +285,8 @@ func TestCoordinationTopologyReadsWithoutApproval(t *testing.T) {
 	if ok, err := worker.CanReadObject("worker_rounds", false); !ok || err != nil {
 		t.Fatalf("worker CanReadObject(worker_rounds) = (%t, %v), want (true, nil)", ok, err)
 	}
-	if err := worker.CheckAsk(context.Background(), recordrelations.CoordinationKind, recordrelations.WorkerRounds); err != nil {
-		t.Fatalf("worker CheckAsk(coordination) = %v, want nil", err)
+	if err := worker.CheckAskScope(t.Context(), []recordrelations.Kind{recordrelations.CoordinationKind}, []recordrelations.Name{recordrelations.WorkerRounds}); err != nil {
+		t.Fatalf("worker CheckAskScope(coordination) = %v, want nil", err)
 	}
 
 	// Coordinator with open workers always reads coordination with no approval.
@@ -307,8 +308,8 @@ func TestCoordinationTopologyReadsWithoutApproval(t *testing.T) {
 	if ok, err := coord.CanReadObject("workers", false); !ok || err != nil {
 		t.Fatalf("coordinator CanReadObject(workers) = (%t, %v), want (true, nil)", ok, err)
 	}
-	if err := coord.CheckAsk(context.Background(), recordrelations.CoordinationKind, recordrelations.Workers); err != nil {
-		t.Fatalf("coordinator CheckAsk(coordination) = %v, want nil", err)
+	if err := coord.CheckAskScope(t.Context(), []recordrelations.Kind{recordrelations.CoordinationKind}, []recordrelations.Name{recordrelations.Workers}); err != nil {
+		t.Fatalf("coordinator CheckAskScope(coordination) = %v, want nil", err)
 	}
 	if prompts != 0 {
 		t.Fatalf("coordination topology reads triggered %d approval prompts, want 0", prompts)
