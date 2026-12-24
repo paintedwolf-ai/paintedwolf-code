@@ -109,15 +109,13 @@ func (c savePublisher) saveLocked(ctx context.Context, p *project.Project, d *Do
 // "\r\n" vs "\n" terminators from the authorized preimage on disk. If the
 // preimage is unavailable, changed on disk, or cannot be decoded, this fails
 // closed instead of silently converting mixed line endings to uniform EOL.
+// A deleted file has no line endings left to preserve, so its text gets one.
 func (s *Service) serializeDocumentContent(ctx context.Context, d *Document, draft string, preimage []byte) (string, error) {
-	if !d.MixedEOL {
+	if !d.MixedEOL || d.Absent {
 		return textfile.SerializeEOL(draft, d.EOL), nil
 	}
 	raw := preimage
 	if len(raw) == 0 {
-		if d.Absent {
-			return "", projectsource.ErrSourceWriteConflict
-		}
 		root, err := s.liveRootPath(ctx, d.ProjectID, d.BranchID, d.RootID)
 		if err != nil {
 			return "", fmt.Errorf("mixed-eol preimage root: %w", err)

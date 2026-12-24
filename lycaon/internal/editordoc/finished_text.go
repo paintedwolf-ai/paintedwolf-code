@@ -21,16 +21,16 @@ func (s *Service) documentFileText(ctx context.Context, d *Document, draft strin
 	return fileText{content: content, encoding: d.Encoding, eol: d.EOL}, err
 }
 
-// draftFileText is the text a save of d writes. A file that changed or is gone
-// no longer holds the mixed line endings, so d keeps its text with one ending.
+// draftFileText is d's text as a file. A save writes the same, except over a
+// file that changed: that is refused, and the text is still read, with one ending.
 func (s *Service) draftFileText(ctx context.Context, d *Document) (fileText, error) {
-	if d.Diverged || d.Absent {
+	if d.Diverged {
 		return fileText{content: textfile.SerializeEOL(d.Draft, d.EOL), encoding: d.Encoding, eol: d.EOL}, nil
 	}
 	return s.documentFileText(ctx, d, d.Draft, nil)
 }
 
-// DraftFile is a document with the file a save of it writes. Content is the
+// DraftFile is a document with its text as a file. Content is the
 // text of Bytes, line endings included.
 type DraftFile struct {
 	Document *Document

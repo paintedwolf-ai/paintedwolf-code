@@ -514,3 +514,50 @@ func TestUnsavedTextHasAFileWhenItsOwnIsGoneOrTooLarge(t *testing.T) {
 		})
 	}
 }
+
+// Text whose file was deleted lands as the file a command read, so a save, an
+// edit and an append all recreate it from the same bytes.
+func TestTextOfADeletedFileLandsAsItWasRead(t *testing.T) {
+	const typed = "one\nTWO\nthree\n"
+	for name, land := range map[string]func(f agentFixture, file *DraftFile) (want string, err error){
+		"save": func(f agentFixture, file *DraftFile) (string, error) {
+			_, err := f.service.Save(t.Context(), f.project, file.Document.ID, "window", uuid.NewString(), "", 0, file.Document.Revision)
+			return string(file.Bytes), err
+		},
+		"edit": func(f agentFixture, file *DraftFile) (string, error) {
+			_, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(file.Document, typed+"four\n"))
+			return string(file.Bytes) + textfile.SerializeEOL("four\n", file.Document.EOL), err
+		},
+		"append": func(f agentFixture, file *DraftFile) (string, error) {
+			edit := agentEdit(file.Document, string(file.Bytes)+"four\n")
+			edit.Encoding = file.Document.Encoding
+			if _, err := f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit}); err != nil {
+				return "", err
+			}
+			_, err := f.service.ApplyAgentEdit(t.Context(), edit)
+			return edit.Content, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": "one\r\ntwo\nthree\r\n"})
+			opened := f.open(t, "a.txt")
+			_, err := f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+				Content:         typed, EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+			testutil.FailErr(t, "type", err)
+			testutil.FailErr(t, "delete the file", os.Remove(filepath.Join(f.root, "a.txt")))
+			testutil.FailErr(t, "observe the file", f.service.ObserveExternal(t.Context(), f.project, nil))
+			file, err := f.service.DraftFile(t.Context(), f.project.ID, opened.ID, 0)
+			testutil.FailErr(t, "read the text", err)
+			want, err := land(f, file)
+			testutil.FailErr(t, "land the text", err)
+			if got := f.disk(t, "a.txt"); got != want {
+				t.Fatalf("landed %q, want %q", got, want)
+			}
+			saved := f.open(t, "a.txt")
+			if saved.Dirty || saved.Absent {
+				t.Fatalf("saved document = %+v", saved)
+			}
+		})
+	}
+}
