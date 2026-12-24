@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceholding"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,15 +34,15 @@ func TestCheckpointBodiesShareContentUntilLastOwnerReleases(t *testing.T) {
 		t.Fatalf("object count=%d want1", count)
 	}
 	testutil.FailErr(t, "drop first owner", s.DropCheckpoint(t.Context(), "first", "anchor"))
-	candidates, err := db.New(database).ListSourceBlobReclaimCandidates(t.Context(), 10)
+	candidates, err := sourceholding.ReclaimCandidates(t.Context(), database, 10)
 	testutil.FailErr(t, "check shared ownership", err)
-	if len(candidates) != 1 || candidates[0].Referenced == 0 {
+	if len(candidates) != 1 || !candidates[0].Held {
 		t.Fatal("remaining checkpoint did not protect shared body")
 	}
 	testutil.FailErr(t, "drop last owner", s.DropCheckpoint(t.Context(), "second", "anchor"))
-	candidates, err = db.New(database).ListSourceBlobReclaimCandidates(t.Context(), 10)
+	candidates, err = sourceholding.ReclaimCandidates(t.Context(), database, 10)
 	testutil.FailErr(t, "check last ownership release", err)
-	if len(candidates) != 1 || candidates[0].Referenced != 0 {
+	if len(candidates) != 1 || candidates[0].Held {
 		t.Fatal("last release did not make body reclaimable")
 	}
 }

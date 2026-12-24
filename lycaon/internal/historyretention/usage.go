@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sourceholding"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -151,10 +152,7 @@ func (s *Service) refreshUsage(ctx context.Context) error {
 		if err := s.Database.QueryRowContext(ctx, `SELECT COALESCE(SUM(stored_size),0) FROM source_blob_objects b
 		WHERE EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)
 		AND ((SELECT COUNT(*) FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)>1
-		OR EXISTS(SELECT 1 FROM source_versions v WHERE v.content_sha256=b.sha256 AND v.capture_state='stored')
-		OR EXISTS(SELECT 1 FROM worker_baseline_objects w WHERE w.sha256=b.sha256)
- OR EXISTS(SELECT 1 FROM source_recovery_objects r WHERE r.sha256=b.sha256)
-		OR EXISTS(SELECT 1 FROM source_manifest_entries e WHERE e.sha256=b.sha256 AND e.sha256!=''))`).Scan(&lanes[i].SharedBytes); err != nil {
+		OR `+sourceholding.HeldByOthers("b.sha256", sourceholding.Checkpoint, "IS NOT NULL")+`)`).Scan(&lanes[i].SharedBytes); err != nil {
 			return err
 		}
 	}

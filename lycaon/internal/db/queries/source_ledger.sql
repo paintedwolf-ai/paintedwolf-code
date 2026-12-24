@@ -22,23 +22,6 @@ SELECT object.sha256, object.git_oid_sha1, object.git_oid_sha256
 FROM requested
 JOIN source_blob_objects object ON object.sha256 = requested.sha256;
 
--- name: ListSourceBlobReclaimCandidates :many
-SELECT object.sha256, object.size, object.stored_size, object.storage_relpath,
-       CAST(EXISTS (
-           SELECT 1 FROM source_versions version
-           WHERE version.content_sha256 = object.sha256 AND version.capture_state = 'stored'
-       ) OR EXISTS (
-           SELECT 1 FROM worker_baseline_objects baseline WHERE baseline.sha256 = object.sha256
-       ) OR EXISTS (
-           SELECT 1 FROM source_command_window_objects retained WHERE retained.sha256 = object.sha256
-       ) OR EXISTS (SELECT 1 FROM checkpoint_object_refs checkpoint WHERE checkpoint.sha256 = object.sha256)
-       OR EXISTS (SELECT 1 FROM source_recovery_objects recovery WHERE recovery.sha256 = object.sha256)
-       OR EXISTS (SELECT 1 FROM source_manifest_entries entry WHERE entry.sha256 = object.sha256 AND entry.sha256 != '') AS INTEGER) AS referenced
-FROM source_blob_reclaim_queue queue
-JOIN source_blob_objects object ON object.sha256 = queue.sha256
-ORDER BY queue.sha256
-LIMIT ?;
-
 -- name: DeleteSourceBlobReclaimCandidate :exec
 DELETE FROM source_blob_reclaim_queue WHERE sha256 = ?;
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceholding"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/storageusage"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -183,21 +184,18 @@ func (s *Retention) reclaimBlobBatch(ctx context.Context) (int, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
-	candidates, err := q.ListSourceBlobReclaimCandidates(ctx, blobMaintenanceBatchSize)
+	candidates, err := sourceholding.ReclaimCandidates(ctx, tx, blobMaintenanceBatchSize)
 	if err != nil {
 		return 0, err
 	}
 	for _, candidate := range candidates {
-		if candidate.Referenced != 0 {
-			if err := q.DeleteSourceBlobReclaimCandidate(ctx, candidate.Sha256); err != nil {
+		if candidate.Held {
+			if err := q.DeleteSourceBlobReclaimCandidate(ctx, candidate.Object.Sha256); err != nil {
 				return 0, err
 			}
 			continue
 		}
-		if err := s.deleteUnreferencedBlob(ctx, q, db.SourceBlobObjects{
-			Sha256: candidate.Sha256, Size: candidate.Size, StoredSize: candidate.StoredSize,
-			StorageRelpath: candidate.StorageRelpath,
-		}); err != nil {
+		if err := s.deleteUnreferencedBlob(ctx, q, candidate.Object); err != nil {
 			return 0, err
 		}
 	}
