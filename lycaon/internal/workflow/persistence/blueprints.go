@@ -96,8 +96,8 @@ func (s *Blueprints) BlueprintApprovalMatches(ctx context.Context, projectID, pa
 	return count == 1, err
 }
 
-// RelocateBlueprintPath moves every run bound to from, and the waiting launch
-// path of those runs' chats, in one transaction.
+// RelocateBlueprintPath moves every run bound to from and every chat whose next
+// start waits for it, in one transaction, and returns the chats it touched.
 func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from, to string) ([]string, error) {
 	projectID = strings.TrimSpace(projectID)
 	from = strings.TrimSpace(from)
@@ -138,15 +138,23 @@ func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from,
 			continue
 		}
 		seen[sessionID] = struct{}{}
+		out = append(out, sessionID)
+	}
+	waiting, err := queries.ListSessionsWaitingForBlueprint(ctx, db.ListSessionsWaitingForBlueprintParams{
+		ProjectID: projectID, Field: runstate.PendingBlueprintLaunchField, Path: from,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, sessionID := range waiting {
 		if err := changeScaffoldVars(ctx, queries, sessionID, func(vars map[string]any) map[string]any {
-			if runstate.PendingBlueprintLaunchPath(vars) != from {
-				return nil
-			}
 			return runstate.SetPendingBlueprintLaunchPath(vars, to)
 		}); err != nil {
 			return nil, err
 		}
-		out = append(out, sessionID)
+		if _, ok := seen[sessionID]; !ok {
+			out = append(out, sessionID)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

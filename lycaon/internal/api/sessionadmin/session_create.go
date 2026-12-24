@@ -232,7 +232,7 @@ func (s *Lifecycle) prepareCreatedSession(parent context.Context, req wire.Creat
 func (s *Lifecycle) MaterializeSession(
 	ctx context.Context,
 	req wire.CreateSessionRequest,
-) (_ *wire.Session, retErr error) {
+) (*wire.Session, error) {
 	projectID := strings.TrimSpace(req.ProjectID)
 	p, err := s.Projects.Get(ctx, projectID)
 	if err != nil {
@@ -265,20 +265,7 @@ func (s *Lifecycle) MaterializeSession(
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if retErr != nil {
-			s.DiscardMaterializedSession(ctx, sess.ID)
-		}
-	}()
 	s.SessionView.HydrateSessionWorkspace(ctx, sess)
-	if path := strings.TrimSpace(sess.WorkspacePath); path != "" {
-		if err := s.SessionStore.UpdateSession(ctx, sess.ID, func(st *wire.Session) {
-			st.WorkspacePath = path
-			st.WorkspaceRootID = strings.TrimSpace(sess.WorkspaceRootID)
-		}); err != nil {
-			return nil, err
-		}
-	}
 	return sess, nil
 }
 

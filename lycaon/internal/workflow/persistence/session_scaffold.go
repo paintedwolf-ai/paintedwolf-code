@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
 // SessionScaffoldSQLStore implements runstate.ScaffoldRepository against SQLite.
@@ -62,6 +63,12 @@ func (s *SessionScaffoldSQLStore) ChangeVars(ctx context.Context, sessionID stri
 		return err
 	}
 	return tx.Commit()
+}
+
+// clearStartState removes the chat's proposal and waiting plan with the start or
+// exit that ends them.
+func clearStartState(ctx context.Context, queries *db.Queries, sessionID string) error {
+	return changeScaffoldVars(ctx, queries, sessionID, runstate.ClearWorkflowStartState)
 }
 
 func changeScaffoldVars(ctx context.Context, queries *db.Queries, sessionID string, change func(vars map[string]any) map[string]any) error {

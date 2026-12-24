@@ -24,7 +24,8 @@ func (m *Scaffold) NoteWorkflowStartProposal(ctx context.Context, sessionID, wor
 }
 
 // SetPendingBlueprintLaunchPath stores a seeded blueprint path for the next human start
-// (Den arm → composer send). Cleared on start or exit.
+// (Den arm → composer send). The transaction that commits a human start or an exit
+// removes it.
 func (m *Scaffold) SetPendingBlueprintLaunchPath(ctx context.Context, sessionID, path string) error {
 	if m == nil || m.Store == nil {
 		return nil
@@ -39,33 +40,16 @@ func (m *Scaffold) SetPendingBlueprintLaunchPath(ctx context.Context, sessionID,
 	})
 }
 
-// TakePendingBlueprintLaunchPath returns the waiting launch path once it is no longer stored.
-func (m *Scaffold) TakePendingBlueprintLaunchPath(ctx context.Context, sessionID string) (string, error) {
+// PendingBlueprintLaunchPath reads the plan that waits for the next human start.
+func (m *Scaffold) PendingBlueprintLaunchPath(ctx context.Context, sessionID string) (string, error) {
 	if m == nil || m.Store == nil {
 		return "", nil
 	}
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return "", nil
-	}
-	path := ""
-	if err := m.Store.ChangeVars(ctx, sessionID, func(vars map[string]any) map[string]any {
-		path = runstate.PendingBlueprintLaunchPath(vars)
-		if path == "" {
-			return nil
-		}
-		return runstate.SetPendingBlueprintLaunchPath(vars, "")
-	}); err != nil {
+	vars, err := m.Store.GetVars(ctx, sessionID)
+	if err != nil {
 		return "", err
 	}
-	return path, nil
-}
-
-func (m *Scaffold) ClearStartState(ctx context.Context, sessionID string) error {
-	if m == nil || m.Store == nil {
-		return nil
-	}
-	return m.Store.ChangeVars(ctx, sessionID, runstate.ClearWorkflowStartState)
+	return runstate.PendingBlueprintLaunchPath(vars), nil
 }
 
 // Scaffold holds a chat's proposed workflow and its waiting plan path.
