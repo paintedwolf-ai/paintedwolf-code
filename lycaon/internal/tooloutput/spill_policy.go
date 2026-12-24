@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
 
 // WireSpillOutcome is the host decision for inline preview vs on-disk spill.
@@ -182,6 +185,33 @@ func RemoveSpillBefore(hostDataDir, wireRel string, cutoff time.Time) (bool, err
 		return false, nil
 	}
 	return (blobstore.Store{Root: strings.TrimSpace(hostDataDir)}).RemoveAtBefore(wireRel, cutoff)
+}
+
+// RewriteSpill replaces a settled tool-output body in place when rewrite changes
+// it. The address stays: it names the body as it was first written.
+func RewriteSpill(ctx context.Context, hostDataDir, wireRel string, rewrite func(string) string) (bool, error) {
+	if !IsContentAddressedToolOutputSpillRel(wireRel) {
+		return false, nil
+	}
+	compressed, err := os.ReadFile(DiskPath(hostDataDir, wireRel))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	raw, err := zstdcodec.Decompress(compressed)
+	if err != nil {
+		return false, err
+	}
+	body := string(raw)
+	rewritten := rewrite(body)
+	if rewritten == body {
+		return false, nil
+	}
+	store := blobstore.Store{Root: strings.TrimSpace(hostDataDir)}
+	_, err = store.PutAt(ctx, wireRel, strings.NewReader(rewritten), bytebound.Materialization(len(rewritten)))
+	return err == nil, err
 }
 
 // RenewSpillGrace restarts reclamation's grace for a settled tool-output body

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,9 +43,13 @@ type Transcript interface {
 	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 }
 
-// Results are the recorded tool results that messages cite.
-type Results interface {
-	RescreenEvidence(ctx context.Context, sessionID string) (int, error)
+// StoredText screens the copies a session keeps.
+type StoredText interface {
+	Bind(name string, owner storedtext.Owner)
+	Sweep(ctx context.Context, sessionID string, generation uint64) (int, error)
+	OwedNow(ctx context.Context, sessionID string) (string, bool, error)
+	Owed(ctx context.Context) ([]string, error)
+	SetScreener(screen storedtext.Screener)
 }
 
 type Turns interface {
@@ -94,7 +99,7 @@ type Service struct {
 	visibleLocations        VisibleLocationProvider
 	sessionStore            Sessions
 	transcriptStore         Transcript
-	results                 Results
+	storedText              StoredText
 	turnStore               Turns
 	people                  People
 	projects                Projects
@@ -113,12 +118,25 @@ type Service struct {
 func New(sessionStore Sessions, transcriptStore Transcript, turnStore Turns, people People, workspace Workspace) *Service {
 	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, turnStore: turnStore, people: people, Workspace: workspace, Streams: stream.New(transcriptStore)}
 }
-func (m *Service) SetResults(results Results)               { m.results = results }
 func (m *Service) SetProjects(projects Projects)            { m.projects = projects }
 func (m *Service) SetScratch(folders *scratch.Folders)      { m.scratch = folders }
 func (m *Service) SetWorkers(workers Workers)               { m.workerQueue = workers }
 func (m *Service) SetWorkflow(workflow *WorkflowDomains)    { m.workflows = workflow }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }
+
+// SetStoredText joins the messages to the sweep over all stored copies.
+func (m *Service) SetStoredText(stored StoredText) {
+	m.storedText = stored
+	stored.Bind("messages", func(ctx context.Context, pass storedtext.Pass) (int, error) {
+		return m.sweepMessages(ctx, pass.SessionID, pass.Generation)
+	})
+}
+
+// SetScreener installs the screening of all stored copies.
+func (m *Service) SetScreener(screen storedtext.Screener) { m.storedText.SetScreener(screen) }
+
+// OwedSweeps lists the chats whose last sweep did not finish.
+func (m *Service) OwedSweeps(ctx context.Context) ([]string, error) { return m.storedText.Owed(ctx) }
 
 // SetSweepEvidence supplies current capability references scoped to the session tree.
 func (m *Service) SetSweepEvidence(evidence func(context.Context, string, string) ([]secretmatch.Remembered, error)) {

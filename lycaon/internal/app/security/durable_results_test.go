@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -22,11 +25,14 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,8 +61,12 @@ func newRecordedResults(t *testing.T) *recordedResults {
 		return llm.RedactMessageForStorage(ctx, matcher, message)
 	})
 	service.SetSweepEvidence(b.Capabilities().ScreeningValues)
+	service.SetScreener(b.storedTextScreening(matcher))
+	store.StoredText.Bind("command outputs", noCopies)
 	return &recordedResults{t: t, runtime: b, store: store, service: service, matcher: matcher, dataDir: dataDir, guard: testdbfixture.ClaimStore(t, path)}
 }
+
+func noCopies(context.Context, storedtext.Pass) (int, error) { return 0, nil }
 
 // deliver records a result and stores the message that cites it, as a turn does.
 func (r *recordedResults) deliver(sessionID, tool string, args map[string]any, content string) string {
@@ -150,10 +160,25 @@ func (r *recordedResults) copiesOf(texts ...string) []string {
 		testutil.FailErr(r.t, "read body", err)
 		note("body "+sha[:8], string(raw))
 		var lines []string
-		testutil.FailErr(r.t, "decode body", json.Unmarshal(raw, &lines))
-		note("body "+sha[:8], strings.Join(lines, "\n"))
+		if json.Unmarshal(raw, &lines) == nil {
+			note("body "+sha[:8], strings.Join(lines, "\n"))
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(project.HostDataDir(r.dataDir, testdbseed.DefaultProjectID), tooloutput.ToolOutputSpillDir, "*.txt"))
+	testutil.FailErr(r.t, "list output files", err)
+	for _, file := range files {
+		note("output file "+filepath.Base(file)[:8], r.outputFile(file))
 	}
 	return found
+}
+
+func (r *recordedResults) outputFile(path string) string {
+	r.t.Helper()
+	compressed, err := os.ReadFile(path)
+	testutil.FailErr(r.t, "read output file", err)
+	raw, err := zstdcodec.Decompress(compressed)
+	testutil.FailErr(r.t, "decode output file", err)
+	return string(raw)
 }
 
 func (r *recordedResults) strings(query string, args ...any) []string {

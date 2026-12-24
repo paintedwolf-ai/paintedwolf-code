@@ -444,6 +444,15 @@ func (b *serveBuilder) wireMCP() error {
 		}
 		// Editor spans preview outbound screening.
 		b.security.Spans = secretspan.New(matcher)
+		var commands *toolhost.CommandServices
+		if b.execution.Host != nil {
+			commands = b.execution.Host.Commands
+		}
+		stored := b.storage.Sessions.StoredText
+		stored.Bind("command outputs", commands.RescreenOutputs)
+		if unbound := stored.Unbound(); len(unbound) > 0 {
+			return fmt.Errorf("stored text has no store to screen it: %v", unbound)
+		}
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))

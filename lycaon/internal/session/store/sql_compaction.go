@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -500,4 +501,61 @@ func hasDamagedContinuationProjection(projection compactionProjection) bool {
 		}
 	}
 	return hasCheckpoint || hasCompactedChunk
+}
+
+// rescreenCompactedViews screens the active and the staged projection.
+func (s *sqlCore) rescreenCompactedViews(ctx context.Context, pass storedtext.Pass) (int, error) {
+	if pass.Redact == nil {
+		return 0, nil
+	}
+	unlock := s.lockMutation(pass.SessionID)
+	defer unlock()
+	projectID, err := s.queries.GetSessionProjectID(ctx, pass.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	ctx = messageScreenContext(ctx, projectID, pass.SessionID)
+	rewritten := 0
+	view, err := s.queries.GetCompactionView(ctx, pass.SessionID)
+	if err != nil && !db.IsNoRows(err) {
+		return 0, err
+	}
+	if screened := screenProjection(ctx, view.ViewJson, pass.Redact); screened != view.ViewJson {
+		n, err := s.queries.ReplaceCompactionViewText(ctx, db.ReplaceCompactionViewTextParams{Screened: screened, SessionID: pass.SessionID, Stored: view.ViewJson})
+		if err != nil {
+			return rewritten, err
+		}
+		rewritten += int(n)
+	}
+	staged, err := s.queries.GetPendingCompactionEnrichment(ctx, pass.SessionID)
+	if err != nil && !db.IsNoRows(err) {
+		return rewritten, err
+	}
+	if screened := screenProjection(ctx, staged.ViewJson, pass.Redact); screened != staged.ViewJson {
+		n, err := s.queries.ReplacePendingCompactionViewText(ctx, db.ReplacePendingCompactionViewTextParams{Screened: screened, SessionID: pass.SessionID, Stored: staged.ViewJson})
+		if err != nil {
+			return rewritten, err
+		}
+		rewritten += int(n)
+	}
+	return rewritten, nil
+}
+
+// screenProjection screens the messages of a projection as messages, which
+// drops signed reasoning whole, and everything else as text.
+func screenProjection(ctx context.Context, viewJSON string, redact func(string) string) string {
+	screened := storedtext.ScreenJSON(viewJSON, redact)
+	if screened == viewJSON {
+		return viewJSON
+	}
+	var projection compactionProjection
+	if json.Unmarshal([]byte(viewJSON), &projection) != nil || projection.Format != 1 {
+		return screened
+	}
+	screenMessagesForStore(ctx, projection.Messages)
+	encoded, err := json.Marshal(projection)
+	if err != nil {
+		return screened
+	}
+	return storedtext.ScreenJSON(string(encoded), redact)
 }

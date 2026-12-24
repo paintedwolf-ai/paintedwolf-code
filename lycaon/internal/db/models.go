@@ -2352,6 +2352,12 @@ type StoreMeta struct {
 	Value string `json:"value"`
 }
 
+type StoredTextScreenings struct {
+	SessionID string `json:"session_id"`
+	Screened  string `json:"screened"`
+	Owed      int64  `json:"owed"`
+}
+
 type TurnAttemptCloseouts struct {
 	TurnAttemptID string `json:"turn_attempt_id"`
 	CloseoutJson  string `json:"closeout_json"`

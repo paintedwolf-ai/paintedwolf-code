@@ -51,6 +51,14 @@ type sweepQueue struct {
 	pending map[string]uint64
 	// base is the stamp floor per tree, read from the store once per process.
 	base map[string]uint64
+	// newest is the highest evidence revision asked for per tree.
+	newest map[string]uint64
+}
+
+func (q *sweepQueue) latest(root string) uint64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return max(q.newest[root], 1)
 }
 
 // claim reports whether the caller should run the sweep now. When one is
@@ -61,7 +69,9 @@ func (q *sweepQueue) claim(root string, generation uint64) bool {
 	if q.active == nil {
 		q.active = map[string]bool{}
 		q.pending = map[string]uint64{}
+		q.newest = map[string]uint64{}
 	}
+	q.newest[root] = max(q.newest[root], generation)
 	if q.active[root] {
 		if generation > q.pending[root] {
 			q.pending[root] = generation
@@ -106,10 +116,26 @@ func (q *sweepQueue) raiseBase(root string, base uint64) uint64 {
 	return base
 }
 
-// SweepSessionTree re-screens a tree's messages, its recorded results and the
-// search index of both. Other stored copies keep their write-time screening.
+// SweepSettled finishes what a sweep left owed, once no turn of the chat is
+// writing. A turn may store text it screened before a secret was known.
+func (m *Service) SweepSettled(ctx context.Context, sessionID string) {
+	if m == nil || m.storedText == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	root, owed, err := m.storedText.OwedNow(ctx, sessionID)
+	if err != nil {
+		secretSweepLog.WarnContext(ctx, "could not read owed secret sweeps",
+			"session_id", observability.ShortSessionID(sessionID), "error", err)
+	}
+	if owed {
+		m.SweepSessionTree(ctx, root, m.secretSweeps.latest(root))
+	}
+}
+
+// SweepSessionTree re-screens every declared stored copy of a session tree.
 func (m *Service) SweepSessionTree(ctx context.Context, rootSessionID string, evidenceRevision uint64) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.results == nil || m.turnStore == nil || m.people == nil) || m.redactMessageForStorage == nil || rootSessionID == "" {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.storedText == nil || m.turnStore == nil || m.people == nil) || m.redactMessageForStorage == nil || rootSessionID == "" {
 		return
 	}
 	if !m.secretSweeps.claim(rootSessionID, evidenceRevision) {
@@ -168,8 +194,8 @@ func (m *Service) sweepSessionTreeOnce(ctx context.Context, rootSessionID string
 	}
 }
 
-// sweepSession rescreens one session's results and stale messages, returning
-// the rewrite count.
+// sweepSession rescreens one session's stored copies and returns how many it
+// rewrote.
 func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID string, generation uint64) (int, error) {
 	ctx = m.SecretContext(ctx, sessionID)
 	if m.sweepEvidence != nil {
@@ -182,11 +208,7 @@ func (m *Service) sweepSession(ctx context.Context, rootSessionID, sessionID str
 			ctx = secretmatch.WithScreeningValues(ctx, values)
 		}
 	}
-	// Results carry no stamp: every pass screens them all, so a stamped message
-	// never hides an unscreened result.
-	results, resultErr := m.results.RescreenEvidence(ctx, sessionID)
-	messages, messageErr := m.sweepMessages(ctx, sessionID, generation)
-	return results + messages, errors.Join(resultErr, messageErr)
+	return m.storedText.Sweep(ctx, sessionID, generation)
 }
 
 func (m *Service) sweepMessages(ctx context.Context, sessionID string, generation uint64) (int, error) {

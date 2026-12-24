@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
@@ -129,54 +130,40 @@ func writeEvidenceBody(ctx context.Context, q *db.Queries, dataDir, projectID st
 	return sha, nil
 }
 
-// RescreenEvidence applies the current policy to every recorded result of a
-// session and returns how many it rewrote. A result it could not rewrite stays
-// as it was, and the next call screens it again.
-func (ev *sqlEvidence) RescreenEvidence(ctx context.Context, sessionID string) (int, error) {
-	projectID, rows, err := ev.settledEvidence(ctx, sessionID)
-	if err != nil || len(rows) == 0 {
-		return 0, err
-	}
-	redact := textRedactorForStore(messageScreenContext(ctx, projectID, sessionID))
-	if redact == nil {
+// rescreenEvidence applies the current policy to every recorded result of a
+// session. A result it could not rewrite stays as it was.
+func (ev *sqlEvidence) rescreenEvidence(ctx context.Context, pass storedtext.Pass) (int, error) {
+	if pass.Redact == nil {
 		return 0, nil
 	}
+	rows, err := ev.core.queries.ListEvidenceRecords(ctx, pass.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return eachCopy(ctx, rows, func(row db.ListEvidenceRecordsRow) (bool, error) {
+		changed, err := ev.rescreenRecord(ctx, pass.SessionID, row, pass.Redact)
+		if err != nil {
+			err = fmt.Errorf("result %s: %w", row.Handle, err)
+		}
+		return changed, err
+	})
+}
+
+// eachCopy screens copies one by one and goes on after a failure.
+func eachCopy[T any](ctx context.Context, copies []T, screen func(T) (bool, error)) (int, error) {
 	rewritten := 0
 	var failed error
-	for _, row := range rows {
+	for _, stored := range copies {
 		if err := ctx.Err(); err != nil {
 			return rewritten, errors.Join(failed, err)
 		}
-		changed, err := ev.rescreenRecord(ctx, sessionID, row, redact)
-		if err != nil {
-			failed = errors.Join(failed, fmt.Errorf("result %s: %w", row.Handle, err))
-		}
+		changed, err := screen(stored)
+		failed = errors.Join(failed, err)
 		if changed {
 			rewritten++
 		}
 	}
-	if database, ok := ev.core.db.(*db.Store); ok && rewritten > 0 {
-		database.RequestWALTruncation()
-	}
 	return rewritten, failed
-}
-
-// settledEvidence lists a session's records from the writer. Results screen
-// themselves inside their own write transaction, so one committing now lands
-// before this list, and a later one is screened under the evidence held now.
-func (ev *sqlEvidence) settledEvidence(ctx context.Context, sessionID string) (string, []db.ListEvidenceRecordsRow, error) {
-	tx, err := ev.core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := ev.core.queries.WithTx(tx)
-	projectID, err := q.GetSessionProjectID(ctx, sessionID)
-	if err != nil {
-		return "", nil, err
-	}
-	rows, err := q.ListEvidenceRecords(ctx, sessionID)
-	return projectID, rows, err
 }
 
 func (ev *sqlEvidence) rescreenRecord(ctx context.Context, sessionID string, row db.ListEvidenceRecordsRow, redact func(string) string) (bool, error) {

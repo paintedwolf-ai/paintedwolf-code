@@ -249,6 +249,7 @@ func (m *Service) finishTurn(ctx context.Context, execution store.TurnExecution,
 		resp = nil
 		runErr = errors.Join(runErr, err)
 	}
+	go m.Transcript.SweepSettled(ctx, execution.Turn.SessionID)
 	outcome.Finish(resp, outcomeErr, source)
 	return resp, runErr
 }

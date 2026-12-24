@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -193,4 +195,26 @@ func appendSpillRef(refs []messageSpillRef, projectID, relPath string) []message
 		return refs
 	}
 	return append(refs, messageSpillRef{ProjectID: projectID, RelPath: relPath})
+}
+
+// rescreenOutputFiles screens the retained output files a session's messages
+// name. A mask is as long as what it covers, so line numbers and byte ranges
+// in other records stay right.
+func (s *sqlCore) rescreenOutputFiles(ctx context.Context, pass storedtext.Pass) (int, error) {
+	if pass.Blank == nil {
+		return 0, nil
+	}
+	files, err := s.queries.ListSessionOutputFiles(ctx, pass.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	return eachCopy(ctx, files, func(file db.ListSessionOutputFilesRow) (bool, error) {
+		release := bloblifecycle.AcquirePublication(s.dataDir)
+		defer release()
+		changed, err := tooloutput.RewriteSpill(ctx, project.HostDataDir(s.dataDir, file.ProjectID), file.RelPath, pass.Blank)
+		if err != nil {
+			err = fmt.Errorf("output file %s: %w", file.RelPath, err)
+		}
+		return changed, err
+	})
 }

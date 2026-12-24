@@ -2,13 +2,18 @@ package security
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
+	"github.com/lycaon/lycaon/internal/storedtext"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,6 +31,7 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 		return
 	}
 	service.SetRedactor(redact)
+	service.SetScreener(b.storedTextScreening(matcher))
 	capabilities := b.Capabilities()
 	if capabilities != nil {
 		service.SetSweepEvidence(capabilities.ScreeningValues)
@@ -46,11 +52,17 @@ func (b *Runtime) sweepManagedSecretTrees(ctx context.Context, projectID string)
 		slog.WarnContext(ctx, "could not refresh managed secret transcript screening", "error", err)
 		return
 	}
+	var owed []string
+	if service := b.transcript.Load(); service != nil && projectID == "" {
+		if owed, err = service.OwedSweeps(ctx); err != nil {
+			slog.WarnContext(ctx, "could not read owed secret sweeps", "error", err)
+		}
+	}
 	for _, row := range rows {
 		if row.ParentSessionID.Valid || (projectID != "" && row.ProjectID != projectID) {
 			continue
 		}
-		if len(b.Capabilities().DurableScreeningValues(row.ProjectID)) > 0 {
+		if slices.Contains(owed, row.ID) || len(b.Capabilities().DurableScreeningValues(row.ProjectID)) > 0 {
 			b.Harvest.Invalidate(row.ID)
 		}
 	}
@@ -58,4 +70,53 @@ func (b *Runtime) sweepManagedSecretTrees(ctx context.Context, projectID string)
 
 func storedTextRedactor(matcher *secretmatch.Matcher) sessionstore.TextRedactor {
 	return func(ctx context.Context) func(string) string { return llm.StorageTextRedactor(ctx, matcher) }
+}
+
+// storedTextScreening screens stored copies with the evidence of their session
+// and names that evidence, so a later pass can tell what was already done.
+func (b *Runtime) storedTextScreening(matcher *secretmatch.Matcher) storedtext.Screener {
+	return func(ctx context.Context, projectID, sessionID string) storedtext.Screening {
+		attribution := secretmatch.AskAttributionFrom(ctx)
+		attribution.ProjectID, attribution.SessionID = projectID, sessionID
+		ctx = secretmatch.WithAskAttribution(ctx, attribution)
+		// Named before use: a value learned in between is only screened early.
+		lasting, passing := b.namedEvidence(ctx, matcher, projectID)
+		return storedtext.Screening{
+			Redact: llm.StorageTextRedactor(ctx, matcher), Blank: llm.StorageTextBlanker(ctx, matcher),
+			Lasting: lasting, Passing: passing,
+		}
+	}
+}
+
+// namedEvidence digests the evidence that a restart restores apart from the
+// values only this process has seen. Text stored while a value was forgotten
+// was not screened against it.
+func (b *Runtime) namedEvidence(ctx context.Context, matcher *secretmatch.Matcher, projectID string) (lasting, passing string) {
+	kept := map[secretmatch.SecretFingerprint]bool{}
+	if capabilities := b.Capabilities(); capabilities != nil {
+		for _, value := range capabilities.DurableScreeningValues(projectID) {
+			kept[b.Fingerprinter.Fingerprint(value.Secret)] = true
+		}
+	}
+	for _, value := range b.Harvest.FileValues(projectID) {
+		kept[value.Fingerprint] = true
+	}
+	known, ignored := matcher.Evidence(ctx)
+	rules := matcher.CatalogVersion()
+	all := sha256.New()
+	_, _ = fmt.Fprintln(all, rules, ignored)
+	seen := 0
+	for _, fingerprint := range known {
+		if kept[fingerprint] {
+			_, _ = fmt.Fprintln(all, fingerprint)
+			continue
+		}
+		seen++
+	}
+	lasting = hex.EncodeToString(all.Sum(nil))
+	if seen == 0 {
+		return lasting, ""
+	}
+	_, _ = fmt.Fprintln(all, known)
+	return lasting, hex.EncodeToString(all.Sum(nil))
 }
