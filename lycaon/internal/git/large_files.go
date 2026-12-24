@@ -49,7 +49,7 @@ func bringLargeFiles(ctx context.Context, dir, remote, tree string, paths []stri
 		return err
 	}
 	if remote == "" {
-		if _, remote, _, err = branchUpstream(ctx, dir); err != nil {
+		if _, remote, _, err = currentUpstream(ctx, dir); err != nil {
 			return err
 		}
 		remote = cmp.Or(remote, "origin")
