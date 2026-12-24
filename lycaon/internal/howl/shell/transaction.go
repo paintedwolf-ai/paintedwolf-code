@@ -24,62 +24,90 @@ type mark struct {
 	deps     proof
 }
 
-func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
-	if !p.Persistent() {
-		auto := s.store.autocommit()
-		if auto {
-			if _, err := s.store.c.ExecContext(ctx, "BEGIN"); err != nil {
-				return false, err
-			}
-		}
-		return auto, s.store.pin(ctx)
-	}
-	if s.store.in.OperationID == "" {
-		return false, fail(Admission, "persistent SQL requires operation identity")
-	}
-	auto := s.store.autocommit()
-	if auto {
+// transact runs work in the program's transaction, or in one of its own that
+// ends with it. A later statement never runs in what a failed one left open.
+func (s *session) transact(ctx context.Context, work func(own bool) error) (err error) {
+	own := s.store.autocommit()
+	if own {
 		if _, err := s.store.c.ExecContext(ctx, "BEGIN"); err != nil {
-			return false, err
+			return err
 		}
+		defer func() {
+			if err != nil {
+				err = s.takeBack(ctx, err)
+			}
+		}()
 	}
 	if err := s.store.pin(ctx); err != nil {
-		return false, err
+		return err
+	}
+	if err := work(own); err != nil || !own {
+		return err
+	}
+	return s.finish(ctx, "COMMIT")
+}
+
+// takeBack ends the transaction of a statement that failed with cause. SQLite
+// has already ended it after some failures.
+func (s *session) takeBack(ctx context.Context, cause error) error {
+	if !s.store.autocommit() {
+		if _, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil {
+			return errors.Join(cause, err)
+		}
+	}
+	s.forget()
+	return cause
+}
+
+// forget drops what the host kept for a transaction that did not commit.
+func (s *session) forget() {
+	s.discard(0)
+	s.store.releaseWriter()
+	s.store.tx = transaction{}
+}
+
+// admitWrite prepares the open transaction for the writes of p.
+func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own bool) error {
+	if !p.Persistent() {
+		return nil
+	}
+	if s.store.in.OperationID == "" {
+		return fail(Admission, "persistent SQL requires operation identity")
 	}
 	w, err := s.admit(ctx, p, deps)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if auto {
+	if own {
 		if _, err := s.store.c.ExecContext(ctx, "COMMIT"); err != nil {
-			return false, err
+			return err
 		}
 	}
 	if err := s.store.acquireWriter(ctx); err != nil {
-		return false, err
+		return err
 	}
-	if auto {
+	if own {
 		if _, err := s.store.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-			return false, err
+			return err
 		}
 	}
 	if err := s.store.pin(ctx); err != nil {
-		return false, err
+		return err
 	}
 	if len(s.result.Commits) == 0 && !s.store.tx.dirty {
 		if err := s.checkDelivery(ctx); err != nil {
-			return false, err
+			return err
 		}
 	}
 	if w.Destructive {
 		if err := s.store.checkpoint(ctx, w); err != nil {
-			return false, err
+			return err
 		}
 	}
 	if p.Intent == "" {
 		s.store.tx.mark(deps)
 	}
-	return auto, nil
+	return nil
 }
 
 func (tx *transaction) mark(deps proof) {
@@ -195,9 +223,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
 	case "ROLLBACK":
-		s.discard(0)
-		s.store.releaseWriter()
-		*tx = transaction{}
+		s.forget()
 	case "BEGIN":
 	default:
 		return fmt.Errorf("unsupported control %s", strings.ToLower(p.Control))
