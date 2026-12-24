@@ -181,7 +181,7 @@ func TestCommandsReadAndExtendUnsavedTextAsItsSavedFile(t *testing.T) {
 func TestAFileShownByACommandCanBeEdited(t *testing.T) {
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(t, "limits", err)
-	for _, encoding := range []string{textfile.UTF8, textfile.UTF8BOM} {
+	for _, encoding := range testutil.SelfIdentifyingTextEncodings() {
 		for ending, text := range map[string]string{"lf": "one\ntwo\nthree", "crlf": "one\r\ntwo\r\nthree", "mixed": "one\r\ntwo\nthree"} {
 			for _, unsaved := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s-%s-unsaved=%v", encoding, ending, unsaved), func(t *testing.T) {
@@ -221,27 +221,126 @@ func TestAFileShownByACommandCanBeEdited(t *testing.T) {
 	}
 }
 
-// personTypesAfterOpen types once between two questions about one document.
-type personTypesAfterOpen struct {
+// interruptedDocuments lets a person act once after a named question.
+type interruptedDocuments struct {
 	editorDocumentsAdapter
+	after string
 	once  sync.Once
-	types func()
+	act   func()
 }
 
-func (p *personTypesAfterOpen) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
-	doc, ok, err := p.editorDocumentsAdapter.OpenDocument(ctx, projectID, branch, rootID, path)
-	p.once.Do(p.types)
+func (d *interruptedDocuments) answered(question string) {
+	if question == d.after {
+		d.once.Do(d.act)
+	}
+}
+
+func (d *interruptedDocuments) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	doc, ok, err := d.editorDocumentsAdapter.OpenDocument(ctx, projectID, branch, rootID, path)
+	d.answered("open")
 	return doc, ok, err
+}
+
+func (d *interruptedDocuments) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	file, err := d.editorDocumentsAdapter.DraftFile(ctx, projectID, documentID, revision)
+	d.answered("file")
+	return file, err
+}
+
+func (d *interruptedDocuments) RetainRevision(ctx context.Context, projectID, documentID string, revision int64) error {
+	err := d.editorDocumentsAdapter.RetainRevision(ctx, projectID, documentID, revision)
+	d.answered("retain")
+	return err
 }
 
 func TestACommandReadsTextTypedWhileItOpensTheFile(t *testing.T) {
 	f := newRevisionFixture(t, map[string]string{"a.txt": "one\r\ntwo\n"})
 	f.personReplaces(t, "a.txt", "two", "three")
-	f.tctx.Source.EditorDocuments = &personTypesAfterOpen{editorDocumentsAdapter: f.adapter, types: func() { f.personReplaces(t, "a.txt", "three", "four") }}
+	f.tctx.Source.EditorDocuments = &interruptedDocuments{editorDocumentsAdapter: f.adapter, after: "open", act: func() { f.personReplaces(t, "a.txt", "three", "four") }}
 	captured, err := f.revisions.CaptureBytes(t.Context(), f.tctx, "a.txt", 1<<20)
 	testutil.FailErr(t, "read while the person types", err)
 	defer captured.Close()
 	if string(captured.Bytes) != "one\r\nfour\n" || captured.Revision.ContentSHA256 != textfile.SHA256(captured.Bytes) {
 		t.Fatalf("read %q as %+v", captured.Bytes, captured.Revision)
+	}
+}
+
+func (f *revisionFixture) personSaves(t *testing.T, name string) {
+	t.Helper()
+	opened, err := f.service.Open(t.Context(), f.project, name, f.rootID, "", "window", nil)
+	testutil.FailErr(t, "open "+name, err)
+	_, err = f.service.Save(t.Context(), f.project, opened.ID, "window", uuid.NewString(), "", 0, opened.Revision)
+	testutil.FailErr(t, "save "+name, err)
+}
+
+// Whenever a person's save lands, an append is refused or adds its line, and no
+// other line changes its ending.
+func TestAnAppendAroundASaveKeepsTheOtherLines(t *testing.T) {
+	const held, added = "one\r\nTWO\nthree\r\n", "four\n"
+	for _, encoding := range testutil.SelfIdentifyingTextEncodings() {
+		for _, after := range []string{"open", "file", "retain"} {
+			t.Run(encoding+"-"+after, func(t *testing.T) {
+				f := newRevisionFixture(t, map[string]string{"a.txt": string(testutil.EncodeTextFixture(t, strings.Replace(held, "TWO", "two", 1), encoding))})
+				f.personReplaces(t, "a.txt", "two", "TWO")
+				destination, err := f.revisions.CaptureDestination(t.Context(), f.tctx, "a.txt")
+				testutil.FailErr(t, "capture", err)
+				saved := false
+				f.tctx.Source.EditorDocuments = &interruptedDocuments{editorDocumentsAdapter: f.adapter, after: after, act: func() { saved = true; f.personSaves(t, "a.txt") }}
+				whole, start := testutil.EncodeTextFixture(t, held+added, encoding), testutil.EncodeTextFixture(t, held, encoding)
+				_, err = f.write.Apply(t.Context(), native.WriteInput{Path: "a.txt", Exact: true, Append: true, Bytes: whole[len(start):],
+					Admission: native.WriteExecutionPinned, Destination: destination}, f.tctx)
+				want := whole
+				if err != nil {
+					requireRevisionConflict(t, err, toolcontract.DestinationRevision)
+					want = start
+				}
+				if got := f.disk(t, "a.txt"); !saved || got != string(want) {
+					t.Fatalf("saved=%v, the append ended with %v and the file holds %q, want %q", saved, err, got, want)
+				}
+			})
+		}
+	}
+}
+
+// A save after the agent read unsaved text does not take the read away.
+func TestAnEditFollowsTheSaveOfTheTextItRead(t *testing.T) {
+	f := newRevisionFixture(t, map[string]string{"a.txt": "one\r\ntwo\nthree\r\n"})
+	f.personReplaces(t, "a.txt", "two", "TWO")
+	read, _, err := f.adapter.OpenDocument(t.Context(), f.project.ID, f.project.SourceBranch, f.rootID, "a.txt")
+	testutil.FailErr(t, "read", err)
+	f.adapter.RememberAgentRead(f.project.ID, f.session, read)
+	f.personSaves(t, "a.txt")
+	_, err = f.write.Run(t.Context(), map[string]any{"path": "a.txt", "content": "one\nTWO\nthree\nfour\n"}, f.tctx)
+	testutil.FailErr(t, "edit", err)
+	if got := f.disk(t, "a.txt"); !strings.HasPrefix(got, "one\r\nTWO\nthree\r\nfour") {
+		t.Fatalf("a.txt holds %q", got)
+	}
+}
+
+// Unsaved text stays readable, with one line ending, whatever became of the
+// file that held its mixed ones.
+func TestUnsavedTextIsReadWhenItsFileIsGoneOrTooLarge(t *testing.T) {
+	for name, replace := range map[string]func(path string) error{
+		"gone": os.Remove,
+		"too large": func(path string) error {
+			return os.WriteFile(path, []byte(strings.Repeat("a", 5<<20)), 0o644)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRevisionFixture(t, map[string]string{"a.txt": "one\r\ntwo\nthree\r\n"})
+			f.personReplaces(t, "a.txt", "two", "TWO")
+			testutil.FailErr(t, "replace the file", replace(filepath.Join(f.root, "a.txt")))
+			doc, open, err := f.adapter.OpenDocument(t.Context(), f.project.ID, f.project.SourceBranch, f.rootID, "a.txt")
+			testutil.FailErr(t, "open", err)
+			if !open || doc.Text != "one\nTWO\nthree\n" || !(doc.Absent || doc.Diverged) {
+				t.Fatalf("open=%v document=%+v", open, doc)
+			}
+			captured, err := f.revisions.CaptureBytes(t.Context(), f.tctx, "a.txt", 1<<20)
+			testutil.FailErr(t, "read", err)
+			defer captured.Close()
+			if string(captured.Bytes) != "one\r\nTWO\r\nthree\r\n" {
+				t.Fatalf("read %q", captured.Bytes)
+			}
+		})
 	}
 }

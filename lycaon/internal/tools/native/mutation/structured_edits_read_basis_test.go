@@ -40,13 +40,9 @@ func (a testEditorAdapter) OpenDocument(ctx context.Context, projectID string, b
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	sha, err := a.service.DraftSHA256(ctx, d)
-	if err != nil {
-		return tools.EditorDocumentText{}, false, err
-	}
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256,
+		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
 		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
 	}, true, nil
 }
@@ -94,13 +90,9 @@ func (a testEditorAdapter) AgentReadBase(ctx context.Context, projectID, session
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
-	sha, err := a.service.DraftSHA256(ctx, d.Document)
-	if err != nil {
-		return tools.EditorDocumentText{}, err
-	}
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256,
+		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
 		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent,
 		ReadWhole: d.ReadWhole, ReadSpans: append([]documentcore.LineSpan(nil), d.ReadSpans...),
 	}, nil
@@ -120,9 +112,8 @@ func (a testEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID stri
 	}
 	out := make([]tools.EditorDocumentPreview, len(previews))
 	for i, p := range previews {
-		sha, _ := a.service.DraftSHA256(ctx, p.Before)
 		out[i] = tools.EditorDocumentPreview{
-			Before:      tools.EditorDocumentText{ID: p.Before.ID, Revision: p.Before.Revision, Text: p.Before.Draft, SHA256: sha},
+			Before:      tools.EditorDocumentText{ID: p.Before.ID, Revision: p.Before.Revision, Text: p.Before.Draft, SHA256: p.BeforeSHA256},
 			After:       p.After,
 			AfterSHA256: p.AfterSHA256,
 			BeforeBytes: p.BeforeBytes,
@@ -144,12 +135,11 @@ func (a testEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string,
 		}
 		return tools.EditorDocumentApplied{}, err
 	}
-	sha, _ := a.service.DraftSHA256(ctx, res.Document)
 	return tools.EditorDocumentApplied{
 		Saved: res.Saved, HeldVersionID: res.HeldVersionID, PublicationError: res.PublicationError,
 		Document: tools.EditorDocumentText{
 			ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path,
-			Revision: res.Document.Revision, Text: res.Document.Draft, SHA256: sha, BaseSHA256: res.Document.BaseSHA256,
+			Revision: res.Document.Revision, Text: res.Document.Draft, BaseSHA256: res.Document.BaseSHA256,
 			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty, Diverged: res.Document.Diverged, Absent: res.Document.Absent,
 		},
 	}, nil

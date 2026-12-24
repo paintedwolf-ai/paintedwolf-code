@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -72,20 +70,6 @@ func (e ExecutionRevisions) captureDocument(ctx context.Context, tctx tools.Tool
 		return nil, revision, nil, false, err
 	}
 	return encoded, revision, release, true, nil
-}
-
-// draftFile is the file a save of doc writes; pinned names the capture that
-// conflicts when the document has moved on.
-func draftFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, doc *tools.EditorDocumentText, pinned toolcontract.ExecutionRevision) ([]byte, error) {
-	documents, _, ok := sourceview.DocumentsFor(tctx, resolved)
-	if !ok {
-		return nil, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
-	}
-	file, err := documents.DraftFile(ctx, tctx.Identity.ProjectID, doc.ID, doc.Revision)
-	if errors.Is(err, tools.ErrEditorDocumentMoved) {
-		return nil, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: pinned, Cause: err}
-	}
-	return file.Bytes, err
 }
 
 func divergedConflict(resolved projectpaths.Resolved, revision toolcontract.ExecutionRevision, doc *tools.EditorDocumentText) *ExecutionRevisionConflict {

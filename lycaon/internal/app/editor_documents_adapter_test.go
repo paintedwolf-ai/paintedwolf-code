@@ -71,7 +71,7 @@ func TestEditorDocumentsAdapterServesAndLandsDocuments(t *testing.T) {
 		SessionID: "chat", Turn: 2, ToolCallID: "call", ToolName: "edit",
 	})
 	testutil.FailErr(t, "apply", err)
-	if !applied.Saved || applied.Document.Dirty || applied.Document.Text != "typed agent\n" || applied.Document.SHA256 == doc.SHA256 {
+	if !applied.Saved || applied.Document.Dirty || applied.Document.Text != "typed agent\n" {
 		t.Fatalf("applied = %+v", applied)
 	}
 	raw, err := os.ReadFile(filepath.Join(p.Roots[0].Path, "a.txt"))

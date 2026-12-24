@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/summarize"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -83,8 +81,7 @@ func rememberSummaryReads(ctx context.Context, tctx tools.ToolContext, windows [
 		if err != nil || !open {
 			continue
 		}
-		lines := toolkit.SplitLines(doc.Text)
-		if window.EndLine != len(lines) || window.Body != hostmarker.FormatNumberedLines(lines, 1) {
+		if !tools.MatchesWholeDocumentWindow(ctx, documents, tctx.Identity.ProjectID, doc, window.StartLine, window.EndLine, window.Body) {
 			continue
 		}
 		documents.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, doc)

@@ -21,27 +21,13 @@ func (s *Service) documentFileText(ctx context.Context, d *Document, draft strin
 	return fileText{content: content, encoding: d.Encoding, eol: d.EOL}, err
 }
 
-// draftFileText is the text a save of d writes. Once the file that held its
-// mixed line endings changed or is gone, the text has the document's one ending.
+// draftFileText is the text a save of d writes. A file that changed or is gone
+// no longer holds the mixed line endings, so d keeps its text with one ending.
 func (s *Service) draftFileText(ctx context.Context, d *Document) (fileText, error) {
-	file, err := s.documentFileText(ctx, d, d.Draft, nil)
-	if errors.Is(err, projectsource.ErrSourceWriteConflict) {
-		file.content, err = textfile.SerializeEOL(d.Draft, d.EOL), nil
+	if d.Diverged || d.Absent {
+		return fileText{content: textfile.SerializeEOL(d.Draft, d.EOL), encoding: d.Encoding, eol: d.EOL}, nil
 	}
-	return file, err
-}
-
-// DraftSHA256 hashes the file a save of d writes, or reuses the clean file's hash.
-func (a *AgentService) DraftSHA256(ctx context.Context, d *Document) (string, error) {
-	if !d.Dirty {
-		return d.BaseSHA256, nil
-	}
-	file, err := a.s.draftFileText(ctx, d)
-	if err != nil {
-		return "", err
-	}
-	raw, err := file.bytes()
-	return textfile.SHA256(raw), err
+	return s.documentFileText(ctx, d, d.Draft, nil)
 }
 
 // DraftFile is a document with the file a save of it writes. Content is the
@@ -53,6 +39,7 @@ type DraftFile struct {
 }
 
 // DraftFile reads one revision and its file together. Zero is the present one.
+// An earlier one conflicts once the file with its mixed line endings is replaced.
 func (a *AgentService) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (*DraftFile, error) {
 	s := a.s
 	s.ops.RLock()
@@ -69,6 +56,9 @@ func (a *AgentService) DraftFile(ctx context.Context, projectID, documentID stri
 		}
 	}
 	file, err := s.draftFileText(ctx, d)
+	if errors.Is(err, projectsource.ErrSourceWriteConflict) {
+		return nil, ErrRevisionConflict
+	}
 	if err != nil {
 		return nil, err
 	}

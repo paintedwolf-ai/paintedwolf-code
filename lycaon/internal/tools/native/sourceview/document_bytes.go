@@ -17,34 +17,42 @@ func OpenDocument(ctx context.Context, tctx tools.ToolContext, resolved projectp
 	return openDocument(ctx, tctx, resolved)
 }
 
-// OpenPinnedDocument captures and pins a revision under the program's read lock.
-func OpenPinnedDocument(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDocumentText, bool, error) {
+// openPinnedFile captures and pins a revision under the program's read lock.
+// Unsaved text comes with the file its save writes.
+func openPinnedFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDraftFile, bool, error) {
 	defer tools.ReadingDrafts(ctx)()
-	doc, open, err := openDocument(ctx, tctx, resolved)
+	file, open, err := openFile(ctx, tctx, resolved)
 	if err == nil && open {
-		tools.PinDraft(ctx, doc.ID, doc.Revision)
+		tools.PinDraft(ctx, file.Document.ID, file.Document.Revision)
 	}
-	return doc, open, err
+	return file, open, err
 }
 
 // OpenPinnedDraft captures and pins an unsaved revision with the file its save
 // writes, under the program's read lock. A document without one is not open.
 func OpenPinnedDraft(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDraftFile, bool, error) {
 	defer tools.ReadingDrafts(ctx)()
+	file, open, err := openFile(ctx, tctx, resolved)
+	if err != nil || !open || !file.Document.Dirty {
+		return tools.EditorDraftFile{}, false, err
+	}
+	tools.PinDraft(ctx, file.Document.ID, file.Document.Revision)
+	return file, true, nil
+}
+
+// openFile takes unsaved text and its file from one answer, so typing or a
+// save in between cannot separate them.
+func openFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDraftFile, bool, error) {
 	doc, open, err := openDocument(ctx, tctx, resolved)
 	if err != nil || !open || !doc.Dirty {
-		return tools.EditorDraftFile{}, false, err
+		return tools.EditorDraftFile{Document: doc}, open, err
 	}
 	documents, _, ok := DocumentsFor(tctx, resolved)
 	if !ok {
 		return tools.EditorDraftFile{}, false, nil
 	}
 	file, err := documents.DraftFile(ctx, tctx.Identity.ProjectID, doc.ID, 0)
-	if err != nil || !file.Document.Dirty {
-		return tools.EditorDraftFile{}, false, err
-	}
-	tools.PinDraft(ctx, file.Document.ID, file.Document.Revision)
-	return file, true, nil
+	return file, err == nil, err
 }
 
 func openDocument(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (tools.EditorDocumentText, bool, error) {

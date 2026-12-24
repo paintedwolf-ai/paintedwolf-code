@@ -458,3 +458,33 @@ func TestLargeRewriteOfMixedEndingsStaysReadable(t *testing.T) {
 		t.Fatal("the rewrite was read as another file than its save wrote")
 	}
 }
+
+// The line endings of a mixed file are only in the file, so an earlier revision
+// has no file of its own once a save replaced that one.
+func TestRetainedRevisionHasNoOtherFileThanItsSaveWrote(t *testing.T) {
+	for name, content := range map[string]string{"lf": "one\ntwo\n", "crlf": "one\r\ntwo\r\n", "mixed": "one\r\ntwo\n"} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": content})
+			opened := f.open(t, "a.txt")
+			d, err := f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+				Content:         "one\nTWO\n", EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+			testutil.FailErr(t, "type", err)
+			_, err = f.service.Pin(t.Context(), f.project.ID, d.ID, d.Revision)
+			testutil.FailErr(t, "retain", err)
+			_, err = f.service.Save(t.Context(), f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
+			testutil.FailErr(t, "save", err)
+			file, err := f.service.DraftFile(t.Context(), f.project.ID, d.ID, d.Revision)
+			if name == "mixed" {
+				if !errors.Is(err, ErrRevisionConflict) {
+					t.Fatalf("the revision before the save: %v", err)
+				}
+				return
+			}
+			testutil.FailErr(t, "the revision before the save", err)
+			if string(file.Bytes) != f.disk(t, "a.txt") {
+				t.Fatalf("read as %q", file.Bytes)
+			}
+		})
+	}
+}

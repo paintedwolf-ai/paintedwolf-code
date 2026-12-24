@@ -65,7 +65,8 @@ type EditorDocumentText struct {
 	// Text is the LF-normalized draft.
 	Text string
 	// SHA256 identifies the bytes a save of this draft writes; for a clean
-	// document it is the saved file's hash.
+	// document it is the saved file's hash. Only an opened or previewed
+	// document has it.
 	SHA256 string
 	// BaseSHA256 is the published file the document sits on; empty when absent.
 	BaseSHA256 string
