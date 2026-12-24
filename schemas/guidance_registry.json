@@ -654,6 +654,12 @@
       "emit": "guard:tool",
       "summary": "This review has no recorded assignment subject."
     },
+    "COMPLETE_LEG_ROUND_DELIVERED": {
+      "branch_instruction": "Leave the accepted result as it is.",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "This round has already delivered its result."
+    },
     "COMPLETE_LEG_STATUS_REQUIRED": {
       "branch_instruction": "Correct the report shape and actual status, then resubmit.",
       "category": "recoverable",

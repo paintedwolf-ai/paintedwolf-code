@@ -935,23 +935,6 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
-const lastFailedWorkerAcceptedReport = `-- name: LastFailedWorkerAcceptedReport :one
-SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance
-FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
-WHERE w.id = ?1 AND m.role = 'tool'
-  AND json_extract(m.tool_result_json, '$.tool') = 'complete_leg'
-  AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
-  AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
-ORDER BY m.ord DESC LIMIT 1
-`
-
-func (q *Queries) LastFailedWorkerAcceptedReport(ctx context.Context, jobID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, lastFailedWorkerAcceptedReport, jobID)
-	var acceptance string
-	err := row.Scan(&acceptance)
-	return acceptance, err
-}
-
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE

@@ -2809,6 +2809,15 @@ type WorkerDecisions struct {
 	CreatedAt      string `json:"created_at"`
 }
 
+type WorkerDeliveries struct {
+	JobID            string `json:"job_id"`
+	ReportJson       string `json:"report_json"`
+	ToolCallID       string `json:"tool_call_id"`
+	SourceRevision   string `json:"source_revision"`
+	SourceRootDigest string `json:"source_root_digest"`
+	AcceptedAt       string `json:"accepted_at"`
+}
+
 type WorkerDependencies struct {
 	WorkerID         string         `json:"worker_id"`
 	DependencyKey    string         `json:"dependency_key"`

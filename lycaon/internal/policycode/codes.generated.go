@@ -125,6 +125,7 @@ var (
 	CompleteLegCoverageInvalid                  = Code{"COMPLETE_LEG_COVERAGE_INVALID", api.ToolResultUiVisibilityBenign}
 	CompleteLegResultNotEarlier                 = Code{"COMPLETE_LEG_RESULT_NOT_EARLIER", api.ToolResultUiVisibilityBenign}
 	CompleteLegReviewAssignmentMissing          = Code{"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign}
+	CompleteLegRoundDelivered                   = Code{"COMPLETE_LEG_ROUND_DELIVERED", api.ToolResultUiVisibilityBenign}
 	CompleteLegStatusRequired                   = Code{"COMPLETE_LEG_STATUS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	ContentApplyRejected                        = Code{"CONTENT_APPLY_REJECTED", api.ToolResultUiVisibilityBenign}
 	CoordinatorApprovalSealFailed               = Code{"COORDINATOR_APPROVAL_SEAL_FAILED", api.ToolResultUiVisibilityNormal}

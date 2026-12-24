@@ -12,6 +12,7 @@ const (
 	Costs                 Name = "costs"
 	Coverage              Name = "coverage"
 	DecisionDetails       Name = "decision_details"
+	Deliveries            Name = "deliveries"
 	Diagnostics           Name = "diagnostics"
 	Elapsed               Name = "elapsed"
 	EndpointReadiness     Name = "endpoint_readiness"
@@ -75,6 +76,7 @@ var compiled = []Relation{
 	{Name: Costs, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"part", "estimated_nano_usd", "prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "cache_savings_nano_usd", "cache_unpriced_tokens", "task_count", "estimate_coverage", "unpriced_tokens", "unknown_calls", "unknown_charged_calls", "host_measured_tokens"}, Arguments: nil, Write: nil},
 	{Name: Coverage, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"relation", "reason", "subject", "count"}, Arguments: nil, Write: nil},
 	{Name: DecisionDetails, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"question", "options"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"id", "question", "options", "blocker_class", "artifact_ids", "retry_of"}, Arguments: nil, Write: nil},
+	{Name: Deliveries, Database: "records", Kind: "coordination", Owner: "workers", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"summary", "suggested_next_task", "objectives_met", "remaining_risk", "findings", "coverage_gaps"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"task_id", "leg_status", "summary", "findings", "coverage_gaps", "coverage_review", "verification", "cited_urls", "cited_results", "objectives_met", "remaining_risk", "suggested_next_task", "delivered_at"}, Arguments: nil, Write: &WriteSpec{Columns: map[string]WriteColumnSpec{"cited_results": {Authority: "agent", Shape: "json"}, "cited_urls": {Authority: "agent", Shape: "json"}, "coverage_gaps": {Authority: "agent", Shape: "json"}, "coverage_review": {Authority: "agent", Shape: "json"}, "delivered_at": {Authority: "host", Shape: ""}, "findings": {Authority: "agent", Shape: "json"}, "leg_status": {Authority: "agent", Shape: ""}, "objectives_met": {Authority: "agent", Shape: "json"}, "remaining_risk": {Authority: "agent", Shape: "json"}, "suggested_next_task": {Authority: "agent", Shape: ""}, "summary": {Authority: "agent", Shape: ""}, "task_id": {Authority: "host", Shape: ""}, "verification": {Authority: "agent", Shape: "json"}}, OwnRows: true, Operations: []WriteOperation{{ID: "deliveries.insert", Owner: []WriteOwnerRule{{Role: "worker_leg", RequiredColumns: nil, HostColumns: nil, ForbiddenColumns: nil}}, Forms: []WriteFormSpec{{Kind: "insert", Columns: nil}}, Discriminator: nil, Settles: "invocation_end", Service: "github.com/lycaon/lycaon/internal/session/workerdeliveries.(*Rows).Apply", Effect: "host_state", Ask: "allowed", StableKey: []string{"task_id"}, IDColumn: "", Defaults: nil, PermanentRows: true, ImmutableRows: true, ReadBackStagedOnly: false, OpensNewRound: false, ReleasedTools: []string{"complete_leg"}}}}},
 	{Name: Diagnostics, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"reason", "stage", "relation", "lang", "path", "line", "col", "entity_id", "detail"}, Arguments: nil, Write: nil},
 	{Name: Elapsed, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"ms"}, Arguments: nil, Write: nil},
 	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil, Write: nil},
@@ -226,6 +228,30 @@ func (r DecisionDetailsRow) values() []any {
 	return []any{r.Id, r.Question, text(r.Options), text(r.BlockerClass), text(r.ArtifactIds), text(r.RetryOf)}
 }
 func (r DecisionDetailsRow) isUntrusted() bool { return r.RowUntrusted }
+
+// DeliveriesRow is one row of deliveries.
+type DeliveriesRow struct {
+	TaskId            string
+	LegStatus         string
+	Summary           string
+	Findings          *string
+	CoverageGaps      *string
+	CoverageReview    *string
+	Verification      *string
+	CitedUrls         *string
+	CitedResults      *string
+	ObjectivesMet     *string
+	RemainingRisk     *string
+	SuggestedNextTask *string
+	DeliveredAt       string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r DeliveriesRow) values() []any {
+	return []any{r.TaskId, r.LegStatus, r.Summary, text(r.Findings), text(r.CoverageGaps), text(r.CoverageReview), text(r.Verification), text(r.CitedUrls), text(r.CitedResults), text(r.ObjectivesMet), text(r.RemainingRisk), text(r.SuggestedNextTask), r.DeliveredAt}
+}
+func (r DeliveriesRow) isUntrusted() bool { return r.RowUntrusted }
 
 // DiagnosticsRow is one row of diagnostics.
 type DiagnosticsRow struct {
@@ -1311,6 +1337,7 @@ type Readers struct {
 	Costs                 func(context.Context, Request) ([]CostsRow, []Incomplete, error)
 	Coverage              func(context.Context, Request) ([]CoverageRow, []Incomplete, error)
 	DecisionDetails       func(context.Context, Request) ([]DecisionDetailsRow, []Incomplete, error)
+	Deliveries            func(context.Context, Request) ([]DeliveriesRow, []Incomplete, error)
 	Diagnostics           func(context.Context, Request) ([]DiagnosticsRow, []Incomplete, error)
 	Elapsed               func(context.Context, Request) ([]ElapsedRow, []Incomplete, error)
 	EndpointReadiness     func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
@@ -1381,6 +1408,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(Coverage, r.Coverage)
 	case DecisionDetails:
 		return adapt(DecisionDetails, r.DecisionDetails)
+	case Deliveries:
+		return adapt(Deliveries, r.Deliveries)
 	case Diagnostics:
 		return adapt(Diagnostics, r.Diagnostics)
 	case Elapsed:
