@@ -228,6 +228,9 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		"round": true, "has_brief": true, "instruction_count": true,
 		"workspace": true, "prior_change": true, "earlier_results": true,
 	}
+	// Every render also carries the facts about its reader.
+	reader, err := prompts.BuildReaderFactVocabulary(nil)
+	testutil.FailErr(t, "reader facts", err)
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)
 	for _, e := range entries {
@@ -248,7 +251,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 				v == "issue" || v == "offender" || v == "target" || v == "id" || v == "include" || v == "endif" || v == "endfor" || v == "elif" || v == "else" {
 				continue
 			}
-			if !allowed[v] {
+			if _, _, isReader := reader.ResolveReference(v); !allowed[v] && !isReader {
 				t.Errorf("%s references {{ %s }} not in Envelope/live allowlist", name, v)
 			}
 		}
