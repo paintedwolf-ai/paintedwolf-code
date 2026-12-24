@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -325,42 +326,30 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 
 func recordReadColumns(p *admit.Plan) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
-	for o, cols := range p.Reads {
-		if _, ok := recordrelations.Lookup(o.Name); !ok {
-			continue
+	for o := range p.Records {
+		if out[o.Name] == nil {
+			out[o.Name] = map[string]bool{}
 		}
-		dst := out[o.Name]
-		if dst == nil {
-			dst = map[string]bool{}
-			out[o.Name] = dst
-		}
-		for c := range cols {
-			dst[c] = true
-		}
+		maps.Copy(out[o.Name], p.Reads[o])
 	}
 	return out
 }
 
+// nonPersistableRelations names the host relations whose rows may not be saved
+// that p reads itself or through the lineage of saved work.
 func nonPersistableRelations(p *admit.Plan, deps proof) []string {
 	seen := map[string]bool{}
-	var out []string
-	add := func(name string) {
-		if seen[name] {
-			return
+	for _, rel := range p.Records {
+		if !rel.Persistable {
+			seen[string(rel.Name)] = true
 		}
-		if rel, ok := recordrelations.Lookup(name); ok && !rel.Persistable {
-			seen[name] = true
-			out = append(out, string(rel.Name))
-		}
-	}
-	for o := range p.Reads {
-		add(o.Name)
 	}
 	for _, src := range deps {
-		add(src.Relation)
+		if rel, ok := recordrelations.Lookup(src.Relation); ok && !rel.Persistable {
+			seen[string(rel.Name)] = true
+		}
 	}
-	slices.Sort(out)
-	return out
+	return slices.Sorted(maps.Keys(seen))
 }
 
 func persistentTarget(p *admit.Plan) string {
