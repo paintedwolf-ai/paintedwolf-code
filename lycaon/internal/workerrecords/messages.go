@@ -56,6 +56,8 @@ type Message struct {
 	NeedsReply    bool       `json:"needs_reply"`
 	ReplyState    ReplyState `json:"reply_state,omitempty"`
 	CreatedAt     string     `json:"created_at"`
+	// Kind tells an instruction, which directs the worker, from a note.
+	Kind api.WorkerMessageKind `json:"kind"`
 }
 
 // ReplyTarget is the message a delivered line names as the one it answers, or
@@ -72,6 +74,7 @@ func messageFromRow(m db.WorkerMessages) Message {
 		ID: m.ID, WorkerID: m.WorkerID, Seq: m.Seq, SenderRole: Role(m.SenderRole), SenderID: m.SenderID,
 		RecipientRole: Role(m.RecipientRole), RoundOrdinal: m.RoundOrdinal.Int64, Body: m.Body,
 		ArtifactRef: m.ArtifactRef, NeedsReply: m.NeedsReply == 1, CreatedAt: m.CreatedAt,
+		Kind: api.WorkerMessageKind(m.Kind),
 	}
 }
 
@@ -80,11 +83,17 @@ func messageFromRow(m db.WorkerMessages) Message {
 // non-empty on a coordinator instruction, the worker's charter updates in the
 // same transaction as the message.
 type MessageSpec struct {
+	// ID is the message's identity when its caller already gave it one.
+	ID          string  `json:"id,omitempty"`
 	Body        string  `json:"body,omitempty"`
 	ArtifactRef string  `json:"artifact_ref,omitempty"`
 	ReplyTo     []int64 `json:"reply_to,omitempty"`
 	NeedsReply  bool    `json:"needs_reply,omitempty"`
 	Goal        string  `json:"goal,omitempty"`
+	// Note sends a coordinator's message as information. It directs nothing, so
+	// it needs no running round and carries no goal and no reply request. What a
+	// worker sends is always a note.
+	Note bool `json:"note,omitempty"`
 	// Observed is the round the sender last saw. When set, the send is refused
 	// unless settlement alone led from it to the live round. It is a
 	// precondition, not part of the message's identity.
@@ -101,8 +110,9 @@ type MessageReceipt struct {
 }
 
 // AppendMessage stores a message on a worker. The coordinator's session
-// writes to the worker; the worker's child session writes to its coordinator,
-// from its unsettled round.
+// writes to the worker, an instruction only while a round runs and a note
+// whenever the worker is open. The worker's child session writes notes to its
+// coordinator.
 func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID string, spec MessageSpec) (MessageReceipt, error) {
 	spec.ArtifactRef = strings.TrimSpace(spec.ArtifactRef)
 	spec.Goal = strings.TrimSpace(spec.Goal)
@@ -125,12 +135,21 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if spec.Goal != "" && sd != sideCoordinator {
 			return MessageReceipt{}, ErrCoordinatorOnly
 		}
+		kind := api.WorkerMessageKindNote
+		if sd == sideCoordinator {
+			if spec.Note && (spec.Goal != "" || spec.NeedsReply) {
+				return MessageReceipt{}, ErrInvalidMessage
+			}
+			if !spec.Note {
+				kind = api.WorkerMessageKindInstruction
+			}
+		}
 		if err := checkObservedRound(ctx, q, w.ID, spec.Observed); err != nil {
 			return MessageReceipt{}, err
 		}
-		// Every message belongs to the round it was sent during. A coordinator
-		// instructs a running round here; a stopped worker starts one with
-		// AdmitRound instead.
+		// A message belongs to the round it was sent during, if one ran. A
+		// coordinator instructs a running round here; a stopped worker starts one
+		// with AdmitRound instead.
 		recipient := RoleWorker
 		framedName := ""
 		var round sql.NullInt64
@@ -142,7 +161,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			jobID = r.JobID
 		case !db.IsNoRows(err):
 			return MessageReceipt{}, err
-		case sd == sideCoordinator:
+		case kind == api.WorkerMessageKindInstruction:
 			return MessageReceipt{}, ErrNoRunningRound
 		}
 		if sd == sideWorker {
@@ -174,7 +193,10 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return MessageReceipt{}, err
 		}
-		id := uuid.Must(uuid.NewV7()).String()
+		id := spec.ID
+		if id == "" {
+			id = uuid.Must(uuid.NewV7()).String()
+		}
 		needs := int64(0)
 		if spec.NeedsReply {
 			needs = 1
@@ -182,7 +204,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
 			ID: id, WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(recipient), RoundOrdinal: round, Body: spec.Body, ArtifactRef: spec.ArtifactRef,
-			NeedsReply: needs, OperationID: op.ID, CreatedAt: now,
+			NeedsReply: needs, OperationID: op.ID, CreatedAt: now, Kind: string(kind),
 		}); err != nil {
 			return MessageReceipt{}, err
 		}

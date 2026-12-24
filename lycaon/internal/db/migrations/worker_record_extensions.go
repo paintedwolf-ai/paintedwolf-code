@@ -17,6 +17,8 @@ var (
 	workerReplyRequestsSQL []byte
 	//go:embed worker_assignment_state.sql
 	workerAssignmentStateSQL []byte
+	//go:embed worker_message_kind.sql
+	workerMessageKindSQL []byte
 )
 
 // WorkerRoundBrief records each worker round's brief. Existing rounds keep an
@@ -44,3 +46,6 @@ func WorkerReplyRequests() Part { return sqlPart(workerReplyRequestsSQL, 0) }
 // each worker's assignment readiness inputs once for all queue and notice
 // readers.
 func WorkerAssignmentState() Part { return sqlPart(workerAssignmentStateSQL, 0) }
+
+// WorkerMessageKind tells an instruction to a worker from a note.
+func WorkerMessageKind() Part { return sqlPart(workerMessageKindSQL, 0) }

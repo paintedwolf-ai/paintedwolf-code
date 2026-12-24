@@ -282,6 +282,7 @@ type workerHistoryRound struct {
 type workerHistoryMessage struct {
 	Seq        int64                    `json:"seq"`
 	From       string                   `json:"from"`
+	Kind       api.WorkerMessageKind    `json:"kind"`
 	Round      int64                    `json:"round"`
 	Text       string                   `json:"text"`
 	NeedsReply bool                     `json:"needs_reply,omitempty"`
@@ -339,7 +340,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		messages := make([]workerHistoryMessage, 0, len(page.Messages))
 		for _, m := range page.Messages {
-			row := workerHistoryMessage{Seq: m.Seq, From: string(m.SenderRole), Round: m.RoundOrdinal, Text: m.Body}
+			row := workerHistoryMessage{Seq: m.Seq, From: string(m.SenderRole), Kind: m.Kind, Round: m.RoundOrdinal, Text: m.Body}
 			if m.NeedsReply {
 				row.NeedsReply = true
 			}

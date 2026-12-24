@@ -212,7 +212,7 @@ const (
 	// AskReadScope admits a row that the service proves read-only when it
 	// prepares the request.
 	AskReadScope AskRule = "read_scope"
-	// AskAllowed admits every row, because the operation only ends work.
+	// AskAllowed admits every row, because the operation starts no work.
 	AskAllowed AskRule = "allowed"
 )
 

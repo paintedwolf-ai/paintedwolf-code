@@ -21,8 +21,8 @@ export function workerRoundJoin(input: {
     const id = round.worker_id.trim();
     if (id) roundByJob.set(id, round);
   }
-  const bodyBySeq = new Map<number, string>();
-  for (const message of input.messages) bodyBySeq.set(message.seq, message.body);
+  const messageBySeq = new Map<number, WorkerHistoryMessage>();
+  for (const message of input.messages) messageBySeq.set(message.seq, message);
 
   const instruction = (round: WorkerHistoryRound): string | undefined => {
     const first = round.instruction_first_seq;
@@ -30,10 +30,11 @@ export function workerRoundJoin(input: {
     if (first == null || last == null) return undefined;
     const parts: string[] = [];
     for (let seq = first; seq <= last; seq++) {
-      const body = bodyBySeq.get(seq);
+      const message = messageBySeq.get(seq);
       // A range whose messages have not loaded yet resolves once they arrive.
-      if (body === undefined) return undefined;
-      if (body.trim()) parts.push(body.trim());
+      if (!message) return undefined;
+      // Notes sent between two instructions are no part of the assignment.
+      if (message.kind === "instruction" && message.body.trim()) parts.push(message.body.trim());
     }
     return parts.join("\n\n");
   };

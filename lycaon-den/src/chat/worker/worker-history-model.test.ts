@@ -69,6 +69,7 @@ describe("worker-history-model", () => {
         {
           seq: 3,
           sender_role: "coordinator",
+          kind: "instruction",
           body: "updated",
           read: false,
           read_state: "unread",
@@ -79,6 +80,7 @@ describe("worker-history-model", () => {
         {
           seq: 1,
           sender_role: "worker",
+          kind: "note",
           body: "question",
           read: true,
           read_state: "read",
@@ -90,6 +92,7 @@ describe("worker-history-model", () => {
         {
           seq: 3,
           sender_role: "coordinator",
+          kind: "instruction",
           body: "updated",
           read: true,
           read_state: "read",

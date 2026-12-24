@@ -34,6 +34,7 @@ type readStateMessage struct {
 	round         int64
 	needsReply    bool
 	answered      bool
+	kind          api.WorkerMessageKind
 }
 
 func (m readStateMessage) state() string {
@@ -175,10 +176,13 @@ func (w *readStateWorld) send(worker *readStateWorker, seqs []int64) {
 	w.t.Helper()
 	toCoordinator := w.rng.IntN(2) == 0
 	spec := workerrecords.MessageSpec{Body: fmt.Sprintf("message %d", w.step), NeedsReply: toCoordinator && w.rng.IntN(2) == 0}
-	sender := w.coord
+	sender, kind := w.coord, api.WorkerMessageKindNote
 	if toCoordinator {
 		sender = worker.actor
 	} else {
+		if spec.Note = w.rng.IntN(2) == 0; !spec.Note {
+			kind = api.WorkerMessageKindInstruction
+		}
 		for _, seq := range seqs {
 			if m := worker.sent[seq]; m.toCoordinator && m.needsReply && !m.answered {
 				spec.ReplyTo = []int64{seq}
@@ -189,7 +193,7 @@ func (w *readStateWorld) send(worker *readStateWorker, seqs []int64) {
 	}
 	sent, err := w.store.AppendMessage(w.t.Context(), sender, workerrecords.Op{ID: fmt.Sprintf("send-%d", w.step)}, worker.id, spec)
 	testutil.FailErr(w.t, "send", err)
-	worker.sent[sent.Seq] = &readStateMessage{toCoordinator: toCoordinator, round: int64(worker.jobs), needsReply: spec.NeedsReply}
+	worker.sent[sent.Seq] = &readStateMessage{toCoordinator: toCoordinator, round: int64(worker.jobs), needsReply: spec.NeedsReply, kind: kind}
 }
 
 func (w *readStateWorld) recipient(worker *readStateWorker, seq int64) workerrecords.Actor {
@@ -291,6 +295,9 @@ func (w *readStateWorld) checkRow(name string, row recordrelations.WorkerRoundsR
 	}
 	if outstanding {
 		wantUnread = 1
+	}
+	if row.Kind != string(m.kind) || opened != 0 && m.kind == api.WorkerMessageKindNote {
+		w.t.Fatalf("step %d %s: kind=%s opened=%d, want kind %s and no note opened", w.step, name, row.Kind, opened, m.kind)
 	}
 	if row.ReadState != m.state() || gotRead != m.readAt || gotOpened != opened || row.Unread != wantUnread {
 		w.t.Fatalf("step %d %s: state=%s read_at=%q opened=%d unread=%d, want %s %q %d %d",

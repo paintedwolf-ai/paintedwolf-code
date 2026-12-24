@@ -12,15 +12,16 @@ const charter = "Goal:\nShip the charter\n\nDone when:\n- Tests pass";
 const rounds: WorkerHistoryRound[] = [
   { ordinal: 1, worker_id: "job-1", brief: charter, created_at: AT,
     worker_summary: { worker_id: "job-1", agent_type: "implement", status: "complete", envelope: "", grounding: grounding("r1") } },
-  { ordinal: 2, worker_id: "job-2", brief: "Replaced charter", instruction_first_seq: 2, instruction_last_seq: 3, created_at: AT,
+  { ordinal: 2, worker_id: "job-2", brief: "Replaced charter", instruction_first_seq: 2, instruction_last_seq: 5, created_at: AT,
     worker_summary: { worker_id: "job-2", agent_type: "implement", status: "complete", envelope: "", grounding: grounding("r2") } },
-  { ordinal: 3, worker_id: "job-3", brief: "Replaced charter", instruction_first_seq: 5, instruction_last_seq: 5, created_at: AT },
+  { ordinal: 3, worker_id: "job-3", brief: "Replaced charter", instruction_first_seq: 6, instruction_last_seq: 6, created_at: AT },
 ];
 const messages: WorkerHistoryMessage[] = [
-  { seq: 1, sender_role: "worker", body: "A note", read: true, read_state: "read", read_at: AT, created_at: AT },
-  { seq: 2, sender_role: "coordinator", round_ordinal: 2, body: "Second round", read: true, read_state: "read", read_at: AT, created_at: AT },
-  { seq: 3, sender_role: "coordinator", round_ordinal: 2, body: "and its follow-up", read: true, read_state: "read", read_at: AT, created_at: AT },
-  { seq: 4, sender_role: "worker", body: "Another note", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 1, sender_role: "worker", kind: "note", body: "A note", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 2, sender_role: "coordinator", kind: "instruction", round_ordinal: 2, body: "Second round", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 3, sender_role: "coordinator", kind: "note", round_ordinal: 2, body: "For your information", read: false, read_state: "unread", created_at: AT },
+  { seq: 5, sender_role: "coordinator", kind: "instruction", round_ordinal: 2, body: "and its follow-up", read: true, read_state: "read", read_at: AT, created_at: AT },
+  { seq: 4, sender_role: "worker", kind: "note", body: "Another note", read: true, read_state: "read", read_at: AT, created_at: AT },
 ];
 const jobIds = ["job-1", "job-2", "job-3"];
 

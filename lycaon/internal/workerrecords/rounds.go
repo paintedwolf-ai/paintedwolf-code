@@ -221,7 +221,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	}
 	var opening OutstandingPage
 	if spec.Instruction == "" {
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		opening, err = listOutstandingWithQueries(ctx, q, instructionsOf(w, 0), MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
 		if err != nil {
 			return RoundReceipt{}, err
 		}
@@ -247,11 +247,11 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
 			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
 			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: spec.Instruction,
-			OperationID: opID, CreatedAt: now,
+			OperationID: opID, CreatedAt: now, Kind: string(api.WorkerMessageKindInstruction),
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		opening, err = listOutstandingWithQueries(ctx, q, instructionsOf(w, 0), MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
 		if err != nil {
 			return RoundReceipt{}, err
 		}

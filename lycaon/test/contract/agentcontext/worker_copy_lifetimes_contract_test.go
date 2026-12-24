@@ -67,9 +67,12 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 			msgBranches[text] = true
 			want++
 		}
-		for _, leftOut := range []int{1, 4} {
-			text, err := inject.RenderLeftOutInstructions(context.Background(), renderer, reader, "s-msg", 2, leftOut)
-			contractcheck.FailErr(t, "RenderLeftOutInstructions", err)
+		for _, status := range []inject.WorkerMessageStatus{
+			{Round: 2, LeftOut: 1}, {Round: 2, LeftOut: 4}, {UnreadNotes: 1}, {UnreadNotes: 3},
+			{Round: 2, LeftOut: 1, UnreadNotes: 1}, {Round: 2, LeftOut: 4, UnreadNotes: 3},
+		} {
+			text, err := inject.RenderWorkerMessageStatus(context.Background(), renderer, reader, "s-msg", status)
+			contractcheck.FailErr(t, "RenderWorkerMessageStatus", err)
 			msgBranches[text] = true
 			want++
 		}
@@ -265,10 +268,10 @@ func TestWorkerCopyAbsentStates(t *testing.T) {
 
 	emptyStatus, err := inject.RenderCoordinatorMessageStatus(context.Background(), renderer, prompts.Reader{}, "s-empty", inject.CoordinatorMessageStatus{})
 	contractcheck.FailErr(t, "empty message status", err)
-	emptyLeftOut, err := inject.RenderLeftOutInstructions(context.Background(), renderer, prompts.Reader{}, "s-empty", 1, 0)
-	contractcheck.FailErr(t, "no instruction left out", err)
-	if emptyStatus != "" || emptyLeftOut != "" {
-		t.Fatalf("lines with nothing to tell: %q, %q", emptyStatus, emptyLeftOut)
+	emptyWorker, err := inject.RenderWorkerMessageStatus(context.Background(), renderer, prompts.Reader{}, "s-empty", inject.WorkerMessageStatus{Round: 1})
+	contractcheck.FailErr(t, "nothing to tell the worker", err)
+	if emptyStatus != "" || emptyWorker != "" {
+		t.Fatalf("lines with nothing to tell: %q, %q", emptyStatus, emptyWorker)
 	}
 
 	emptyRound, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})

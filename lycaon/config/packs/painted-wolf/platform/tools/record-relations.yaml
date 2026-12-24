@@ -293,6 +293,41 @@ relations:
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
       - { field: worker.workerHistoryRound.operations, drop: unhomed }
+  notes:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [text]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      columns:
+        note_id: host
+        worker_id: agent
+        seq: host
+        round: host
+        text: agent
+        needs_reply: { authority: agent, shape: integer }
+        reply_to: { authority: agent, shape: json }
+        created_at: host
+      operations:
+        - id: notes.insert
+          owner:
+            - role: coordinator_workers
+              required_columns: [worker_id]
+              forbidden_columns: [needs_reply]
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/workerrecords.(*Store).AppendMessage
+          effect: host_state
+          ask: allowed
+          stable_key: [note_id]
+          id_column: note_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { seq: 0, needs_reply: 0, created_at: "" }
   worker_reports:
     database: records
     kind: coordination

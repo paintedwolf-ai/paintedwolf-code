@@ -4,6 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
+    - command
     - instruct_worker
     - message_coordinator
 requires_facts: [paintedwolf.bytes, paintedwolf.can_write, paintedwolf.cap, paintedwolf.rejection_code, paintedwolf.rejection_field]
@@ -50,3 +51,11 @@ x-paintedwolf-scenarios:
       rejection_field: text
       profile: explore_readonly
       tool: message_coordinator
+  - id: command_coordinator
+    vars:
+      bytes: 9000
+      can_write: true
+      cap: 8192
+      rejection_field: text
+      session_role: coordinator
+      tool: command

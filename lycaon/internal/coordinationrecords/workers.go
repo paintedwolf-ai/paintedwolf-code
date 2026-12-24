@@ -211,13 +211,9 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 			if r.NextRound != 0 {
 				nextRound = int64Ptr(r.NextRound)
 			}
-			var replyTo *string
-			if len(m.ReplyTo) > 0 {
-				targets, err := json.Marshal(m.ReplyTo)
-				if err != nil {
-					return nil, err
-				}
-				replyTo = strPtr(string(targets))
+			replyTo, err := replyToColumn(m)
+			if err != nil {
+				return nil, err
 			}
 			out = append(out, recordrelations.WorkerRoundsRow{
 				WorkerId:     w.ID,
@@ -226,6 +222,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				AgentType:    strPtr(w.AgentType),
 				ScopeMode:    strPtr(w.ScopeMode),
 				FromActor:    string(m.SenderRole),
+				Kind:         string(m.Kind),
 				Text:         strPtr(m.Body),
 				Settled:      boolInt64(r.SettledAt != ""),
 				Changed:      boolInt64(r.CheckpointID != ""),
@@ -252,6 +249,65 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 		if out[i].Round != out[j].Round {
 			return out[i].Round < out[j].Round
+		}
+		return out[i].Seq < out[j].Seq
+	})
+	return out, nil
+}
+
+func replyToColumn(m workerrecords.Message) (*string, error) {
+	if len(m.ReplyTo) == 0 {
+		return nil, nil
+	}
+	targets, err := json.Marshal(m.ReplyTo)
+	if err != nil {
+		return nil, err
+	}
+	return strPtr(string(targets)), nil
+}
+
+// readNotes reads the notes the reader itself sent. What it receives is in
+// worker_rounds.
+func (d Deps) readNotes(ctx context.Context, req recordrelations.Request) ([]recordrelations.NotesRow, error) {
+	recs, err := d.Workers.WorkerRecords(ctx, d.effectiveRootSession())
+	if err != nil {
+		return nil, err
+	}
+	sender := workerrecords.RoleCoordinator
+	if d.IsWorker {
+		sender = workerrecords.RoleWorker
+	}
+	filterID, _ := req.Equal["worker_id"].(string)
+	var out []recordrelations.NotesRow
+	for _, w := range recs {
+		if filterID != "" && w.ID != filterID || d.IsWorker && w.ID != strings.TrimSpace(d.WorkerID) {
+			continue
+		}
+		_, msgs, err := d.Workers.WorkerRounds(ctx, w.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range msgs {
+			if m.Kind != api.WorkerMessageKindNote || m.SenderRole != sender {
+				continue
+			}
+			replyTo, err := replyToColumn(m)
+			if err != nil {
+				return nil, err
+			}
+			row := recordrelations.NotesRow{
+				NoteId: m.ID, WorkerId: w.ID, Seq: m.Seq, Text: m.Body, NeedsReply: boolInt64(m.NeedsReply),
+				ReplyTo: replyTo, CreatedAt: m.CreatedAt, RowUntrusted: true,
+			}
+			if m.RoundOrdinal != 0 {
+				row.Round = int64Ptr(m.RoundOrdinal)
+			}
+			out = append(out, row)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].WorkerId != out[j].WorkerId {
+			return out[i].WorkerId < out[j].WorkerId
 		}
 		return out[i].Seq < out[j].Seq
 	})

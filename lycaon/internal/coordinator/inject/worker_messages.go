@@ -65,13 +65,28 @@ func RenderCoordinatorMessageStatus(ctx context.Context, renderer *prompts.Injec
 	})
 }
 
-// RenderLeftOutInstructions renders the worker's line about instructions of
-// its running round that its conversation may no longer contain.
-func RenderLeftOutInstructions(ctx context.Context, renderer *prompts.InjectRenderer, reader prompts.Reader, sessionID string, round int64, leftOut int) (string, error) {
-	if leftOut == 0 {
+// WorkerMessageStatus is what a worker's request says about its coordinator's
+// messages. It carries counts, never a message.
+type WorkerMessageStatus struct {
+	// LeftOut counts the instructions of Round that its conversation may lack.
+	Round   int64
+	LeftOut int
+	// UnreadNotes counts the notes it has not read.
+	UnreadNotes int64
+}
+
+// Empty reports that there is nothing to tell the worker.
+func (s WorkerMessageStatus) Empty() bool { return s.LeftOut == 0 && s.UnreadNotes == 0 }
+
+// RenderWorkerMessageStatus renders the worker's line. The read commands appear
+// only when the reader can run them.
+func RenderWorkerMessageStatus(ctx context.Context, renderer *prompts.InjectRenderer, reader prompts.Reader, sessionID string, status WorkerMessageStatus) (string, error) {
+	if status.Empty() {
 		return "", nil
 	}
-	return renderMessageStatus(ctx, renderer, reader, sessionID, RecipientWorker, map[string]any{"round": round, "left_out": leftOut})
+	return renderMessageStatus(ctx, renderer, reader, sessionID, RecipientWorker, map[string]any{
+		"round": status.Round, "left_out": status.LeftOut, "unread_notes": status.UnreadNotes,
+	})
 }
 
 func renderMessageStatus(ctx context.Context, renderer *prompts.InjectRenderer, reader prompts.Reader, sessionID string, recipient WorkerMessageRecipient, vars map[string]any) (string, error) {

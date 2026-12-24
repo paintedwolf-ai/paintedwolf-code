@@ -381,6 +381,7 @@ func projectHistoryMessage(
 	out := wire.WorkerHistoryMessage{
 		Seq:          int(m.Seq),
 		SenderRole:   wire.WorkerMessageSenderRole(m.SenderRole),
+		Kind:         m.Kind,
 		RoundOrdinal: int(m.RoundOrdinal),
 		Body:         m.Body,
 		ArtifactRef:  m.ArtifactRef,

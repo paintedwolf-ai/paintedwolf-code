@@ -462,7 +462,13 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, reply_state TEXT, unread INTEGER NOT NULL, read_at TEXT, read_state TEXT NOT NULL, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, kind TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, reply_state TEXT, unread INTEGER NOT NULL, read_at TEXT, read_state TEXT NOT NULL, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+```
+
+## records.notes
+
+```sql
+CREATE TABLE notes(note_id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, seq INTEGER NOT NULL, round INTEGER, text TEXT NOT NULL, needs_reply INTEGER NOT NULL, reply_to TEXT, created_at TEXT NOT NULL);
 ```
 
 ## records.worker_reports

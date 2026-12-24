@@ -5755,6 +5755,8 @@ CREATE TABLE worker_messages (
     needs_reply INTEGER NOT NULL DEFAULT 0 CHECK (needs_reply IN (0, 1)),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
+    -- An instruction directs its worker and is part of a round. A note only informs.
+    kind TEXT NOT NULL DEFAULT 'note' CHECK (kind = 'note' OR (kind = 'instruction' AND recipient_role = 'worker')),
     UNIQUE (worker_id, seq),
     CHECK (body != '' OR artifact_ref != ''),
     FOREIGN KEY (worker_id, round_ordinal) REFERENCES worker_rounds(worker_id, ordinal)

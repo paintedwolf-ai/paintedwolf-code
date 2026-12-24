@@ -176,7 +176,7 @@ func TestInstructionAfterStopStartsOneRound(t *testing.T) {
 	})
 }
 
-// Without a showable instruction sent after the latest stop, or with the round
+// Without a showable instruction sent after the latest stop, whatever notes were sent, or with the round
 // refused, the stopped round is followed by nothing and the stop stays.
 func TestStoppedWorkerStaysStopped(t *testing.T) {
 	t.Run("instruction_was_already_waiting", func(t *testing.T) {
@@ -218,6 +218,19 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		f.assertNoNextRound(t, "")
 		f.assertStopRecordedAt(t, between)
 		f.assertOutstanding(t, between)
+	})
+
+	t.Run("note_directs_nothing", func(t *testing.T) {
+		f := newSettlementFixture(t, 4)
+		f.startReadRound(t)
+		f.requestStop(t)
+		f.fence(t)
+		_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "note"}, f.worker.WorkerID, workerrecords.MessageSpec{Body: "for your information", Note: true})
+		testutil.FailErr(t, "note", err)
+		f.settleStopped(t)
+
+		f.assertNoNextRound(t, "")
+		f.assertStopRecordedAt(t, 0)
 	})
 
 	t.Run("next_round_refused", func(t *testing.T) {
