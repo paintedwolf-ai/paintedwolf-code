@@ -240,8 +240,7 @@ func HasSettledWorkerCompletion(rounds []WorkerRoundFact) bool {
 func FinishedWorkerJobs(rounds []WorkerRoundFact) []surface.FinishedWorkerJob {
 	var out []surface.FinishedWorkerJob
 	for _, w := range DeriveWorkerOutcomes(rounds) {
-		delivered := w.Status == api.WorkerSummaryStatusComplete || w.Status == api.WorkerSummaryStatusPartial
-		if delivered && !w.HasUnsettledRound && w.JobID != "" {
+		if w.Status.IsFinished() && !w.HasUnsettledRound && w.JobID != "" {
 			out = append(out, surface.FinishedWorkerJob{JobID: w.JobID, AgentType: w.AgentType})
 		}
 	}
