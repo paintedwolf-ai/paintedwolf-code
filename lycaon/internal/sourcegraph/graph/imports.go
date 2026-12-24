@@ -19,12 +19,14 @@ type imported struct {
 	counted bool
 }
 
-// boundImport is one import as its file writes it.
+// boundImport is one import as its file writes it, or a form of import that
+// is not read.
 type boundImport struct {
-	node        int
-	module      moduleRef
-	name, alias string
-	invalid     bool
+	node           int
+	module         moduleRef
+	name, alias    string
+	invalid, local bool
+	problem        string
 }
 
 func (d *document) loadImport(i int) {
@@ -211,7 +213,7 @@ func bindModule(d *document, i, nameNode int, ref moduleRef, name, alias string)
 	}
 	table[key] = imported{node: i, nameNode: nameNode, invalid: invalid, module: ref, name: name, origins: matched}
 	if d.analysis.alone {
-		d.bound = append(d.bound, boundImport{i, ref, name, alias, invalid})
+		d.bound = append(d.bound, boundImport{node: i, module: ref, name: name, alias: alias, invalid: invalid, local: len(matched) > 0})
 		return
 	}
 	var target any

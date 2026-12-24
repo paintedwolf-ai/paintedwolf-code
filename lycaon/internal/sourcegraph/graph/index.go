@@ -27,7 +27,8 @@ type document struct {
 	analysis      *analysis
 	provider      descriptor
 	module        string
-	// bound lists every import of a file that is analyzed alone.
+	// bound lists the imports of a file that is analyzed alone, and those of
+	// a Protocol Buffers file.
 	bound []boundImport
 	ids   []string
 	owner []int
@@ -177,6 +178,10 @@ func (d *document) edge(from, to int, kind, certainty string) {
 	d.analysis.emit("edges", d.ids[from], d.ids[to], kind, certainty, d.ids[to])
 }
 func (d *document) gap(i int, rel, reason string) {
+	if d.analysis.alone && rel == "imports" {
+		d.bound = append(d.bound, boundImport{node: i, problem: reason})
+		return
+	}
 	n := d.unit.nodes[i]
 	d.analysis.gap(d.unit.file, rel, reason, "resolution", int64(n.Line), int64(n.Column), d.ids[i])
 }

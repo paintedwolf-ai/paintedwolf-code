@@ -201,4 +201,6 @@ type omission struct {
 	// loss is what a file with a syntax error may hide. Of any other file
 	// nothing is known.
 	loss *loss
+	// header is the package that the file is known to declare.
+	header string
 }

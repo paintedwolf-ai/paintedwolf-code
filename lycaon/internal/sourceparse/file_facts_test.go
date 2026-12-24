@@ -1,9 +1,12 @@
 package sourceparse
 
 import (
+	"database/sql"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
@@ -15,69 +18,119 @@ import (
 
 func fileFacts(t *testing.T, files workspace, path string) *filefacts.File {
 	t.Helper()
-	listed, err := files.Files(t.Context())
-	testutil.FailErr(t, "list files", err)
-	i := slices.IndexFunc(listed, func(f graph.File) bool { return f.Path == path })
-	if i < 0 {
-		t.Fatalf("%s is not listed", path)
+	facts := New().Facts(t.Context(), path, []byte(files[path]))
+	if facts == nil || facts.Problem != "" {
+		t.Fatalf("%s has no facts: %+v", path, facts)
 	}
-	p, src := New(), []byte(files[path])
-	syn, err := p.Parse(t.Context(), listed[i], src)
-	testutil.FailErr(t, "parse "+path, err)
-	facts, err := graph.FileFacts(t.Context(), listed[i], src, syn)
-	testutil.FailErr(t, "read facts of "+path, err)
 	return facts
 }
 
-// Every call of a file is one stored site. The file settles the same calls as
-// the analysis of it does, and leaves the same ones open for the same reason.
-func TestFileFactsHoldEveryDeclarationAndCall(t *testing.T) {
+func factDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := catalogdb.OpenCatalog("file:" + t.TempDir() + "/facts.db?_txlock=immediate")
+	testutil.FailErr(t, "open database", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close database", db.Close()) })
+	_, err = db.ExecContext(t.Context(), filefacts.Schema)
+	testutil.FailErr(t, "create tables", err)
+	return db
+}
+
+// factStore keeps the facts of a workspace as the declaration index does.
+func factStore(t *testing.T, files workspace) *sql.Tx {
+	t.Helper()
+	db := factDatabase(t)
+	tx, err := db.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	w := filefacts.NewWriter(t.Context(), tx)
+	for path, text := range files {
+		if facts := New().Facts(t.Context(), path, []byte(text)); facts != nil {
+			testutil.FailErr(t, "store "+path, w.Put(facts))
+		}
+	}
+	testutil.FailErr(t, "close writer", w.Close())
+	return tx
+}
+
+var storedTables = []string{"calls", "imports"}
+
+// storedRows answers for the calls and imports of a workspace from its facts.
+func storedRows(t *testing.T, files workspace) map[string][][]any {
+	t.Helper()
+	listed, err := files.Files(t.Context())
+	testutil.FailErr(t, "list files", err)
+	r := filefacts.NewReader(t.Context(), factStore(t, files))
+	defer func() { testutil.FailErr(t, "close reader", r.Close()) }()
+	stored, err := graph.NewStored(t.Context(), r, files.Identity(), New().Version(), listed, false, nil)
+	testutil.FailErr(t, "open facts", err)
+	got, err := stored.Rows(storedTables)
+	testutil.FailErr(t, "read rows", err)
+	return got
+}
+
+// assertStoredRows compares the answers from stored facts, which are bound file
+// by file, with the analysis that holds the syntax of every file at once.
+func assertStoredRows(t *testing.T, files workspace) {
+	t.Helper()
+	lines := func(rows [][]any) []string {
+		out := make([]string, len(rows))
+		for i, row := range rows {
+			out[i] = fmt.Sprint(row...)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want, got := loadTables(t, files, storedTables...).Tables, storedRows(t, files)
+	for _, table := range []string{"definitions", "imports", "calls", "unresolved_calls", "call_candidates", "diagnostics", "coverage"} {
+		if a, b := lines(want[table]), lines(got[table]); !slices.Equal(a, b) {
+			t.Errorf("%s from stored facts:\n%s\nwant\n%s", table, strings.Join(b, "\n"), strings.Join(a, "\n"))
+		}
+	}
+}
+
+func TestStoredFactsAnswerAsTheAnalysisDoes(t *testing.T) {
 	t.Parallel()
 	for _, s := range grammar.Samples {
-		t.Run(s.Lang, func(t *testing.T) {
+		t.Run("sample/"+s.Lang, func(t *testing.T) {
 			t.Parallel()
-			files := workspace{s.Path: s.Text}
-			facts := fileFacts(t, files, s.Path)
-			snap := loadTables(t, files, "calls", "unresolved_calls", "definitions")
-			if got, want := len(facts.Decls), len(snap.Tables["definitions"]); got != want {
-				t.Errorf("%d declarations, want %d", got, want)
+			assertStoredRows(t, workspace{s.Path: s.Text})
+		})
+	}
+	for _, fx := range originRouteFixtures {
+		broken := maps.Clone(fx.files)
+		if fx.malformedDecl != "" {
+			broken[fx.declaringFile] = fx.malformedDecl
+		}
+		for name, files := range map[string]workspace{
+			"files": fx.files, "alias": fx.aliasFiles, "member": fx.memberFiles, "not_exported": fx.nonExportFiles,
+			"competing": fx.competing, "unrelated": fx.unrelated, "duplicate": fx.duplicate, "broken": broken,
+		} {
+			if len(files) == 0 {
+				continue
 			}
-			place := func(line, col int64) string { return fmt.Sprintf("%d:%d", line, col) }
-			want := map[string]string{}
-			cols := schemaCols(t, "calls")
-			for _, row := range snap.Tables["calls"] {
-				want[place(reqInt64(t, row, cols, "line"), reqInt64(t, row, cols, "col"))] = ""
-			}
-			cols = schemaCols(t, "unresolved_calls")
-			for _, row := range snap.Tables["unresolved_calls"] {
-				want[place(reqInt64(t, row, cols, "line"), reqInt64(t, row, cols, "col"))] = reqString(t, row, cols, "reason") + " " + optString(t, row, cols, "spelling")
-			}
-			for _, site := range facts.Sites {
-				at := place(int64(site.Line), int64(site.Column))
-				reason, ok := want[at]
-				delete(want, at)
-				switch {
-				case !ok:
-					t.Errorf("the site at %s is no call", at)
-				case site.Reference != nil:
-				case (site.Reason == "") != (reason == ""), site.Reason != "" && site.Reason+" "+site.Spelling != reason:
-					t.Errorf("the call at %s is left as %q %q, want %q", at, site.Reason, site.Spelling, reason)
-				}
-			}
-			if len(want) != 0 {
-				t.Errorf("calls without a site: %v", want)
-			}
+			t.Run(fx.route+"/"+fx.lang+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				assertStoredRows(t, files)
+			})
+		}
+	}
+	for name, files := range map[string]workspace{
+		"python_layout":  {"src/pkg/__init__.py": "", "src/pkg/a.py": "def f(): pass\n", "src/pkg/b.py": "from .a import f\nfrom . import a\nf()\na.f()\n", "app.py": "import pkg.a\npkg.a.f()\n"},
+		"rust_crate":     {"x/src/lib.rs": "mod a;\nmod b;\n", "x/src/a.rs": "pub fn f() {}\n", "x/src/b.rs": "use crate::a;\nuse crate::a::f;\nfn g() { a::f(); f(); }\n"},
+		"proto_import":   {"a.proto": "syntax = \"proto3\";\nimport \"b.proto\";\nimport \"gone.proto\";\nmessage A {}\n", "b.proto": "syntax = \"proto3\";\nmessage B {}\n"},
+		"web_forward":    {"a.ts": "export function f() {}\n", "b.ts": "export { f as g } from './a'\n", "c.ts": "import { g } from './b'\ng()\n"},
+		"unread_grammar": {"a.go": "package a\nfunc f() { f() }\n", "b.unknown": "text\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertStoredRows(t, files)
 		})
 	}
 }
 
 func TestFileFactsSurviveTheDatabase(t *testing.T) {
 	t.Parallel()
-	db, err := catalogdb.OpenCatalog("file:" + t.TempDir() + "/facts.db?_txlock=immediate")
-	testutil.FailErr(t, "open database", err)
-	defer func() { testutil.FailErr(t, "close database", db.Close()) }()
-	_, err = db.ExecContext(t.Context(), filefacts.Schema)
-	testutil.FailErr(t, "create tables", err)
+	db := factDatabase(t)
 
 	put := func(change func(*filefacts.Writer) error) {
 		t.Helper()

@@ -8,15 +8,18 @@ import (
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 )
 
 // DeclarationParserVersion identifies the current fileoutline + projectsource
-// declaration projection schema. Bumping this invalidates and rebuilds persisted
+// declaration projection schema together with the stored facts of a file. Bumping this invalidates and rebuilds persisted
 // declaration rows cleanly.
-const DeclarationParserVersion = "fileoutline-v3"
+const DeclarationParserVersion = "fileoutline-v3+facts-" + graph.FactsVersion
 
 type fileOutlineDeclarationExtractor struct {
 	version string
+	parser  *sourceparse.Parser
 }
 
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
@@ -30,7 +33,7 @@ func NewDeclarationExtractor(version string) declindex.DeclarationExtractor {
 	if strings.TrimSpace(version) == "" {
 		version = DeclarationParserVersion
 	}
-	return fileOutlineDeclarationExtractor{version: version}
+	return fileOutlineDeclarationExtractor{version: version, parser: sourceparse.New()}
 }
 
 func (e fileOutlineDeclarationExtractor) ParserVersion() string {
@@ -38,6 +41,16 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 }
 
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+	// The outline and the facts share one parse.
+	ctx = e.parser.Scope(ctx)
+	out := e.declarations(ctx, relPath, content)
+	if out.Supported && (out.Err == nil || out.SyntaxError) {
+		out.Facts = e.parser.Facts(ctx, relPath, content)
+	}
+	return out
+}
+
+func (e fileOutlineDeclarationExtractor) declarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}

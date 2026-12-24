@@ -9,8 +9,7 @@ const Schema = `
 CREATE TABLE IF NOT EXISTS fact_names(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS fact_files(
 	id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, lang TEXT NOT NULL, size INTEGER NOT NULL, problem TEXT NOT NULL,
-	nodes INTEGER NOT NULL, sites INTEGER NOT NULL, python INTEGER NOT NULL, flags INTEGER NOT NULL, lost TEXT, gaps TEXT);
-CREATE INDEX IF NOT EXISTS fact_files_open ON fact_files(id) WHERE problem<>'' OR lost IS NOT NULL OR gaps IS NOT NULL;
+	nodes INTEGER NOT NULL, sites INTEGER NOT NULL, python INTEGER NOT NULL, flags INTEGER NOT NULL, header TEXT NOT NULL, lost TEXT, gaps TEXT);
 CREATE TABLE IF NOT EXISTS fact_decls(
 	file INTEGER NOT NULL, slot INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, scope INTEGER NOT NULL, name INTEGER NOT NULL, qualified INTEGER NOT NULL,
@@ -20,14 +19,14 @@ CREATE TABLE IF NOT EXISTS fact_sites(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, owner INTEGER NOT NULL, word INTEGER NOT NULL, word_line INTEGER NOT NULL,
 	want INTEGER NOT NULL, spelling INTEGER NOT NULL, use INTEGER NOT NULL, target INTEGER NOT NULL, flags INTEGER NOT NULL, reason INTEGER NOT NULL,
-	options TEXT, basis INTEGER NOT NULL, runs INTEGER NOT NULL, module INTEGER NOT NULL, own INTEGER NOT NULL, name INTEGER NOT NULL, package INTEGER NOT NULL, arguments TEXT,
+	options TEXT, runs INTEGER NOT NULL, module INTEGER NOT NULL, own INTEGER NOT NULL, name INTEGER NOT NULL, package INTEGER NOT NULL, arguments TEXT,
 	PRIMARY KEY(file, ord)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fact_sites_want ON fact_sites(want);
 CREATE INDEX IF NOT EXISTS fact_sites_word ON fact_sites(word) WHERE word<>want;
 CREATE TABLE IF NOT EXISTS fact_imports(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, idx INTEGER NOT NULL, parent INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
 	line INTEGER NOT NULL, col INTEGER NOT NULL, node INTEGER NOT NULL, module INTEGER NOT NULL, anchor INTEGER NOT NULL, own INTEGER NOT NULL,
-	name INTEGER NOT NULL, alias INTEGER NOT NULL, invalid INTEGER NOT NULL, PRIMARY KEY(file, ord)) WITHOUT ROWID;
+	name INTEGER NOT NULL, alias INTEGER NOT NULL, flags INTEGER NOT NULL, problem INTEGER NOT NULL, PRIMARY KEY(file, ord)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fact_imports_module ON fact_imports(module);
 CREATE TABLE IF NOT EXISTS fact_forwards(
 	file INTEGER NOT NULL, ord INTEGER NOT NULL, scope INTEGER NOT NULL, alias INTEGER NOT NULL, module INTEGER NOT NULL, name INTEGER NOT NULL,
@@ -51,6 +50,12 @@ const (
 	fileText
 	fileDirect
 	fileLostImports
+	fileDirectImports
+)
+
+const (
+	importInvalid = 1 << iota
+	importLocal
 )
 
 const (
@@ -67,6 +72,5 @@ const (
 	siteRelative = 1 << (siteKindBits + 3 + iota)
 	siteReturned
 	siteUnknownUse
-	siteBounded
 	siteRefers
 )

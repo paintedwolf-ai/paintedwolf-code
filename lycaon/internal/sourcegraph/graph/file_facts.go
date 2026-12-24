@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
@@ -20,14 +19,13 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		return nil, err
 	}
 	var open []filefacts.Site
-	m, d, err := summarizeWith(ctx, u, func(d *document, i int, ref callReference, reason relation.UnresolvedCallReason) {
+	m, d, err := summarizeWith(ctx, u, func(d *document, i int, ref callReference) {
 		site := d.siteFacts(i, ref.target)
-		site.Target, site.Reason, site.Basis = -1, string(reason), string(ref.basis)
-		// The count of the options is in the reason.
-		for _, dec := range ref.options[:min(len(ref.options), MaxCandidates)] {
+		site.Target, site.Reason = -1, string(ref.basis)
+		// One more than can be compared shows that there are too many.
+		for _, dec := range ref.options[:min(len(ref.options), MaxCandidates+1)] {
 			site.Options = append(site.Options, dec.index)
 		}
-		site.Bounded = len(site.Options) > 1 && len(site.Options) == len(ref.options) && ref.basis == relation.ReasonLexicalBinding && f.Lang == "ql"
 		open = append(open, site)
 	})
 	if err != nil {
@@ -35,10 +33,11 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	}
 	out := &filefacts.File{
 		Path: f.Path, Lang: f.Lang, Size: f.Size,
-		Nodes: m.sites.nodes, Python: uint8(m.exports.py), Broken: m.exports.recovered, HasText: m.exports.hasText, DirectProof: m.exports.directProof,
+		Nodes: m.sites.nodes, Python: uint8(m.exports.py), Broken: m.exports.recovered, HasText: m.exports.hasText, DirectProof: m.exports.directProof, DirectImports: d.directImports,
 	}
 	if m.exports.recovered && m.exports.loss != nil {
 		out.Lost, out.LostImports = slices.Sorted(maps.Keys(m.exports.loss.words)), m.exports.loss.imports
+		out.Header, _ = HeaderPackage(f.Lang, src, syn)
 	}
 	for _, gap := range m.exports.gaps {
 		out.Gaps = append(out.Gaps, filefacts.Gap{Reason: gap.Reason, Line: gap.Line, Column: gap.Column})
@@ -49,7 +48,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		out.Decls = append(out.Decls, filefacts.Decl{
 			Node: nodeFacts(dec.index, dec.node), Scope: dec.scope, Name: dec.name, Qualified: dec.qualified, Kind: dec.kind,
 			Exported: dec.exported, Static: dec.static, Direct: dec.direct,
-			Shape: filefacts.Shape{Count: dec.params.count, Optional: int(dec.params.optional), Labels: dec.params.labels, Literal: dec.params.literal, Exact: dec.params.exact},
+			Shape: shapeFacts(dec.params),
 		})
 	}
 	for _, call := range m.sites.calls {
@@ -58,7 +57,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		if ref := call.deferred; ref.kind != deferNone {
 			site.Reference = &filefacts.Reference{
 				Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: ref.module.facts(), Relative: ref.relative,
-				Arguments: filefacts.Shape{Count: ref.args.count, Labels: ref.args.labels, Literal: ref.args.literal, Exact: ref.args.exact},
+				Arguments: shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact}),
 			}
 		}
 		out.Sites = append(out.Sites, site)
@@ -73,7 +72,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		}
 	}
 	for _, imp := range d.bound {
-		out.Imports = append(out.Imports, filefacts.Import{Node: nodeFacts(imp.node, u.nodes[imp.node]), Module: imp.module.facts(), Name: imp.name, Alias: imp.alias, Invalid: imp.invalid})
+		out.Imports = append(out.Imports, filefacts.Import{Node: nodeFacts(imp.node, u.nodes[imp.node]), Module: imp.module.facts(), Name: imp.name, Alias: imp.alias, Invalid: imp.invalid, Local: imp.local, Problem: imp.problem})
 	}
 	for _, r := range m.exports.reexports {
 		out.Forwards = append(out.Forwards, filefacts.Forward{Scope: r.scope, Alias: r.alias, Module: r.module, Name: r.name, Invalid: r.invalid})
@@ -98,6 +97,17 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 
 func nodeFacts(i int, n Node) filefacts.Node {
 	return filefacts.Node{Index: i, Parent: n.Parent, Start: n.Start, End: n.End, Line: n.Line, Column: n.Column, Kind: n.Kind}
+}
+
+func shapeFacts(p paramShape) filefacts.Shape {
+	out := filefacts.Shape{Count: p.count, Optional: int(p.optional), Exact: p.exact}
+	if len(p.labels) > 0 {
+		out.Labels = p.labels
+	}
+	if len(p.literal) > 0 {
+		out.Literal = p.literal
+	}
+	return out
 }
 
 func (m moduleRef) facts() filefacts.Module {

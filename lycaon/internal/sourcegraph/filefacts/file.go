@@ -14,6 +14,10 @@ type File struct {
 	Broken      bool
 	HasText     bool
 	DirectProof bool
+	// DirectImports is set when every import of the file is known.
+	DirectImports bool
+	// Header is the package that the start of a broken or unread file declares.
+	Header string
 	// Lost holds the words of the text that a broken file's parser could not
 	// read. LostImports is set when that text can bring in names it does not spell.
 	Lost        []string
@@ -90,11 +94,8 @@ type Site struct {
 	Target    int
 	Reference *Reference
 	Reason    string
-	// Options are the positions in Decls of the declarations that Reason
-	// leaves open, found by Basis. They are Bounded when no other can be meant.
+	// Options are the positions in Decls of the declarations it can mean.
 	Options []int
-	Basis   string
-	Bounded bool
 }
 
 // Reference is a callee that other files decide.
@@ -118,12 +119,16 @@ func (s Site) wanted(decls []Decl) string {
 }
 
 // Import is a name that a file takes from a module. Name is empty for the
-// module itself.
+// module itself. Problem is set instead for a form that nothing reads, and
+// for the second import under an alias, which has a row of its own as well.
 type Import struct {
 	Node
 	Module      Module
 	Name, Alias string
 	Invalid     bool
+	Problem     string
+	// Local is set when the file itself contains the module.
+	Local bool
 }
 
 // Forward is a name that a module gives out under Alias without declaring it.

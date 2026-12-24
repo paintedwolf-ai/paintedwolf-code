@@ -395,11 +395,11 @@ func scanOneFile(
 	if failure := ext.failure(); failure != "" {
 		// Without a digest the row is never reused, so the file is tried again.
 		if ext.SyntaxError {
-			u.contentSHA256, u.settled = contentDigest, settled
+			u.contentSHA256, u.settled, u.facts = contentDigest, settled, ext.Facts
 		}
 		return failed(failure)
 	}
-	u.contentSHA256, u.settled = contentDigest, settled
+	u.contentSHA256, u.settled, u.facts = contentDigest, settled, ext.Facts
 	u.openedInfo, u.readBytes = openedInfo, int64(len(data))
 	u.state = DeclarationStateEmpty
 	if ext.Supported {

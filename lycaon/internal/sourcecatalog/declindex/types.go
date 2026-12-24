@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
 // DeclarationState records whether a file's persisted declarations are complete.
@@ -44,6 +45,9 @@ type DeclarationExtraction struct {
 	// bytes fail again. Other failures, such as a parse timeout, are retried.
 	SyntaxError bool
 	Err         error
+	// Facts are stored even for bytes that do not parse. It is nil when
+	// nothing is known of the file.
+	Facts *filefacts.File
 }
 
 // failure says why the extraction has no usable declarations, if it does not.
@@ -239,6 +243,7 @@ type fileUpdate struct {
 	errorMsg      string
 	writeGen      uint64
 	rows          []DeclarationRow
+	facts         *filefacts.File
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64

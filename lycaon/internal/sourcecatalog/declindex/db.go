@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	catalogdb "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
 const (
@@ -79,7 +80,7 @@ CREATE TABLE IF NOT EXISTS decl_rows (
 CREATE INDEX IF NOT EXISTS decl_by_name ON decl_rows(name, path, line, kind, ordinal);
 CREATE INDEX IF NOT EXISTS decl_by_fold ON decl_rows(fold_key, path, line, kind, ordinal);
 CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
-`)
+`) + filefacts.Schema
 
 // openDB opens and initializes a declaration SQLite database in a single DDL transaction.
 func openDB(ctx context.Context, file string) (*sql.DB, error) {
@@ -165,6 +166,9 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 				return metaRecord{}, false, err
 			}
 		}
+		if err := filefacts.Reset(ctx, tx); err != nil {
+			return metaRecord{}, false, err
+		}
 	}
 	next := metaRecord{parserVersion: parserVersion, revision: meta.revision + 1}
 	if _, err := tx.ExecContext(ctx,
@@ -249,6 +253,9 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	facts := filefacts.NewWriter(ctx, tx)
+	defer func() { _ = facts.Close() }()
+
 	var publishedPaths []string
 	changed, useFastInsert := false, false
 	if fastInsert && len(tombstones) == 0 && len(updates) > 0 {
@@ -267,6 +274,9 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 		}
 		batcher := newDeclRowBatcher(ctx, tx)
 		for _, u := range updates {
+			if err := putFacts(facts, u); err != nil {
+				return 0, nil, err
+			}
 			if u.state != DeclarationStateComplete {
 				continue
 			}
@@ -297,6 +307,9 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 			}
 			if affected, _ := res.RowsAffected(); affected > 0 {
 				if _, err := delRows.ExecContext(ctx, rel); err != nil {
+					return 0, nil, err
+				}
+				if err := facts.Remove(rel); err != nil {
 					return 0, nil, err
 				}
 				changed = true
@@ -352,6 +365,9 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 					continue
 				}
 				changed = true
+				if err := putFacts(facts, u); err != nil {
+					return 0, nil, err
+				}
 				// Never persist declaration rows for errored/partial/oversized files.
 				if u.state != DeclarationStateComplete {
 					continue
@@ -382,6 +398,13 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 		return 0, nil, err
 	}
 	return revision, publishedPaths, nil
+}
+
+func putFacts(w *filefacts.Writer, u fileUpdate) error {
+	if u.facts == nil {
+		return w.Remove(u.path)
+	}
+	return w.Put(u.facts)
 }
 
 // answersAs reports that an update repeats what the stored record already

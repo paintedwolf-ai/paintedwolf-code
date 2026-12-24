@@ -167,9 +167,8 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, layout sourceL
 	case pythonLayout, declaredPackage:
 		wholeLanguage()
 	case headerPackage:
-		var pkg string
-		var known bool
-		if s != nil {
+		pkg, known := o.header, o.header != ""
+		if s != nil && !known {
 			var err error
 			pkg, known, err = s.headerPackage(ctx, f)
 			if err != nil {

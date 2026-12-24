@@ -89,12 +89,9 @@ func bit(on bool, value int) int {
 
 // Put replaces everything stored for the file's path.
 func (w *Writer) Put(f *File) error {
-	flags := bit(f.Broken, fileBroken) | bit(f.HasText, fileText) | bit(f.DirectProof, fileDirect) | bit(f.LostImports, fileLostImports)
-	id := w.number(`INSERT INTO fact_files(path, lang, size, problem, nodes, sites, python, flags, lost, gaps) VALUES(?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT(path) DO UPDATE SET lang=excluded.lang, size=excluded.size, problem=excluded.problem, nodes=excluded.nodes, sites=excluded.sites,
- python=excluded.python, flags=excluded.flags, lost=excluded.lost, gaps=excluded.gaps RETURNING id`,
-		f.Path, f.Lang, f.Size, f.Problem, f.Nodes, len(f.Sites), f.Python, flags, w.text(f.Lost, !f.Broken), w.text(f.Gaps, len(f.Gaps) == 0))
-	w.clear(id)
+	flags := bit(f.Broken, fileBroken) | bit(f.HasText, fileText) | bit(f.DirectProof, fileDirect) | bit(f.LostImports, fileLostImports) | bit(f.DirectImports, fileDirectImports)
+	id := w.number("INSERT OR REPLACE INTO fact_files VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+		w.clear(f.Path), f.Path, f.Lang, f.Size, f.Problem, f.Nodes, len(f.Sites), f.Python, flags, f.Header, w.text(f.Lost, !f.Broken), w.text(f.Gaps, len(f.Gaps) == 0))
 	for slot, d := range f.Decls {
 		flags := bit(d.Exported, declExported) | bit(d.Static, declStatic) | bit(d.Direct, declDirect)
 		w.exec("INSERT INTO fact_decls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, slot, d.Index, d.Parent, d.Start, d.End, d.Line, d.Column, w.name(d.Node.Kind),
@@ -104,8 +101,8 @@ func (w *Writer) Put(f *File) error {
 		w.site(id, ord, s, f.Decls)
 	}
 	for ord, m := range f.Imports {
-		w.exec("INSERT INTO fact_imports VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, m.Index, m.Parent, m.Start, m.End, m.Line, m.Column, w.name(m.Kind),
-			w.name(m.Module.Name), m.Module.From, m.Module.Own, w.name(m.Name), w.name(m.Alias), m.Invalid)
+		w.exec("INSERT INTO fact_imports VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, m.Index, m.Parent, m.Start, m.End, m.Line, m.Column, w.name(m.Kind),
+			w.name(m.Module.Name), m.Module.From, m.Module.Own, w.name(m.Name), w.name(m.Alias), bit(m.Invalid, importInvalid)|bit(m.Local, importLocal), w.name(m.Problem))
 	}
 	for ord, r := range f.Forwards {
 		w.exec("INSERT INTO fact_forwards VALUES(?,?,?,?,?,?,?)", id, ord, r.Scope, w.name(r.Alias), w.name(r.Module), w.name(r.Name), r.Invalid)
@@ -128,40 +125,50 @@ func (w *Writer) site(file int64, ord int, s Site, decls []Decl) {
 		ref = *s.Reference
 	}
 	flags := int(ref.Kind) | int(ref.Module.From)*siteAnchor | bit(ref.Relative, siteRelative) | bit(s.Reference != nil, siteRefers) |
-		bit(s.Bounded, siteBounded) | bit(s.Returned == nil, siteUnknownUse) | bit(s.Returned != nil && *s.Returned, siteReturned)
-	w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", file, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
+		bit(s.Returned == nil, siteUnknownUse) | bit(s.Returned != nil && *s.Returned, siteReturned)
+	w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", file, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
 		s.Owner, w.name(s.Word), s.WordLine, w.name(s.wanted(decls)), w.name(s.Spelling), w.name(s.Use), s.Target, flags, w.name(s.Reason),
-		w.text(s.Options, len(s.Options) == 0), w.name(s.Basis), w.name(ref.Runs), w.name(ref.Module.Name), ref.Module.Own, w.name(ref.Name), w.name(ref.Package),
+		w.text(s.Options, len(s.Options) == 0), w.name(ref.Runs), w.name(ref.Module.Name), ref.Module.Own, w.name(ref.Name), w.name(ref.Package),
 		w.text(ref.Arguments, ref.Arguments.empty()))
 }
 
-func (w *Writer) clear(id int64) {
+// clear drops the rows of a path's file and returns its number, which is new
+// when nothing was stored.
+func (w *Writer) clear(path string) any {
+	s := w.stmt("SELECT id FROM fact_files WHERE path=?")
+	if w.err != nil {
+		return nil
+	}
+	var id int64
+	switch err := s.QueryRowContext(w.ctx, path).Scan(&id); {
+	case errors.Is(err, sql.ErrNoRows):
+		// SQLite gives a new row the next number for a null one.
+		return nil
+	case err != nil:
+		w.err = err
+		return nil
+	}
 	for _, table := range parts {
 		w.exec("DELETE FROM "+table+" WHERE file=?", id)
 	}
+	return id
 }
 
 // Remove drops everything stored for a path.
 func (w *Writer) Remove(path string) error {
-	var id int64
-	if s := w.stmt("DELETE FROM fact_files WHERE path=? RETURNING id"); w.err == nil {
-		switch err := s.QueryRowContext(w.ctx, path).Scan(&id); {
-		case errors.Is(err, sql.ErrNoRows):
-			return nil
-		default:
-			w.err = err
-		}
+	if id := w.clear(path); id != nil {
+		w.exec("DELETE FROM fact_files WHERE id=?", id)
 	}
-	w.clear(id)
 	return w.err
 }
 
-// Clear empties the tables.
-func Clear(ctx context.Context, tx *sql.Tx) error {
+// Reset gives the tables their current form, without rows.
+func Reset(ctx context.Context, tx *sql.Tx) error {
 	for _, table := range append([]string{"fact_names", "fact_files"}, parts...) {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+table); err != nil {
 			return err
 		}
 	}
-	return nil
+	_, err := tx.ExecContext(ctx, Schema)
+	return err
 }

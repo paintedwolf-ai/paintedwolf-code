@@ -156,7 +156,7 @@ func summarize(ctx context.Context, u *unit) (*fileSummary, error) {
 }
 
 // openCall is a call that its own file leaves open.
-type openCall func(d *document, i int, ref callReference, reason relation.UnresolvedCallReason)
+type openCall func(d *document, i int, ref callReference)
 
 func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *document, error) {
 	a := newAnalysis(rows{}, demand{})
@@ -192,6 +192,9 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		d.formImport(i)
 		d.loadImport(i)
 		d.slots(i)
+	}
+	if d.unit.file.Lang == "proto" && !d.unit.malformed {
+		d.messageImports()
 	}
 	m.exports.py = d.py
 	for _, ref := range d.modifiedModules() {
@@ -264,10 +267,9 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 			if proven(options, basis) && options[0].file == d.unit.file.Path {
 				site.target = slots[options[0].index]
 			} else {
-				reason := classifyUnresolved(len(options), basis)
-				m.sites.leave(reason)
+				m.sites.leave(classifyUnresolved(len(options), basis))
 				if open != nil {
-					open(d, i, ref, reason)
+					open(d, i, ref)
 				}
 				continue
 			}
