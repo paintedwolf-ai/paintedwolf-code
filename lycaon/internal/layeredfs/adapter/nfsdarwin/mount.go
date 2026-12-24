@@ -32,10 +32,10 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "prepare", ReasonCode: adapter.ReasonContextCanceled, Diagnostic: err.Error(), Cause: err}
 	}
 	if a.cfg.HostOS != "darwin" {
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "prepare", ReasonCode: adapter.ReasonUnsupportedPlatform, Diagnostic: a.cfg.HostOS}
+		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "prepare", ReasonCode: adapter.ReasonUnsupportedPlatform, Diagnostic: a.cfg.HostOS, Cause: adapter.ErrRefused}
 	}
 	if strings.TrimSpace(req.ViewID) == "" || strings.TrimSpace(req.BackingDir) == "" || strings.TrimSpace(req.RuntimeDir) == "" {
-		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "prepare", ReasonCode: adapter.ReasonMountDenied, Diagnostic: "ViewID, BackingDir, and RuntimeDir are required"}
+		return nil, &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "prepare", ReasonCode: adapter.ReasonMountDenied, Diagnostic: "ViewID, BackingDir, and RuntimeDir are required", Cause: adapter.ErrRefused}
 	}
 	narrowed, err := adapter.ValidateWorkspaceSelection(req.Grants, req.Selection)
 	if err != nil {
@@ -261,6 +261,7 @@ func (a *Adapter) mountSingleRoot(
 			Op:         "prepare",
 			ReasonCode: adapter.ReasonMountDenied,
 			Diagnostic: fmt.Sprintf("mount_nfs verification failed on %s (parent=%d mounted=%d found=%v matches=%v err=%v)", mountDir, parentDev, mountedDev, found, matchesSource, dErr),
+			Cause:      dErr,
 		}
 	}
 	if aErr := srv.ActivateExport(capCfg.ExportPath); aErr != nil {

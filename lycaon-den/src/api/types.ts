@@ -11060,8 +11060,8 @@ export interface components {
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
             /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
             report_evaluated?: boolean;
-            /** @description Parts of a stopped worker's stored record that could not be read when it was stopped. */
-            unread_facts?: ("scope" | "workspace" | "landing" | "prerequisites" | "times")[];
+            /** @description Parts of a failed or stopped worker's stored record that could not be read when its round ended. */
+            unread_facts?: ("scope" | "files" | "result" | "failure" | "workspace" | "landing" | "prerequisites" | "times")[];
         };
         /**
          * @description Where a worker job runs.

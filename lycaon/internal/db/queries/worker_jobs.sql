@@ -232,7 +232,7 @@ SET status = 'failed', result_json = sqlc.narg(partial_result), error = sqlc.arg
     completed_at = COALESCE(completed_at, sqlc.arg(completed_at)),
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL,
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
-    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
+    workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' OR CAST(sqlc.arg(keep_workspace) AS INTEGER) != 0 THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
@@ -443,7 +443,7 @@ WHERE id = sqlc.arg(id) AND status = 'running' AND claim_token = sqlc.arg(claim_
 -- name: ListExpiredWorkerJobIDs :many
 SELECT id FROM worker_jobs
 WHERE status = 'running' AND lease_expires_at IS NOT NULL
-  AND lease_expires_at < sqlc.arg(expired_before)
+  AND (julianday(lease_expires_at) IS NULL OR lease_expires_at < sqlc.arg(expired_before))
 ORDER BY created_at, id;
 
 -- name: ListPendingWorkerOutcomeIDs :many

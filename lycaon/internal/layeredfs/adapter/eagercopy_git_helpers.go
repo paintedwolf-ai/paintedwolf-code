@@ -3,7 +3,6 @@ package adapter
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -28,7 +27,10 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 	if errors.Is(err, fs.ErrNotExist) {
 		return dirs, nil
 	}
-	if err != nil || linfo.Mode()&fs.ModeSymlink != 0 {
+	if err != nil {
+		return nil, err
+	}
+	if linfo.Mode()&fs.ModeSymlink != 0 {
 		return nil, unauthorizedGitError("invalid alternates file")
 	}
 	raw, err := os.ReadFile(altPath)
@@ -44,9 +46,8 @@ func resolveValidatedObjectDirs(commonDir, gitDir string, allowed []string) ([]s
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(primaryObj, target)
 		}
-		st, sErr := os.Lstat(target)
-		if sErr != nil || !st.IsDir() || st.Mode()&fs.ModeSymlink != 0 {
-			return nil, unauthorizedGitError("unresolved alternate object directory")
+		if err := requireGitDir(target, "unresolved alternate object directory"); err != nil {
+			return nil, err
 		}
 		cleanTarget := canonicalGitPath(target)
 		if !isPathUnderAllowed(cleanTarget, allowed) {
@@ -224,24 +225,25 @@ func isPathUnderAllowed(target string, allowed []string) bool {
 // worktree of one inside them.
 var errExternalGitlink = errors.New("gitlink target is outside the granted roots")
 
-// claimsLinkedWorktree reports a gitlink target laid out as a worktree's administrative directory,
-// which must prove its linkage rather than be left out as an unrelated repository.
-func claimsLinkedWorktree(gitDir string) bool {
+// unprovenGitlinkError refuses a gitlink target that is no linked worktree of a granted repository. One
+// laid out as a worktree's administrative directory must prove its linkage; any other, and one this
+// user may not read, is left out as an unrelated repository.
+func unprovenGitlinkError(gitDir string) error {
 	for _, marker := range []string{"gitdir", "commondir"} {
-		if _, err := os.Lstat(filepath.Join(gitDir, marker)); err == nil {
-			return true
+		_, err := os.Lstat(filepath.Join(gitDir, marker))
+		if err == nil {
+			return unauthorizedGitError("linked worktree gitlink is not structurally linked")
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission) {
+			return err
 		}
 	}
-	return false
-}
-
-func externalGitlinkError() error {
 	return &AdapterError{
 		AdapterID:  AdapterEagerCopy,
 		Op:         "seed_git",
 		ReasonCode: ReasonUnauthorizedRoot,
 		Diagnostic: "external gitlink target is outside granted roots",
-		Cause:      fmt.Errorf("%w: %w", privategit.ErrUnauthorizedGitTarget, errExternalGitlink),
+		Cause:      errors.Join(ErrRefused, privategit.ErrUnauthorizedGitTarget, errExternalGitlink),
 	}
 }
 
@@ -251,6 +253,18 @@ func unauthorizedGitError(diag string) error {
 		Op:         "seed_git",
 		ReasonCode: ReasonUnauthorizedRoot,
 		Diagnostic: diag,
-		Cause:      privategit.ErrUnauthorizedGitTarget,
+		Cause:      errors.Join(ErrRefused, privategit.ErrUnauthorizedGitTarget),
 	}
+}
+
+// requireGitDir refuses a path that is no directory of its own. A failed look at it is no refusal.
+func requireGitDir(path, diag string) error {
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err != nil || !info.IsDir() {
+		return unauthorizedGitError(diag)
+	}
+	return nil
 }

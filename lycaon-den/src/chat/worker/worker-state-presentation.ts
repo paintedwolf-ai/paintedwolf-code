@@ -150,6 +150,9 @@ export function workerUnreadPresentation(
 
 const UNREAD_FACT_LABEL = {
   scope: "what it could change",
+  files: "its files",
+  result: "its result",
+  failure: "why it failed",
   workspace: "its workspace",
   landing: "whether its changes landed",
   prerequisites: "what it waited for",
@@ -160,7 +163,7 @@ const UNREAD_FACT_LABEL = {
 export function workerMissingFactsLine(worker: WorkerTask, boardWorker?: BoardWorker): string | undefined {
   const unread = worker.result?.unread_facts ?? [];
   if (unread.length > 0) {
-    return `Stopped · Stored record unreadable: ${unread.map((fact) => UNREAD_FACT_LABEL[fact]).join(", ")}`;
+    return `Stored record unreadable: ${unread.map((fact) => UNREAD_FACT_LABEL[fact]).join(", ")}`;
   }
   const missing = boardWorker?.latest_job_id === worker.id ? boardWorker.missing_work : undefined;
   if (!missing) return undefined;

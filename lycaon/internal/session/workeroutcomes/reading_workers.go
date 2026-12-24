@@ -104,7 +104,7 @@ func buildRecordWorkerReading(
 		if latestJob != nil {
 			wr.job = latestJob
 			wr.JobStatus = latestJob.Status
-			// A stopped job whose scope cannot be read leaves the worker's own.
+			// An ended job whose scope cannot be read leaves the worker's own.
 			if latestJob.Scope != nil {
 				wr.ScopeMode = latestJob.EffectiveScope().Mode
 			}
@@ -360,7 +360,7 @@ func readJob(ctx context.Context, req ReadParentRequest, jobID string) (*api.Wor
 	if req.Ledger == nil || jobID == "" {
 		return nil, nil
 	}
-	job, found, err := jobstate.Stopped(req.Ledger.ReadTask(ctx, jobID))
+	job, found, err := jobstate.Ended(req.Ledger.ReadTask(ctx, jobID))
 	if err != nil || !found {
 		return nil, err
 	}

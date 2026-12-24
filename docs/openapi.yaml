@@ -28868,11 +28868,14 @@ components:
             type: string
             enum:
               - scope
+              - files
+              - result
+              - failure
               - workspace
               - landing
               - prerequisites
               - times
-          description: Parts of a stopped worker's stored record that could not be read when it was stopped.
+          description: Parts of a failed or stopped worker's stored record that could not be read when its round ended.
     ExecutionTarget:
       type: string
       description: Where a worker job runs.

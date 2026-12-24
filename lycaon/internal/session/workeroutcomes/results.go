@@ -191,7 +191,7 @@ func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, boo
 	if m == nil || m.tasks == nil {
 		return SummaryInput{}, false, nil
 	}
-	task, ok, err := jobstate.Stopped(m.tasks.ReadTask(ctx, jobID))
+	task, ok, err := jobstate.Ended(m.tasks.ReadTask(ctx, jobID))
 	if err != nil {
 		return SummaryInput{}, false, fmt.Errorf("read worker job %s: %w", jobID, err)
 	}

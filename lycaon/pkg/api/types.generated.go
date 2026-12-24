@@ -13428,7 +13428,7 @@ type WorkerResult struct {
 	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
-	// Parts of a stopped worker's stored record that could not be read when it was stopped.
+	// Parts of a failed or stopped worker's stored record that could not be read when its round ended.
 	UnreadFacts []string `json:"unread_facts,omitempty"`
 }
 

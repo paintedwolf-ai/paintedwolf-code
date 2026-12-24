@@ -95,7 +95,7 @@ func (p *ParentReadStore) hydrateJobIDs(ctx context.Context, ids []string) ([]ap
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
 	for _, id := range ids {
-		task, found, err := jobstate.Stopped(p.store.readTask(ctx, id))
+		task, found, err := jobstate.Ended(p.store.readTask(ctx, id))
 		if err != nil {
 			return nil, err
 		}

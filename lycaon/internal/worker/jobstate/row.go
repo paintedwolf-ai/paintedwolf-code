@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -28,6 +29,9 @@ type DamagedError struct {
 // The parts of a job that can be damaged.
 const (
 	factScope         = "scope"
+	factFiles         = "files"
+	factResult        = "result"
+	factFailure       = "failure"
 	factWorkspace     = "workspace"
 	factLanding       = "landing"
 	factPrerequisites = "prerequisites"
@@ -45,7 +49,7 @@ func (e *DamagedError) add(fact string, err error) {
 }
 
 func (e *DamagedError) Error() string {
-	return fmt.Sprintf("worker job %s is damaged: %v", e.Task.ID, e.Err)
+	return fmt.Sprintf("worker job %s is damaged (%s): %v", e.Task.ID, strings.Join(e.Facts, ", "), e.Err)
 }
 func (e *DamagedError) Unwrap() error { return e.Err }
 
@@ -58,12 +62,12 @@ func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
 	return task, err
 }
 
-// Stopped gives the readable part of a damaged job that was stopped, and passes on every other
-// answer. A stop settles the round, so nothing is left to decide about it unless its landing state
-// is what cannot be read.
-func Stopped(task *api.WorkerTask, found bool, err error) (*api.WorkerTask, bool, error) {
+// Ended gives the readable part of a damaged job that failed or was stopped, and passes on every other
+// answer. Its round is settled, so nothing is left to decide about it unless its landing state is what
+// cannot be read.
+func Ended(task *api.WorkerTask, found bool, err error) (*api.WorkerTask, bool, error) {
 	var damaged *DamagedError
-	if errors.As(err, &damaged) && damaged.Task.Status == api.WorkerStatusCanceled && damaged.Task.MergeStatus != "" {
+	if errors.As(err, &damaged) && damaged.Task.Status.IsUnsuccessful() && damaged.Task.MergeStatus != "" {
 		return damaged.Task, true, nil
 	}
 	return task, found, err
@@ -100,15 +104,20 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
-	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	damage := DamagedError{Task: &task}
 	scope, scopeDamage := scopeFromRow(r.ScopeJson)
 	damage.add(factScope, scopeDamage)
 	task.Scope = scope
-	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
-	var failure api.WorkerFailure
-	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
-		task.Failure = &failure
+	for _, stored := range []struct {
+		fact string
+		raw  sql.NullString
+		into any
+	}{
+		{factFiles, r.FilesJson, &task.Files}, {factResult, r.ResultJson, &task.Result}, {factFailure, r.FailureJson, &task.Failure},
+	} {
+		if err := db.UnmarshalJSON(stored.raw, stored.into); err != nil {
+			damage.add(stored.fact, fmt.Errorf("worker %s: %w", stored.fact, err))
+		}
 	}
 	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
 		return nil, err

@@ -203,7 +203,7 @@ func verify(ctx context.Context, view *adapter.PreparedView, boundary confine.Vi
 	}
 	for _, root := range roots {
 		if mounted, err := adapter.MountBoundaryPresent(root); err != nil || !mounted {
-			return failed(fmt.Sprintf("root %s left its mount after the probe: %v", root, err))
+			return failed(fmt.Sprintf("root %s left its mount after the probe: %v", root, err), err)
 		}
 	}
 	return nil
@@ -240,7 +240,7 @@ func workerBox(roots []string, boundary confine.ViewBoundary) (*confine.Confinem
 		Roots: roots, ReadRoots: roots, Egress: confine.EgressDeny, View: boundary,
 	})
 	if !ok || box == nil {
-		return nil, unavailable(errors.New("this host applies no confinement to a worker's commands"))
+		return nil, unavailable(fmt.Errorf("%w: this host applies no confinement to a worker's commands", adapter.ErrRefused))
 	}
 	return box, nil
 }
@@ -291,7 +291,12 @@ func judge(results []denialprobe.Result, allowed int) error {
 		case i < allowed && !result.Succeeded():
 			return unavailable(fmt.Errorf("a confined process could not %s %s: errno %d", result.Kind, target(result), result.Errno))
 		case i >= allowed && !result.Denied():
-			return failed(fmt.Sprintf("a confined process was not refused %s %s: errno %d", result.Kind, target(result), result.Errno))
+			// Only a step that worked shows a missing denial. Another failure shows neither.
+			var cause error
+			if result.Succeeded() {
+				cause = adapter.ErrRefused
+			}
+			return failed(fmt.Sprintf("a confined process was not refused %s %s: errno %d", result.Kind, target(result), result.Errno), cause)
 		}
 	}
 	return nil
@@ -308,6 +313,6 @@ func unavailable(err error) error {
 	return &adapter.AdapterError{Op: "verify_confinement", ReasonCode: adapter.ReasonConfinementUnavailable, Diagnostic: err.Error(), Cause: err}
 }
 
-func failed(diagnostic string) error {
-	return &adapter.AdapterError{Op: "verify_confinement", ReasonCode: adapter.ReasonBackingConfinementFailed, Diagnostic: diagnostic}
+func failed(diagnostic string, cause error) error {
+	return &adapter.AdapterError{Op: "verify_confinement", ReasonCode: adapter.ReasonBackingConfinementFailed, Diagnostic: diagnostic, Cause: cause}
 }

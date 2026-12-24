@@ -34,7 +34,7 @@ func NewM14State(jobs JobLookup) M14State {
 
 // PromotionUnsettled reports a landing still applying or rebasing.
 func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
-	task, ok, err := jobstate.Stopped(s.Jobs.ReadTask(ctx, strings.TrimSpace(jobID)))
+	task, ok, err := jobstate.Ended(s.Jobs.ReadTask(ctx, strings.TrimSpace(jobID)))
 	if err != nil || !ok {
 		return false, err
 	}

@@ -41,8 +41,8 @@ components:
           type: array
           items:
             type: string
-            enum: [scope, workspace, landing, prerequisites, times]
-          description: Parts of a stopped worker's stored record that could not be read when it was stopped.
+            enum: [scope, files, result, failure, workspace, landing, prerequisites, times]
+          description: Parts of a failed or stopped worker's stored record that could not be read when its round ended.
     WorkerPolicyFeedback:
       x-go-generate: true
       description: Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.

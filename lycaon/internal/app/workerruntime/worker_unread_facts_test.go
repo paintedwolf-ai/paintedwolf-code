@@ -1,9 +1,7 @@
 package workerruntime
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,61 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// parentTranscript records what the delivery of an outcome writes for the coordinator.
-type parentTranscript struct {
-	*worker.SessionOutcomeBridge
-	card *api.WorkerSummaryMeta
-}
-
-func newParentTranscript(queue *worker.SQLQueue) *parentTranscript {
-	p := &parentTranscript{}
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-		Tasks: queue, Digests: workeroutcomes.NewDigests(), Summaries: p, Proofs: p, WorkflowSource: p,
-		Cancellations: workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Cards: p}),
-	})
-	p.SessionOutcomeBridge = &worker.SessionOutcomeBridge{Results: results}
-	return p
-}
-
-func (p *parentTranscript) Project(_ context.Context, _, _ string, card *api.WorkerSummaryMeta) error {
-	p.card = card
-	return nil
-}
-
-func (p *parentTranscript) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, card *api.WorkerSummaryMeta) error {
-	return p.Project(ctx, parentID, jobID, card)
-}
-
-func (*parentTranscript) Append(context.Context, string, workeroutcomes.SummaryInput) (string, error) {
-	return "", nil
-}
-func (*parentTranscript) Tags(context.Context, string) ([]api.WorkerSummaryMeta, error) {
-	return nil, nil
-}
-func (*parentTranscript) RecordWorkerTerminalProof(context.Context, string, string, string) error {
-	return nil
-}
-func (*parentTranscript) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
-	return nil, nil
-}
-
-// onePassQueue ends the poller when its first maintenance pass is over and it asks for work.
-type onePassQueue struct {
-	*worker.SQLQueue
-	passed context.CancelFunc
-}
-
-func (q onePassQueue) ClaimNext(context.Context, worker.ClaimRequest) (*api.WorkerTask, error) {
-	q.passed()
-	return nil, worker.ErrNoPendingJobs
-}
 
 func (w *laneWorker) roster() workerroster.Source {
 	queue := w.engine.Queue
@@ -84,6 +32,9 @@ func TestTheOutcomeOfAStoppedDamagedWorkerIsDelivered(t *testing.T) {
 	guidancetestsetup.Install()
 	for column, c := range map[string]struct{ value, fact string }{
 		"scope_json":            {`{"mode":7}`, "scope"},
+		"files_json":            {`{"mode":7}`, "files"},
+		"result_json":           {`{"status":7}`, "result"},
+		"failure_json":          {`{"code":7}`, "failure"},
 		"workspace_relpath":     {"/elsewhere", "workspace"},
 		"workspace_baseline_id": {"../elsewhere", "workspace"},
 		"merge_status":          {"unheard-of", "landing"},
@@ -113,12 +64,7 @@ func TestTheOutcomeOfAStoppedDamagedWorkerIsDelivered(t *testing.T) {
 			testutil.FailErr(t, "stop", queue.Cancel(t.Context(), "job-1", nil))
 
 			parent := newParentTranscript(queue)
-			ctx, passed := context.WithCancel(t.Context())
-			defer passed()
-			poller := worker.NewLocalWorkerPoller(onePassQueue{SQLQueue: queue, passed: passed}, &contextExecutor{}, worker.DefaultWorkersConfig(), parent)
-			if err := poller.Run(ctx); !errors.Is(err, context.Canceled) {
-				t.Fatalf("poller: %v", err)
-			}
+			maintain(t, queue, parent)
 
 			var stored api.WorkerResult
 			var raw string
