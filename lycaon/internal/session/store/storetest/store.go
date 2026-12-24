@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,4 +29,12 @@ func ReplaceMessage(ctx context.Context, transcript store.TranscriptRepository, 
 		return true, nil
 	})
 	return stored, err
+}
+
+// SetAgentType binds a stored session to an agent profile.
+func SetAgentType(t testing.TB, repositories *store.Repositories, id, agentType string) {
+	t.Helper()
+	testutil.FailErr(t, "set agent type", repositories.Sessions.UpdateSession(t.Context(), id, func(session *api.Session) {
+		session.AgentType = agentType
+	}))
 }

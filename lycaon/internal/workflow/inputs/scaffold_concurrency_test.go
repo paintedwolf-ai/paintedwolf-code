@@ -32,10 +32,6 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 		"set": {want: launch, write: func(database db.Handle) error {
 			return scaffoldOn(database).SetPendingBlueprintLaunchPath(t.Context(), sessionID, launch)
 		}},
-		"take": {want: "", write: func(database db.Handle) error {
-			_, err := scaffoldOn(database).TakePendingBlueprintLaunchPath(t.Context(), sessionID)
-			return err
-		}},
 		"move": {want: moved, write: func(database db.Handle) error {
 			_, err := workflowpersistence.New(database).Blueprints.RelocateBlueprintPath(t.Context(), testdbseed.DefaultProjectID, seeded, moved)
 			return err

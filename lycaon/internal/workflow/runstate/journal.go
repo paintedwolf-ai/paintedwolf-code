@@ -186,21 +186,27 @@ func (m *Journal) Commit(ctx context.Context, run *api.WorkflowRun, kind string,
 }
 
 func (m *Journal) CommitMessages(ctx context.Context, run *api.WorkflowRun, kind string, payload any, vars map[string]any, messages []api.Message, posture api.SessionPosture, workers WorkerMutation, teardown *TeardownIntent) error {
+	return m.CommitMutation(ctx, run, kind, payload, CommandMutation{
+		Vars: vars, Messages: messages, Posture: posture, Workers: workers, Teardown: teardown,
+	})
+}
+
+// CommitMutation commits mutation as the command kind and payload identify it.
+func (m *Journal) CommitMutation(ctx context.Context, run *api.WorkflowRun, kind string, payload any, mutation CommandMutation) error {
 	digest, err := CommandDigest(kind, payload)
 	if err != nil {
 		return err
 	}
-	if run.Status.IsTerminal() && vars == nil {
-		vars, err = m.Vars.GetScaffoldVars(ctx, run.ID)
+	if run.Status.IsTerminal() && mutation.Vars == nil {
+		mutation.Vars, err = m.Vars.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
 			return err
 		}
 	}
-	return m.Commands.CommitCommand(ctx, run, CommandMutation{
-		OperationID: CommandOperationID(ctx, run), Kind: kind, InputDigest: digest,
-		ProjectDir: m.Directories.ProjectDirForRun(ctx, run), Vars: vars,
-		Messages: messages, Posture: MutationPosture(run, vars, posture), Workers: workers, Teardown: teardown,
-	})
+	mutation.OperationID, mutation.Kind, mutation.InputDigest = CommandOperationID(ctx, run), kind, digest
+	mutation.ProjectDir = m.Directories.ProjectDirForRun(ctx, run)
+	mutation.Posture = MutationPosture(run, mutation.Vars, mutation.Posture)
+	return m.Commands.CommitCommand(ctx, run, mutation)
 }
 
 func (m *Journal) CommitRejected(

@@ -22,14 +22,6 @@ func (s *detachSessions) ReassignSessionsWorkspaceRoot(_ context.Context, p, r, 
 	s.reassign = []string{p, r, replacement}
 	return nil
 }
-func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*api.Session)) error {
-	for _, sess := range s.sessions {
-		if sess != nil && sess.ID == id {
-			fn(sess)
-		}
-	}
-	return nil
-}
 
 type detachActions struct {
 	stopped, idle, kicks []string
@@ -56,7 +48,7 @@ type detachProjects struct{ p *project.Project }
 func (p detachProjects) Get(context.Context, string) (*project.Project, error) { return p.p, nil }
 
 func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T) {
-	sessions := &detachSessions{sessions: []*api.Session{{ID: "busy", ProjectID: "project", WorkspaceRootID: "one", WorkspacePath: "cached", Status: api.SessionStatusBusy}, {ID: "idle", ProjectID: "project", Status: api.SessionStatusIdle}, {ID: "foreign", ProjectID: "foreign", WorkspacePath: "untouched", Status: api.SessionStatusBusy}, nil}}
+	sessions := &detachSessions{sessions: []*api.Session{{ID: "busy", ProjectID: "project", WorkspaceRootID: "one", Status: api.SessionStatusBusy}, {ID: "idle", ProjectID: "project", Status: api.SessionStatusIdle}, {ID: "foreign", ProjectID: "foreign", Status: api.SessionStatusBusy}, nil}}
 	actions := &detachActions{}
 	s := New(sessions, nil, actions, actions, nil, nil, nil, nil)
 	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}}}})
@@ -78,10 +70,6 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
 	if !reflect.DeepEqual(sessions.reassign, []string{"project", "one", "two"}) {
 		t.Fatalf("retarget=%v", sessions.reassign)
-	}
-	s.InvalidateSessionWorkspacePaths(t.Context(), "project")
-	if sessions.sessions[0].WorkspacePath != "" || sessions.sessions[2].WorkspacePath != "untouched" {
-		t.Fatal("workspace invalidation crossed project")
 	}
 }
 

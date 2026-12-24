@@ -62,7 +62,7 @@ func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason 
 		}
 		root := m.RootRun(ctx, active)
 		if runstate.IsAmbientRun(root) {
-			canceled, err := m.CancelRun(ctx, active.ID, active.Revision, reason, true)
+			canceled, err := m.CancelRun(ctx, active.ID, active.Revision, reason, false)
 			if err != nil {
 				return false, err
 			}
@@ -77,7 +77,7 @@ func (m *Commands) stopSessionRunsLocked(ctx context.Context, sessionID, reason 
 		if err != nil {
 			return false, err
 		}
-		runs, err := m.Trees.CancelActiveTree(ctx, root, reason, posture, teardowns)
+		runs, err := m.Trees.CancelActiveTree(ctx, root, runstate.TreeExit{Reason: reason, Posture: posture, Teardowns: teardowns})
 		if err != nil {
 			return false, err
 		}
