@@ -29,6 +29,7 @@ type document struct {
 	module        string
 	ids           []string
 	owner         []int
+	part          []int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -78,7 +79,7 @@ func dotted(f File, p string) string {
 
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
-	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
+	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), part: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
@@ -118,10 +119,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			return err
 		}
 		if i != 0 {
-			d.owner[i] = d.owner[v.Parent]
-			if def, ok := d.definitions[v.Parent]; ok && has("function class macro", def.kind) {
-				d.owner[i] = v.Parent
-			}
+			d.place(i)
 		}
 		if root != "" {
 			d.ids[i] = nodeID(prefix, i, v)
@@ -130,7 +128,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			dartBodies[d.unit.next[i]] = i
 		}
 		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
-			d.owner[i] = dartBodies[i]
+			d.owner[i], d.part[i] = dartBodies[i], 0
 		}
 		if d.identify(i, tags[[2]int{v.Start, v.End}]) && i != 0 {
 			delete(tags, [2]int{v.Start, v.End})

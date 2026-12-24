@@ -15,6 +15,19 @@ func (u *unit) params(i int) []int {
 			}
 		}
 		return result
+	case "kotlin":
+		// A default value stands beside its parameter, not in it.
+		var result []int
+		for c := u.first[i]; c > 0; c = u.next[c] {
+			if u.nodes[c].Kind == "function_value_parameters" {
+				for _, p := range u.children(c) {
+					if u.nodes[p].Kind == "parameter" {
+						result = append(result, p)
+					}
+				}
+			}
+		}
+		return result
 	case "swift", "ql", "solidity":
 		var result []int
 		for c := u.first[i]; c > 0; c = u.next[c] {
@@ -44,8 +57,7 @@ func (u *unit) params(i int) []int {
 			}
 		}
 	case "julia":
-		// f(x) = body declares its parameters in the left-hand call.
-		if head := u.first[i]; u.nodes[i].Kind == "assignment" && head > 0 && u.nodes[head].Kind == "call_expression" {
+		if head := u.shortHead(i); head > 0 {
 			return u.argumentNodes(head, "argument_list")
 		}
 	case "elixir":
@@ -76,6 +88,14 @@ func (u *unit) params(i int) []int {
 		return nil
 	}
 	return u.children(j)
+}
+
+// shortHead is the left-hand call of f(x) = body, which declares its parameters.
+func (u *unit) shortHead(i int) int {
+	if head := u.first[i]; u.file.Lang == "julia" && u.nodes[i].Kind == "assignment" && head > 0 && u.nodes[head].Kind == "call_expression" {
+		return head
+	}
+	return -1
 }
 
 func (u *unit) argumentNodes(call int, kind string) []int {

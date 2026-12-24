@@ -24,15 +24,17 @@ type recordingExtractor struct {
 
 func (*recordingExtractor) ParserVersion() string { return "v" }
 
+func (*recordingExtractor) Provides(context.Context, string, []byte) bool { return true }
+
 func (e *recordingExtractor) ExtractDeclarations(_ context.Context, rel string, content []byte) DeclarationExtraction {
 	e.mu.Lock()
 	e.read = append(e.read, rel)
 	e.mu.Unlock()
 	switch text := string(content); {
 	case strings.HasPrefix(text, "broken"):
-		return DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("broken"), SyntaxError: true}
+		return DeclarationExtraction{Supported: true, Err: errors.New("broken"), SyntaxError: true}
 	case strings.HasPrefix(text, "retry"):
-		return DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("out of time")}
+		return DeclarationExtraction{Supported: true, Err: errors.New("out of time")}
 	default:
 		return DeclarationExtraction{Supported: true, Declarations: []ExtractedDeclaration{{Name: strings.TrimSpace(text), Kind: "function", Line: 1}}}
 	}

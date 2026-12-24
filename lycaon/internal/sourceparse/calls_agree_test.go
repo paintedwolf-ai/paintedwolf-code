@@ -125,6 +125,17 @@ func excerpt(text string, at int) string {
 	return line[:min(len(line), 60)]
 }
 
+// noteCalls lists the calls that a reader of the outline facts sees.
+func noteCalls(t *testing.T, path, text string) []repomap.CallReference {
+	t.Helper()
+	src := []byte(text)
+	facts, tree := repomap.TagsFromBytesWithGrammar(t.Context(), path, src, fileoutline.DeclarationGrammar(t.Context(), path, src), repomap.NavigationFacts)
+	if tree != nil {
+		tree.Release()
+	}
+	return facts.Calls
+}
+
 // Notes beside a file and the relations of the workspace database say the same
 // about what is a call, in a file with a syntax error too.
 func TestNotesAndGraphAgreeOnCalls(t *testing.T) {
@@ -142,7 +153,7 @@ func TestNotesAndGraphAgreeOnCalls(t *testing.T) {
 				}
 				for _, text := range texts {
 					sites := graphCalls(t, callSource{s.name, s.path, text})
-					notes := fileoutline.AnalyzeText(t.Context(), s.path, []byte(text)).Calls
+					notes := noteCalls(t, s.path, text)
 					compared += len(sites) + len(notes)
 					for _, d := range compareCalls(lang, text, sites, notes) {
 						differ = append(differ, s.name+": "+d)
@@ -180,7 +191,7 @@ func TestDeclaringFormsCallOnlyTheirExpressions(t *testing.T) {
 		for _, site := range sites {
 			got = append(got, site.name)
 		}
-		for _, note := range fileoutline.AnalyzeText(t.Context(), s.path, []byte(s.text)).Calls {
+		for _, note := range noteCalls(t, s.path, s.text) {
 			got = append(got, note.Name)
 		}
 		if !slices.Equal(got, []string{"run", "run"}) {

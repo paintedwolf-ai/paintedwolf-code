@@ -1,6 +1,9 @@
 package graph
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Member invocation syntax by grammar. A member node's first child is its
 // receiver. Variables are run-time values by construction. Invocations are
@@ -168,30 +171,18 @@ func (d *document) dynamicReceiver(i, r int) bool {
 		return false
 	}
 	name := d.unit.name(n)
-	for owner := d.owner[i]; ; owner = d.owner[owner] {
-		// As in lookup, an enclosing Python class is not a closure.
-		if d.unit.file.Lang == "python" && owner != d.owner[i] && d.definitions[owner].kind == "class" {
-			continue
-		}
-		k := symbol{owner, name}
-		if d.pyWrites[k] || d.shadowed(k, i) {
+	for f := range d.frames(i) {
+		if d.pyWrites[symbol{f.owner, name}] || f.unsettled(name) || f.shadowed(name, i) {
 			return true
 		}
-		if _, ok := d.imports[k]; ok {
+		if _, ok := f.imported(name); ok {
 			return false
 		}
-		if local := d.symbols[k]; len(local) > 0 {
-			for _, b := range local {
-				if b.kind != "class" && b.kind != "module" {
-					return true
-				}
-			}
-			return false
-		}
-		if owner == 0 {
-			return false
+		if local := f.declared(name); len(local) > 0 {
+			return slices.ContainsFunc(local, func(b binding) bool { return b.kind != "class" && b.kind != "module" })
 		}
 	}
+	return false
 }
 
 // invokesReceiver reports a call of its receiver's value, such as Ruby's

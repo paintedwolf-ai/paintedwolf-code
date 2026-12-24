@@ -113,14 +113,15 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 }
 
 func importedAlias(d *document, site int, alias string, target binding) bool {
-	for owner := d.owner[site]; ; owner = d.owner[owner] {
-		if imp, ok := d.imports[symbol{owner, alias}]; ok {
-			return imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
-		}
-		if owner == 0 {
+	for f := range d.frames(site) {
+		if f.unsettled(alias) {
 			return false
 		}
+		if imp, ok := f.imported(alias); ok {
+			return imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
+		}
 	}
+	return false
 }
 
 func (d *document) importsDefinition(i int, target binding) bool {
