@@ -23,7 +23,7 @@ import (
 // unanswered are the relations the application has no reader for yet. Reading
 // one is refused, never answered with no rows.
 var unanswered = []recordrelations.Name{
-	recordrelations.CommandResults, recordrelations.Diagnostics, recordrelations.EndpointReadiness, recordrelations.Grants,
+	recordrelations.CommandResults, recordrelations.EndpointReadiness, recordrelations.Grants,
 	recordrelations.HostResources, recordrelations.ListeningPorts, recordrelations.Processes, recordrelations.SandboxRoots,
 	recordrelations.SystemInfo,
 }

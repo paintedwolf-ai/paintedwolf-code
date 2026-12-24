@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"strings"
 
@@ -12,8 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/processrelations"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -25,8 +28,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// recordReaders answers the transcript, coordination, review, overlay, catalog, cost,
-// secret, source and Git record relations of one invocation from the owners of
+// recordReaders answers the transcript, coordination, review, overlay, catalog,
+// cost, secret, process, source and Git record relations of one invocation from the owners of
 // that state.
 type recordReaders struct {
 	host      *toolhost.Runtime
@@ -37,12 +40,13 @@ type recordReaders struct {
 	security  *security.Runtime
 	workflows *workflows.Runtime
 	costs     cost.CostTracker
+	database  *db.Store
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
-		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
+		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs, database: b.storage.Database,
 	}
 }
 
@@ -54,6 +58,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	readers := b.recordReaders()
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindCoordination)
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindTranscript)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindProcesses)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 }
@@ -64,6 +69,26 @@ func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext,
 		return
 	}
 	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
+}
+
+// bindProcesses attaches the commands this session started.
+func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	processes := r.sessions.Manager.Processes
+	if processes == nil || processes.Background == nil || r.database == nil {
+		return
+	}
+	processrelations.Bind(readers, processrelations.Source{
+		SessionID: tctx.Identity.SessionID,
+		Jobs:      processes.Background,
+		Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
+			tx, err := r.database.BeginReadTx(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			return read(tx)
+		},
+	})
 }
 
 // bindGit attaches one visible root's Git history and status, read from
@@ -179,8 +204,10 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if r.boards != nil && r.boards.Findings != nil {
 		deps.Findings = r.boards.Findings
 	}
-	if r.security != nil && r.security.Capabilities != nil {
-		deps.Secrets = r.security.Capabilities
+	if r.security != nil {
+		if capabilities := r.security.Capabilities(); capabilities != nil {
+			deps.Secrets = capabilities
+		}
 	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster
@@ -193,6 +220,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 		deps.WorkflowResolver = &resolver
 		if r.workflows.Drafts != nil {
 			deps.WorkflowDrafts = r.workflows.Drafts
+		}
+		if r.workflows.Composer != nil {
+			deps.WorkflowTemplates = r.workflows.Composer.Templates
 		}
 		if r.workflows.Store != nil && r.workflows.Store.Runs != nil {
 			deps.WorkflowRuns = appWorkflowRunSource{

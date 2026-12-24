@@ -17,6 +17,7 @@ import (
 
 // fakeSourceLedger supplies recording and history fixtures without a database.
 type fakeSourceLedger struct {
+	tools.SourceFileHistory
 	heads        map[string]sourceledger.BranchHead
 	headErr      error
 	effects      map[string][]sourceledger.Effect

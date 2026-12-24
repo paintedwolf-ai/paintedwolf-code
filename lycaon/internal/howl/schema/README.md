@@ -447,6 +447,36 @@ CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, mes
 CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
 ```
 
+## records.process_details
+
+```sql
+CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER, reason TEXT, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT, quiet_ms INTEGER /* milliseconds since the program last wrote output; compare with >= to wait for quiet */);
+```
+
+## records.output
+
+```sql
+CREATE TABLE output(seq INTEGER NOT NULL, epoch TEXT NOT NULL, task_id TEXT NOT NULL, "offset" INTEGER NOT NULL, end_offset INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(task_id,epoch,"offset"));
+```
+
+## records.network
+
+```sql
+CREATE TABLE network(task_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, transport TEXT NOT NULL, request_method TEXT NOT NULL, request_path TEXT NOT NULL, response_status INTEGER, outcome TEXT, allowed INTEGER NOT NULL /* 1 when policy allowed the dial; says nothing about the reply */, inherited INTEGER NOT NULL, attempts INTEGER NOT NULL, dial_error TEXT, rule_pack TEXT, rule_id TEXT, rule_title TEXT, PRIMARY KEY(task_id,host,port,transport,request_method,request_path,allowed,inherited));
+```
+
+## records.confinement
+
+```sql
+CREATE TABLE confinement(task_id TEXT NOT NULL PRIMARY KEY, confined INTEGER NOT NULL, host_execution INTEGER NOT NULL, network_mode TEXT, network_posture TEXT, boundary_refusal TEXT /* read before blaming the sandbox */, socks_proxy INTEGER NOT NULL, process_control INTEGER NOT NULL, credential_store INTEGER NOT NULL, local_listen INTEGER NOT NULL, local_listen_ports TEXT, loopback_connect INTEGER NOT NULL, loopback_connect_ports TEXT, remote_package_environment TEXT, remote_package_hosts TEXT, remote_package_read_paths TEXT, settled_processes INTEGER NOT NULL, sandbox_refusals_omitted INTEGER NOT NULL, refusal_witness TEXT);
+```
+
+## records.sandbox_refusals
+
+```sql
+CREATE TABLE sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, target TEXT NOT NULL, process TEXT NOT NULL, count INTEGER NOT NULL, recovery TEXT NOT NULL, "grant" TEXT, layer TEXT, peer_refusal TEXT NOT NULL, own_socket_reference TEXT, PRIMARY KEY(task_id,operation,target,process,peer_refusal));
+```
+
 ## records.workers
 
 ```sql
@@ -565,12 +595,6 @@ CREATE TABLE endpoint_readiness(target TEXT NOT NULL, protocol TEXT NOT NULL, me
 
 ```sql
 CREATE TABLE coverage(relation TEXT NOT NULL, reason TEXT NOT NULL, subject TEXT, count INTEGER NOT NULL);
-```
-
-## records.diagnostics
-
-```sql
-CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
 ```
 
 ## records.costs

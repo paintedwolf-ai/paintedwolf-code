@@ -7,10 +7,10 @@ import "context"
 // Relation names, one per catalog entry.
 const (
 	CommandResults        Name = "command_results"
+	Confinement           Name = "confinement"
 	CostPricing           Name = "cost_pricing"
 	Costs                 Name = "costs"
 	Coverage              Name = "coverage"
-	Diagnostics           Name = "diagnostics"
 	EndpointReadiness     Name = "endpoint_readiness"
 	GitCommitFiles        Name = "git_commit_files"
 	GitCommits            Name = "git_commits"
@@ -22,14 +22,18 @@ const (
 	ListeningPorts        Name = "listening_ports"
 	MessageParts          Name = "message_parts"
 	Messages              Name = "messages"
+	Network               Name = "network"
 	ObservationLines      Name = "observation_lines"
 	Observations          Name = "observations"
+	Output                Name = "output"
 	OverlayPaths          Name = "overlay_paths"
 	PathReservations      Name = "path_reservations"
+	ProcessDetails        Name = "process_details"
 	Processes             Name = "processes"
 	ReviewAssignments     Name = "review_assignments"
 	ReviewRuns            Name = "review_runs"
 	ReviewSubjects        Name = "review_subjects"
+	SandboxRefusals       Name = "sandbox_refusals"
 	SandboxRoots          Name = "sandbox_roots"
 	ScanAccounting        Name = "scan_accounting"
 	ScanComparison        Name = "scan_comparison"
@@ -132,6 +136,34 @@ func (r CommandResultsRow) values() []any {
 }
 func (r CommandResultsRow) isUntrusted() bool { return r.RowUntrusted }
 
+// ConfinementRow is one row of confinement.
+type ConfinementRow struct {
+	TaskId                   string
+	Confined                 int64
+	HostExecution            int64
+	NetworkMode              *string
+	NetworkPosture           *string
+	BoundaryRefusal          *string
+	SocksProxy               int64
+	ProcessControl           int64
+	CredentialStore          int64
+	LocalListen              int64
+	LocalListenPorts         *string
+	LoopbackConnect          int64
+	LoopbackConnectPorts     *string
+	RemotePackageEnvironment *string
+	RemotePackageHosts       *string
+	RemotePackageReadPaths   *string
+	SettledProcesses         int64
+	SandboxRefusalsOmitted   int64
+	RefusalWitness           *string
+}
+
+func (r ConfinementRow) values() []any {
+	return []any{r.TaskId, r.Confined, r.HostExecution, text(r.NetworkMode), text(r.NetworkPosture), text(r.BoundaryRefusal), r.SocksProxy, r.ProcessControl, r.CredentialStore, r.LocalListen, text(r.LocalListenPorts), r.LoopbackConnect, text(r.LoopbackConnectPorts), text(r.RemotePackageEnvironment), text(r.RemotePackageHosts), text(r.RemotePackageReadPaths), r.SettledProcesses, r.SandboxRefusalsOmitted, text(r.RefusalWitness)}
+}
+func (r ConfinementRow) isUntrusted() bool { return false }
+
 // CostPricingRow is one row of cost_pricing.
 type CostPricingRow struct {
 	Source   string
@@ -174,24 +206,6 @@ type CoverageRow struct {
 
 func (r CoverageRow) values() []any     { return []any{r.Relation, r.Reason, text(r.Subject), r.Count} }
 func (r CoverageRow) isUntrusted() bool { return false }
-
-// DiagnosticsRow is one row of diagnostics.
-type DiagnosticsRow struct {
-	Reason   string
-	Stage    string
-	Relation string
-	Lang     *string
-	Path     *string
-	Line     *int64
-	Col      *int64
-	EntityId *string
-	Detail   *string
-}
-
-func (r DiagnosticsRow) values() []any {
-	return []any{r.Reason, r.Stage, r.Relation, text(r.Lang), text(r.Path), integer(r.Line), integer(r.Col), text(r.EntityId), text(r.Detail)}
-}
-func (r DiagnosticsRow) isUntrusted() bool { return false }
 
 // EndpointReadinessRow is one row of endpoint_readiness.
 type EndpointReadinessRow struct {
@@ -366,6 +380,32 @@ func (r MessagesRow) values() []any {
 }
 func (r MessagesRow) isUntrusted() bool { return r.RowUntrusted }
 
+// NetworkRow is one row of network.
+type NetworkRow struct {
+	TaskId         string
+	Host           string
+	Port           int64
+	Transport      string
+	RequestMethod  string
+	RequestPath    string
+	ResponseStatus *int64
+	Outcome        *string
+	Allowed        int64
+	Inherited      int64
+	Attempts       int64
+	DialError      *string
+	RulePack       *string
+	RuleId         *string
+	RuleTitle      *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r NetworkRow) values() []any {
+	return []any{r.TaskId, r.Host, r.Port, r.Transport, r.RequestMethod, r.RequestPath, integer(r.ResponseStatus), text(r.Outcome), r.Allowed, r.Inherited, r.Attempts, text(r.DialError), text(r.RulePack), text(r.RuleId), text(r.RuleTitle)}
+}
+func (r NetworkRow) isUntrusted() bool { return r.RowUntrusted }
+
 // ObservationLinesRow is one row of observation_lines.
 type ObservationLinesRow struct {
 	HandleId  string
@@ -414,6 +454,23 @@ func (r ObservationsRow) values() []any {
 }
 func (r ObservationsRow) isUntrusted() bool { return r.Untrusted != 0 }
 
+// OutputRow is one row of output.
+type OutputRow struct {
+	Seq       int64
+	Epoch     string
+	TaskId    string
+	Offset    int64
+	EndOffset int64
+	Text      string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r OutputRow) values() []any {
+	return []any{r.Seq, r.Epoch, r.TaskId, r.Offset, r.EndOffset, r.Text}
+}
+func (r OutputRow) isUntrusted() bool { return r.RowUntrusted }
+
 // OverlayPathsRow is one row of overlay_paths.
 type OverlayPathsRow struct {
 	OverlayId  string
@@ -442,6 +499,29 @@ type PathReservationsRow struct {
 
 func (r PathReservationsRow) values() []any     { return []any{r.Path, r.TaskId, text(r.LegLabel)} }
 func (r PathReservationsRow) isUntrusted() bool { return r.RowUntrusted }
+
+// ProcessDetailsRow is one row of process_details.
+type ProcessDetailsRow struct {
+	Id          string
+	Incarnation string
+	Mode        string
+	Command     string
+	ExitCode    *int64
+	Signal      *string
+	Refusals    *int64
+	Reason      *string
+	Failure     *string
+	StartedAt   string
+	EndedAt     *string
+	QuietMs     *int64
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r ProcessDetailsRow) values() []any {
+	return []any{r.Id, r.Incarnation, r.Mode, r.Command, integer(r.ExitCode), text(r.Signal), integer(r.Refusals), text(r.Reason), text(r.Failure), r.StartedAt, text(r.EndedAt), integer(r.QuietMs)}
+}
+func (r ProcessDetailsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // ProcessesRow is one row of processes.
 type ProcessesRow struct {
@@ -508,6 +588,27 @@ func (r ReviewSubjectsRow) values() []any {
 	return []any{r.AssignmentId, text(r.Purpose), integer(r.CoverageRequired), text(r.Revision), text(r.Facts), text(r.Candidate), r.Subject}
 }
 func (r ReviewSubjectsRow) isUntrusted() bool { return false }
+
+// SandboxRefusalsRow is one row of sandbox_refusals.
+type SandboxRefusalsRow struct {
+	TaskId             string
+	Operation          string
+	Target             string
+	Process            string
+	Count              int64
+	Recovery           string
+	Grant              *string
+	Layer              *string
+	PeerRefusal        string
+	OwnSocketReference *string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r SandboxRefusalsRow) values() []any {
+	return []any{r.TaskId, r.Operation, r.Target, r.Process, r.Count, r.Recovery, text(r.Grant), text(r.Layer), r.PeerRefusal, text(r.OwnSocketReference)}
+}
+func (r SandboxRefusalsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // SandboxRootsRow is one row of sandbox_roots.
 type SandboxRootsRow struct {
@@ -1111,10 +1212,10 @@ func (r WorkflowsRow) isUntrusted() bool { return r.RowUntrusted }
 // incompleteness gaps.
 type Readers struct {
 	CommandResults        func(context.Context, Request) ([]CommandResultsRow, []Incomplete, error)
+	Confinement           func(context.Context, Request) ([]ConfinementRow, []Incomplete, error)
 	CostPricing           func(context.Context, Request) ([]CostPricingRow, []Incomplete, error)
 	Costs                 func(context.Context, Request) ([]CostsRow, []Incomplete, error)
 	Coverage              func(context.Context, Request) ([]CoverageRow, []Incomplete, error)
-	Diagnostics           func(context.Context, Request) ([]DiagnosticsRow, []Incomplete, error)
 	EndpointReadiness     func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
 	GitCommitFiles        func(context.Context, Request) ([]GitCommitFilesRow, []Incomplete, error)
 	GitCommits            func(context.Context, Request) ([]GitCommitsRow, []Incomplete, error)
@@ -1126,14 +1227,18 @@ type Readers struct {
 	ListeningPorts        func(context.Context, Request) ([]ListeningPortsRow, []Incomplete, error)
 	MessageParts          func(context.Context, Request) ([]MessagePartsRow, []Incomplete, error)
 	Messages              func(context.Context, Request) ([]MessagesRow, []Incomplete, error)
+	Network               func(context.Context, Request) ([]NetworkRow, []Incomplete, error)
 	ObservationLines      func(context.Context, Request) ([]ObservationLinesRow, []Incomplete, error)
 	Observations          func(context.Context, Request) ([]ObservationsRow, []Incomplete, error)
+	Output                func(context.Context, Request) ([]OutputRow, []Incomplete, error)
 	OverlayPaths          func(context.Context, Request) ([]OverlayPathsRow, []Incomplete, error)
 	PathReservations      func(context.Context, Request) ([]PathReservationsRow, []Incomplete, error)
+	ProcessDetails        func(context.Context, Request) ([]ProcessDetailsRow, []Incomplete, error)
 	Processes             func(context.Context, Request) ([]ProcessesRow, []Incomplete, error)
 	ReviewAssignments     func(context.Context, Request) ([]ReviewAssignmentsRow, []Incomplete, error)
 	ReviewRuns            func(context.Context, Request) ([]ReviewRunsRow, []Incomplete, error)
 	ReviewSubjects        func(context.Context, Request) ([]ReviewSubjectsRow, []Incomplete, error)
+	SandboxRefusals       func(context.Context, Request) ([]SandboxRefusalsRow, []Incomplete, error)
 	SandboxRoots          func(context.Context, Request) ([]SandboxRootsRow, []Incomplete, error)
 	ScanAccounting        func(context.Context, Request) ([]ScanAccountingRow, []Incomplete, error)
 	ScanComparison        func(context.Context, Request) ([]ScanComparisonRow, []Incomplete, error)
@@ -1167,14 +1272,14 @@ func (r *Readers) reader(name Name) reader {
 	switch name {
 	case CommandResults:
 		return adapt(CommandResults, r.CommandResults)
+	case Confinement:
+		return adapt(Confinement, r.Confinement)
 	case CostPricing:
 		return adapt(CostPricing, r.CostPricing)
 	case Costs:
 		return adapt(Costs, r.Costs)
 	case Coverage:
 		return adapt(Coverage, r.Coverage)
-	case Diagnostics:
-		return adapt(Diagnostics, r.Diagnostics)
 	case EndpointReadiness:
 		return adapt(EndpointReadiness, r.EndpointReadiness)
 	case GitCommitFiles:
@@ -1197,14 +1302,20 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(MessageParts, r.MessageParts)
 	case Messages:
 		return adapt(Messages, r.Messages)
+	case Network:
+		return adapt(Network, r.Network)
 	case ObservationLines:
 		return adapt(ObservationLines, r.ObservationLines)
 	case Observations:
 		return adapt(Observations, r.Observations)
+	case Output:
+		return adapt(Output, r.Output)
 	case OverlayPaths:
 		return adapt(OverlayPaths, r.OverlayPaths)
 	case PathReservations:
 		return adapt(PathReservations, r.PathReservations)
+	case ProcessDetails:
+		return adapt(ProcessDetails, r.ProcessDetails)
 	case Processes:
 		return adapt(Processes, r.Processes)
 	case ReviewAssignments:
@@ -1213,6 +1324,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(ReviewRuns, r.ReviewRuns)
 	case ReviewSubjects:
 		return adapt(ReviewSubjects, r.ReviewSubjects)
+	case SandboxRefusals:
+		return adapt(SandboxRefusals, r.SandboxRefusals)
 	case SandboxRoots:
 		return adapt(SandboxRoots, r.SandboxRoots)
 	case ScanAccounting:
