@@ -16,5 +16,4 @@ Each row is a call in the first project and the definition it names in the secon
 
 For uses that are not calls, such as a type or a constant, join the import itself with `e.name = i.name` in place of `unresolved_calls`.
 
-No rows does not prove that the projects are unrelated. Check that `peer.packages` declares the name the caller requires, and that `peer.exports` lists the member. A package whose entry points are built files can export nothing until it is built.
-{% else %}This reader cannot query the folders' databases. Compare the package name in one project's manifest with the requirements of the other, then search for its imports.{% endif %}
+No rows does not prove that the projects are unrelated. Check that `peer.packages` declares the name the caller requires, and that `peer.exports` lists the member. A package whose entry points are built files can export nothing until it is built.{% else %}This reader cannot query the folders' databases. Compare the package name in one project's manifest with the requirements of the other, then search for its imports.{% endif %}
