@@ -17,6 +17,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
@@ -29,7 +31,7 @@ import (
 func TestWriteMCPAdminErrorRendersCatalogCopy(t *testing.T) {
 	s := testHandler(t)
 	rec := httptest.NewRecorder()
-	s.writeMCPAdminError(rec, mcp.AdminErrID(mcp.RejectRemoteRequiresHTTPS, "coropa"))
+	s.writeMCPAdminError(rec, httptest.NewRequest(http.MethodPost, "/v1/mcp/providers", nil), mcp.AdminErrID(mcp.RejectRemoteRequiresHTTPS, "coropa"))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -49,7 +51,7 @@ func TestWriteMCPAdminErrorRendersCatalogCopy(t *testing.T) {
 func TestWriteMCPAdminErrorClassifiesUncodedSync(t *testing.T) {
 	s := testHandler(t)
 	rec := httptest.NewRecorder()
-	s.writeMCPAdminError(rec, errors.New("register_tool: duplicate"))
+	s.writeMCPAdminError(rec, httptest.NewRequest(http.MethodPost, "/v1/mcp/providers", nil), errors.New("register_tool: duplicate"))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -86,6 +88,11 @@ func TestMCPFailureNoticesDoNotInventProviderState(t *testing.T) {
 		{"invalid tool metadata", errors.New("invalid tool schema"), mcp.CodeSyncFailed},
 		{"refused connection", fmt.Errorf("dial: %w", syscall.ECONNREFUSED), mcp.CodeProviderUnreachable},
 		{"connection lost after response", fmt.Errorf("read: %w", syscall.ECONNRESET), mcp.CodeProviderUnreachable},
+		{"confinement unavailable", fmt.Errorf("local mcp: %w: %w", confine.ErrNotConfined, &linuxsandbox.Unavailability{
+			Code:    linuxsandbox.UnavailableUserNamespacesAppArmor,
+			Remedy:  linuxsandbox.RemedyInstallPackage,
+			Profile: linuxsandbox.AppArmorProfile,
+		}), mcp.CodeConfinementUnavailable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +101,7 @@ func TestMCPFailureNoticesDoNotInventProviderState(t *testing.T) {
 				t.Fatalf("code = %q, want %q", code, tc.code)
 			}
 			rec := httptest.NewRecorder()
-			s.writeMCPAdminError(rec, tc.err)
+			s.writeMCPAdminError(rec, httptest.NewRequest(http.MethodPost, "/v1/mcp/providers", nil), tc.err)
 			var response wire.ErrorResponse
 			testutil.FailErr(t, "decode notice", json.Unmarshal(rec.Body.Bytes(), &response))
 			provider := s.decorateMCPProvider(wire.McpProvider{ID: "fixture", Enabled: true, LastError: code})
