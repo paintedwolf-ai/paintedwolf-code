@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -378,7 +379,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 
-	outTrunc, resTrunc, err := runSQLResult(ctx, readersTrunc, false, "SELECT scan_id FROM scan_runs")
+	outTrunc, resTrunc, err := recordtest.Query(ctx, readersTrunc, false, "SELECT scan_id FROM scan_runs")
 	testutil.FailErr(t, "truncated scan_runs", err)
 	linesTrunc := strings.Split(outTrunc, "\n")
 	if len(linesTrunc) != 2 {
@@ -400,7 +401,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 
-	outFull, resFull, err := runSQLResult(ctx, readersFull, false, "SELECT scan_id FROM scan_runs")
+	outFull, resFull, err := recordtest.Query(ctx, readersFull, false, "SELECT scan_id FROM scan_runs")
 	testutil.FailErr(t, "complete scan_runs", err)
 	linesFull := strings.Split(outFull, "\n")
 	if len(linesFull) != 3 {

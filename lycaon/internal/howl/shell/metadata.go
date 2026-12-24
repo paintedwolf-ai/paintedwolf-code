@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // metadataQuery accepts a single standalone metadata source. Keep SQLite in

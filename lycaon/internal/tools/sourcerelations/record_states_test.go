@@ -1,0 +1,222 @@
+package sourcerelations_test
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// sessionFloor places the session's start in a history that records no turns.
+type sessionFloor struct {
+	tools.SourceFileHistory
+	ordinal int64
+}
+
+func (f *sessionFloor) SessionActivityFloor(context.Context, string, string) (int64, bool, error) {
+	return f.ordinal, true, nil
+}
+
+type openWindows []sourceledger.SessionWindow
+
+func (w openWindows) OpenSessionWindows(string, string) []sourceledger.SessionWindow { return w }
+
+// sourceHistory records files of one folder in the states a file can be in.
+type sourceHistory struct {
+	t      *testing.T
+	store  *sourceledger.Store
+	db     db.Handle
+	root   projectroot.RootRef
+	floor  *sessionFloor
+	clock  time.Time
+	allows func(string) bool
+}
+
+func newSourceHistory(t *testing.T) *sourceHistory {
+	t.Helper()
+	handle := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "app.db"))
+	h := &sourceHistory{
+		t: t, db: handle, store: sourceledger.New(handle, filepath.Join(t.TempDir(), "blobs"), sourceledger.Timing{}),
+		root: projectroot.RootRef{ID: "r1", Label: "app", Path: t.TempDir(), IsPrimary: true}, clock: time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC),
+		allows: func(path string) bool { return !strings.HasPrefix(path, "private/") },
+	}
+	h.exec(`INSERT INTO projects (id, name, last_opened_at, created_at) VALUES ('p1', 'demo', ?1, ?1)`, h.clock.Format(time.RFC3339))
+	h.exec(`INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES ('r1', 'p1', ?1, 'app', 1, ?2)`, h.root.Path, h.clock.Format(time.RFC3339))
+	h.floor = &sessionFloor{SourceFileHistory: h.store.History}
+	return h
+}
+
+func (h *sourceHistory) exec(sql string, args ...any) {
+	h.t.Helper()
+	_, err := h.db.ExecContext(h.t.Context(), sql, args...)
+	testutil.FailErr(h.t, "prepare history", err)
+}
+
+func (h *sourceHistory) record(op api.SourceChangeOp, session, from, path, before, after string) {
+	h.t.Helper()
+	h.clock = h.clock.Add(time.Second)
+	in := sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: path, EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      "p1", Op: op, Origin: api.SourceChangeOriginUser, SessionID: session, TS: h.clock,
+	}
+	if session != "" {
+		in.Origin, in.Turn, in.ToolName = api.SourceChangeOriginAgent, 1, "edit"
+	}
+	if from != "" {
+		in.FromRootID, in.FromPath = "r1", from
+	}
+	if op != api.SourceChangeOpCreate {
+		in.Before = []byte(before)
+	}
+	if op != api.SourceChangeOpDelete {
+		in.After = []byte(after)
+	}
+	testutil.FailErr(h.t, string(op)+" "+path, h.store.Record(h.t.Context(), in))
+}
+
+func (h *sourceHistory) startSession() {
+	h.t.Helper()
+	testutil.FailErr(h.t, "newest change", h.db.QueryRowContext(h.t.Context(), "SELECT MAX(ordinal) FROM source_effects").Scan(&h.floor.ordinal))
+}
+
+func (h *sourceHistory) readers(windows ...sourceledger.SessionWindow) *recordrelations.Readers {
+	readers := &recordrelations.Readers{}
+	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+		ProjectID: "p1", SessionID: "s1", Root: h.root, AllRoots: []projectroot.RootRef{h.root}, Branch: sourcebranch.Trunk,
+		History: tools.SourceHistory{Files: h.floor, Comparison: h.store.Comparisons, Git: h.store.Git, Windows: openWindows(windows)},
+		Readable: func(context.Context) (func(string) bool, error) {
+			return h.allows, nil
+		},
+	})
+	return readers
+}
+
+func (h *sourceHistory) versions(path string) []string {
+	h.t.Helper()
+	out, _, err := recordtest.Query(h.t.Context(), h.readers(), false, fmt.Sprintf("SELECT version_id FROM source_changes WHERE path = '%s' ORDER BY seq", path))
+	testutil.FailErr(h.t, "versions of "+path, err)
+	return strings.Split(out, "\n")
+}
+
+// Every source relation answers for every state of a file: with its rows, with
+// what it lacks, or with a refusal.
+func TestSourceRecordsSayWhatTheyLack(t *testing.T) {
+	const create, write, rename, remove = api.SourceChangeOpCreate, api.SourceChangeOpWrite, api.SourceChangeOpRename, api.SourceChangeOpDelete
+	long := strings.Repeat("line\n", 3000)
+	h := newSourceHistory(t)
+	for path, text := range map[string]string{
+		"src/plain.go": "one\ntwo\n", "src/old.go": "one\ntwo\n", "src/again.go": "one\n", "src/newline.txt": "one",
+		"src/pruned.go": "one\n", "private/key.go": "one\n", "src/long.txt": long + "tail\n",
+	} {
+		h.record(create, "", "", path, "", text)
+	}
+	h.startSession()
+	h.record(write, "s1", "", "src/plain.go", "one\ntwo\n", "one\n2\n")
+	h.record(write, "s1", "", "src/plain.go", "one\n2\n", "zero\none\n2\n")
+	h.record(write, "s1", "", "src/old.go", "one\ntwo\n", "one\n2\n")
+	h.record(rename, "s1", "src/old.go", "src/moved.go", "one\n2\n", "one\n2\n")
+	h.record(remove, "s1", "", "src/again.go", "one\n", "")
+	h.record(create, "s1", "", "src/again.go", "", "new\n")
+	h.record(write, "s1", "", "src/newline.txt", "one", "one\n")
+	h.record(write, "s1", "", "src/pruned.go", "one\n", "1\n")
+	h.record(write, "s1", "", "private/key.go", "one\n", "1\n")
+	h.record(write, "s1", "", "src/long.txt", long+"tail\n", long+"end\n")
+
+	plain, pruned, private := h.versions("src/plain.go"), h.versions("src/pruned.go"), ""
+	testutil.FailErr(t, "hidden version", h.db.QueryRowContext(t.Context(), "SELECT id FROM source_versions WHERE path = 'private/key.go' LIMIT 1").Scan(&private))
+	h.exec("UPDATE source_versions SET capture_state = 'metadata_only' WHERE id = ?1", pruned[0])
+	diff := func(path, base, head string) string {
+		return fmt.Sprintf("SELECT op, text, actor FROM source_diff('%s', '%s', '%s')", path, base, head)
+	}
+	files := func(path string) string {
+		return fmt.Sprintf("SELECT change_count, baseline_path FROM source_files WHERE path = '%s'", path)
+	}
+	changes := func(path string) string { return fmt.Sprintf("SELECT op FROM source_changes WHERE path = '%s'", path) }
+	lines := func(path string) string {
+		return fmt.Sprintf("SELECT start_line, end_line, actor FROM source_lines WHERE path = '%s'", path)
+	}
+	unreadable := policycode.CommandRecordsVersionUnreadable
+	recordtest.CheckAnswers(t, h.readers(), false, []recordtest.Answer{
+		{State: "changed", SQL: files("src/plain.go"), Rows: 1, First: "2|@output/versions/baseline/app/src/plain.go"},
+		{State: "changed", SQL: changes("src/plain.go"), Rows: 3},
+		{State: "changed", SQL: lines("src/plain.go"), Rows: 3, First: "1|1|you"},
+		{State: "changed", SQL: diff("src/plain.go", "baseline", "head"), Rows: 3, First: "+|zero|you"},
+		// The older version's own lines have moved since.
+		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]), Rows: 2, First: "-|two|"},
+		{State: "older version", SQL: diff("src/plain.go", plain[0], plain[1]) + " WHERE op = '+' AND actor = 'you'", Rows: 1},
+		{State: "no history", SQL: files("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
+		{State: "no history", SQL: changes("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
+		{State: "no history", SQL: lines("src/never.go"), Lacks: recordrelations.ReasonUnrecordedHistory},
+		{State: "no history", SQL: diff("src/never.go", "baseline", "head"), Lacks: recordrelations.ReasonUnrecordedHistory},
+		{State: "unknown version", SQL: diff("src/plain.go", "missing", "head"), Refused: unreadable},
+		{State: "version of another file", SQL: diff("src/plain.go", pruned[1], "head"), Refused: unreadable},
+		{State: "version of a hidden file", SQL: diff("src/plain.go", private, "head"), Refused: unreadable},
+		{State: "text not kept", SQL: files("src/pruned.go"), Rows: 1, First: "1|"},
+		{State: "text not kept", SQL: diff("src/pruned.go", "baseline", "head"), Lacks: recordrelations.ReasonLedgerUnavailable},
+		{State: "text not kept", SQL: diff("src/pruned.go", pruned[0], "head"), Refused: unreadable},
+		{State: "hidden", SQL: files("private/key.go"), Lacks: recordrelations.ReasonWithheld},
+		{State: "hidden", SQL: changes("private/key.go"), Lacks: recordrelations.ReasonWithheld},
+		{State: "hidden", SQL: lines("private/key.go"), Lacks: recordrelations.ReasonWithheld},
+		{State: "hidden", SQL: diff("private/key.go", "baseline", "head"), Lacks: recordrelations.ReasonWithheld},
+		{State: "hidden", SQL: "SELECT path FROM source_files", Rows: 6, Lacks: recordrelations.ReasonWithheld},
+		{State: "last newline", SQL: files("src/newline.txt"), Rows: 1},
+		{State: "last newline", SQL: diff("src/newline.txt", "baseline", "head"), Rows: 2, First: "-|one|"},
+		{State: "moved", SQL: files("src/moved.go"), Rows: 1, First: "2|@output/versions/" + h.versions("src/old.go")[0] + "/app/src/old.go"},
+		{State: "moved", SQL: diff("src/moved.go", "baseline", "head"), Rows: 2, First: "-|two|"},
+		{State: "moved", SQL: diff("src/moved.go", h.versions("src/old.go")[0], "head"), Rows: 2, First: "-|two|"},
+		{State: "deleted and made again", SQL: files("src/again.go"), Rows: 1, First: "2|@output/versions/baseline/app/src/again.go"},
+		{State: "deleted and made again", SQL: diff("src/again.go", "baseline", "head"), Rows: 2, First: "-|one|"},
+		{State: "long file", SQL: diff("src/long.txt", "baseline", "head"), Rows: 2, First: "-|tail|"},
+	})
+	every := []string{"SELECT path FROM source_files", "SELECT op FROM source_changes", "SELECT path FROM source_lines", diff("src/plain.go", "baseline", "head")}
+	for state, window := range map[string]struct {
+		open  sourceledger.SessionWindow
+		lacks recordrelations.IncompleteReason
+	}{
+		"command running":     {sourceledger.SessionWindow{ID: "w1", Active: true}, recordrelations.ReasonSettling},
+		"command not covered": {sourceledger.SessionWindow{ID: "w1", Incomplete: true}, recordrelations.ReasonUnrecordedHistory},
+	} {
+		readers := h.readers(window.open)
+		for _, sql := range every {
+			_, res, err := recordtest.Query(t.Context(), readers, false, sql)
+			testutil.FailErr(t, state, err)
+			if !slices.ContainsFunc(res.Coverage, func(e recordrelations.CoverageEntry) bool { return e.Reason == window.lacks }) || res.Status != 3 {
+				t.Errorf("%s: %s lacks %+v, status %d", state, sql, res.Coverage, res.Status)
+			}
+		}
+	}
+}
+
+// A comparison past the work bound is a gap, not a whole-file change.
+func TestSourceDiffTooLargeIsAGap(t *testing.T) {
+	h := newSourceHistory(t)
+	text := func(prefix string) string {
+		var b strings.Builder
+		for i := range 5000 {
+			fmt.Fprintf(&b, "%s %d\n", prefix, i)
+		}
+		return b.String()
+	}
+	h.record(api.SourceChangeOpCreate, "", "", "big.txt", "", text("before"))
+	h.startSession()
+	h.record(api.SourceChangeOpWrite, "s1", "", "big.txt", text("before"), text("after"))
+	recordtest.CheckAnswers(t, h.readers(), false, []recordtest.Answer{
+		{State: "too large", SQL: "SELECT op FROM source_diff('big.txt', 'baseline', 'head')", Lacks: recordrelations.ReasonBudget},
+	})
+}

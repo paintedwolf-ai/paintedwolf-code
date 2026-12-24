@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -221,7 +222,7 @@ func TestScanStatusHasNoCountsWithoutResults(t *testing.T) {
 		{"pass_id = 'pass-done'", "1", false},
 		{"latest_attempt = 1", "", true},
 	} {
-		got, res, err := runSQLResult(t.Context(), readers, true, "SELECT SUM(open_count) FROM scan_status WHERE "+tc.where)
+		got, res, err := recordtest.Query(t.Context(), readers, true, "SELECT SUM(open_count) FROM scan_status WHERE "+tc.where)
 		testutil.FailErr(t, tc.where, err)
 		if got != tc.want || res.IncompleteEvidence != tc.incomplete {
 			t.Errorf("%s: open findings %q incomplete %v, want %q %v", tc.where, got, res.IncompleteEvidence, tc.want, tc.incomplete)

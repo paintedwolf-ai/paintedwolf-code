@@ -14,6 +14,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 )
 
 const releasedFolder = "/repo/released"
@@ -67,7 +68,7 @@ func readReleasedPass(t *testing.T, seed string) (map[string]string, []recordrel
 	var gaps []recordrelations.CoverageEntry
 	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []string{releasedFolder}}))
 	for _, query := range append(slices.Clone(releasedPassQueries), releasedStatusQuery) {
-		out, res, err := runSQLResult(t.Context(), readers, query == releasedStatusQuery, query)
+		out, res, err := recordtest.Query(t.Context(), readers, query == releasedStatusQuery, query)
 		testutil.FailErr(t, query, err)
 		got[query] = out
 		for _, entry := range res.Coverage {
@@ -139,7 +140,7 @@ func TestReleasedPassStaysInItsFolder(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	(&scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}).BindRoot(readers, scope, "session")
 	for _, query := range releasedPassQueries[:4] {
-		out, res, err := runSQLResult(t.Context(), readers, false, query)
+		out, res, err := recordtest.Query(t.Context(), readers, false, query)
 		testutil.FailErr(t, query, err)
 		if strings.TrimSpace(out) != "" || len(res.Coverage) != 0 {
 			t.Fatalf("%s = %q with %+v in another folder", query, out, res.Coverage)
