@@ -2,11 +2,17 @@ package toolcontext
 
 import (
 	"context"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -89,5 +95,40 @@ func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 	got := reach.FilterRows(recordrelations.Observations, rows, "")
 	if len(got) != 4 || got[0][0] != "h-root" || got[1][0] != "h-child-a" || got[2][0] != "h-child-b" || got[3][0] != "h-grandchild" {
 		t.Fatalf("producer-bound root filtered = %v, want [h-root h-child-a h-child-b h-grandchild]", got)
+	}
+}
+
+// A store of an earlier release named no workers. After its upgrade every child
+// chat has one, so none of them is missing from its parent's records.
+func TestReleasedChildChatsHaveAWorker(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
+	testutil.FailErr(t, "read released store", err)
+	path := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
+	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(t.Context(), path))
+	opened, err := db.Open(path)
+	testutil.FailErr(t, "open released store", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close released store", opened.Close()) })
+	rows, err := opened.QueryContext(t.Context(), `SELECT id, parent_session_id, project_id FROM sessions WHERE parent_session_id IS NOT NULL`)
+	testutil.FailErr(t, "list child chats", err)
+	defer func() { _ = rows.Close() }()
+	children := map[string]api.Session{}
+	for rows.Next() {
+		var child string
+		var parent api.Session
+		testutil.FailErr(t, "read child chat", rows.Scan(&child, &parent.ID, &parent.ProjectID))
+		children[child] = parent
+	}
+	testutil.FailErr(t, "list child chats", rows.Err())
+	if len(children) == 0 {
+		t.Fatal("the released store has no child chat")
+	}
+	svc := &Service{workers: worker.NewSQLStore(opened)}
+	for child, parent := range children {
+		var tc tools.ToolContext
+		testutil.FailErr(t, "bind workers", svc.bindWorkerSubtree(t.Context(), &parent, &tc))
+		if !slices.Contains(slices.Collect(maps.Values(tc.Host.ChildWorkerSessions)), child) {
+			t.Errorf("child chat %s is not among %v", child, tc.Host.ChildWorkerSessions)
+		}
 	}
 }

@@ -131,7 +131,7 @@ relations:
       - { field: recall.Hit.worker, column: worker_id }
       - { field: recall.Hit.mine, drop: derived }
       - { field: recall.Hit.observed_at, column: created_at }
-      - { field: recall.Hit.currency, column: is_current }
+      - { field: recall.Hit.currency, drop: derived }
       - { field: recall.Hit.body_truncated, column: complete }
       - { field: recall.Result.resolution, column: resolution }
   observation_lines:
