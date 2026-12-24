@@ -3,6 +3,8 @@
 package persistence
 
 import (
+	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -53,7 +55,7 @@ func TestSourceContentPolicyUsesProjectRootAndOutsideAddresses(t *testing.T) {
 		{"attached credential", proj.Roots[0].ID, protectedFile, true},
 		{"outside credential", outsideRoot.ID, outsideFile, true},
 		{"outside ordinary file", outsideRoot.ID, outsideOrdinary, false},
-		{"unknown root", "unknown", outsideFile, false},
+		{"ordinary file below a root that is gone", "unknown", "notes.txt", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := withheld(t.Context(), proj.ID, tc.rootID, tc.path); got != tc.want {
@@ -61,4 +63,45 @@ func TestSourceContentPolicyUsesProjectRootAndOutsideAddresses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Whichever read fails, an ordinary file counts as protected: its root could
+// be one the floors cover.
+func TestSourceContentIsWithheldWhileItsRootCannotBeRead(t *testing.T) {
+	database := testdbfixture.Open(t, "store.db")
+	proj, err := projecttest.CreateWithRoot(t.Context(), project.NewSQLRegistry(database), t.TempDir())
+	testutil.FailErr(t, "create project", err)
+	outside, ok := proj.OutsideRef()
+	if !ok {
+		t.Fatal("missing project outside namespace")
+	}
+	for _, rootID := range []string{proj.Roots[0].ID, outside.ID} {
+		store := &oneFailedRead{DBTX: database, failing: -1}
+		withheld := floorCatalogContent(db.New(store))
+		if withheld(t.Context(), proj.ID, rootID, "notes.txt") {
+			t.Fatalf("root %s: ordinary content withheld from a readable store", rootID)
+		}
+		for read := range store.reads {
+			failed := &oneFailedRead{DBTX: database, failing: read}
+			if !floorCatalogContent(db.New(failed))(t.Context(), proj.ID, rootID, "notes.txt") {
+				t.Errorf("root %s: content kept after read %d failed", rootID, read)
+			}
+		}
+	}
+}
+
+// oneFailedRead fails the row query with the index failing.
+type oneFailedRead struct {
+	db.DBTX
+	failing, reads int
+}
+
+func (s *oneFailedRead) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if s.reads == s.failing {
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		ctx = canceled
+	}
+	s.reads++
+	return s.DBTX.QueryRowContext(ctx, query, args...)
 }

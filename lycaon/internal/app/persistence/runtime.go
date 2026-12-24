@@ -2,6 +2,8 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -125,16 +127,21 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 }
 
 // floorCatalogContent withholds the bytes of files the key-material and
-// credential-store floors protect, so history keeps their identity only.
+// credential-store floors protect, so history keeps their identity only. A path
+// whose root cannot be read or is gone cannot be classified, and is withheld.
 func floorCatalogContent(queries *db.Queries) func(context.Context, string, string, string) bool {
 	return func(ctx context.Context, projectID, rootID, rel string) bool {
 		var abs string
-		if outside, err := queries.GetProjectOutsideRootID(ctx, projectID); err == nil && outside == rootID {
+		outside, err := queries.GetProjectOutsideRootID(ctx, projectID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return true
+		}
+		if err == nil && outside == rootID {
 			abs = projectroot.OutsideAbs(rel)
 		} else {
 			root, err := queries.GetProjectRootByID(ctx, db.GetProjectRootByIDParams{ID: rootID, ProjectID: projectID})
 			if err != nil {
-				return false
+				return true
 			}
 			abs = filepath.Join(root.Path, filepath.FromSlash(rel))
 		}
