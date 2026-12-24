@@ -169,12 +169,16 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 		},
 		FolderVars: []string{"repo"},
 	}
-	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside)
+	lost := &guidance.PythonLostVersion{Path: "a.go", VersionPath: "@output/versions/v1/app/a.go"}
+	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside).WithPythonLostVersion(lost)
 	for _, scope := range []tools.MergeScope{tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
 		var parent tools.ToolInvocationOut
 		parent.MergeChild(t.Context(), child, scope)
 		if parent.Facts.PythonOutsidePaths.Empty() || parent.Facts.PythonOutsidePaths.Summary.Attempts != 2 {
 			t.Fatalf("scope %v lost PythonOutsidePaths: %+v", scope, parent.Facts.PythonOutsidePaths)
+		}
+		if !reflect.DeepEqual(parent.Facts.PythonLostVersion, lost) {
+			t.Fatalf("scope %v: lost version = %+v, want %+v", scope, parent.Facts.PythonLostVersion, lost)
 		}
 	}
 	var parent tools.ToolInvocationOut

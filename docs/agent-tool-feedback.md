@@ -67,6 +67,10 @@ Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`
 
 Facts are bounded before projection: `python_outside_attempts` (saturating 32-bit count across Python runs in the call), `python_outside_paths_display` (screened, quoted, control-escaped display of up to 8 first-seen distinct paths within 128 UTF-8 bytes, or empty when none can be shown; discovery can fill all 8 slots and hide later explicit paths behind the omission marker), `python_outside_withheld` (a refused path over 4096 bytes was withheld from the display), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or empty; the pack states the empty cases), and `python_outside_read_route` (`command`, `read`, or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
 
+### Retained versions without a file
+
+A Python program that opens a file under `@output/versions/` for a version whose bytes are not kept sees an ordinary missing file. The call's result then carries `PYTHON_VERSION_NOT_RETAINED` (`tool.post_invoke`, `effect: warn`) for the first such file, whether or not the program handled the error. A host utility gets the same facts with `READ_PATH_NOT_FOUND`.
+
 ### Published credential references
 
 When Python leaves unresolved references in published files or delivered streams, `credential.reference_publication` reports one aggregate per tool call, including stopped calls. Pipes that consume the reference contribute no stream count. The same place facts remain available at `tool.post_invoke`, so an outside-folder warning and a reference warning can both reach the caller. A policy block replaces the result and its inline warnings.

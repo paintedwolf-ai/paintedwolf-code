@@ -236,6 +236,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		publication.observe(gc)
 	}
 	ObservePythonOutsidePaths(ctx, gc, raised.PythonOutsidePaths)
+	ObservePythonLostVersion(gc, raised.PythonLostVersion)
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)

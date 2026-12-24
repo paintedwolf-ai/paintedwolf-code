@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -69,6 +70,11 @@ func versionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) f
 		var refused *toolrejection.ToolReject
 		if errors.As(err, &refused) {
 			return fmt.Errorf("%w: %w", fs.ErrPermission, err)
+		}
+		if lost, ok := sourcerelations.IsVersionNotRetained(err); ok {
+			tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+				o.Facts = o.Facts.WithPythonLostVersion(&guidance.PythonLostVersion{Path: lost.SourcePath, VersionPath: lost.VersionPath})
+			})
 		}
 		return err
 	}

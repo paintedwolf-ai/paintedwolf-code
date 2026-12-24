@@ -80,7 +80,7 @@ func (e *VersionNotRetainedError) Error() string {
 func (e *VersionNotRetainedError) Is(target error) bool { return target == fs.ErrNotExist }
 
 // ToolReject builds the structured READ_PATH_NOT_FOUND rejection carrying the
-// version_not_retained fact for host utilities and Python.
+// version_not_retained fact for host utilities.
 func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
 		Code: policycode.ReadPathNotFound,
