@@ -35,7 +35,7 @@ func reportNetworkRead(ctx context.Context, admitted admittedRemotes, read netwo
 	evidence.ReportExchangeProvenance(ctx, evidence.ExchangeProvenance{
 		External: true, ObservedURLs: urls,
 		WroteStdout: read.wroteStdout, WroteStderr: read.wroteStderr,
-		WrittenFiles: read.files, WrittenTrees: read.trees,
+		JoinedFiles: read.files, WrittenTrees: read.trees,
 	})
 }
 
@@ -92,16 +92,14 @@ func followObjects(ctx context.Context, command, dir string) (context.Context, e
 	if !objectWriters[command] {
 		return ctx, nil
 	}
-	recordOrigins, err := evidence.BeginFileDerivation(ctx, evidence.FileDerivation{Sources: []string{repo.CommonDir}})
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return context.WithValue(ctx, placedFilesKey{}, func(paths []string) {
-		var made []evidence.DerivedFile
 		for _, file := range mergedPaths(repo.Root, paths) {
-			made = append(made, evidence.DerivedFile{Path: file})
+			recordOrigins(evidence.FileChange{Kind: evidence.FileJoined, Path: file, From: []string{repo.CommonDir}})
 		}
-		recordOrigins(made...)
 	}), nil
 }
 

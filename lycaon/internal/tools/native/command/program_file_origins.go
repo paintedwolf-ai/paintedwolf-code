@@ -43,18 +43,46 @@ func (e originEntries) folderAbove(file string) (originEntry, bool) {
 }
 
 // of is the origin of a file after what the program did to it.
-func (o *fileOrigins) of(file string, stored evidence.CustodyLookup) []string {
+func (o *fileOrigins) of(file string, stored evidence.RecordedOrigins) []string {
 	if file == "" {
 		return nil
 	}
 	o.mu.Lock()
-	entry, changed := o.entries.nearest(file)
-	urls := slices.Clone(entry.urls)
-	o.mu.Unlock()
+	defer o.mu.Unlock()
+	return o.entries.of(file, stored)
+}
+
+func (e originEntries) of(file string, stored evidence.RecordedOrigins) []string {
+	entry, changed := e.nearest(file)
 	if changed && !entry.joined {
-		return urls
+		return slices.Clone(entry.urls)
 	}
-	return appendUniqueProvenanceStrings(urls, stored(file)...)
+	return appendUniqueProvenanceStrings(stored.Of(file), entry.urls...)
+}
+
+// within lists what is recorded by itself inside a folder, each folder before
+// what it holds. Paths are those inside the folder.
+func (o *fileOrigins) within(folder string, stored evidence.RecordedOrigins) []evidence.FileOrigin {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.entries.within(folder, stored)
+}
+
+func (e originEntries) within(folder string, stored evidence.RecordedOrigins) []evidence.FileOrigin {
+	inside := map[string]bool{}
+	for _, origin := range stored.Within(folder) {
+		inside[origin.Path] = inside[origin.Path] || origin.Folder
+	}
+	for file, entry := range e {
+		if name, ok := strings.CutPrefix(file, folder+"/"); ok {
+			inside[name] = entry.folder
+		}
+	}
+	origins := make([]evidence.FileOrigin, 0, len(inside))
+	for _, name := range slices.Sorted(maps.Keys(inside)) {
+		origins = append(origins, evidence.FileOrigin{Path: name, Folder: inside[name], URLs: e.of(folder+"/"+name, stored)})
+	}
+	return origins
 }
 
 // add records outside content that a file or folder received.
@@ -81,10 +109,36 @@ func (o *fileOrigins) replace(file string, urls []string, folder bool) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.replaceLocked(file, urls, folder)
+}
+
+func (o *fileOrigins) replaceLocked(file string, urls []string, folder bool) {
 	if folder {
 		maps.DeleteFunc(o.entries, func(other string, _ originEntry) bool { return strings.HasPrefix(other, file+"/") })
 	}
 	o.setLocked(file, originEntry{urls: slices.Clone(urls), folder: folder})
+}
+
+// move takes the origin of a file or folder, and of everything in it, to
+// another place, and leaves none behind.
+func (o *fileOrigins) move(from, to string, folder bool, stored evidence.RecordedOrigins) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	urls := o.entries.of(from, stored)
+	var inside []evidence.FileOrigin
+	if folder {
+		inside = o.entries.within(from, stored)
+	}
+	o.replaceLocked(from, nil, folder)
+	o.replaceLocked(to, urls, folder)
+	for _, origin := range inside {
+		if file := to + "/" + origin.Path; !slices.Equal(o.entries.of(file, stored), origin.URLs) {
+			o.replaceLocked(file, origin.URLs, origin.Folder)
+		}
+	}
 }
 
 func (o *fileOrigins) setLocked(file string, entry originEntry) {
@@ -94,34 +148,42 @@ func (o *fileOrigins) setLocked(file string, entry originEntry) {
 	o.entries[file] = entry
 }
 
-// changes lists the origins to record. A file without one is listed only when
-// a reader would otherwise find the origin of its earlier content or its folder.
-func (o *fileOrigins) changes(readStored func() (evidence.CustodyLookup, error)) ([]evidence.FileOrigin, error) {
+// changes lists the origins to record. One without an address is listed only
+// when a reader would otherwise find the origin of earlier content or of a
+// folder above.
+func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error)) ([]evidence.FileOrigin, error) {
 	o.mu.Lock()
 	entries := maps.Clone(o.entries)
 	o.mu.Unlock()
 	origins := make([]evidence.FileOrigin, 0, len(entries))
-	var stored evidence.CustodyLookup
+	if len(entries) == 0 {
+		return origins, nil
+	}
+	stored, err := readStored()
+	if err != nil {
+		return nil, err
+	}
 	for _, file := range slices.Sorted(maps.Keys(entries)) {
 		entry := entries[file]
-		if len(entry.urls) == 0 && !entry.folder {
-			above, changed := entries.folderAbove(file)
-			found := above.urls
-			if !changed {
-				if stored == nil {
-					lookup, err := readStored()
-					if err != nil {
-						return nil, err
-					}
-					stored = lookup
-				}
-				found = stored(file)
-			}
-			if len(found) == 0 {
-				continue
-			}
+		urls := entries.of(file, stored)
+		if len(urls) == 0 && !entries.hidesOrigin(file, stored) {
+			continue
 		}
-		origins = append(origins, evidence.FileOrigin{Path: file, Folder: entry.folder, URLs: append([]string{}, entry.urls...)})
+		origins = append(origins, evidence.FileOrigin{Path: file, Folder: entry.folder, URLs: append([]string{}, urls...)})
 	}
 	return origins, nil
+}
+
+// hidesOrigin reports whether a reader would find an origin at a path, or in
+// the folder there, without the path's own entry.
+func (e originEntries) hidesOrigin(file string, stored evidence.RecordedOrigins) bool {
+	above, changed := e.folderAbove(file)
+	if len(above.urls) > 0 {
+		return true
+	}
+	if changed && !above.joined {
+		return false
+	}
+	return len(stored.Of(file)) > 0 || e[file].folder &&
+		slices.ContainsFunc(stored.Within(file), func(origin evidence.FileOrigin) bool { return len(origin.URLs) > 0 })
 }

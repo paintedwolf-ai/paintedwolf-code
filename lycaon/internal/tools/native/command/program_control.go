@@ -200,7 +200,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
 	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(d.run.normalizeProvenancePath("", path)) })
-	ctx = evidence.WithFileOriginFollower(ctx, d.run.followOrigins(ctx, tracker))
+	ctx = evidence.WithFileChangeObserver(ctx, d.run.fileChangeObserver(ctx))
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)

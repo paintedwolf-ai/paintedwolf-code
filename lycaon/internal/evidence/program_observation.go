@@ -19,7 +19,10 @@ type ExchangeProvenance struct {
 	ObservedURLs []string
 	WroteStdout  bool
 	WroteStderr  bool
+	// WrittenFiles hold nothing but what was read. JoinedFiles hold it beside
+	// other content.
 	WrittenFiles []string
+	JoinedFiles  []string
 	// WrittenTrees are directories whose whole contents the read placed.
 	WrittenTrees []string
 	// Page is the remote HTML document the read wrote to its stdout.
@@ -65,57 +68,6 @@ func ReportContentRead(ctx context.Context, path string) {
 	if fn, ok := ctx.Value(contentReadObserverKey{}).(func(string)); ok {
 		fn(path)
 	}
-}
-
-// FileOriginFollower carries the origins of files to what an operation makes
-// of them. The operation asks before its first effect, and starts only when the
-// origins it needs could be read. When it has ended, also with an error, it
-// calls the returned function with what it made. All paths are absolute.
-type FileOriginFollower interface {
-	BeginTransfer(FileTransfer) (func(done ...FileTransfer), error)
-	BeginDerivation(FileDerivation) (func(made ...DerivedFile), error)
-}
-
-// FileTransfer puts the file or folder From at To, or removes it when To is
-// empty. One for a folder stands for everything in it.
-type FileTransfer struct {
-	From, To string
-}
-
-// FileDerivation makes files from the content of Sources. Without Rewrites,
-// that content joins what the files hold.
-type FileDerivation struct {
-	Sources  []string
-	Rewrites bool
-}
-
-// DerivedFile is a file, or a new folder that stands for everything in it.
-type DerivedFile struct {
-	Path   string
-	Folder bool
-}
-
-type fileOriginFollowerKey struct{}
-
-// WithFileOriginFollower attaches the follower to ctx.
-func WithFileOriginFollower(ctx context.Context, follower FileOriginFollower) context.Context {
-	return context.WithValue(ctx, fileOriginFollowerKey{}, follower)
-}
-
-// BeginFileTransfer asks the follower attached to ctx, if there is one.
-func BeginFileTransfer(ctx context.Context, transfer FileTransfer) (func(done ...FileTransfer), error) {
-	if follower, ok := ctx.Value(fileOriginFollowerKey{}).(FileOriginFollower); ok {
-		return follower.BeginTransfer(transfer)
-	}
-	return func(...FileTransfer) {}, nil
-}
-
-// BeginFileDerivation asks the follower attached to ctx, if there is one.
-func BeginFileDerivation(ctx context.Context, derivation FileDerivation) (func(made ...DerivedFile), error) {
-	if follower, ok := ctx.Value(fileOriginFollowerKey{}).(FileOriginFollower); ok {
-		return follower.BeginDerivation(derivation)
-	}
-	return func(...DerivedFile) {}, nil
 }
 
 // ReportExchangeProvenance notifies any observer attached to ctx.
@@ -211,9 +163,6 @@ func programObservationExcerptBodies(rec Record) []string {
 	}
 	return output
 }
-
-// CustodyLookup returns the outside addresses a file came from.
-type CustodyLookup func(path string) []string
 
 // ProgramPublicationKey locates an unfinished publication.
 type ProgramPublicationKey struct {

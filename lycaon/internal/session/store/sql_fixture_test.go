@@ -28,7 +28,7 @@ func externalCustody(ctx context.Context, store *Repositories, sessionID, projec
 	}
 	var urls []string
 	for _, path := range paths {
-		urls = append(urls, custody(path)...)
+		urls = append(urls, custody.Of(path)...)
 	}
 	return urls, nil
 }

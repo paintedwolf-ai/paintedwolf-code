@@ -56,23 +56,23 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 
 	merged := filepath.Join(root, "repo", "src", "main.go")
 	merge := run.beginOpTracker()
-	deriveFile(t, run, merge, objects, merged)
+	joinFile(t, run, objects, merged)
 	run.finishOpTracker(t.Context(), merge, outputStreamClass{}, false, outputStreamClass{}, false)
 	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath("", merged)}); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("a file merged from the fetched store: custody %v", urls)
 	}
 
 	local := run.beginOpTracker()
-	deriveFile(t, run, local, filepath.Join(root, "own", ".git"), filepath.Join(root, "own", "a.go"))
+	joinFile(t, run, filepath.Join(root, "own", ".git"), filepath.Join(root, "own", "a.go"))
 	run.finishOpTracker(t.Context(), local, outputStreamClass{}, false, outputStreamClass{}, false)
 	if urls := mustLookupCustody(t, run, []string{run.normalizeProvenancePath("", filepath.Join(root, "own", "a.go"))}); len(urls) != 0 {
 		t.Fatalf("a store no network read filled gave custody %v", urls)
 	}
 }
 
-func deriveFile(t *testing.T, run *programRun, tracker *opProvenanceTracker, source, file string) {
+func joinFile(t *testing.T, run *programRun, source, file string) {
 	t.Helper()
-	recordOrigins, err := run.followOrigins(t.Context(), tracker).BeginDerivation(evidence.FileDerivation{Sources: []string{source}})
-	testutil.FailErr(t, "read the source's origin", err)
-	recordOrigins(evidence.DerivedFile{Path: file})
+	recordOrigins, err := run.fileChangeObserver(t.Context())()
+	testutil.FailErr(t, "read the origins", err)
+	recordOrigins(evidence.FileChange{Kind: evidence.FileJoined, Path: file, From: []string{source}})
 }

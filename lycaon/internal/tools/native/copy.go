@@ -59,6 +59,8 @@ type CopyResult struct {
 	Effects int
 	Copied  []copyResult
 	Skipped []FilePair
+	// folders are the folders created for source folders, parents first.
+	folders []FilePair
 }
 
 func (t *CopyTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (output string, runErr error) {
@@ -152,16 +154,17 @@ func (t *CopyTool) Copy(ctx context.Context, in CopyInput, tctx tools.ToolContex
 
 // CopyPair retains operation use while the caller handles utility diagnostics.
 func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools.ToolContext) (result CopyResult, resultErr error) {
-	recordOrigins, err := evidence.BeginFileTransfer(ctx, evidence.FileTransfer{From: pair.From, To: pair.To})
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
 	if err != nil {
 		return result, fmt.Errorf("copy %s -> %s: %w", pair.From, pair.To, err)
 	}
 	defer func() {
-		made := make([]evidence.FileTransfer, len(result.Copied))
-		for i, copied := range result.Copied {
-			made[i] = evidence.FileTransfer{From: filepath.FromSlash(copied.From), To: filepath.FromSlash(copied.To)}
+		for _, folder := range result.folders {
+			recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: folder.To, From: []string{folder.From}, Folder: true})
 		}
-		recordOrigins(made...)
+		for _, copied := range result.Copied {
+			recordOrigins(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.FromSlash(copied.To), From: []string{filepath.FromSlash(copied.From)}})
+		}
 	}()
 	defer func() {
 		resultErr = errors.Join(resultErr, op.settlePending(ctx, tctx))

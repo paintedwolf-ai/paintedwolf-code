@@ -40,24 +40,9 @@ func TestNetworkReadsReportTheirRemotes(t *testing.T) {
 	}
 }
 
-type followedObjects struct {
-	begun []evidence.FileDerivation
-	made  []evidence.DerivedFile
-	err   error
-}
-
-func (f *followedObjects) BeginDerivation(d evidence.FileDerivation) (func(...evidence.DerivedFile), error) {
-	f.begun = append(f.begun, d)
-	return func(made ...evidence.DerivedFile) { f.made = append(f.made, made...) }, f.err
-}
-
-func (*followedObjects) BeginTransfer(evidence.FileTransfer) (func(...evidence.FileTransfer), error) {
-	return nil, errors.New("not a transfer")
-}
-
 // A Git command reports its repository's object store as what it reads. One
-// that fills the work tree from the store asks for the store's origin first and
-// reports those files as derived from it; other commands report none.
+// that fills the work tree from the store makes sure first that origins can be
+// read, and reports those files as joined by it; other commands report none.
 func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve temp root", err)
@@ -67,25 +52,27 @@ func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 	store := filepath.Join(root, ".git")
 	var reads []string
-	follower := &followedObjects{}
+	var changes []evidence.FileChange
+	var unreadable error
 	base := evidence.WithContentReadObserver(t.Context(), func(path string) { reads = append(reads, path) })
-	base = evidence.WithFileOriginFollower(base, follower)
+	base = evidence.WithFileChangeObserver(base, func() (func(...evidence.FileChange), error) {
+		return func(made ...evidence.FileChange) { changes = append(changes, made...) }, unreadable
+	})
 
 	ctx, err := followObjects(base, "git add", filepath.Join(root, "sub"))
 	testutil.FailErr(t, "follow git add", err)
 	reportPlacedFiles(ctx, []string{"src/b.go"})
-	if !slices.Equal(reads, []string{store}) || len(follower.begun) != 0 || len(follower.made) != 0 {
-		t.Fatalf("git add read %v, derived %+v from %+v", reads, follower.made, follower.begun)
+	if !slices.Equal(reads, []string{store}) || len(changes) != 0 {
+		t.Fatalf("git add read %v and changed %+v", reads, changes)
 	}
 	ctx, err = followObjects(base, "git merge", filepath.Join(root, "sub"))
 	testutil.FailErr(t, "follow git merge", err)
 	reportPlacedFiles(ctx, []string{"src/a.go"})
-	if len(follower.begun) != 1 || !slices.Equal(follower.begun[0].Sources, []string{store}) || follower.begun[0].Rewrites ||
-		!slices.Equal(follower.made, []evidence.DerivedFile{{Path: filepath.Join(root, "src", "a.go")}}) {
-		t.Fatalf("git merge derived %+v from %+v", follower.made, follower.begun)
+	if len(changes) != 1 || changes[0].Kind != evidence.FileJoined || changes[0].Path != filepath.Join(root, "src", "a.go") || !slices.Equal(changes[0].From, []string{store}) {
+		t.Fatalf("git merge changed %+v", changes)
 	}
-	follower.err = errors.New("origins cannot be read")
-	if _, err := followObjects(base, "git merge", root); !errors.Is(err, follower.err) {
+	unreadable = errors.New("origins cannot be read")
+	if _, err := followObjects(base, "git merge", root); !errors.Is(err, unreadable) {
 		t.Fatalf("git merge goes on without the store's origin: %v", err)
 	}
 }

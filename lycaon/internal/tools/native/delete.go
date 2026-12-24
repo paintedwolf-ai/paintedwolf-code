@@ -121,11 +121,10 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 	if err != nil {
 		return err
 	}
-	recordOrigins, err := evidence.BeginFileTransfer(ctx, evidence.FileTransfer{From: resolved.Abs})
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", path, err)
 	}
-	defer recordOrigins()
 	info, err := os.Lstat(resolved.Abs)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -136,6 +135,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 		}
 		return fmt.Errorf("delete %s: %w", path, err)
 	}
+	defer recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: resolved.Abs, Folder: info.IsDir()})
 	if info.IsDir() {
 		if in.FilesOnly {
 			return &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}

@@ -82,11 +82,16 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	recordOrigins, err := evidence.BeginFileDerivation(ctx, evidence.FileDerivation{Sources: []string{archive.Abs}, Rewrites: true})
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
 	if err != nil {
 		return ExtractResult{}, err
 	}
-	defer func() { recordOrigins(budget.made...) }()
+	defer func() {
+		for _, made := range budget.made {
+			made.Kind, made.From = evidence.FileWritten, []string{archive.Abs}
+			recordOrigins(made)
+		}
+	}()
 	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof, budget)
 	if err != nil {
 		return ExtractResult{}, err

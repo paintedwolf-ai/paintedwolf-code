@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -13,16 +14,38 @@ import (
 )
 
 type outputStreamClass struct {
-	topLevel         bool
-	piped            bool
-	redirectPath     string
-	redirectOperator string
+	topLevel bool
+	piped    bool
+	redirect *trackedStagedOutput
 }
 
+// trackedStagedOutput gathers the origin of all that is written into one
+// redirect. The file keeps its own until the redirect is published.
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
-	path     string
-	operator string
+	run     *programRun
+	path    string
+	appends bool
+	mu      sync.Mutex
+	urls    []string
+}
+
+func (o *trackedStagedOutput) addOrigin(urls []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.urls = appendUniqueProvenanceStrings(o.urls, urls...)
+}
+
+func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
+	published, err := o.StagedOutput.Publish(ctx)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.appends || err != nil { // After an error the file may hold either content.
+		o.run.provenance.origins.add(o.path, o.urls, false)
+	} else {
+		o.run.provenance.origins.replace(o.path, o.urls, false)
+	}
+	return published, err
 }
 
 type trackedOutputPublication struct {
@@ -48,14 +71,17 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	}
 	rawPath := destination.Target.Value
 	if p.paths != nil && rawPath != "" {
-		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Resolved.DisplayPath != "" {
+		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Null {
+			rawPath = "" // Nothing is kept there.
+		} else if bindErr == nil && bound.Resolved.DisplayPath != "" {
 			rawPath = bound.Resolved.DisplayPath
 		}
 	}
 	return &trackedStagedOutput{
 		StagedOutput: staged,
+		run:          p.run,
 		path:         p.run.normalizeProvenancePath("", rawPath),
-		operator:     destination.Redirect.Operator,
+		appends:      strings.HasSuffix(destination.Redirect.Operator, ">>"),
 	}, nil
 }
 
@@ -121,7 +147,7 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 		return outputStreamClass{topLevel: true}
 	}
 	if staged, ok := w.(*trackedStagedOutput); ok {
-		return outputStreamClass{redirectPath: staged.path, redirectOperator: staged.operator}
+		return outputStreamClass{redirect: staged}
 	}
 	return outputStreamClass{piped: true}
 }

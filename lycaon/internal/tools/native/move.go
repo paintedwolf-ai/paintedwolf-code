@@ -170,15 +170,14 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				}
 			}
 		}
-		transfer := evidence.FileTransfer{From: srcResolved.Abs, To: dstResolved.Abs}
-		recordOrigins, err := evidence.BeginFileTransfer(ctx, transfer)
+		recordOrigins, err := evidence.BeginFileChanges(ctx)
 		if err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
-		recordOrigins(transfer)
+		recordOrigins(evidence.FileChange{Kind: evidence.FileMoved, Path: dstResolved.Abs, From: []string{srcResolved.Abs}})
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}

@@ -45,7 +45,7 @@ type extractBudget struct {
 	entries    int
 	bytes      int64
 	out        []extractEntryResult
-	made       []evidence.DerivedFile
+	made       []evidence.FileChange
 	newFolders map[string]bool
 	skipped    []string
 	maxEntries int
@@ -118,7 +118,7 @@ func (b *extractBudget) makeFolder(ctx context.Context, tctx tools.ToolContext, 
 			b.newFolders = map[string]bool{}
 		}
 		b.newFolders[top] = true
-		b.made = append(b.made, evidence.DerivedFile{Path: top, Folder: true})
+		b.made = append(b.made, evidence.FileChange{Path: top, Folder: true})
 	}
 	return nil
 }
@@ -426,7 +426,7 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 	}
 	budget.addEntry(rel, n)
 	if !budget.inNewFolder(target.Abs) {
-		budget.made = append(budget.made, evidence.DerivedFile{Path: target.Abs})
+		budget.made = append(budget.made, evidence.FileChange{Path: target.Abs})
 	}
 	return nil
 }
