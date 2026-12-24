@@ -8,7 +8,13 @@ func (inc Incarnation) Phase() Phase {
 		return PhaseGone
 	}
 	record, err := readLinuxStat(inc.PID)
-	if processGone(err) {
+	return phaseOf(inc, record, err, Alive)
+}
+
+// phaseOf judges what a look at inc's record found. A /proc that hides other
+// users' processes has no record of a process that still answers.
+func phaseOf(inc Incarnation, record LinuxStat, err error, answers func(pid int) bool) Phase {
+	if processGone(err) && !answers(inc.PID) {
 		return PhaseGone
 	}
 	if err != nil {

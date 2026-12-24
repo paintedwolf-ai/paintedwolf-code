@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -70,7 +71,7 @@ func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEnt
 			if entry := entries[key]; entry != nil {
 				entry.count--
 				if entry.count <= 0 {
-					entry.members = retainAliveIncarnations(entry.members, ops.incarnationAlive)
+					entry.members = slices.DeleteFunc(entry.members, func(inc osprocess.Incarnation) bool { return !ops.phase(inc).MayRun() })
 					if len(entry.members) == 0 {
 						delete(entries, key)
 					} else {
@@ -153,14 +154,4 @@ func parseReaperEntry(kind byte, payload string, ops reaperOps) (string, *reaper
 		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc}
 	}
 	return "", nil
-}
-
-func retainAliveIncarnations(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) []osprocess.Incarnation {
-	var kept []osprocess.Incarnation
-	for _, member := range members {
-		if alive(member) {
-			kept = append(kept, member)
-		}
-	}
-	return kept
 }

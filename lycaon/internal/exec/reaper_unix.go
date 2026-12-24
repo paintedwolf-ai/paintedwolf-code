@@ -245,7 +245,7 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 				}
 			}
 		case reaperSupervisor:
-			if ops.incarnationAlive(entry.leader) && signalSupervisor(entry.leader.PID, entry.leader.Start, true) {
+			if ops.phase(entry.leader).MayRun() && signalSupervisor(entry.leader.PID, entry.leader.Start, true) {
 				killed = appendIncarnation(killed, entry.leader)
 			}
 		case reaperProcess:
@@ -254,7 +254,7 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 			}
 		case reaperGroup:
 			known := append([]osprocess.Incarnation{entry.leader}, entry.members...)
-			sessions = append(sessions, ops.newSessionEnd(entry.leader.PID, false, known))
+			sessions = append(sessions, ops.newSessionEnd(entry.leader, false, known))
 		}
 	}
 	for _, inc := range reapSessions(sessions) {
@@ -263,7 +263,7 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	if len(dirs) == 0 && len(marks) == 0 {
 		return
 	}
-	awaitSignalledGone(killed, ops.incarnationAlive, reaperDrainTimeout)
+	awaitSignalledGone(killed, ops.phase, reaperDrainTimeout)
 	for _, dir := range dirs {
 		_ = os.RemoveAll(dir)
 	}
@@ -290,11 +290,11 @@ func reapSessions(sessions []*sessionEnd) []osprocess.Incarnation {
 }
 
 // awaitSignalledGone waits, within one shared bound, until no killed process
-// incarnation remains alive.
-func awaitSignalledGone(targets []osprocess.Incarnation, alive func(osprocess.Incarnation) bool, within time.Duration) {
+// incarnation may still run.
+func awaitSignalledGone(targets []osprocess.Incarnation, phase func(osprocess.Incarnation) osprocess.Phase, within time.Duration) {
 	deadline := time.Now().Add(within)
 	for _, target := range targets {
-		for alive(target) && time.Now().Before(deadline) {
+		for phase(target).MayRun() && time.Now().Before(deadline) {
 			workcount.Polled(context.Background(), "exec.awaitSignalledGone")
 			time.Sleep(20 * time.Millisecond)
 		}

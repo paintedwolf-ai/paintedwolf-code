@@ -244,7 +244,7 @@ func (g *unixGuard) finishSessionLocked(held bool) {
 	if g.sessionEnded {
 		return
 	}
-	grace := g.ops.newSessionEnd(g.leader.PID, held, g.snapshot)
+	grace := g.ops.newSessionEnd(g.leader, held, g.snapshot)
 	for g.timers.kill != nil && !g.killAttempted && grace.finishing() {
 		g.mu.Unlock()
 		workcount.Polled(context.Background(), "exec.finishSession")
@@ -263,7 +263,7 @@ func (g *unixGuard) endSessionLocked(held bool) bool {
 		return false
 	}
 	g.sessionEnded = true
-	end := g.ops.newSessionEnd(g.leader.PID, held, g.snapshot)
+	end := g.ops.newSessionEnd(g.leader, held, g.snapshot)
 	end.unlisted = g.snapshotErr
 	g.sessionLeft = end.run()
 	g.snapshot, g.snapshotErr = end.known, end.unlisted
@@ -506,7 +506,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 	if sig == syscall.SIGKILL {
 		return signalDelivery{any: g.endSessionLocked(false)}
 	}
-	if keeper, ok := g.ops.newSessionEnd(g.leader.PID, false, nil).keeper(g.snapshot); ok {
+	if keeper, ok := g.ops.newSessionEnd(g.leader, false, nil).keeper(g.snapshot); ok {
 		discovered := g.scanSessionLocked(func() bool { return g.ops.inSession(keeper, g.leader.PID) })
 		if len(discovered) > 0 {
 			trackReaperMembers(g.leader.PID, discovered)
@@ -524,7 +524,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 	return signalDelivery{any: anyOK}
 }
 
-func (g *unixGuard) leaderAlive() bool { return g.ops.incarnationAlive(g.leader) }
+func (g *unixGuard) leaderAlive() bool { return g.ops.phase(g.leader).Reserves() }
 
 // scanSessionLocked lists the session without its leader if reserved still holds
 // afterwards: until then the session ID named no other session.
@@ -536,13 +536,17 @@ func (g *unixGuard) scanSessionLocked(reserved func() bool) []osprocess.Incarnat
 	return slices.DeleteFunc(members, func(inc osprocess.Incarnation) bool { return inc.PID == g.leader.PID })
 }
 
-func (g *unixGuard) aliveSnapshotMemberLocked() (osprocess.Incarnation, bool) {
-	for _, inc := range g.snapshot {
-		if g.ops.incarnationAlive(inc) {
-			return inc, true
-		}
+// endedLocked reports whether the session is known to hold no program any more,
+// so that the companion need not track it.
+func (g *unixGuard) endedLocked() bool {
+	if g.sessionEnded {
+		return g.sessionLeft == nil
 	}
-	return osprocess.Incarnation{}, false
+	if len(g.snapshot) == 0 {
+		return g.snapshotErr == nil // listed while the leader reserved the session
+	}
+	end := g.ops.newSessionEnd(g.leader, false, g.snapshot)
+	return len(end.live()) == 0 && end.vacant()
 }
 
 func (g *unixGuard) release() error {
@@ -564,10 +568,8 @@ func (g *unixGuard) release() error {
 		g.timers.kill = nil
 	}
 	untrack := g.untrack
-	if !g.terminated {
-		if _, alive := g.aliveSnapshotMemberLocked(); alive {
-			untrack = nil
-		}
+	if !g.supervised && !g.endedLocked() {
+		untrack = nil
 	}
 	g.notifyStateLocked()
 	left := stopIncomplete(errors.Join(g.sessionLeft, g.launchLeft))

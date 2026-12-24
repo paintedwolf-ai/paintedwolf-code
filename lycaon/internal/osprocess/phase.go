@@ -16,3 +16,11 @@ const (
 	// PhaseUnknown means the process table could not be read; the process may run.
 	PhaseUnknown
 )
+
+// MayRun reports that nothing proves the process has ended. A failed lookup
+// proves nothing.
+func (p Phase) MayRun() bool { return p != PhaseGone && p != PhaseExited }
+
+// Reserves reports that the process still holds its ID, as an exited one does
+// until its parent collects it.
+func (p Phase) Reserves() bool { return p != PhaseGone && p != PhaseUnknown }

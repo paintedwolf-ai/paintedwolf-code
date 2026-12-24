@@ -21,12 +21,11 @@ const sessionEndLimit = 2 * time.Second
 const sessionEndPoll = 5 * time.Millisecond
 
 type sessionOps struct {
-	sessionMembers   func(int) ([]osprocess.Incarnation, error)
-	inSession        func(osprocess.Incarnation, int) bool
-	incarnationOf    func(int) (osprocess.Incarnation, bool)
-	incarnationAlive func(osprocess.Incarnation) bool
-	phase            func(osprocess.Incarnation) osprocess.Phase
-	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
+	sessionMembers func(int) ([]osprocess.Incarnation, error)
+	inSession      func(osprocess.Incarnation, int) bool
+	incarnationOf  func(int) (osprocess.Incarnation, bool)
+	phase          func(osprocess.Incarnation) osprocess.Phase
+	signalProcess  func(osprocess.Incarnation, syscall.Signal) error
 	// childless reports that the kernel knows no process below the caller any
 	// more. It is nil where the programs are not the caller's own children.
 	childless func() bool
@@ -35,13 +34,12 @@ type sessionOps struct {
 
 func defaultSessionOps() sessionOps {
 	return sessionOps{
-		sessionMembers:   osprocess.SessionMembers,
-		inSession:        osprocess.Incarnation.InSession,
-		incarnationOf:    osprocess.IncarnationOf,
-		incarnationAlive: osprocess.Incarnation.Alive,
-		phase:            osprocess.Incarnation.Phase,
-		signalProcess:    osprocess.Signal,
-		endLimit:         sessionEndLimit,
+		sessionMembers: osprocess.SessionMembers,
+		inSession:      osprocess.Incarnation.InSession,
+		incarnationOf:  osprocess.IncarnationOf,
+		phase:          osprocess.Incarnation.Phase,
+		signalProcess:  osprocess.Signal,
+		endLimit:       sessionEndLimit,
 	}
 }
 
@@ -59,23 +57,26 @@ func defaultSessionOps() sessionOps {
 // and killed last. With no member left in the session its ID may name another
 // one, so only the known members are killed, by their own identity.
 //
-// A supervisor adopts what its programs leave, so it ends only when the kernel
-// knows none of them. Without one, a program can escape whose parent started it
-// and then ended or was stopped between two looks at the process table.
+// No known member left is not yet nobody left: a parent can start a program and
+// end between two looks at the process table. So the session is listed once more.
+// Whom that finds is not signalled, since nothing proves that it belongs to the
+// command, and the end reports it instead of success. A supervisor adopts what
+// its programs leave, and asks the kernel in place of that listing.
 type sessionEnd struct {
-	ops  sessionOps
-	sid  int
-	held bool
+	ops    sessionOps
+	leader osprocess.Incarnation
+	held   bool
 	// known members stay known by incarnation, whatever session they move to.
 	known   []osprocess.Incarnation
 	refused map[osprocess.Incarnation]error
 	killed  []osprocess.Incarnation
-	// unlisted says why the last listing failed, overdue that the end ran out of time.
-	unlisted, overdue error
+	// unlisted says why the last listing failed, unproven whom the last listing
+	// found without a known member, overdue that the end ran out of time.
+	unlisted, unproven, overdue error
 }
 
-func (ops sessionOps) newSessionEnd(sid int, held bool, known []osprocess.Incarnation) *sessionEnd {
-	return &sessionEnd{ops: ops, sid: sid, held: held, known: slices.Clone(known), refused: map[osprocess.Incarnation]error{}}
+func (ops sessionOps) newSessionEnd(leader osprocess.Incarnation, held bool, known []osprocess.Incarnation) *sessionEnd {
+	return &sessionEnd{ops: ops, leader: leader, held: held, known: slices.Clone(known), refused: map[osprocess.Incarnation]error{}}
 }
 
 // run ends the session beside the others and reports what it could not end.
@@ -110,7 +111,7 @@ func (e *sessionEnd) step() bool {
 	keeper, kept := e.keeper(before)
 	if !kept {
 		e.signalAll(before, syscall.SIGKILL)
-		return len(before) == 0
+		return len(before) == 0 && e.vacant()
 	}
 	// Only a listing that began when the keeper was stopped has every program it started.
 	stopped := e.ops.phase(keeper) == osprocess.PhaseStopped
@@ -135,8 +136,8 @@ func (e *sessionEnd) step() bool {
 // them starts another program in between.
 func (e *sessionEnd) giveUp() {
 	members := e.live()
-	if len(members) > 0 || e.unlisted == nil {
-		e.overdue = fmt.Errorf("the programs of session %d did not end in time", e.sid)
+	if len(members) > 0 || e.unlisted == nil && e.unproven == nil {
+		e.overdue = fmt.Errorf("the programs of session %d did not end in time", e.leader.PID)
 	}
 	e.signalAll(members, syscall.SIGSTOP)
 	if keeper, kept := e.keeper(members); e.held || kept {
@@ -160,6 +161,31 @@ func (e *sessionEnd) finishing() bool {
 	return !listed || len(e.live()) > 0
 }
 
+// vacant reports whether the session is proven to hold nobody once no known
+// member can run. A later process with the leader's ID proves it too, since a
+// session's ID is not given away while the session has a member.
+func (e *sessionEnd) vacant() bool {
+	e.unproven = nil
+	members, err := e.ops.sessionMembers(e.leader.PID)
+	e.unlisted = err
+	if err != nil {
+		return false
+	}
+	var strangers []int
+	for _, inc := range members {
+		switch {
+		case inc.PID == e.leader.PID && e.leader.Start > 0 && inc.Start != e.leader.Start:
+			return true
+		case !slices.Contains(e.known, inc) && e.mayRun(inc):
+			strangers = append(strangers, inc.PID)
+		}
+	}
+	if len(strangers) > 0 {
+		e.unproven = fmt.Errorf("session %d still holds processes %v, which are not known to be the command's", e.leader.PID, strangers)
+	}
+	return len(strangers) == 0
+}
+
 // nobodyLeft settles an end that knows no live member. The kernel's own word,
 // where it can be had, stands above the process table. A program that refused
 // its signal is reported and not waited for.
@@ -176,7 +202,7 @@ func (e *sessionEnd) nobodyLeft(listed bool) bool {
 
 func (e *sessionEnd) keeper(members []osprocess.Incarnation) (osprocess.Incarnation, bool) {
 	for _, inc := range members {
-		if e.ops.inSession(inc, e.sid) {
+		if e.ops.inSession(inc, e.leader.PID) {
 			return inc, true
 		}
 	}
@@ -195,24 +221,23 @@ func (e *sessionEnd) live() []osprocess.Incarnation {
 }
 
 func (e *sessionEnd) mayRun(inc osprocess.Incarnation) bool {
-	phase := e.ops.phase(inc)
-	return phase != osprocess.PhaseGone && phase != osprocess.PhaseExited
+	return e.ops.phase(inc).MayRun()
 }
 
 // list adds the session's members if the listing counts, and reports whether the
 // process table could be read.
 func (e *sessionEnd) list(keeper osprocess.Incarnation) bool {
-	members, err := e.ops.sessionMembers(e.sid)
+	members, err := e.ops.sessionMembers(e.leader.PID)
 	if err != nil {
 		e.unlisted = err
 		return false
 	}
-	if !e.held && !e.ops.inSession(keeper, e.sid) {
+	if !e.held && !e.ops.inSession(keeper, e.leader.PID) {
 		return true
 	}
 	e.unlisted = nil
 	for _, inc := range members {
-		if !e.held || inc.PID != e.sid {
+		if !e.held || inc.PID != e.leader.PID {
 			e.known = appendIncarnation(e.known, inc)
 		}
 	}
@@ -248,5 +273,5 @@ func (e *sessionEnd) refusing() []error {
 
 // err names what the end left running, or could not look for.
 func (e *sessionEnd) err() error {
-	return errors.Join(append(e.refusing(), e.overdue, e.unlisted)...)
+	return errors.Join(append(e.refusing(), e.overdue, e.unlisted, e.unproven)...)
 }
