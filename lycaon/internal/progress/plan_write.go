@@ -22,6 +22,8 @@ var ErrNoWorkflowRun = errors.New("resolve progress workflow run: none is active
 type plan struct {
 	rows                []Row
 	nextItem, nextCheck uint64
+	// replaced are checks that one commit both declared and replaced.
+	replaced []Row
 }
 
 func (p *plan) takeItemID() string {
@@ -80,6 +82,11 @@ func writePlan(ctx context.Context, q *db.Queries, key string, before Snapshot, 
 			return Snapshot{}, err
 		}
 		if err := writeCheck(ctx, q, key, r.ID, was[r.ID], r.Verification, next.nextCheck); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	for _, r := range next.replaced {
+		if err := writeCheck(ctx, q, key, r.ID, nil, r.Verification, next.nextCheck); err != nil {
 			return Snapshot{}, err
 		}
 	}

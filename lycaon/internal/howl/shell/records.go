@@ -285,8 +285,8 @@ func (s *session) keepRecord(record *recordcommits.Record, err error) error {
 		return recordFailure(err)
 	}
 	s.result.Records = append(s.result.Records, *record)
-	if record.Changed() && s.in.Records != nil && s.in.Records.host.Applied != nil {
-		s.in.Records.host.Applied(*record)
+	if record.Changed() && s.store.in.Records != nil && s.store.in.Records.host.Applied != nil {
+		s.store.in.Records.host.Applied(*record)
 	}
 	return recordFailure(record.Err())
 }

@@ -273,6 +273,9 @@ func applyCheckWrites(session string, before Snapshot, writes Writes, next *plan
 		if err != nil {
 			return &WriteRefusal{Reason: WriteCheckInvalid, Number: w.Number, Check: true}
 		}
+		if now := row.Verification; now != nil && (was < 0 || now.CheckID != before.Rows[was].Verification.CheckID) {
+			next.replaced = append(next.replaced, Row{ID: row.ID, Verification: now})
+		}
 		row.Verification = declareCheck(w.Number, objective)
 	}
 	return nil

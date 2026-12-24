@@ -347,9 +347,14 @@ func TestAReplacementCheckKnowsWhatItReplaces(t *testing.T) {
 	if err := f.commit(other); reason(err) != string(progress.WriteStaleBasis) {
 		t.Fatalf("a later number that did not know the current one: %v", err)
 	}
+	inOne, last := f.check(id), f.check(id)
+	f.must(inOne, last)
 	checks, err := f.plans.Checks(t.Context(), session)
 	testutil.FailErr(t, "read checks", err)
-	want := []uint64{uint64(first.ID.(int64)), uint64(second.ID.(int64)), uint64(earlier.ID.(int64))}
+	var want []uint64
+	for _, r := range []recordrelations.WriteRequest{first, second, earlier, inOne, last} {
+		want = append(want, uint64(r.ID.(int64)))
+	}
 	if len(checks) != len(want) {
 		t.Fatalf("checks %+v", checks)
 	}

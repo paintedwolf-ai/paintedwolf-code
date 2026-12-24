@@ -42,6 +42,29 @@ func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.Boar
 	return s.reservations, nil
 }
 
+type noBudget struct{}
+
+func (noBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
+
+// recordsBroker opens the records database over readers and no other.
+type recordsBroker struct{ readers *recordrelations.Readers }
+
+func (b *recordsBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
+	if operand != "records.db" {
+		return nil, fmt.Errorf("no database %q", operand)
+	}
+	return &shell.Lease{
+		RootID: "records", ReadOnly: true, New: true, Memory: true, Records: true, RecordReaders: b.readers,
+		Validate:  func(context.Context) error { return nil },
+		Authorize: func(context.Context, string) error { return nil },
+		Close:     func() error { return nil },
+	}, nil
+}
+
+func (*recordsBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
+
+func (*recordsBroker) Publish(_ context.Context, _ []string, fn func() error) error { return fn() }
+
 // Reference roster model helpers (test-only oracle for F16).
 func refSortWorkersAttention(rows []recordrelations.WorkersRow) []recordrelations.WorkersRow {
 	out := slices.Clone(rows)
@@ -197,11 +220,11 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
 
-	broker := &f25Broker{readers: readers}
+	broker := &recordsBroker{readers: readers}
 	conn, err := shell.OpenReader(t.Context(), shell.Invocation{
 		Args:   []string{"records.db"},
 		Broker: broker,
-		Budget: f25Budget{},
+		Budget: noBudget{},
 	})
 	if err != nil {
 		t.Fatalf("open records reader: %v", err)
@@ -277,8 +300,8 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	Bind(freshReaders, Deps{SessionID: "sess-1", Workers: fresh})
 	freshConn, err := shell.OpenReader(t.Context(), shell.Invocation{
 		Args:   []string{"records.db"},
-		Broker: &f25Broker{readers: freshReaders},
-		Budget: f25Budget{},
+		Broker: &recordsBroker{readers: freshReaders},
+		Budget: noBudget{},
 	})
 	if err != nil {
 		t.Fatalf("open fresh reader: %v", err)

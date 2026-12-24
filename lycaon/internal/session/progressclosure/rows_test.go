@@ -48,8 +48,8 @@ func TestAnAcknowledgementRowAccountsForAResultOnce(t *testing.T) {
 	for i, changed := range []bool{true, false} {
 		record, err := f.commitRows(t, fmt.Sprint("op", i), acknowledgement("job-1"))
 		testutil.FailErr(t, "acknowledge", err)
-		if len(record.Results) != 1 || record.Results[0].Changed != changed {
-			t.Fatalf("time %d: %+v", i+1, record.Results)
+		if rows := record.CommitOutcome.Rows; len(rows) != 1 || rows[0].Changed != changed {
+			t.Fatalf("time %d: %+v", i+1, rows)
 		}
 		if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {
 			t.Fatalf("still unaccounted %v, want [%s] without %s", got, h2, h1)

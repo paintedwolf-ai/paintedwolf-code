@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 43092f651158e42e7e02a9b3305085f45dc3424ada0016ff46e12bae81c78b07
+DDL SHA-256 2c25b6e0b23dd1f0094244f708f050ccf5726636b3b27fc2157ee93c7202d2c5
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -619,6 +619,24 @@ CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, va
 
 ```sql
 CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, started_seq INTEGER, settled_seq INTEGER, current_attempt INTEGER, running_ms INTEGER);
+```
+
+## records.plan
+
+```sql
+CREATE TABLE plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done','na','optional')), position INTEGER);
+```
+
+## records.plan_checks
+
+```sql
+CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count','transition','suite','exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file','source_tree','deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('unverified','skipped','failed','verified')), reason TEXT, receipt_id TEXT);
+```
+
+## records.result_acknowledgements
+
+```sql
+CREATE TABLE result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
 ```
 
 ## records.events

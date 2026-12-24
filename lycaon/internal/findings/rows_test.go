@@ -68,8 +68,8 @@ func TestARowAndTheToolRecordOneFinding(t *testing.T) {
 	appendFinding(t, f.store, rowSession, "coordinator", "seen", "a.go")
 	record, err := f.commit(t, finding(" seen ", "", " a.go "), finding("new", "why", "b.go"))
 	testutil.FailErr(t, "commit", err)
-	if len(record.Results) != 2 || record.Results[0].Changed || !record.Results[1].Changed {
-		t.Fatalf("results %+v", record.Results)
+	if rows := record.CommitOutcome.Rows; len(rows) != 2 || rows[0].Changed || !rows[1].Changed {
+		t.Fatalf("results %+v", rows)
 	}
 	appendFinding(t, f.store, rowSession, "coordinator", "new", "b.go")
 	rows := listFindings(t, f.store, rowSession, 10)
@@ -94,7 +94,7 @@ func TestARefusedFindingLeavesNothing(t *testing.T) {
 		"long reference":    {finding("s", "", strings.Repeat("r", findings.RefMaxBytes+1)), nil, policycode.ToolArgsInvalid},
 		"no reference":      {finding("s", "", ""), nil, policycode.FindingUngrounded},
 		"unseen reference":  {finding("s", "", "a.go"), unseen, policycode.FindingUngrounded},
-		"evidence unloaded": {finding("s", "", "a.go"), errors.New("no ledger"), ""},
+		"evidence unloaded": {finding("s", "", "a.go"), errors.New("no ledger"), policycode.Code{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRowsFixture(t)
@@ -106,7 +106,7 @@ func TestARefusedFindingLeavesNothing(t *testing.T) {
 			}
 			_, err := f.commit(t, finding("good", "", "a.go"), tc.row)
 			var refused *recordrelations.RequestRefusedError
-			if err == nil || errors.As(err, &refused) != (tc.code != "") || refused != nil && refused.Code != tc.code {
+			if err == nil || errors.As(err, &refused) != (tc.code != policycode.Code{}) || refused != nil && refused.Code != tc.code {
 				t.Fatalf("refused with %v, want %q", err, tc.code)
 			}
 			if rows := listFindings(t, f.store, rowSession, 10); len(rows) != 0 {
