@@ -20,18 +20,33 @@ const DefaultBelowNormalNice = 5
 // keeps a supervisor that never reports from blocking a caller without a WaitDelay.
 const supervisorLaunchGrace = 10 * time.Second
 
+// processTable is the host's processes as cleanup sees and signals them.
+type processTable struct {
+	sessionMembers       func(int) ([]int, osprocess.SessionListingStatus)
+	incarnationOf        func(int) (osprocess.Incarnation, bool)
+	incarnationAlive     func(osprocess.Incarnation) bool
+	inspectSessionMember func(int, int) (osprocess.Incarnation, osprocess.SessionInspection)
+	signalProcess        func(osprocess.Incarnation, syscall.Signal) error
+	signalSessionMember  func(osprocess.Incarnation, int, syscall.Signal) error
+	signalGroup          func(osprocess.Incarnation, syscall.Signal) error
+}
+
+func hostProcessTable() processTable {
+	return processTable{
+		sessionMembers:       osprocess.SessionMembers,
+		incarnationOf:        osprocess.IncarnationOf,
+		incarnationAlive:     osprocess.Incarnation.Alive,
+		inspectSessionMember: osprocess.InspectSessionMember,
+		signalProcess:        osprocess.Signal,
+		signalSessionMember:  osprocess.SignalSessionMember,
+		signalGroup:          osprocess.SignalGroup,
+	}
+}
+
 type guardOps struct {
-	sessionMembers        func(int) []int
-	sessionMembersChecked func(int) ([]int, osprocess.SessionListingStatus)
-	incarnationOf         func(int) (osprocess.Incarnation, bool)
-	incarnationAlive      func(osprocess.Incarnation) bool
-	incarnationState      func(osprocess.Incarnation) osprocess.ProcessState
-	incarnationInSession  func(osprocess.Incarnation, int) bool
-	inspectSessionMember  func(int, int) (osprocess.Incarnation, osprocess.SessionInspection)
-	signalProcess         func(osprocess.Incarnation, syscall.Signal) error
-	signalSessionMember   func(osprocess.Incarnation, int, syscall.Signal) error
-	signalGroup           func(osprocess.Incarnation, syscall.Signal) error
-	signalSupervisor      func(osprocess.Incarnation, bool) bool
+	processTable
+	incarnationState func(osprocess.Incarnation) osprocess.ProcessState
+	signalSupervisor func(osprocess.Incarnation, bool) bool
 	// awaitExit reports whether it observed the leader's exit.
 	awaitExit func(int) bool
 	// exited reports, without blocking, whether the leader has exited.
@@ -44,15 +59,8 @@ type guardOps struct {
 
 func defaultGuardOps() guardOps {
 	return guardOps{
-		sessionMembersChecked: osprocess.SessionMembersChecked,
-		incarnationOf:         osprocess.IncarnationOf,
-		incarnationAlive:      osprocess.Incarnation.Alive,
-		incarnationState:      osprocess.StateOf,
-		incarnationInSession:  osprocess.InSession,
-		inspectSessionMember:  osprocess.InspectSessionMember,
-		signalProcess:         osprocess.Signal,
-		signalSessionMember:   osprocess.SignalSessionMember,
-		signalGroup:           osprocess.SignalGroup,
+		processTable:     hostProcessTable(),
+		incarnationState: osprocess.StateOf,
 		signalSupervisor: func(inc osprocess.Incarnation, hard bool) bool {
 			return signalSupervisor(inc.PID, inc.Start, hard)
 		},
@@ -412,7 +420,7 @@ func (g *unixGuard) escalateLeaderLocked(cmd *exec.Cmd) bool {
 	_ = g.ops.signalGroup(leader, syscall.SIGKILL)
 	g.leaderKillDelivered = g.ops.signalProcess(leader, syscall.SIGKILL) == nil
 	for _, inc := range g.snapshot {
-		_ = g.ops.signalMember(inc, leader.PID, syscall.SIGKILL)
+		_ = g.ops.signalSessionMember(inc, leader.PID, syscall.SIGKILL)
 	}
 	return g.leaderKillDelivered
 }
@@ -495,7 +503,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 		leaderOK := g.ops.signalProcess(g.leader, sig) == nil
 		anyOK := groupOK || leaderOK
 		for _, inc := range g.snapshot {
-			if g.ops.signalMember(inc, g.leader.PID, sig) == nil {
+			if g.ops.signalSessionMember(inc, g.leader.PID, sig) == nil {
 				anyOK = true
 			}
 		}
@@ -512,7 +520,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 	}
 	anyOK := false
 	for _, inc := range g.snapshot {
-		if g.ops.signalMember(inc, g.leader.PID, sig) == nil {
+		if g.ops.signalSessionMember(inc, g.leader.PID, sig) == nil {
 			anyOK = true
 		}
 	}
@@ -520,7 +528,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 }
 
 func (g *unixGuard) scanSessionLocked(witness osprocess.Incarnation) []osprocess.Incarnation {
-	members, _ := scanSessionWithOps(g.leader.PID, witness, g.ops)
+	members, _ := scanSession(g.leader.PID, witness, g.ops.processTable)
 	return members
 }
 
@@ -602,7 +610,7 @@ func (g *unixGuard) relay(cmd *exec.Cmd, sig syscall.Signal) bool {
 	}
 	delivered := false
 	for _, inc := range g.scanSessionLocked(g.leader) {
-		if g.ops.signalMember(inc, g.leader.PID, sig) == nil {
+		if g.ops.signalSessionMember(inc, g.leader.PID, sig) == nil {
 			delivered = true
 		}
 	}

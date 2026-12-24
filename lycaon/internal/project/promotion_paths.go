@@ -1,10 +1,14 @@
 package project
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 var (
@@ -51,6 +55,33 @@ func dirIsEmpty(dir string) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// leftoverDraft returns the project's old draft path unless the folder there is
+// known to be gone or empty; then a moved draft that could not go back is named.
+// The folder itself is the record. Until cleanup ends or stops, the draft there
+// is only waiting to be removed.
+func leftoverDraft(p *Project) (string, error) {
+	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone) {
+		return "", nil
+	}
+	base, err := configdir.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("old draft workspace: %w", err)
+	}
+	draft := enginepaths.DraftWorkspaceUnder(base, p.ID)
+	places := []string{draft}
+	if p.Promotion != nil && !p.Promotion.DraftMoved {
+		places = append(places, promotedDraftRemovalPath(draft))
+	}
+	for _, path := range places {
+		empty, err := dirIsEmpty(path)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && empty) {
+			continue
+		}
+		return path, nil
+	}
+	return "", nil
 }
 
 // SamePath reports whether two paths resolve to the same directory.
