@@ -197,6 +197,7 @@ func TestExtensionsUnitConflictDetail(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: storetest.New(t, testdbseed.DefaultProjectID)}, Storage: hostapi.StorageDependencies{ModuleRoot: configlayout.FindModuleRoot()}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	dir := t.TempDir()
 	for _, leaf := range []struct{ id, msg string }{
