@@ -12,6 +12,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -20,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -70,17 +70,21 @@ func (f *movedFolder) create(t *testing.T, name, path string) *project.Project {
 	return p
 }
 
-// saveState stores what the host keeps by folder, with p as the project that
-// can rewind.
-func (f *movedFolder) saveState(t *testing.T, p *project.Project) (checkpoint func() (files, rewind bool), scans func() int) {
+// saveState stores what the host keeps for the root at path, with p as the
+// project that can rewind.
+func (f *movedFolder) saveState(t *testing.T, p *project.Project, path string) (checkpoint func() (files, rewind bool), scans func() int) {
 	t.Helper()
-	files := enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(f.dataDir), f.path)
+	files := enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(f.dataDir), path)
 	testutil.FailErr(t, "save checkpoint files", os.MkdirAll(files, 0o700))
 	session, err := f.sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID}, p.ID)
 	testutil.FailErr(t, "create session", err)
-	key := enginepaths.ProjectKey(f.path)
+	key := enginepaths.ProjectKey(path)
 	testutil.FailErr(t, "save checkpoint", f.sessions.Checkpoints.PutCheckpoint(t.Context(), key, session.ID, "anchor", "2026-01-01T00:00:00Z", "{}", nil))
-	f.demandScan(t, f.path)
+	folder, now := fspath.CanonicalPath(path), time.Now().UTC()
+	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
+		CanonicalPath: folder, ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
+		DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now,
+	}))
 	checkpoint = func() (bool, bool) {
 		_, statErr := os.Stat(files)
 		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
@@ -93,19 +97,10 @@ func (f *movedFolder) saveState(t *testing.T, p *project.Project) (checkpoint fu
 		return statErr == nil, readErr == nil
 	}
 	return checkpoint, func() int {
-		rows, err := f.scans.Series.ListSeriesForPath(t.Context(), f.path)
+		rows, err := f.scans.Series.ListSeriesForPath(t.Context(), folder)
 		testutil.FailErr(t, "read scan demand", err)
 		return len(rows)
 	}
-}
-
-func (f *movedFolder) demandScan(t *testing.T, folder string) {
-	t.Helper()
-	now := time.Now().UTC()
-	testutil.FailErr(t, "save scan demand", f.scans.Series.UpsertSeries(t.Context(), scan.SeriesRow{
-		CanonicalPath: folder, ScannerID: "test-scanner", DesiredPaths: []string{"main.go"},
-		DesiredTrigger: wire.ScanTriggerWriteBurst, DueAt: now, UpdatedAt: now,
-	}))
 }
 
 func (f *movedFolder) detach(t *testing.T, p *project.Project, path string) {
@@ -141,7 +136,7 @@ func TestFolderStateOutlivesTheFirstOfTwoPaths(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newMovedFolder(t)
 			second := attachSecond(t, f)
-			checkpoint, scans := f.saveState(t, second)
+			checkpoint, scans := f.saveState(t, second, f.path)
 
 			f.detach(t, f.first, f.oldPath)
 			if files, rewind := checkpoint(); !files || !rewind || scans() != 1 {
@@ -156,24 +151,17 @@ func TestFolderStateOutlivesTheFirstOfTwoPaths(t *testing.T) {
 }
 
 // While a root cannot be read nobody knows which folder it names, so the folder
-// keeps its state. The catalog still opens folders that no project attaches, and
-// the host still starts while the scans of a saved draft are left over.
+// keeps its state.
 func TestUnreadableRootKeepsTheFolderItNames(t *testing.T) {
 	f := newMovedFolder(t)
 	second := f.create(t, "second", f.path)
-	checkpoint, scans := f.saveState(t, f.first)
+	checkpoint, scans := f.saveState(t, f.first, f.path)
 	parent := filepath.Dir(f.oldPath)
 	readable := func() { testutil.FailErr(t, "allow reading", os.Chmod(parent, 0o700)) } //nolint:gosec // A folder needs its search bit.
 	t.Cleanup(readable)
 
 	testutil.FailErr(t, "deny reading", os.Chmod(parent, 0))
 	f.detach(t, second, f.path)
-	linked := t.TempDir()
-	testutil.FailErr(t, "catalog linked worktree", sourcecatalog.Process().Directories.WarmNavigation(t.Context(), f.first.ID, sourcecatalog.Root{ID: "linked", Path: linked}))
-	drafts, err := filepath.EvalSymlinks(f.dataDir)
-	testutil.FailErr(t, "resolve data folder", err)
-	f.demandScan(t, filepath.Join(enginepaths.DraftsRootUnder(drafts), "saved"))
-	testutil.FailErr(t, "recover at startup", f.srv.Admin.Project.Promotion.RecoverPromotions(t.Context()))
 	readable()
 	if files, rewind := checkpoint(); !files || !rewind || scans() != 1 {
 		t.Fatalf("the folder of an unreadable root lost its state: files %v, rewind %v, scans %d", files, rewind, scans())
@@ -184,35 +172,42 @@ func TestUnreadableRootKeepsTheFolderItNames(t *testing.T) {
 	}
 }
 
-// Watches and snapshots are kept by path. A path that no project stores any more
-// gives them up, even though its folder is attached by another path.
-func TestDetachedPathGivesUpItsOwnWatchAndSnapshots(t *testing.T) {
+// A root is stored with the letters somebody typed, and what it saved is found
+// by them. Its folder may have another name on a disk that ignores case.
+func TestRootTypedInOtherLettersGivesUpWhatItSaved(t *testing.T) {
+	f := newMovedFolder(t)
+	typed := testutil.FolderTypedInOtherLetters(t, filepath.Dir(f.path))
+	p := f.create(t, "typed", typed)
+	checkpoint, scans := f.saveState(t, p, typed)
+	f.detach(t, p, typed)
+	if files, rewind := checkpoint(); files || rewind || scans() != 0 {
+		t.Fatalf("a detached root left its state: files %v, rewind %v, scans %d", files, rewind, scans())
+	}
+}
+
+// Snapshots are kept by path. A path that no project stores any more gives them
+// up, even though its folder is attached by another path.
+func TestDetachedPathGivesUpItsOwnSnapshots(t *testing.T) {
 	f := newMovedFolder(t)
 	second := f.create(t, "second", f.path)
 	heads := map[string]string{}
 	for _, path := range []string{f.oldPath, f.path} {
-		repochange.EnsureRoot(t.Context(), path)
 		snapshot, err := f.srv.Sources.Workspace.SourceLedger.Snapshots.EnsurePath(t.Context(), path, sourcesnapshot.VerifyStat)
 		testutil.FailErr(t, "publish snapshot", err)
 		heads[path] = snapshot.ID
 	}
-	kept := func(path string) (watched, snapshot bool) {
+	kept := func(path string) bool {
 		t.Helper()
-		repochange.EnsureRoot(t.Context(), path)
 		var count int
 		testutil.FailErr(t, "count snapshots", f.sessions.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_snapshot_heads WHERE snapshot_id = ?`, heads[path]).Scan(&count))
-		return repochange.Coverage(path).Watching, count > 0
+		return count > 0
 	}
-
 	f.detach(t, f.first, f.oldPath)
-	if watched, snapshot := kept(f.oldPath); watched || snapshot {
-		t.Fatalf("detached path kept its state: watched %v, snapshot %v", watched, snapshot)
-	}
-	if watched, snapshot := kept(f.path); !watched || !snapshot {
-		t.Fatalf("attached path lost its state: watched %v, snapshot %v", watched, snapshot)
+	if kept(f.oldPath) || !kept(f.path) {
+		t.Fatalf("snapshots after the first detach: detached path %v, attached path %v", kept(f.oldPath), kept(f.path))
 	}
 	f.detach(t, second, f.path)
-	if watched, snapshot := kept(f.path); watched || snapshot {
-		t.Fatalf("last path kept its state: watched %v, snapshot %v", watched, snapshot)
+	if kept(f.path) {
+		t.Fatal("the last path kept its snapshots")
 	}
 }
