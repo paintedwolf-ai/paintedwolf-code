@@ -181,7 +181,7 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 		}
 		return fail(Admission, "invalid host request payload")
 	}
-	if err := s.copyState.checkFrozenHostRequest(frozen, s.store.in.IsMintedID, nil); err != nil {
+	if err := s.copyState.checkFrozenHostRequest(frozen, nil); err != nil {
 		return classify(RecordsCopyRefused, err)
 	}
 	if s.store.autocommit() {

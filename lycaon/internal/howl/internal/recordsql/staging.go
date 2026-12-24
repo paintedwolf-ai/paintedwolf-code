@@ -296,6 +296,24 @@ func (t *table) checkRequired(rel recordrelations.Relation, values map[string]an
 	return nil
 }
 
+// checkValues enforces what the columns an agent writes may hold: whole numbers
+// in an integer column, and one of the declared values in a closed one.
+func (t *table) checkValues(rel recordrelations.Relation, cols []string, values map[string]any) error {
+	for _, col := range cols {
+		spec, value := rel.Write.Columns[col], values[col]
+		if value == nil {
+			continue
+		}
+		if _, whole := value.(int64); spec.Shape == recordrelations.ShapeInteger && !whole {
+			return fmt.Errorf("datatype mismatch: %s.%s", t.rel.object.Name, col)
+		}
+		if len(spec.Values) > 0 && !spec.ContentFree(value) {
+			return fmt.Errorf("CHECK constraint failed: %s IN ('%s')", col, strings.Join(spec.Values, "','"))
+		}
+	}
+	return nil
+}
+
 // checkCopy applies the saved-copy rule to the columns a statement names.
 func (t *table) checkCopy(cols []string, values map[string]any) error {
 	if t.m.staging.copyCheck == nil || len(cols) == 0 {
@@ -377,6 +395,9 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	if err := t.checkCopy(named, values); err != nil {
 		return err
 	}
+	if err := t.checkValues(rel, named, values); err != nil {
+		return err
+	}
 	if err := t.checkReferences(rel, named, values); err != nil {
 		return err
 	}
@@ -422,6 +443,9 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 		return err
 	}
 	if err := t.checkCopy(changed, after); err != nil {
+		return err
+	}
+	if err := t.checkValues(rel, changed, after); err != nil {
 		return err
 	}
 	if err := t.checkReferences(rel, changed, after); err != nil {

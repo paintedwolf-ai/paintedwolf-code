@@ -29,7 +29,8 @@
 #               SD10 | SD11; such an entry has no fields yet
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
-#               column authority (agent | host) and optional shape, settle point
+#               column authority (agent | host) and optional shape, closed
+#               values and referenced row, settle point
 #               (commit | invocation_end), qualified Go service function and
 #               effect class (host_state | workspace | egress | credential)
 # Every entry states exactly one of fields, result_untyped_until or reader.
@@ -431,10 +432,10 @@ relations:
             - role: worker_leg
           forms: [insert]
           settles: commit
-          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          service: github.com/lycaon/lycaon/internal/findings.(*RowService).Apply
           effect: host_state
+          ask: allowed
           stable_key: [finding_id]
-          id_column: finding_id
           permanent_rows: true
           immutable_rows: true
           defaults: { ref: "" }
@@ -912,6 +913,117 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+  plan:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: [label]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        label: agent
+        state: { authority: agent, values: [pending, done, na, optional] }
+        position: agent
+      operations:
+        - id: plan.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          defaults: { state: pending }
+          permanent_rows: true
+          released_tools: [update_progress]
+        - id: plan.update
+          owner:
+            - role: coordinator_session
+          forms: ["update(label,state,position)"]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          permanent_rows: true
+          released_tools: [update_progress]
+  plan_checks:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: [artifact_identity, selector, checker, action_selector, expected]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        id: host
+        plan_id: agent
+        kind: { authority: agent, values: [page_count, transition, suite, exit_status] }
+        artifact_kind: { authority: agent, values: [file, source_tree, deployment] }
+        artifact_identity: agent
+        artifact_version: agent
+        selector: agent
+        checker: agent
+        action_selector: agent
+        expected: agent
+        minimum: agent
+        maximum: agent
+        superseded_by: host
+        decision: host
+        reason: host
+        receipt_id: host
+      operations:
+        - id: plan_checks.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/planrows.(*Service).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [id]
+          id_column: id
+          defaults: { decision: unverified, reason: awaiting_receipt }
+          permanent_rows: true
+          immutable_rows: true
+          released_tools: [update_progress]
+  result_acknowledgements:
+    database: records
+    kind: session
+    owner: progress
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        task_id: { authority: agent, references: { relation: tasks, column: id } }
+      operations:
+        - id: result_acknowledgements.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/session/progressclosure.(*AcknowledgementRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [task_id]
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          released_tools: [update_progress]
   events:
     database: records
     kind: session

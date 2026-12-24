@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -22,6 +23,9 @@ type RecordWrites struct {
 	Store *recordcommits.Store
 	// Preparers make the preparer of a tool call, by service.
 	Preparers map[string]func(tools.ToolContext) recordcommits.Preparer
+	// Minters allocate the IDs of the relations whose service numbers its own
+	// rows. The others get a UUID.
+	Minters map[recordrelations.Name]func(ctx context.Context, sessionID string) (int64, error)
 }
 
 // SetRecordWrites makes record relations writable for the calls that run here.
@@ -36,7 +40,10 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 	}
 	host := &shell.RecordRequestHost{
 		Store: e.recordWrites.Store, SessionID: session, Principal: session, Mode: recordrelations.WriteModeNormal,
-		IDMinter: func(context.Context, string, string) (any, error) {
+		IDMinter: func(ctx context.Context, relation, _ string) (any, error) {
+			if mint := e.recordWrites.Minters[recordrelations.Name(relation)]; mint != nil {
+				return mint(ctx, session)
+			}
 			id, err := uuid.NewV7()
 			return id.String(), err
 		},
@@ -44,6 +51,7 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 		Approve: func(ctx context.Context, requests []recordrelations.WriteRequest) error {
 			return e.approveRecordRequests(ctx, tc, requests)
 		},
+		Applied: func(record recordcommits.Record) { notePlanProgress(tc.Effects.Out, record) },
 	}
 	switch {
 	case tc.Source.AskMode:
@@ -55,6 +63,30 @@ func (e *Executor) recordRequests(tc tools.ToolContext) *shell.RecordRequestHost
 		host.Preparers[service] = preparer(tc)
 	}
 	return host
+}
+
+// notePlanProgress states what a commit did for the plan, as update_progress
+// states it for its own call.
+func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	if out == nil || record.CommitOutcome == nil {
+		return
+	}
+	for _, row := range record.CommitOutcome.Rows {
+		switch row.Relation {
+		case recordrelations.Plan, recordrelations.ResultAcknowledgements:
+		default:
+			continue
+		}
+		switch row.Outcome {
+		case string(progress.WriteCompleted):
+			out.MarkPlanItemCompleted()
+		case string(progress.WriteStateChanged), string(progress.WriteAccounted):
+		default:
+			continue
+		}
+		advanced := true
+		out.Facts.WorkflowAdvanced = &advanced
+	}
 }
 
 // approveRecordRequests applies the person's approval rules to each request as

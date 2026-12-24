@@ -86,6 +86,12 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			}
 		}
 		if e.Write != nil {
+			for _, col := range t.Columns {
+				if spec, ok := e.Write.Columns[col.Name]; ok && spec.Authority == ColumnAgent {
+					spec.Shape = effectiveWriteShape(spec, col.Type)
+					e.Write.Columns[col.Name] = spec
+				}
+			}
 			errs = append(errs, validateWriteClosure(name, e.Write, r.Columns, r.Arguments)...)
 		}
 		out = append(out, r)

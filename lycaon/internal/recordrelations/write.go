@@ -156,6 +156,33 @@ type WriteColumnSpec struct {
 	// References names the existing row that a value of this column stands for.
 	// The value is refused unless the actor can read that row.
 	References *ColumnReference `yaml:"references,omitempty"`
+	// Values closes the column to these texts. A write of any other fails as a
+	// CHECK constraint does.
+	Values []string `yaml:"values,omitempty"`
+}
+
+// ContentFree reports whether value can carry none of the text a command has
+// read: a number, one of a closed set, or the key of a row that must exist.
+func (c WriteColumnSpec) ContentFree(value any) bool {
+	switch {
+	case c.Authority != ColumnAgent:
+		return false
+	case value == nil || c.References != nil:
+		return true
+	case len(c.Values) > 0:
+		text, ok := value.(string)
+		return ok && slices.Contains(c.Values, text)
+	case c.Shape == ShapeInteger:
+		_, ok := value.(int64)
+		return ok
+	}
+	return false
+}
+
+// KeepsText reports whether some value of the column can carry text that a
+// command has read.
+func (c WriteColumnSpec) KeepsText() bool {
+	return c.Authority != ColumnAgent || c.References == nil && len(c.Values) == 0 && c.Shape != ShapeInteger
 }
 
 // ColumnReference is a column of a relation in the same database.
@@ -221,7 +248,8 @@ const (
 	// AskReadScope admits a row that the service proves read-only when it
 	// prepares the request.
 	AskReadScope AskRule = "read_scope"
-	// AskAllowed admits every row, because the operation only ends work.
+	// AskAllowed admits every row, because the operation starts no work and
+	// changes nothing outside the session's own records.
 	AskAllowed AskRule = "allowed"
 )
 
@@ -483,9 +511,16 @@ var rowIdentityColumns = map[string]bool{
 }
 
 // IsAlwaysHostColumn reports whether col is a host-authority column. An agent
-// may write it at most as a reference to an existing row.
+// may write it at most as a reference to an existing row, or as a state with
+// closed values.
 func IsAlwaysHostColumn(col string) bool {
 	return alwaysHostColumns[col]
+}
+
+// opens reports whether the declaration lets an agent write an always-host
+// column: a reference to an existing row, or a state whose values are closed.
+func (c WriteColumnSpec) opens(col string) bool {
+	return c.References != nil && rowIdentityColumns[col] || col == "state" && len(c.Values) > 0
 }
 
 func (w *WriteSpec) validate() error {
@@ -505,7 +540,10 @@ func (w *WriteSpec) validate() error {
 		if ref := spec.References; ref != nil && (spec.Authority != ColumnAgent || ref.Relation == "" || ref.Column == "") {
 			return fmt.Errorf("write column %q needs agent authority, a relation and a column to be a reference", col)
 		}
-		if spec.Authority == ColumnAgent && alwaysHostColumns[col] && !(spec.References != nil && rowIdentityColumns[col]) {
+		if len(spec.Values) > 0 && (spec.Authority != ColumnAgent || slices.Contains(spec.Values, "")) {
+			return fmt.Errorf("write column %q needs agent authority and named values to be closed", col)
+		}
+		if spec.Authority == ColumnAgent && alwaysHostColumns[col] && !spec.opens(col) {
 			return fmt.Errorf("authority column %q cannot be agent-writable", col)
 		}
 	}

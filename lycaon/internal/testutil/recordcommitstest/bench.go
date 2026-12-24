@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -38,6 +39,8 @@ type Bench struct {
 	Serve func(name string, base recordcommits.Service) recordcommits.Service
 	// Missing names services the host does not have.
 	Missing map[string]bool
+	// Services are more services the host has.
+	Services map[string]recordcommits.Service
 	// Owed sees what each validation is told that earlier commits still owe.
 	Owed func(service string, owed recordcommits.Owed)
 	Store   *recordcommits.Store
@@ -83,12 +86,16 @@ func (b *Bench) Open() {
 	b.Store = b.NewStore()
 }
 
+// DB is the main database without faults.
+func (b *Bench) DB() *db.Store { return b.plain }
+
 // Close closes the store's database. A bubble that opened it closes it.
 func (b *Bench) Close() { _ = b.handle.Close() }
 
 // NewStore returns another store on the open database, as another host run.
 func (b *Bench) NewStore() *recordcommits.Store {
 	services := map[string]recordcommits.Service{}
+	maps.Copy(services, b.Services)
 	for _, name := range []string{Findings, Resources} {
 		if !b.Missing[name] {
 			services[name] = service{b, name}

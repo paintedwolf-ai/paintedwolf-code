@@ -63,7 +63,15 @@ func WriteModes() []WriteMode {
 
 // admits reports whether op may be asked for at all in mode m.
 func (m WriteMode) admits(op WriteOperation) bool {
-	return m == WriteModeNormal || m == WriteModeAsk && op.Ask != AskNone
+	switch m {
+	case WriteModeNormal:
+		return true
+	case WriteModeAsk:
+		return op.Ask != AskNone
+	case WriteModeReadOnly:
+		return op.Ask == AskAllowed
+	}
+	return false
 }
 
 // opens reports whether mode m leaves any operation of w to ask for.

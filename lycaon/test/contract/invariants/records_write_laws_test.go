@@ -125,7 +125,8 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				continue
 			}
 			if spec.Authority == recordrelations.ColumnAgent {
-				if recordrelations.IsAlwaysHostColumn(col) {
+				// The host decides what a reference or a closed value may be.
+				if recordrelations.IsAlwaysHostColumn(col) && spec.References == nil && len(spec.Values) == 0 {
 					t.Errorf("relation %s declares authority column %s as agent", rel.Name, col)
 				}
 				if requiresCols[col] {

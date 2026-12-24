@@ -488,18 +488,29 @@ func (s *Store) owedBy(records []Record, service string) Owed {
 	return out
 }
 
-// apply keeps statement order across services.
+// apply keeps statement order across services. An exclusive service gets all of
+// its requests when the first is due.
 func (s *Store) apply(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) (*Outcome, error) {
-	out := &Outcome{Status: StatusUnchanged}
-	for start := 0; start < len(requests); {
-		name := requests[start].Service
-		var run []recordrelations.WriteRequest
-		for ; start < len(requests) && requests[start].Service == name; start++ {
-			run = append(run, requests[start].Clone())
+	out := &Outcome{Status: StatusUnchanged, Rows: make([]RowResult, len(requests))}
+	applied := make([]bool, len(requests))
+	for start := range requests {
+		if applied[start] {
+			continue
 		}
+		name := requests[start].Service
 		service := s.services[name]
 		if service == nil {
 			return nil, &ServiceError{Service: name}
+		}
+		_, whole := service.(Exclusive)
+		var run []recordrelations.WriteRequest
+		var at []int
+		for i := start; i < len(requests); i++ {
+			if requests[i].Service == name {
+				run, at = append(run, requests[i].Clone()), append(at, i)
+			} else if !whole {
+				break
+			}
 		}
 		rows, err := service.Apply(ctx, tx, c, run)
 		if err != nil {
@@ -508,13 +519,13 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, c Commit, requests []reco
 		if len(rows) != len(run) {
 			return nil, fmt.Errorf("record service %q answered %d of %d requests", name, len(rows), len(run))
 		}
-		for i := range rows {
-			rows[i].Relation = run[i].Relation
-			if rows[i].Changed {
+		for i, row := range rows {
+			row.Relation = run[i].Relation
+			if row.Changed {
 				out.Status = StatusApplied
 			}
+			out.Rows[at[i]], applied[at[i]] = row, true
 		}
-		out.Rows = append(out.Rows, rows...)
 	}
 	return out, nil
 }

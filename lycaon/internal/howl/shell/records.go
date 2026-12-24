@@ -36,13 +36,14 @@ type RecordRequestHost struct {
 	// lease, gate or main transaction is held meanwhile. A typed refusal refuses
 	// the commit.
 	Approve func(context.Context, []recordrelations.WriteRequest) error
+	// Applied is told of each commit that changed records.
+	Applied func(recordcommits.Record)
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
 // record writes. The actor's Reach decides which.
 func (h *RecordRequestHost) AdmitsWrites() bool {
-	return h != nil && h.Store != nil && h.Context.AdmitsWrite() &&
-		(h.Mode == recordrelations.WriteModeNormal || h.Mode == recordrelations.WriteModeAsk)
+	return h != nil && h.Store != nil && h.Context.AdmitsWrite() && recordrelations.ValidWriteMode(h.Mode)
 }
 
 // writable returns the relations an actor with reach may write, by name.
@@ -200,7 +201,7 @@ func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
 	}
 	s.records.SetStatement(recordsql.StatementWrite{Form: p.RequestForm, Columns: written})
 	s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
-		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, s.store.in.IsMintedID, sources)
+		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, sources)
 	})
 	s.records.BeginStatementWrite()
 	return nil
@@ -282,6 +283,9 @@ func (s *session) keepRecord(record *recordcommits.Record, err error) error {
 		return recordFailure(err)
 	}
 	s.result.Records = append(s.result.Records, *record)
+	if record.Changed() && s.in.Records != nil && s.in.Records.host.Applied != nil {
+		s.in.Records.host.Applied(*record)
+	}
 	return recordFailure(record.Err())
 }
 

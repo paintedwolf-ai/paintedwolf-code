@@ -5,10 +5,11 @@
 // A commit that also changes a root, or that asks for work at the end of the
 // call, leaves a record between its steps, and recovery finishes it from there.
 //
-// Lock order is the root's writer lease, then a service's gate, then the main
-// database, in every path including recovery. A commit that changes a root
-// holds the gate until its requests are settled. Nothing here waits for another
-// commit while it holds a gate or a main-database transaction.
+// Lock order is the root's writer lease, then a service's gate, then its hold on
+// the session's rows, then the main database, in every path including recovery.
+// A commit that changes a root keeps gate and hold until its requests are
+// settled. Nothing here waits for another commit while it holds a gate or a
+// main-database transaction.
 package recordcommits
 
 import (
@@ -76,6 +77,17 @@ type Preparer interface {
 // refusal decides the requests.
 type Gated interface {
 	Enter(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (leave func(), err error)
+}
+
+// Exclusive is a Service that judges a commit by the rows it leaves. Apply gets
+// all of the service's requests in the commit at once, at the place of the first.
+//
+// Hold keeps every other writer of the session's rows waiting. The store takes
+// it after the gates, for as long as it holds them, so that no writer comes
+// between a root and the requests that belong to it. The service must not take it
+// again.
+type Exclusive interface {
+	Hold(ctx context.Context, sessionID string) (release func(), err error)
 }
 
 // Acting is a Service with requests that a person's approval rules judge.
@@ -297,6 +309,18 @@ func (s *Store) enter(ctx context.Context, c Commit, requests []recordrelations.
 			continue
 		}
 		release, err := gated.Enter(ctx, c, ofService(requests, name))
+		if err != nil {
+			leave()
+			return leave, err
+		}
+		held = append(held, release)
+	}
+	for _, name := range slices.Sorted(slices.Values(servicesOf(requests))) {
+		exclusive, ok := s.services[name].(Exclusive)
+		if !ok {
+			continue
+		}
+		release, err := exclusive.Hold(ctx, c.SessionID)
 		if err != nil {
 			leave()
 			return leave, err
