@@ -73,10 +73,23 @@ components:
         staged_count: {type: integer}
         unstaged_count: {type: integer}
         changed_count: {type: integer}
-        discard_loses_text:
+      required: [available, repo_id, root_ids, revision, refreshing, ahead, behind, dirty, staged_count, unstaged_count, changed_count]
+
+    GitDiscardReview:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [loses_text, version]
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        loses_text:
           type: boolean
           description: True when discarding every change would lose a text that neither Git nor source history can restore.
-      required: [available, repo_id, root_ids, revision, refreshing, ahead, behind, dirty, staged_count, unstaged_count, changed_count]
+        version:
+          type: string
+          description: Identifies the reviewed commit, index and files. Discarding requires it.
 
     GitChangesPage:
       x-go-generate: true

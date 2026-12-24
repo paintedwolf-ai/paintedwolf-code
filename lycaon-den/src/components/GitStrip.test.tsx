@@ -34,7 +34,8 @@ const base = {
   onDraftMessage: noDraft,
   onListBranches: noBranches,
   onCheckout: async () => {},
-  onDiscard: noop,
+  onReviewDiscard: async () => ({ loses_text: false, version: "v1" }),
+  onDiscard: async () => true,
   onPush: noop,
   onPull: noop,
   onGroupCommit: noop,
@@ -469,42 +470,54 @@ describe("GitStrip", () => {
     expect(onCheckout).toHaveBeenCalledWith("feat/login", false);
   });
 
-  it("discards only after confirming in the modal", () => {
-    const onDiscard = vi.fn();
+  it("discards the reviewed work only after confirming in the modal", async () => {
+    const onDiscard = vi.fn(async () => true);
     render(() => (
       <GitStrip {...base} status={loaded(dirty)} onDiscard={onDiscard} />
     ));
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
     click(screen.getByTestId("git-discard"));
-    expect(onDiscard).not.toHaveBeenCalled();
-    expect(screen.getByTestId("git-discard-modal")).toBeTruthy();
-    click(screen.getByTestId("git-discard-confirm"));
-    expect(onDiscard).toHaveBeenCalledOnce();
+    click(await screen.findByTestId("git-discard-confirm"));
+    expect(onDiscard).toHaveBeenCalledExactlyOnceWith("v1");
+    expect(screen.queryByTestId("git-discard-modal")).toBeNull();
   });
 
-  it("tells a discard that loses text from one that history can restore", () => {
-    const [losesText, setLosesText] = createSignal(false);
-    render(() => <GitStrip {...base} status={loaded({ ...dirty, discard_loses_text: losesText() })} />);
+  it("asks again about work that changed after the dialog opened", async () => {
+    const reviews = [
+      { loses_text: false, version: "v1" },
+      { loses_text: true, version: "v2" },
+    ];
+    const onReviewDiscard = vi.fn(async () => reviews.shift());
+    const onDiscard = vi.fn(async (version: string) => version === "v2");
+    render(() => <GitStrip {...base} status={loaded(dirty)} onReviewDiscard={onReviewDiscard} onDiscard={onDiscard} />);
     click(screen.getByTestId("git-discard"));
-    const told = () => [screen.getByTestId("git-discard").getAttribute("data-tip"), screen.getByTestId("git-discard-modal").textContent];
-    const restorable = told();
-    setLosesText(true);
-    flush();
-    const lost = told();
-    expect(lost[0]).not.toBe(restorable[0]);
-    expect(lost[1]).not.toBe(restorable[1]);
-    setLosesText(false);
-    flush();
-    expect(told()).toEqual(restorable);
+    const restorable = (await screen.findByTestId("git-discard-modal")).textContent;
+    click(screen.getByTestId("git-discard-confirm"));
+    expect(screen.queryByTestId("git-discard-modal")).toBeNull();
+
+    expect((await screen.findByTestId("git-discard-modal")).textContent).not.toBe(restorable);
+    click(screen.getByTestId("git-discard-confirm"));
+    await waitFor(() => expect(onDiscard.mock.calls).toEqual([["v1"], ["v2"]]));
+    expect(onReviewDiscard).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("git-discard-modal")).toBeNull();
   });
 
-  it("cancels discard from the modal without calling onDiscard", () => {
-    const onDiscard = vi.fn();
+  it("does not ask when the work could not be read", async () => {
+    const onReviewDiscard = vi.fn(async () => undefined);
+    render(() => <GitStrip {...base} status={loaded(dirty)} onReviewDiscard={onReviewDiscard} />);
+    click(screen.getByTestId("git-discard"));
+    await onReviewDiscard.mock.results[0]!.value;
+    flush();
+    expect(screen.queryByTestId("git-discard-modal")).toBeNull();
+  });
+
+  it("cancels discard from the modal without calling onDiscard", async () => {
+    const onDiscard = vi.fn(async () => true);
     render(() => (
       <GitStrip {...base} status={loaded(dirty)} onDiscard={onDiscard} />
     ));
     click(screen.getByTestId("git-discard"));
-    click(screen.getByTestId("git-discard-cancel"));
+    click(await screen.findByTestId("git-discard-cancel"));
     expect(onDiscard).not.toHaveBeenCalled();
     expect(screen.queryByTestId("git-discard-modal")).toBeNull();
   });

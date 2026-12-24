@@ -67,7 +67,7 @@ func waitCheckoutStatus(t *testing.T, srv *hostapi.Server, projectID, repoID, wo
 }
 
 // A discard loses text exactly when a changed file is one history does not keep.
-func TestGitStatusTellsWhetherADiscardLosesText(t *testing.T) {
+func TestADiscardReviewTellsWhetherTextIsLost(t *testing.T) {
 	for name, tc := range map[string]struct {
 		size int
 		lost bool
@@ -77,12 +77,73 @@ func TestGitStatusTellsWhetherADiscardLosesText(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, projectID := contractfixture.NewGitTestServer(t)
+			repoID := contractfixture.ActiveRepoID(t, srv, projectID)
 			p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), projectID)
 			testutil.FailErr(t, "get project", err)
-			testutil.FailErr(t, "write untracked file", os.WriteFile(filepath.Join(p.Roots[0].Path, "added.bin"), make([]byte, tc.size), 0o600))
-			summary, _ := waitCheckoutStatus(t, srv, projectID, contractfixture.ActiveRepoID(t, srv, projectID), "")
-			if summary.DiscardLosesText != tc.lost {
-				t.Fatalf("discard loses text = %v, want %v", summary.DiscardLosesText, tc.lost)
+			// The file outgrows history without a new entry in the status.
+			path := filepath.Join(p.Roots[0].Path, "added.bin")
+			testutil.FailErr(t, "write untracked file", os.WriteFile(path, []byte("small"), 0o600))
+			contractfixture.GitStatusViaAPI(t, srv, projectID, repoID)
+			testutil.FailErr(t, "grow it", os.WriteFile(path, make([]byte, tc.size), 0o600))
+			if review := contractfixture.ReviewGitDiscardViaAPI(t, srv, projectID, repoID, ""); review.LosesText != tc.lost {
+				t.Fatalf("discard loses text = %v, want %v", review.LosesText, tc.lost)
+			}
+		})
+	}
+}
+
+// A discard takes away only what the person was shown. Whatever changed since
+// stays, until they have seen that too.
+func TestADiscardTakesOnlyTheReviewedWork(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, root string){
+		"nothing changed": nil,
+		"a listed file is edited": func(t *testing.T, root string) {
+			testutil.FailErr(t, "edit new.txt", os.WriteFile(filepath.Join(root, "new.txt"), []byte("later"), 0o600))
+		},
+		"a file is added": func(t *testing.T, root string) {
+			testutil.FailErr(t, "add later.txt", os.WriteFile(filepath.Join(root, "later.txt"), []byte("later"), 0o600))
+		},
+		"a file is staged": func(t *testing.T, root string) { contractfixture.RunGitIn(t, root, "add", "new.txt") },
+		"the staged text changes": func(t *testing.T, root string) {
+			blob := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD:README.md"))
+			contractfixture.RunGitIn(t, root, "update-index", "--add", "--cacheinfo", "100644,"+blob+",staged.txt")
+		},
+		"a commit is made": func(t *testing.T, root string) {
+			contractfixture.RunGitIn(t, root, "commit", "--allow-empty", "-m", "later")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, projectID := contractfixture.NewGitTestServer(t)
+			repoID := contractfixture.ActiveRepoID(t, srv, projectID)
+			p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), projectID)
+			testutil.FailErr(t, "get project", err)
+			root := p.Roots[0].Path
+			testutil.FailErr(t, "write staged.txt", os.WriteFile(filepath.Join(root, "staged.txt"), []byte("staged"), 0o600))
+			contractfixture.RunGitIn(t, root, "add", "staged.txt")
+			testutil.FailErr(t, "edit staged.txt", os.WriteFile(filepath.Join(root, "staged.txt"), []byte("edited"), 0o600))
+
+			review := contractfixture.ReviewGitDiscardViaAPI(t, srv, projectID, repoID, "")
+			discard := contractfixture.GitRepoURL(projectID, repoID, "discard") + "?expected_version=" + review.Version
+			if change != nil {
+				change(t, root)
+				before := gittest.Run(t, root, "status", "--porcelain")
+				w := contractfixture.PostGitJSON(t, srv, discard, `{}`)
+				var refusal wire.ErrorResponse
+				testutil.FailErr(t, "decode refusal", json.Unmarshal(w.Body.Bytes(), &refusal))
+				if w.Code != http.StatusConflict || refusal.Code != wire.ApiErrorCodeGitStateChanged {
+					t.Fatalf("discard after a change = %d %s", w.Code, w.Body.String())
+				}
+				if after := gittest.Run(t, root, "status", "--porcelain"); after != before {
+					t.Fatalf("the refused discard changed %q to %q", before, after)
+				}
+				discard = contractfixture.GitRepoURL(projectID, repoID, "discard") + "?expected_version=" +
+					contractfixture.ReviewGitDiscardViaAPI(t, srv, projectID, repoID, "").Version
+			}
+			if w := contractfixture.PostGitJSON(t, srv, discard, `{}`); w.Code != http.StatusOK {
+				t.Fatalf("discard of the reviewed work = %d %s", w.Code, w.Body.String())
+			}
+			if left := gittest.Run(t, root, "status", "--porcelain"); left != "" {
+				t.Fatalf("discard left %q", left)
 			}
 		})
 	}
@@ -273,7 +334,7 @@ func verifyCheckoutCursorMutationsAndRemoval(
 		t.Fatalf("staged_only commit should commit staged-A and preserve unstaged-A: committed=%q working=%q", headCommittedA, string(workingA))
 	}
 
-	discardBW := contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/discard?worktree_id=%s", projectID, repoID, idB), nil)
+	discardBW := contractfixture.DiscardGitViaAPI(t, srv, projectID, repoID, "worktree_id="+idB)
 	if discardBW.Code != http.StatusOK {
 		t.Fatalf("discard B = %d body=%s", discardBW.Code, discardBW.Body.String())
 	}
@@ -376,7 +437,7 @@ func TestGitWorktreeSharedStashRemoteRefsAndBoundBranchProtection(t *testing.T) 
 	if string(poppedBytes) != "from-sibling-stash\n" {
 		t.Fatalf("expected popped stash bytes in primary, got %q", string(poppedBytes))
 	}
-	contractfixture.PostWorktreeJSON(t, srv, fmt.Sprintf("/v1/projects/%s/git/repos/%s/discard?worktree_id=%s", projectID, repoID, idPrimary), nil)
+	contractfixture.DiscardGitViaAPI(t, srv, projectID, repoID, "worktree_id="+idPrimary)
 
 	// 2. Explicit remote/ref push from sibling and pull into primary.
 	testutil.FailErr(t, "write sibling feature", os.WriteFile(filepath.Join(sibling, "feature.txt"), []byte("pushed-from-sibling\n"), 0o644))

@@ -435,6 +435,7 @@ func (s *Server) registerGitRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationCreateGitRepo, s.Admin.Git.HandleCreateGitRepo)
 	s.registerV1Operation(r, operationCommitGit, s.Admin.Git.HandleGitCommit)
 	s.registerV1Operation(r, operationStashGit, s.Admin.Git.HandleGitStash)
+	s.registerV1Operation(r, operationGetGitDiscardReview, s.Admin.Git.HandleGitDiscardReview)
 	s.registerV1Operation(r, operationDiscardGit, s.Admin.Git.HandleGitDiscard)
 	s.registerV1Operation(r, operationPushGit, s.Admin.Git.HandleGitPush)
 	s.registerV1Operation(r, operationPullGit, s.Admin.Git.HandleGitPull)

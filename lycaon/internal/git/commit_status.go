@@ -74,12 +74,19 @@ func (p *commitStatusParser) record(raw []byte) error {
 	return nil
 }
 
-func (p *commitStatusParser) finish() (CommitStatus, error) {
+func (p *commitStatusParser) complete() error {
 	if p.renameSource {
-		return CommitStatus{}, fmt.Errorf("git status rename source missing")
+		return fmt.Errorf("git status rename source missing")
 	}
 	if !p.seenHead {
-		return CommitStatus{}, fmt.Errorf("git status did not report HEAD")
+		return fmt.Errorf("git status did not report HEAD")
+	}
+	return nil
+}
+
+func (p *commitStatusParser) finish() (CommitStatus, error) {
+	if err := p.complete(); err != nil {
+		return CommitStatus{}, err
 	}
 	changed := len(p.out.Files)
 	p.out.Files = slices.DeleteFunc(p.out.Files, func(file CommitStatusFile) bool {

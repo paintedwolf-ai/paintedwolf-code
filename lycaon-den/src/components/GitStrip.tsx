@@ -19,6 +19,7 @@ import { createBoundedDebouncedAsyncScheduler } from "../store/coalesced-async.t
 import { createAdaptivePoller } from "../store/adaptive-poller.ts";
 import { useResidentLive } from "../ui/resident-activity.ts";
 import type {
+  GitDiscardReview,
   GitFileEntry,
   GitRepoEntry,
 } from "../api/types.ts";
@@ -64,8 +65,10 @@ type Props = GitCheckoutActions & {
   onStash: () => void;
   /** Resolves to a commit subject based on the current diff. */
   onDraftMessage: () => Promise<string>;
-  /** The strip confirms before discarding all changes. */
-  onDiscard: () => void;
+  /** Reads what a discard would take away now. Failures are reported and resolve to undefined. */
+  onReviewDiscard: () => Promise<GitDiscardReview | undefined>;
+  /** Discards the work of one review; false when it has changed since. Reports failures. */
+  onDiscard: (version: string) => Promise<boolean>;
   onPush: () => void;
   /** Fast-forward only. */
   onPull: () => void;
@@ -108,7 +111,9 @@ export function GitStrip(props: Props) {
   const [branchesOpen, setBranchesOpen] = createSignal(false);
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [drafting, setDrafting] = createSignal(false);
-  const [confirmDiscard, setConfirmDiscard] = createSignal(false);
+  const [discardReview, setDiscardReview] = createSignal<GitDiscardReview>();
+  const confirmDiscard = () => discardReview() !== undefined;
+  const closeDiscard = () => setDiscardReview(undefined);
   const [inspectedTarget, setInspectedTarget] = createSignal<{
     branchLabel: string;
     shortDir: string;
@@ -117,7 +122,7 @@ export function GitStrip(props: Props) {
   let discardDialogRef: HTMLDivElement | undefined;
 
   createModalFocusTrap(confirmDiscard, () => discardDialogRef, {
-    onEscape: () => setConfirmDiscard(false),
+    onEscape: closeDiscard,
   });
   const busy = () => {
     const b = props.busy;
@@ -307,13 +312,36 @@ export function GitStrip(props: Props) {
 
   let discardTargetKey = "";
   const currentDiscardTargetKey = () =>
-    [props.projectId ?? "", props.sessionId ?? "", worktreeRepoId(), status()?.worktree_id ?? "", status()?.head_sha ?? ""].join("\0");
+    [props.projectId ?? "", props.sessionId ?? "", worktreeRepoId(), status()?.worktree_id ?? ""].join("\0");
   createEffect(
     () => ({ key: currentDiscardTargetKey(), open: confirmDiscard() }),
     ({ key, open }) => {
-      if (open && discardTargetKey && key !== discardTargetKey) setConfirmDiscard(false);
+      if (open && discardTargetKey && key !== discardTargetKey) closeDiscard();
     },
   );
+  let reviewingDiscard = false;
+  const askToDiscard = async () => {
+    if (reviewingDiscard) return;
+    reviewingDiscard = true;
+    const key = currentDiscardTargetKey();
+    try {
+      const review = await props.onReviewDiscard();
+      if (review && key === currentDiscardTargetKey()) {
+        discardTargetKey = key;
+        setDiscardReview(review);
+      }
+    } finally {
+      reviewingDiscard = false;
+    }
+  };
+  const discardReviewed = async () => {
+    const review = discardReview();
+    closeDiscard();
+    const key = discardTargetKey;
+    if (!review || key !== currentDiscardTargetKey() || !canMutateCheckout()) return;
+    const current = await props.onDiscard(review.version);
+    if (!current && key === currentDiscardTargetKey()) await askToDiscard();
+  };
 
   const checkout = (children?: import("@solidjs/web").JSX.Element) => (
     <GitCheckout
@@ -736,11 +764,8 @@ export function GitStrip(props: Props) {
                 class="git-strip__discard"
                 data-testid="git-discard"
                 disabled={!canMutateCheckout()}
-                data-tip={status()?.discard_loses_text ? "Discard all changes (cannot be undone)" : "Discard all changes"}
-                onClick={() => {
-                  discardTargetKey = currentDiscardTargetKey();
-                  setConfirmDiscard(true);
-                }}
+                data-tip="Discard all changes"
+                onClick={() => void askToDiscard()}
               >
                 Discard
               </button>
@@ -765,12 +790,12 @@ export function GitStrip(props: Props) {
               class="den-dialog-backdrop"
               data-testid="git-discard-backdrop"
               onClick={(e) => {
-                if (e.target === e.currentTarget) setConfirmDiscard(false);
+                if (e.target === e.currentTarget) closeDiscard();
               }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.stopPropagation();
-                  setConfirmDiscard(false);
+                  closeDiscard();
                 }
               }}
             >
@@ -787,8 +812,8 @@ export function GitStrip(props: Props) {
                   <h2 id="git-discard-title">Discard all changes?</h2>
                 </header>
                 <p class="den-dialog__hint">
-                  This {status()?.discard_loses_text ? "permanently " : ""}discards every staged, unstaged, and
-                  untracked change in the working tree.{status()?.discard_loses_text ? " It cannot be undone." : ""}
+                  This {discardReview()?.loses_text ? "permanently " : ""}discards every staged, unstaged, and
+                  untracked change in the working tree.{discardReview()?.loses_text ? " It cannot be undone." : ""}
                   <Show when={inspectedTarget()}>
                     {(target) => (
                       <span data-testid="git-discard-target">
@@ -801,7 +826,7 @@ export function GitStrip(props: Props) {
                   <DenButton
                     variant="ghost"
                     data-testid="git-discard-cancel"
-                    onClick={() => setConfirmDiscard(false)}
+                    onClick={closeDiscard}
                   >
                     Cancel
                   </DenButton>
@@ -809,12 +834,7 @@ export function GitStrip(props: Props) {
                     variant="danger"
                     data-testid="git-discard-confirm"
                     disabled={busy()}
-                    onClick={() => {
-                      if (discardTargetKey === currentDiscardTargetKey() && canMutateCheckout()) {
-                        props.onDiscard();
-                      }
-                      setConfirmDiscard(false);
-                    }}
+                    onClick={() => void discardReviewed()}
                   >
                     Discard all
                   </DenButton>

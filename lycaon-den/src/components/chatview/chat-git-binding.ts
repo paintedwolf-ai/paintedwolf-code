@@ -22,6 +22,7 @@ import {
   pullChanges,
   pushChanges,
   refreshWorktree,
+  reviewDiscard,
   stashChanges,
   unbindWorktree,
 } from "../../chat/actions/git-actions.ts";
@@ -256,18 +257,26 @@ export function createChatGitBinding(options: ChatGitOptions) {
       setGitBusy(false);
     }
   },
-  onDiscard: () => {
+  onReviewDiscard: async () => {
+    const projectId = gitProjectId();
     const repoId = gitScopedRepoId();
-    if (!repoId) return;
-    void runGitAction((pid) =>
-      discardAll(
-        appStore(),
-        clientOrThrow(),
-        pid,
-        repoId,
-        gitSessionId(),
-      ),
-    );
+    if (!projectId || !repoId) return undefined;
+    try {
+      return await reviewDiscard(appStore(), clientOrThrow(), projectId, repoId, gitSessionId());
+    } catch (err) {
+      chatNotices().reportError(err);
+      return undefined;
+    }
+  },
+  onDiscard: async (version) => {
+    const repoId = gitScopedRepoId();
+    let current = true;
+    if (repoId) {
+      await runGitAction(async (pid) => {
+        current = await discardAll(appStore(), clientOrThrow(), pid, repoId, version, gitSessionId());
+      });
+    }
+    return current;
   },
   onPush: () => {
     const repoId = gitScopedRepoId();

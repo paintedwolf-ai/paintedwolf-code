@@ -482,7 +482,6 @@ describe("board+git coalesce helpers", () => {
       unstaged_count: 0,
       changed_count: 1,
       files,
-      discard_loses_text: true,
     };
     const mapped = gitStatusFromBoardPulse(
       {
@@ -499,7 +498,6 @@ describe("board+git coalesce helpers", () => {
       prev,
     );
     expect(mapped.files).toEqual(files);
-    expect(mapped.discard_loses_text).toBe(true);
     expect(mapped.staged_count).toBe(2);
   });
 

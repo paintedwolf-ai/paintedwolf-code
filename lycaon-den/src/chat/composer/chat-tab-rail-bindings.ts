@@ -34,7 +34,8 @@ export type ChatTabGitBinding = {
   onDraftMessage: () => Promise<string>;
   onListBranches: () => Promise<import("../../api/types.ts").GitBranchEntry[]>;
   onCheckout: (branch: string, create: boolean) => Promise<void>;
-  onDiscard: () => void;
+  onReviewDiscard: () => Promise<import("../../api/types.ts").GitDiscardReview | undefined>;
+  onDiscard: (version: string) => Promise<boolean>;
   onPush: () => void;
   onPull: () => void;
   /** Ask the coordinator to commit all uncommitted work in logical groups. */

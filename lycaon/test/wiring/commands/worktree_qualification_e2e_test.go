@@ -274,7 +274,10 @@ func TestWorktreeQualificationNativeAgentAddCrossCheckoutEditAndNextCommandCwd(t
 	}
 
 	// Explicit discard targeting sibling leaves primary notes.txt untouched.
-	discardRes := doRaw(t, s.h, http.MethodPost, "/v1/projects/"+s.project+"/git/repos/"+repoID+"/discard?worktree_id="+siblingWT.WorktreeID, nil)
+	discardURL := "/v1/projects/" + s.project + "/git/repos/" + repoID + "/discard?worktree_id=" + siblingWT.WorktreeID
+	var review wire.GitDiscardReview
+	testutil.FailErr(t, "decode discard review", json.Unmarshal(doRaw(t, s.h, http.MethodGet, discardURL, nil).Body.Bytes(), &review))
+	discardRes := doRaw(t, s.h, http.MethodPost, discardURL+"&expected_version="+review.Version, nil)
 	if discardRes.Code != http.StatusNoContent && discardRes.Code != http.StatusOK {
 		t.Fatalf("sibling discard = %d %s", discardRes.Code, discardRes.Body.String())
 	}

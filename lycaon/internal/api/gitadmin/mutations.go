@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -90,26 +91,46 @@ func (s *Handler) HandleGitCheckout(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
+// HandleGitDiscardReview tells a person what a discard would take away now.
+func (s *Handler) HandleGitDiscardReview(w http.ResponseWriter, r *http.Request) {
+	target, ok := s.requireGitCheckoutTarget(w, r)
+	if !ok {
+		return
+	}
+	work, err := s.git.UncommittedWork(r.Context(), target.Repo.Toplevel)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	project := target.ProjectedProject
+	roots := historyRoots(project)
+	// The review of an agent's change asks history the same.
+	losesText := slices.ContainsFunc(work.Files, func(file git.UncommittedFile) bool {
+		return file.Unreadable || !s.SourceLedger.Git.KeepsText(r.Context(), project.ID, roots, target.Repo.Toplevel, file.Path, file.Size)
+	})
+	httpio.WriteJSON(w, http.StatusOK, wire.GitDiscardReview{WorktreeID: target.Checkout.ID, LosesText: losesText, Version: work.Version})
+}
+
 // HandleGitDiscard returns the working tree to its last commit without
-// untracked files. History keeps the text each file held.
+// untracked files, provided it is still what the person reviewed. History keeps
+// the text each file held.
 func (s *Handler) HandleGitDiscard(w http.ResponseWriter, r *http.Request) {
 	target, ok := s.requireGitCheckoutTarget(w, r)
 	if !ok {
 		return
 	}
-	var expectedHead *string
-	if r.URL.Query().Has("expected_head") {
-		v := strings.TrimSpace(r.URL.Query().Get("expected_head"))
-		expectedHead = &v
-	}
-	expectedRevision := uint64(0)
-	if parsed, present, err := httpio.OptionalUint64Query(r, "expected_revision", 1); err != nil {
-		s.responses.InvalidQuery(w, err)
+	reviewed := strings.TrimSpace(r.URL.Query().Get("expected_version"))
+	if reviewed == "" {
+		s.responses.InvalidQueryParam(w, "expected_version", "is required")
 		return
-	} else if present {
-		expectedRevision = parsed
 	}
-	ctx := s.changeContext(r.Context(), target, expectedHead, expectedRevision)
+	ctx := git.WithLockedVerify(s.changeContext(r.Context(), target, nil, 0), func(ctx context.Context) error {
+		work, err := s.git.UncommittedWork(ctx, target.Repo.Toplevel)
+		if err == nil && work.Version != reviewed {
+			err = git.ErrExpectedHeadMismatch
+		}
+		return err
+	})
 	if _, err := s.operate(ctx, target, git.OperationRequest{Kind: "reset", Mode: "hard", IncludeUntracked: true}); err != nil {
 		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitDiscardFailed, "Git could not discard the changes.", err)
 		return

@@ -227,7 +227,7 @@ func TestGitInitMakesRepoAvailable(t *testing.T) {
 func TestGitDiscardClearsTree(t *testing.T) {
 	srv, projectID := contractfixture.NewGitTestServer(t)
 	repoID := contractfixture.ActiveRepoID(t, srv, projectID)
-	w := contractfixture.PostGitJSON(t, srv, contractfixture.GitRepoURL(projectID, repoID, "discard"), `{}`)
+	w := contractfixture.DiscardGitViaAPI(t, srv, projectID, repoID, "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("git discard = %d body = %s", w.Code, w.Body.String())
 	}
@@ -253,7 +253,7 @@ func TestGitDiscardKeepsUncommittedText(t *testing.T) {
 		testutil.FailErr(t, "read uncommitted text", err)
 		discarded[name] = string(text)
 	}
-	w := contractfixture.PostGitJSON(t, srv, contractfixture.GitRepoURL(projectID, repoID, "discard"), `{}`)
+	w := contractfixture.DiscardGitViaAPI(t, srv, projectID, repoID, "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("git discard = %d body = %s", w.Code, w.Body.String())
 	}

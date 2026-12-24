@@ -220,3 +220,24 @@ func PostGitJSON(t *testing.T, srv *hostapi.Server, path, body string) *httptest
 	srv.ServeHTTP(w, req)
 	return w
 }
+
+// ReviewGitDiscardViaAPI reads what a discard would take away. The query names
+// a worktree or is empty.
+func ReviewGitDiscardViaAPI(t *testing.T, srv *hostapi.Server, projectID, repoID, query string) wire.GitDiscardReview {
+	t.Helper()
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, NewAuthedRequest(http.MethodGet, GitRepoURL(projectID, repoID, "discard")+"?"+query, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("git discard review = %d body = %s", w.Code, w.Body.String())
+	}
+	var review wire.GitDiscardReview
+	testutil.FailErr(t, "decode discard review", json.Unmarshal(w.Body.Bytes(), &review))
+	return review
+}
+
+// DiscardGitViaAPI discards the work as it is now, as a person who confirms at once.
+func DiscardGitViaAPI(t *testing.T, srv *hostapi.Server, projectID, repoID, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	review := ReviewGitDiscardViaAPI(t, srv, projectID, repoID, query)
+	return PostGitJSON(t, srv, GitRepoURL(projectID, repoID, "discard")+"?"+query+"&expected_version="+review.Version, `{}`)
+}
