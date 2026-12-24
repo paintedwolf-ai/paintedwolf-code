@@ -508,6 +508,16 @@ func TestDiagnosticDevBoundaryAndAsyncDispatch(t *testing.T) {
 	})
 }
 
+// endDiscovery joins the store's discovery, which publishes generations and
+// admits their diagnostics.
+func endDiscovery(store *indexStore) {
+	store.mu.Lock()
+	discovery := store.inventory
+	store.mu.Unlock()
+	discovery.cancel()
+	<-discovery.done
+}
+
 func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testing.T) {
 	t.Run("drain_seals_delayed_publication_and_waits_for_inflight_job", func(t *testing.T) {
 		reportPath := filepath.Join(t.TempDir(), "drain-seal.jsonl")
@@ -563,43 +573,35 @@ func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testin
 
 		// 3. Call the REAL TreeStores.Drain while storeA is paused before admission
 		// and storeB has an in-flight diagnostic job.
+		joining := &structuralWaitingContext{Context: t.Context(), waiting: make(chan struct{})}
 		drainDone := make(chan error, 1)
 		go func() {
-			drainDone <- catalog.Trees.Drain(t.Context())
+			drainDone <- catalog.Trees.Drain(joining)
 		}()
 
-		// Wait until Drain has sealed storeA.pins.drained under storeA.mu.
-		deadline := time.Now().Add(2 * time.Second)
-		for {
-			storeA.mu.Lock()
-			sealed := storeA.pins.drained
-			storeA.mu.Unlock()
-			if sealed {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("timed out waiting for TreeStores.Drain to seal storeA")
-			}
-			time.Sleep(2 * time.Millisecond)
+		// Drain seals every store before it waits for the first unfinished writer.
+		select {
+		case <-joining.waiting:
+		case err := <-drainDone:
+			t.Fatalf("TreeStores.Drain returned with work in flight (err=%v)", err)
 		}
 
 		// Release storeA's delayed publication AFTER Drain sealed admission.
-		// Drain must still wait for storeB's in-flight diagnostic.
 		close(releasePub)
-		select {
-		case err := <-drainDone:
-			t.Fatalf("TreeStores.Drain returned while storeB diagnostic was still in flight (err=%v)", err)
-		case <-time.After(30 * time.Millisecond):
+		endDiscovery(storeA)
+		endDiscovery(storeB)
+
+		// Only storeB's diagnostic is unfinished now, so a drain whose caller has
+		// left can report that only because of it.
+		left, leave := context.WithCancel(t.Context())
+		leave()
+		if err := catalog.Trees.Drain(left); !errors.Is(err, context.Canceled) {
+			t.Fatalf("TreeStores.Drain = %v while storeB's diagnostic was in flight, want canceled", err)
 		}
 
 		// Release storeB's in-flight diagnostic; Drain must now complete cleanly.
 		close(releaseInFlight)
-		select {
-		case err := <-drainDone:
-			testutil.FailErr(t, "TreeStores.Drain", err)
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for TreeStores.Drain to join in-flight diagnostic")
-		}
+		testutil.FailErr(t, "TreeStores.Drain", <-drainDone)
 
 		if storeAAdmitted.Load() {
 			t.Fatal("delayed publication admitted a diagnostic after TreeStores.Drain sealed the store")
@@ -642,26 +644,24 @@ func TestDiagnosticRealDrainSealsDelayedPublicationAndWaitsForInFlight(t *testin
 		reader := waitIndex(t, catalog, root)
 		testutil.FailErr(t, "close reader", reader.Close())
 		<-entered
+		// The diagnostic is then the only unfinished work.
+		endDiscovery(store)
 
 		// Call REAL ReleaseTreeRoot while the diagnostic is paused at the barrier.
+		joining := &structuralWaitingContext{Context: t.Context(), waiting: make(chan struct{})}
 		releaseDone := make(chan error, 1)
 		go func() {
-			releaseDone <- catalog.Trees.ReleaseTreeRoot(t.Context(), root.Path)
+			releaseDone <- catalog.Trees.ReleaseTreeRoot(joining, root.Path)
 		}()
 
 		select {
+		case <-joining.waiting:
 		case err := <-releaseDone:
 			t.Fatalf("ReleaseTreeRoot returned while diagnostic was still in flight (err=%v)", err)
-		case <-time.After(30 * time.Millisecond):
 		}
 
 		close(release)
-		select {
-		case err := <-releaseDone:
-			testutil.FailErr(t, "ReleaseTreeRoot", err)
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for ReleaseTreeRoot to join diagnostic")
-		}
+		testutil.FailErr(t, "ReleaseTreeRoot", <-releaseDone)
 
 		catalog.Trees.mu.Lock()
 		remaining := len(catalog.Trees.trees)
@@ -826,18 +826,13 @@ func TestDiagnosticCancellationInWalkAndBeforeReportPublish(t *testing.T) {
 		}()
 		select {
 		case <-admission.waiting:
-		case <-time.After(time.Second):
-			t.Fatal("second writer did not reach cancellation-aware admission")
+		case err := <-writer2Done:
+			t.Fatalf("second writer returned before the admitted one finished: %v", err)
 		}
 		cancel2()
 
-		select {
-		case err := <-writer2Done:
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("expected canceled waiter to return context.Canceled, got %v", err)
-			}
-		case <-time.After(1 * time.Second):
-			t.Fatal("canceled waiter blocked on held sampler lock instead of unblocking")
+		if err := <-writer2Done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected canceled waiter to return context.Canceled, got %v", err)
 		}
 
 		// Writer 1 (already admitted) completes cleanly when released.

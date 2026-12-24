@@ -290,12 +290,7 @@ func (r rootRetirement) finish(ctx context.Context) error {
 	var cancelErr error
 	for _, done := range r.pending {
 		if cancelErr == nil {
-			select {
-			case <-ctx.Done():
-				cancelErr = ctx.Err()
-			case <-done:
-				continue
-			}
+			cancelErr = joinWork(ctx, done)
 		}
 		<-done
 	}
@@ -521,13 +516,27 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 	c.mu.Unlock()
 	closes.run()
 	for _, done := range pending {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-done:
+		if err := joinWork(ctx, done); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// joinWork waits for one writer. It consults ctx only while the writer is
+// unfinished, so finished work never reports a caller that left.
+func joinWork(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return nil
+	}
 }
 
 // TreeStores owns rebuildable disk generations and their writer lifetimes.
