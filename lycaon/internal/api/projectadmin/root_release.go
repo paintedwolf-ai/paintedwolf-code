@@ -57,24 +57,7 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 }
 
 func (s *Roots) rootStillAttached(ctx context.Context, root string) (bool, error) {
-	held, err := s.attachedRootPaths(ctx)
-	_, attached := held[root]
-	return attached, err
-}
-
-// attachedRootPaths is every canonical root some project still holds.
-func (s *Roots) attachedRootPaths(ctx context.Context) (map[string]struct{}, error) {
-	projects, err := s.Registry.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	held := make(map[string]struct{}, len(projects))
-	for i := range projects {
-		for _, path := range rootPathsOf(&projects[i]) {
-			held[filepath.Clean(path)] = struct{}{}
-		}
-	}
-	return held, nil
+	return project.RootAttached(ctx, s.Registry, root)
 }
 
 func rootPathsOf(p *project.Project) []string {
@@ -104,12 +87,9 @@ func (s *Roots) removeRootCheckpoints(ctx context.Context, projectID, root strin
 		return err
 	}
 	defer unlock()
-	held, err := s.attachedRootPaths(ctx)
-	if err != nil {
+	attached, err := s.rootStillAttached(ctx, root)
+	if err != nil || attached {
 		return err
-	}
-	if _, attached := held[filepath.Clean(root)]; attached {
-		return nil
 	}
 	return sessioncheckpoint.RemoveProjectCheckpoints(s.DataDir, root)
 }
