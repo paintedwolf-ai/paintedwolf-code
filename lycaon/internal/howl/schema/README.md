@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 178aa63caad6d038e52726ba6f9859f8baa29bb80954dca92f26445d80e17d36
+DDL SHA-256 112d39577c09b199373b183ccbeaba93a06a3d44ce9ceefa059ab678b6654a67
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -450,7 +450,7 @@ CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL
 ## records.process_details
 
 ```sql
-CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL /* the run of the app that started it */, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER /* sandbox refusals, without those by the Linux kernel itself, such as refused reads; NULL when nobody counted them to the end */, reason TEXT /* why it ended; end_unknown means its end was not recorded */, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT /* NULL while it runs, and when reason is end_unknown */, quiet_ms INTEGER /* milliseconds since the program last wrote output, counted on after its end; compare with >= to wait for quiet */);
+CREATE TABLE process_details(id TEXT NOT NULL PRIMARY KEY, incarnation TEXT NOT NULL /* the run of the app that started it */, mode TEXT NOT NULL, command TEXT NOT NULL, exit_code INTEGER, signal TEXT, refusals INTEGER /* refusals, without those by the Linux kernel itself, such as refused reads; NULL when not all were counted */, reason TEXT /* why it ended; end_unknown means its end was not recorded */, failure TEXT, started_at TEXT NOT NULL, ended_at TEXT /* NULL while it runs, and when reason is end_unknown */, quiet_ms INTEGER /* milliseconds since the program last wrote output, counted on after its end; compare with >= to wait for quiet */);
 ```
 
 ## records.output
