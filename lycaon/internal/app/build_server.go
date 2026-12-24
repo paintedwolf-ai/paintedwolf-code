@@ -284,6 +284,14 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	}); err != nil {
 		return err
 	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		// Whatever carries a run on is taken up first; what is left is over.
+		Name: "interrupted-workflow-runs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		After: []string{"prompt-submissions", "home-starts", "workflow-topologies", "agent-wait-leases"},
+		Run:   b.workflows.Manager.Recovery.SettleInterruptedRuns,
+	}); err != nil {
+		return err
+	}
 	if err := b.server.Server.Admin.Extensions.Contributions.WarmContributionFrame(b.startup.ctx); err != nil {
 		b.startup.logger.Warn("contribution frame warm failed", "err", err)
 	}
@@ -430,6 +438,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.worker.poller.Quiet = b.quietRounds()
 	b.worker.poller.Blocked = b.blockedPrerequisites()
 	b.worker.poller.Parked = b.wakeParkedWorker
+	b.worker.poller.RecheckRuns = b.workflows.Manager.Recovery.RecheckUndecided
 	return nil
 }
 

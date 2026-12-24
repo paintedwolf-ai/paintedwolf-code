@@ -191,7 +191,7 @@ WHERE worker_job_id = sqlc.arg(worker_job_id)
 
 -- name: CountWorkerAttemptsAfter :one
 SELECT COUNT(*) FROM worker_attempts
-WHERE worker_job_id = sqlc.arg(worker_job_id) AND status != 'suspended' AND started_at > sqlc.arg(after);
+WHERE worker_job_id = sqlc.arg(worker_job_id) AND status NOT IN ('suspended', 'interrupted') AND started_at > sqlc.arg(after);
 
 -- name: InsertWorkerResult :exec
 INSERT INTO worker_results (
@@ -242,6 +242,14 @@ WHERE id = sqlc.arg(id) AND status = 'running'
 UPDATE worker_jobs
 SET status = 'pending', error = sqlc.arg(error), failure_json = sqlc.arg(failure_json),
     claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+WHERE id = sqlc.arg(id) AND status = 'running'
+  AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
+
+-- HandBackWorkerJob gives up a claim whose engine ends; the job keeps its child session and workspace.
+-- name: HandBackWorkerJob :execrows
+UPDATE worker_jobs
+SET status = 'pending', claimed_by = NULL, claim_token = NULL,
+    heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = sqlc.arg(id) AND status = 'running'
   AND claim_token = sqlc.arg(claim_token) AND cancel_requested_at IS NULL;
 

@@ -46,8 +46,11 @@ type WorkerQueue interface {
 	Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error)
 	// Retry closes the current attempt and returns the semantic job to pending.
 	Retry(ctx context.Context, claimed *api.WorkerTask, err error) (bool, error)
+	// HandBack returns a job whose engine ends to pending, for the next engine.
+	HandBack(ctx context.Context, claimed *api.WorkerTask) (bool, error)
 	// AttemptsSpent counts the attempts that weigh against the job's budget. One
-	// that ended in a wait or a question did what it should and does not.
+	// that ended in a wait or a question did what it should and does not, nor
+	// does one that ended with its engine.
 	// An accepted report leaves only settling, which has a budget of its own:
 	// reported says so, and only later attempts count.
 	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)

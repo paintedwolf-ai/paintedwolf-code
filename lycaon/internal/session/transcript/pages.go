@@ -20,9 +20,6 @@ func (m *Service) GetMessages(ctx context.Context, id string) ([]api.Message, er
 
 // GetTranscriptPage returns one redacted transcript window.
 func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
-	if m.reconcile != nil {
-		_ = m.reconcile.ReconcileOrphanedRuns(ctx, id)
-	}
 	page, err := m.transcriptStore.GetTranscriptPage(ctx, id, q)
 	if err != nil {
 		return page, err

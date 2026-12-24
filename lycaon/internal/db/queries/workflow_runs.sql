@@ -145,6 +145,43 @@ WHERE session_id = sqlc.arg(session_id)
 ORDER BY created_at DESC, id DESC
 LIMIT (SELECT page_limit FROM page);
 
+-- SessionHasWorkLeft reports whether anything of the session can still go on by
+-- itself or by a person: a worker, a result or a wait on its way, a message, an approval.
+-- name: SessionHasWorkLeft :one
+SELECT CAST(
+    EXISTS (
+        SELECT 1 FROM worker_jobs w
+        WHERE w.parent_session_id = sqlc.arg(session_id) AND (
+            w.status IN (
+                -- codegen:WorkerStatus.unsettled:start
+                'pending', 'running', 'waiting', 'held'
+                -- codegen:WorkerStatus.unsettled:end
+            ) OR NOT EXISTS (
+                SELECT 1 FROM worker_outcome_deliveries d WHERE d.worker_job_id = w.id
+            )
+        )
+    ) OR EXISTS (
+        SELECT 1 FROM wait_leases l
+        WHERE l.session_id = sqlc.arg(session_id) AND (
+            l.status = 'armed' OR (l.resume_delivered_at IS NULL AND l.status IN (
+                -- codegen:WaitLeaseStatus.woken:start
+                'resolved', 'timed_out'
+                -- codegen:WaitLeaseStatus.woken:end
+            ))
+        )
+    ) OR EXISTS (
+        SELECT 1 FROM prompt_submissions p
+        WHERE p.session_id = sqlc.arg(session_id) AND p.status IN (
+            -- codegen:PromptSubmissionStatus.pending:start
+            'queued', 'running'
+            -- codegen:PromptSubmissionStatus.pending:end
+        )
+    ) OR EXISTS (
+        SELECT 1 FROM checkpoints c
+        WHERE c.session_id = sqlc.arg(session_id) AND c.status = 'pending'
+    )
+AS INTEGER) AS work_left;
+
 -- name: GetScaffoldVars :one
 SELECT vars_json FROM workflow_runs WHERE id = ?;
 

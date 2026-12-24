@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/decide/bialy"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -30,6 +31,33 @@ func TestStopRunnersDrainsPromptRunners(t *testing.T) {
 
 	if names := app.unfinishedRunners(); len(names) != 0 {
 		t.Fatalf("unfinished runners = %v, want none", names)
+	}
+}
+
+// Every way the engine ends reaches its runners as that one cause, so none of
+// them takes it for a stop somebody asked for.
+func TestRunnersLearnThatTheEngineEnds(t *testing.T) {
+	for name, end := range map[string]func(*ServeApp, context.CancelFunc){
+		"by its own shutdown": func(app *ServeApp, _ context.CancelFunc) { app.stopRunnersWithin(context.Background()) },
+		"by its context":      func(_ *ServeApp, cancel context.CancelFunc) { cancel() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			causes := make(chan error, 1)
+			app := &ServeApp{}
+			app.registerRunner("cause", func(ctx context.Context) error {
+				<-ctx.Done()
+				causes <- context.Cause(ctx)
+				return ctx.Err()
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			testutil.FailErr(t, "start runners", app.startRunners(ctx))
+			end(app, cancel)
+			if cause := <-causes; !lifecycle.EndedWithEngine(cause) {
+				t.Fatalf("runner ended by %v", cause)
+			}
+			app.stopRunnersWithin(context.Background())
+		})
 	}
 }
 

@@ -136,6 +136,17 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	return true, nil
 }
 
+// HandBack does not announce the job as runnable: this engine claims no more.
+func (q *SQLQueue) HandBack(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
+	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
+		won, err := q.store.HandBackJob(ctx, claimed)
+		if err == nil && won {
+			q.changes.byID(ctx, claimed.ID)
+		}
+		return won, err
+	})
+}
+
 func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
 	report, acceptedAt, err := latestAcceptedReport(ctx, q.store.queries, jobID)
 	if err != nil {

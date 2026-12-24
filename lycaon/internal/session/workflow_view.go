@@ -33,7 +33,6 @@ type WorkflowDomains struct {
 	Fanout     WorkflowFanout
 	Phases     WorkflowPhases
 	Reports    WorkflowReports
-	Recovery   WorkflowRecovery
 	Cleanup    WorkflowCleanup
 	Reviews    WorkflowReviews
 }
@@ -111,10 +110,6 @@ type WorkflowPhases interface {
 
 type WorkflowReports interface {
 	MaybeDeliverTopologyReport(ctx context.Context, sessionID, messageID string) error
-}
-
-type WorkflowRecovery interface {
-	ReconcileOrphanedRuns(ctx context.Context, sessionID string) error
 }
 
 type WorkflowCleanup interface {
@@ -196,7 +191,6 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 		m.Workers.State.SetWorkflows(nil)
 		m.Workers.Results.SetProofs(nil)
 		m.Workers.Results.SetWorkflowSource(nil)
-		m.Runner.Transcript.SetPageReconciler(nil)
 		m.Profiles.SetCoordinatorProfile(nil)
 		return
 	}
@@ -216,7 +210,6 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 	m.Workers.State.SetWorkflows(v.Policy)
 	m.Workers.Results.SetProofs(v.Fanout)
 	m.Workers.Results.SetWorkflowSource(v.Policy)
-	m.Runner.Transcript.SetPageReconciler(v.Recovery)
 	policy := v.Policy
 	m.Profiles.SetCoordinatorProfile(func(ctx context.Context, id string) string {
 		if policy == nil {

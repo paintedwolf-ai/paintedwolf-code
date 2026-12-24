@@ -36,6 +36,9 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"Retry": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Retry(ctx, task, errors.New("retry error"))
 	},
+	"HandBack": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
+		return q.HandBack(ctx, task)
+	},
 	"Park": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Park(ctx, task)
 	},

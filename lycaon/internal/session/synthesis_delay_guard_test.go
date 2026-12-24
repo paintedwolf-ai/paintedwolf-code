@@ -367,7 +367,6 @@ func (s stubWorkflowManifest) MaybeDeliverTopologyReport(context.Context, string
 func (s stubWorkflowManifest) RecordReviewLoopVerdict(context.Context, string, map[string]string, []api.CitationGroundingCitedEvidence) error {
 	return nil
 }
-func (s stubWorkflowManifest) ReconcileOrphanedRuns(context.Context, string) error { return nil }
 func (s stubWorkflowManifest) ApplyCoordinatorBatchEvent(context.Context, string, batch.Event, int) error {
 	return nil
 }

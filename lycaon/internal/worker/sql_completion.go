@@ -286,6 +286,36 @@ func (s *SQLStore) RetryJob(ctx context.Context, claimed *api.WorkerTask, errMsg
 	return true, nil
 }
 
+// HandBackJob closes the active attempt as interrupted and returns its job to pending.
+func (s *SQLStore) HandBackJob(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+		return false, fmt.Errorf("claimed worker task required")
+	}
+	won := false
+	err := s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		rows, err := q.HandBackWorkerJob(ctx, db.HandBackWorkerJobParams{
+			ID: claimed.ID, ClaimToken: db.NullString(claimed.ClaimToken),
+		})
+		if err != nil || rows != 1 {
+			return err
+		}
+		ended, err := q.CompleteWorkerAttempt(ctx, db.CompleteWorkerAttemptParams{
+			Status:      string(db.WorkerAttemptStatusInterrupted),
+			CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+			WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimToken,
+		})
+		if err != nil {
+			return err
+		}
+		if ended != 1 {
+			return fmt.Errorf("running worker %s missing active attempt", claimed.ID)
+		}
+		won = true
+		return s.emitJobTx(ctx, tx, claimed.ID)
+	})
+	return won && err == nil, err
+}
+
 // ParkJob closes the active attempt without completing the semantic job.
 func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {

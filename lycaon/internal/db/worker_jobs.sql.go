@@ -272,7 +272,7 @@ func (q *Queries) CountRunningWorkerJobs(ctx context.Context, executionTarget st
 
 const countWorkerAttemptsAfter = `-- name: CountWorkerAttemptsAfter :one
 SELECT COUNT(*) FROM worker_attempts
-WHERE worker_job_id = ?1 AND status != 'suspended' AND started_at > ?2
+WHERE worker_job_id = ?1 AND status NOT IN ('suspended', 'interrupted') AND started_at > ?2
 `
 
 type CountWorkerAttemptsAfterParams struct {
@@ -565,6 +565,28 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 		&i.MergeLeaseExpiresAt,
 	)
 	return i, err
+}
+
+const handBackWorkerJob = `-- name: HandBackWorkerJob :execrows
+UPDATE worker_jobs
+SET status = 'pending', claimed_by = NULL, claim_token = NULL,
+    heartbeat_at = NULL, lease_expires_at = NULL
+WHERE id = ?1 AND status = 'running'
+  AND claim_token = ?2 AND cancel_requested_at IS NULL
+`
+
+type HandBackWorkerJobParams struct {
+	ID         string         `json:"id"`
+	ClaimToken sql.NullString `json:"claim_token"`
+}
+
+// HandBackWorkerJob gives up a claim whose engine ends; the job keeps its child session and workspace.
+func (q *Queries) HandBackWorkerJob(ctx context.Context, arg HandBackWorkerJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, handBackWorkerJob, arg.ID, arg.ClaimToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const holdWorkerJob = `-- name: HoldWorkerJob :execrows
