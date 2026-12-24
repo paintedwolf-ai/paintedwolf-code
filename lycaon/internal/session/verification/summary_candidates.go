@@ -273,7 +273,7 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 				checkRef = row.ID
 			}
 			var match api.VerificationSourceMatch
-			if v.Objective.Artifact.Kind == "source_tree" {
+			if v.Objective.Artifact.Kind == progress.VerificationArtifactSourceTree {
 				match = sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)
 			} else if h.Decision.Reason != "unavailable_or_stale_subject" {
 				match = api.VerificationSourceMatchCurrent
@@ -399,7 +399,7 @@ func effectiveObjectivePriority(v *progress.VerificationRecord, currentRev, curr
 		return 1
 	}
 	status := v.Decision.Status
-	if status == api.VerificationDecisionVerified && v.Objective.Artifact.Kind == "source_tree" {
+	if status == api.VerificationDecisionVerified && v.Objective.Artifact.Kind == progress.VerificationArtifactSourceTree {
 		if sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, currentRev, currentRoot) != api.VerificationSourceMatchCurrent {
 			return objectivePriority(api.VerificationDecisionUnverified)
 		}

@@ -358,7 +358,7 @@ func (s Settler) evaluateExact(
 		Observed:  strconv.Itoa(child.Status),
 		Executed:  true,
 	}
-	if o.Predicate.Kind == "suite" {
+	if o.Predicate.Kind == progress.VerificationPredicateSuite {
 		obs.Method = "test_suite"
 		obs.Observed = ""
 		single, scopeErr := receipts.SingleChild(ctx, o.SessionID, outcome.ProgramID)
@@ -381,7 +381,7 @@ func (s Settler) evaluateExact(
 	decision := o.Evaluate(actual, obs)
 	satisfied := decision.Status == api.VerificationDecisionVerified
 	settlement.AssertionSatisfied = &satisfied
-	if o.Predicate.Kind == "suite" && !satisfied && childExit == 0 && (decision.Reason == "no_tests_executed" || decision.Reason == "assertion_not_executed") {
+	if o.Predicate.Kind == progress.VerificationPredicateSuite && !satisfied && childExit == 0 && (decision.Reason == "no_tests_executed" || decision.Reason == "assertion_not_executed") {
 		settlement.ObservedVerdict = api.VerificationObservedVerdictUnverifiable
 	} else if decision.Status == api.VerificationDecisionSkipped {
 		settlement.ObservedVerdict = api.VerificationObservedVerdictSkipped
