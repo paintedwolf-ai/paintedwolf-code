@@ -649,6 +649,9 @@ const (
 	// ApiErrorCodeMcpSyncFailed MCP provider answered but tools could not be
 	// listed or registered
 	ApiErrorCodeMcpSyncFailed ApiErrorCode = "mcp_sync_failed"
+	// ApiErrorCodeMcpConfinementUnavailable local MCP provider could not start
+	// because required process confinement is unavailable on this host
+	ApiErrorCodeMcpConfinementUnavailable ApiErrorCode = "mcp_confinement_unavailable"
 	// ApiErrorCodeMcpToolPinUnreadable device tool-definition pin state could not
 	// be read; this provider's tools stayed at their last published generation
 	ApiErrorCodeMcpToolPinUnreadable ApiErrorCode = "mcp_tool_pin_unreadable"
@@ -951,6 +954,12 @@ const (
 	// ApiErrorCodeSandboxSocketPathChanged socket grant path changed identity
 	// while it was resolved
 	ApiErrorCodeSandboxSocketPathChanged ApiErrorCode = "sandbox_socket_path_changed"
+	// ApiErrorCodeConfinementUnavailable the host refused to run an operation
+	// unconfined because the required sandbox boundary is unavailable;
+	// details.reason names the typed unavailability code when reported,
+	// details.remedy names the host remedy, and details.profile names the AppArmor
+	// profile when applicable
+	ApiErrorCodeConfinementUnavailable ApiErrorCode = "confinement_unavailable"
 	// ApiErrorCodeAskUserRejected the ask was refused by the workflow;
 	// details.reject_code names the tool rejection
 	ApiErrorCodeAskUserRejected ApiErrorCode = "ask_user_rejected"
@@ -1281,6 +1290,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeModelCatalogRefreshFailed,
 	ApiErrorCodeMcpProviderUnreachable,
 	ApiErrorCodeMcpSyncFailed,
+	ApiErrorCodeMcpConfinementUnavailable,
 	ApiErrorCodeMcpToolPinUnreadable,
 	ApiErrorCodeMcpIdRequired,
 	ApiErrorCodeMcpTransportRequired,
@@ -1394,6 +1404,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeSandboxSocketPathRefused,
 	ApiErrorCodeSandboxSocketPathLimit,
 	ApiErrorCodeSandboxSocketPathChanged,
+	ApiErrorCodeConfinementUnavailable,
 	ApiErrorCodeAskUserRejected,
 	ApiErrorCodeWorkflowValidationFailed,
 	ApiErrorCodeManagedSecretNotFound,
@@ -2281,13 +2292,15 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeProviderOverloaded,
 		ApiErrorCodeModelCatalogUnreachable,
 		ApiErrorCodeMcpProviderUnreachable,
+		ApiErrorCodeMcpConfinementUnavailable,
 		ApiErrorCodeMcpOauthUnavailable,
 		ApiErrorCodeTurnSettlementPending,
 		ApiErrorCodePromptFileLimit,
 		ApiErrorCodeWorkerWorkspaceUnavailable,
 		ApiErrorCodeSessionModeUnavailable,
 		ApiErrorCodePresenceUnavailable,
-		ApiErrorCodeAuthUnavailable:
+		ApiErrorCodeAuthUnavailable,
+		ApiErrorCodeConfinementUnavailable:
 		return 503
 	case ApiErrorCodeProviderSilent,
 		ApiErrorCodeWorkerModelTimeout:

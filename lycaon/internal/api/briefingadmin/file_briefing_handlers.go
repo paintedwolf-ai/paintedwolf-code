@@ -119,7 +119,7 @@ func (s *Handler) briefingScope(r *http.Request, base, p *project.Project, sel w
 }
 
 func (s *Handler) writeResolveError(w http.ResponseWriter, r *http.Request, err error) {
-	if workersource.WriteFailure(w, s.responses, err) {
+	if s.responses.ConfinementError(w, r, err) || workersource.WriteFailure(w, s.responses, err) {
 		return
 	}
 	if code, message, ok := FileBriefingRequestError(err); ok {
