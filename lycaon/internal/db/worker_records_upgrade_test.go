@@ -153,3 +153,28 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	}
 	testutil.FailErr(t, "upgrade again", UpgradeStaged(t.Context(), path))
 }
+
+// Every child chat of a released store has a worker in its parent's chat after
+// the upgrade, so its results are among those the parent can read.
+func TestReleasedChildChatsHaveAWorker(t *testing.T) {
+	children := 0
+	for _, version := range releasedCorpusStores(t) {
+		path := copyReleasedStore(t, version)
+		testutil.FailErr(t, "upgrade "+version, UpgradeStaged(t.Context(), path))
+		reader, err := OpenReadOnly(t.Context(), path)
+		testutil.FailErr(t, "open upgraded "+version, err)
+		var all, held int
+		testutil.FailErr(t, "count child chats of "+version, reader.QueryRowContext(t.Context(), `SELECT COUNT(*), COUNT(w.id) FROM sessions s
+			LEFT JOIN workers w ON w.child_session_id = s.id AND w.session_id = s.parent_session_id
+				AND EXISTS (SELECT 1 FROM worker_rounds r JOIN worker_jobs j ON j.id = r.job_id WHERE r.worker_id = w.id AND j.child_session_id = s.id)
+			WHERE s.parent_session_id IS NOT NULL`).Scan(&all, &held))
+		testutil.FailErr(t, "close "+version, reader.Close())
+		if held != all {
+			t.Errorf("%s: %d of %d child chats have a worker", version, held, all)
+		}
+		children += all
+	}
+	if children == 0 {
+		t.Fatal("no released store has a child chat")
+	}
+}
