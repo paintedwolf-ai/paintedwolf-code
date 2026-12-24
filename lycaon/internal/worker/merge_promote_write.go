@@ -370,18 +370,20 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		}
 		out.Branch = string(b)
 	}
+	switch {
+	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
+		b, err := store.ReadBlob(conf.Base.SHA256)
+		if err != nil {
+			unread = append(unread, "base")
+		}
+		out.Base = string(b)
+	case conf.Base.Kind != layeredfs.EntryAbsent:
+		out.baseUnknown = true
+	}
 	if len(unread) > 0 {
-		out.Reason, out.Primary, out.Branch, out.baseUnknown = promoteReasonUnreadable, "", "", true
+		out.Reason, out.Base, out.Primary, out.Branch = promoteReasonUnreadable, "", "", ""
 		out.Summary = append(out.Summary, "could not read: "+strings.Join(unread, ", "))
 		return out
-	}
-	switch conf.Base.Kind {
-	case layeredfs.EntryAbsent:
-	case layeredfs.EntryRegular:
-		b, err := store.ReadBlob(conf.Base.SHA256)
-		out.Base, out.baseUnknown = string(b), err != nil
-	default:
-		out.baseUnknown = true
 	}
 	out.comparable = !out.baseUnknown && conf.TargetObservation.Kind == layeredfs.EntryRegular && conf.WorkerFinal.SHA256 != ""
 	return out

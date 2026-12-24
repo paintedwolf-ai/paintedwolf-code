@@ -50,12 +50,19 @@ func TestConflictMenuNamesWhatItCouldNotRead(t *testing.T) {
 				got := convertCheckpointConflict(store, prim, conf, "f")
 				state := baseState + " base, " + projectState + " project, " + workerState + " worker"
 
-				unread := projectState == "unread" || workerState == "unread"
+				unread := baseState == "unread" || projectState == "unread" || workerState == "unread"
 				if (got.Reason == promoteReasonUnreadable) != unread {
 					t.Errorf("%s: reason %q", state, got.Reason)
 				}
 				if unread && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it could not read", state)
+				}
+				named := strings.Join(got.Summary, "\n")
+				for side, sideState := range map[string]string{"base": baseState, "project": projectState, "worker": workerState} {
+					_, list, _ := strings.Cut(named, "could not read: ")
+					if strings.Contains(list, side) != (sideState == "unread") {
+						t.Errorf("%s: names %q as not read", state, list)
+					}
 				}
 				ready := readyResolutionForConflict(got)
 				// Only these edits, next to a base that was read, do not overlap.
