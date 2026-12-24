@@ -308,5 +308,70 @@ class StageRuntimeTests(unittest.TestCase):
                 self.assertEqual(measured, {})
 
 
+class WaitAdvisoryTests(unittest.TestCase):
+    def test_wait_advisory_scanner_handles_split_lines_pressure_and_sentinel_redaction(self):
+        from verification_lifecycle import wait_advisory
+        raw_payload = json.dumps({
+            "type": "wait_advisory",
+            "id": 3,
+            "test": "TestSource/reopen",
+            "step": "await /tmp/secret/sentinel.key https://u:SENTINEL_PASS@example.invalid/x "
+                    "Bearer SENTINEL_BEARER token=SENTINEL_KV ghp_SENTINEL_GH " + "a" * 200,
+        })
+        stream = (
+            b"normal output line\n"
+            + b"x" * (wait_advisory.MAX_LINE_BYTES + 200) + b"\n"
+            + b"\x16wait advisory: " + raw_payload.encode() + b"\r\n"
+            + b"wait advisory: not-json\n"
+        )
+        for chunk_size in (1, 7, 64, len(stream)):
+            with self.subTest(chunk_size=chunk_size):
+                scanner = wait_advisory.StreamScanner()
+                found = []
+                for idx in range(0, len(stream), chunk_size):
+                    found.extend(scanner.feed(stream[idx:idx + chunk_size]))
+                found.extend(scanner.finish())
+                self.assertEqual(len(found), 1)
+                rec = found[0]
+                self.assertEqual(rec["wait_id"], 3)
+                self.assertEqual(rec["test"], "TestSource/reopen")
+                self.assertLessEqual(len(rec["step"].encode()), wait_advisory.MAX_FIELD_BYTES)
+                for sentinel in ("/tmp/secret/sentinel.key", "SENTINEL_PASS", "SENTINEL_BEARER",
+                                 "SENTINEL_KV", "SENTINEL_GH"):
+                    self.assertNotIn(sentinel, rec["step"])
+
+        # Output pressure: flood of advisory lines is strictly capped.
+        flood = wait_advisory.StreamScanner(max_records=4)
+        line = (b'wait advisory: {"type":"wait_advisory","id":1,"test":"TestFlood","step":"polling"}\n')
+        emitted = flood.feed(line * 20)
+        self.assertEqual(len(emitted), 4)
+
+    def test_long_lived_wait_surfaces_in_advisories_without_changing_admission(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            batch_dir = root / "batch-1"
+            batch_dir.mkdir()
+            record = {
+                "type": "wait_advisory", "stage": "stage-001", "package": "fixture/session",
+                "workers": 2, "wait_id": 1, "test": "TestRecover", "step": "session_idle_disposition",
+                "observed_at": NOW,
+            }
+            (batch_dir / "progress.json").write_text(json.dumps({
+                "stages": {"stage-001": {"names": ["test:integration"], "consumers": ["r1"],
+                                         "wait_advisories": [record]}},
+            }))
+            queue = SimpleNamespace(root=root, history=root, locked=contextlib.nullcontext)
+            entry = batch("b-1", ["r1"], directory=batch_dir)
+            status = {"runs": [entry], "operations": [], "paused": None,
+                      "capacity": {"workers": 4, "reserved": 2, "available": 2}}
+            with patch.object(advisories, "source_stamp", return_value=None):
+                advisories.observe(queue, status, now=NOW)
+            found = [item for item in entry.get("advisories", []) if item["code"] == "long_lived_wait"]
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["action"], "none")
+            self.assertEqual(found[0]["waits"], [record])
+            self.assertEqual(entry["state"], "running")
+
+
 if __name__ == "__main__":
     unittest.main()

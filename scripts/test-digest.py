@@ -176,7 +176,7 @@ def main(argv: list[str]) -> int:
             text = ev.get("Output", "")
             stripped = text.strip()
             if stripped in ("PASS", "FAIL") or stripped.startswith(
-                ("ok  ", "=== RUN", "=== PAUSE", "=== CONT", "--- PASS")
+                ("ok  ", "=== RUN", "=== PAUSE", "=== CONT", "--- PASS", "wait advisory: ")
             ):
                 continue
             # Printed when the run's watchdog asks a test binary where it is waiting.
