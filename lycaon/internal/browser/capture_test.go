@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
-
 )
 
 func fixtureDir(t *testing.T, name string) string {
