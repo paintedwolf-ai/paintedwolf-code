@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -28,7 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/pkg/api"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -74,10 +73,11 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				frame, dir, parser, cache, budget, src := cohortFixture(t)
 				entry := frame.Entries()[0]
 				id := graph.Identity{RootID: entry.Key, Label: "sample", SnapshotID: "rev", Visibility: "view"}
+				goEntry := grammars.DetectLanguageByName("go")
 				release := make(chan struct{})
-				var parses atomic.Int32
-				parent := tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { parses.Add(1); <-release })
-				attach := databaseAnalysis(parent, parser, frame)
+				tsparsetest.AtStart(t, goEntry.Language(), func() { <-release })
+				var parses tsparsetest.Counter
+				attach := databaseAnalysis(parses.Count(ctx), parser, frame)
 				broker, err := frame.StoredBroker(dir, false, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
 					leaseID := id
 					leaseID.RootID = key
@@ -117,7 +117,6 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				var result shell.Result
 				var sqlErr, tagErr, structureErr, peerErr error
 				var structure repomap.FileTagOutcome
-				goEntry := grammars.DetectLanguageByName("go")
 				borrowTags := func(ctx context.Context, out *repomap.FileTagOutcome) error {
 					return repomap.BorrowFacts(ctx, *goEntry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
 						*out = facts.FileTags("sample.go", goEntry.Name, src)
@@ -185,14 +184,15 @@ func cohortFixture(t *testing.T) (*workspace.Frame, string, *sourceparse.Parser,
 
 // A graph cache can join identical content after separately validating two
 // command leases. If the first command's scoped tree retires mid-parse, the
-// survivor must reacquire with its own observer, authorization and budget.
+// survivor must reacquire under its own operation, authorization and budget.
 func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		frame, dir, parser, cache, budget, src := cohortFixture(t)
 		first, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		release := make(chan struct{})
-		var owners [2]atomic.Int32
+		tsparsetest.AtStart(t, grammars.DetectLanguageByName("go").Language(), func() { <-release })
+		var owners [2]tsparsetest.Counter
 		var results [2]shell.Result
 		var failures [2]error
 		var outputs [2]bytes.Buffer
@@ -203,13 +203,7 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 		budgets[1].Memory, err = toolcontract.NewProgramMemory(limits)
 		testutil.FailErr(t, "memory", err)
 		for i, ctx := range []context.Context{first, t.Context()} {
-			observer := tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) {
-				owners[i].Add(1)
-				if i == 0 {
-					<-release
-				}
-			})
-			attach := databaseAnalysis(observer, parser, frame)
+			attach := databaseAnalysis(owners[i].Count(ctx), parser, frame)
 			op := fmt.Sprintf("invocation-%d", i)
 			broker, err := frame.StoredBroker(dir, false, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
 				id := graph.Identity{RootID: key, Label: "sample", SnapshotID: op, Visibility: "view"}
