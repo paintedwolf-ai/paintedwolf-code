@@ -181,7 +181,7 @@ func (q *SQLQueue) CommitStart(ctx context.Context, task api.WorkerTask, write f
 
 // InsertTaskTx adds a prepared task to the caller's transaction.
 func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
-	if err := insertTask(ctx, q.store.queries.WithTx(tx), task, false); err != nil {
+	if err := insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false); err != nil {
 		return err
 	}
 	return q.store.emitJobTx(ctx, tx, task.ID)

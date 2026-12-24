@@ -25,7 +25,7 @@ const (
 )
 
 // withTemp runs work with the temp schema at its full ceiling.
-func (s *session) withTemp(ctx context.Context, work func() error) (err error) {
+func (s *workspaceStore) withTemp(ctx context.Context, work func() error) (err error) {
 	if err := s.growTemp(ctx); err != nil {
 		return err
 	}
@@ -34,41 +34,41 @@ func (s *session) withTemp(ctx context.Context, work func() error) (err error) {
 }
 
 // growTemp raises the temp ceiling to tempBytes for one statement.
-func (s *session) growTemp(ctx context.Context) error {
+func (s *workspaceStore) growTemp(ctx context.Context) error {
 	extra := int64(tempBytes - tempHeadroom)
-	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, extra-s.store.tempKept)
+	release, err := s.in.Budget.Reserve(ctx, s.leases["main"].RootID, extra-s.tempKept)
 	if err != nil {
 		return err
 	}
-	kept := s.store.tempGrowth
-	s.store.tempGrowth = func() {
+	kept := s.tempGrowth
+	s.tempGrowth = func() {
 		release()
 		if kept != nil {
 			kept()
 		}
 	}
-	return s.store.tempCeiling(ctx, tempBytes)
+	return s.tempCeiling(ctx, tempBytes)
 }
 
 // settleTemp keeps the session charged only for the temp pages that remain.
-func (s *session) settleTemp(ctx context.Context) error {
+func (s *workspaceStore) settleTemp(ctx context.Context) error {
 	var count, size int64
-	if err := s.store.c.QueryRowContext(ctx, "PRAGMA temp.page_count").Scan(&count); err != nil {
+	if err := s.c.QueryRowContext(ctx, "PRAGMA temp.page_count").Scan(&count); err != nil {
 		return err
 	}
-	if err := s.store.c.QueryRowContext(ctx, "PRAGMA temp.page_size").Scan(&size); err != nil {
+	if err := s.c.QueryRowContext(ctx, "PRAGMA temp.page_size").Scan(&size); err != nil {
 		return err
 	}
 	kept := min(count*size, int64(tempBytes-tempHeadroom))
-	s.store.releaseTemp()
+	s.releaseTemp()
 	if kept > 0 {
-		release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, kept)
+		release, err := s.in.Budget.Reserve(ctx, s.leases["main"].RootID, kept)
 		if err != nil {
 			return err
 		}
-		s.store.tempGrowth, s.store.tempKept = release, kept
+		s.tempGrowth, s.tempKept = release, kept
 	}
-	return s.store.tempCeiling(ctx, tempHeadroom+kept)
+	return s.tempCeiling(ctx, tempHeadroom+kept)
 }
 
 func (s *workspaceStore) releaseTemp() {

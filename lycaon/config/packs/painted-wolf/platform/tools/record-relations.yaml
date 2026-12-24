@@ -28,6 +28,10 @@
 #               the card that types a reader whose result is built from maps:
 #               SD10 | SD11; such an entry has no fields yet
 # reader        none: no current tool reads the relation
+# write         optional write block declaring owner rules, admitted forms,
+#               column authority (agent | host) and optional shape, settle point
+#               (commit | invocation_end), qualified Go service function and
+#               effect class (host_state | workspace | egress | credential)
 # Every entry states exactly one of fields, result_untyped_until or reader.
 
 relations:
@@ -341,6 +345,29 @@ relations:
       - { field: api.Finding.has_body, drop: derived }
       - { field: api.Finding.agent, column: agent }
       - { field: api.Finding.recorded_at, column: created_at }
+    write:
+      columns:
+        finding_id: host
+        seq: host
+        agent: host
+        summary: agent
+        body: agent
+        ref: agent
+        created_at: host
+      operations:
+        - id: shared_findings.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
+          effect: host_state
+          stable_key: [finding_id]
+          id_column: finding_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { ref: "" }
+          released_tools: [record_finding]
 
   review_runs:
     database: records
@@ -805,3 +832,75 @@ relations:
       - { field: native.secretListResult.count, drop: derived }
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
+  tasks:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  events:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: ledger_window
+    reader: none
+  requirements:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  worker_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [worker, brief, shelve_reason]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  scan_details:
+    database: records
+    kind: session
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  decision_details:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [question, options]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  elapsed:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  calendar:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none

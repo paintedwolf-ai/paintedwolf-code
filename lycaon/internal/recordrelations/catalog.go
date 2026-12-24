@@ -181,6 +181,8 @@ type Entry struct {
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states exactly one of fields, result_untyped_until or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
+	// Write declares how a relation may be written. Nil means read-only.
+	Write *WriteSpec `yaml:"write,omitempty"`
 }
 
 // Catalog is the authored relation catalog.
@@ -299,6 +301,9 @@ func (e Entry) validate() error {
 			return fmt.Errorf("field %q is accounted twice", f.Field)
 		}
 		seen[f.Field] = true
+	}
+	if err := e.Write.validate(); err != nil {
+		return err
 	}
 	return nil
 }
