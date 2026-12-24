@@ -158,6 +158,51 @@ func TestInterruptedReleaseIsFinishedAtStartup(t *testing.T) {
 	}
 }
 
+type stoppingReclaimer struct {
+	store outputviews.TextReclaimer
+	after bool
+}
+
+var errStopped = errors.New("process stopped")
+
+func (r stoppingReclaimer) ReclaimSpills(ctx context.Context, projectID string, relPaths ...string) {
+	if r.after {
+		r.store.ReclaimSpills(ctx, projectID, relPaths...)
+	}
+	panic(errStopped)
+}
+
+// A stop right before or right after the text goes is finished by the next
+// start alone, without a later release or a session read.
+func TestStopWhileReclaimingIsFinishedAtStartup(t *testing.T) {
+	for name, after := range map[string]bool{"before the text goes": false, "after the text went": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			stopping := outputviews.New(f.sqlDB, f.dataDir, spaceBody, stoppingReclaimer{store: f.sessions, after: after})
+			old, _ := f.publishResult(t, stopping, 0)
+			f.ageStoredTexts(t)
+			func() {
+				defer func() {
+					if stopped := recover(); stopped != errStopped {
+						t.Fatalf("publish stopped with %v, want the stop while reclaiming", stopped)
+					}
+				}()
+				f.publishResult(t, stopping, 1)
+			}()
+			assertDiskFileAbsent(t, f.outputDir, old.RelPath)
+			restarted := outputviews.New(f.sqlDB, f.dataDir, spaceBody, f.sessions)
+			testutil.FailErr(t, "recover", restarted.RecoverUnfinished(t.Context(), func(context.Context, string) (string, error) { return f.outputDir, nil }))
+			if stored, named := f.storedTexts(t), f.namedTexts(t); len(named) != 1 || !slices.Equal(stored, named) {
+				t.Fatalf("after the restart: stored %v, named %v", stored, named)
+			}
+			var gone *outputviews.GoneOutputError
+			if err := restarted.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, old.RelPath); !errors.As(err, &gone) || !gone.Released {
+				t.Fatalf("read after the restart = %v, want released", err)
+			}
+		})
+	}
+}
+
 func (f *outputViewFixture) storedTexts(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(project.HostDataDir(f.dataDir, f.projectID), tooloutput.ToolOutputSpillDir))

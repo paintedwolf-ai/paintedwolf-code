@@ -153,14 +153,16 @@ func (m *Manager) finishReleasesLocked(ctx context.Context, sessionID, outputDir
 	return failed
 }
 
+// finishReleaseLocked marks the view released last, so that a stop before then
+// leaves a row that the next start finds.
 func (m *Manager) finishReleaseLocked(ctx context.Context, view View, outputDir string) error {
 	if err := m.removeFile(view, outputDir); err != nil {
 		return fmt.Errorf("remove released output %s: %w", view.RelPath, err)
 	}
+	m.reclaimTexts(ctx, view.ProjectID, view.BlobRelPath)
 	if err := m.setState(ctx, view, StateReleased); err != nil && !errors.Is(err, ErrOutputViewNotFound) {
 		return err
 	}
-	m.reclaimTexts(ctx, view.ProjectID, view.BlobRelPath)
 	return nil
 }
 
