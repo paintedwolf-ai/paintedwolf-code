@@ -26,6 +26,9 @@ type Progress struct {
 	skipped map[projectsource.DeclarationFileKey]bool
 }
 
+// Complete reports whether every pass has finished.
+func (p *Progress) Complete() bool { return p != nil && p.phase >= 2 }
+
 // RetainedFileDigests returns the raw content SHA-256 digests observed at the
 // exact source reads that produced the currently retained matches.
 func (p *Progress) RetainedFileDigests() map[projectsource.DeclarationFileKey]string {
