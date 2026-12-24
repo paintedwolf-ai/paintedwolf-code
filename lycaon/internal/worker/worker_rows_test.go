@@ -137,21 +137,8 @@ func (f *rowsFixture) started(t *testing.T) []string {
 		`SELECT w.* FROM workers w JOIN worker_rounds r ON r.worker_id = w.id JOIN worker_jobs j ON j.id = r.job_id ORDER BY j.rowid`,
 		`SELECT p.* FROM worker_prerequisites p JOIN worker_jobs j ON j.id = p.worker_job_id JOIN worker_jobs q ON q.id = p.prerequisite_id ORDER BY j.rowid, q.rowid`,
 	} {
-		rows, err := f.db.QueryContext(t.Context(), query)
-		testutil.FailErr(t, query, err)
-		columns, err := rows.Columns()
-		testutil.FailErr(t, "columns", err)
-		for rows.Next() {
-			cells, targets := make([]any, len(columns)), make([]any, len(columns))
-			for i := range cells {
-				targets[i] = &cells[i]
-			}
-			testutil.FailErr(t, "scan", rows.Scan(targets...))
-			var line strings.Builder
-			for i, cell := range cells {
-				fmt.Fprintf(&line, "%s=%v|", columns[i], cell)
-			}
-			text := strings.ReplaceAll(line.String(), f.root, "ROOT")
+		for _, line := range f.lines(t, query) {
+			text := strings.ReplaceAll(line, f.root, "ROOT")
 			text = generatedKey.ReplaceAllString(text, "workspace_key=KEY")
 			// A row's operation also names its request.
 			text = rowRequest.ReplaceAllString(text, "")
@@ -163,8 +150,31 @@ func (f *rowsFixture) started(t *testing.T) []string {
 				return ids[id]
 			}))
 		}
-		testutil.FailErr(t, "rows", errors.Join(rows.Err(), rows.Close()))
 	}
+	return out
+}
+
+// lines prints each row of query as its columns and values.
+func (f *rowsFixture) lines(t *testing.T, query string) (out []string) {
+	t.Helper()
+	rows, err := f.db.QueryContext(t.Context(), query)
+	testutil.FailErr(t, query, err)
+	defer func() { _ = rows.Close() }()
+	columns, err := rows.Columns()
+	testutil.FailErr(t, "columns", err)
+	for rows.Next() {
+		cells, targets := make([]any, len(columns)), make([]any, len(columns))
+		for i := range cells {
+			targets[i] = &cells[i]
+		}
+		testutil.FailErr(t, "scan", rows.Scan(targets...))
+		var line strings.Builder
+		for i, cell := range cells {
+			fmt.Fprintf(&line, "%s=%v|", columns[i], cell)
+		}
+		out = append(out, line.String())
+	}
+	testutil.FailErr(t, "rows", rows.Err())
 	return out
 }
 

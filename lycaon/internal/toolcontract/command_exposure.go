@@ -21,6 +21,12 @@ var catalogCommandBytes = sync.OnceValues(func() (map[string]string, error) {
 	return out, nil
 })
 
+// IsCatalogCommand reports whether name is a command of the language catalog.
+func IsCatalogCommand(name string) bool {
+	declared, err := catalogCommandBytes()
+	return err == nil && declared[name] != ""
+}
+
 type nativeValidationResult struct {
 	err error
 }
