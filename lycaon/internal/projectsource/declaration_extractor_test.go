@@ -12,10 +12,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter"
 )
 
 func writeDeclFixture(t *testing.T, root, rel, content string) {
@@ -293,5 +296,32 @@ func TestExtractedFactsAreIndependentOfTheAsker(t *testing.T) {
 	testutil.FailErr(t, "extract", errors.Join(want.Err, got.Err))
 	if want.Facts == nil || len(want.Facts.Sites) != 1 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the question ended: %+v, want %+v", got, want)
+	}
+}
+
+// Outline and facts come from one parse, and that changes neither.
+func TestExtractionParsesAFileOnce(t *testing.T) {
+	for name, text := range map[string]string{
+		"a.go":      "package a\n\nfunc A() { B() }\n\nfunc B() {}\n",
+		"a.py":      "import b\n\ndef a():\n    b.c()\n",
+		"a.ts":      "import { b } from './b'\nexport class A { a() { b() } }\n",
+		"broken.go": "package a\n\nfunc A() { B() }\n\nfunc (\n",
+		"plain.css": "a { color: red }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parses := 0
+			ctx := tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { parses++ })
+			got := DefaultDeclarationExtractor().ExtractDeclarations(ctx, name, []byte(text))
+			if parses != 1 {
+				t.Errorf("parsed %d times, want once", parses)
+			}
+			if want := sourceparse.New().Facts(t.Context(), name, []byte(text)); !reflect.DeepEqual(got.Facts, want) {
+				t.Errorf("facts = %+v, want %+v", got.Facts, want)
+			}
+			outline := fileoutline.AnalyzeText(t.Context(), name, []byte(text))
+			if want := declarationsOf(t.Context(), name, outline); !reflect.DeepEqual(got.Declarations, want.Declarations) || !reflect.DeepEqual(got.Err, want.Err) {
+				t.Errorf("declarations = %+v (%v), want %+v (%v)", got.Declarations, got.Err, want.Declarations, want.Err)
+			}
+		})
 	}
 }

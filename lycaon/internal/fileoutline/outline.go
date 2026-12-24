@@ -122,11 +122,22 @@ func BuildContent(ctx context.Context, relPath string, data []byte, sizeBytes in
 // AnalyzeText returns cached structural analysis for source bytes.
 func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	return processAnalysisCache.analyze(ctx, filenameHint, src, func() Result {
-		return analyzeText(ctx, filenameHint, src)
+		return analyzeText(ctx, filenameHint, src, repomap.NavigationFacts, nil)
 	})
 }
 
-func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
+// TreeVisitor borrows the live tree of an outlined file and the definitions
+// found in it. It must not keep or release the tree.
+type TreeVisitor func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan)
+
+// AnalyzeDeclarations is AnalyzeText for a reader of whole projects. It leaves
+// out what only navigation needs, uses no cache, and lends the file's one parse
+// to visit. A file without a tree has no visit.
+func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte, visit TreeVisitor) Result {
+	return analyzeText(ctx, filenameHint, src, repomap.DefinitionFacts, visit)
+}
+
+func analyzeText(ctx context.Context, filenameHint string, src []byte, scope repomap.FactScope, visit TreeVisitor) Result {
 	text := string(src)
 	res := Result{
 		Kind:       api.OutlineKindSymbols,
@@ -160,7 +171,11 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, repomap.NavigationFacts)
+	if detectRes.Grammar != nil && filekind.EmbedsScripts(detectRes.Grammar.Name) {
+		// Navigation is what finds the scripts that have no facts.
+		scope = repomap.NavigationFacts
+	}
+	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, scope)
 	if tree != nil {
 		defer tree.Release()
 	}
@@ -179,6 +194,9 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 		errors.As(err, &tags.Failure)
 	}
 	fillFromTags(ctx, &res, text, src, tags, tree)
+	if visit != nil && tree != nil {
+		visit(tree, tags.Definitions)
+	}
 	if isConfigLanguage(res.Language, base) {
 		enrichConfigOutline(&res, text)
 	}

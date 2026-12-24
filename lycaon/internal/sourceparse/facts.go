@@ -5,9 +5,11 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 // Language recognizes a file's language as an outline does.
@@ -19,17 +21,26 @@ func Language(ctx context.Context, name string, head []byte) string {
 // nor its first line states a supported language, and when reading stopped
 // before it ended.
 func (p *Parser) Facts(ctx context.Context, name string, src []byte) *filefacts.File {
+	return p.facts(ctx, name, src, nil)
+}
+
+// FactsOf is Facts of a file whose tree the caller holds.
+func (p *Parser) FactsOf(ctx context.Context, name string, src []byte, tree *ts.Tree, definitions []repomap.DefinitionSpan) *filefacts.File {
+	return p.facts(ctx, name, src, &heldTree{tree, definitions})
+}
+
+func (p *Parser) facts(ctx context.Context, name string, src []byte, held *heldTree) *filefacts.File {
 	head := src[:min(len(src), filekind.HeadBytes)]
 	f := graph.File{Path: name, Lang: filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head}), Size: int64(len(src))}
 	if f.Lang == "" {
 		return nil
 	}
-	return p.readFacts(ctx, f, src)
+	return p.readFacts(ctx, f, src, held)
 }
 
 // readFacts is nil when reading stopped before it ended.
-func (p *Parser) readFacts(ctx context.Context, f graph.File, src []byte) *filefacts.File {
-	facts, err := p.fileFacts(ctx, f, src)
+func (p *Parser) readFacts(ctx context.Context, f graph.File, src []byte, held *heldTree) *filefacts.File {
+	facts, err := p.fileFacts(ctx, f, src, held)
 	var stopped *tsparse.Failure
 	switch {
 	case err == nil:
@@ -56,8 +67,8 @@ func (p *Parser) readFacts(ctx context.Context, f graph.File, src []byte) *filef
 	return facts
 }
 
-func (p *Parser) fileFacts(ctx context.Context, f graph.File, src []byte) (*filefacts.File, error) {
-	syn, err := p.Parse(ctx, f, src)
+func (p *Parser) fileFacts(ctx context.Context, f graph.File, src []byte, held *heldTree) (*filefacts.File, error) {
+	syn, err := p.parse(ctx, f, src, held)
 	if err != nil {
 		return nil, err
 	}

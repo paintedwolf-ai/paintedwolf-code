@@ -9,8 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourceparse"
+	"github.com/odvcencio/gotreesitter"
 )
 
 // DeclarationParserVersion identifies the outline, its projection to
@@ -46,21 +48,27 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	if filekind.Detect(ctx, filekind.DetectReq{Filename: relPath, HeadSample: head}).Grammar == nil {
 		return declindex.DeclarationExtraction{Err: ctx.Err()}
 	}
-	// The outline and the facts share one parse. What is stored outlives the
-	// question that asked, so the parse is not part of the question's scope.
+	// What is stored outlives the question that asked, so reading it is not part
+	// of the question's scope.
 	ctx = e.parser.FreshScope(ctx)
-	out := e.declarations(ctx, relPath, content)
+	if err := ctx.Err(); err != nil {
+		return declindex.DeclarationExtraction{Err: err}
+	}
+	var facts *filefacts.File
+	analysis := fileoutline.AnalyzeDeclarations(ctx, relPath, content, func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan) {
+		facts = e.parser.FactsOf(ctx, relPath, content, tree, definitions)
+	})
+	out := declarationsOf(ctx, relPath, analysis)
 	if out.Err == nil || out.SyntaxError || len(content) > graph.MaxFileBytes {
-		out.Facts = e.parser.Facts(ctx, relPath, content)
+		if facts == nil {
+			facts = e.parser.Facts(ctx, relPath, content)
+		}
+		out.Facts = facts
 	}
 	return out
 }
 
-func (e fileOutlineDeclarationExtractor) declarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
-	if err := ctx.Err(); err != nil {
-		return declindex.DeclarationExtraction{Err: err}
-	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+func declarationsOf(ctx context.Context, relPath string, analysis fileoutline.Result) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}

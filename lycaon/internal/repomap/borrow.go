@@ -118,6 +118,17 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 	return borrowDirect(ctx, entry, src, scope, visit, nil)
 }
 
+// VisitTree gives visit a tree that the caller holds, with the promise of
+// BorrowFacts that a panic in visit becomes its error.
+func VisitTree(name string, tree *gotreesitter.Tree, facts TreeFacts, visit func(*gotreesitter.Tree, TreeFacts) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = analysisPanic(name, len(tree.Source()), r)
+		}
+	}()
+	return visit(tree, facts)
+}
+
 func borrowDirect(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error, owner *analysisScope) error {
 	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 	if err != nil {
