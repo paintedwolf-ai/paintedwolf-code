@@ -27,6 +27,7 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 	}
 	testutil.RequireConfinement(t, confine.Available())
 	admissiontest.Enable(t)
+	confinetest.StartBroker(t)
 	confinefixture.RequireRefusalReports(t)
 	self, err := os.Executable()
 	testutil.FailErr(t, "os.Executable", err)
