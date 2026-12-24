@@ -176,6 +176,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	}
 	mgr.Coordinator.Guards.SetToolMetadata(deps.Execution.Host.Executor.Metadata)
 	mgr.ReaderFacts.PythonServices = deps.Execution.Host.Executor.Metadata.PythonServices
+	mgr.ReaderFacts.RecordServices = records.Services
 	mgr.Profiles.SetCommandExternalHidden(deps.Execution.Host.Executor.Metadata.CommandExternalHidden)
 	if deps.Settings.Service != nil {
 		if deps.TestSessionLimits == nil {

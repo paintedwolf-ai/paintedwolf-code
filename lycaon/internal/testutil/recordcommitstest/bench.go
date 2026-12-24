@@ -100,6 +100,9 @@ func (b *Bench) NewStore() *recordcommits.Store {
 	return recordcommits.New(b.handle, db.New(b.handle), recordcommits.Options{Services: services, Roots: b.Roots, After: b.After})
 }
 
+// Service is the bench's service of that name, for a store that binds it itself.
+func (b *Bench) Service(name string) recordcommits.Service { return service{b, name} }
+
 type service struct {
 	b    *Bench
 	name string

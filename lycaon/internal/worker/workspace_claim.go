@@ -68,8 +68,14 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if !task.EffectiveScope().IsWrite() && !b.ReviewsWorker(ctx, task) {
-		return task, nil
+	if !task.EffectiveScope().IsWrite() {
+		reviewer, err := b.ReviewsWorker(ctx, task)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		}
+		if !reviewer {
+			return task, nil
+		}
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
 		if task.EffectiveScope().IsWrite() {
@@ -96,18 +102,28 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in
 // a view of that result, prepared like a lane.
-func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) bool {
+func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	b.mu.Lock()
 	lanes := b.lanes
 	b.mu.Unlock()
-	return lanes != nil && lanes.Reviews(ctx, task)
+	return lanes.Reviews(ctx, task)
+}
+
+func (b *BranchService) holdsLane(ctx context.Context, task *api.WorkerTask) (bool, error) {
+	b.mu.Lock()
+	lanes := b.lanes
+	b.mu.Unlock()
+	return lanes.Holds(ctx, task)
 }
 
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) != "" {
 		return nil
 	}
-	reviewer := b.ReviewsWorker(ctx, task)
+	reviewer, err := b.ReviewsWorker(ctx, task)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	}
 	if !task.EffectiveScope().IsWrite() && !reviewer {
 		return nil
 	}
@@ -153,7 +169,7 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		// A reviewer has no view but its subject's.
 		return fmt.Errorf("%w: review view unavailable", ErrWorkerBranchClaimFailed)
 	}
-	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, b.store.getTask, ws)
+	parentCheckpoint, err := b.stackedParentCheckpoint(ctx, task, roots, ws)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}
@@ -312,7 +328,8 @@ func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *ap
 	b.mu.Lock()
 	projects := b.projects
 	b.mu.Unlock()
-	return len(session.OverlayWorkspaceDivergencePaths(task, TaskRootRefs(ctx, task, projects))) > 0 //nolint:contextcheck // The divergence summary reads the core, which takes no context.
+	paths, err := session.OverlayWorkspaceDivergencePaths(ctx, task, TaskRootRefs(ctx, task, projects))
+	return err != nil || len(paths) > 0
 }
 
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
@@ -320,9 +337,17 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 		return
 	}
 	b.mu.Lock()
-	ws, lanes := b.workerWorkspace, b.lanes
+	ws := b.workerWorkspace
 	b.mu.Unlock()
-	if ws == nil || lanes.Holds(ctx, task) {
+	if ws == nil {
+		return
+	}
+	held, err := b.holdsLane(ctx, task)
+	if err != nil {
+		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
+		return
+	}
+	if held {
 		return
 	}
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {

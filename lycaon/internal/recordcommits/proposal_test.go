@@ -23,9 +23,11 @@ type observed struct {
 	refuse  error
 	closed  error
 	applied []recordrelations.WriteRequest
-	gate    bool
-	woken   []recordcommits.RowResult
-	t       *testing.T
+	// approval is the one the commit of the applied requests named.
+	approval string
+	gate     bool
+	woken    []recordcommits.RowResult
+	t        *testing.T
 }
 
 func (o *observed) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
@@ -33,6 +35,7 @@ func (o *observed) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit
 		o.t.Error("rows changed outside the gate")
 	}
 	o.applied = append(o.applied, requests...)
+	o.approval = c.Approval
 	if o.refuse != nil {
 		return nil, o.refuse
 	}
@@ -122,7 +125,8 @@ func committedRoot(context.Context) (recordcommits.RootVerdict, error) {
 }
 
 // On every route a service applies exactly what the approval was shown, inside
-// its gate, and is woken once for the rows that changed.
+// its gate, learns which approval it was, and is woken once for the rows that
+// changed.
 func TestWhatIsApprovedIsWhatIsApplied(t *testing.T) {
 	for name, route := range routes {
 		t.Run(name, func(t *testing.T) {
@@ -144,9 +148,13 @@ func TestWhatIsApprovedIsWhatIsApplied(t *testing.T) {
 			p, err := call.Propose(t.Context(), "op", slices.Concat(finding("one"), finding("two")), map[string]recordcommits.Preparer{recordcommitstest.Findings: &numbering{}})
 			testutil.FailErr(t, "propose", err)
 			shown := p.Requests()
+			p.Approved("approval-1")
 			testutil.FailErr(t, name, route(t, b, call, p))
 			if !reflect.DeepEqual(seen.applied, shown) || string(shown[0].Prepared) == string(shown[1].Prepared) {
 				t.Fatalf("applied %+v, approved %+v", seen.applied, shown)
+			}
+			if seen.approval != "approval-1" {
+				t.Fatalf("applied under approval %q", seen.approval)
 			}
 			if len(seen.woken) != 2 || seen.woken[0].RowID != "one" || seen.woken[1].RowID != "two" {
 				t.Fatalf("woken for %+v", seen.woken)

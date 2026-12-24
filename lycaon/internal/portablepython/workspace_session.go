@@ -233,7 +233,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		readOnly := true
 		if s.records != nil {
 			inv.Records = s.records
-			readOnly = !s.access.writableRecordsEnabled() || !s.access.isRecordsPublicPath(q.Root)
+			readOnly = !s.access.RecordRequests.AdmitsWrites() || !s.access.isRecordsPublicPath(q.Root)
 		}
 		var (
 			r   *shell.Reader

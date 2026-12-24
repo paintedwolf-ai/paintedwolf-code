@@ -163,7 +163,7 @@ func newRecord(c Commit, requests []recordrelations.WriteRequest) Record {
 
 func readRecord(row db.RecordCommits) Record {
 	r := Record{
-		Commit: Commit{Key: Key{row.SessionID, row.OperationID, row.Position}, ToolCallID: row.ToolCallID, Principal: row.Principal},
+		Commit: Commit{Key: Key{row.SessionID, row.OperationID, row.Position}, ToolCallID: row.ToolCallID, Principal: row.Principal, Approval: row.ApprovalID},
 		State:  State(row.State), SetAside: SetAside(row.SetAside), RootID: row.RootID, RootGeneration: row.RootGeneration,
 		holder: row.Holder, fence: row.Fence, commitPart: row.CommitRequests.Valid, endPart: row.EndRequests.Valid, stopped: row.StoppedAt != "",
 	}
@@ -229,7 +229,7 @@ func insert(ctx context.Context, q *db.Queries, r Record) error {
 	params := db.InsertRecordCommitParams{
 		SessionID: r.SessionID, OperationID: r.OperationID, Position: r.Position, ToolCallID: r.ToolCallID, Principal: r.Principal,
 		State: string(r.State), RootID: r.RootID, RootGeneration: r.RootGeneration, Holder: r.holder,
-		CreatedAt: timelayout.Format(time.Now()), SettledAt: settledAt(r.State),
+		CreatedAt: timelayout.Format(time.Now()), SettledAt: settledAt(r.State), ApprovalID: r.Approval,
 	}
 	var errs [4]error
 	params.CommitRequests, errs[0] = writeRequests(r.CommitRequests)

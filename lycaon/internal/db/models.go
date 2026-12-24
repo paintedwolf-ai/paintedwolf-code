@@ -1517,6 +1517,7 @@ type RecordCommits struct {
 	CreatedAt      string         `json:"created_at"`
 	SettledAt      string         `json:"settled_at"`
 	StoppedAt      string         `json:"stopped_at"`
+	ApprovalID     string         `json:"approval_id"`
 }
 
 type RecoveryStorage struct {

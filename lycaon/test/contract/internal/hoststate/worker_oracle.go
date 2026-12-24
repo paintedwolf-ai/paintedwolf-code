@@ -184,6 +184,7 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 	obs := readerfacts.Observation{
 		Session:               workerFixtureSession(state),
 		PythonServices:        state.PythonHost.Services,
+		RecordServices:        boundRecordServices(),
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
 		Schemas:               schemas,

@@ -105,6 +105,9 @@ type Commit struct {
 	Key
 	ToolCallID string
 	Principal  string
+	// Approval is the approval a person resolved for the commit. It is empty when
+	// the rules asked nobody.
+	Approval string
 }
 
 // RootVerdict is what a root's own history says about one commit.
@@ -211,6 +214,12 @@ func (s *Store) Bind(name string, service Service) error {
 	s.services[name] = service
 	return nil
 }
+
+// Services returns the names of the bound services, sorted.
+func (s *Store) Services() []string { return slices.Sorted(maps.Keys(s.services)) }
+
+// Serves reports whether the service of that name is bound.
+func (s *Store) Serves(name string) bool { return s.services[name] != nil }
 
 // Act returns the tool that approval rules judge a request by, or no name when
 // its service has none.

@@ -7,8 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -27,13 +27,14 @@ const (
 	ReleasedV102Commit = "b6120abc30359d6ea98b6f32a3d10deed80066be"
 	ReleasedV102Tree   = "fc3319a6ca8c1d63be828caaccc678679148d9e5"
 
-	releasedCatalogToolsPath = "lycaon/config/packs/painted-wolf/platform/tools/lycaon-tools.yaml"
-	releasedNativeToolsPath  = "lycaon/config/packs/painted-wolf/platform/tools/native-tools.yaml"
-	releasedRetirementsPath  = "schemas/agent-public-retirements.json"
+	// ReleasedV102SourcePath names the released tool manifest. Its owner table
+	// has one entry for every tool the release shipped, wherever the tool was
+	// registered.
+	ReleasedV102SourcePath = "lycaon/config/packs/painted-wolf/platform/tools/native-tools.yaml"
 )
 
-// ReleasedInventorySource records one pinned release file used to derive a
-// frozen tool inventory.
+// ReleasedInventorySource records the pinned release file a frozen tool
+// inventory is derived from.
 type ReleasedInventorySource struct {
 	Path    string `json:"path"`
 	GitBlob string `json:"git_blob"`
@@ -41,12 +42,12 @@ type ReleasedInventorySource struct {
 }
 
 // ReleasedInventoryProvenance identifies the pinned git tag, commit, tree, and
-// source files behind a frozen tool inventory.
+// source file behind a frozen tool inventory.
 type ReleasedInventoryProvenance struct {
-	GitTag    string                    `json:"git_tag"`
-	GitCommit string                    `json:"git_commit"`
-	GitTree   string                    `json:"git_tree"`
-	Sources   []ReleasedInventorySource `json:"sources"`
+	GitTag    string                  `json:"git_tag"`
+	GitCommit string                  `json:"git_commit"`
+	GitTree   string                  `json:"git_tree"`
+	Source    ReleasedInventorySource `json:"source"`
 }
 
 // ReleasedInventoryDocument is the canonical JSON representation of a frozen
@@ -58,21 +59,7 @@ type ReleasedInventoryDocument struct {
 	Tools         []string                    `json:"tools"`
 }
 
-// ReleasedInventoryInput supplies the raw bytes of one pinned release source
-// file for deterministic inventory derivation or verification.
-type ReleasedInventoryInput struct {
-	Path    string
-	Content []byte
-}
-
-var (
-	releasedV102SourcePaths = []string{
-		releasedCatalogToolsPath,
-		releasedNativeToolsPath,
-		releasedRetirementsPath,
-	}
-	releasedV102Doc ReleasedInventoryDocument
-)
+var releasedV102Tools []string
 
 func init() {
 	var doc ReleasedInventoryDocument
@@ -99,93 +86,27 @@ func init() {
 			panic(fmt.Sprintf("toolcontract: embedded released_v102_inventory.json tools are not strictly sorted at %q", name))
 		}
 	}
-	releasedV102Doc = doc
-}
-
-// ReleasedV102SourcePaths returns the canonical repository paths read from the
-// pinned v1.0.2 git tree when deriving or verifying the frozen tool inventory.
-func ReleasedV102SourcePaths() []string {
-	return slices.Clone(releasedV102SourcePaths)
-}
-
-// ReleasedV102InventoryDocument returns a defensive copy of the embedded v1.0.2
-// inventory document and its provenance metadata.
-func ReleasedV102InventoryDocument() ReleasedInventoryDocument {
-	doc := releasedV102Doc
-	doc.Provenance.Sources = slices.Clone(releasedV102Doc.Provenance.Sources)
-	doc.Tools = slices.Clone(releasedV102Doc.Tools)
-	return doc
+	releasedV102Tools = doc.Tools
 }
 
 // ReleasedV102ToolInventory returns a sorted defensive copy of the frozen
 // v1.0.2 shipped tool inventory. Neither newly added live contracts nor
 // future retirements alter this set.
 func ReleasedV102ToolInventory() []string {
-	return slices.Clone(releasedV102Doc.Tools)
+	return slices.Clone(releasedV102Tools)
 }
 
-// IsReleasedV102Tool reports whether name is a member of the frozen v1.0.2
-// shipped tool inventory.
-func IsReleasedV102Tool(name string) bool {
-	_, ok := slices.BinarySearch(releasedV102Doc.Tools, name)
-	return ok
-}
-
-// DeriveReleasedInventory derives the canonical frozen tool inventory and
-// source provenance deterministically from the raw bytes of the pinned release
-// source files.
-func DeriveReleasedInventory(release, gitTag, gitCommit, gitTree string, inputs []ReleasedInventoryInput) (ReleasedInventoryDocument, error) {
+// DeriveReleasedInventory derives the frozen tool inventory and its provenance
+// from the raw bytes of the released tool manifest.
+func DeriveReleasedInventory(release, gitTag, gitCommit, gitTree string, manifest []byte) (ReleasedInventoryDocument, error) {
 	if strings.TrimSpace(release) == "" || strings.TrimSpace(gitTag) == "" ||
 		strings.TrimSpace(gitCommit) == "" || strings.TrimSpace(gitTree) == "" {
 		return ReleasedInventoryDocument{}, fmt.Errorf("release, git_tag, git_commit, and git_tree are required")
 	}
-
-	byPath := make(map[string][]byte, len(inputs))
-	for _, in := range inputs {
-		if _, dup := byPath[in.Path]; dup {
-			return ReleasedInventoryDocument{}, fmt.Errorf("duplicate release inventory input %q", in.Path)
-		}
-		if !slices.Contains(releasedV102SourcePaths, in.Path) {
-			return ReleasedInventoryDocument{}, fmt.Errorf("unexpected release inventory input %q", in.Path)
-		}
-		byPath[in.Path] = in.Content
+	tools, err := releasedToolNames(manifest)
+	if err != nil {
+		return ReleasedInventoryDocument{}, fmt.Errorf("parse %s: %w", ReleasedV102SourcePath, err)
 	}
-	for _, want := range releasedV102SourcePaths {
-		if _, ok := byPath[want]; !ok {
-			return ReleasedInventoryDocument{}, fmt.Errorf("missing required release inventory input %q", want)
-		}
-	}
-
-	toolSet := make(map[string]struct{})
-	if err := parseCatalogToolsYAML(byPath[releasedCatalogToolsPath], toolSet); err != nil {
-		return ReleasedInventoryDocument{}, fmt.Errorf("parse %s: %w", releasedCatalogToolsPath, err)
-	}
-	if err := parseNativeToolsYAML(byPath[releasedNativeToolsPath], toolSet); err != nil {
-		return ReleasedInventoryDocument{}, fmt.Errorf("parse %s: %w", releasedNativeToolsPath, err)
-	}
-	if err := parseRetiredToolsJSON(byPath[releasedRetirementsPath], toolSet); err != nil {
-		return ReleasedInventoryDocument{}, fmt.Errorf("parse %s: %w", releasedRetirementsPath, err)
-	}
-
-	tools := make([]string, 0, len(toolSet))
-	for name := range toolSet {
-		tools = append(tools, name)
-	}
-	sort.Strings(tools)
-	if len(tools) == 0 {
-		return ReleasedInventoryDocument{}, fmt.Errorf("derived release inventory contains no tools")
-	}
-
-	sources := make([]ReleasedInventorySource, 0, len(releasedV102SourcePaths))
-	for _, path := range releasedV102SourcePaths {
-		raw := byPath[path]
-		sources = append(sources, ReleasedInventorySource{
-			Path:    path,
-			GitBlob: gitBlobOID(raw),
-			SHA256:  sha256Hex(raw),
-		})
-	}
-
 	return ReleasedInventoryDocument{
 		FormatVersion: 1,
 		Release:       release,
@@ -193,7 +114,11 @@ func DeriveReleasedInventory(release, gitTag, gitCommit, gitTree string, inputs 
 			GitTag:    gitTag,
 			GitCommit: gitCommit,
 			GitTree:   gitTree,
-			Sources:   sources,
+			Source: ReleasedInventorySource{
+				Path:    ReleasedV102SourcePath,
+				GitBlob: gitBlobOID(manifest),
+				SHA256:  sha256Hex(manifest),
+			},
 		},
 		Tools: tools,
 	}, nil
@@ -209,92 +134,22 @@ func MarshalReleasedInventory(doc ReleasedInventoryDocument) ([]byte, error) {
 	return append(body, '\n'), nil
 }
 
-// VerifyReleasedInventory re-derives the inventory from the supplied raw
-// release source bytes and verifies that doc's sources, digests, and tool list
-// match the derivation exactly.
-func VerifyReleasedInventory(doc ReleasedInventoryDocument, inputs []ReleasedInventoryInput) error {
-	if doc.FormatVersion != 1 {
-		return fmt.Errorf("unsupported format_version %d", doc.FormatVersion)
-	}
-	want, err := DeriveReleasedInventory(doc.Release, doc.Provenance.GitTag, doc.Provenance.GitCommit, doc.Provenance.GitTree, inputs)
-	if err != nil {
-		return err
-	}
-	if !slices.Equal(doc.Provenance.Sources, want.Provenance.Sources) {
-		return fmt.Errorf("release inventory provenance sources do not match derived inputs")
-	}
-	if !slices.Equal(doc.Tools, want.Tools) {
-		return fmt.Errorf("release inventory tools (%d) do not match derived tools (%d)", len(doc.Tools), len(want.Tools))
-	}
-	return nil
-}
-
-func parseCatalogToolsYAML(raw []byte, dst map[string]struct{}) error {
+func releasedToolNames(manifest []byte) ([]string, error) {
 	var cfg struct {
-		Tools []string `yaml:"tools"`
+		Owner map[string]string `yaml:"owner"`
 	}
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		return err
+	if err := yaml.Unmarshal(manifest, &cfg); err != nil {
+		return nil, err
 	}
-	seen := make(map[string]struct{}, len(cfg.Tools))
-	for _, name := range cfg.Tools {
-		trimmed := strings.TrimSpace(name)
-		if trimmed == "" || trimmed != name {
-			return fmt.Errorf("invalid tool name %q", name)
-		}
-		if _, dup := seen[trimmed]; dup {
-			return fmt.Errorf("duplicate tool name %q", trimmed)
-		}
-		seen[trimmed] = struct{}{}
-		dst[trimmed] = struct{}{}
+	if len(cfg.Owner) == 0 {
+		return nil, fmt.Errorf("the owner table lists no tools")
 	}
-	return nil
-}
-
-func parseNativeToolsYAML(raw []byte, dst map[string]struct{}) error {
-	var cfg struct {
-		Native map[string][]string `yaml:"native"`
-	}
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		return err
-	}
-	seen := make(map[string]struct{})
-	for group, names := range cfg.Native {
-		if strings.TrimSpace(group) == "" {
-			return fmt.Errorf("empty native tool group")
-		}
-		for _, name := range names {
-			trimmed := strings.TrimSpace(name)
-			if trimmed == "" || trimmed != name {
-				return fmt.Errorf("invalid native tool name %q in group %q", name, group)
-			}
-			if _, dup := seen[trimmed]; dup {
-				return fmt.Errorf("duplicate native tool name %q", trimmed)
-			}
-			seen[trimmed] = struct{}{}
-			dst[trimmed] = struct{}{}
+	for name := range cfg.Owner {
+		if name == "" || name != strings.TrimSpace(name) {
+			return nil, fmt.Errorf("invalid tool name %q", name)
 		}
 	}
-	return nil
-}
-
-func parseRetiredToolsJSON(raw []byte, dst map[string]struct{}) error {
-	var cfg struct {
-		Vocabularies struct {
-			Tools map[string]any `json:"tools"`
-		} `json:"vocabularies"`
-	}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return err
-	}
-	for name := range cfg.Vocabularies.Tools {
-		trimmed := strings.TrimSpace(name)
-		if trimmed == "" || trimmed != name {
-			return fmt.Errorf("invalid retired tool name %q", name)
-		}
-		dst[trimmed] = struct{}{}
-	}
-	return nil
+	return slices.Sorted(maps.Keys(cfg.Owner)), nil
 }
 
 func sha256Hex(raw []byte) string {

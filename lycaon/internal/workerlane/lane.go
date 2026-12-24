@@ -182,10 +182,8 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, err
 	}
 	previous := Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration}
-	// A replay after the switch committed returns that switch instead of
-	// preparing an orphan view.
-	source := req.Facts.LastResultID
-	if hadLane && !req.Facts.LaneLost && source != "" && latest.SourceResultID == source {
+	// The lane switched after these facts were read, as when a call is replayed.
+	if hadLane && latest.BindingGeneration != req.Facts.Generation {
 		previous.Action = sel.Action
 		return previous, nil
 	}
@@ -230,7 +228,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, ErrClosed
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
+		SourceResultID: req.Facts.LastResultID, PreparationRef: binding.Root, BindingGeneration: generation,
 	}); err != nil {
 		return Binding{}, err
 	}
