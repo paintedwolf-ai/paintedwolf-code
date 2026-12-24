@@ -1,5 +1,6 @@
 """Worker bounds and launch order for Go packages."""
 
+from datetime import datetime, timedelta, timezone
 import heapq
 import json
 import random
@@ -13,17 +14,24 @@ from verification_results import package_results
 from verification_tests import support
 
 
-def measured(work, share, tests, spread, width):
+def measured(work, share, tests, spread, width, nested=False):
     """What the recorders make of a package with `work` seconds, `share` of them processor time, in equal
-    tests beside each other up to `width`. A spread package's tests use all of its processors themselves."""
+    tests beside each other up to `width`. A spread package's tests use all of its processors themselves.
+    Nested tests run below a serial subtest."""
     each = work * (1 - share + (share / width if spread else share)) / tests
-    names = [f"TestAll/case{i}" for i in range(tests)] if tests > 1 else ["TestOnly"]
-    rows = [{"Action": "pause", "Test": name} for name in names] * (tests > 1)
+    wall = each * tests / (1 if spread else min(width, tests))
+    parent = "TestAll/serial" if nested else "TestAll"
+    names = [f"{parent}/case{i}" for i in range(tests)] if tests > 1 else ["TestOnly"]
+
+    def at(seconds):
+        return (datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)).isoformat()
+    rows = [{"Action": "run", "Test": "TestAll/serial", "Time": at(0)}] * nested
+    rows += [{"Action": "pause", "Test": name} for name in names] * (tests > 1)
     rows += [{"Action": "pass", "Test": name, "Elapsed": each} for name in names]
-    rows += [{"Action": "pass", "Test": "TestAll", "Elapsed": 0}] * (tests > 1) + [{"Action": "pass"}]
+    rows += [{"Action": "pass", "Test": "TestAll/serial", "Elapsed": 0, "Time": at(wall)}] * nested
+    rows += [{"Action": "pass", "Test": "TestAll", "Elapsed": wall if nested else 0}] * (tests > 1) + [{"Action": "pass"}]
     report = package_results("\n".join(json.dumps({"Package": "p", **row}) for row in rows), 0, 0)
-    event = {"elapsed": each * tests / (1 if spread else min(width, tests)),
-             "cpu": {"user_seconds": work * share * .75, "system_seconds": work * share * .25}}
+    event = {"elapsed": wall, "cpu": {"user_seconds": work * share * .75, "system_seconds": work * share * .25}}
     return package_work(event, report["test_seconds"]["p"])
 
 
@@ -69,11 +77,12 @@ class PackageWorkerTests(unittest.TestCase):
         # One test that both waits and computes on several processors is the mixture no measurement separates.
         kinds = [(share, tests, False) for share in (0, .1, .5, .9, 1) for tests in (1, 7, 60)]
         kinds += [(share, tests, True) for share in (0, 1) for tests in (1, 7)]
-        for share, tests, spread in kinds:
+        kinds = [(*kind, nested) for kind in kinds for nested in (False, True) if kind[1] > 1 or not nested]
+        for share, tests, spread, nested in kinds:
             for work in (10, 300, 4000):
                 for width in range(1, 25):
-                    with self.subTest(share=share, tests=tests, spread=spread, work=work, width=width):
-                        self.assertAlmostEqual(measured(work, share, tests, spread, width), work)
+                    with self.subTest(share=share, tests=tests, spread=spread, nested=nested, work=work, width=width):
+                        self.assertAlmostEqual(measured(work, share, tests, spread, width, nested), work, places=4)
 
     def test_explicit_limits_and_race_stages_retain_their_existing_bounds(self):
         packages = ["a", "b", "c"]

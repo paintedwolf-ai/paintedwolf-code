@@ -514,9 +514,10 @@ class PlanningTests(unittest.TestCase):
         def passed(test, seconds):
             return {"Package": "a", "Test": test, "Action": "pass", "Elapsed": seconds}
         raw = "\n".join(json.dumps(event) for event in [
-            # TestA's own five seconds hold its serial subtest and all below that. The paused ones ran after them.
+            # TestA's own five seconds hold its serial subtest, and that one waited two for the test below it.
+            {"Package": "a", "Test": "TestA/serial", "Action": "run", "Time": "2026-01-01T00:00:00Z"},
             {"Package": "a", "Test": "TestA/serial/beside", "Action": "pause"}, passed("TestA/serial/beside", 2),
-            {"Package": "a", "Test": "TestA/beside", "Action": "pause"}, passed("TestA/serial", 3),
+            {"Package": "a", "Test": "TestA/beside", "Action": "pause"}, {**passed("TestA/serial", 3), "Time": "2026-01-01T00:00:05Z"},
             {"Package": "a", "Test": "TestA/beside/inner", "Action": "pause"},
             passed("TestA/beside/inner", 7), passed("TestA/beside", 11), passed("TestA", 5),
             {"Package": "a", "Test": "TestB", "Action": "pause"}, passed("TestB", 13),
