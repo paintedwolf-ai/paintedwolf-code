@@ -25,6 +25,9 @@ func TestStoreFailureIsNeverRecordedAsAStoppedStep(t *testing.T) {
 			if stepErr, recoverable := ClassifyPromotionRecoveryError(err); stepErr != nil || recoverable {
 				t.Fatalf("store failure %v classified as step=%v recoverable=%t", err, stepErr, recoverable)
 			}
+			if stored, err := f.reopen(t).GetPromotion(t.Context(), f.projectID); err != nil || stored.RecoveryCode != PromotionRecoveryNone {
+				t.Fatalf("stored promotion = %#v err=%v want no stopped step", stored, err)
+			}
 			f.restart(t)
 		}
 	})

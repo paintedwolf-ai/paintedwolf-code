@@ -41,7 +41,7 @@ Promotion moves the scratch content into an empty folder the person chose. It re
 
 A step that cannot go on stays with its project: the host records which phase it stopped in and why, starts normally, and leaves every other project alone. The project shows the reason. **Retry** runs the same step again once its cause is gone. **Cancel** gives up the save and is offered until commit, because from then on the chosen folder is the project's root and only the old draft folder is left to remove.
 
-After commit, the host checks that the draft still holds what it copied, moves it aside, and deletes only the folder it moved. Files that somebody puts at the old draft place meanwhile are not part of that and stay. The project then asks the person to check the old draft folder and can show it. Nothing about it is stored: the project reads the folder itself, so the message goes away with the files. Deleting the project deletes that folder too.
+After commit, the host moves the draft aside, checks there that it still holds what was copied, and deletes only the folder it checked. A draft with later changes goes back to its place and the save stops. Files that somebody puts at the old draft place meanwhile are not part of that and stay; a changed draft then waits beside them until the place is free. The project then asks the person to check the old draft folder and can show it. Nothing about it is stored: the project reads the folder itself, so the message goes away with the files. Deleting the project deletes that folder too.
 
 ### Attached and no-folder projects
 

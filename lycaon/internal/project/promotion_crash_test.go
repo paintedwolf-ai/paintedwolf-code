@@ -342,6 +342,22 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 			},
 		},
 		{
+			name: "a file is saved into the draft just before it is moved", write: writeDraftIdentity,
+			phase: PromotionCommitted, code: PromotionRecoveryDraftChanged,
+			interfere: func(f *promotionCrashFixture) (func() error, error) {
+				path := filepath.Join(f.source, "later.txt")
+				return func() error { return os.Remove(path) }, write(path, "later")
+			},
+		},
+		{
+			name: "a draft subfolder becomes unreadable just before it is moved", write: writeDraftIdentity,
+			phase: PromotionCommitted, code: PromotionRecoveryCleanupFailed,
+			interfere: func(f *promotionCrashFixture) (func() error, error) {
+				path := filepath.Join(f.source, "notes", "deep")
+				return func() error { return os.Chmod(path, 0o700) }, os.Chmod(path, 0o300)
+			},
+		},
+		{
 			name: "drafts folder is read-only", write: string(PromotionCommitted),
 			phase: PromotionCommitted, code: PromotionRecoveryCleanupFailed,
 			interfere: func(f *promotionCrashFixture) (func() error, error) {
@@ -350,12 +366,11 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 			},
 		},
 		{
-			name: "a draft subfolder cannot be read", write: writeDraftIdentity,
+			name: "a subfolder of the moved draft cannot be read", write: writeDraftMoved,
 			phase: PromotionCommitted, code: PromotionRecoveryCleanupFailed,
 			interfere: func(f *promotionCrashFixture) (func() error, error) {
-				const folder = "notes/deep"
-				return func() error { return os.Chmod(filepath.Join(promotedDraftRemovalPath(f.source), folder), 0o700) },
-					os.Chmod(filepath.Join(f.source, folder), 0o300)
+				path := filepath.Join(promotedDraftRemovalPath(f.source), "notes", "deep")
+				return func() error { return os.Chmod(path, 0o700) }, os.Chmod(path, 0o300)
 			},
 		},
 		{
@@ -420,6 +435,65 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 			_, err = f.recover(t)
 			requireStopped(err)
 			testutil.FailErr(t, "resolve the reason", resolve())
+			f.restart(t)
+		})
+	}
+}
+
+// A draft that was moved but not yet confirmed is checked again. A changed one
+// goes back to its place, or stays where it is while something else is there.
+func TestChangedDraftFoundMovedAtRestartIsKept(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		occupant []string
+	}{
+		{name: "old place free"},
+		{name: "empty folder at the old place", occupant: []string{""}},
+		{name: "files at the old place", occupant: []string{"", "theirs.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			_, err := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(writeDraftMoved, false, crash)}, nil).Run(t.Context(), f.projectID)
+			if !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("run error = %v want crash", err)
+			}
+			moved := promotedDraftRemovalPath(f.source)
+			testutil.FailErr(t, "save into the moved draft", os.WriteFile(filepath.Join(moved, "later.txt"), []byte("later"), 0o600))
+			for i, name := range tc.occupant {
+				path := filepath.Join(f.source, name)
+				if i == 0 {
+					err = os.Mkdir(path, 0o700)
+				} else {
+					err = os.WriteFile(path, []byte("theirs"), 0o600)
+				}
+				testutil.FailErr(t, "occupy the old place", err)
+			}
+			requireKept := func(later, reported string) {
+				t.Helper()
+				if _, err := f.recover(t); !errors.Is(err, ErrPromotionDraftChanged) {
+					t.Fatalf("recovery error = %v want %v", err, ErrPromotionDraftChanged)
+				}
+				if got, err := os.ReadFile(filepath.Join(later, "later.txt")); err != nil || string(got) != "later" {
+					t.Fatalf("saved file = %q err=%v", got, err)
+				}
+				p, err := f.reopen(t).Get(t.Context(), f.projectID)
+				testutil.FailErr(t, "read project", err)
+				if !SamePath(p.LeftoverDraft, reported) {
+					t.Fatalf("leftover draft = %q want %q", p.LeftoverDraft, reported)
+				}
+			}
+			switch len(tc.occupant) {
+			case 1:
+				requireKept(moved, moved)
+			case 2:
+				requireKept(moved, f.source)
+				if got, err := os.ReadFile(filepath.Join(f.source, "theirs.txt")); err != nil || string(got) != "theirs" {
+					t.Fatalf("their file = %q err=%v", got, err)
+				}
+			}
+			testutil.FailErr(t, "free the old place", os.RemoveAll(f.source))
+			requireKept(f.source, f.source)
+			testutil.FailErr(t, "take the saved file away", os.Remove(filepath.Join(f.source, "later.txt")))
 			f.restart(t)
 		})
 	}
