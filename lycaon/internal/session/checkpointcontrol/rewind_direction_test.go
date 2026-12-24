@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,6 +102,19 @@ var turnChanges = []turnChange{
 	{op: api.SourceChangeOpWrite, path: "edited.txt", before: "before", after: "after"},
 	{op: api.SourceChangeOpCreate, path: "created.txt", after: "new"},
 	{op: api.SourceChangeOpRename, from: "old-name.txt", path: "new-name.txt", before: "moved", after: "moved"},
+}
+
+// changedPaths are the names that the turn gave content or took it from. A rename does both.
+func changedPaths() []string {
+	var paths []string
+	for _, change := range turnChanges {
+		paths = append(paths, change.path)
+		if change.from != "" {
+			paths = append(paths, change.from)
+		}
+	}
+	slices.Sort(paths)
+	return paths
 }
 
 func newRewindRun(t *testing.T) *rewindRun {
@@ -218,8 +232,8 @@ func TestRepeatedRewindFinishesTheOneLeftOpen(t *testing.T) {
 			}
 			result, err := run.rewinds.RewindToPrompt(run.ctx, run.Operation, run.SessionID, run.Anchor, run.Digest)
 			testutil.FailErr(t, "repeat rewind", err)
-			if len(result.RestoredPaths) != len(turnChanges) {
-				t.Errorf("repeated rewind restored %v, want %d files", result.RestoredPaths, len(turnChanges))
+			if got, want := slices.Sorted(slices.Values(result.RestoredPaths)), changedPaths(); !slices.Equal(got, want) {
+				t.Errorf("repeated rewind restored %v, want %v", got, want)
 			}
 			if got := run.found(); got != rewound {
 				t.Errorf("found %+v, want %+v", got, rewound)
