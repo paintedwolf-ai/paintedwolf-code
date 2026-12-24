@@ -132,22 +132,30 @@ func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte, v
 	return analyzeText(ctx, filenameHint, src, visit)
 }
 
-// DeclarationGrammar returns the grammar whose definitions AnalyzeText reports
-// for these bytes. It is nil for a diff, a log, a Markdown document and a file
-// of no known language. The first bytes of a larger file are enough.
+// StatesFormat reports whether the name or first line of a file says what it
+// is. A walk over a project outlines only such files. AnalyzeText goes further
+// for a single file and parses it as every language that it could be.
+func StatesFormat(ctx context.Context, filenameHint string, src []byte) bool {
+	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src, filekind.DepthShallow)
+	return diff || found.Grammar != nil
+}
+
+// DeclarationGrammar returns the grammar whose definitions a file is listed
+// with. It is nil for a diff, a Markdown document and a file that does not say
+// what it is. The first bytes of a larger file are enough.
 func DeclarationGrammar(ctx context.Context, filenameHint string, src []byte) *grammars.LangEntry {
-	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src)
+	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src, filekind.DepthShallow)
 	if diff || found.Grammar == nil || found.Grammar.Name == "markdown" {
 		return nil
 	}
 	return found.Grammar
 }
 
-func detect(ctx context.Context, base string, src []byte) (found filekind.DetectResult, diff bool) {
+func detect(ctx context.Context, base string, src []byte, depth filekind.DepthMode) (found filekind.DetectResult, diff bool) {
 	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
 		return filekind.DetectResult{}, true
 	}
-	found = filekind.Detect(ctx, filekind.DetectReq{Filename: base, HeadSample: src, Mode: filekind.DepthDeep})
+	found = filekind.Detect(ctx, filekind.DetectReq{Filename: base, HeadSample: src, Mode: depth})
 	return found, found.Grammar != nil && found.Grammar.Name == "diff"
 }
 
@@ -160,7 +168,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte, visit Tre
 		Symbols:    []Symbol{},
 	}
 	base := filepath.Base(strings.TrimSpace(filenameHint))
-	detectRes, diff := detect(ctx, base, src)
+	detectRes, diff := detect(ctx, base, src, filekind.DepthDeep)
 	if diff {
 		outlineDiff(&res, text)
 		return res
