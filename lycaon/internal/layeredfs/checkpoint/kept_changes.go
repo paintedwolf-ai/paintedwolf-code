@@ -135,6 +135,20 @@ func (l *landingPreview) leave(entry ManifestEntry) error {
 	return nil
 }
 
+// chosenAbsent finds a folder above place that a choice keeps out of the project.
+func (l *landingPreview) chosenAbsent(place layeredfs.QualifiedPath) (folder layeredfs.QualifiedPath, found bool, err error) {
+	for folder := range l.plan.foldersAbove(place) {
+		kept, isKept := l.kept.at.find(l.plan, folder)
+		if !isKept || l.choices[kept].Choice != ResolutionKeepTarget {
+			continue
+		}
+		if cur, err := l.project.observe(kept); err != nil || cur.Kind == layeredfs.EntryAbsent {
+			return kept, err == nil, err
+		}
+	}
+	return place, false, nil
+}
+
 // takesBaseFolder reports that an entry leaves nothing of a folder that was there.
 func takesBaseFolder(entry ManifestEntry) bool {
 	return entry.Base.Kind == layeredfs.EntryDirectory &&
@@ -142,7 +156,7 @@ func takesBaseFolder(entry ManifestEntry) bool {
 }
 
 // takesFolder reports that what is in the folder at an entry can change only with the entry: the
-// worker's folder is gone, or the project has something else in its place.
+// worker's folder is gone, or the project has none there.
 func (l *landingPreview) takesFolder(entry ManifestEntry) (bool, error) {
 	if takesBaseFolder(entry) || takesBaseFolder(l.origins[entry.Path]) {
 		return true, nil
@@ -151,5 +165,5 @@ func (l *landingPreview) takesFolder(entry ManifestEntry) (bool, error) {
 		return false, nil
 	}
 	cur, err := l.project.observe(entry.Path)
-	return cur.Kind != layeredfs.EntryDirectory && cur.Kind != layeredfs.EntryAbsent, err
+	return cur.Kind != layeredfs.EntryDirectory, err
 }

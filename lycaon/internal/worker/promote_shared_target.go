@@ -91,10 +91,10 @@ func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork,
 }
 
 // keptWithResolutions asks the preview which changes stay out because of what the resolutions keep,
-// and states them as drops. expanded are the resolutions with each dropped folder spelled out.
-func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) ([]api.WorkerPromoteResolution, error) {
+// and states them as drops. It also returns all choices as a checkpoint takes them. expanded are the resolutions with each dropped folder spelled out.
+func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork, resolutions, expanded []api.WorkerPromoteResolution, allowed map[string]struct{}) (map[string]checkpoint.ConflictResolution, []api.WorkerPromoteResolution, error) {
 	if work.checkpointID == "" || len(resolutions) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	choices := map[string]checkpoint.ConflictResolution{}
 	for _, resolution := range resolutions {
@@ -122,16 +122,17 @@ func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork
 	}
 	_, preview, err := s.previewWithChoices(ctx, work, choices)
 	if err != nil || preview == nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var kept []api.WorkerPromoteResolution
 	for _, change := range preview.Kept {
 		path := session.QualifyCheckpointPath(change, work.roots)
 		if _, changed := allowed[path]; changed {
+			choices[path] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
 			kept = append(kept, api.WorkerPromoteResolution{Path: path, Action: api.WorkerPromoteResolutionActionDrop})
 		}
 	}
-	return kept, nil
+	return choices, kept, nil
 }
 
 // readPromotePrimary reads the project's side of a path.

@@ -212,6 +212,16 @@ func (l *landingPreview) refuseTogether() error {
 		if placed.change.Action == ActionDelete {
 			continue
 		}
+		absent, keptOut, err := l.chosenAbsent(placed.change.Path)
+		if err != nil {
+			return err
+		}
+		if keptOut {
+			conflict := newConflict(at.entry, at.current, ConflictTypeMismatch, fmt.Sprintf("%s, which this is in, is kept as it is, and the project does not have it", absent.Rel))
+			conflict.SupportedResolutions = []ResolutionChoice{ResolutionKeepTarget}
+			refused = append(refused, *conflict)
+			continue
+		}
 		folder, blocked, err := l.plan.blocked(placed.change.Path)
 		if err != nil {
 			return err
