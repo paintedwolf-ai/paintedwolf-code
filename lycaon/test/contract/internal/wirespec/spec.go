@@ -99,11 +99,12 @@ type routeOperation struct {
 }
 
 type Route struct {
-	Method             string
-	Path               string
-	OperationID        string
-	Stub               bool
-	DocumentedStatuses []string
+	Method               string
+	Path                 string
+	OperationID          string
+	Stub                 bool
+	DocumentedStatuses   []string
+	DocumentedErrorCodes map[string][]string
 }
 
 // isOperationKey reports whether a path item key names an HTTP method.
@@ -127,16 +128,29 @@ func (s *Spec) Routes() ([]Route, error) {
 				continue
 			}
 			var statuses []string
-			for code := range op.Responses {
+			var errorCodes map[string][]string
+			for code, node := range op.Responses {
 				statuses = append(statuses, code)
+				var resp struct {
+					ErrorCodes []string `yaml:"x-error-codes"`
+				}
+				if err := node.Decode(&resp); err == nil && len(resp.ErrorCodes) > 0 {
+					if errorCodes == nil {
+						errorCodes = map[string][]string{}
+					}
+					codes := append([]string(nil), resp.ErrorCodes...)
+					sort.Strings(codes)
+					errorCodes[code] = codes
+				}
 			}
 			sort.Strings(statuses)
 			routes = append(routes, Route{
-				Method:             strings.ToUpper(method),
-				Path:               path,
-				OperationID:        op.OperationID,
-				Stub:               op.LycaonStatus == "stub",
-				DocumentedStatuses: statuses,
+				Method:               strings.ToUpper(method),
+				Path:                 path,
+				OperationID:          op.OperationID,
+				Stub:                 op.LycaonStatus == "stub",
+				DocumentedStatuses:   statuses,
+				DocumentedErrorCodes: errorCodes,
 			})
 		}
 	}

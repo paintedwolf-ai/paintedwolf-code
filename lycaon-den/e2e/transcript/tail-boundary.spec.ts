@@ -90,6 +90,9 @@ webE2e("composer asks and approvals cannot publish space below the transcript", 
   await expect(
     liveChatStage(page).locator(".transcript-viewport-row").getByText("Composer runway 18:", { exact: false }),
   ).toBeAttached({ timeout: 30_000 });
+  const stage = liveChatStage(page);
+  // Wait for the empty-chat launcher fade-out to finish before measuring composer growth.
+  await expect(stage.getByTestId("composer-chrome-slot-launcher")).toHaveCount(0);
   await placeTranscriptAtTail(page);
 
   const { apiUrl, token } = apiConfig();
@@ -97,7 +100,6 @@ webE2e("composer asks and approvals cannot publish space below the transcript", 
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
   };
-  const stage = liveChatStage(page);
   await startTailBoundaryTrace(page);
 
   // Textarea resizing leaves optional-card presence unchanged.
@@ -106,17 +108,17 @@ webE2e("composer asks and approvals cannot publish space below the transcript", 
     .locator(".den-chat-stream")
     .first();
   await scrollSettled(stream);
-  const composerScrollTop = await stream.evaluate((element) => element.scrollTop);
+  const composerHeightBefore = await composer.evaluate((element) => element.getBoundingClientRect().height);
   await setTailBoundaryTracePhase(page, "composer growth");
   await composer.fill(
     Array.from({ length: 14 }, (_, index) =>
       `Composer growth line ${index + 1}: ${"wrapping text ".repeat(8)}`,
     ).join("\n"),
   );
-  // Following keeps the latest row in view above the growing composer.
+  // Following keeps the latest row at the tail above the growing composer.
   await expect
-    .poll(() => stream.evaluate((element) => element.scrollTop))
-    .toBeGreaterThan(composerScrollTop);
+    .poll(() => composer.evaluate((element) => element.getBoundingClientRect().height))
+    .toBeGreaterThan(composerHeightBefore);
   await expect.poll(async () => {
     const state = await transcriptTailGap(page);
     return Math.abs(state.gap - state.clearance) <= 2

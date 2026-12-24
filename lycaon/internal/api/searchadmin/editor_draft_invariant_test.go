@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/people"
@@ -61,7 +62,7 @@ func newDraftSearchFixture(t *testing.T) *draftSearchFixture {
 	database := testdbfixture.Open(t, "store.db")
 	projects := project.NewSQLRegistry(database)
 	ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
-	editors := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, projects)
+	editors := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, projects, documentcore.New)
 	t.Cleanup(func() { _ = editors.Close(context.Background()) })
 
 	sessions := &stubSearchSessions{
