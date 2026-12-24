@@ -55,9 +55,16 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 	return journal, err
 }
 
+func (m agentMutation) begin() {
+	if m.Begin != nil {
+		m.Begin()
+	}
+}
+
 func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() error) error {
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	if err == nil {
+		mutation.begin()
 		err = apply()
 	}
 	return finishAgentMutation(ctx, tc, mutation, journal, err)
@@ -97,6 +104,8 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 }
 
 type agentMutation struct {
+	// Begin, when set, is called immediately before the first change on disk.
+	Begin           func()
 	Memory          *toolcontract.ProgramMemory
 	MetadataChange  string
 	Op              api.SourceChangeOp

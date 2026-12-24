@@ -156,7 +156,7 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
 		target := d.mutationTargetFor(root, req.Target.RelPath)
-		markEffectStarted()
+		target.Begin = markEffectStarted
 		if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
 			d.recordDeleteEdit(req.Target, target, before)
 		}); err != nil {
@@ -301,7 +301,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		}
 		from := d.mutationTargetFor(root, req.Source.RelPath)
 		to := d.mutationTargetFor(root, req.Target.RelPath)
-		markEffectStarted()
+		to.Begin = markEffectStarted
 		if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
@@ -339,7 +339,7 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 			mode = 0o755
 		}
 		target := d.mutationTargetFor(root, req.Target.RelPath)
-		markEffectStarted()
+		target.Begin = markEffectStarted
 		if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}

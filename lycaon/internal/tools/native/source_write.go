@@ -32,6 +32,8 @@ import (
 type mutationTarget struct {
 	Abs      string
 	Location fseffect.Location
+	// Begin, when set, is called immediately before the first change on disk.
+	Begin func()
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -313,7 +315,7 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 	if before.release != nil {
 		defer before.release()
 	}
-	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
+	mutation := agentMutation{Memory: memory, Begin: target.Begin, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
 	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
 		return err
@@ -339,6 +341,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 		if err := checkAgentMutationPolicies(ctx, tctx, mutation); err != nil {
 			return err
 		}
+		mutation.begin()
 		operationID, err := tctx.Source.SourceMutations.RemoveEntry(ctx, removal)
 		if tctx.Effects.Out != nil && operationID != "" {
 			tctx.Effects.Out.OwnerRef = operationID
@@ -409,7 +412,7 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	if !os.IsNotExist(statErr) {
 		return 0, statErr
 	}
-	mutation := agentMutation{Op: api.SourceChangeOpCreate, AbsPath: target.Abs, IsDir: true}
+	mutation := agentMutation{Begin: target.Begin, Op: api.SourceChangeOpCreate, AbsPath: target.Abs, IsDir: true}
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, false); err != nil {
 		return 0, err
 	}
@@ -449,7 +452,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.isDir && displacedBytes > 0 {
 		beforeSize = displacedBytes
 	}
-	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
+	mutation := agentMutation{Memory: memory, Begin: to.Begin, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize,
 		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir}
 	reportMutationIntent(tctx, mutation, to.Location, from.Location, api.AgentIntentOperationMove)
@@ -459,7 +462,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	replace := false
 	if before.exists && before.isDir == after.isDir {
 		// Preserve the replaced entry when native recovery is available.
-		displaced := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
+		displaced := agentMutation{Memory: memory, Begin: to.Begin, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
 			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, Recursive: before.isDir}
 		if reviewDisplacedPolicy != nil {
 			reviewed, err := reviewDisplacedPolicy()
@@ -491,6 +494,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 			if err := checkAgentMutationPolicies(ctx, tctx, displaced); err != nil {
 				return err
 			}
+			displaced.begin()
 			if err := fseffect.RemoveTreeGuarded(to.Location, identity); err != nil {
 				return err
 			}
