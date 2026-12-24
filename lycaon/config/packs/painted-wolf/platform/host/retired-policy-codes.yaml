@@ -40,6 +40,7 @@ retired_codes:
   REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
   SPEC_POSTURE_BREAKING_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
+  SPEC_POSTURE_REVIEW_DEPTH_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
   SPEC_POSTURE_SCOPE_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
   SURFACE_NOTE_ARTIFACT_UNKNOWN: {ui_visibility: benign, successors: [MID_TURN_NOTE_ARTIFACT_UNKNOWN]}
   SURFACE_NOTE_HANDLE_UNGROUND: {ui_visibility: benign, successors: [MID_TURN_NOTE_HANDLE_UNGROUND]}

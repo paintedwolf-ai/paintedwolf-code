@@ -1,4 +1,6 @@
 # Spec posture scaffold rules. Runtime authority: internal/rules/config.go.
+# The first match decides. A refusal that the plan cannot lift comes before one
+# that names work on the plan, so an agent is not asked for work in vain.
 
 rules:
   - id: spec_posture_unresolved
@@ -14,12 +16,13 @@ rules:
 
   - id: spec_posture_state_forbidden
     when:
+      session_is_agent_mode: true
       posture_is: spec
       tool_is_state: true
     then:
       deny:
         code: SPEC_POSTURE_STATE_FORBIDDEN
-        phase_required: "6"
+        phase_required: "5"
         phase_required_name: Handoff -> implement
         message: write or edit the plan instead; state tracking tools are build-only
 
@@ -41,7 +44,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
-        phase_required: "6"
+        phase_required: "5"
         phase_required_name: Plan approval
         message: the plan is complete and awaiting the user's approval — they approve via the plan card (Yes); do not delegate or implement, just wait
 
@@ -53,44 +56,36 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_DELEGATION_FORBIDDEN
-        phase_required: "1"
-        message: complete the plan workflow before delegation tools
-
-  - id: spec_posture_stub_required
-    when:
-      session_is_agent_mode: true
-      posture_is: spec
-      tool_names_agent: true
-      stub_invalid: true
-    then:
-      deny:
-        code: SPEC_POSTURE_STUB_REQUIRED
-        phase_required: "1"
-        phase_required_name: Research depth (stub blueprint)
-        message: "before any worker, write `${overlay_dir}/blueprints/<slug>.md` yourself with {{ required_stub_labels }}"
-
-  - id: spec_posture_pack_runner_forbidden
-    when:
-      posture_is: spec
-      pack_runner_task: true
-    then:
-      deny:
-        code: SPEC_POSTURE_IMPLEMENT_FORBIDDEN
-        phase_required: "6"
+        phase_required: "5"
         phase_required_name: Handoff -> implement
-        message: complete plan critics and handoff before implementer Task
+        message: hand off the approved plan first; until then only task starts workers
 
   - id: spec_posture_handoff_not_approved
     when:
+      session_is_agent_mode: true
       posture_is: spec
       tool_is_handoff: true
       plan_awaiting_approval: true
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
-        phase_required: "6"
+        phase_required: "5"
         phase_required_name: Handoff -> implement
         message: obtain plan approval before handing off to implement
+
+  - id: spec_posture_handoff_early
+    when:
+      session_is_agent_mode: true
+      posture_is: spec
+      tool_is_handoff: true
+      handoff_not_ready: true
+      plan_awaiting_approval: false
+    then:
+      deny:
+        code: SPEC_POSTURE_HANDOFF_FORBIDDEN
+        phase_required: "5"
+        phase_required_name: Handoff -> implement
+        message: hand off once the plan is complete and approved
 
   - id: spec_posture_task_forbidden_awaiting_approval
     when:
@@ -100,23 +95,21 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
-        phase_required: "6"
+        phase_required: "5"
         phase_required_name: Plan approval
         min_required: obtain plan approval before dispatching workers
         message: obtain plan approval before task() — approval gate still open
 
-  - id: spec_posture_handoff_early
+  - id: spec_posture_pack_runner_forbidden
     when:
       posture_is: spec
-      tool_is_handoff: true
-      handoff_not_ready: true
-      plan_awaiting_approval: false
+      pack_runner_task: true
     then:
       deny:
-        code: SPEC_POSTURE_HANDOFF_FORBIDDEN
-        phase_required: "6"
+        code: SPEC_POSTURE_IMPLEMENT_FORBIDDEN
+        phase_required: "5"
         phase_required_name: Handoff -> implement
-        message: handoff tools are for Phase 6 after plan approval and technical readiness
+        message: hand off the approved plan before implementer Task
 
   - id: spec_posture_research_phase_skipped
     when:
@@ -129,6 +122,31 @@ rules:
         phase_required: "2"
         phase_required_name: Research tasks
         message: Tier skips research — advance per phase path; do not spawn researchers
+
+  - id: spec_posture_critic_phase_skipped
+    when:
+      posture_is: spec
+      critic_task: true
+      "phase_skipped:review": true
+    then:
+      deny:
+        code: SPEC_POSTURE_PHASE_SKIPPED
+        phase_required: "4"
+        phase_required_name: Critics
+        message: Tier skips critics — advance per phase path
+
+  - id: spec_posture_stub_required
+    when:
+      session_is_agent_mode: true
+      posture_is: spec
+      critic_task: true
+      stub_invalid: true
+    then:
+      deny:
+        code: SPEC_POSTURE_STUB_REQUIRED
+        phase_required: "1"
+        phase_required_name: Research depth (stub blueprint)
+        message: "before a critic, write `{% if blueprint_path %}{{ blueprint_path }}{% else %}${overlay_dir}/blueprints/<slug>.md{% endif %}` yourself with {{ required_stub_labels }}"
 
   - id: spec_posture_research_required
     when:
@@ -145,28 +163,3 @@ rules:
         min_required: "Dispatch task(repo-researcher|path-explorer), then leave research per Phase exit when facts are enough."
         max_playbook: one research dispatch is enough; parallel scouts optional
         message: "Research is still open — finish research and leave research per Phase exit before other milestones."
-
-  - id: spec_posture_review_depth_required
-    when:
-      session_is_agent_mode: true
-      posture_is: spec
-      critic_task: true
-      review_depth_missing: true
-    then:
-      deny:
-        code: SPEC_POSTURE_REVIEW_DEPTH_REQUIRED
-        phase_required: "4"
-        phase_required_name: Review depth
-        message: "add {{ review_depth_heading }} to the blueprint file"
-
-  - id: spec_posture_critic_phase_skipped
-    when:
-      posture_is: spec
-      critic_task: true
-      "phase_skipped:review": true
-    then:
-      deny:
-        code: SPEC_POSTURE_PHASE_SKIPPED
-        phase_required: "5"
-        phase_required_name: Critics
-        message: Tier skips critics — advance per phase path

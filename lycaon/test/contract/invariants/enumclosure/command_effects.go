@@ -1,6 +1,7 @@
 package enumclosure
 
 import (
+	"go/ast"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -36,6 +37,34 @@ var commandEffectClassesRule = invariants.Invariant{
 			if got := set.Classes(); !slices.Equal(got, []toolcontract.CommandEffectClass{class}) {
 				r.Report("%s is projected as %v", name, got)
 			}
+		}
+	},
+}
+
+// A set written as a number leaves out every class declared after it.
+var commandEffectSetsRule = invariants.Invariant{
+	Name: "command-effect-sets-come-from-the-class-table",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/toolcontract", "CommandEffects"),
+		invariants.Func("internal/toolcontract", "NewCommandEffects"),
+	},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) != 1 {
+					return true
+				}
+				name := call.Fun
+				if sel, ok := name.(*ast.SelectorExpr); ok {
+					name = sel.Sel
+				}
+				id, ok := name.(*ast.Ident)
+				if _, literal := call.Args[0].(*ast.BasicLit); ok && literal && id.Name == "CommandEffects" {
+					r.ReportAt(call.Pos(), "writes an effect set as a number; build it with NewCommandEffects or AllCommandEffects")
+				}
+				return true
+			})
 		}
 	},
 }

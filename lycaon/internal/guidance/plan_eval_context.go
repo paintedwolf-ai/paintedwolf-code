@@ -20,7 +20,6 @@ type PlanProgress struct {
 	NextAction        string   `json:"next_action"`
 	PlanPath          string   `json:"plan_path,omitempty"`
 	ResearchDepth     string   `json:"research_depth,omitempty"`
-	ReviewDepth       string   `json:"review_depth,omitempty"`
 	ScopeDisplay      string   `json:"scope_display,omitempty"`
 	BreakingDisplay   string   `json:"breaking_display,omitempty"`
 	SkippedPhases     []string `json:"skipped_phases,omitempty"`
@@ -67,7 +66,6 @@ func ComputePlanProgress(ctx context.Context, milestones PlanMilestones, markdow
 		ChecklistHash:     hex.EncodeToString(sum[:]),
 		NextAction:        next,
 		ResearchDepth:     declaredResearchDepth(text),
-		ReviewDepth:       conditions.PlanReviewDepth.Content(text),
 		ScopeDisplay:      conditions.PlanScope.Content(text),
 		BreakingDisplay:   conditions.PlanBreaking.Content(text),
 		SkippedPhases:     milestones.skippedIDs(skipped),
@@ -140,7 +138,7 @@ func (d PlanMilestones) nextAction(ctx context.Context, phase int, skipped Skipp
 	if m.SkippedNext != "" && skipped.has(m.SkippedBy) {
 		text = m.SkippedNext
 	}
-	next, err := conditions.RenderPlanCopy(ctx, text)
+	next, err := conditions.RenderPlanCopy(ctx, text, "")
 	if err != nil {
 		return "", fmt.Errorf("plan milestone %q: %w", m.ID, err)
 	}

@@ -107,6 +107,12 @@ facts:
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: plan_research_depths
+    type: "[]map[string]any"
+    states: Research depths a plan may declare, each with its id and when to choose it.
+  - name: plan_stub_headings
+    type: "[]string"
+    states: Section headings the plan stub gate requires, in document order.
   - name: profile_can_park_command
     type: bool
     states: The offered command schema accepts until_complete.

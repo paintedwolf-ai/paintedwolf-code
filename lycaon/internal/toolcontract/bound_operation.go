@@ -29,7 +29,7 @@ func BindOperation(definition OperationDefinition, invocation OperationInvocatio
 					return BoundOperation{}, err
 				}
 				if child != nil {
-					if *child == 0 || *child & ^CommandEffects(15) != 0 {
+					if *child == 0 || *child & ^AllCommandEffects() != 0 {
 						return BoundOperation{}, fmt.Errorf("valid composed effect set required")
 					}
 					effects |= *child

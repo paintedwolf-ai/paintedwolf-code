@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -28,7 +27,8 @@ type RuleAction struct {
 }
 
 // RuleDenial contains the guidance for a denied action. MinRequired is the
-// required action when it differs from the message.
+// required action when it differs from the message. Both are plan copy
+// (conditions.RenderPlanCopy).
 type RuleDenial struct {
 	Code              string `yaml:"code"`
 	Message           string `yaml:"message"`
@@ -42,6 +42,11 @@ func (d RuleDenial) validate() error {
 	if strings.TrimSpace(d.Code) == "" || strings.TrimSpace(d.Message) == "" {
 		return fmt.Errorf("then.deny requires code and message")
 	}
+	for _, text := range []string{d.Message, d.MinRequired} {
+		if err := conditions.ValidatePlanCopy(text); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -54,24 +59,7 @@ func LoadRulesConfig(rel config.Rel) (*RulesConfig, error) {
 	return DecodeRulesConfig(data)
 }
 
-// fillCopy fills the denial's text with what evaluation reads from a plan.
-//
-//nolint:contextcheck,nolintlint // Catalog text is filled in memory when rules load; no caller can cancel it.
-func (d *RuleDenial) fillCopy() error {
-	for _, text := range []*string{&d.Message, &d.MinRequired} {
-		if err := conditions.ValidatePlanCopy(*text); err != nil {
-			return err
-		}
-		filled, err := conditions.RenderPlanCopy(context.Background(), *text)
-		if err != nil {
-			return err
-		}
-		*text = filled
-	}
-	return nil
-}
-
-// DecodeRulesConfig validates each posture rule and fills its denial's text.
+// DecodeRulesConfig validates each posture rule and its denial's text.
 func DecodeRulesConfig(data []byte) (*RulesConfig, error) {
 	var cfg RulesConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
@@ -83,9 +71,6 @@ func DecodeRulesConfig(data []byte) (*RulesConfig, error) {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}
 		if err := rule.Then.Deny.validate(); err != nil {
-			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
-		}
-		if err := rule.Then.Deny.fillCopy(); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}
 	}

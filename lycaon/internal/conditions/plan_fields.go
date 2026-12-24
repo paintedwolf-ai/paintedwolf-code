@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/blueprintfile"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
 // PlanFieldValue is one member of a plan field's closed vocabulary.
@@ -14,12 +15,15 @@ type PlanFieldValue struct {
 	ID string `yaml:"id"`
 	// OpensResearch reports whether this value leaves the research phase work to do.
 	OpensResearch bool `yaml:"opens_research"`
+	// ChooseWhen completes the sentence that tells the agent when to write this value.
+	ChooseWhen string `yaml:"choose_when"`
 }
 
 // PlanField is a structured field a plan blueprint declares in frontmatter.
 type PlanField struct {
 	Key    string           `yaml:"key"`
 	Values []PlanFieldValue `yaml:"values"`
+	prompt string
 }
 
 // ValueIDs returns the declared vocabulary in catalogue order.
@@ -31,11 +35,8 @@ func (f PlanField) ValueIDs() []string {
 	return out
 }
 
-// Prompt renders the field the way the agent must write it. The key is a host
-// value, so it is not backticked as a protocol form.
-func (f PlanField) Prompt() string {
-	return f.Key + ": in frontmatter (" + strings.Join(f.ValueIDs(), " | ") + ")"
-}
+// Prompt names the field and its values the way the agent must write them.
+func (f PlanField) Prompt() string { return f.prompt }
 
 // Lookup resolves a written value by normalized equality: trimmed and lowercased,
 // nothing else. A value outside the vocabulary is an unanswered field, not a near
@@ -58,48 +59,71 @@ func (f PlanField) Lookup(written string) (PlanFieldValue, bool) {
 const ResearchDepthFieldKey = "research_depth"
 
 type planFieldsFile struct {
+	Labels struct {
+		Title string `yaml:"title"`
+		Field string `yaml:"field"`
+	} `yaml:"labels"`
 	Fields []PlanField `yaml:"fields"`
 }
 
-var loadPlanFields = sync.OnceValues(func() ([]PlanField, error) {
+var loadPlanFields = sync.OnceValues(readPlanFields)
+
+func readPlanFields() (planFieldsFile, error) {
+	var file planFieldsFile
 	data, err := config.Read(config.PlanBlueprintFields)
 	if err != nil {
-		return nil, fmt.Errorf("read plan blueprint fields: %w", err)
+		return file, fmt.Errorf("read plan blueprint fields: %w", err)
 	}
-	var file planFieldsFile
 	if err := config.DecodeYAML(data, &file); err != nil {
-		return nil, fmt.Errorf("parse plan blueprint fields: %w", err)
+		return file, fmt.Errorf("parse plan blueprint fields: %w", err)
 	}
-	for _, f := range file.Fields {
+	if strings.TrimSpace(file.Labels.Title) == "" {
+		return file, fmt.Errorf("plan blueprint fields need a title label")
+	}
+	label, err := pongoplain.Compile(file.Labels.Field)
+	if err != nil {
+		return file, fmt.Errorf("plan blueprint field label: %w", err)
+	}
+	for i := range file.Fields {
+		f := &file.Fields[i]
 		if strings.TrimSpace(f.Key) == "" {
-			return nil, fmt.Errorf("plan blueprint field needs a key")
+			return file, fmt.Errorf("plan blueprint field needs a key")
 		}
 		if len(f.Values) == 0 {
-			return nil, fmt.Errorf("plan blueprint field %q declares no values", f.Key)
+			return file, fmt.Errorf("plan blueprint field %q declares no values", f.Key)
 		}
 		for _, v := range f.Values {
-			if strings.TrimSpace(v.ID) == "" {
-				return nil, fmt.Errorf("plan blueprint field %q has a value with no id", f.Key)
+			if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(v.ChooseWhen) == "" {
+				return file, fmt.Errorf("plan blueprint field %q has a value without an id or choose_when", f.Key)
 			}
 		}
+		if f.prompt, err = pongoplain.ExecuteDetached(label, map[string]any{"key": f.Key, "values": f.ValueIDs()}); err != nil {
+			return file, fmt.Errorf("plan blueprint field %q label: %w", f.Key, err)
+		}
 	}
-	return file.Fields, nil
-})
+	return file, nil
+}
+
+// PlanStubTitleLabel names the declared title the way the agent must write it.
+func PlanStubTitleLabel() string {
+	file, _ := loadPlanFields()
+	return file.Labels.Title
+}
 
 // PlanBlueprintFields returns the declared fields a plan stub must carry, and the
 // load error when the catalogue is unreadable.
 func PlanBlueprintFields() ([]PlanField, error) {
-	fields, err := loadPlanFields()
-	return append([]PlanField(nil), fields...), err
+	file, err := loadPlanFields()
+	return append([]PlanField(nil), file.Fields...), err
 }
 
 // planBlueprintField returns the declared field for key.
 func planBlueprintField(key string) (PlanField, bool) {
-	fields, err := loadPlanFields()
+	file, err := loadPlanFields()
 	if err != nil {
 		return PlanField{}, false
 	}
-	for _, f := range fields {
+	for _, f := range file.Fields {
 		if f.Key == key {
 			return f, true
 		}

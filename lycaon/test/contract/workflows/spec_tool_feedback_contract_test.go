@@ -57,7 +57,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 	stubInvalid := ""
 	stubComplete := "---\ntitle: Ship it\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n\n## Plan breaking changes\n\nnone\n\n## Approach\n\nship it\n"
 	scopeBreaking := stubComplete
-	expandPlan := scopeBreaking + "\n\n## Plan review depth\n\ndual\n\n<!-- lycaon:tasks\n[{\"id\":\"t1\",\"title\":\"Ship\"}]\n-->"
+	expandPlan := scopeBreaking + "\n\n<!-- lycaon:tasks\n[{\"id\":\"t1\",\"title\":\"Ship\"}]\n-->"
 	stubMissingScope := "---\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan breaking changes\n\nnone\n"
 	stubMissingBreaking := "---\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n"
 	allowed := []string{"plan-writer", "repo-researcher", "plan-reviewer", "implementer"}
@@ -65,30 +65,30 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 	scenarios := []specRejectScenario{
 		{
 			name: "delegation forbidden smoke", tool: "plan_from_blueprint", plan: stubComplete,
-			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "1",
+			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "5",
 		},
 		{
 			name: "state forbidden", tool: toolcontract.ToolStateStart, plan: stubComplete,
-			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "6",
+			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "5",
 		},
 		{
-			name: "stub required plan writer", tool: "task", args: map[string]any{"agent_type": "plan-writer"},
+			name: "stub required critic", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: stubInvalid, wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
 		{
 			name: "implementer forbidden", tool: "task", args: map[string]any{"agent_type": "implementer"},
-			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "6",
+			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "5",
 		},
 		{
 			name: "handoff not ready", tool: toolcontract.ToolHandoffReserve, plan: scopeBreaking,
-			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "6",
+			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "5",
 		},
 		{
-			name: "scope required", tool: "task", args: map[string]any{"agent_type": "repo-researcher"},
+			name: "scope required", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: stubMissingScope, wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
 		{
-			name: "breaking required", tool: "task", args: map[string]any{"agent_type": "repo-researcher"},
+			name: "breaking required", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
 			plan: stubMissingBreaking, wantCode: "SPEC_POSTURE_STUB_REQUIRED", wantPhase: "1",
 		},
 		{
@@ -102,7 +102,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 		},
 		{
 			name: "not approved handoff", tool: toolcontract.ToolHandoffReserve, plan: expandPlan, phase: "approve",
-			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "6",
+			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "5",
 		},
 		{
 			name: "phase skipped research", tool: "task", args: map[string]any{"agent_type": "repo-researcher"},
@@ -144,7 +144,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			if !ok || refusal.Copy == nil {
 				t.Fatalf("host denial did not resolve through OAR: %v", rejected)
 			}
-			block, err := formatter.FormatBlock(ctx, "spec-session", sc.tool, specOutcomeView{out: *out}, progress, refusal.Copy)
+			block, err := formatter.FormatBlock(ctx, "spec-session", sc.tool, *out, progress, refusal.Copy)
 			contractcheck.FailErr(t, "formatter.FormatBlock failed", err)
 			if parsed := contractcheck.HostRejectCode(block); parsed != sc.wantCode {
 				t.Fatalf("HostRejectCode = %q want %q", parsed, sc.wantCode)
@@ -192,18 +192,6 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 		})
 	}
 }
-
-type specOutcomeView struct {
-	out rules.RuleOutcome
-}
-
-func (v specOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.out.RejectCode.String()) }
-func (v specOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.out.PhaseRequired) }
-func (v specOutcomeView) GetPhaseRequiredName() string {
-	return strings.TrimSpace(v.out.PhaseRequiredName)
-}
-func (v specOutcomeView) GetMinRequired() string { return strings.TrimSpace(v.out.MinRequired) }
-func (v specOutcomeView) GetMaxPlaybook() string { return strings.TrimSpace(v.out.MaxPlaybook) }
 
 func phaseTestBlockPlane(t *testing.T) *toolfeedback.BlockPlane {
 	t.Helper()

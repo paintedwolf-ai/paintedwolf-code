@@ -108,11 +108,8 @@ var planMilestoneComplete = map[string]func(planMilestoneInput) bool{
 	"stub":     func(in planMilestoneInput) bool { return conditions.PlanStubValidText(in.text) },
 	"research": researchMilestoneComplete,
 	"expand":   func(planMilestoneInput) bool { return true },
-	"review_depth": func(in planMilestoneInput) bool {
-		return !conditions.PlanReviewDepth.Missing(in.text)
-	},
-	"critics": func(in planMilestoneInput) bool { return in.skipped || in.snap.CriticDispatches >= 2 },
-	"handoff": func(planMilestoneInput) bool { return true },
+	"critics":  func(in planMilestoneInput) bool { return in.skipped || in.snap.CriticDispatches >= 2 },
+	"handoff":  func(planMilestoneInput) bool { return true },
 }
 
 func researchMilestoneComplete(in planMilestoneInput) bool {

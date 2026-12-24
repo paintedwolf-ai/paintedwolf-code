@@ -293,7 +293,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.SourceVersionNoPredecessor.String():           "source_version_no_predecessor",
 	policycode.SpecPosturePhaseSkipped.String():              "posture_phase_skipped",
 	policycode.SpecPostureResearchRequired.String():          "posture_research_required",
-	policycode.SpecPostureReviewDepthRequired.String():       "posture_review_depth_required",
 	policycode.StructuralApplyFailed.String():                "resource_limit",
 	policycode.StructuralLangUnknown.String():                "unknown_target",
 	policycode.StructuralPatternInvalid.String():             "pattern_invalid",

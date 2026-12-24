@@ -6,40 +6,41 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/rules"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 var planRejections = []invariants.Invariant{{
-	// A posture rule that a change to the plan can lift names what to write:
-	// a plan that gains exactly what the rejection names no longer matches.
-	Name:    "plan-rejections-name-what-lifts-them",
-	Anchors: []invariants.Anchor{invariants.Func("internal/conditions", "RenderPlanCopy"), invariants.Func("internal/rules", "MatchWhen")},
+	// The rules of a phase decide together. Every call that a phase's surface
+	// offers is followed the way a refusal says: the plan gains what the text
+	// names, or the milestone it names completes. Work that was asked for ends in
+	// an accepted call, and an agent the phase itself asks for is accepted at once.
+	Name:    "plan-rejections-lead-to-an-accepted-call",
+	Anchors: []invariants.Anchor{invariants.Func("internal/rules", "NewPostureRuleEngine"), invariants.Func("internal/conditions", "RenderPlanCopy")},
 	Check: func(r *invariants.Run) {
-		plans, lifted := samplePlans(r), 0
-		complete := planWith(r, planElements())
-		eachPlanRule(r, plans, func(name string, rule rules.RuleEntry, matches func(string) bool) {
-			if matches(complete.text) {
-				return
+		reg, err := workflowdef.RegistryFromDirs("")
+		r.Must(err)
+		followed, asked := 0, 0
+		for key, m := range reg.All() {
+			if m.InitialPosture == "" {
+				continue
 			}
-			text := rule.Then.Deny.Message + "\n" + rule.Then.Deny.MinRequired
-			for _, start := range plans {
-				if !matches(start.text) {
-					continue
-				}
-				lifted++
-				carried := slices.Clone(start.elements)
-				for _, element := range planElements() {
-					if strings.Contains(text, element) && !slices.Contains(carried, element) {
-						carried = append(carried, element)
+			w := newPlanWalk(r, m)
+			for _, start := range w.phaseStarts() {
+				for _, call := range w.calls(start) {
+					if call.asked {
+						asked++
+					}
+					steps, problem := w.follow(start, call)
+					followed += steps
+					if problem != "" {
+						r.Report("%s phase %s, %s, plan %q: %s", key, start.phase.ID, call, start.plan.elements, problem)
 					}
 				}
-				if matches(planWith(r, carried).text) {
-					r.Report("%s rule %s still rejects a plan that carries %q and what its text names: %q", name, rule.ID, start.elements, rule.Then.Deny.Message)
-					break
-				}
 			}
-		})
-		r.Expect(lifted, "rejections that a change to the plan lifts")
+		}
+		r.Expect(asked, "calls that a phase asks for")
+		r.Expect(followed, "refusals that work lifts")
 	},
 }, {
 	// Conditions over one plan that exclude each other leave a rule that never
@@ -65,9 +66,7 @@ type samplePlan struct {
 }
 
 // planElements is everything the host reads from a plan, as copy names it.
-func planElements() []string {
-	return append(conditions.PlanStubRequiredLabels(), conditions.PlanReviewDepth.Heading)
-}
+func planElements() []string { return conditions.PlanStubRequiredLabels() }
 
 func planFields(r *invariants.Run) []conditions.PlanField {
 	fields, err := conditions.PlanBlueprintFields()
@@ -90,7 +89,7 @@ func planWithValues(r *invariants.Run, elements []string, values map[string]stri
 		switch {
 		case strings.HasPrefix(element, "## "):
 			body.WriteString(element + "\n\ntext\n\n")
-		case element == conditions.PlanStubTitleLabel:
+		case element == conditions.PlanStubTitleLabel():
 			front.WriteString("title: Ship it\n")
 		default:
 			i := slices.IndexFunc(planFields(r), func(f conditions.PlanField) bool { return f.Prompt() == element })

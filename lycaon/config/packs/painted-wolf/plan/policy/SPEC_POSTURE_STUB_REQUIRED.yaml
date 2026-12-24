@@ -11,12 +11,12 @@ x-paintedwolf-audience:
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
 x-paintedwolf-families: [host_block, spec_posture]
-message: Phase 1 plan stub required before starting a worker
-what: Phase 1 plan stub required before starting a worker
-cause: Phase 1 plan stub required before starting a worker
-why: Workers read the plan from the blueprint
+message: Phase 1 plan stub required before starting a critic
+what: Phase 1 plan stub required before starting a critic
+cause: Phase 1 plan stub required before starting a critic
+why: Critics review the plan in the blueprint
 fix: Write the blueprint the required action describes, using an offered blueprint-writing route
-instead: Complete the Phase 1 blueprint stub before starting research workers
+instead: Research workers can start before the stub is complete
 x-paintedwolf-scenarios:
   - id: default
     vars:
