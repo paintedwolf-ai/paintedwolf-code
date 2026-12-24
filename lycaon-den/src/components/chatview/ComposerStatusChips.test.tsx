@@ -59,7 +59,7 @@ const approvalsDoc = (posture: ApprovalConfigResponse["approval_posture"]): Appr
 const policyDoc: ModelPolicy = {
   coordinator: { provider_id: "provider", model: "vendor/coordinator-1" },
   lite: { provider_id: "provider", model: "lite-1" },
-  agent_pool: { selection: "round_robin", models: [] },
+  lists_version: "v1", agent_pool: { selection: "round_robin", models: [] },
 };
 
 const limitsDoc: SettingsLimitsResponse = {

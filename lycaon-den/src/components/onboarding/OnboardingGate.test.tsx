@@ -73,7 +73,7 @@ const normalProvider = includedProvider({state: "idle", recovery_action: "none",
 const policyWithDefault: ModelPolicy = {
   coordinator: { provider_id: "local", model: "llama3.1" },
   lite: { provider_id: "", model: "" },
-  agent_pool: {
+  lists_version: "v1", agent_pool: {
     selection: "first",
     models: [{ provider_id: "local", model: "llama3.1" }],
   },
@@ -270,7 +270,7 @@ describe("Setup navigation and accessibility", () => {
       modelPolicy: {
         coordinator: { provider_id: "", model: "" },
         lite: { provider_id: "", model: "" },
-        agent_pool: { selection: "first", models: [] },
+        lists_version: "v1", agent_pool: { selection: "first", models: [] },
       },
     });
     const { getByTestId, container } = render(() => (

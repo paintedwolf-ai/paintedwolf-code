@@ -22,7 +22,7 @@ describe("scoped settings projections", () => {
     const policy = (model: string): ModelPolicy => ({
       coordinator: { provider_id: "local", model },
       lite: { provider_id: "local", model },
-      agent_pool: { selection: "round_robin", models: [] },
+      lists_version: "v1", agent_pool: { selection: "round_robin", models: [] },
     });
     const policies = vi.fn();
     const pricing = vi.fn();
@@ -71,7 +71,7 @@ describe("scoped settings projections", () => {
     const client = {};
     const policy = (model: string): ModelPolicy => ({
       coordinator: { provider_id: "local", model }, lite: { provider_id: "local", model },
-      agent_pool: { selection: "round_robin", models: [] },
+      lists_version: "v1", agent_pool: { selection: "round_robin", models: [] },
     });
     await Promise.all([
       a.load(client, "providers", async () => ({ modelPolicy: policy("a"), providers: [] })),
@@ -91,7 +91,7 @@ describe("scoped settings projections", () => {
     const modelPolicy: ModelPolicy = {
       coordinator: { provider_id: "local", model: "current" },
       lite: { provider_id: "local", model: "current" },
-      agent_pool: { selection: "round_robin", models: [] },
+      lists_version: "v1", agent_pool: { selection: "round_robin", models: [] },
     };
     await store.load({}, "providers", async () => ({ providers: [], modelPolicy }));
     finish({ providers: [], modelPolicy: { ...modelPolicy, coordinator: { provider_id: "local", model: "obsolete" } } });
@@ -109,7 +109,7 @@ describe("settings invalidation", () => {
     const getModelPolicySettings = vi.fn().mockResolvedValue({
       coordinator: { provider_id: "openai", model: "gpt-4o" },
       lite: { provider_id: "openai", model: "gpt-4o-mini" },
-      agent_pool: { selection: "round_robin", models: [] },
+      lists_version: "v1", agent_pool: { selection: "round_robin", models: [] },
     });
 
     const scheduler = createSettingsInvalidationScheduler(
@@ -268,7 +268,7 @@ describe("setModelPolicy", () => {
     const withTwoWorkers: ModelPolicy = {
       coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
       lite: { provider_id: "openai", model: "gpt-4o-mini" },
-      agent_pool: {
+      lists_version: "v1", agent_pool: {
         selection: "round_robin",
         models: [
           { provider_id: "openai", model: "gpt-4o-mini" },
@@ -282,7 +282,7 @@ describe("setModelPolicy", () => {
     const withOneWorker: ModelPolicy = {
       coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
       lite: { provider_id: "ollama", model: "llama3.1" },
-      agent_pool: {
+      lists_version: "v1", agent_pool: {
         selection: "round_robin",
         models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
       },
@@ -353,7 +353,7 @@ describe("effective model policy", () => {
   const policy = (model: string): ModelPolicy => ({
     coordinator: { provider_id: "local", model },
     lite: { provider_id: "local", model },
-    agent_pool: { selection: "first", models: [] },
+    lists_version: "v1", agent_pool: { selection: "first", models: [] },
   });
   it("keeps resolved defaults separate and discards them on overlay updates", () => {
     const store = createSettingsStore();

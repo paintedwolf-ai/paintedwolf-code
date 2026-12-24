@@ -24,7 +24,7 @@ describe("settings-actions MSW", () => {
       operationHandler("getModelPolicySettings", () => ({
         coordinator: { provider_id: "openai", model: "gpt-4o" },
         lite: { provider_id: "openai", model: "gpt-4o" },
-        agent_pool: {
+        lists_version: "v1", agent_pool: {
           selection: "round_robin" as const,
           models: [{ provider_id: "openai", model: "gpt-4o" }],
         },

@@ -6,7 +6,7 @@ import { ThinkingOverridesPanel } from "./ThinkingOverridesPanel.tsx";
 import { assertNamedControl } from "../../test/controls.ts";
 
 const ref = { provider_id: "provider", model: "model" };
-const policy: ModelPolicy = { coordinator: ref, lite: ref, agent_pool: { selection: "first", models: [] } };
+const policy: ModelPolicy = { coordinator: ref, lite: ref, lists_version: "v1", agent_pool: { selection: "first", models: [] } };
 
 describe("thinking section opt-in", () => {
   it("hides the whole section until enabled without writing a policy", () => {

@@ -102,7 +102,7 @@ const providersWithLocal: ProviderMeta[] = [
 const policy: ModelPolicy = {
   coordinator: { provider_id: "openai", model: "gpt-4o" },
   lite: { provider_id: "openai", model: "gpt-4o-mini" },
-  agent_pool: {
+  lists_version: "v1", agent_pool: {
     selection: "round_robin",
     models: [
       { provider_id: "openai", model: "gpt-4o" },
@@ -659,7 +659,7 @@ describe("models-editor-model", () => {
     const mixed: ModelPolicy = {
       coordinator: { provider_id: "openai", model: "gpt-4o" },
       lite: { provider_id: "fireworks", model: "accounts/fireworks/models/llama-v3p1-70b-instruct" },
-      agent_pool: {
+      lists_version: "v1", agent_pool: {
         selection: "round_robin",
         models: [
           { provider_id: "openai", model: "gpt-4o" },
@@ -1256,21 +1256,21 @@ describe("default model patches", () => {
     const patch = assignmentPatch({
       coordinator: ref,
       lite: { provider_id: "", model: "" },
-      agent_pool: { selection: "first", models: [ref] },
+      lists_version: "v1", agent_pool: { selection: "first", models: [ref] },
     });
     expect(patch).toEqual({
       coordinator: ref,
       lite: null,
       agent_pool: { selection: "first", models: [ref] },
     });
-    expect(assignmentPatch({ agent_pool: { selection: "first", models: [] } }).coordinator).toBeNull();
+    expect(assignmentPatch({ lists_version: "v1", agent_pool: { selection: "first", models: [] } }).coordinator).toBeNull();
   });
 
   it("providerRemovalPatch omits unchanged slots", () => {
     const mixed: ModelPolicy = {
       coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
       lite: { provider_id: "ollama", model: "llama3.1" },
-      agent_pool: {
+      lists_version: "v1", agent_pool: {
         selection: "round_robin",
         models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
       },
@@ -1305,7 +1305,7 @@ describe("summarizer model (settings)", () => {
 
 describe("--- inherit / unset slots", () => {
   const emptyPolicy: ModelPolicy = {
-    agent_pool: { selection: "first", models: [] },
+    lists_version: "v1", agent_pool: { selection: "first", models: [] },
   };
 
   it("labels empty refs as ---", () => {
@@ -1333,7 +1333,7 @@ describe("--- inherit / unset slots", () => {
     const withDefault: ModelPolicy = {
       coordinator: { provider_id: "openai", model: "gpt-4o" },
       lite: { provider_id: "", model: "" },
-      agent_pool: {
+      lists_version: "v1", agent_pool: {
         selection: "first",
         models: [{ provider_id: "openai", model: "gpt-4o" }],
       },

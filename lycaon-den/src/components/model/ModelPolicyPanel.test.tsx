@@ -11,7 +11,7 @@ it.each([0, 1])("preserves an open pool picker across an acknowledged policy ref
   const initial: ModelPolicy = {
     coordinator: { provider_id: "test", model: "old" },
     lite: { provider_id: "test", model: "old" },
-    agent_pool: { selection: "random", models: [{ provider_id: "test", model: "old" }, { provider_id: "", model: "" }] },
+    lists_version: "v1", agent_pool: { selection: "random", models: [{ provider_id: "test", model: "old" }, { provider_id: "", model: "" }] },
   };
   const [policy, setPolicy] = createSignal(initial);
   const change = vi.fn<(value: ModelPolicy) => void>();
