@@ -16,7 +16,7 @@ import {
   sourceSaveErrorMessage,
 } from "../../components/source/editor/source-editor-model.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { applyFilesBufferSaved } from "./project-files-buffer-io.ts";
+import { applyFilesBufferEditorDocument, clearFilesBufferCloseError } from "./project-files-buffer-io.ts";
 import { markFilesBufferCheckoutUnavailable, projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
 import { flushFilesDraftSyncFor } from "./files-draft-sync.ts";
 import type { FileBufferKey } from "../components/project-files-model.ts";
@@ -29,9 +29,11 @@ import {
   runEditorDocumentOperation,
 } from "./editor-document.ts";
 
+const SAVED_FILE_CHANGED_MESSAGE = "The file changed on disk right after it was saved. Compare both versions.";
+
 type ProjectFileDocumentSaveResult =
   | { status: "clean"; buffer: FileBuffer }
-  | { status: "saved"; buffer: FileBuffer; sha256: string }
+  | { status: "saved"; buffer: FileBuffer }
   | { status: "unavailable"; message: string }
   | { status: "conflict"; message: string }
   | { status: "error"; message: string };
@@ -100,7 +102,6 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
   // Exact edits, so every untouched character keeps its author.
   const hygiene = saveHygieneChanges(replica.history.state.doc, buffer.eol, buffer.editorConfig);
   const eol = hygiene.eol;
-  const editRevision = buffer.editRevision;
   let releaseDelivery: (() => void) | undefined;
   try {
     const documentId = buffer.documentId;
@@ -111,7 +112,7 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
       ...replica.authorship,
       client_id: clientIdentity(), expected_revision: 0, operation_id: crypto.randomUUID(),
     } }, args.sessionId));
-    const response = await runEditorDocumentOperation(documentId, async () => {
+    const document = await runEditorDocumentOperation(documentId, async () => {
       await publishEditorDocumentDraft(args.projectId, { ...buffer, eol, mixedEol: false });
       receiveEditorDocument((await resumeDocumentCommands(args.client, replica.accepted)).document);
       let saved: EditorDocument;
@@ -124,19 +125,10 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
         if (replica.accepted.diverged) throw error;
         saved = await save();
       }
-      receiveEditorDocument(saved);
-      return saved;
+      return receiveEditorDocument(saved);
     });
-    applyFilesBufferSaved(args.projectId, args.key, {
-      content: replica.baseText,
-      sha256: response.base_sha256,
-      sizeBytes: response.size_bytes,
-      eol,
-      editRevision,
-      fileId: response.file_id,
-      documentId: response.id,
-      documentRevision: response.revision,
-    });
+    if (document) applyFilesBufferEditorDocument(args.projectId, args.key, document);
+    clearFilesBufferCloseError(args.projectId, args.key);
     if (isFormatConfigPath(args.projectId, buffer.path)) {
       await refreshOpenFormatSettings({
         client: args.client,
@@ -146,12 +138,8 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
         sessionId: args.sessionId,
       });
     }
-    const saved = projectFilesState(args.projectId).byKey[args.key];
-    return {
-      status: "saved",
-      buffer: saved ?? buffer,
-      sha256: response.base_sha256,
-    };
+    if (document?.diverged) return { status: "conflict", message: SAVED_FILE_CHANGED_MESSAGE };
+    return { status: "saved", buffer: projectFilesState(args.projectId).byKey[args.key] ?? buffer };
   } catch (error: unknown) {
     const message = sourceSaveErrorMessage(error);
     if (error instanceof LycaonApiError && isApiErrorCodeWorktreeMissing(error.code)) {

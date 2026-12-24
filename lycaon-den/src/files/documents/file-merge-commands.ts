@@ -7,7 +7,7 @@ import { isSourceWriteConflict, sourceSaveErrorMessage } from "../../components/
 import type { BufferMergeModel } from "../documents/buffer-merge.ts";
 import { resolveEditorConflict, editorReplica } from "../documents/editor-document.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
-import { applyFilesBufferSaved } from "../documents/project-files-buffer-io.ts";
+import { applyFilesBufferEditorDocument, clearFilesBufferCloseError } from "../documents/project-files-buffer-io.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
 import { dropFilesEditorHandlers } from "../editor/files-editor-host.ts";
 import type { FilesScope } from "../components/files-scope.ts";
@@ -66,22 +66,12 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       return;
     }
     flushFilesDraftSyncFor(projectId(), key);
-    const eol = buf.eol;
-    const editRevision = buf.editRevision;
     setMergeApplying(true);
     setMergeNote(null);
     try {
-      const res = await resolveEditorConflict(projectId(), buf, payload.content, payload.baseSha256, payload.documentRevision);
-      applyFilesBufferSaved(projectId(), key, {
-        content: payload.content,
-        sha256: res.base_sha256,
-        sizeBytes: res.size_bytes,
-        eol,
-        editRevision,
-        fileId: res.file_id,
-        documentId: res.id,
-        documentRevision: res.revision,
-      });
+      const document = await resolveEditorConflict(projectId(), buf, payload.content, payload.baseSha256, payload.documentRevision);
+      if (document) applyFilesBufferEditorDocument(projectId(), key, document);
+      clearFilesBufferCloseError(projectId(), key);
       void refreshScopeMarks();
       setMergeModel(null);
       dropFilesEditorHandlers(projectId(), key);

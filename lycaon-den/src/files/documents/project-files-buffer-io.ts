@@ -123,21 +123,6 @@ export function finishFilesBufferLoad(projectId: string, key: FileBufferKey): vo
   });
 }
 
-/** A background read cannot replace a newer edit or a reopened buffer. */
-export function applyFilesBufferRefresh(
-  projectId: string, key: FileBufferKey, expectedBuffer: FileBuffer,
-  expectedRevision: number, res: ProjectSourceReadResponse,
-): boolean {
-  flushFilesDraftSyncFor(projectId, key);
-  const current = projectFilesState(projectId).byKey[key];
-  if (
-    current !== expectedBuffer || current.dirty || filesBufferNeedsBody(current) ||
-    current.editRevision !== expectedRevision
-  ) return false;
-  applyFilesBufferLoad(projectId, key, res);
-  return true;
-}
-
 export function applyFilesBufferLoad(
   projectId: string, key: FileBufferKey, res: ProjectSourceReadResponse, document?: LoadedDocumentText,
 ): FileBufferKey {
@@ -407,37 +392,11 @@ export function markFilesBufferTyping(projectId: string, key: FileBufferKey): vo
   });
 }
 
-export function applyFilesBufferSaved(
-  projectId: string, key: FileBufferKey,
-  saved: {
-    content: string; sha256: string; sizeBytes: number; eol: EolKind;
-    editRevision: number; fileId: string; documentId: string; documentRevision: number;
-  },
-): void {
-  flushFilesDraftSyncFor(projectId, key);
+/** A tab restored after a failed close is an ordinary tab again once its text is published. */
+export function clearFilesBufferCloseError(projectId: string, key: FileBufferKey): void {
   setFilesStore(projectId, (state) => {
     const buf = state.byKey[key];
-    if (!buf || (buf.documentRevision != null && saved.documentRevision < buf.documentRevision)) return;
-    const unchangedSinceSave = buf.editRevision === saved.editRevision;
-    if (buf.content.state === "source") buf.content = { ...buf.content, base: saved.content };
-    buf.baseEol = saved.eol;
-    buf.baseMixedEol = false;
-    if (unchangedSinceSave) {
-      if (buf.content.state === "source") buf.content = { ...buf.content, text: saved.content };
-      buf.eol = saved.eol;
-      buf.mixedEol = false;
-    }
-    buf.baseSha256 = saved.sha256;
-    buf.fileId = saved.fileId;
-    buf.documentId = saved.documentId;
-    buf.documentRevision = saved.documentRevision;
-    buf.sizeBytes = saved.sizeBytes;
-    buf.dirty = editorReplica(buf.documentId)?.dirty ?? bufferIsDirty(buf);
-    buf.diverged = false;
-    // Saving settles the retained agent edit.
-    buf.heldAgentVersionId = null;
-    buf.closeError = null;
-    if (buf.preview) buf.preview = false;
+    if (buf) buf.closeError = null;
   });
 }
 
@@ -454,9 +413,6 @@ export function discardFilesBufferDraft(projectId: string, key: FileBufferKey): 
     buf.mixedEol = buf.baseMixedEol;
     if (changed) buf.editRevision += 1;
     buf.dirty = bufferIsDirty(buf);
-    buf.diverged = false;
-    // History retains the discarded agent edit.
-    buf.heldAgentVersionId = null;
   });
 }
 
