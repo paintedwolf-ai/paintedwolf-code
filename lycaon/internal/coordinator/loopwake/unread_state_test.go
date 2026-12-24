@@ -72,7 +72,8 @@ func TestWakesOutlastAStoreThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// State that only a repair can make readable is reported once, does not keep the session busy, and its wakes arrive after the repair.
+// State that only a repair can make readable is reported once and does not keep the session busy. Its
+// wakes arrive after the repair.
 func TestStateThatNeedsRepairIsReportedOnceAndKeepsItsWakes(t *testing.T) {
 	var number int
 	for name, cause := range map[string]error{
