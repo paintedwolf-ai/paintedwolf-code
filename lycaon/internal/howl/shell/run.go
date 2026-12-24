@@ -171,6 +171,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.executeAttach(ctx, d.attach)
 		case stmtMetadata:
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
+		case stmtEmpty, stmtSQL:
 		}
 		p, err := s.compile(text, toks)
 		if err != nil {

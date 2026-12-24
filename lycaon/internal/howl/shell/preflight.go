@@ -187,6 +187,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 		// A valid ATTACH or DETACH changes the attached schemas and cannot be
 		// planned without opening them; later statements ask when they run.
 		return errPreflightStop
+	case stmtSQL:
 	}
 	var p *admit.Plan
 	err = sqlconn.MeterWithClock(ctx, f.s.store.c, sqlconn.StatementDeadline, f.s.deadlineAfter, func(context.Context) (err error) {
