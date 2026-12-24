@@ -27,6 +27,7 @@ components:
         - provider_unreachable
         - session_preparation_failed
         - session_spend_ceiling_reached
+        - settings_file_unreadable
         - thinking_override_unavailable
         - turn_closeout_tool_call
         - turn_settlement_pending

@@ -2,8 +2,8 @@ package workeroutcomes
 
 import (
 	"context"
-	"log/slog"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"

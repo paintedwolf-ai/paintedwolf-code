@@ -2171,6 +2171,7 @@ export const NOTICE_CODE = {
   PROVIDER_UNREACHABLE: "provider_unreachable",
   SESSION_PREPARATION_FAILED: "session_preparation_failed",
   SESSION_SPEND_CEILING_REACHED: "session_spend_ceiling_reached",
+  SETTINGS_FILE_UNREADABLE: "settings_file_unreadable",
   THINKING_OVERRIDE_UNAVAILABLE: "thinking_override_unavailable",
   TURN_CLOSEOUT_TOOL_CALL: "turn_closeout_tool_call",
   TURN_SETTLEMENT_PENDING: "turn_settlement_pending",

@@ -3,8 +3,6 @@
 package api
 
 const (
-	NoticeCodeSettingsFileUnreadable NoticeCode = "settings_file_unreadable"
-	NoticeCodeSettingsChanged NoticeCode = "settings_changed"
 	NoticeCodeAttachmentScannedNoText      NoticeCode = "attachment_scanned_no_text"
 	NoticeCodeCoordinatorNotContinued      NoticeCode = "coordinator_not_continued"
 	NoticeCodeGroundingEscalated           NoticeCode = "grounding_escalated"
@@ -28,6 +26,7 @@ const (
 	NoticeCodeProviderUnreachable          NoticeCode = "provider_unreachable"
 	NoticeCodeSessionPreparationFailed     NoticeCode = "session_preparation_failed"
 	NoticeCodeSessionSpendCeilingReached   NoticeCode = "session_spend_ceiling_reached"
+	NoticeCodeSettingsFileUnreadable       NoticeCode = "settings_file_unreadable"
 	NoticeCodeThinkingOverrideUnavailable  NoticeCode = "thinking_override_unavailable"
 	NoticeCodeTurnCloseoutToolCall         NoticeCode = "turn_closeout_tool_call"
 	NoticeCodeTurnSettlementPending        NoticeCode = "turn_settlement_pending"
