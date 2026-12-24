@@ -73,15 +73,16 @@ func workFor(agent, status string) []api.ToolCall {
 	}
 }
 
-// withoutHandles leaves out the names that a round gives its observations.
-func withoutHandles(g *api.CitationGrounding) api.CitationGrounding {
+// sameForBothRounds leaves out what an observation takes from its own round: its
+// handle, and the excerpt with the ID of its program.
+func sameForBothRounds(g *api.CitationGrounding) api.CitationGrounding {
 	if g == nil {
 		return api.CitationGrounding{}
 	}
 	out := *g
 	out.EvidenceRecords = slices.Clone(g.EvidenceRecords)
 	for i := range out.EvidenceRecords {
-		out.EvidenceRecords[i].Handle = ""
+		out.EvidenceRecords[i].Handle, out.EvidenceRecords[i].Excerpt = "", ""
 	}
 	return out
 }
@@ -105,7 +106,7 @@ func TestADeliveredRowIsTheToolsResult(t *testing.T) {
 				f.drain()
 
 				byTool, byRow := f.settledReport(tool), f.settledReport(row)
-				if byTool.Status != byRow.Status || !reflect.DeepEqual(byTool.CompletionReport, byRow.CompletionReport) || !reflect.DeepEqual(withoutHandles(byTool.Grounding), withoutHandles(byRow.Grounding)) {
+				if byTool.Status != byRow.Status || !reflect.DeepEqual(byTool.CompletionReport, byRow.CompletionReport) || !reflect.DeepEqual(sameForBothRounds(byTool.Grounding), sameForBothRounds(byRow.Grounding)) {
 					t.Errorf("tool delivered %s %+v %+v\nrow delivered  %s %+v %+v", byTool.Status, byTool.CompletionReport, byTool.Grounding, byRow.Status, byRow.CompletionReport, byRow.Grounding)
 				}
 				if byRow.CompletionReport == nil || byRow.CompletionReport.Brief != "Read main" {
@@ -170,9 +171,9 @@ func TestARefusedDeliveryLeavesTheRoundOpen(t *testing.T) {
 		t.Fatalf("the round made %d calls", len(results))
 	}
 	results = results[1:]
-	for i, code := range []string{policycode.CompleteLegStatusRequired.String(), policycode.ToolArgsInvalid.String()} {
-		if !strings.Contains(results[i].Content, code) {
-			t.Errorf("refusal %d does not carry %s: %s", i+1, code, results[i].Content)
+	for i, column := range []string{"leg_status", "findings"} {
+		if got := results[i].Content; !strings.Contains(got, policycode.ToolArgsInvalid.String()) || !strings.Contains(got, column) {
+			t.Errorf("refusal %d does not name %s: %s", i+1, column, got)
 		}
 	}
 }
