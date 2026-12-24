@@ -72,10 +72,14 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 	slog.WarnContext(ctx, "project promotion deferred", "project_id", projectID, "err", err)
 }
 
-// executeDraftPromote runs the promotion of a quiescent project. An error that
-// left no recovery code of its own marks the promotion interrupted.
+// executeDraftPromote runs the promotion of a quiescent project, or leaves it to
+// run once the project is free. An error that left no recovery code of its own
+// marks the promotion interrupted.
 func (s *Promotion) executeDraftPromote(ctx context.Context, id, destPath string, initGit bool) (_ *project.Project, err error) {
-	if gateErr := s.MutationGate.BeginMutation(id); gateErr != nil {
+	later := func() {
+		s.background.Go(ctx, func(ctx context.Context) { s.TryRunPromotion(ctx, id) })
+	}
+	if gateErr := s.MutationGate.BeginMutationOrLater(id, later); gateErr != nil {
 		return nil, gateErr
 	}
 	defer s.MutationGate.EndMutation(id)
