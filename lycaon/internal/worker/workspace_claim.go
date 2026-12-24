@@ -37,6 +37,9 @@ type WorkerWorkspaceManager interface {
 	CheckpointCoordinator() (*recovery.Coordinator, error)
 	RebuildWorkerWorkspace(ctx context.Context, branchRoot string, restore func(ctx context.Context, layout workspace.SandboxLayout, branchRoot string) error) (workspace.SandboxLayout, error)
 	DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error
+	CheckpointBranchRebuilder
+	StoppedBranchReleaser
+	SpaceReserve
 }
 
 // ProjectStore loads project metadata for worker sandbox provisioning.
@@ -148,15 +151,13 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 			}
 			if !workspace.BranchTreePresent(root) {
-				if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
-					if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
-						return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, err)
-					}
-					if rebuilt, rErr := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID); rErr != nil {
-						return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, rErr)
-					} else if !rebuilt {
-						return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, ErrWorkerBranchGone)
-					}
+				if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
+					return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, err)
+				}
+				if rebuilt, rErr := ws.RebuildRecoveredBranch(ctx, root, task.ID); rErr != nil {
+					return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, rErr)
+				} else if !rebuilt {
+					return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, ErrWorkerBranchGone)
 				}
 			}
 			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
