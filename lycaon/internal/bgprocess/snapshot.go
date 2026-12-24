@@ -457,6 +457,29 @@ func (r *Registry) LookupByLineage(lineageID string) (LineageJob, bool) {
 	return LineageJob{}, false
 }
 
+// RunsByLineage maps each launch of the session to the handle of the recorded
+// run it belongs to. A program's stage belongs to the program. Terminals have
+// no recorded run.
+func (r *Registry) RunsByLineage(sessionID string) map[string]string {
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	out := map[string]string{}
+	for _, proc := range r.jobs.sessions[sessionID] {
+		if proc.facts.Action == nil || proc.run.Handle == "" {
+			continue
+		}
+		if id := proc.facts.Action.LineageID(); id != "" {
+			out[id] = proc.run.Handle
+		}
+	}
+	for _, proc := range r.jobs.sessions[sessionID] {
+		for _, id := range proc.program.lineages {
+			out[id] = proc.run.Handle
+		}
+	}
+	return out
+}
+
 // CountLivePTYs returns the number of running pty-backed handles in a session.
 func (r *Registry) CountLivePTYs(sessionID string) int {
 	if r == nil {

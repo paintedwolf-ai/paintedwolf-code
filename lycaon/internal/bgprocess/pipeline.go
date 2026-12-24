@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -71,7 +72,7 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 			cancel:    cancel,
 		},
 		processIOState: processIOState{
-			buffer:     NewRingBuffer(r.ringBufferBytes),
+			buffer:     r.Output.newBuffer(sessionID),
 			originTool: strings.TrimSpace(spec.OriginTool),
 			toolCallID: strings.TrimSpace(spec.ToolCallID),
 		},
@@ -96,50 +97,20 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 		workDir = filepath.Clean(c)
 	}
 
-	r.jobs.mu.Lock()
-	if r.jobs.closed || r.jobs.drains[sessionID] != nil {
-		r.jobs.mu.Unlock()
-		cancel()
-		return "", ErrRegistryClosed
-	}
-	if _, ok := r.jobs.checkAdmissionLocked(proc.ProjectID, sessionID, proc.RootSessionID, workDir); !ok {
-		r.jobs.mu.Unlock()
-		cancel()
-		return "", ErrTeardownInProgress
-	}
-	r.jobs.pruneCompletedLocked(sessionID)
-	duplicates, awaited := r.jobs.runningConflictsLocked(sessionID, runKey)
-	if len(duplicates) > 0 {
-		r.jobs.mu.Unlock()
-		cancel()
-		return "", &StartConflict{Kind: ErrDuplicateRunning, Handles: duplicates}
-	}
-	if spec.Mode == JobModeAwaited && !spec.AllowConcurrent && len(awaited) > 0 {
-		r.jobs.mu.Unlock()
-		cancel()
-		return "", &StartConflict{Kind: ErrCommandInFlight, Handles: awaited}
-	}
-	// Awaited jobs begin invisible so a quick command does not flash a process card.
-	if proc.silent {
-		if r.jobs.countRunningAwaitedLocked(sessionID) >= r.jobs.maxAwaited {
-			err := r.jobs.awaitedCapacityErrorLocked(sessionID)
-			r.jobs.mu.Unlock()
-			cancel()
-			return "", err
+	err = r.admit(ctx, proc, workDir, false, func() error {
+		duplicates, awaited := r.jobs.runningConflictsLocked(sessionID, runKey)
+		if len(duplicates) > 0 {
+			return &StartConflict{Kind: ErrDuplicateRunning, Handles: duplicates}
 		}
-	} else if r.jobs.countRunningBackgroundLocked(sessionID) >= r.jobs.maxBackground {
-		err := r.jobs.backgroundCapacityErrorLocked(sessionID)
-		r.jobs.mu.Unlock()
+		if spec.Mode == JobModeAwaited && !spec.AllowConcurrent && len(awaited) > 0 {
+			return &StartConflict{Kind: ErrCommandInFlight, Handles: awaited}
+		}
+		return r.jobs.capacityRefusalLocked(proc)
+	})
+	if err != nil {
 		cancel()
 		return "", err
 	}
-	if r.jobs.sessions[sessionID] == nil {
-		r.jobs.sessions[sessionID] = make(map[string]*Process)
-	}
-	r.jobs.sessions[sessionID][handle] = proc
-	r.jobs.workDirs[handle] = workDir
-	r.jobs.mu.Unlock()
-
 	return r.launchAdmittedPipeline(ctx, runCtx, proc, spec, workDir)
 }
 
@@ -148,7 +119,7 @@ func (r *Registry) launchAdmittedPipeline(ctx, runCtx context.Context, proc *Pro
 	source, err := prepareJobStart(ctx, runCtx, req)
 	if err != nil {
 		proc.cancel()
-		return "", r.jobs.failStart(proc, err)
+		return "", r.failStart(ctx, proc, err)
 	}
 	stdout := streamWriter{proc: proc, stream: "stdout", publish: r.Output.publishStream}
 	stderr := streamWriter{proc: proc, stream: "stderr", publish: r.Output.publishStream}
@@ -170,7 +141,10 @@ func (r *Registry) launchAdmittedPipeline(ctx, runCtx context.Context, proc *Pro
 	}, stdout, stderr)
 	if err != nil {
 		proc.cancel()
-		return "", r.jobs.failStart(proc, err)
+		return "", r.failStart(ctx, proc, err)
+	}
+	if err := r.Output.runs.Running(ctx, proc.run); err != nil {
+		slog.ErrorContext(ctx, "record running process", "session_id", proc.SessionID, "handle", proc.Handle, "err", err)
 	}
 	r.jobs.mu.Lock()
 	proc.async = async
@@ -222,22 +196,23 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	}
 	res, runErr := proc.async.Wait()
 	failure := hostcmd.ExecFailureOf(runErr)
-	exitCode := -1
+	exitCode, exitSignal := -1, ""
 	settledProcesses := 0
 	finalStages := hostcmd.StagePlaceholders(stages)
 	if res != nil {
-		exitCode = res.ExitCode
+		exitCode, exitSignal = res.ExitCode, res.Signal
 		settledProcesses = res.SettledProcesses
 		finalStages = hostcmd.StageResultsFromRun(res.Stages)
 	}
 
+	r.Output.finishOutput(ctx, proc)
 	// Publish exit fields atomically for readers.
 	finishedAt := time.Now().UTC()
 	r.jobs.mu.Lock()
 	proc.Stages = finalStages
 	proc.running = false
 	proc.hasExit = true
-	proc.exitCode = exitCode
+	proc.exitCode, proc.exitSignal = exitCode, exitSignal
 	proc.settledProcesses = settledProcesses
 	proc.failure = failure
 	proc.finishedAt = finishedAt

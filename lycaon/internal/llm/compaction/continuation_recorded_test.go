@@ -50,7 +50,7 @@ func TestBaselineRecordsCoveredCommandAndReport(t *testing.T) {
 		api.Message{ID: "plain-4", Ord: 4, Role: api.MessageRoleAssistant, Content: "Ordinary assistant text."},
 		api.Message{ID: "current", Ord: 5, Role: api.MessageRoleUser, Content: "Continue.", ContextPinned: true},
 	)
-	_, report, err := c.Compact(recallTestCtx(t), SessionInfo{RecallAvailable: true}, ContextMessagesFromAPI(rows), 1)
+	_, report, err := c.Compact(recordsTestCtx(t), SessionInfo{}, ContextMessagesFromAPI(rows), 1)
 	testutil.FailErr(t, "failed synthesis falls back to recorded details", err)
 	record := report.Continuation
 	if record == nil || len(record.Summary.Facts) != 0 {
@@ -135,7 +135,7 @@ func TestContinuationSourcesUnifiedLineAndUniqueHandles(t *testing.T) {
 		},
 	}
 
-	rendered, err := RenderContinuation(recallTestCtx(t), record, true, 0)
+	rendered, err := RenderContinuation(recordsTestCtx(t), record, 0)
 	testutil.FailErr(t, "render unified continuation", err)
 	lines := strings.Split(rendered, "\n")
 
@@ -165,39 +165,39 @@ func TestContinuationSourcesUnifiedLineAndUniqueHandles(t *testing.T) {
 			t.Fatalf("handle %s appeared on %d lines, want 1:\n%s", h, handleLines[h], rendered)
 		}
 	}
-	for _, want := range []string{`"go test ./alpha"`, "0", "passed", "completed", `recall(query="handle:command#10")`} {
+	for _, want := range []string{`"go test ./alpha"`, "0", "passed", "completed"} {
 		if !strings.Contains(cmd1Line, want) {
 			t.Fatalf("cmd-1 line missing %q: %s", want, cmd1Line)
 		}
 	}
-	for _, want := range []string{`"go test ./beta"`, "2", "failed", "stopped", "EXIT_NONZERO", `recall(query="handle:command#11")`} {
+	for _, want := range []string{`"go test ./beta"`, "2", "failed", "stopped", "EXIT_NONZERO"} {
 		if !strings.Contains(cmd2Line, want) {
 			t.Fatalf("cmd-2 line missing %q: %s", want, cmd2Line)
 		}
 	}
-	for _, want := range []string{`"Alpha passed and beta failed."`, `recall(history={"through_ord":20,"message_id":"report-5","format":"record"})`} {
+	for _, want := range []string{`"Alpha passed and beta failed."`, "`report-5`"} {
 		if !strings.Contains(reportLine, want) {
 			t.Fatalf("report line missing %q: %s", want, reportLine)
 		}
 	}
-	if strings.Contains(reportLine, `query="handle:`) {
-		t.Fatalf("source with no handle invented a handle query call: %s", reportLine)
+	if !strings.Contains(rendered, recordQuery) {
+		t.Fatalf("a reader of the records got no query:\n%s", rendered)
 	}
 
-	// Without recall, no line carries a recall call and every line keeps its description.
-	withoutRecall, err := RenderContinuation(recallTestCtx(t), record, false, 0)
-	testutil.FailErr(t, "render without recall", err)
-	if strings.Contains(withoutRecall, "recall(") {
-		t.Fatalf("without recall must not render recall calls:\n%s", withoutRecall)
+	// A reader without the records gets no query, and every line keeps its description.
+	withoutRecords, err := RenderContinuation(otherToolCtx(t), record, 0)
+	testutil.FailErr(t, "render without records", err)
+	if strings.Contains(withoutRecords, recordQuery) {
+		t.Fatalf("a reader without records got a query:\n%s", withoutRecords)
 	}
 	for _, want := range []string{"`command#10`", `"go test ./alpha"`, "`command#11`", `"go test ./beta"`, `"Alpha passed and beta failed."`} {
-		if !strings.Contains(withoutRecall, want) {
-			t.Fatalf("without recall lost description %q:\n%s", want, withoutRecall)
+		if !strings.Contains(withoutRecords, want) {
+			t.Fatalf("a reader without records lost description %q:\n%s", want, withoutRecords)
 		}
 	}
 }
 
-func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
+func TestContinuationOmitsRecordReadsTheReaderCannotRun(t *testing.T) {
 	savingsCompactor(t, nil)
 	code0 := 0
 	record := &messageview.Continuation{
@@ -210,8 +210,8 @@ func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
 			Facts:     []messageview.ContinuationSummaryItem{{Text: "Inventory checks passed under Go 1.24."}},
 			Completed: []messageview.ContinuationSummaryItem{{Text: "Updated inventory balance check."}},
 			Reacquire: []messageview.ContinuationSummaryItem{
-				{Text: `Run recall(query="handle:command#10") before retrying the inventory check`},
-				{Text: `Run recall(history={"through_ord":12,"message_id":"report-5","format":"record"})`},
+				{Text: `Read command#10 back before retrying the inventory check`},
+				{Text: `Read the completion report in message report-5`},
 			},
 		},
 		Sources: []messageview.ContinuationSource{
@@ -225,10 +225,10 @@ func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
 		},
 	}
 
-	withoutRecall, err := RenderContinuation(recallTestCtx(t), messageview.CloneContinuation(record), false, 0)
-	testutil.FailErr(t, "render continuation without recall", err)
-	if strings.Contains(withoutRecall, "recall") {
-		t.Fatalf("no-recall render must suppress Reacquire entries and never mention recall:\n%s", withoutRecall)
+	withoutRecords, err := RenderContinuation(otherToolCtx(t), messageview.CloneContinuation(record), 0)
+	testutil.FailErr(t, "render continuation without records", err)
+	if strings.Contains(withoutRecords, "sqlite3") || strings.Contains(withoutRecords, record.Summary.Reacquire[0].Text) {
+		t.Fatalf("a reader without records was told to read them:\n%s", withoutRecords)
 	}
 	for _, want := range []string{
 		"- Inventory checks passed under Go 1.24.",
@@ -237,16 +237,16 @@ func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
 		`"go test ./inventory"`,
 		"passed",
 	} {
-		if !strings.Contains(withoutRecall, want) {
-			t.Fatalf("no-recall render lost expected content %q:\n%s", want, withoutRecall)
+		if !strings.Contains(withoutRecords, want) {
+			t.Fatalf("a reader without records lost expected content %q:\n%s", want, withoutRecords)
 		}
 	}
 
-	withRecall, err := RenderContinuation(recallTestCtx(t), messageview.CloneContinuation(record), true, 0)
-	testutil.FailErr(t, "render continuation with recall", err)
+	withRecords, err := RenderContinuation(recordsTestCtx(t), messageview.CloneContinuation(record), 0)
+	testutil.FailErr(t, "render continuation with records", err)
 	for _, want := range record.Summary.Reacquire {
-		if !strings.Contains(withRecall, want.Text) {
-			t.Fatalf("recall-enabled render dropped Reacquire entry %q:\n%s", want.Text, withRecall)
+		if !strings.Contains(withRecords, want.Text) {
+			t.Fatalf("a reader of the records lost entry %q:\n%s", want.Text, withRecords)
 		}
 	}
 }
@@ -277,14 +277,14 @@ func TestContinuationTightBudgetDropsOldestDescriptionsBeforeLines(t *testing.T)
 		Sources:     sources,
 	}
 
-	full, err := RenderContinuation(recallTestCtx(t), messageview.CloneContinuation(record), true, 0)
+	full, err := RenderContinuation(recordsTestCtx(t), messageview.CloneContinuation(record), 0)
 	testutil.FailErr(t, "render full record", err)
 	fullTokens := tokenest.FromUnitCount(len(full), tokenest.DefaultDivisor)
 
 	// Pick a quota below fullTokens that still fits all 8 lines with fewer descriptions.
 	tightQuota := fullTokens - 120
 	tightRec := messageview.CloneContinuation(record)
-	tight, err := RenderContinuation(recallTestCtx(t), tightRec, true, tightQuota)
+	tight, err := RenderContinuation(recordsTestCtx(t), tightRec, tightQuota)
 	testutil.FailErr(t, "render tight budget record", err)
 	if tightRec.Level != "detailed" {
 		t.Fatalf("tight budget fell back to %s instead of dropping descriptions first", tightRec.Level)
@@ -335,7 +335,7 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 		level        string
 		window, trim int
 		quota        int
-		recall       bool
+		records      bool
 		enriched     bool
 	}{
 		{"detailed", "detailed", 32768, 0, 0, true, true},
@@ -360,7 +360,11 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 			case tc.trim > 0:
 				record.Sources, record.RemovedRows = record.Sources[:tc.trim], tc.trim
 			}
-			first, err := RenderContinuation(recallTestCtx(t), record, tc.recall, tc.quota)
+			ctx := otherToolCtx(t)
+			if tc.records {
+				ctx = recordsTestCtx(t)
+			}
+			first, err := RenderContinuation(ctx, record, tc.quota)
 			testutil.FailErr(t, "render continuation matrix", err)
 			if record.Level != tc.level {
 				t.Fatalf("wanted %s, rendered %s", tc.level, record.Level)
@@ -368,8 +372,8 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 			if tc.quota > 0 && tokenest.FromUnitCount(len(first), tokenest.DefaultDivisor) > tc.quota {
 				t.Fatalf("record uses %d bytes for a %d-token quota", len(first), tc.quota)
 			}
-			if !tc.recall && strings.Contains(first, "recall(") {
-				t.Fatalf("without recall leaked call: %s", first)
+			if !tc.records && strings.Contains(first, recordQuery) {
+				t.Fatalf("a reader without records got a query: %s", first)
 			}
 			if tc.name == "over-budget" {
 				// Compact level keeps 4 lines out of the total removed rows and counts the rest.

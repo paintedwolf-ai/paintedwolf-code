@@ -9,28 +9,17 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// recallTool is the native tool grounding repairs point at to recover a
-// recorded observation.
-const recallTool = "recall"
-
-func stepsCall(steps []oar.NextStep, tool string) bool {
-	for _, step := range steps {
-		if step.Tool == tool || stepsCall(step.Or, tool) {
-			return true
-		}
-	}
-	return false
-}
-
-// A diagnostic can identify missing evidence but only the frozen request
-// can make a recovery call available to the reader.
-func TestStockRecallRepairsFollowFrozenRequest(t *testing.T) {
+// A diagnostic can identify missing evidence but only the frozen request can
+// make a read of the session records available to its reader.
+func TestStockRecordRepairsFollowFrozenRequest(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
 	contractcheck.FailErr(t, "install catalog", anchorcatalog.InstallFile(filepath.Join(root,
@@ -39,67 +28,42 @@ func TestStockRecallRepairsFollowFrozenRequest(t *testing.T) {
 	contractcheck.FailErr(t, "oar loader", err)
 	rules, err := loader.LoadEffectivePolicyWithCatalog(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load stock policy", err)
-	var callers int
+	withheld := recordrelations.Reach{DeniedKinds: recordrelations.AllKinds()}
+	readers := []struct {
+		name  string
+		reach toolreach.Request
+		reads bool
+	}{
+		{"records readable", promptstest.RecordsReach(t, recordrelations.Reach{}, toolreach.ProgramTool), true},
+		{"records withheld", promptstest.RecordsReach(t, withheld, toolreach.ProgramTool), false},
+		{"no command", promptstest.StockToolReach(t, "read"), false},
+	}
+	var checked int
 	for _, rule := range rules.All() {
-		if rule.NextSteps == nil || !stepsCall(rule.NextSteps.Steps, recallTool) {
+		if rule.NextSteps == nil || !slices.ContainsFunc(rule.NextSteps.Steps, func(s oar.NextStep) bool { return s.Record != "" }) {
 			continue
 		}
-		callers++
+		checked++
 		t.Run(rule.ID, func(t *testing.T) {
 			t.Parallel()
-			for _, tc := range []struct {
-				name       string
-				offered    []string
-				wantRecall bool
-			}{
-				{"callable", []string{recallTool, toolreach.ProgramTool}, true},
-				{"unavailable", []string{toolreach.ProgramTool}, false},
-				{"absent", nil, false},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					t.Parallel()
-					ctx := t.Context()
-					if tc.offered != nil {
-						request := toolreach.Offered(tc.offered).WithPrograms(func(string) bool { return true })
-						ctx = toolreach.WithRequest(ctx, request)
-					}
-					for _, claimed := range []bool{true, false} {
-						gc := oar.NewGuardContext()
-						gc.Anchor = rule.Anchor
-						gc.Reach = toolreach.FromContext(ctx)
-						gc.ObserveToolCall("read", nil)
-						gc.ObservationData = map[string]any{"can_recall": claimed, "path": "src/file.go", "missing_summary_count": int64(0)}
-						gc.PutRejectData(rule.ID, gc.ObservationData)
-						result := oar.ResolveNextSteps(ctx, rule, gc)
-						contractcheck.FailErr(t, "resolve stock repair", result.Err)
-						found := false
-						for _, call := range result.Calls {
-							if call.Tool == recallTool {
-								found = true
-							}
-							if !slices.Contains(tc.offered, call.Tool) {
-								t.Fatalf("diagnostic can_recall=%t yielded unavailable tool %q", claimed, call.Tool)
-							}
-						}
-						if found != tc.wantRecall {
-							t.Fatalf("diagnostic can_recall=%t yielded recall=%t, want %t", claimed, found, tc.wantRecall)
-						}
-						for _, step := range rule.NextSteps.Steps {
-							if step.Tool == recallTool && len(step.Or) > 0 && len(step.Or[0].Program) > 0 && len(tc.offered) > 0 {
-								program := step.Or[0].Program[0]
-								selected := slices.ContainsFunc(result.Calls, func(call toolreach.Call) bool { return call.Program == program })
-								if selected == tc.wantRecall {
-									t.Fatalf("alternative %q selected=%t with recall=%t", program, selected, tc.wantRecall)
-								}
-							}
-						}
-					}
-				})
+			for _, reader := range readers {
+				gc := oar.NewGuardContext()
+				gc.Anchor = rule.Anchor
+				gc.Reach = reader.reach
+				gc.ObserveToolCall("read", nil)
+				gc.ObservationData = map[string]any{"path": "src/file.go", "missing_summary_count": int64(0)}
+				gc.PutRejectData(rule.ID, gc.ObservationData)
+				result := oar.ResolveNextSteps(toolreach.WithRequest(t.Context(), reader.reach), rule, gc)
+				contractcheck.FailErr(t, "resolve stock repair", result.Err)
+				got := slices.ContainsFunc(result.Calls, func(call toolreach.Call) bool { return call.Program == "sqlite3" })
+				if got != reader.reads {
+					t.Fatalf("%s: a record query offered = %t, want %t", reader.name, got, reader.reads)
+				}
 			}
 		})
 	}
-	if callers == 0 {
-		t.Fatalf("no stock rule calls %s in its next steps", recallTool)
+	if checked == 0 {
+		t.Fatal("no stock rule reads a record in its next steps")
 	}
 }
 

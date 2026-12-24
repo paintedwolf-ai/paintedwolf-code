@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -210,10 +210,6 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 		// Closeout always states its cause; the default cause is the iteration cap.
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
 	}
-	if kick == "coordinator-citation-grounding" {
-		// The closeout retry sets it from the request's reach.
-		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
-	}
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, reader); err != nil {
 		return err
 	}
@@ -400,7 +396,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_sample":             []string{"read#99"},
 		"pinned_body_chars":            512,
 		"retained_document":            true,
-		"changes":                      []map[string]any{{"kind": "added", "label": "a", "variable": "a"}, {"kind": "removed", "label": "b", "variable": "b"}, {"kind": "renamed", "old_label": "old-c", "old_variable": "old_c", "label": "c", "variable": "c"}},
+		"changes":                      []map[string]any{{"kind": "added", "label": "a", "variable": "a"}, {"kind": "removed", "label": "b", "variable": "b", "unbound_variable": "b"}, {"kind": "renamed", "old_label": "old-c", "old_variable": "old_c", "label": "c", "variable": "c", "unbound_variable": "old_c"}},
 		"changes_omitted":              1,
 		"primary_changed":              true,
 		"new_primary":                  map[string]any{"label": "a", "variable": "a"},
@@ -513,7 +509,23 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	return append(out, extraA, extraB, extraC, extraD, extraE)
 }
 
-func phaseKickVariants() []map[string]any {
+// workflowEvidenceDigest is the evidence digest the host stamps for a review
+// run, rendered by its producer from a completed scan with findings.
+func workflowEvidenceDigest(ctx context.Context) string {
+	return scan.WorkflowEvidenceDigest(runScanStub{scans: []api.CodeScan{{
+		ID: "0b9e4c1a-5d2f-4e8a-9c3b-7f6d1e2a4b58", Status: api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2,
+	}}})(ctx, "run-1")
+}
+
+// runScanStub serves a workflow run's scans to the digest producer.
+type runScanStub struct{ scans []api.CodeScan }
+
+func (s runScanStub) ListByWorkflowRunID(context.Context, string) ([]api.CodeScan, error) {
+	return s.scans, nil
+}
+
+func phaseKickVariants(ctx context.Context) []map[string]any {
 	return []map[string]any{
 		{
 			"options_criterion":        "Minimize blast radius",
@@ -526,7 +538,7 @@ func phaseKickVariants() []map[string]any {
 				"survey_claims":     map[string]any{"threat_model": "Untrusted HTTP input", "claims": "- claim-1: validated"},
 				"survey_challenged": map[string]any{"challenges": "- claim-1: survives"},
 			},
-			"evidence_digest": "[read#1] main.go:1",
+			"evidence_digest": workflowEvidenceDigest(ctx),
 			"obligations":     map[string]any{"scan": map[string]any{"findings_count": 2, "error": "partial"}},
 		},
 		{

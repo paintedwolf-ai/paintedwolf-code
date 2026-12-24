@@ -1,0 +1,14 @@
+# WorkerState: derived from a worker's records; also the state column of the workers relation.
+name: WorkerState
+description: A worker's derived state.
+go_const_prefix: WorkerState
+values:
+  - id: planned
+  - id: waiting
+  - id: working
+  - id: asking
+  - id: delivered
+  - id: idle
+  - id: failed
+  - id: recovering
+  - id: closed

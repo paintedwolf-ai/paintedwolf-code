@@ -45,7 +45,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	cfg.ChunkStrategyDefault = "truncate"
 
 	svc, st := newCompactionManager(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	synthModel := &countingSynthesisModel{}
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, synthModel))
 
@@ -342,7 +342,7 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 func TestBackgroundSynthesisBudgetSpansBaselinePages(t *testing.T) {
 	cfg := boundaryTestConfig(t)
 	svc, st, sess := newTurnSession(t, cfg)
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 	model := &countingSynthesisModel{}
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, model))
 	cfg = svc.compactionConfig(t.Context(), sess)

@@ -1,0 +1,30 @@
+spec_version: "1.0"
+id: RECORDS_VALUE_UNKNOWN
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command, python]
+requires_facts: [paintedwolf.database_relation, paintedwolf.database_column, paintedwolf.database_allowed_values]
+when: size(paintedwolf.database_allowed_values) > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:records_value_unknown
+message: A records query compared a column with a value it never holds
+what: 'A query returned no rows because `{{ paintedwolf.database_column }}` in `{{ paintedwolf.database_relation }}` never holds the value it was compared with.'
+cause: The column holds only the values its table declares.
+why: The empty result says nothing about the rows themselves.
+fix: 'Compare `{{ paintedwolf.database_column }}` with one of these values: {{ paintedwolf.database_allowed_values }}.'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: worker-state
+    vars:
+      tool: command
+      database_relation: workers
+      database_column: state
+      database_allowed_values: [planned, waiting, working, asking, delivered, idle, failed, recovering, closed]
+  - id: finding-severity-from-python
+    vars:
+      tool: python
+      database_relation: scan_findings
+      database_column: severity
+      database_allowed_values: [critical, high, medium, low, info, unknown]

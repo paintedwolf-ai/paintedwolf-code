@@ -105,16 +105,20 @@ func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Ses
 	return roots, count, activePath, omitted, true
 }
 
+// withWorkspaceRoots binds the reader's own view of the project's folders and
+// their databases, for an inject that names one of them.
+func (e *promptSurface) withWorkspaceRoots(ctx context.Context, sess *api.Session, reader prompts.Reader, turn *TurnAssemblyScratch) prompts.Reader {
+	roots, _, _, _, ok := e.workspaceRootsForTurn(ctx, sess, turn)
+	if !ok || !reader.Valid() || e.deps.ProjectDatabases == nil {
+		return reader
+	}
+	return reader.WithWorkspaceRoots(e.deps.ProjectDatabases(ctx, sess.ID, reader.ProfileID(), roots))
+}
+
 // mergeWorkspaceRootTurnVars applies the turn's workspace root snapshot to
 // prompt vars for workspace-roots.md and the root-aware surfaces.
 func mergeWorkspaceRootTurnVars(vars map[string]any, roots []map[string]any, activePath string, omittedCount int) {
-	vars["workspace_roots"] = roots
-	vars["workspace_roots_omitted_count"] = omittedCount
-	if sibling := prompts.SiblingRootVariable(roots); sibling != "" {
-		vars["sibling_root_variable"] = sibling
-	} else {
-		delete(vars, "sibling_root_variable")
-	}
+	prompts.SetWorkspaceRootRows(vars, roots, omittedCount)
 	if activePath != "" {
 		vars["project_dir"] = activePath
 	}

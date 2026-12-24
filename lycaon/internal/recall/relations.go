@@ -1,0 +1,125 @@
+package recall
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/contentblob"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+)
+
+// RelationCaller is the invocation whose session records are read.
+type RelationCaller struct {
+	ProjectID string
+	Topology  recordrelations.Topology
+}
+
+type relationReader struct {
+	db      db.Handle
+	dataDir string
+	caller  RelationCaller
+}
+
+// BindRelations attaches the transcript relations of one invocation.
+func (s *Service) BindRelations(readers *recordrelations.Readers, caller RelationCaller) {
+	if s == nil || s.db == nil || readers == nil || caller.Topology.SessionID == "" {
+		return
+	}
+	r := relationReader{db: s.db, dataDir: s.dataDir, caller: caller}
+	readers.Messages = r.messages
+	readers.MessageParts = r.messageParts
+	readers.Observations = recordrelations.CompleteReader(r.observations)
+	readers.ObservationLines = r.observationLines
+}
+
+// scope bounds a read of rel to the sessions the caller's topology owns, or to
+// the projects a coordinator asked for.
+func (r relationReader) scope(rel recordrelations.Name, req recordrelations.Request) Scope {
+	asked, _ := req.Equal["scope"].(string)
+	switch width, _ := r.caller.Topology.Width(rel, asked); width {
+	case recordrelations.WidthAll:
+		return Scope{}
+	case recordrelations.WidthProject:
+		return Scope{ProjectID: r.caller.ProjectID}
+	case recordrelations.WidthSession:
+		return Scope{Sessions: []string{r.caller.Topology.SessionID}}
+	default:
+		return Scope{Sessions: r.caller.Topology.OwnedSessions()}
+	}
+}
+
+// ownWorker returns the worker a row names when the caller may see that worker.
+func (r relationReader) ownWorker(id string) *string {
+	top := r.caller.Topology
+	if top.IsWorker {
+		return optional(top.WorkerID)
+	}
+	if _, ok := top.ChildWorkerSessions[id]; !ok {
+		return nil
+	}
+	return optional(id)
+}
+
+func (r relationReader) rootVisible(id string) bool {
+	roots := r.caller.Topology.VisibleRoots
+	return id == "" || roots == nil || roots[id]
+}
+
+// recordedLines returns the physical lines of a stored body. retained is false
+// when the bytes were never stored, or are lost.
+func (r relationReader) recordedLines(projectID, sha string) (lines []string, retained bool, err error) {
+	if sha == "" {
+		return nil, false, nil
+	}
+	raw, err := contentblob.Read(contentblob.StoreFor(r.dataDir, projectID), sha)
+	if errors.Is(err, contentblob.ErrMissing) || errors.Is(err, contentblob.ErrDamaged) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var body []string
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, false, err
+	}
+	return physicalLines(body), true, nil
+}
+
+// physicalLines numbers a body by its line breaks. One body entry may hold a
+// whole tool result.
+func physicalLines(body []string) []string {
+	text := strings.TrimSuffix(strings.Join(body, "\n"), "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+// equalText adds the text equalities of a request that name a stored column.
+func equalText(req recordrelations.Request, columns map[string]string) (where []string, args []any) {
+	for _, name := range slices.Sorted(maps.Keys(columns)) {
+		if v, ok := req.Equal[name].(string); ok {
+			where = append(where, columns[name]+" = ?")
+			args = append(args, v)
+		}
+	}
+	return where, args
+}
+
+func optional[T ~string](value T) *T {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func flag(value bool) int64 {
+	if value {
+		return 1
+	}
+	return 0
+}

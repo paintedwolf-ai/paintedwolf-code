@@ -285,18 +285,7 @@ components:
     WorkerStatus:
       $ref: worker-status.generated.yaml#/components/schemas/WorkerStatus
     WorkerState:
-      type: string
-      description: A worker's derived state.
-      enum:
-      - planned
-      - waiting
-      - working
-      - asking
-      - delivered
-      - idle
-      - failed
-      - recovering
-      - closed
+      $ref: worker-state.generated.yaml#/components/schemas/WorkerState
     WorkerStateReason:
       type: string
       description: What qualifies a worker's state.

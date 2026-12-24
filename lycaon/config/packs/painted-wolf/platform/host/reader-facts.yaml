@@ -74,6 +74,9 @@ facts:
   - name: command_on_floor
     type: bool
     states: Command is immediately offered on the floor without request_tools.
+  - name: coordination_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise.
   - name: execution_mode
     type: string
     states: Active coordinator execution mode family.
@@ -152,6 +155,9 @@ facts:
   - name: profile_mutation_capable
     type: bool
     states: At least one workspace-mutating tool or mutating command is reachable.
+  - name: private_tmp_programs
+    type: "[]string"
+    states: Reachable command programs that run in Portable Python on a read-only surface, where each run gets a private temporary folder instead of the session program temporary folder.
   - name: progress_gated_tools
     type: "[]string"
     states: Offered tools gated on an active progress checklist item.
@@ -230,6 +236,9 @@ facts:
   - name: session_mode
     type: string
     states: Active session mode (agent or ask).
+  - name: session_records
+    type: string
+    states: Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise.
   - name: session_scratch_dir
     type: string
     states: Session-private scratch directory path when allocated.

@@ -8,8 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,10 +36,7 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 	if err != nil {
 		return inject.Machine{ProfileID: profileID}
 	}
-	projectDir, _ := m.workspace.ActivePath(ctx, sess)
-	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
-	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
-	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
+	snapshot, reach := m.HostResources(ctx, sess, profileID)
 	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
 	return inject.Machine{
@@ -46,6 +45,15 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 		Surface:    m.promptSurface(ctx, sess, loaded, snapshot, reach, m.MutationCapable(ctx, sess, profileID), observe),
 		ReadRoots:  SkillReadRoots(loaded),
 	}
+}
+
+// HostResources is the host-resource snapshot of a session and what its
+// profile can do with it.
+func (m *Service) HostResources(ctx context.Context, sess *api.Session, profileID string) (hostresources.Snapshot, hostresources.Reach) {
+	projectDir, _ := m.workspace.ActivePath(ctx, sess)
+	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
+	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
+	return snapshot, m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 }
 
 func (m *Service) hostResourceSnapshot(
@@ -144,6 +152,26 @@ func (m *Service) EffectiveApprovalPosture(ctx context.Context, sess *api.Sessio
 // without mutating posture-change baselines.
 func (m *Service) ProjectApprovalPosture(ctx context.Context, sess *api.Session) gate.Posture {
 	return m.effectiveApprovalPosture(ctx, sess, false)
+}
+
+// DeniedRecordKinds returns the record kinds the approval rules withhold from
+// sess: every kind when the rules cannot be read, as the read itself does.
+func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[recordrelations.Kind]bool {
+	if m == nil || sess == nil || m.recordRules == nil {
+		return recordrelations.AllKinds()
+	}
+	var projectDir string
+	if m.workspace != nil {
+		projectDir, _ = m.workspace.ActivePath(ctx, sess)
+	}
+	if strings.TrimSpace(projectDir) == "" {
+		projectDir = sess.WorkspacePath
+	}
+	denied, _, err := m.recordRules(ctx, hitl.ActionScope{ProjectID: sess.ProjectID, ProjectDir: projectDir, SessionID: sess.ID})
+	if err != nil {
+		return recordrelations.AllKinds()
+	}
+	return denied
 }
 
 // CommandExternalHidden reports whether the explicit external selector is hidden.
