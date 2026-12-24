@@ -100,6 +100,7 @@ A file the person has open is its editor document, for the agent as for the pers
 
 - **Acceptance and publication are separate.** A publication that fails after the document accepted an edit leaves the edit in the document and retained as a version, and the receipt says the file was not written.
 - **Writes apply to what the chat read.** An edit rebases from the last read delivered to that chat; an overlap with newer text asks the agent to read again.
+- **Command output is the finished file.** What a command writes lands byte for byte, as in a file nobody has open, and the document takes over its text, encoding and line endings. Applying the document's encoding again would damage the file and undo a conversion.
 - **Agent action saves the person's draft first.** A command that changes a path, or launches a program, first publishes the person's drafts with their authorship. A draft that cannot be saved is reported, never a reason to refuse the launch.
 - **Chat diffs come from the write record**, so the transcript shows exactly what the document accepted.
 - **A worker on its private branch never sees documents.**
