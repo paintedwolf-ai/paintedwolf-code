@@ -47,7 +47,7 @@ After the row is rewritten, a separate event wakes the coordinator. The wake is 
 
 ## Cancellation and retry
 
-A stop records durable cancellation intent before interrupting execution, and that intent fences claims, retries, completion, decision suspension and wait resumption. The host observes the final changed paths and commits one canceled result. An interrupted cancellation stays recoverable and never becomes another attempt. Completion, failure and self-cancellation bind to the current claim, so a stale attempt cannot act for its replacement.
+A stop is recorded before anything is interrupted: who asked, the job it ends, and its place among the worker's messages. Claims, retries, completion, decision suspension and wait resumption read it, after a restart too. It ends that job however its round comes out, and only what was asked before it: an instruction accepted after the latest stop starts a round of its own once the stopped one settles. The host observes the final changed paths and commits one canceled result. An interrupted cancellation stays recoverable and never becomes another attempt. Completion, failure and self-cancellation bind to the current claim, so a stale attempt cannot act for its replacement.
 
 ## Worker report and host proof
 
