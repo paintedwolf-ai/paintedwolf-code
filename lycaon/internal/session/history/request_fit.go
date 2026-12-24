@@ -59,17 +59,16 @@ func (m *Service) PreviewFitRequest(ctx context.Context, sess *api.Session, hist
 
 func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
 	ctx = toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req))
-	history, req, err := prepareRequestHistory(ctx, m, sess, history, req)
+	source, req, err := prepareRequestHistory(ctx, m, sess, history, req)
 	if err != nil {
 		return req, err
 	}
-	fitted, err := m.fitRequest(ctx, sess, history, req, budgets, policies, preview)
+	fitted, err := m.fitRequest(ctx, sess, source, req, budgets, policies, preview)
 	if err == nil {
-		err = validateRequestIntent(history, fitted.Messages)
+		err = validateRequestIntent(source.rows, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
-		view := m.requestView(ctx, sess)
-		facts, receipts := m.cutoffs.takeFactsAndReceipts(sess.ID, view, history, fitted.Messages)
+		facts, receipts := m.cutoffs.takeFactsAndReceipts(sess.ID, source.view, source.rows, fitted.Messages)
 		receipts = mergeContinuityReceipts(receipts, m.continuity.takePendingReceipts(sess.ID), facts.Generation)
 		fitted.Debug.HistoryCut = facts
 		attachFittedProvenance(&fitted, sess.ID, facts, receipts)
@@ -77,7 +76,15 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 	return fitted, err
 }
 
-func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
+// requestSource is the history one request is built from. Compaction can publish
+// a new view at any moment, so the view is read once and every step of the fit,
+// and the facts recorded about it, use that one.
+type requestSource struct {
+	rows []api.Message
+	view *store.CompactionView
+}
+
+func (m *Service) fitRequest(ctx context.Context, sess *api.Session, source *requestSource, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
 	origReq := req
 	var policyGroups [][]api.Message
 	if !preview && policies != nil {
@@ -90,9 +97,9 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	} else {
 		model = req.Model
 	}
-	projection := projectRequest(req.Messages, history)
-	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(m.applyView(ctx, sess, projection.history, preview), projection.history))
-	view := m.requestView(ctx, sess)
+	projection := projectRequest(req.Messages, source.rows)
+	view := source.view
+	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(m.applyViewWithSnapshot(ctx, sess, projection.history, view, view != nil, preview), projection.history))
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	note := func(rows []api.Message) {
 		if !preview && m != nil && sess != nil {
@@ -175,7 +182,8 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		}
 		if ok && promoted != nil {
 			// Recompute projected history, omission, and budget coherently from the promoted view.
-			return m.fitRequest(ctx, sess, history, origReq, budgets, policies, preview)
+			source.view = m.requestView(ctx, sess)
+			return m.fitRequest(ctx, sess, source, origReq, budgets, policies, preview)
 		}
 	}
 	fullHistory := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(projection.history))
@@ -219,7 +227,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		capacity = max(1, min(capacity-1, capacity*3/4))
 	}
 	if !preview && policies != nil {
-		if fitted, deferred, err := m.fitPolicyFrame(ctx, sess, recall, req, projection.history, omission, record, cfg, budgets, policies, policyGroups, measure, reserve); deferred || err != nil {
+		if fitted, deferred, err := m.fitPolicyFrame(ctx, sess, recall, req, source, projection.history, omission, record, cfg, budgets, policies, policyGroups, measure, reserve); deferred || err != nil {
 			return fitted, err
 		}
 	}
@@ -237,14 +245,15 @@ func requestInputLimit(hard, frameInput int) int {
 	return max(hard, frameInput+hard/4)
 }
 
-// requestView returns the published view only while its source is current;
-// omissions are named separately from what it covers.
+// requestView returns the published view only while its source is current and
+// the session has not adopted a newer one; omissions are named separately from
+// what it covers.
 func (m *Service) requestView(ctx context.Context, sess *api.Session) *store.CompactionView {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
 		return nil
 	}
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
-	if err != nil || !ok {
+	if err != nil || !ok || view.Generation < sess.CompactionGeneration {
 		return nil
 	}
 	if current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq); err != nil || !current {

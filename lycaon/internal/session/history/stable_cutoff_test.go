@@ -534,6 +534,7 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 }
 
 func (t *cutoffTracker) takeFacts(sessionID string) modelcall.HistoryCutFacts {
-	facts, _ := t.takeFactsAndReceipts(sessionID, nil, nil, nil)
+	st, _ := t.sessions.Load(sessionID)
+	facts, _ := t.takeFactsAndReceipts(sessionID, &store.CompactionView{Generation: st.key.generation}, nil, nil)
 	return facts
 }

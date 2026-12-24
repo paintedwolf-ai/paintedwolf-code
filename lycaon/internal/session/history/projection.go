@@ -82,18 +82,8 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 }
 
 func (m *Service) applyView(ctx context.Context, sess *api.Session, history []api.Message, preview bool) []api.Message {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return history
-	}
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
-	if err != nil || !ok || view.Generation < sess.CompactionGeneration {
-		return history
-	}
-	current, currentErr := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
-	if currentErr != nil || !current {
-		return history
-	}
-	return m.applyViewWithSnapshot(ctx, sess, history, view, true, preview)
+	view := m.requestView(ctx, sess)
+	return m.applyViewWithSnapshot(ctx, sess, history, view, view != nil, preview)
 }
 
 func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent, preview bool) []api.Message {

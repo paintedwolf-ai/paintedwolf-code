@@ -16,7 +16,7 @@ import (
 )
 
 // prepareRequestHistory restores the active instruction before reserving its tokens.
-func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Session, history []api.Message, req modelcall.CompletionRequest) ([]api.Message, modelcall.CompletionRequest, error) {
+func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Session, history []api.Message, req modelcall.CompletionRequest) (*requestSource, modelcall.CompletionRequest, error) {
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
 	var view *store.CompactionView
 	if service != nil && (service.sessionStore != nil && service.transcriptStore != nil && service.compactionStore != nil) && sess != nil {
@@ -36,7 +36,7 @@ func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Sess
 		return nil, req, err
 	}
 	req.Messages = projection.replace(rows)
-	return history, req, nil
+	return &requestSource{rows: history, view: view}, req, nil
 }
 
 func validateRequestIntent(source, messages []api.Message) error {

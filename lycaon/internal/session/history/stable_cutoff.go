@@ -290,20 +290,26 @@ func (t *cutoffTracker) hasSession(sessionID string) bool {
 	return found
 }
 
-// takeFactsAndReceipts reports the current cutoffs, disjoint omissions, and
-// scoped change receipts for the transition since the previous dispatch.
+// takeFactsAndReceipts reports the cutoffs, disjoint omissions, and scoped
+// change receipts for the transition since the previous dispatch. Another
+// projection may already have moved the record to a view this request was not
+// built from; that change stays pending for the request that carries the view.
 func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.CompactionView, original, fitted []api.Message) (modelcall.HistoryCutFacts, []modelcall.PromptChangeReceipt) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
 	omissions := disjointOmissionIntervals(original, fitted)
-	if !found {
+	generation := 0
+	if view != nil {
+		generation = view.Generation
+	}
+	if !found || st.key.generation != generation {
 		if view == nil && len(omissions) == 0 {
 			return modelcall.HistoryCutFacts{}, nil
 		}
 		facts := modelcall.HistoryCutFacts{Omissions: omissions}
 		if view != nil {
-			facts.Generation = view.Generation
+			facts.Generation = generation
 			facts.CoveredThroughOrd = view.CoveredThroughOrd
 			facts.CoveredThroughID = view.CoveredThroughID
 		}
