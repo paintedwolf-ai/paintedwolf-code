@@ -11,34 +11,50 @@ import (
 // Family is the stored-record rule table.
 var Family = invariants.Family{Name: "stored-records", Invariants: []invariants.Invariant{
 	{Name: "what-is-written-back-was-read-in-its-transaction", Anchors: []invariants.Anchor{invariants.Decl("internal/db", "Queries.WithTx")}, Check: writtenBackWasReadInItsTransaction},
-	{Name: "a-scan-schedule-row-is-stored-with-its-due-time", Anchors: []invariants.Anchor{invariants.Func(scheduleDir, scheduleDoor), invariants.Func(scanDir, "SeriesStore.ChangeSeries")}, Check: scanScheduleRowIsStoredWithItsDueTime},
+	{Name: "a-scan-schedule-row-is-stored-with-its-due-time", Anchors: scheduleAnchors(), Check: scanScheduleRowIsStoredWithItsDueTime},
 }}
 
 const (
-	scanDir      = "internal/scan"
-	scheduleDir  = "internal/scan/cadence"
-	scheduleDoor = "seriesPlanner.storeLocked"
+	scanDir     = "internal/scan"
+	scheduleDir = "internal/scan/cadence"
 	// scheduleFixtures give a test the stored rows it starts from.
 	scheduleFixtures = "internal/scan/scantest"
 )
 
-// storeLocked makes a scanner with work due before its row is stored. A row
-// stored past it can owe a scan that nothing ever starts.
-func scanScheduleRowIsStoredWithItsDueTime(r *invariants.Run) {
-	inside := 0
-	for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-		if f.Dir == scheduleFixtures {
-			continue
-		}
-		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-			if fn := f.EnclosingFunc(ref.Pos); f.Dir == scheduleDir && fn != nil && invariants.FuncName(fn) == scheduleDoor {
-				inside++
-				return
-			}
-			r.ReportAt(ref.Pos, "store a scan schedule row through %s, which gives waiting work its due time", scheduleDoor)
-		}, invariants.Identity{Pkg: module + "/" + scanDir, Recv: "SeriesStore", Name: "ChangeSeries"})
+// scheduleDoors names, for each store method that writes scan schedule rows, the
+// one function that calls it.
+var scheduleDoors = []struct{ store, method, door string }{
+	{"SeriesStore", "ChangeSeries", "seriesPlanner.storeLocked"},
+	{"FullPassStore", "RecordFullPass", "fullPassAdmission.recordLocked"},
+}
+
+func scheduleAnchors() []invariants.Anchor {
+	anchors := make([]invariants.Anchor, 0, 2*len(scheduleDoors))
+	for _, w := range scheduleDoors {
+		anchors = append(anchors, invariants.Func(scheduleDir, w.door), invariants.Func(scanDir, w.store+"."+w.method))
 	}
-	r.Expect(inside, "SeriesStore.ChangeSeries calls inside "+scheduleDoor)
+	return anchors
+}
+
+// A door makes a scanner with work due before its row is stored. A row stored
+// past it can owe a scan that nothing ever starts.
+func scanScheduleRowIsStoredWithItsDueTime(r *invariants.Run) {
+	for _, w := range scheduleDoors {
+		inside := 0
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if f.Dir == scheduleFixtures {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if fn := f.EnclosingFunc(ref.Pos); f.Dir == scheduleDir && fn != nil && invariants.FuncName(fn) == w.door {
+					inside++
+					return
+				}
+				r.ReportAt(ref.Pos, "store a scan schedule row through %s, which gives waiting work its due time", w.door)
+			}, invariants.Identity{Pkg: module + "/" + scanDir, Recv: w.store, Name: w.method})
+		}
+		r.Expect(inside, w.store+"."+w.method+" calls inside "+w.door)
+	}
 }
 
 // A record that is read, changed and written back is read in the transaction

@@ -82,9 +82,10 @@ func (p seriesPlanner) syncLocked(ctx context.Context, canonical string) ([]scan
 	return out, nil
 }
 
-// storeLocked is the only way the schedule writes rows: all or none, each with
-// its due time. change works on the row as stored at that moment and reports
-// whether it changed it; rows then hold what is stored.
+// storeLocked is the only way the schedule writes rows, except together with a
+// full pass: all or none, each with its due time. change works on the row as
+// stored at that moment and reports whether it changed it; rows then hold what is
+// stored.
 func (p seriesPlanner) storeLocked(ctx context.Context, change func(*scanbase.SeriesRow) bool, rows ...*scanbase.SeriesRow) error {
 	return p.c.series.ChangeSeries(ctx, p.scheduled(change), rows...)
 }
