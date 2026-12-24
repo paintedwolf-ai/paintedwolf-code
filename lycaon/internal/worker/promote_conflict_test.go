@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -208,6 +209,15 @@ func (s overlapSessionLister) ListLiveOverlaysForSession(context.Context, string
 	return s.ListPendingOverlayPromote(context.Background(), "")
 }
 
+// results is the chat of the listed jobs, none of which builds on another.
+func (l overlapSessionLister) results(sessionID string) worker.ChatResults {
+	results := make([]resultlineage.Result, 0, len(l.tasks))
+	for _, task := range l.tasks {
+		results = append(results, resultlineage.Result{JobID: task.ID, Status: task.MergeStatus})
+	}
+	return worker.ChatResults{SessionID: sessionID, Lineage: resultlineage.New(results, nil)}
+}
+
 func TestAssessPromotePaths3WaySiblingOverlapOnCleanPath(t *testing.T) {
 	primary := t.TempDir()
 	branchA := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-a")
@@ -229,7 +239,7 @@ func TestAssessPromotePaths3WaySiblingOverlapOnCleanPath(t *testing.T) {
 	svc := &worker.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, *sibling}},
 	}
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, worker.ChatResults{SessionID: "sess-1"}, taskA, []string{"shared.go"})
+	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, svc.Sessions.(overlapSessionLister).results("sess-1"), taskA, []string{"shared.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none", got.Conflicts)
