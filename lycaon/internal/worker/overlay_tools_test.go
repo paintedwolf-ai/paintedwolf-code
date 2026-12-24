@@ -37,7 +37,7 @@ func TestResultWorkerStateKeepsAFailedRead(t *testing.T) {
 		"nothing left":           {stoppedWorkerRead{name: "fixer"}, api.ResultWorkerState{}},
 		"unreadable":             {stoppedWorkerRead{err: errors.New("database read failed")}, api.ResultWorkerState{WorkerStateUnavailable: true}},
 	} {
-		if got := resultWorkerState(t.Context(), tc.read, workerrecords.Actor{}, "result-1"); got != tc.want {
+		if got := ReadResultWorkerState(t.Context(), tc.read, workerrecords.Actor{}, "result-1"); got != tc.want {
 			t.Errorf("%s: state = %+v, want %+v", name, got, tc.want)
 		}
 	}

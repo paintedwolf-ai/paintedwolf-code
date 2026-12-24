@@ -115,7 +115,7 @@ type subjectQueue interface {
 	Get(string) (*api.WorkerTask, bool)
 }
 
-func captureWorkerSubject(tctx tools.ToolContext, queue subjectQueue, id string) {
+func CaptureWorkerSubject(tctx tools.ToolContext, queue subjectQueue, id string) {
 	if queue == nil {
 		return
 	}

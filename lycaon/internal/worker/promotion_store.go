@@ -2,8 +2,12 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/scan/obligation"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -133,4 +137,26 @@ func (p *PromotionStore) ClearWorkerWorkspace(ctx context.Context, jobID string)
 	p.changes.byID(ctx, jobID)
 	p.runnable.raise()
 	return nil
+}
+
+type MergeStatusUpdate struct {
+	JobID  string
+	Status api.WorkerMergeStatus
+}
+
+type PromotionCommit struct {
+	Plan     obligation.Plan
+	Recorder sourceledger.BatchRecorder
+	// Documents writes staged editor imports before Records, whose text states reference them.
+	Documents     PromotedDocumentWriter
+	Records       []sourceledger.RecordInput
+	Changes       []sourcefeed.Change
+	ChildStatuses []MergeStatusUpdate
+	// Carried names the results whose changes this promotion landed with its own.
+	Carried []string
+}
+
+// PromotedDocumentWriter joins the promotion transaction with staged editor document imports.
+type PromotedDocumentWriter interface {
+	CommitTx(ctx context.Context, tx *sql.Tx) error
 }

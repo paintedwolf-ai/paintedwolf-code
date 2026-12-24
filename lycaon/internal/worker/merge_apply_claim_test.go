@@ -79,13 +79,13 @@ func TestMergeApplyLeaseLossCancelsActiveWriter(t *testing.T) {
 
 	select {
 	case <-claimCtx.Done():
-		if !errors.Is(context.Cause(claimCtx), errMergeApplyClaimLost) {
+		if !errors.Is(context.Cause(claimCtx), ErrMergeApplyLeaseLost) {
 			t.Fatalf("claim cause = %v", context.Cause(claimCtx))
 		}
 	case <-t.Context().Done():
 		t.Fatal("active writer was not canceled after losing its merge lease")
 	}
-	if err := store.ReleaseMergeApply(t.Context(), "job-lease-loss", claim.token); !errors.Is(err, errMergeApplyClaimLost) {
+	if err := store.ReleaseMergeApply(t.Context(), "job-lease-loss", claim.token); !errors.Is(err, ErrMergeApplyLeaseLost) {
 		t.Fatalf("stale claim release = %v", err)
 	}
 }

@@ -660,9 +660,9 @@ func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 		t.Fatalf("app.go after reclaim = %q, want Ver=2", gotApp)
 	}
 
-	// Stale writer attempting to release its old claim must be fenced with errMergeApplyClaimLost.
-	if err := f.svcs.Promotions.ReleaseMergeApply(ctx, "overlay-lease-job", staleToken); !errors.Is(err, errMergeApplyClaimLost) {
-		t.Fatalf("stale ReleaseMergeApply = %v, want errMergeApplyClaimLost", err)
+	// Stale writer attempting to release its old claim must be fenced with ErrMergeApplyLeaseLost.
+	if err := f.svcs.Promotions.ReleaseMergeApply(ctx, "overlay-lease-job", staleToken); !errors.Is(err, ErrMergeApplyLeaseLost) {
+		t.Fatalf("stale ReleaseMergeApply = %v, want ErrMergeApplyLeaseLost", err)
 	}
 	// Duplicate PromoteOverlay must be rejected with OVERLAY_PROMOTE_NOT_PENDING.
 	_, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-lease-job", api.PromoteOverlayInput{})

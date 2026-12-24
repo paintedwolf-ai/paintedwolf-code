@@ -105,7 +105,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
 		data["spill_path"] = spillPath
 	}
-	if overlap := overlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
+	if overlap := OverlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
 		capped, _ := capHandleList(overlap)
 		data["overlap_overlay_ids"] = capped
 	}
@@ -179,7 +179,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	postCtx := context.WithoutCancel(ctx)
 	if len(in.carried) > 0 {
 		in.out.CarriedJobIDs = in.carried
-		in.out.CarriedResults = overlayHandles(postCtx, s.Names, in.carried)
+		in.out.CarriedResults = OverlayHandles(postCtx, s.Names, in.carried)
 	}
 	in.facts.documents.release(postCtx, true)
 	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)

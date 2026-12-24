@@ -38,7 +38,7 @@ func TestRefusalsNameTheJobsWorkerAndResult(t *testing.T) {
 		{"job-none", map[string]any{}},
 		{"broken", map[string]any{}},
 	} {
-		got := withResultRef(t.Context(), names, map[string]any{"job_id": tc.job})
+		got := WithResultRef(t.Context(), names, map[string]any{"job_id": tc.job})
 		if len(got) != len(tc.want) {
 			t.Fatalf("%s: data = %v want %v", tc.job, got, tc.want)
 		}
@@ -48,7 +48,7 @@ func TestRefusalsNameTheJobsWorkerAndResult(t *testing.T) {
 			}
 		}
 	}
-	if got := withResultRef(t.Context(), names, map[string]any{"overlay_id": "x"}); len(got) != 1 {
+	if got := WithResultRef(t.Context(), names, map[string]any{"overlay_id": "x"}); len(got) != 1 {
 		t.Fatalf("data without a job changed: %v", got)
 	}
 }

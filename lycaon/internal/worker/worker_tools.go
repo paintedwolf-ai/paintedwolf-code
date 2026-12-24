@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -58,7 +58,7 @@ func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error 
 	return nil
 }
 
-func coordinatorActor(tctx tools.ToolContext) workerrecords.Actor {
+func CoordinatorActor(tctx tools.ToolContext) workerrecords.Actor {
 	id := strings.TrimSpace(tctx.Identity.SessionID)
 	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleCoordinator, PrincipalID: id}
 }
@@ -81,8 +81,8 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		in := workerops.Instruction{
 			AskMode: tctx.Source.AskMode,
-			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
-			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
+			Worker:  strings.TrimSpace(toolkit.StringArg(args, "worker")), Instructions: strings.TrimSpace(toolkit.StringArg(args, "instructions")),
+			Goal: strings.TrimSpace(toolkit.StringArg(args, "brief")), AgentType: strings.TrimSpace(toolkit.StringArg(args, "agent_type")),
 		}
 		if !tctx.Turn.TurnWorkerRoster.Unreadable && tctx.Turn.TurnWorkerRoster.Known {
 			if expected, observed := tctx.Turn.TurnWorkerRoster.Rounds[in.Worker]; observed {
@@ -96,7 +96,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			return "", fmt.Errorf("worker and instructions are required")
 		}
 		var started api.WorkerTask
-		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
+		receipt, err := deps.Ops.Instruct(ctx, CoordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
 		if err != nil {
 			var tooLarge *workerrecords.MessageTooLargeError
 			if errors.As(err, &tooLarge) {
@@ -165,7 +165,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
-			Actor:      coordinatorActor(tctx),
+			Actor:      CoordinatorActor(tctx),
 			Tool:       InstructWorkerTool,
 			ProjectID:  scope.ProjectID,
 			Worker:     w,
@@ -242,11 +242,11 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
-		handle, reason := strings.TrimSpace(stringArg(args["overlay_id"])), strings.TrimSpace(stringArg(args["reason"]))
+		handle, reason := strings.TrimSpace(toolkit.StringArg(args, "overlay_id")), strings.TrimSpace(toolkit.StringArg(args, "reason"))
 		if handle == "" || reason == "" {
 			return "", fmt.Errorf("overlay_id and reason are required")
 		}
-		d, err := deps.Ops.Shelve(ctx, coordinatorActor(tctx), op, handle, reason)
+		d, err := deps.Ops.Shelve(ctx, CoordinatorActor(tctx), op, handle, reason)
 		if err != nil {
 			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
 		}
@@ -256,7 +256,7 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 			Reason    string `json:"reason"`
 			Accounted bool   `json:"accounted"`
 			api.ResultWorkerState
-		}{d.ResultID, d.ChangeState, d.ShelveReason, d.AccountedAt != "", resultWorkerState(ctx, deps.Ops, coordinatorActor(tctx), handle)})
+		}{d.ResultID, d.ChangeState, d.ShelveReason, d.AccountedAt != "", ReadResultWorkerState(ctx, deps.Ops, CoordinatorActor(tctx), handle)})
 		return string(raw), err
 	}
 }
@@ -295,7 +295,7 @@ type workerHistoryResult struct {
 
 func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		name := strings.TrimSpace(stringArg(args["worker"]))
+		name := strings.TrimSpace(toolkit.StringArg(args, "worker"))
 		if name == "" {
 			return "", fmt.Errorf("worker is required")
 		}
@@ -309,7 +309,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			beforeRound = int64(f)
 		}
 		limit, _ := args["limit"].(float64)
-		page, err := deps.Ops.HistoryPaged(ctx, coordinatorActor(tctx), name, workerops.HistoryQuery{
+		page, err := deps.Ops.HistoryPaged(ctx, CoordinatorActor(tctx), name, workerops.HistoryQuery{
 			BeforeSeq:   int64(before),
 			BeforeRound: beforeRound,
 			Limit:       int(limit),
@@ -443,4 +443,22 @@ func firstOf(s []string) string {
 		return ""
 	}
 	return s[0]
+}
+
+type stoppedWorkerReader interface {
+	WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error)
+}
+
+// ReadResultWorkerState reads the state a reply adds once its action on a result is recorded, so a failed
+// read is stated and does not turn the recorded action into an error.
+func ReadResultWorkerState(ctx context.Context, reader stoppedWorkerReader, actor workerrecords.Actor, resultID string) api.ResultWorkerState {
+	name, stopped, err := reader.WorkerStoppedWithWorkLeft(ctx, actor, resultID)
+	if err != nil {
+		workerWorkspaceLog.Warn("worker state of an accounted result is unavailable", "result_id", resultID, "error", err)
+		return api.ResultWorkerState{WorkerStateUnavailable: true}
+	}
+	if !stopped {
+		return api.ResultWorkerState{}
+	}
+	return api.ResultWorkerState{Worker: name, WorkerStoppedWithWorkLeft: true}
 }

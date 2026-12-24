@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,29 +27,11 @@ type OverlayToolDeps struct {
 // overlayJob resolves a result handle to the job holding its changes while
 // keeping the worker's lifecycle lock held for the caller.
 func overlayJob(ctx context.Context, deps OverlayToolDeps, tool string, tctx tools.ToolContext, handle string, op workerstate.Operation) (jobID, resultHandle string, unlock func(), err error) {
-	ref, unlock, err := deps.Results.Result(ctx, coordinatorActor(tctx), handle, op)
+	ref, unlock, err := deps.Results.Result(ctx, CoordinatorActor(tctx), handle, op)
 	if err != nil {
 		return "", "", nil, ToolRejectFromError(tool, "", "", err, handle)
 	}
 	return ref.JobID, handle, unlock, nil
-}
-
-type stoppedWorkerReader interface {
-	WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error)
-}
-
-// resultWorkerState reads the state a reply adds once its action on a result is recorded, so a failed
-// read is stated and does not turn the recorded action into an error.
-func resultWorkerState(ctx context.Context, reader stoppedWorkerReader, actor workerrecords.Actor, resultID string) api.ResultWorkerState {
-	name, stopped, err := reader.WorkerStoppedWithWorkLeft(ctx, actor, resultID)
-	if err != nil {
-		workerWorkspaceLog.Warn("worker state of an accounted result is unavailable", "result_id", resultID, "error", err)
-		return api.ResultWorkerState{WorkerStateUnavailable: true}
-	}
-	if !stopped {
-		return api.ResultWorkerState{}
-	}
-	return api.ResultWorkerState{Worker: name, WorkerStoppedWithWorkLeft: true}
 }
 
 // RegisterOverlayTools registers coordinator overlay tools.
@@ -63,7 +45,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if overrideErr != nil {
 			return "", overrideErr
 		}
-		handle := strings.TrimSpace(stringArg(args["overlay_id"]))
+		handle := strings.TrimSpace(toolkit.StringArg(args, "overlay_id"))
 		if handle == "" {
 			return "", fmt.Errorf("overlay_id is required")
 		}
@@ -72,7 +54,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 			return "", err
 		}
 		defer unlock()
-		captureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
+		CaptureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
 		resolutions := parsePromoteResolutions(args["resolutions"])
 		// A folder drop applies to every changed file below it.
 		for _, p := range parseStringListArg(args["drop"]) {
@@ -97,7 +79,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		var state api.ResultWorkerState
 		if err == nil {
 			tools.ReportSyntaxOverride(ctx, tctx, out.Applied...)
-			state = resultWorkerState(ctx, deps.Results, coordinatorActor(tctx), handle)
+			state = ReadResultWorkerState(ctx, deps.Results, CoordinatorActor(tctx), handle)
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.JobID)
@@ -109,7 +91,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		return err
 	}
 	if err := reg.Register("reject_overlay", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		handle := strings.TrimSpace(stringArg(args["overlay_id"]))
+		handle := strings.TrimSpace(toolkit.StringArg(args, "overlay_id"))
 		if handle == "" {
 			return "", fmt.Errorf("overlay_id is required")
 		}
@@ -118,8 +100,8 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 			return "", err
 		}
 		defer unlock()
-		captureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
-		reason := strings.TrimSpace(stringArg(args["reason"]))
+		CaptureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
+		reason := strings.TrimSpace(toolkit.StringArg(args, "reason"))
 		out, err := deps.Merge.RejectOverlay(ctx, tctx.Identity.SessionID, overlayID, reason)
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.OverlayID)
@@ -131,17 +113,17 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if strings.TrimSpace(out.OverlayID) != "" {
 			out.OverlayID = handle
 		}
-		out.Later = overlayHandles(ctx, deps.Merge.Names, out.Later)
-		out.Orphaned = overlayHandles(ctx, deps.Merge.Names, out.Orphaned)
+		out.Later = OverlayHandles(ctx, deps.Merge.Names, out.Later)
+		out.Orphaned = OverlayHandles(ctx, deps.Merge.Names, out.Orphaned)
 		if err == nil {
-			out.ResultWorkerState = resultWorkerState(ctx, deps.Results, coordinatorActor(tctx), handle)
+			out.ResultWorkerState = ReadResultWorkerState(ctx, deps.Results, CoordinatorActor(tctx), handle)
 		}
 		return formatOverlayRejectHostContent(ctx, handle, out, err)
 	}); err != nil {
 		return err
 	}
 	if err := reg.Register("preview_overlay", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		handle := strings.TrimSpace(stringArg(args["overlay_id"]))
+		handle := strings.TrimSpace(toolkit.StringArg(args, "overlay_id"))
 		if handle == "" {
 			return "", fmt.Errorf("overlay_id is required")
 		}
@@ -150,7 +132,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 			return "", err
 		}
 		unlock()
-		captureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
+		CaptureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
 		detail := parsePromoteDetailArg(args["detail"])
 		paths := parseOverlayPathFilter(args["path"])
 		out, err := deps.Merge.PreviewForSession(ctx, tctx.Identity.SessionID, overlayID, detail, paths)
@@ -185,11 +167,6 @@ func overlayCompletion(operation string, result api.WorkerMergeResult, fallbackS
 	return &api.ToolCompletion{
 		Operation: operation, State: state, ResourceKind: "overlay", ResourceID: strings.TrimSpace(result.JobID),
 	}
-}
-
-func stringArg(raw any) string {
-	s, _ := raw.(string)
-	return s
 }
 
 func parseOverlayPathFilter(raw any) []string {

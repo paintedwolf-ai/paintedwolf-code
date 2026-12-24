@@ -2,22 +2,18 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/sourcefeed"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -45,28 +41,6 @@ type MergeStore interface {
 	WorkerBusy(ctx context.Context, jobID string) (bool, error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
 	ClearWorkerWorkspace(ctx context.Context, jobID string) error
-}
-
-type MergeStatusUpdate struct {
-	JobID  string
-	Status api.WorkerMergeStatus
-}
-
-type PromotionCommit struct {
-	Plan     obligation.Plan
-	Recorder sourceledger.BatchRecorder
-	// Documents writes staged editor imports before Records, whose text states reference them.
-	Documents     PromotedDocumentWriter
-	Records       []sourceledger.RecordInput
-	Changes       []sourcefeed.Change
-	ChildStatuses []MergeStatusUpdate
-	// Carried names the results whose changes this promotion landed with its own.
-	Carried []string
-}
-
-// PromotedDocumentWriter joins the promotion transaction with staged editor document imports.
-type PromotedDocumentWriter interface {
-	CommitTx(ctx context.Context, tx *sql.Tx) error
 }
 
 // MergeSessionLister supplies pending and live overlay sets.
@@ -268,7 +242,7 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 			return
 		}
 	}
-	proof, err := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, s.overlayMessages(ctx, task), runs, s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	proof, err := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, s.overlayMessages(ctx, task), runs, s.Evidence.Command(ctx, task), s.Evidence.Revision(ctx, task))
 	if err != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace changes could not be summarized."}
 		return
@@ -333,7 +307,7 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 	if s != nil {
 		formatter, refs = s.Reject, s.Names
 	}
-	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
+	return toolrejection.FormatDecisionReject(code, WithResultRef(ctx, refs, data), formatter)
 }
 
 func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
@@ -398,4 +372,26 @@ func (r resultReader) taskRootRefs(ctx context.Context, task *api.WorkerTask) []
 
 type PromoteCapture interface {
 	RecordPromotedPrimaryPaths(context.Context, string, []tools.PrimaryMutation)
+}
+
+// nameOverlaps names the sibling and stacked results a merge result refers to by
+// their handles. Rows are copied first: the promotion cache keeps their jobs.
+func (s *MergeService) nameOverlaps(ctx context.Context, out *api.WorkerMergeResult) {
+	if s == nil || out == nil {
+		return
+	}
+	out.OverlapOverlayIDs = OverlayHandles(ctx, s.Names, out.OverlapJobIDs)
+	out.PromoteAfter = OverlayHandles(ctx, s.Names, out.PromoteAfter)
+	out.BlockedBy = OverlayHandles(ctx, s.Names, out.BlockedBy)
+	out.PathStatus = slices.Clone(out.PathStatus)
+	for i := range out.PathStatus {
+		out.PathStatus[i].PromoteAfter = OverlayHandles(ctx, s.Names, out.PathStatus[i].PromoteAfter)
+		out.PathStatus[i].BlockedBy = OverlayHandles(ctx, s.Names, out.PathStatus[i].BlockedBy)
+	}
+	out.Rebased = slices.Clone(out.Rebased)
+	for i := range out.Rebased {
+		if handles := OverlayHandles(ctx, s.Names, []string{out.Rebased[i].OverlayID}); len(handles) == 1 {
+			out.Rebased[i].OverlayID = handles[0]
+		}
+	}
 }

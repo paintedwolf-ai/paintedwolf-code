@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -93,14 +94,14 @@ type SourceEvidenceContext struct {
 	SourceRevision  func(context.Context, *api.WorkerTask) workercompletion.SourceRevision
 }
 
-func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) string {
+func (g SourceEvidenceContext) Command(ctx context.Context, task *api.WorkerTask) string {
 	if g.DeclaredCommand == nil {
 		return ""
 	}
 	return g.DeclaredCommand(ctx, task)
 }
 
-func (g SourceEvidenceContext) revision(ctx context.Context, task *api.WorkerTask) workercompletion.SourceRevision {
+func (g SourceEvidenceContext) Revision(ctx context.Context, task *api.WorkerTask) workercompletion.SourceRevision {
 	if g.SourceRevision == nil {
 		return workercompletion.SourceRevision{}
 	}
@@ -120,7 +121,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		return fmt.Errorf("registry and cancel service required")
 	}
 	return reg.Register("worker_cancel", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		name := strings.TrimSpace(stringArg(args["worker"]))
+		name := strings.TrimSpace(toolkit.StringArg(args, "worker"))
 		if name == "" {
 			return "", fmt.Errorf("worker is required")
 		}
@@ -135,7 +136,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		result := map[string]any{}
 		outcome := api.ActionResultOutcomeCanceled
 		cancel := func(ctx context.Context, jobID string) error {
-			captureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
+			CaptureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
 			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
 			if err != nil {
 				return err
@@ -146,7 +147,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 			result["status"], result["change_report"], result["result"] = out.Status, out.Report, out.Result
 			return nil
 		}
-		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
+		stop, err := deps.Workers.Stop(ctx, CoordinatorActor(tctx), op, name, reason, cancel)
 		if err != nil {
 			return "", ToolRejectFromError("worker_cancel", name, "", err)
 		}
@@ -172,21 +173,21 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 	}
 	svc := deps.Answer
 	return reg.Register("answer_decision", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		name := strings.TrimSpace(stringArg(args["worker"]))
-		answer := strings.TrimSpace(stringArg(args["answer"]))
-		resolvedBy := strings.TrimSpace(stringArg(args["resolved_by"]))
+		name := strings.TrimSpace(toolkit.StringArg(args, "worker"))
+		answer := strings.TrimSpace(toolkit.StringArg(args, "answer"))
+		resolvedBy := strings.TrimSpace(toolkit.StringArg(args, "resolved_by"))
 		if name == "" || answer == "" {
 			return "", fmt.Errorf("worker and answer are required")
 		}
 		if deps.Workers == nil {
 			return "", fmt.Errorf("worker operations not configured")
 		}
-		jobID, unlock, err := deps.Workers.Asking(ctx, coordinatorActor(tctx), name)
+		jobID, unlock, err := deps.Workers.Asking(ctx, CoordinatorActor(tctx), name)
 		if err != nil {
 			return "", ToolRejectFromError("answer_decision", name, "", err)
 		}
 		defer unlock()
-		captureWorkerSubject(tctx, svc.Tasks, jobID)
+		CaptureWorkerSubject(tctx, svc.Tasks, jobID)
 		out, err := svc.AnswerJob(ctx, strings.TrimSpace(tctx.Identity.SessionID), name, jobID, answer, resolvedBy)
 		if err != nil {
 			return "", err

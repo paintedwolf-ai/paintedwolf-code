@@ -3,7 +3,6 @@ package worker
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -88,7 +87,7 @@ func (r resultReader) sharedFiles(ctx context.Context, chat ChatResults, files [
 // judgedResults is the chat's results for one answer that is not kept.
 func judgedResults(of promotionstate.OpenResults) ChatResults {
 	return ChatResults{SessionID: of.SessionID, Lineage: of.Lineage, open: &openResults{
-		judging: true, read: true, tasks: awaitingPromotion(of.Tasks, of.Shelved), sharedOnly: of.Files == promotionstate.SharedFiles,
+		judging: true, read: true, tasks: AwaitingPromotion(of.Tasks, of.Shelved), sharedOnly: of.Files == promotionstate.SharedFiles,
 	}}
 }
 
@@ -184,15 +183,6 @@ func (r resultReader) openWork(ctx context.Context, chat ChatResults, task *api.
 		return work, nil, err
 	}
 	return work, done, nil
-}
-
-// awaitingPromotion keeps the finished write results that wait to land. Shelved
-// changes stay unlanded on purpose.
-func awaitingPromotion(tasks []api.WorkerTask, shelved func(jobID string) bool) []api.WorkerTask {
-	return slices.DeleteFunc(slices.Clone(tasks), func(task api.WorkerTask) bool {
-		return task.Status != api.WorkerStatusComplete || task.MergeStatus != api.WorkerMergeStatusPending ||
-			!task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" || shelved(task.ID)
-	})
 }
 
 // readFiles is what reading the files of a result gave.

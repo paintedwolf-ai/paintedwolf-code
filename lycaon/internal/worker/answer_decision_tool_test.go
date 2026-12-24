@@ -173,7 +173,7 @@ func TestWorkerSubjectRespectsSessionOwnership(t *testing.T) {
 	q := &answerStubQueue{task: &api.WorkerTask{ID: "worker", ParentSessionID: "parent", Brief: "Repair login"}}
 	for _, sessionID := range []string{"parent", "other"} {
 		out := &tools.ToolInvocationOut{}
-		captureWorkerSubject(tools.ToolContext{
+		CaptureWorkerSubject(tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sessionID},
 			Effects:  tools.InvocationEffects{Out: out},
 		}, q, "worker")
