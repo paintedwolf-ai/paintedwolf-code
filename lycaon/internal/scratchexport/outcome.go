@@ -48,6 +48,15 @@ type OutcomeLookup interface {
 	LookupExportOutcome(ctx context.Context, sessionID, invocationID string) (ExportOutcome, bool, error)
 }
 
+// OperationWithExport pairs a completed operation's original outcome/handle
+// with its export result so publication failure after operation completion
+// never reports the operation itself as failed.
+type OperationWithExport[T any] struct {
+	Operation T
+	Handle    string
+	Export    ExportOutcome
+}
+
 // NewExportFailure constructs a typed ExportOutcome for a failed publication.
 func NewExportFailure(dest string, err error) ExportOutcome {
 	detail := ""

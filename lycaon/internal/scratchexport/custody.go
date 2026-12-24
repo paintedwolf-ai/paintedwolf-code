@@ -398,6 +398,23 @@ func conservativeMutatedCustody(base CustodyClass, external bool) CustodyClass {
 	return CustodyOpaque
 }
 
+// InvalidateExactMapping marks an existing provenance record as derived/mutated,
+// clearing exact source mappings while preserving conservative external custody.
+func (s ProvenanceStore) InvalidateExactMapping(hostMetaRoot, sessionID, relPath string) error {
+	rec, found, err := s.Load(hostMetaRoot, sessionID, relPath)
+	if err != nil || !found {
+		return err
+	}
+	rec.ExactMappingValid = false
+	if !rec.ExternalUntrusted {
+		rec.Custody = CustodyOpaque
+	}
+	for i := range rec.Ranges {
+		rec.Ranges[i].ExactMapping = false
+	}
+	return s.Record(hostMetaRoot, rec)
+}
+
 func findIntentForDest(hostMetaRoot, sessionID, destRel string) (PublicationIntent, bool, error) {
 	intentsDirAbs := filepath.Join(hostMetaRoot, intentsSubdir)
 	entries, err := os.ReadDir(intentsDirAbs)
