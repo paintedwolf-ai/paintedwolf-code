@@ -90,6 +90,7 @@ func (m *Service) SetRunSpendLookup(lookup func(context.Context, string) (cost.R
 
 // State enforces both ceilings. The smaller remaining allowance governs
 // the next call, regardless of which ceiling is larger in absolute dollars.
+// An error means that no paid call may start.
 func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session) (CeilingState, error) {
 	if m == nil {
 		return CeilingState{}, nil
@@ -114,7 +115,7 @@ func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session
 	}
 	summary, err := m.cost.Summary(ctx, api.CostScopeSession, m.scopeID(ctx, sessionID, sess), "")
 	if err != nil {
-		return CeilingState{}, err
+		return CeilingState{}, cost.UnreadSpending(err)
 	}
 	if !summary.Priced() {
 		return execution, nil

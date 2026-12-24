@@ -316,6 +316,7 @@ export const API_ERROR_CODE_GROUPS = {
   security_disabled: [],
   grounding_escalated: [],
   session_spend_ceiling_reached: [],
+  spending_unreadable: [],
   coordinator_not_continued: [],
   turn_settlement_pending: [],
   prompt_file_limit: [],

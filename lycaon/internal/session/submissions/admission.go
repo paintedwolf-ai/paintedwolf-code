@@ -76,12 +76,10 @@ func (m *Service) admitPrompt(
 		}
 	}
 	// Reject known limits synchronously so the caller retains its unsent draft.
-	// Execution checks again because earlier queued work can consume the runway.
-	if err := m.Spend.Check(ctx, sessionID, sess); err != nil {
-		if errors.Is(err, spendguard.ErrCeiling) {
-			return nil, false, err
-		}
-		slog.WarnContext(ctx, "check prompt admission spend ceiling", "session_id", sessionID, "error", err)
+	// Execution checks again because earlier queued work can consume the runway,
+	// and holds a prompt whose spending cannot be read.
+	if err := m.Spend.Check(ctx, sessionID, sess); errors.Is(err, spendguard.ErrCeiling) {
+		return nil, false, err
 	}
 	in.SubmissionID = operationID
 	attachmentBlobIDs := make([]string, 0, len(in.ContentParts))

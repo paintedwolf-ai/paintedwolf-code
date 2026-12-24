@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/cost/costtest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -112,18 +113,30 @@ func TestSpendCeilingStateOneSummaryCall(t *testing.T) {
 	}
 }
 
-func TestPromptLoopSpendCheckFailsOpenWhenAccountingIsUnavailable(t *testing.T) {
-	base := costtest.NewTracker(t, stubSpendPricer{usd: 0.01})
-	mgr := spendRunwayMgr(t, summaryErrorTracker{
-		CostTracker: base,
-		err:         errors.New("cost database unavailable"),
-	}, 5, true)
-	check, err := mgr.Coordinator.RuntimeDependencies().LoopDeps().Nudges.CheckSpendCeiling(
-		t.Context(), "s1", &api.Session{ID: "s1", ProjectID: "p1"},
-	)
-	testutil.FailErr(t, "CheckSpendCeiling", err)
-	if check != (promptloop.SpendCeilingCheck{}) {
-		t.Fatalf("check = %+v want no accounting-derived gate", check)
+// Spending comes from two ledgers. While either cannot be read, no limit is
+// known to allow the next call.
+func TestUnreadSpendingAllowsNoCall(t *testing.T) {
+	unreadable := errors.New("disk I/O error")
+	limitedRun := cost.RunSpend{RunID: "run", LimitUSD: 5}
+	for name, tc := range map[string]struct {
+		session error
+		run     error
+	}{"session ledger": {session: unreadable}, "run ledger": {run: cost.UnreadSpending(unreadable)}} {
+		t.Run(name, func(t *testing.T) {
+			var tracker cost.CostTracker = costtest.NewTracker(t, stubSpendPricer{usd: 0.01})
+			if tc.session != nil {
+				tracker = summaryErrorTracker{CostTracker: tracker, err: tc.session}
+			}
+			mgr := spendRunwayMgr(t, tracker, 5, true)
+			mgr.Runner.Spend.SetRunSpendLookup(func(context.Context, string) (cost.RunSpend, error) { return limitedRun, tc.run })
+			check, err := mgr.Coordinator.RuntimeDependencies().LoopDeps().Nudges.CheckSpendCeiling(
+				t.Context(), "s1", &api.Session{ID: "s1", ProjectID: "p1"},
+			)
+			var unread *noticeerr.UnreadError
+			if !errors.As(err, &unread) || !errors.Is(err, unreadable) || errors.Is(err, spendguard.ErrCeiling) {
+				t.Fatalf("check = %+v, %v, want spending that is not known", check, err)
+			}
+		})
 	}
 }
 

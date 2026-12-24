@@ -62,8 +62,7 @@ func (m *Nudges) Build() promptloop.NudgesDeps {
 	deps.CheckSpendCeiling = func(ctx context.Context, sessionID string, sess *api.Session) (promptloop.SpendCeilingCheck, error) {
 		st, err := m.Spend.State(ctx, sessionID, sess)
 		if err != nil {
-			slog.WarnContext(ctx, "check spend ceiling", "session_id", sessionID, "error", err)
-			return promptloop.SpendCeilingCheck{}, nil
+			return promptloop.SpendCeilingCheck{}, err
 		}
 		if st.Reached {
 			return promptloop.SpendCeilingCheck{SoftStop: st.SoftStop}, st.ReachedError()
