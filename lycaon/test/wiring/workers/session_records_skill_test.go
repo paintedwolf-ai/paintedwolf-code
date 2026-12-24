@@ -15,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -106,6 +108,46 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 	for _, listing := range []string{".tables", ".schema messages"} {
 		if out := coordinatorReads(t, f.h, f.scripts, f.sess.ID, strings.Replace(r.shell, "SELECT …", listing, 1)); out.Status != 0 || !strings.Contains(out.Stdout, "messages") {
 			t.Errorf("%s ended with %+v", listing, out)
+		}
+	}
+}
+
+// When a rule changes, the next read of the skill in the same chat teaches the
+// queries that are allowed then.
+func TestSessionRecordsSkillFollowsRules(t *testing.T) {
+	f := newWorkerFlow(t, "records-skill-rules")
+	r := &recordsReader{workerFlow: f}
+	taught := func() map[string]recordrelations.Kind {
+		tables := map[string]recordrelations.Kind{}
+		for _, block := range taughtSQL.FindAllStringSubmatch(r.read(""), -1) {
+			name := queriedTable.FindStringSubmatch(block[1])[1]
+			rel, ok := recordrelations.Lookup(name)
+			if !ok {
+				t.Fatalf("the skill queries %s, which is no relation", name)
+			}
+			tables[name] = rel.Kind
+		}
+		return tables
+	}
+	rule := func(rules ...settings.ApprovalRule) {
+		t.Helper()
+		testutil.FailErr(t, "write the device's rules", f.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Rules: rules}))
+	}
+	rule()
+	open := taught()
+	for _, kind := range []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind} {
+		rule(settings.ApprovalRule{Category: settings.ApprovalCategoryRecords, Pattern: string(kind), Effect: settings.ApprovalEffectDeny})
+		want := maps.Clone(open)
+		maps.DeleteFunc(want, func(_ string, of recordrelations.Kind) bool { return of == kind })
+		if len(want) == len(open) {
+			t.Fatalf("the skill teaches no query of %s records", kind)
+		}
+		if got := taught(); !maps.Equal(got, want) {
+			t.Errorf("with %s records denied the skill queries %v, want %v", kind, got, want)
+		}
+		rule()
+		if got := taught(); !maps.Equal(got, open) {
+			t.Errorf("with %s records allowed again the skill queries %v, want %v", kind, got, open)
 		}
 	}
 }
