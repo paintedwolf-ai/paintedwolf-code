@@ -15,7 +15,7 @@ import change_report
 import coverage_changes
 import verification_plan
 from verification_execute import Executor, StageEvents
-from verification_resources import Reservation
+from verification_resources import Reservation, admitted_environment, go_stage_environment
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture
 from verification_tests.support import BatchFixture, execution
 
@@ -195,6 +195,11 @@ import json, os, sys
 if len(sys.argv) >= 2 and sys.argv[1] == "env":
     print({str(tools.parent)!r})
     sys.exit(0)
+if len(sys.argv) >= 2 and sys.argv[1] == "list":
+    # The fixture's one wildcard selects eight packages.
+    print("\\n".join(f"{{pattern}}/{{index}}" for pattern in sys.argv[2:] if not pattern.startswith("-")
+                    for index in range(8 if pattern.endswith("/...") else 1)))
+    sys.exit(0)
 with open({str(go_calls)!r}, "a") as f:
     f.write(json.dumps({{
         "argv": sys.argv[1:],
@@ -202,6 +207,7 @@ with open({str(go_calls)!r}, "a") as f:
         "package_starts": os.environ.get("PW_TEST_PACKAGE_STARTS"),
         "nested_packages": os.environ.get("PW_TEST_NESTED_PACKAGES"),
         "race": os.environ.get("PW_TEST_RACE"),
+        "width": os.environ.get("GOMAXPROCS"),
     }}) + "\\n")
 print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
 ''')
@@ -339,6 +345,33 @@ print(json.dumps({{"Action": "pass", "Package": "fixture/a"}}))
                     self.assertEqual(call["race"], "1" if race else None)
                     # A race run keeps its whole grant, so it never joins the narrowing stage.
                     self.assertEqual("-exec" in call["argv"], not race)
+
+    def test_a_run_outside_a_shared_batch_divides_its_whole_grant_among_its_packages(self):
+        run = self.digest_fixture()
+        ticket = "00000000000000000001-width"
+        lease_path = self.queue.root / f"{ticket}.lease"
+        lease_path.write_text(json.dumps({"ticket": ticket, "kind": "batch", "state": "running", "pid": os.getpid()}))
+        race_batch = go_stage_environment({}, 6, ["fixture/a", "fixture/b"], True)
+        with lease_path.open("r+") as lease:
+            execution.lock_file(lease)
+            for asked, arguments, packages, width, tests in (
+                ({}, ["fixture/a"], 1, 6, 6),
+                ({}, ["fixture/a", "-cpuprofile", "cpu.out", "-run", "TestA"], 1, 6, 6),
+                ({}, ["fixture/a", "fixture/b", "-blockprofile=block.out"], 2, 3, 3),
+                ({}, ["fixture/..."], 6, 1, 1),
+                ({}, ["fixture/...", "-race"], 3, 2, 2),
+                ({"GOMAXPROCS": "2"}, ["fixture/a"], 1, 2, 6),
+                ({"GO_TEST_PARALLEL": "1"}, ["fixture/a"], 1, 6, 1),
+                ({"GO_TEST_P": "3"}, ["fixture/a"], 3, 2, 2),
+                # A shared stage has already divided its grant.
+                (race_batch, ["fixture/a", "fixture/b", "-race"], 2, 3, 3),
+            ):
+                with self.subTest(asked=asked, arguments=arguments):
+                    admitted = admitted_environment(asked, 6)
+                    call = run(lease, ticket, ["--", *arguments], **admitted)
+                    self.assertIn(f"-p={packages}", call["argv"])
+                    self.assertIn(f"-parallel={tests}", call["argv"])
+                    self.assertEqual(call["width"], str(width))
 
 
 class NestedGoNarrowingBatchTests(BatchFixture):

@@ -16,7 +16,7 @@ import threading
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
-from verification_resources import (Reservation, allocated_resources, blocked_reason, bounded_environment, capacity,
+from verification_resources import (Reservation, admitted_environment, allocated_resources, blocked_reason, capacity,
                                     demand, entries, go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
@@ -368,7 +368,7 @@ class Executor:
                 packages, durations, race, flags = go_stage
                 env = allocate(env, workers, packages, durations, race, flags)
                 env = go_stage_environment(env, workers, packages, race)
-            env = bounded_environment(env or os.environ, workers)
+            env = admitted_environment(env or os.environ, workers)
             if "floor" in reservation.entry:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())

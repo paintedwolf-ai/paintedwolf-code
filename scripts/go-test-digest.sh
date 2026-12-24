@@ -177,8 +177,13 @@ else
     PKGS=("${FILTERED[@]}")
   fi
 
-  P_PKGS="${GO_TEST_P:?verification admission must set GO_TEST_P}"
-  P_INTRA="${GO_TEST_PARALLEL:?verification admission must set GO_TEST_PARALLEL}"
+  : "${GO_TEST_P:?verification admission must set GO_TEST_P}"
+  SELECTION=(${RACE_FLAG[@]+"${RACE_FLAG[@]}"} ${BUILD_TAGS:+"-tags=${BUILD_TAGS}"} "${PKGS[@]}")
+  GO_LIMITS="$(python3 "${ROOT}/scripts/test-execution.py" go-limits -- "${SELECTION[@]}")"
+  read -r GO_TEST_P GO_TEST_PARALLEL GOMAXPROCS <<<"${GO_LIMITS}"
+  export GO_TEST_P GO_TEST_PARALLEL GOMAXPROCS
+  P_PKGS="${GO_TEST_P}"
+  P_INTRA="${GO_TEST_PARALLEL}"
   if [[ -z "${GO_TEST_TIMEOUT_SECONDS}" ]]; then
     GO_TEST_TIMEOUT_SECONDS="$(python3 "${ROOT}/scripts/test-execution.py" backstop --name "${NAME}")"
   fi

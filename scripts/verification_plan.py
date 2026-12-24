@@ -22,7 +22,7 @@ SCHEDULER_ENV = {"PW_TEST_EXECUTION_ROOT", "PW_TEST_EXECUTION_TICKET", "PW_TEST_
                  "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
                  "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES",
                  "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
-                 "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING"}
+                 "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING", "PW_TEST_GO_LIMITS_ASKED"}
 # Verification is offline and fixtures are repository-local, so proxy routes stay
 # out of a shared, replayable stage.
 NETWORK_ENV = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",

@@ -9,6 +9,15 @@ import sys
 
 CGO_ANALYSIS_DIR_DEFINE = "-DPW_GO_ANALYSIS_DIR="
 DEFAULT_CGO_CFLAGS = ("-g", "-O2")
+# Every go test and build flag that takes a value, which Go also accepts as the next argument.
+TEST_VALUE_FLAGS = ("bench", "benchtime", "blockprofile", "blockprofilerate", "count", "coverprofile", "cpu", "cpuprofile",
+                    "fuzz", "fuzzminimizetime", "fuzztime", "list", "memprofile", "memprofilerate", "mutexprofile",
+                    "mutexprofilefraction", "outputdir", "parallel", "run", "shuffle", "skip", "timeout", "trace")
+BUILD_VALUE_FLAGS = ("C", "asmflags", "buildmode", "compiler", "covermode", "coverpkg", "exec", "gccgoflags", "gcflags",
+                     "installsuffix", "ldflags", "mod", "modfile", "o", "overlay", "p", "pgo", "pkgdir", "tags",
+                     "toolexec", "vet")
+VALUE_FLAGS = frozenset([*(f"-{name}" for name in (*TEST_VALUE_FLAGS, *BUILD_VALUE_FLAGS)),
+                         *(f"-test.{name}" for name in TEST_VALUE_FLAGS)])
 
 
 @dataclass(frozen=True)
@@ -25,13 +34,24 @@ def _options(tokens):
         name, separator, _ = token.partition("=")
         if name.startswith("--"):
             name = name[1:]
-        if not separator and name in {"-p", "-cpu", "-test.cpu", "-parallel", "-test.parallel",
-                                     "-run", "-test.run", "-skip", "-test.skip", "-bench", "-test.bench",
-                                     "-tags", "-ldflags", "-gcflags", "-asmflags"}:
+        if not separator and name in VALUE_FLAGS:
             value = next(parts, None)
             yield name, (token,) if value is None else (token, value)
         else:
             yield name, (token,)
+
+
+def package_patterns(arguments):
+    """The packages of a go test command line and the build tags that select their files."""
+    patterns, tags = [], []
+    for name, group in _options(arguments):
+        if name == "-args":
+            break
+        if name == "-tags":
+            tags = list(group)
+        elif not name.startswith("-"):
+            patterns.extend(group)
+    return patterns, tags
 
 
 def go_flags(environment, flags=()):
