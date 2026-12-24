@@ -25,13 +25,21 @@ type Outcome string
 const (
 	// OutcomeCompleted is the only outcome with an exit status.
 	OutcomeCompleted     Outcome = "completed"
-	OutcomeRefused       Outcome = "refused"
+	// OutcomeRefused is a refusal that a later change can lift.
+	OutcomeRefused Outcome = "refused"
+	// OutcomeCeiling is a refusal that every run would meet again.
+	OutcomeCeiling       Outcome = "ceiling_exceeded"
 	OutcomeAuthorityLost Outcome = "authority_lost"
 	OutcomeCanceled      Outcome = "canceled"
 	OutcomeResourceLimit Outcome = "resource_limit"
 	// OutcomeIncomplete is a run that the end of the host cut off.
 	OutcomeIncomplete Outcome = "incomplete"
 )
+
+// cutOff reports whether the run stopped before it read everything.
+func (o Outcome) cutOff() bool {
+	return o == OutcomeCanceled || o == OutcomeResourceLimit || o == OutcomeIncomplete
+}
 
 // EndReason is why the runner ends a subscription.
 type EndReason string
@@ -41,6 +49,9 @@ const (
 	EndUnsettledInputs EndReason = "unsettled_inputs"
 	EndResourceLimit   EndReason = "resource_limit"
 	EndAuthorityLost   EndReason = "authority_lost"
+	EndCeilingExceeded EndReason = "ceiling_exceeded"
+	// EndTooManyInputs is a run that read more than can be followed.
+	EndTooManyInputs EndReason = "budget"
 )
 
 // Result is what a completed run left.
@@ -73,6 +84,8 @@ type Subscriber struct {
 	After     int64 `json:"after"`
 	Used      int   `json:"used"`
 	Allowance int   `json:"allowance"`
+	// Seen is the newest run the subscription was evaluated against.
+	Seen int64 `json:"seen,omitempty"`
 }
 
 // Runner holds the state of one command, shared by every subscription that
@@ -174,6 +187,8 @@ func (r *Runner) Finish(outcome Outcome, result *Result, at time.Time) map[strin
 		}
 		// Without an answer yet, no change would ask for the next run.
 		r.Wanted = r.Wanted || r.anyUnanswered()
+	case OutcomeCeiling:
+		return r.endAll(EndCeilingExceeded)
 	case OutcomeAuthorityLost:
 		return r.endAll(EndAuthorityLost)
 	case OutcomeCanceled, OutcomeIncomplete:
@@ -196,6 +211,18 @@ func (r *Runner) Answers(id string) *Observation {
 		return nil
 	}
 	return r.Baseline
+}
+
+// clone returns a copy that later calls do not change. Observations are never
+// changed once they are recorded.
+func (r *Runner) clone() Runner {
+	out := *r
+	out.Subscribers = maps.Clone(r.Subscribers)
+	if r.Active != nil {
+		active := *r.Active
+		out.Active = &active
+	}
+	return out
 }
 
 func (r *Runner) anyUnanswered() bool {

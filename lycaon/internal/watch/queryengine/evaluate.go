@@ -643,6 +643,8 @@ func (e *EvalError) terminal() (TerminalReason, bool) {
 		return TerminalBudget, true
 	case EvalErrRelationRemoved:
 		return TerminalRelationRemoved, true
+	case EvalErrSourceEnded:
+		return e.Ends, true
 	case EvalErrDefinitionChanged:
 		return TerminalDefinitionChanged, true
 	}

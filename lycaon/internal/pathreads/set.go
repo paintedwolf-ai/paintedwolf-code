@@ -3,8 +3,13 @@
 package pathreads
 
 import (
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Kind is what a program learned from a path.
@@ -25,7 +30,9 @@ type Set struct {
 	entries  map[string]struct{}
 	listings map[string]struct{}
 	// above holds every folder on the way to a path.
-	above   map[string]struct{}
+	above map[string]struct{}
+	// stamps holds what each path was just before its first read.
+	stamps  map[string]fspath.FileObservation
 	unknown bool
 }
 
@@ -35,12 +42,16 @@ func (s *Set) Add(kind Kind, path string) error {
 	defer s.mu.Unlock()
 	if s.entries == nil {
 		s.entries, s.listings, s.above = map[string]struct{}{}, map[string]struct{}{}, map[string]struct{}{}
+		s.stamps = map[string]fspath.FileObservation{}
 	}
 	if kind == Unknown || !filepath.IsAbs(path) {
 		s.unknown = true
 		return nil
 	}
 	path = filepath.Clean(path)
+	if _, known := s.stamps[path]; !known {
+		s.stamps[path] = stamp(path)
+	}
 	if kind == Listing {
 		s.listings[path] = struct{}{}
 	} else {
@@ -63,6 +74,35 @@ func (s *Set) Complete() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.unknown
+}
+
+// Overtaken reports whether a path is no longer as it was before its first
+// read. The run may then have seen two states of its inputs, or an old one.
+func (s *Set) Overtaken() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path, before := range s.stamps {
+		if stamp(path) != before {
+			return true
+		}
+	}
+	return false
+}
+
+// Paths lists every path read, by its physical address.
+func (s *Set) Paths() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.stamps))
+}
+
+// stamp is the zero value for a path that is not there.
+func stamp(path string) fspath.FileObservation {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fspath.FileObservation{}
+	}
+	return fspath.ObserveFile(info)
 }
 
 // Written reports whether new content or metadata at path can change the result.

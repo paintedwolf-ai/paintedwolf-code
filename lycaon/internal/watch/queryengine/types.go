@@ -121,6 +121,12 @@ const (
 	TerminalDefinitionChanged TerminalReason = "definition_changed"
 	TerminalBudget            TerminalReason = "budget"
 	TerminalSQLError          TerminalReason = "sql_error"
+	// The command a statement names ran as often as it may, or hit its limits
+	// again and again.
+	TerminalRunLimit      TerminalReason = "run_limit"
+	TerminalResourceLimit TerminalReason = "resource_limit"
+	// The command would do more than a repeated run may.
+	TerminalCeilingExceeded TerminalReason = "ceiling_exceeded"
 )
 
 // withdrawsFires reports whether a subscription that ends for this reason takes
@@ -153,12 +159,15 @@ const (
 	// The statement's saved tables or views are not the ones it was admitted with.
 	EvalErrRelationRemoved   EvalErrorCode = "relation_removed"
 	EvalErrDefinitionChanged EvalErrorCode = "definition_changed"
+	// The source ended the subscription for the reason in Ends.
+	EvalErrSourceEnded EvalErrorCode = "source_ended"
 )
 
 // EvalError is returned by SourceEvaluator.Evaluate on budget or SQL failure.
 type EvalError struct {
 	Code    EvalErrorCode
 	Limit   string // which budget limit was exceeded (instructions, deadline, heap, temp, rows, lifetime)
+	Ends    TerminalReason
 	Message string
 }
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -59,6 +60,22 @@ func changes() []change {
 // Link is a link in the tree of Files to another file.
 const Link = "link.txt"
 
+// passClockTick returns once the file system gives a later time than the ones
+// it gave so far, because two changes in one tick have the same time.
+func passClockTick(t *testing.T) {
+	t.Helper()
+	probe := filepath.Join(t.TempDir(), "probe")
+	testutil.FailErr(t, "create probe", os.WriteFile(probe, nil, 0o600))
+	at := func() int64 {
+		info, err := os.Lstat(probe)
+		testutil.FailErr(t, "read probe", err)
+		return fspath.ObserveFile(info).Changed
+	}
+	for first := at(); at() == first; {
+		testutil.FailErr(t, "touch probe", os.Chmod(probe, 0o600))
+	}
+}
+
 // Check runs one command before and after each change, each time in a fresh
 // tree. start seeds Files and returns the root with a function that runs the
 // command there and renders its whole result.
@@ -72,6 +89,10 @@ func Check(t *testing.T, start func(t *testing.T) (root string, run func(context
 		testutil.FailErr(t, "link into another folder", os.Symlink("other/a.txt", filepath.Join(root, Link)))
 		var reads pathreads.Set
 		before := run(pathreads.WithObserver(t.Context(), reads.Add))
+		if reads.Overtaken() {
+			t.Errorf("%s: a read-only run counts as a change to what it read", change.name)
+		}
+		passClockTick(t)
 		testutil.FailErr(t, change.name, change.apply(root))
 		if after := run(t.Context()); after == before {
 			continue
@@ -86,6 +107,9 @@ func Check(t *testing.T, start func(t *testing.T) (root string, run func(context
 		}
 		if !recognized {
 			t.Errorf("%s alters the result, and the record does not know it", change.name)
+		}
+		if !reads.Overtaken() {
+			t.Errorf("%s alters the result, and no stamp of what was read shows it", change.name)
 		}
 		if !reads.Complete() {
 			t.Errorf("%s: the record is not complete", change.name)

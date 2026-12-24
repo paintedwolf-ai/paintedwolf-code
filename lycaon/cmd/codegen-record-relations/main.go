@@ -324,6 +324,9 @@ func renderWatch(w *recordrelations.Watch) string {
 		fields = append(fields, fmt.Sprintf("SinceOpen: &WatchSinceOpen{EventValue: %q, StateRelation: %q, StateKey: %q}",
 			w.SinceOpen.EventValue, w.SinceOpen.StateRelation, w.SinceOpen.StateKey))
 	}
+	if w.Target != "" {
+		fields = append(fields, fmt.Sprintf("Target: %q", w.Target))
+	}
 	if len(w.Keys) > 0 {
 		parts := make([]string, len(w.Keys))
 		for i, k := range w.Keys {

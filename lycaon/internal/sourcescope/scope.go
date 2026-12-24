@@ -29,17 +29,17 @@ const (
 
 // Scope applies one plane's admission policy and is safe for concurrent use.
 type Scope struct {
-	unavailable  error
-	root         string
-	plane        Plane
-	floor        []gitignore.Pattern
-	include      []gitignore.Pattern
-	exclude      []gitignore.Pattern
-	deferred     []gitignore.Pattern
-	collapsed    []gitignore.Pattern
-	boundaries   []string
-	identity     string
-	reads        pathreads.Observer
+	unavailable error
+	root        string
+	plane       Plane
+	floor       []gitignore.Pattern
+	include     []gitignore.Pattern
+	exclude     []gitignore.Pattern
+	deferred    []gitignore.Pattern
+	collapsed   []gitignore.Pattern
+	boundaries  []string
+	identity    string
+	reads       pathreads.Observer
 	// refused is what the observer said of an ignore file; it needs mu.
 	refused      error
 	omitted      map[string]struct{}
