@@ -131,18 +131,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 	}
 
-	// Read inputs by the verified commit OID rather than the mutable tag name.
-	paths := toolcontract.ReleasedV102SourcePaths()
-	inputs := make([]toolcontract.ReleasedInventoryInput, 0, len(paths))
-	for _, rel := range paths {
-		raw, err := gitOutput(ctx, repoRoot, "show", commit+":"+rel)
-		if err != nil {
-			return &SourceUnavailableError{Ref: commit, Path: rel, Err: err}
-		}
-		inputs = append(inputs, toolcontract.ReleasedInventoryInput{Path: rel, Content: raw})
+	// Read by the verified commit OID rather than the mutable tag name.
+	path := toolcontract.ReleasedV102SourcePath
+	manifest, err := gitOutput(ctx, repoRoot, "show", commit+":"+path)
+	if err != nil {
+		return &SourceUnavailableError{Ref: commit, Path: path, Err: err}
 	}
-
-	doc, err := toolcontract.DeriveReleasedInventory(releaseTag, releaseTag, commit, tree, inputs)
+	doc, err := toolcontract.DeriveReleasedInventory(releaseTag, releaseTag, commit, tree, manifest)
 	if err != nil {
 		return err
 	}

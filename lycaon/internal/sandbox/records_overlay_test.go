@@ -96,7 +96,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	testutil.FailErr(t, "ParseToolProfile", err)
 
 	// Fixture catalog declaring ReleasedTools directly on WriteOperation (no hand list):
-	// path_reservations, deliveries, workers, and shared_findings.
+	// path_reservations and deliveries, beside the compiled workers and shared_findings.
 	catalog := append(slices.Clone(recordrelations.All()),
 		recordrelations.Relation{
 			Name: "path_reservations",
@@ -117,23 +117,14 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 				},
 			},
 		},
-		recordrelations.Relation{
-			Name: "workers",
-			Kind: recordrelations.CoordinationKind,
-			Write: &recordrelations.WriteSpec{
-				Operations: []recordrelations.WriteOperation{
-					{ID: "workers.start", ReleasedTools: []string{"delegate_dispatch"}},
-				},
-			},
-		},
 	)
 
 	// v1.0.2 overlay expands handoff_* strictly against the frozen v1.0.2 inventory
 	// and joins to validated catalog operation IDs: removes path_reservations.* and
-	// workers.start while retaining deliveries.insert and shared_findings.insert.
+	// workers.insert while retaining deliveries.insert and shared_findings.insert.
 	narrowed, err := NarrowProfileRecordsWithCatalog(base, ov, nil, catalog, toolcontract.Retired)
 	testutil.FailErr(t, "NarrowProfileRecordsWithCatalog", err)
-	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.start"}
+	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.insert"}
 	if !slices.Equal(narrowed.DenyRecordWriteOperations, wantDenied) {
 		t.Fatalf("DenyRecordWriteOperations = %v, want %v", narrowed.DenyRecordWriteOperations, wantDenied)
 	}
@@ -150,8 +141,8 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	}
 	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
 		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.release") ||
-		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.start") {
-		t.Fatal("v1.0.2 overlay failed to withhold path_reservations.* and workers.start")
+		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.insert") {
+		t.Fatal("v1.0.2 overlay failed to withhold path_reservations.* and workers.insert")
 	}
 	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
 		!reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {
@@ -162,7 +153,7 @@ func TestReleasedV102OverlayGlobExpansionAndCatalogJoin(t *testing.T) {
 	// Adding and retiring a preview contract (handoff_preview_v2) must leave handoff_*
 	// wildcard expansion completely unchanged.
 	v102Inv := toolcontract.ReleasedV102ToolInventory()
-	if slices.Contains(v102Inv, "command") || slices.Contains(v102Inv, "instruct_worker") {
+	if slices.Contains(v102Inv, "handoff_preview_v2") || slices.Contains(v102Inv, "instruct_worker") {
 		t.Fatalf("ReleasedV102ToolInventory unexpectedly includes post-v1.0.2 tool")
 	}
 	withPreviewRetired := func(name string) (toolcontract.Retirement, bool) {

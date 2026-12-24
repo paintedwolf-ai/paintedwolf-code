@@ -19,13 +19,9 @@ func TestCodegenReleasedInventoryRoundTripAndCheck(t *testing.T) {
 	ctx := context.Background()
 	repo := t.TempDir()
 
-	paths := toolcontract.ReleasedV102SourcePaths()
-	files := map[string]string{
-		paths[0]: "tools:\n  - handoff_reserve\n  - state_update\n",
-		paths[1]: "native:\n  filesystem:\n    - read\n    - write\n",
-		paths[2]: `{"format_version":1,"vocabularies":{"tools":{}}}` + "\n",
-	}
-	writeFixtureFiles(t, repo, files)
+	writeFixtureFiles(t, repo, map[string]string{
+		toolcontract.ReleasedV102SourcePath: "owner:\n  write: files\n  read: files\n",
+	})
 
 	mustGit(t, ctx, repo, "init", "-q")
 	mustGit(t, ctx, repo, "config", "user.name", "Test")
@@ -88,11 +84,8 @@ func TestCodegenReleasedInventoryRejectsWrongTagTargetWithoutMutatingArtifact(t 
 	ctx := context.Background()
 	repo := t.TempDir()
 
-	paths := toolcontract.ReleasedV102SourcePaths()
 	writeFixtureFiles(t, repo, map[string]string{
-		paths[0]: "tools:\n  - handoff_reserve\n",
-		paths[1]: "native:\n  filesystem:\n    - read\n",
-		paths[2]: `{"format_version":1,"vocabularies":{"tools":{}}}` + "\n",
+		toolcontract.ReleasedV102SourcePath: "owner:\n  read: files\n",
 	})
 
 	mustGit(t, ctx, repo, "init", "-q")
@@ -113,7 +106,7 @@ func TestCodegenReleasedInventoryRejectsWrongTagTargetWithoutMutatingArtifact(t 
 
 	// Move the tag to a different commit.
 	writeFixtureFiles(t, repo, map[string]string{
-		paths[0]: "tools:\n  - handoff_reserve\n  - unexpected_tool\n",
+		toolcontract.ReleasedV102SourcePath: "owner:\n  read: files\n  unexpected_tool: files\n",
 	})
 	mustGit(t, ctx, repo, "add", ".")
 	mustGit(t, ctx, repo, "commit", "-q", "-m", "moved tag commit")
@@ -149,11 +142,9 @@ func TestCodegenReleasedInventoryRejectsUnavailableInputWithoutMutatingArtifact(
 	ctx := context.Background()
 	repo := t.TempDir()
 
-	paths := toolcontract.ReleasedV102SourcePaths()
-	// Omit paths[2] (schemas/agent-public-retirements.json) from the tagged tree.
+	// The tagged tree has no tool manifest.
 	writeFixtureFiles(t, repo, map[string]string{
-		paths[0]: "tools:\n  - handoff_reserve\n",
-		paths[1]: "native:\n  filesystem:\n    - read\n",
+		"README.md": "fixture\n",
 	})
 
 	mustGit(t, ctx, repo, "init", "-q")
@@ -185,7 +176,7 @@ func TestCodegenReleasedInventoryRejectsUnavailableInputWithoutMutatingArtifact(
 		t.Fatalf("missing source file err = %v, want ErrSourceUnavailable", err)
 	}
 	var unavailable *SourceUnavailableError
-	if !errors.As(err, &unavailable) || unavailable.Path != paths[2] || unavailable.Ref != commit {
+	if !errors.As(err, &unavailable) || unavailable.Path != toolcontract.ReleasedV102SourcePath || unavailable.Ref != commit {
 		t.Fatalf("unexpected SourceUnavailableError: %+v", unavailable)
 	}
 	after, readErr := os.ReadFile(outPath)
