@@ -20,6 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -88,7 +90,7 @@ func TestCoordinatorRequestReaderMatchesOracle(t *testing.T) {
 	if req.Debug.ReaderFingerprint == "" {
 		t.Fatal("the coordinator request carries no Reader")
 	}
-	obs, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloaded)
+	obs, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloaded, prompts.CoordinatorProfileID)
 	contractcheck.FailErr(t, "observe host facts", err)
 	if len(obs.Roots) != 1 {
 		t.Fatalf("observed roots = %+v, want the one project root", obs.Roots)
@@ -172,7 +174,7 @@ func TestUnknownWindowAbsentDeciderFitsFloorAndMatchesOracle(t *testing.T) {
 		t.Fatalf("request-local bounded projection mutated durable standing: full=%v loaded=%d",
 			h.Sessions.Manager.Coordinator.Loading.FullCatalog(sess.ID), len(durable))
 	}
-	obs, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloaded)
+	obs, err := h.Sessions.Manager.ReaderFacts.Observe(ctx, reloaded, prompts.CoordinatorProfileID)
 	contractcheck.FailErr(t, "observe host facts", err)
 	host, err := readerfacts.Derive(obs)
 	contractcheck.FailErr(t, "derive host facts", err)
@@ -249,36 +251,10 @@ func TestWorkerRequestReaderMatchesOracle(t *testing.T) {
 	dir := t.TempDir()
 	contractcheck.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o600))
 	gittest.InitCommit(t, dir, "fixture")
-	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
-	contractcheck.FailErr(t, "create parent", err)
-	task := api.WorkerTask{
-		ParentSessionID: parent.ID, Prompt: "Survey the project.", Brief: "fixture", AgentType: orchestration.ProfileImplementer,
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
-	}
-	contractcheck.FailErr(t, "worker defaults", worker.ApplyEnqueueDefaults(
-		&task, project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig(),
-	))
-	_, err = h.Workers.Queue.Enqueue(ctx, task)
-	contractcheck.FailErr(t, "enqueue worker", err)
-	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
-		ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "reader-seam",
-	})
-	contractcheck.FailErr(t, "claim worker", err)
-	_, err = wiring.WiringWorkerExecutor(h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, dir))
-	contractcheck.FailErr(t, "execute worker", err)
-
-	mock.mu.Lock()
-	defer mock.mu.Unlock()
-	if len(mock.worker) == 0 {
-		t.Fatal("the worker sent no request")
-	}
-	req := mock.worker[0]
-	if req.Debug.ReaderFingerprint == "" {
-		t.Fatal("the worker request carries no Reader")
-	}
+	req, claimed := runWorker(t, h, mock, dir)
 	child, err := h.Store.Sessions.Get(h.OwnerCtx(t, ctx), req.Debug.SessionID)
 	contractcheck.FailErr(t, "load worker session", err)
-	obs, err := h.Sessions.Manager.ReaderFacts.Observe(workercontext.WithJob(ctx, claimed.ID), child)
+	obs, err := h.Sessions.Manager.ReaderFacts.Observe(workercontext.WithJob(ctx, claimed.ID), child, req.Debug.ProfileID)
 	contractcheck.FailErr(t, "observe worker host facts", err)
 	host, err := readerfacts.Derive(obs)
 	contractcheck.FailErr(t, "derive worker host facts", err)
@@ -309,6 +285,77 @@ func TestWorkerRequestReaderMatchesOracle(t *testing.T) {
 	contractcheck.FailErr(t, "freeze worker oracle", err)
 	if got := auth.Reader.WithVision(false).Fingerprint(); got != req.Debug.ReaderFingerprint {
 		t.Fatalf("oracle Reader %s != worker request Reader %s\n%s", got, req.Debug.ReaderFingerprint, readerDiff(t, host, auth, req))
+	}
+}
+
+// runWorker runs one worker in dir and returns its first request.
+func runWorker(t *testing.T, h *wiring.Harness, mock *requests, dir string) (modelcall.CompletionRequest, *api.WorkerTask) {
+	t.Helper()
+	ctx := context.Background()
+	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
+	contractcheck.FailErr(t, "create parent", err)
+	task := api.WorkerTask{
+		ParentSessionID: parent.ID, Prompt: "Survey the project.", Brief: "fixture", AgentType: orchestration.ProfileImplementer,
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+	}
+	contractcheck.FailErr(t, "worker defaults", worker.ApplyEnqueueDefaults(
+		&task, project.ProjectScope{ProjectID: parent.ProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig(),
+	))
+	_, err = h.Workers.Queue.Enqueue(ctx, task)
+	contractcheck.FailErr(t, "enqueue worker", err)
+	claimed, err := h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
+		ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "reader-seam",
+	})
+	contractcheck.FailErr(t, "claim worker", err)
+	_, err = wiring.WiringWorkerExecutor(h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, dir))
+	contractcheck.FailErr(t, "execute worker", err)
+
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+	if len(mock.worker) == 0 {
+		t.Fatal("the worker sent no request")
+	}
+	req := mock.worker[0]
+	if req.Debug.ReaderFingerprint == "" {
+		t.Fatal("the worker request carries no Reader")
+	}
+	return req, claimed
+}
+
+// heldReview answers that every job holds one review.
+type heldReview struct{}
+
+func (heldReview) ReviewBinding(_ context.Context, job string) (*reviewcoverage.Binding, error) {
+	return &reviewcoverage.Binding{ID: "review-of-" + job}, nil
+}
+
+// A worker is told of the reviews in the session records exactly while the
+// host has given it one.
+func TestWorkerRequestNamesReviewsItHolds(t *testing.T) {
+	relation, ok := recordrelations.Lookup(string(recordrelations.ReviewSubjects))
+	if !ok {
+		t.Fatal("review_subjects is not in the catalog")
+	}
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held %t", held), func(t *testing.T) {
+			mock := &requests{}
+			h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
+			if held {
+				h.Sessions.Manager.Workers.Workspaces.SetReviewAssignments(heldReview{})
+			}
+			dir := t.TempDir()
+			contractcheck.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o600))
+			gittest.InitCommit(t, dir, "fixture")
+			req, _ := runWorker(t, h, mock, dir)
+			above, _, listed := strings.Cut(req.SystemPrompt(), recordrelations.RecordsName)
+			if !listed {
+				t.Fatal("a worker who runs commands is not shown the session records")
+			}
+			lines := strings.Split(above, "\n")
+			if row := lines[len(lines)-2]; strings.Contains(row, relation.Subject) != held {
+				t.Errorf("a worker holding a review = %t is told of %q", held, row)
+			}
+		})
 	}
 }
 

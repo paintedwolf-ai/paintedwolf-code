@@ -620,12 +620,12 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 }
 
 // renderWithheldRecords covers readers who can query no session record: rules
-// that deny every kind, and rules that cannot be read.
+// that deny every kind, and records or rules that cannot be read.
 func renderWithheldRecords(ctx context.Context, s *Stock, sum *CartesianSummary) error {
 	for _, unreadable := range []bool{false, true} {
 		reader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
-			DeniedRecordKinds: recordrelations.AllKinds(), RecordRulesUnreadable: unreadable,
+			DeniedRecordKinds: recordrelations.AllKinds(), RecordsUnreadable: unreadable,
 		}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
 		if err != nil {
 			return err
@@ -637,7 +637,7 @@ func renderWithheldRecords(ctx context.Context, s *Stock, sum *CartesianSummary)
 		if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
 			return err
 		}
-		sum.markCase(fmt.Sprintf("withheld records, rules unreadable %t", unreadable))
+		sum.markCase(fmt.Sprintf("withheld records, unreadable %t", unreadable))
 	}
 	return nil
 }

@@ -72,7 +72,7 @@ type Observation struct {
 	PythonSource          toolcontract.PythonSource
 	CommandExternalHidden bool
 	DeniedRecordKinds     map[recordrelations.Kind]bool
-	RecordRulesUnreadable bool
+	RecordsUnreadable     bool
 	ReviewAssignments     map[string]bool
 	RecordsDatabase       string
 	FolderDatabase        bool
@@ -115,7 +115,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		PythonServices:        obs.PythonServices,
 		CommandExternalHidden: obs.CommandExternalHidden,
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
-		RecordRulesUnreadable: obs.RecordRulesUnreadable,
+		RecordsUnreadable:     obs.RecordsUnreadable,
 		ReviewAssignments:     obs.ReviewAssignments,
 		RecordsDatabase:       obs.RecordsDatabase,
 		FolderDatabase:        obs.FolderDatabase,
@@ -130,18 +130,19 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 	return facts, nil
 }
 
-// HostFacts resolves sess's host facts, or an error naming the fact that could
-// not be established.
-func (r *Resolver) HostFacts(ctx context.Context, sess *api.Session) (prompts.HostFacts, error) {
-	obs, err := r.Observe(ctx, sess)
+// HostFacts resolves sess's host facts for a reader under profileID, or an error
+// naming the fact that could not be established.
+func (r *Resolver) HostFacts(ctx context.Context, sess *api.Session, profileID string) (prompts.HostFacts, error) {
+	obs, err := r.Observe(ctx, sess, profileID)
 	if err != nil {
 		return prompts.HostFacts{}, err
 	}
 	return Derive(obs)
 }
 
-// Observe gathers sess's observation from the session services.
-func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation, error) {
+// Observe gathers sess's observation from the session services. The databases
+// are those that profileID may open.
+func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID string) (Observation, error) {
 	if r == nil || sess == nil {
 		return Observation{}, errors.New("reader facts: no session")
 	}
@@ -178,7 +179,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: %w", err)
 	}
-	databases := src.Workspace.DatabaseFrame(ctx, sess, "")
+	databases, frameErr := src.Workspace.ReadDatabaseFrame(ctx, sess, profileID)
 	obs := Observation{
 		Session:               sess,
 		Catalog:               catalog,
@@ -192,7 +193,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
 		DeniedRecordKinds:     denied,
-		RecordRulesUnreadable: !rulesRead,
+		RecordsUnreadable:     !rulesRead || frameErr != nil,
 		ReviewAssignments:     topology.ReviewAssignments,
 		RecordsDatabase:       databases.RecordsOperand(),
 		FolderDatabase:        databases.ListsFolder(),
