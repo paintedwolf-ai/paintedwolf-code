@@ -22,6 +22,8 @@ type Progress struct {
 	fileDigests   map[projectsource.DeclarationFileKey]string
 	gaps          []projectsource.DeclarationGap
 	discoveryGaps []projectsource.DeclarationGap
+	// skipped holds the files that could not be read. Both passes can meet one.
+	skipped map[projectsource.DeclarationFileKey]bool
 }
 
 // Complete reports whether all declaration discovery and outlining phases
@@ -234,13 +236,11 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 			r.passes[n-1].Files++
 		}
 		if !ok {
-			count := 1
-			for _, gap := range state.gaps {
-				if gap.Reason == projectsource.DeclarationFilesSkipped {
-					count += gap.Count
-				}
+			if state.skipped == nil {
+				state.skipped = map[projectsource.DeclarationFileKey]bool{}
 			}
-			state.gaps = mergeDeclarationGap(state.gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationFilesSkipped, Count: count})
+			state.skipped[key] = true
+			state.gaps = mergeDeclarationGap(state.gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationFilesSkipped, Count: len(state.skipped)})
 			continue
 		}
 		picked := r.pick(file, symbols, content)

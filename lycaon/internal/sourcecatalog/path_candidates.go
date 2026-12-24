@@ -584,24 +584,6 @@ func (it *PathCandidateIterator) RecordFrontierVisit(n int64) {
 	}
 }
 
-// VisitFrontier invokes visit for each disjoint live frontier scope in
-// traversal order, recording frontier visit telemetry.
-func (it *PathCandidateIterator) VisitFrontier(ctx context.Context, visit func(LiveFrontierScope) error) error {
-	if it == nil {
-		return nil
-	}
-	for _, scope := range it.frontier {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		it.RecordFrontierVisit(1)
-		if err := visit(scope); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Close releases the iterator and its owned IndexReader (if any).
 func (it *PathCandidateIterator) Close() error {
 	if it == nil {

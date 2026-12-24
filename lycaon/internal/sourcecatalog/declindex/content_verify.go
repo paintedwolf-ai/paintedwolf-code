@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func contentSHA256Hex(data []byte) string {
@@ -31,8 +33,11 @@ type persistedRows struct {
 	osRoot   *os.Root
 	opener   *rootFileOpener
 	stampOf  func(os.FileInfo) FileStamp
-	floorOf  func(*os.File) (int64, bool)
+	floorOf  func(*os.File) ChangeFloor
 	maxBytes int64
+	// keepFailures also accepts a stored failure to read or analyze a file that
+	// has not changed. A lookup that scans tries such a file again instead.
+	keepFailures bool
 }
 
 // verdict is the outcome of checking one stored row. settles marks a
@@ -46,11 +51,15 @@ type verdict struct {
 // matching metadata; a provisional row also needs a matching digest. Any error
 // or mismatch returns no reuse, so the caller scans the file again.
 func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
-	if rec.contentSHA256 == "" || rec.revisionKey == "" {
+	if rec.revisionKey == "" {
 		return verdict{}
 	}
-	// The stored outcome must suit this lookup's byte limit.
-	if (f.Size > p.maxBytes) != (rec.state == DeclarationStateOversized) {
+	if rec.contentSHA256 == "" {
+		unchanged := f.RevisionKey == rec.revisionKey || f.CatalogMetaOnly && strings.HasPrefix(rec.revisionKey, f.RevisionKey)
+		return verdict{reuse: p.keepFailures && rec.state == DeclarationStateError && unchanged}
+	}
+	// This lookup reads files that an earlier one found too large.
+	if rec.state == DeclarationStateOversized && f.Size <= p.maxBytes {
 		return verdict{}
 	}
 	if f.CatalogMetaOnly {
@@ -60,9 +69,6 @@ func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
 	} else {
 		if rec.revisionKey != f.RevisionKey {
 			return verdict{}
-		}
-		if f.ContentSHA256 != "" {
-			return verdict{reuse: rec.contentSHA256 == f.ContentSHA256}
 		}
 		if rec.settled {
 			return verdict{reuse: true}
@@ -86,20 +92,19 @@ func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fil
 		return verdict{}
 	}
 	defer func() { _ = file.Close() }()
-	floor, known := p.floorOf(file)
+	floor := p.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil || !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return verdict{}
 	}
-	stamp := p.stampOf(openedInfo)
-	if FormatRevisionKey(openedInfo, stamp) != rec.revisionKey {
+	if FormatRevisionKey(openedInfo, p.stampOf(openedInfo)) != rec.revisionKey {
 		return verdict{}
 	}
 	data, err := readFileBounded(file, openedInfo.Size(), p.maxBytes)
 	if err != nil || contentSHA256Hex(data) != rec.contentSHA256 {
 		return verdict{}
 	}
-	return verdict{reuse: true, settles: settledBy(stamp, floor, known)}
+	return verdict{reuse: true, settles: floor.Settles(fspath.ObserveFile(openedInfo))}
 }
 
 // checkAll checks files[i] against recs[i] with bounded concurrency, stopping

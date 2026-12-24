@@ -69,23 +69,6 @@ func (e *symbolProgressEntry) resetIfCompleted(ctx context.Context, generation u
 	}
 }
 
-func hasResumableDeclarationGap(gaps []projectsource.DeclarationGap) bool {
-	for _, gap := range gaps {
-		switch gap.Reason {
-		case projectsource.DeclarationPending,
-			projectsource.DeclarationTimeBudget,
-			projectsource.DeclarationCatalogWarming,
-			projectsource.DeclarationCatalogIncomplete,
-			projectsource.DeclarationCatalogRefreshing,
-			projectsource.DeclarationIndexWarming:
-			return true
-		default:
-			continue
-		}
-	}
-	return false
-}
-
 // revalidateRetainedMatches re-observes retained match files through the
 // root-confined projectsource reader under ctx and byteLimit, enforcing the
 // byte budget BEFORE reading at the source owner. Changed files are surgically

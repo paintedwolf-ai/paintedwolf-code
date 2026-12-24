@@ -16,6 +16,8 @@ type stubWatchExtractor struct{}
 
 func (stubWatchExtractor) ParserVersion() string { return "watch-v1" }
 
+func (stubWatchExtractor) Provides(context.Context, string, []byte) bool { return true }
+
 func (stubWatchExtractor) ExtractDeclarations(_ context.Context, _ string, _ []byte) DeclarationExtraction {
 	return DeclarationExtraction{
 		Supported: true,

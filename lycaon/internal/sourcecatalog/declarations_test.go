@@ -34,6 +34,10 @@ type stubDeclExtractor struct {
 
 func (e *stubDeclExtractor) ParserVersion() string { return e.version }
 
+func (e *stubDeclExtractor) Provides(_ context.Context, relPath string, _ []byte) bool {
+	return filepath.Ext(relPath) == ".go"
+}
+
 func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.calls.Add(1)
 	if e.extract != nil {
@@ -56,13 +60,12 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 		} else if strings.HasPrefix(trimmed, "BROKEN") {
 			return declindex.DeclarationExtraction{
 				Supported:    true,
-				Partial:      true,
 				Declarations: decls,
 				SyntaxError:  true,
 				Err:          errors.New("syntax error"),
 			}
 		} else if strings.HasPrefix(trimmed, "TIMEOUT") {
-			return declindex.DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("parse timed out")}
+			return declindex.DeclarationExtraction{Supported: true, Err: errors.New("parse timed out")}
 		}
 	}
 	return declindex.DeclarationExtraction{
@@ -189,14 +192,11 @@ func TestDeclarationsAtomicEditRenameDeleteAndPartialError(t *testing.T) {
 	if !res.Incomplete || res.FilesErrored != 1 || len(res.Errors) != 1 || res.Errors[0].Path != "broken.go" {
 		t.Fatalf("expected incomplete error for broken.go, got incomplete=%v errored=%d errors=%+v", res.Incomplete, res.FilesErrored, res.Errors)
 	}
-	// PartialSym from broken.go MUST NOT be persisted; OldName and two.go tombstoned.
-	for _, r := range res.Rows {
-		if r.Name == "OldName" || r.Name == "PartialSym" || r.Path == "two.go" {
-			t.Fatalf("unexpected stale or partial row: %+v", r)
-		}
+	if got, want := rowNames(res.Rows), []string{"ExtraName", "KeepMe", "NewName", "PartialSym"}; !slices.Equal(got, want) {
+		t.Fatalf("rows = %v, want %v", got, want)
 	}
-	if len(res.Rows) != 3 {
-		t.Fatalf("rows = %+v, want 3 (ExtraName, KeepMe, NewName)", res.Rows)
+	if res.Errors[0].State != declindex.DeclarationStatePartial {
+		t.Fatalf("broken.go = %+v, want its recognised declarations marked", res.Errors[0])
 	}
 
 	// Delete broken.go -> inventory becomes complete again.
@@ -510,6 +510,10 @@ type versionedDeclExtractor struct {
 }
 
 func (e *versionedDeclExtractor) ParserVersion() string { return e.version }
+
+func (e *versionedDeclExtractor) Provides(_ context.Context, relPath string, _ []byte) bool {
+	return filepath.Ext(relPath) == ".go"
+}
 
 func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) declindex.DeclarationExtraction {
 	base := (&stubDeclExtractor{version: e.version}).ExtractDeclarations(context.Background(), "", content)
@@ -1472,6 +1476,10 @@ type recordingDeclExtractor struct {
 
 func (r *recordingDeclExtractor) ParserVersion() string { return r.inner.ParserVersion() }
 
+func (r *recordingDeclExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
+	return r.inner.Provides(ctx, relPath, content)
+}
+
 func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	r.mu.Lock()
 	r.seen = append(r.seen, relPath)
@@ -1724,6 +1732,10 @@ type concurrentStubExtractor struct {
 }
 
 func (e *concurrentStubExtractor) ParserVersion() string { return "concurrent-safe-v1" }
+
+func (e *concurrentStubExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
+	return e.inner.Provides(ctx, relPath, content)
+}
 
 func (e *concurrentStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	cur := e.inFly.Add(1)

@@ -1,18 +1,23 @@
 package projectsource
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // DeclarationParserVersion identifies the current fileoutline + projectsource
 // declaration projection schema. Bumping this invalidates and rebuilds persisted
 // declaration rows cleanly.
-const DeclarationParserVersion = "fileoutline-v1"
+const DeclarationParserVersion = "fileoutline-v2"
 
 type fileOutlineDeclarationExtractor struct {
 	version string
@@ -36,72 +41,61 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 	return e.version
 }
 
+// Provides reports whether the file's language has declarations that this
+// extractor can name. A grammar whose query does not load still counts, so that
+// its files are reported and not passed over.
+func (e fileOutlineDeclarationExtractor) Provides(ctx context.Context, relPath string, content []byte) bool {
+	entry := fileoutline.DeclarationGrammar(ctx, relPath, content)
+	if entry == nil {
+		return false
+	}
+	if filekind.EmbedsScripts(entry.Name) {
+		return true
+	}
+	kinds, err := repomap.DefinitionKinds(*entry)
+	return err != nil || slices.ContainsFunc(kinds, func(kind string) bool {
+		category, known := sourceSymbolKind(kind)
+		return known && category != SourceSymbolKindHeading
+	})
+}
+
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
+	}
+	if !e.Provides(ctx, relPath, content) {
+		return declindex.DeclarationExtraction{Err: ctx.Err()}
 	}
 	analysis := fileoutline.AnalyzeDeclarations(ctx, relPath, content)
 	if err := ctx.Err(); err != nil {
 		return declindex.DeclarationExtraction{Err: err}
 	}
-	// Files without a detected source language, or non-declaration document
-	// formats (markdown headings, diffs, logs), fall outside the declaration inventory.
-	if analysis.Language == "" || analysis.Language == "markdown" || analysis.Source == "markdown" || analysis.Source == "diff" || analysis.Source == "log" {
-		return declindex.DeclarationExtraction{Supported: false}
-	}
-	if err := analysis.DefinitionError(); err != nil {
-		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       err,
-		}
-	}
-	// Parse errors with partial declarations must never certify completeness.
-	if analysis.Parses != nil && !*analysis.Parses {
-		msg := "syntax error"
-		if len(analysis.Errors) > 0 {
-			diag := analysis.Errors[0]
-			if diag.Kind != "" {
-				msg = fmt.Sprintf("%s at line %d", diag.Kind, diag.Row+1)
-			} else {
-				msg = fmt.Sprintf("syntax error at line %d", diag.Row+1)
-			}
-		}
-		return declindex.DeclarationExtraction{
-			Supported:   true,
-			Partial:     true,
-			SyntaxError: true,
-			Err:         fmt.Errorf("parse error in %s: %s", relPath, msg),
-		}
-	}
 	symbols, err := sourceSymbolsFromAnalysis(analysis)
 	if err != nil {
-		return declindex.DeclarationExtraction{
-			Supported: true,
-			Partial:   true,
-			Err:       err,
-		}
+		return declindex.DeclarationExtraction{Supported: true, Err: err}
 	}
-	decls := make([]declindex.ExtractedDeclaration, 0, len(symbols))
-	ordinal := 0
+	out := declindex.DeclarationExtraction{Supported: true, Declarations: make([]declindex.ExtractedDeclaration, 0, len(symbols))}
 	for _, sym := range symbols {
-		if sym.Kind == SourceSymbolKindHeading {
+		if sym.Kind == SourceSymbolKindHeading || sym.Line < 1 {
 			continue
 		}
-		name := strings.TrimSpace(sym.Name)
-		if name == "" || sym.Line < 1 {
-			continue
-		}
-		decls = append(decls, declindex.ExtractedDeclaration{
-			Name:    name,
+		out.Declarations = append(out.Declarations, declindex.ExtractedDeclaration{
+			Name:    sym.Name,
 			Kind:    string(sym.Kind),
 			Line:    sym.Line,
-			Ordinal: ordinal,
+			Ordinal: len(out.Declarations),
 		})
-		ordinal++
 	}
-	return declindex.DeclarationExtraction{
-		Supported:    true,
-		Declarations: decls,
+	if analysis.Parses != nil && !*analysis.Parses {
+		out.SyntaxError, out.Err = true, syntaxError(analysis.Errors)
 	}
+	return out
+}
+
+func syntaxError(diagnostics []fileoutline.SyntaxDiagnostic) error {
+	if len(diagnostics) == 0 {
+		return errors.New("syntax error")
+	}
+	first := diagnostics[0]
+	return fmt.Errorf("%s at line %d", cmp.Or(first.Kind, "syntax error"), first.Row)
 }

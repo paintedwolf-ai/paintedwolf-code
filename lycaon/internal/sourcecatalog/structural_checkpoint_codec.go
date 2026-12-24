@@ -204,7 +204,7 @@ func loadStructuralCheckpoint(ctx context.Context, store *indexStore, completeOn
 			return nil, err
 		}
 		observed := header.RootObservation
-		if !observed.Complete || observed.Failure != "" || !observed.Stamp.known() {
+		if !observed.Complete || observed.Failure != "" || !observed.Stamp.Known {
 			return nil, errObservationChanged
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
@@ -215,7 +215,6 @@ func loadStructuralCheckpoint(ctx context.Context, store *indexStore, completeOn
 	if err != nil {
 		return nil, err
 	}
-	generation.recorded = info.ModTime()
 	return generation, nil
 }
 

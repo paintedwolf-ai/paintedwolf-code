@@ -137,9 +137,9 @@ func TestDeclarationInventoryCoversEverySupportedLanguage(t *testing.T) {
 		op := uuid.NewString()
 		opCtx := workcount.Operation(t.Context(), op)
 		extracted := ext.ExtractDeclarations(opCtx, filename, src)
-		if extracted.Err != nil || extracted.Partial || !extracted.Supported {
-			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v partial=%v err=%v)",
-				fixture.language, extracted.Supported, extracted.Partial, extracted.Err))
+		if extracted.Err != nil || extracted.SyntaxError || !extracted.Supported {
+			violations = append(violations, fmt.Sprintf("%s: ExtractDeclarations failed (supported=%v syntaxError=%v err=%v)",
+				fixture.language, extracted.Supported, extracted.SyntaxError, extracted.Err))
 			continue
 		}
 		if parses := tsparsetest.Total(op); parses > 1 {

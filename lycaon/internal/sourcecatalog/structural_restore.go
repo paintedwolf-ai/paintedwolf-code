@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -89,20 +90,15 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 }
 
 // verifyStructuralStamps stats every checkpointed directory and returns those
-// whose stamp moved, whose path is gone, or which never completed. A created or
-// deleted directory surfaces through its parent, whose stamp moved with it.
+// whose stamp moved, whose path is gone, or whose listing never completed or
+// settled. A created or deleted directory surfaces through its parent, whose
+// stamp moved with it.
 func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *structuralGeneration) ([]string, error) {
 	root, release, err := s.navigation.Acquire(ctx, s.root.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	// The checkpoint's time is a reference only on the clock that stamped the
-	// directories; otherwise every listing is relisted.
-	recorded := generation.recorded
-	if !treeStoresSharesKernelClock(s.stores, s.root.Path) || !treeStoresSharesKernelClock(s.stores, s.structureFile) {
-		recorded = time.Time{}
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	work := make(chan structuralDirectory, indexBatchSize)
@@ -151,7 +147,7 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 				if d := s.stores.Directories; d != nil && d.onVerifyStamp != nil {
 					d.onVerifyStamp(s.root.Path, directory.observation.Path)
 				}
-				if !structuralStampHolds(root, directory.observation, recorded) {
+				if !structuralStampHolds(root, directory.observation) {
 					mu.Lock()
 					stale = append(stale, directory.observation.Path)
 					mu.Unlock()
@@ -179,34 +175,12 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 	return stale, nil
 }
 
-// A stamp is racily clean when the directory last changed at or after the
-// checkpoint recording it was written (git's rule): a later change in the same
-// filesystem time step would leave the stamp unmoved, so it cannot vouch.
-func structuralStampHolds(root *os.Root, observation DirectoryObservation, recorded time.Time) bool {
-	if !observation.Complete || observation.Failure != "" || !observation.Stamp.known() ||
-		recorded.IsZero() || entryChangeFloor(observation.Stamp) >= racyReference(observation.Stamp, recorded) {
+// structuralStampHolds reports whether a recorded listing still describes its
+// directory.
+func structuralStampHolds(root *os.Root, observation DirectoryObservation) bool {
+	if !observation.Complete || observation.Failure != "" || !observation.Settled {
 		return false
 	}
 	info, err := root.Lstat(filepath.FromSlash(observation.Path))
-	if err != nil || !info.IsDir() {
-		return false
-	}
-	return directoryStampOf(info) == observation.Stamp
-}
-
-func treeStoresSharesKernelClock(c *TreeStores, path string) bool {
-	if c != nil && c.sharesKernelClock != nil {
-		return c.sharesKernelClock(path)
-	}
-	return filesystemSharesKernelClock(path)
-}
-
-// racyReference is the record's time at the stamp's resolution: a stamp with
-// whole seconds compares with the record's second, so a later change in that
-// second, which would keep the same whole-second time, counts as racy.
-func racyReference(stamp DirectoryStamp, recorded time.Time) int64 {
-	if entryChangeFloor(stamp)%int64(time.Second) == 0 {
-		return recorded.Truncate(time.Second).UnixNano()
-	}
-	return recorded.UnixNano()
+	return err == nil && info.IsDir() && fspath.ObserveFile(info) == observation.Stamp
 }

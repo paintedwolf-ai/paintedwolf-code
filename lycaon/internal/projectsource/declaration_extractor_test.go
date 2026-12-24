@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -146,7 +147,7 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		t.Fatalf("draft leaked to other session: %+v", otherSession.Rows)
 	}
 
-	// Verify partial parse error does NOT certify completeness.
+	// A file with a syntax error keeps what was recognised and is not complete.
 	writeDeclFixture(t, rootDir, "lang/broken.go", "package lang\n\nfunc BeforeError() {}\nfunc (\n")
 	brokenRes, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
 		ProjectID: "proj-a07",
@@ -157,10 +158,10 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	if !brokenRes.Incomplete || brokenRes.FilesErrored != 1 {
 		t.Fatalf("broken syntax should be incomplete with 1 errored file, got incomplete=%v errored=%d", brokenRes.Incomplete, brokenRes.FilesErrored)
 	}
-	for _, r := range brokenRes.Rows {
-		if r.Path == "lang/broken.go" {
-			t.Fatalf("partial declarations from broken file must not be persisted: %+v", r)
-		}
+	if !slices.ContainsFunc(brokenRes.Rows, func(r declindex.DeclarationRow) bool {
+		return r.Path == "lang/broken.go" && r.Name == "BeforeError"
+	}) || brokenRes.Errors[0].State != declindex.DeclarationStatePartial {
+		t.Fatalf("the declaration before the syntax error is missing or unmarked: %+v", brokenRes.Errors)
 	}
 
 	// Clean up broken file and verify parser-version upgrade discards stale rows cleanly.
@@ -169,10 +170,10 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		ProjectID: "proj-a07",
 		Root:      root,
 		Name:      "SharedDecl",
-		Extractor: NewDeclarationExtractor("fileoutline-v2"),
+		Extractor: NewDeclarationExtractor("upgraded"),
 	})
 	testutil.FailErr(t, "parser version upgrade", err)
-	if upgraded.Incomplete || upgraded.ParserVersion != "fileoutline-v2" || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
+	if upgraded.Incomplete || upgraded.ParserVersion != "upgraded" || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
 		t.Fatalf("upgrade stats = %+v, want full rebuild on parser-version change", upgraded)
 	}
 	if len(upgraded.Rows) != 5 {
@@ -240,7 +241,7 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 			for i := range 20 {
 				s := samples[(id+i)%len(samples)]
 				got := ext.ExtractDeclarations(ctx, s.path, []byte(s.body))
-				if got.Err != nil || got.Partial || !got.Supported || len(got.Declarations) == 0 || got.Declarations[0].Name != s.want {
+				if got.Err != nil || !got.Supported || len(got.Declarations) == 0 || got.Declarations[0].Name != s.want {
 					t.Errorf("worker %d sample %s: got %+v", id, s.path, got)
 					return
 				}
