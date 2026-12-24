@@ -221,15 +221,26 @@ func (f *fakeProcessTable) ops() guardOps {
 	}
 }
 
-// reaperOps is the same host as the companion sees it, with marked processes.
-func (f *fakeProcessTable) reaperOps(marked ...osprocess.Incarnation) reaperOps {
-	ops := f.ops()
-	return reaperOps{processTable: ops.processTable, markedProcesses: func(string) ([]osprocess.Incarnation, error) { return marked, nil }}
+// reaperOps is the same host as the companion sees it. The mark holds the
+// processes of session markedSession that still run.
+func (f *fakeProcessTable) reaperOps() reaperOps {
+	return reaperOps{processTable: f.ops().processTable, markedProcesses: func(string) ([]osprocess.Incarnation, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var marked []osprocess.Incarnation
+		for _, p := range f.procs {
+			if p.sid == markedSession && p.state != osprocess.StateExited {
+				marked = append(marked, p.inc)
+			}
+		}
+		return marked, nil
+	}}
 }
 
 const (
-	fakeSession  = 100
-	otherSession = 900
+	fakeSession   = 100
+	otherSession  = 900
+	markedSession = 700
 )
 
 // newFakeGuard is a terminated guard whose session leader is pid fakeSession.
@@ -465,14 +476,17 @@ func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
 // each process the companion had to end is seen to have ended.
 func TestReaperKeepsDirectoriesUntilEveryProcessHasEnded(t *testing.T) {
 	kinds := map[string]struct {
-		line string
-		pid  int
+		line     string
+		pid, sid int
 	}{
-		"group leader":   {fmt.Sprintf("+g%d:%d\n", fakeSession, fakeSession), fakeSession},
-		"group member":   {fmt.Sprintf("+g%d:%d\n+m%d:101:101\n", fakeSession, fakeSession, fakeSession), 101},
-		"process":        {"+p101:101\n", 101},
-		"supervisor":     {"+s101:101\n", 101},
-		"marked process": {"+b/nowhere/mark\n", 101},
+		"group leader":           {fmt.Sprintf("+g%d:%d\n", fakeSession, fakeSession), fakeSession, fakeSession},
+		"group leader, no start": {fmt.Sprintf("+g%d\n", fakeSession), fakeSession, fakeSession},
+		"group member":           {fmt.Sprintf("+g%d:%d\n+m%d:101:101\n", fakeSession, fakeSession, fakeSession), 101, fakeSession},
+		"process":                {"+p101:101\n", 101, otherSession},
+		"process, no start":      {"+p101\n", 101, otherSession},
+		"supervisor":             {"+s101:101\n", 101, otherSession},
+		"supervisor, no start":   {"+s101\n", 101, otherSession},
+		"marked process":         {"+b/nowhere/mark\n", 101, markedSession},
 	}
 	faults := map[string]func(*fakeProcess){
 		"none":                  func(*fakeProcess) {},
@@ -485,25 +499,76 @@ func TestReaperKeepsDirectoriesUntilEveryProcessHasEnded(t *testing.T) {
 		for fault, apply := range faults {
 			t.Run(kind+"/"+fault, func(t *testing.T) {
 				table := &fakeProcessTable{}
-				table.add(fakeSession, fakeSession)
-				target := table.add(101, fakeSession)
-				if entry.pid == fakeSession {
-					target = table.procs[0]
+				target := table.add(entry.pid, entry.sid)
+				if entry.pid != fakeSession {
+					table.add(fakeSession, fakeSession)
 				}
 				apply(target)
 				scratch := filepath.Join(t.TempDir(), "scratch")
 				testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
-				ops := table.reaperOps()
-				if kind == "marked process" {
-					ops = table.reaperOps(target.inc)
-				}
-				reapWithOps(strings.NewReader(entry.line+"+d"+scratch+"\n"), ops)
+				reapWithOps(strings.NewReader(entry.line+"+d"+scratch+"\n"), table.reaperOps())
 				ended := target.state == osprocess.StateExited
 				if _, err := os.Stat(scratch); errors.Is(err, os.ErrNotExist) != ended {
 					t.Errorf("directory stat = %v with the process ended = %t", err, ended)
 				}
 			})
 		}
+	}
+}
+
+// A process that ends by itself took no signal, so what it should have taken
+// along may still run.
+func TestReaperKeepsDirectoriesAfterAnUndeliveredKill(t *testing.T) {
+	for _, kind := range []string{"g", "p", "s"} {
+		table := &fakeProcessTable{}
+		target := table.add(fakeSession, fakeSession)
+		target.refuses = map[syscall.Signal]error{syscall.SIGKILL: syscall.EAGAIN}
+		ops := table.reaperOps()
+		poll := ops.stopPoll
+		ops.stopPoll = func(d time.Duration) {
+			poll(d)
+			if slices.Contains(target.signals, syscall.SIGKILL) {
+				target.state = osprocess.StateExited
+			}
+		}
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+		reapWithOps(strings.NewReader(fmt.Sprintf("+%s%d:%d\n+d%s\n", kind, fakeSession, fakeSession, scratch)), ops)
+		if _, err := os.Stat(scratch); err != nil {
+			t.Errorf("kind %s: directory is gone after an undelivered kill: %v", kind, err)
+		}
+	}
+}
+
+// A marked process may fork before its kill arrives, and one listing may fail.
+func TestReaperKillsEveryMarkedProcessBeforeItRemovesDirectories(t *testing.T) {
+	table := &fakeProcessTable{}
+	table.add(101, markedSession)
+	ops := table.reaperOps()
+	list, signal := ops.markedProcesses, ops.signalProcess
+	listings := 0
+	ops.markedProcesses = func(mark string) ([]osprocess.Incarnation, error) {
+		if listings++; listings == 1 {
+			return nil, syscall.ENOMEM
+		}
+		return list(mark)
+	}
+	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		if inc.PID < 105 {
+			table.add(inc.PID+1, markedSession)
+		}
+		return signal(inc, sig)
+	}
+	scratch := filepath.Join(t.TempDir(), "scratch")
+	testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
+	reapWithOps(strings.NewReader("+b/nowhere/mark\n+d"+scratch+"\n"), ops)
+	for _, p := range table.procs {
+		if p.state != osprocess.StateExited {
+			t.Errorf("marked process %d survived", p.inc.PID)
+		}
+	}
+	if _, err := os.Stat(scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("directory stat = %v after every marked process ended", err)
 	}
 }
 
