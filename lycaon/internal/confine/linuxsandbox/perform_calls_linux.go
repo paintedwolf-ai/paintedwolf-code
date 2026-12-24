@@ -319,6 +319,9 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	if (!exists || writes) && f.refuses(createEntry, p.path) {
 		return refusal(refusalCreate, p), -1
 	}
+	if f.refusesRead(p.path) {
+		return refusal(refusalRead, p), -1
+	}
 	// The final component was resolved above; a symlink swapped in since then
 	// fails rather than redirecting the open.
 	final := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve & unix.RESOLVE_NO_XDEV}
