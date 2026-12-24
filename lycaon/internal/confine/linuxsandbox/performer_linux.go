@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/metadatacall"
 	"github.com/lycaon/lycaon/internal/helperprocess"
 )
 
@@ -45,7 +46,7 @@ type pathCall struct {
 	Path string `json:"path"`
 	// NewPath is the destination of a link or rename, or the root of a session bind.
 	NewPath string `json:"new_path,omitempty"`
-	// Content carries a symlink target or a metadata operation.
+	// Content carries a symlink target or an encoded attribute change.
 	Content string `json:"content,omitempty"`
 	Flags   uint64 `json:"flags,omitempty"`
 	Mode    uint32 `json:"mode,omitempty"`
@@ -117,8 +118,9 @@ type pathResult struct {
 	Caller int `json:"caller,omitempty"`
 }
 
-// maxPathMessage bounds one request: two paths, a symlink target, and fields.
-const maxPathMessage = 3*unix.PathMax + 1024
+// maxPathMessage bounds one request: two paths, a symlink target or an
+// attribute change, and fields.
+const maxPathMessage = 2*unix.PathMax + max(unix.PathMax, metadatacall.MaxEncoded) + 1024
 
 // performerPID records the host-started performer inside the PID namespace so
 // launch settlement excludes it when counting leftover command processes.
@@ -322,9 +324,6 @@ func answerKernel(listener int, call pathCall, result pathResult, opened int) bo
 		} else {
 			resp.Val = int64(remoteFD)
 		}
-	} else if call.Op == callMetadata && result.Errno == 0 {
-		// The mount enforces metadata writes when observation finds no refusal.
-		resp.Flags = unix.SECCOMP_USER_NOTIF_FLAG_CONTINUE
 	} else if result.Errno != 0 {
 		resp.Error = -int32(result.Errno)
 	}

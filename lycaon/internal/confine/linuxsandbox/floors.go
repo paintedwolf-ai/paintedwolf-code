@@ -3,6 +3,13 @@ package linuxsandbox
 import (
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/lycaon/lycaon/internal/fsname"
 )
 
 // NamedFloor protects every entry named Name below the directory Below, at any
@@ -12,10 +19,11 @@ type NamedFloor struct {
 	Name  string `json:"name"`
 }
 
-// creationFloors decides the name-creating calls the supervisor performs. A
-// mount protects only an entry that exists at launch, and Landlock cannot
-// refuse one name below a granted directory, so a protected location that does
-// not exist yet is held here by name. Names and paths fold case, as the
+// creationFloors decides the name-creating, writing and attribute-changing
+// calls the supervisor performs. A mount protects only an entry that exists at
+// launch, and Landlock cannot refuse one name below a granted directory, so a
+// protected location that does not exist yet, and a name protected at any
+// depth, is held here. Names and paths fold case, as the
 // loaders do, so a case-insensitive directory cannot alias one.
 type creationFloors struct {
 	writeRoots []string
@@ -45,15 +53,15 @@ func newCreationFloors(fs Filesystem) creationFloors {
 	for _, p := range f.protected {
 		for _, component := range strings.Split(filepath.Clean(p), "/") {
 			if component != "" {
-				f.sensitive[strings.ToLower(component)] = true
+				f.sensitive[foldName(component)] = true
 			}
 		}
 	}
 	for _, path := range append(append([]string(nil), f.pinned...), f.exactControlPlaneWrites...) {
-		f.sensitive[strings.ToLower(filepath.Base(path))] = true
+		f.sensitive[foldName(filepath.Base(path))] = true
 	}
 	for _, n := range f.names {
-		f.sensitive[strings.ToLower(n.Name)] = true
+		f.sensitive[foldName(n.Name)] = true
 	}
 	return f
 }
@@ -68,7 +76,7 @@ func newCreationFloors(fs Filesystem) creationFloors {
 // creating, linking or moving an entry with its name, which the floors decide.
 // So any other name is created as the caller asked.
 func (f creationFloors) mayRefuseCreate(base string) bool {
-	return f.sensitive[strings.ToLower(base)]
+	return f.sensitive[foldName(base)]
 }
 
 // creation is one name a call would create, link, or move.
@@ -123,10 +131,8 @@ func (f creationFloors) refuses(kind creation, path string) bool {
 		}
 		return true
 	}
-	for _, n := range f.names {
-		if path != n.Below && atOrUnderFold(path, n.Below) && strings.EqualFold(filepath.Base(path), n.Name) && !f.exactGrant(path) {
-			return true
-		}
+	if f.heldByName(path) {
+		return true
 	}
 	if kind != renameTarget {
 		return false
@@ -136,6 +142,17 @@ func (f creationFloors) refuses(kind creation, path string) bool {
 	for _, p := range f.protected {
 		if atOrUnderFold(p, path) {
 			return true
+		}
+	}
+	return false
+}
+
+// heldByName reports a file whose name is protected where it stands, unless a
+// grant names that exact file.
+func (f creationFloors) heldByName(path string) bool {
+	for _, n := range f.names {
+		if path != n.Below && atOrUnderFold(path, n.Below) && foldName(filepath.Base(path)) == foldName(n.Name) {
+			return !f.exactGrant(path)
 		}
 	}
 	return false
@@ -169,6 +186,22 @@ func (f creationFloors) exactGrant(path string) bool {
 		}
 	}
 	return false
+}
+
+// foldName spells a name the way a filesystem that folds names would look it
+// up: without case, respellings, or characters the comparison ignores.
+func foldName(name string) string {
+	name = fsname.CanonicalBasename(name)
+	if strings.IndexFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+		return strings.ToLower(name)
+	}
+	kept := strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+			return -1
+		}
+		return r
+	}, norm.NFD.String(name))
+	return norm.NFD.String(cases.Fold().String(kept))
 }
 
 // atOrUnderFold reports whether path is root or below it, comparing each

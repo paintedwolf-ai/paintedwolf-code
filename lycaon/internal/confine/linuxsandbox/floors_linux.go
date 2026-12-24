@@ -2,8 +2,6 @@
 
 package linuxsandbox
 
-import "strings"
-
 // crossesNamedFloor reports whether moving oldPath to newPath crosses the
 // boundary of any NamedFloor.
 func (f creationFloors) crossesNamedFloor(oldPath, newPath string) bool {
@@ -18,7 +16,7 @@ func (f creationFloors) crossesNamedFloor(oldPath, newPath string) bool {
 // isNamedFloorBase reports whether name matches any NamedFloor basename.
 func (f creationFloors) isNamedFloorBase(name string) bool {
 	for _, n := range f.names {
-		if strings.EqualFold(name, n.Name) {
+		if foldName(name) == foldName(n.Name) {
 			return true
 		}
 	}

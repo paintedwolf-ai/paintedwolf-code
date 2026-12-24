@@ -22,7 +22,6 @@ import (
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
-	"github.com/lycaon/lycaon/internal/protectedpath"
 )
 
 // probeBound ends a probe stuck on a mount. Running out proves nothing, so it counts as unavailable.
@@ -75,36 +74,7 @@ func mountedStorageBoundary(view *adapter.PreparedView) confine.ViewBoundary {
 	if view.BackingDir != "" {
 		boundary.DeniedPaths = append(boundary.DeniedPaths, view.BackingDir)
 	}
-	policyNames := agentPolicyNames()
-	for _, root := range view.Roots {
-		vr := confine.ViewRootBoundary{
-			RootID:        root.RootID,
-			WorkspacePath: root.WorkspacePath,
-			SourcePath:    root.SourcePath,
-		}
-		if view.Core != nil {
-			inv := view.Core.PolicyInventory(root.RootID, policyNames...)
-			vr.Inventory = confine.PolicyFileInventory{
-				Files:      inv.Files,
-				Removed:    inv.Removed,
-				Complete:   inv.Complete,
-				Generation: inv.Generation,
-				ReadDirs:   inv.ReadDirs,
-			}
-		}
-		boundary.Roots = append(boundary.Roots, vr)
-	}
 	return boundary
-}
-
-func agentPolicyNames() []string {
-	var names []string
-	for _, loc := range protectedpath.AgentPolicyLocations() {
-		if loc.Name != "" {
-			names = append(names, loc.Name)
-		}
-	}
-	return names
 }
 
 // Available proves, in a private scratch directory, that a confined process reaches a write root

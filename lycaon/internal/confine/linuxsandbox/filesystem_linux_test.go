@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/metadatacall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -126,6 +127,11 @@ func verifyUncoveredWriteRefusals(t *testing.T, fs Filesystem, root string) {
 	floors := newCreationFloors(fs)
 	existing := filepath.Join(root, "existing")
 	entry := filepath.Join(root, "create")
+	change := func(operation string) string {
+		raw, err := metadatacall.Change{Operation: operation, Mode: 0o600, UID: -1, GID: -1}.Encode()
+		testutil.FailErr(t, "encode the change", err)
+		return raw
+	}
 	for _, tc := range []struct {
 		call              pathCall
 		target, operation string
@@ -138,8 +144,8 @@ func verifyUncoveredWriteRefusals(t *testing.T, fs Filesystem, root string) {
 		{pathCall{Op: callSymlink, Path: entry, Content: existing}, entry, refusalCreate},
 		{pathCall{Op: callOpen, Path: existing, Flags: unix.O_WRONLY}, existing, refusalCreate},
 		{pathCall{Op: callTruncate, Path: existing}, existing, refusalCreate},
-		{pathCall{Op: callMetadata, Path: "existing", Content: "file-write-mode"}, existing, "file-write-mode"},
-		{pathCall{Op: callMetadata, Content: "file-write-owner"}, root, "file-write-owner"},
+		{pathCall{Op: callMetadata, Path: "existing", Content: change("file-write-mode")}, existing, "file-write-mode"},
+		{pathCall{Op: callMetadata, Content: change("file-write-owner")}, root, "file-write-owner"},
 	} {
 		result, opened := floors.perform(tc.call, []int{dir})
 		if opened >= 0 {
@@ -149,9 +155,13 @@ func verifyUncoveredWriteRefusals(t *testing.T, fs Filesystem, root string) {
 			t.Errorf("%s %q: result %+v, refusal %+v", tc.call.Op, tc.call.Path, result, result.Refusal)
 		}
 	}
-	for _, call := range []pathCall{{Op: callMetadata, Path: "missing"}, {Op: callMetadata, Path: fs.WriteFiles[0]}} {
-		if result, _ := floors.perform(call, []int{dir}); result.Errno != 0 || result.Refusal != nil {
-			t.Errorf("metadata at %s raised a write refusal: %+v", call.Path, result)
+	for _, tc := range []struct {
+		path  string
+		errno unix.Errno
+	}{{"missing", unix.ENOENT}, {fs.WriteFiles[0], 0}} {
+		call := pathCall{Op: callMetadata, Path: tc.path, Content: change("file-write-mode")}
+		if result, _ := floors.perform(call, []int{dir}); unix.Errno(result.Errno) != tc.errno || result.Refusal != nil {
+			t.Errorf("mode change at %s: %+v, want %v", tc.path, result, tc.errno)
 		}
 	}
 	data, err := os.ReadFile(existing)

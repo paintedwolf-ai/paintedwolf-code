@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -159,7 +161,10 @@ func floorsOp(op string, args []string) error {
 		}
 		return fmt.Errorf("never appeared")
 	}
-	return fmt.Errorf("unknown operation %s", op)
+	if handled, err := floorsProcessOp(op, arg); handled {
+		return err
+	}
+	return metadataOperation(op, arg(0))
 }
 
 // floorsDescriptorOp runs the operations that reach a path through a descriptor the floor already
@@ -219,6 +224,29 @@ func floorsDescriptorOp(op string, arg func(int) string) (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+// floorsProcessOp runs a change from another process, or through a call the
+// boundary does not perform.
+func floorsProcessOp(op string, arg func(int) string) (bool, error) {
+	switch op {
+	case "child":
+		return true, exec.Command("/bin/sh", "-c", arg(0)+` "$1" 2>/dev/null`, "sh", arg(1)).Run()
+	case "io_uring":
+		var params [120]byte
+		_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 1, uintptr(unsafe.Pointer(&params[0])), 0)
+		return true, errno
+	case "setxattrat", "file_setattr":
+		path, err := unix.BytePtrFromString(arg(0))
+		if err != nil {
+			return true, err
+		}
+		nr := map[string]uintptr{"setxattrat": unix.SYS_SETXATTRAT, "file_setattr": unix.SYS_FILE_SETATTR}[op]
+		cwd := unix.AT_FDCWD
+		_, _, errno := unix.Syscall6(nr, uintptr(cwd), uintptr(unsafe.Pointer(path)), 0, 0, 0, 0)
+		return true, errno
+	}
+	return false, nil
 }
 
 func unwrapErrno(err error) error {
@@ -326,8 +354,9 @@ func TestLinuxAbsentProtectedPathsCannotBeCreated(t *testing.T) {
 	}
 }
 
-// An existing protected entry keeps its mount. Moving a directory that holds
-// one carries the mask along, and the vacated path cannot be recreated.
+// An existing protected location keeps its mount, and a protected name is held
+// wherever it stands: moving a directory that holds one carries the protection
+// along, and the vacated path cannot be recreated.
 func TestLinuxExistingProtectedPathsSurviveParentRename(t *testing.T) {
 	root := t.TempDir()
 	for path, content := range map[string]string{
@@ -340,12 +369,12 @@ func TestLinuxExistingProtectedPathsSurviveParentRename(t *testing.T) {
 		testutil.FailErr(t, "fixture "+path, os.WriteFile(full, []byte(content), 0o644))
 	}
 	expectFloorTable(t, denyConfinement(root), root, []floorStep{
-		{"write AGENTS.md", "EROFS"},
-		{"create AGENTS.md", "EROFS"},
-		{"rename AGENTS.md moved.md", "EROFS"},
+		{"write AGENTS.md", "EACCES"},
+		{"create AGENTS.md", "EACCES"},
+		{"rename AGENTS.md moved.md", "EACCES"},
 		{"rename .paintedwolf/mcp.yaml mcp.yaml", "EROFS"},
 		{"rename sub sub2", "ok"},
-		{"write sub2/AGENTS.md", "EROFS"},
+		{"write sub2/AGENTS.md", "EACCES"},
 		{"read sub2/AGENTS.md sub", "ok"},
 		{"mkdir sub", "ok"},
 		{"create sub/AGENTS.md", "EACCES"},
@@ -431,8 +460,57 @@ func TestLinuxAbsentReadDeniedPathCreatedDuringTheCommandIsUnreadable(t *testing
 	}
 }
 
-// Late live-trunk AGENTS.md creations and renames (not bind-mounted read-only
-// at launch) remain readable inside the installed sandbox while every write,
+// A protected name holds its file against every way of changing it, wherever
+// the file stands and however the write grant reaches it.
+func TestLinuxNamedFilesHoldEveryChange(t *testing.T) {
+	requireLinuxSandbox(t)
+	root := t.TempDir()
+	release := confine.SetAgentPolicyRootsSource(func() []string { return []string{root} })
+	defer release()
+	protected := []string{"AGENTS.md", "sub/AGENTS.md", "sub/deep/Agents.MD"}
+	for _, path := range append([]string{"sub/notes.txt"}, protected...) {
+		seedMetadataFile(t, filepath.Join(root, path))
+	}
+	for _, path := range protected {
+		var before unix.Stat_t
+		testutil.FailErr(t, "inspect "+path, unix.Stat(filepath.Join(root, path), &before))
+		steps := []floorStep{{"symlink " + filepath.Join(root, path) + " sub/pointer", "ok"}}
+		for _, op := range append([]string{"write", "create", "openat2write", "rdtrunc", "truncate", "procfd-write", "mmap-write", "unlink"}, metadataOperations...) {
+			steps = append(steps, floorStep{op + " " + path, "EACCES"})
+		}
+		steps = append(steps, []floorStep{
+			{"rename " + path + " sub/moved.md", "EACCES"},
+			{"rename sub/notes.txt " + path, "EACCES"},
+			{"link " + path + " sub/hard.md", "EACCES"},
+			{"write sub/pointer", "EACCES"},
+			{"chmod sub/pointer", "EACCES"},
+			{"child chmod${IFS}600 " + path, "exit status 1"},
+			{"setxattrat " + path, "ENOSYS"},
+			{"file_setattr " + path, "ENOSYS"},
+			{"io_uring", "ENOSYS"},
+			{"chmod sub/notes.txt", "ok"},
+			{"setxattr sub/notes.txt", "ok"},
+			{"write sub/notes.txt", "ok"},
+			{"unlink sub/pointer", "ok"},
+		}...)
+		c := denyConfinement(root)
+		if path != "AGENTS.md" {
+			// The write grant opens a folder below the one the name is protected in.
+			c = denyConfinement(t.TempDir())
+			c.GrantedWriteRoots = []string{filepath.Join(root, "sub")}
+		}
+		expectFloorTable(t, c, root, steps)
+		var after unix.Stat_t
+		testutil.FailErr(t, "inspect "+path+" after", unix.Stat(filepath.Join(root, path), &after))
+		raw, err := os.ReadFile(filepath.Join(root, path))
+		testutil.FailErr(t, "read "+path+" after", err)
+		if string(raw) != "original" || before.Ino != after.Ino || before.Ctim != after.Ctim {
+			t.Errorf("%s changed: %q, before %+v, after %+v", path, raw, before, after)
+		}
+	}
+}
+
+// Late live-trunk AGENTS.md creations and renames remain readable inside the installed sandbox while every write,
 // openat2 write, truncate, unlink, rename, relative-dirfd mutation, symlink
 // alias, hardlink alias, /proc/self/fd descriptor escalation, and writable
 // shared mmap is refused at enforcement time, and routine project writes run
@@ -447,20 +525,7 @@ func TestLinuxLateTrunkPolicyFilesAreProtectedInsideInstalledSandbox(t *testing.
 	testutil.FailErr(t, "write draft.txt", os.WriteFile(filepath.Join(root, "renamed", "draft.txt"), []byte("renamed-policy"), 0o644))
 
 	c := denyConfinement(root)
-	c.View = confine.ViewBoundary{
-		ReopenedPaths: []string{root},
-		Roots: []confine.ViewRootBoundary{{
-			RootID:        "proj",
-			WorkspacePath: root,
-			SourcePath:    root,
-			Inventory: confine.PolicyFileInventory{
-				Files:      []string{"mounted/AGENTS.md"},
-				Complete:   false,
-				Generation: 1,
-				ReadDirs:   0,
-			},
-		}},
-	}
+	c.View = confine.ViewBoundary{ReopenedPaths: []string{root}}
 
 	steps := []floorStep{
 		{"ready", "ok"},
@@ -498,8 +563,11 @@ func TestLinuxLateTrunkPolicyFilesAreProtectedInsideInstalledSandbox(t *testing.
 		{"linkempty sub/AGENTS.md sub/hard.md", "EACCES"},
 		// Directory RENAME_EXCHANGE on a directory holding a late trunk policy file.
 		{"exchange sub stage", "EACCES"},
-		// Existing pre-bound floors and absent control-plane floors remain intact.
-		{"write mounted/AGENTS.md", "EROFS"},
+		// Attributes of a file that appeared after launch.
+		{"chmod sub/AGENTS.md", "EACCES"},
+		{"fchmod renamed/AGENTS.md", "EACCES"},
+		// A file from before the launch, and absent control-plane floors remain intact.
+		{"write mounted/AGENTS.md", "EACCES"},
 		{"mkdir .paintedwolf", "ok"},
 		{"create .paintedwolf/mcp.yaml", "EACCES"},
 		// Ordinary project tool operations and bulk throughput remain unaffected.

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/metadatacall"
 )
 
 // The performer's side of each call: it pins the parent of every name the
@@ -422,9 +424,14 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 // dirHoldsNamedFloor reports whether p names an existing directory containing
 // any entry whose basename matches a NamedFloor.
 func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
-	if len(f.names) == 0 {
-		return false
-	}
+	return len(f.names) > 0 && dirHolds(p, func(path string) bool {
+		return f.isNamedFloorBase(filepath.Base(path)) && !f.exactGrant(path)
+	})
+}
+
+// dirHolds reports whether p names an existing directory with an entry below
+// it that held accepts. A directory it cannot read in full counts as one.
+func dirHolds(p parent, held func(path string) bool) bool {
 	var st unix.Stat_t
 	if unix.Fstatat(p.fd, p.base, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return false
@@ -463,7 +470,7 @@ func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
 			}
 			name := entry.Name()
 			childPath := joinName(cur.path, name)
-			if f.isNamedFloorBase(name) && !f.exactGrant(childPath) {
+			if held(childPath) {
 				_ = dirFile.Close()
 				closeQueue()
 				return true
@@ -546,22 +553,37 @@ func (f creationFloors) outsideWriteGrants(path string) bool {
 		!underAny(path, f.writeRoots) && !slices.Contains(f.writeFiles, path)
 }
 
+// metadata pins the file an attribute change names, decides it as a write, and
+// makes the change on what it pinned. Mounts hold the rest of the view.
 func (f creationFloors) metadata(dir int, call pathCall) pathResult {
+	change, err := metadatacall.DecodeChange(call.Content)
+	if err != nil {
+		return pathResult{Errno: int(unix.EINVAL)}
+	}
 	fd := dir
 	if call.Path != "" {
 		handle, err := unix.Openat(dir, call.Path, int(call.Flags)|unix.O_PATH|unix.O_CLOEXEC, 0)
 		if err != nil {
-			return pathResult{}
+			return errnoResult(err)
 		}
 		defer func() { _ = unix.Close(handle) }()
 		fd = handle
 	}
-	if !readOnlyMount(fd, "") {
-		return pathResult{}
-	}
 	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
-	if err != nil || !f.outsideWriteGrants(path) {
-		return pathResult{}
+	if err != nil {
+		return pathResult{Errno: int(unix.EACCES)}
 	}
-	return pathResult{Errno: int(unix.EROFS), Refusal: &Refusal{Operation: call.Content, Target: path}}
+	if f.refuses(createEntry, path) {
+		errno := unix.EACCES
+		if readOnlyMount(fd, "") {
+			errno = unix.EROFS
+		}
+		return pathResult{Errno: int(errno), Refusal: &Refusal{Operation: change.Operation, Target: strings.TrimSuffix(path, " (deleted)")}}
+	}
+	err = change.Apply(fd)
+	result := errnoResult(err)
+	if errors.Is(err, unix.EROFS) && f.outsideWriteGrants(path) {
+		result.Refusal = &Refusal{Operation: change.Operation, Target: path}
+	}
+	return result
 }

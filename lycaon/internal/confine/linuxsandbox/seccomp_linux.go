@@ -44,6 +44,36 @@ var escapeSyscalls = []uint32{
 	unix.SYS_SWAPON, unix.SYS_SWAPOFF,
 }
 
+// newestReviewedCall is the highest syscall number the filter was written for.
+// A later one answers ENOSYS, as on a kernel without it, so a new way to change
+// a file never runs undecided.
+const newestReviewedCall uint32 = unix.SYS_FILE_SETATTR
+
+// unperformedCalls change files or mounts in forms the supervisor does not
+// perform. They answer ENOSYS too, so libraries use the calls it does.
+var unperformedCalls = []uint32{unix.SYS_SETXATTRAT, unix.SYS_REMOVEXATTRAT, unix.SYS_FILE_SETATTR, unix.SYS_OPEN_TREE_ATTR}
+
+// unperformedRequests are ioctl requests that change a file or directory
+// through a descriptor open only for reading, and that the supervisor does not
+// perform. They answer ENOTTY, as a filesystem without them does.
+var unperformedRequests = []uint32{
+	0x40046602, // FS_IOC32_SETFLAGS
+	0x40087602, // FS_IOC_SETVERSION
+	0x40047602, // FS_IOC32_SETVERSION
+	0x40086604, // EXT4_IOC_SETVERSION
+	0x40046604, // EXT4_IOC32_SETVERSION
+	0x40047211, // FAT_IOCTL_SET_ATTRIBUTES
+	unix.FS_IOC_ENABLE_VERITY,
+	unix.FS_IOC_SET_ENCRYPTION_POLICY,
+	0x50009401, // BTRFS_IOC_SNAP_CREATE
+	0x5000940e, // BTRFS_IOC_SUBVOL_CREATE
+	0x5000940f, // BTRFS_IOC_SNAP_DESTROY
+	0x50009417, // BTRFS_IOC_SNAP_CREATE_V2
+	0x50009418, // BTRFS_IOC_SUBVOL_CREATE_V2
+	0x4008941a, // BTRFS_IOC_SUBVOL_SETFLAGS
+	0x5000943f, // BTRFS_IOC_SNAP_DESTROY_V2
+}
+
 // namespaceCloneFlags are the clone flags that would create a namespace.
 const namespaceCloneFlags = unix.CLONE_NEWUSER | unix.CLONE_NEWNS | unix.CLONE_NEWPID | unix.CLONE_NEWNET |
 	unix.CLONE_NEWUTS | unix.CLONE_NEWIPC | unix.CLONE_NEWCGROUP | unix.CLONE_NEWTIME
@@ -105,6 +135,17 @@ func seccompProgram() ([]bpf.RawInstruction, error) {
 			bpf.RetConstant{Val: kill},
 		)
 	}
+	enosys := uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.ENOSYS)
+	insts = append(insts,
+		bpf.JumpIf{Cond: bpf.JumpGreaterThan, Val: newestReviewedCall, SkipFalse: 1},
+		bpf.RetConstant{Val: enosys},
+	)
+	for _, nr := range unperformedCalls {
+		insts = append(insts,
+			bpf.JumpIf{Cond: bpf.JumpEqual, Val: nr, SkipFalse: 1},
+			bpf.RetConstant{Val: enosys},
+		)
+	}
 	// A library may try to isolate only its thread's cwd/root/umask state.
 	// Deny that exact operation without killing its process; no unshare runs.
 	insts = append(insts,
@@ -122,23 +163,27 @@ func seccompProgram() ([]bpf.RawInstruction, error) {
 			bpf.RetConstant{Val: kill},
 		)
 	}
-	// ioctl: load the request, compare it with each injection request, and
-	// either reach the kill or jump over it to allow. Any other syscall skips
-	// the whole block with the syscall number still loaded.
-	n := len(terminalInjectionRequests)
-	insts = append(insts,
-		bpf.JumpIf{Cond: bpf.JumpEqual, Val: unix.SYS_IOCTL, SkipFalse: uint8(n + 4)},
-		bpf.LoadAbsolute{Off: seccompDataArg1Low, Size: 4},
-	)
-	for i, req := range terminalInjectionRequests {
-		insts = append(insts, bpf.JumpIf{Cond: bpf.JumpEqual, Val: req, SkipTrue: uint8(n - i)})
+	// ioctl: the request decides. Any other syscall skips the whole block with
+	// the syscall number still loaded.
+	requests := []bpf.Instruction{bpf.LoadAbsolute{Off: seccompDataArg1Low, Size: 4}}
+	for _, group := range []struct {
+		requests []uint32
+		answer   uint32
+	}{
+		{terminalInjectionRequests, kill},
+		{metadatacall.Requests(), unix.SECCOMP_RET_USER_NOTIF},
+		{unperformedRequests, uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.ENOTTY)},
+	} {
+		for _, req := range group.requests {
+			requests = append(requests,
+				bpf.JumpIf{Cond: bpf.JumpEqual, Val: req, SkipFalse: 1},
+				bpf.RetConstant{Val: group.answer},
+			)
+		}
 	}
-	insts = append(insts,
-		bpf.Jump{Skip: 1},
-		bpf.RetConstant{Val: kill},
-		bpf.RetConstant{Val: unix.SECCOMP_RET_ALLOW},
-	)
-	enosys := uint32(unix.SECCOMP_RET_ERRNO) | uint32(unix.ENOSYS)
+	requests = append(requests, bpf.RetConstant{Val: unix.SECCOMP_RET_ALLOW})
+	insts = append(insts, bpf.JumpIf{Cond: bpf.JumpEqual, Val: unix.SYS_IOCTL, SkipFalse: uint8(len(requests))})
+	insts = append(insts, requests...)
 	u := len(ioUringSyscalls)
 	for i, nr := range ioUringSyscalls {
 		// A match skips the remaining compares to the ENOSYS return; the last

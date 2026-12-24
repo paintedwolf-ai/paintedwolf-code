@@ -89,9 +89,7 @@ func (s *supervisor) answer(listener int, n seccompNotif) {
 		return
 	}
 	resp := seccompNotifResp{ID: n.ID, Val: result}
-	if errno == errMetadataContinue {
-		resp.Flags = unix.SECCOMP_USER_NOTIF_FLAG_CONTINUE
-	} else if errno != 0 {
+	if errno != 0 {
 		resp = seccompNotifResp{ID: n.ID, Error: -int32(errno)}
 	}
 	_ = ioctlPtr(listener, unix.SECCOMP_IOCTL_NOTIF_SEND, unsafe.Pointer(&resp))
@@ -106,8 +104,11 @@ func (s *supervisor) perform(listener int, n seccompNotif) (int64, unix.Errno, b
 		return 0, unix.EACCES, errors.Is(err, unix.ESRCH)
 	}
 	defer target.close()
-	if operand, ok := metadatacall.Decode(uint32(n.Nr), n.Args, target.read); ok {
-		return s.observeMetadata(target, operand)
+	if operand, change, errno, ok := metadatacall.Decode(uint32(n.Nr), n.Args, targetMemory{target}); ok {
+		if errno != 0 {
+			return 0, errno, true
+		}
+		return s.performMetadata(target, operand, change)
 	}
 	if isPathCall(n.Nr) {
 		return s.performPath(target, n)
@@ -566,9 +567,20 @@ func (t *targetProcess) comm() string {
 
 // fdFlags keeps close-on-exec on a descriptor the supervisor replaces.
 func (t *targetProcess) fdFlags(fd int) uint32 {
+	flags, _ := t.openFlags(fd)
+	return uint32(flags & unix.O_CLOEXEC)
+}
+
+// opened reports a descriptor that is open for more than its path.
+func (t *targetProcess) opened(fd int) bool {
+	flags, ok := t.openFlags(fd)
+	return ok && flags&unix.O_PATH == 0
+}
+
+func (t *targetProcess) openFlags(fd int) (uint64, bool) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(t.pid) + "/fdinfo/" + strconv.Itoa(fd))
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		value, ok := strings.CutPrefix(line, "flags:")
@@ -576,11 +588,9 @@ func (t *targetProcess) fdFlags(fd int) uint32 {
 			continue
 		}
 		flags, err := strconv.ParseUint(strings.TrimSpace(value), 8, 32)
-		if err == nil && flags&unix.O_CLOEXEC != 0 {
-			return unix.O_CLOEXEC
-		}
+		return flags, err == nil
 	}
-	return 0
+	return 0, false
 }
 
 func (t *targetProcess) close() {
