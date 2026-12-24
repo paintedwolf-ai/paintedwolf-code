@@ -338,6 +338,13 @@ func TestStopFailureRetainsCancellationIntent(t *testing.T) {
 
 }
 
+func stopRequested(t *testing.T, q *SQLQueue, id string) bool {
+	t.Helper()
+	requested, err := isJobCancellationRequested(t.Context(), q, id)
+	testutil.FailErr(t, "read stop request", err)
+	return requested
+}
+
 func expireCancellationClaim(t *testing.T, q *SQLQueue, id string) {
 	t.Helper()
 	past := time.Now().Add(-time.Minute).UTC()

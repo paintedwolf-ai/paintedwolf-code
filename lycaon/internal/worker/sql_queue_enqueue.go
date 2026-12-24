@@ -237,7 +237,10 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		q.mu.Lock()
 		deps := q.cancelReports
 		q.mu.Unlock()
-		result = cancellationResultForJob(ctx, q, jobID, deps)
+		var err error
+		if result, err = cancellationResultForJob(ctx, q, jobID, deps); err != nil {
+			return err
+		}
 	}
 	return q.finalizeCanceled(ctx, jobID, result)
 }

@@ -82,7 +82,11 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	msg, failure := q.executionFailure(claimed, runErr, false)
 	task := claimed
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
+		loaded, ok, err := q.store.readTask(ctx, claimed.ID)
+		if err != nil {
+			return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
+		}
+		if ok {
 			loaded.ClaimToken = claimed.ClaimToken
 			task = loaded
 		}

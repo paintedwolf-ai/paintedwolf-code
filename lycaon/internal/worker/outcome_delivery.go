@@ -32,7 +32,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 		}
 		return b.Inner.OnWorkerComplete(ctx, jobID, result)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, err := b.Results.TaskByID(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	parentID := strings.TrimSpace(task.ParentSessionID)
 	status := strings.TrimSpace(result.Status)
 	var errs []error
@@ -77,7 +80,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		}
 		return b.Inner.OnWorkerFailed(ctx, jobID, err)
 	}
-	task, ok := b.Results.TaskByID(jobID)
+	task, ok, readErr := b.Results.TaskByID(ctx, jobID)
+	if readErr != nil {
+		return readErr
+	}
 	if !ok {
 		return errors.Join(errs...)
 	}
@@ -161,7 +167,7 @@ type WorkerCycleWakeState interface {
 	ShouldNudge(context.Context, string, string, string) bool
 }
 type WorkerResultProjection interface {
-	TaskByID(string) (workeroutcomes.SummaryInput, bool)
+	TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error)
 	ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error)
 	ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error
 	RecordTerminalProof(context.Context, string, string, string) error
