@@ -191,6 +191,22 @@ func SerializePreservingMixedEOL(beforeRawText, draft, fallbackEOL string) (stri
 	return serialized, mixed, err
 }
 
+// WithLineEndingsOf gives LF-normalized text the line endings of finished, the
+// text it was taken from, and names finished's line ending, "lf" or "crlf".
+// Unchanged text is finished itself.
+func WithLineEndingsOf(finished, text string) (content, eol string, err error) {
+	normalized := strings.ReplaceAll(finished, "\r\n", "\n")
+	eol = "lf"
+	if normalized != finished && !HasMixedEOL(finished) {
+		eol = "crlf"
+	}
+	if text == normalized {
+		return finished, eol, nil
+	}
+	content, _, err = SerializePreservingMixedEOL(finished, text, eol)
+	return content, eol, err
+}
+
 func serializePreservingMixedEOLWithStats(beforeRawText, draft, fallbackEOL string) (string, bool, int, error) {
 	if beforeRawText == "" || !HasMixedEOL(beforeRawText) {
 		serialized := SerializeEOL(draft, fallbackEOL)
