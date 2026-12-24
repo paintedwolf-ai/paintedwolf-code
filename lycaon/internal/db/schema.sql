@@ -6986,7 +6986,6 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     watch_id TEXT PRIMARY KEY CHECK (watch_id != ''),
     handle TEXT NOT NULL CHECK (handle != ''),
     invocation_id TEXT NOT NULL DEFAULT '',
-    schedule_class TEXT NOT NULL CHECK (schedule_class IN ('host', 'agent')),
     project_id TEXT NOT NULL CHECK (project_id != ''),
     session_id TEXT NOT NULL DEFAULT '',
     owner_id TEXT NOT NULL DEFAULT '',
@@ -7026,32 +7025,10 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     anchor_time TEXT NOT NULL,
     last_eval_id INTEGER NOT NULL DEFAULT 0 CHECK (last_eval_id >= 0),
     last_boot_id TEXT NOT NULL DEFAULT '',
-    pinned_count INTEGER NOT NULL DEFAULT 0 CHECK (pinned_count >= 0),
-    retention_counts_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(retention_counts_json)),
-    presentation_reserved_id TEXT NOT NULL DEFAULT '',
-    presentation_committed_id TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_subscriptions_project ON watch_query_subscriptions(project_id, state);
-
-CREATE TABLE IF NOT EXISTS watch_query_retrievals (
-    handle TEXT PRIMARY KEY CHECK (handle != ''),
-    watch_id TEXT NOT NULL REFERENCES watch_query_subscriptions(watch_id) ON DELETE CASCADE,
-    project_id TEXT NOT NULL CHECK (project_id != ''),
-    session_id TEXT NOT NULL CHECK (session_id != ''),
-    owner_id TEXT NOT NULL CHECK (owner_id != ''),
-    role TEXT NOT NULL DEFAULT '',
-    visibility_fingerprint TEXT NOT NULL DEFAULT '',
-    persistable INTEGER NOT NULL CHECK (persistable IN (0, 1)),
-    boot_id TEXT NOT NULL CHECK (boot_id != ''),
-    rows_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(rows_json)),
-    pinned_count INTEGER NOT NULL DEFAULT 0 CHECK (pinned_count >= 0),
-    expires_at TEXT NOT NULL,
-    consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0, 1))
-) STRICT, WITHOUT ROWID;
-
-CREATE INDEX IF NOT EXISTS idx_watch_query_retrievals_watch ON watch_query_retrievals(watch_id, consumed);
 
 CREATE TABLE IF NOT EXISTS watch_query_retained_bodies (
     handle TEXT PRIMARY KEY CHECK (handle != ''),
@@ -7073,7 +7050,7 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
     envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
     created_at TEXT NOT NULL,
-    -- Null while the engine holds it back, for example at the pin limit.
+    -- Null until the engine offered it to its reader.
     offered_at TEXT,
     -- Set with the message that shows it, in the same transaction.
     shown_at TEXT,

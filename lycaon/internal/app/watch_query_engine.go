@@ -59,7 +59,6 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		Evaluator:         evaluator,
 		KeyProvider:       keyProvider,
 		Store:             store,
-		RetainedStore:     retained,
 		Arbiter:           arbiter,
 		LiveRouteResolver: b.resolveLiveWatchRoute,
 	})

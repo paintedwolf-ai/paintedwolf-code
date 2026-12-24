@@ -23,7 +23,6 @@ type RegisterInput struct {
 	WatchID      string
 	Handle       string
 	InvocationID string
-	Class        ScheduleClass
 	Route        RouteContext
 	Request      sqlshape.AnalyzeRequest
 	Repeat       bool
@@ -69,25 +68,7 @@ type PreviewResult struct {
 	DuplicateOf       string                   `json:"duplicate_of,omitempty"`
 }
 
-// RetrievalEntry stores omitted rows for a delivery's lifetime.
-type RetrievalEntry struct {
-	Handle                string
-	WatchID               string
-	ProjectID             string
-	SessionID             string
-	OwnerID               string
-	Role                  string
-	VisibilityFingerprint string
-	Persistable           bool
-	BootID                string
-	Rows                  []Row
-	RetainedBodyHandle    string
-	PinnedCount           int
-	ExpiresAt             time.Time
-	Consumed              bool
-}
-
-// ErrEvidenceExpired is returned when reading a retrieval handle whose lifetime ended.
+// ErrEvidenceExpired is returned when reading kept rows whose lifetime ended.
 var ErrEvidenceExpired = errors.New("evidence_expired")
 
 // Subscription holds the durable and runtime state of one query subscription.
@@ -95,7 +76,6 @@ type Subscription struct {
 	WatchID       string
 	Handle        string
 	InvocationID  string
-	Class         ScheduleClass
 	Route         RouteContext
 	Request       sqlshape.AnalyzeRequest
 	Analysis      *sqlshape.Analysis
@@ -144,18 +124,13 @@ type Subscription struct {
 	PendingCausalIDs         map[string]bool
 	HasExternalAdvance       bool
 
-	// Delivery parking & retention counts (SD21 §13).
-	DeliveryParked          bool
-	ParkedEnvelopes         []DeliveryEnvelope
-	PinnedCount             int
-	Counts                  RetentionCounts
-	EvaluationCount         int64
-	PresentationReservedID  string
-	PresentationCommittedID string
+	// Undelivered holds fires that could not be offered, oldest first.
+	Undelivered     []DeliveryEnvelope
+	EvaluationCount int64
 }
 
-// Engine is the one shared query subscription engine for host plans, agent
-// wait/subscribe builtins, and standing watches.
+// Engine is the one shared query subscription engine for agent wait/subscribe
+// builtins and standing watches.
 type Engine struct {
 	mu                sync.Mutex
 	bootID            string
@@ -167,7 +142,6 @@ type Engine struct {
 	store             DurableStore
 	retained          RetainedBodyStore
 	arbiter           PresentationArbiter
-	routeResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
 	liveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
 	onDelivery        func(DeliveryEnvelope) error
 	onScheduled       func()
@@ -175,18 +149,9 @@ type Engine struct {
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
 	byInvocation map[string]string // session+invocation -> watchID
-	orderHost    []string
-	orderAgent   []string
-	rrHost       int
-	rrAgent      int
+	order        []string          // live subscriptions in the order they take turns
+	nextTurn     int
 	evalSeq      int64
-
-	// Per-project pin accounting and delivery parking queue (SD21 §13).
-	projectPins map[string]int
-	parkedQueue map[string][]string // projectID -> watchIDs in FIFO order
-	retrievals  map[string]*RetrievalEntry
-	handleSeq   int64
-	pinQuota    int
 }
 
 // Config configures a new Engine.
@@ -198,15 +163,12 @@ type Config struct {
 	Evaluator         SourceEvaluator
 	KeyProvider       HostKeyProvider
 	Store             DurableStore
-	RetainedStore     RetainedBodyStore
 	Arbiter           PresentationArbiter
-	RouteResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
 	LiveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
 	OnDelivery        func(DeliveryEnvelope) error
 	// OnScheduled is called when work or a deadline was added outside a step. It
 	// must not block or call the engine.
 	OnScheduled func()
-	PinQuota    int // defaults to PerProjectPinQuota (50,000)
 }
 
 // NewEngine creates a query subscription engine.
@@ -223,15 +185,9 @@ func NewEngine(cfg Config) *Engine {
 	if boot == "" {
 		boot = fmt.Sprintf("boot-%d", clk.Now().UnixNano())
 	}
-	quota := cfg.PinQuota
-	if quota <= 0 {
-		quota = PerProjectPinQuota
-	}
-	retained := cfg.RetainedStore
-	if retained == nil {
-		if provider, ok := cfg.Store.(interface{ Retained() RetainedBodyStore }); ok {
-			retained = provider.Retained()
-		}
+	var retained RetainedBodyStore
+	if cfg.Store != nil {
+		retained = cfg.Store.Retained()
 	}
 	return &Engine{
 		bootID:            boot,
@@ -243,22 +199,17 @@ func NewEngine(cfg Config) *Engine {
 		store:             cfg.Store,
 		retained:          retained,
 		arbiter:           cfg.Arbiter,
-		routeResolver:     cfg.RouteResolver,
 		liveRouteResolver: cfg.LiveRouteResolver,
 		onDelivery:        cfg.OnDelivery,
 		onScheduled:       cfg.OnScheduled,
 		subsByID:          map[string]*Subscription{},
 		subsByHandle:      map[string]*Subscription{},
 		byInvocation:      map[string]string{},
-		projectPins:       map[string]int{},
-		parkedQueue:       map[string][]string{},
-		retrievals:        map[string]*RetrievalEntry{},
-		pinQuota:          quota,
 	}
 }
 
-// Preview runs admission and one evaluation without registering state, taking
-// pins, or earning credit (SD21 §5b).
+// Preview runs admission and one evaluation without registering state or
+// earning credit (SD21 §5b).
 func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (PreviewResult, error) {
 	if e.evaluator == nil {
 		return PreviewResult{}, errors.New("source evaluator is nil")
@@ -279,7 +230,6 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 	tempSub := &Subscription{
 		WatchID:       "preview",
 		Handle:        "preview",
-		Class:         ClassAgent,
 		Route:         route,
 		Request:       req,
 		Analysis:      analysis,
@@ -390,15 +340,11 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	if e.evaluator == nil {
 		return RegisterResult{}, nil, errors.New("source evaluator is nil")
 	}
-	if in.Class == "" {
-		in.Class = ClassAgent
-	}
 
 	// Idempotent retry on same invocation identity.
-	invKey := in.Route.SessionID + "\x00" + in.InvocationID
 	if in.InvocationID != "" {
 		e.mu.Lock()
-		if existingID, ok := e.byInvocation[invKey]; ok {
+		if existingID, ok := e.byInvocation[invocationKey(in.Route.SessionID, in.InvocationID)]; ok {
 			if sub, exists := e.subsByID[existingID]; exists {
 				res := RegisterResult{
 					WatchID:  sub.WatchID,
@@ -436,7 +382,6 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		WatchID:        in.WatchID,
 		Handle:         in.Handle,
 		InvocationID:   in.InvocationID,
-		Class:          in.Class,
 		Route:          in.Route,
 		Request:        req,
 		Analysis:       analysis,
@@ -508,61 +453,34 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}
 
 	e.mu.Lock()
-	e.subsByID[sub.WatchID] = sub
-	e.subsByHandle[sub.Handle] = sub
-	if in.InvocationID != "" {
-		e.byInvocation[invKey] = sub.WatchID
-	}
-	if sub.Class == ClassHost {
-		e.orderHost = append(e.orderHost, sub.WatchID)
-	} else {
-		e.orderAgent = append(e.orderAgent, sub.WatchID)
-	}
+	e.indexLocked(sub)
 	e.mu.Unlock()
 
 	// Step 2: initial reconciling evaluation (every candidate validates before publication).
-	fire, retEntry, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
+	fire, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
 	if evalRefusal != nil || evalErr != nil {
-		// Remove the registration and release its pins.
-		e.mu.Lock()
-		delete(e.subsByID, sub.WatchID)
-		delete(e.subsByHandle, sub.Handle)
-		if in.InvocationID != "" {
-			delete(e.byInvocation, invKey)
-		}
-		e.releaseSubscriptionPinsLocked(sub)
-		e.mu.Unlock()
+		e.forget(sub)
 		if e.store != nil {
 			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
 		}
 		return RegisterResult{}, evalRefusal, evalErr
 	}
 
-	// Commit evaluation cursor, pins, retrieval, and actual pending delivery atomically.
+	// Commit the evaluation cursor and the pending fire atomically.
 	var regPending []DeliveryEnvelope
 	if fire != nil {
 		regPending = []DeliveryEnvelope{*fire}
 	}
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, sub, retEntry, regPending); err != nil {
+		if err := e.store.CommitEvaluationAtomic(ctx, sub, regPending); err != nil {
 			// Do not expose success ahead of durable persistence; roll back registration.
-			e.mu.Lock()
-			delete(e.subsByID, sub.WatchID)
-			delete(e.subsByHandle, sub.Handle)
-			if in.InvocationID != "" {
-				delete(e.byInvocation, invKey)
-			}
-			e.releaseSubscriptionPinsLocked(sub)
-			e.mu.Unlock()
+			e.forget(sub)
 			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
 			return RegisterResult{}, nil, err
 		}
 	}
 	e.mu.Lock()
 	sub.Registering = false
-	if retEntry != nil {
-		e.retrievals[retEntry.Handle] = retEntry
-	}
 	if !sub.ExpiresAt.IsZero() && sub.State != StateTerminal {
 		e.deadlines.Upsert(watch.KindWatchExpiry, sub.WatchID, sub.ExpiresAt)
 	}
@@ -586,8 +504,36 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}, nil, nil
 }
 
+// indexLocked makes sub findable and, while it lives, gives it a turn.
+func (e *Engine) indexLocked(sub *Subscription) {
+	e.subsByID[sub.WatchID] = sub
+	e.subsByHandle[sub.Handle] = sub
+	if sub.InvocationID != "" {
+		e.byInvocation[invocationKey(sub.Route.SessionID, sub.InvocationID)] = sub.WatchID
+	}
+	if sub.State != StateTerminal {
+		e.order = append(e.order, sub.WatchID)
+	}
+}
+
+// forget takes back a registration that did not commit.
+func (e *Engine) forget(sub *Subscription) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.subsByID, sub.WatchID)
+	delete(e.subsByHandle, sub.Handle)
+	if sub.InvocationID != "" {
+		delete(e.byInvocation, invocationKey(sub.Route.SessionID, sub.InvocationID))
+	}
+	e.order = slices.DeleteFunc(e.order, func(id string) bool { return id == sub.WatchID })
+}
+
+func invocationKey(sessionID, invocationID string) string {
+	return sessionID + "\x00" + invocationID
+}
+
 // Cancel persists terminal state atomically BEFORE mutating in-memory state
-// so a restart can never reactivate a canceled watch, and releases all pins.
+// so a restart can never reactivate a canceled watch.
 func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
 	sub, ok := e.subsByID[watchID]
@@ -595,7 +541,6 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 		e.mu.Unlock()
 		return nil
 	}
-	projectID := sub.Route.ProjectID
 	e.mu.Unlock()
 
 	if e.store != nil {
@@ -605,17 +550,8 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	}
 
 	e.mu.Lock()
-	sub.State = StateTerminal
-	sub.Terminal = TerminalCanceled
-	sub.PendingEval = false
-	released := e.releaseSubscriptionPinsLocked(sub)
-	e.deadlines.Remove(watch.KindWatchExpiry, sub.WatchID)
-	e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
+	e.terminateLocked(sub, TerminalCanceled)
 	e.mu.Unlock()
-
-	if released > 0 {
-		e.drainParkedDeliveries(ctx, projectID)
-	}
 	return nil
 }
 
@@ -726,7 +662,6 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			e.mu.Lock()
 			sub, ok := e.subsByID[entry.Key.ID]
 			if ok && sub.State != StateTerminal {
-				projectID := sub.Route.ProjectID
 				e.mu.Unlock()
 				if e.store != nil {
 					if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired); err != nil {
@@ -735,15 +670,8 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 					}
 				}
 				e.mu.Lock()
-				sub.State = StateTerminal
-				sub.Terminal = TerminalExpired
-				sub.PendingEval = false
-				released := e.releaseSubscriptionPinsLocked(sub)
-				e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
+				e.terminateLocked(sub, TerminalExpired)
 				e.mu.Unlock()
-				if released > 0 {
-					e.drainParkedDeliveries(ctx, projectID)
-				}
 				triggered++
 				continue
 			}
@@ -758,64 +686,36 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			}
 			e.mu.Unlock()
 		case watch.KindSubscriptionDelivery:
-			e.drainParkedDeliveries(ctx, entry.Key.ID)
+			e.retryDeliveries(ctx, entry.Key.ID)
 			triggered++
 		}
 	}
 	return triggered
 }
 
-// StepScheduler runs one scheduler round: host class first (independent slot,
-// never blocked by agent work), then agent class (fair round-robin, bounded to
-// at most MaxConcurrentAgentPer per project).
+// StepScheduler runs one fair round over the pending subscriptions, at most
+// MaxConcurrentAgentPer of each project.
 func (e *Engine) StepScheduler(ctx context.Context) int {
 	e.mu.Lock()
-	now := e.clock.Now()
-	hostID := e.pickNextPendingLocked(&e.orderHost, &e.rrHost, now)
-	agentIDs := e.pickPendingAgentsLocked(now)
+	picked := e.pickPendingLocked(e.clock.Now())
 	e.mu.Unlock()
-
-	ran := 0
-	if hostID != "" {
-		e.evaluateByID(ctx, hostID)
-		ran++
-	}
-	for _, id := range agentIDs {
+	for _, id := range picked {
 		e.evaluateByID(ctx, id)
-		ran++
 	}
-	return ran
+	return len(picked)
 }
 
-func (e *Engine) pickNextPendingLocked(order *[]string, rr *int, now time.Time) string {
-	n := len(*order)
-	if n == 0 {
-		return ""
-	}
-	for i := 0; i < n; i++ {
-		idx := (*rr + i) % n
-		id := (*order)[idx]
-		sub := e.subsByID[id]
-		if sub == nil || !sub.runnable() || sub.RetryAt.After(now) {
-			continue
-		}
-		*rr = (idx + 1) % n
-		return id
-	}
-	return ""
-}
-
-func (e *Engine) pickPendingAgentsLocked(now time.Time) []string {
-	n := len(e.orderAgent)
+func (e *Engine) pickPendingLocked(now time.Time) []string {
+	n := len(e.order)
 	if n == 0 {
 		return nil
 	}
 	perProject := map[string]int{}
 	var picked []string
-	first := e.rrAgent
+	first := e.nextTurn
 	for i := 0; i < n; i++ {
 		idx := (first + i) % n
-		id := e.orderAgent[idx]
+		id := e.order[idx]
 		sub := e.subsByID[id]
 		if sub == nil || !sub.runnable() || sub.RetryAt.After(now) {
 			continue
@@ -825,7 +725,7 @@ func (e *Engine) pickPendingAgentsLocked(now time.Time) []string {
 		}
 		perProject[sub.Route.ProjectID]++
 		picked = append(picked, id)
-		e.rrAgent = (idx + 1) % n
+		e.nextTurn = (idx + 1) % n
 	}
 	return picked
 }
@@ -920,8 +820,6 @@ func (s *Subscription) applyCandidateCommit(cand *Subscription) {
 	s.Contended = cand.Contended
 	s.ContentionRetryIdx = cand.ContentionRetryIdx
 	s.RetryAt = cand.RetryAt
-	s.Counts = cand.Counts
-	s.PresentationReservedID = cand.PresentationReservedID
 	if cand.PendingEval && s.State != StateTerminal {
 		s.PendingEval = true
 	}
@@ -950,9 +848,6 @@ func (e *Engine) AuthorizeHandle(ctx context.Context, caller RouteContext, handl
 	if caller.SessionID == "" || caller.OwnerID == "" || caller.VisibilityFingerprint == "" {
 		return nil, ErrAuthorityUnavailable
 	}
-	if e.evaluator == nil || e.catalog == nil {
-		return nil, ErrAuthorityUnavailable
-	}
 	e.mu.Lock()
 	sub, ok := e.subsByHandle[handle]
 	if !ok || sub == nil {
@@ -975,18 +870,8 @@ func (e *Engine) AuthorizeHandle(ctx context.Context, caller RouteContext, handl
 		return nil, ErrAuthorityRevoked
 	}
 
-	auth, err := e.evaluator.Authorize(ctx, liveRoute, req)
-	if err != nil {
-		if errors.Is(err, ErrAuthorityOutage) {
-			return nil, err
-		}
-		return nil, ErrAuthorityRevoked
-	}
-	if !auth.Compiled || len(auth.Withheld) > 0 || len(auth.Removed) > 0 {
-		return nil, ErrAuthorityRevoked
-	}
-	if _, ref := sqlshape.Analyze(req, e.catalog, auth); ref != nil {
-		return nil, ErrAuthorityRevoked
+	if _, err := e.readmit(ctx, liveRoute, req); err != nil {
+		return nil, err
 	}
 	return sub, nil
 }
@@ -1093,13 +978,6 @@ func (e *Engine) SetDeliveryModeForRoute(ctx context.Context, caller RouteContex
 	sub.DeliveryMode = deliveryMode
 	e.mu.Unlock()
 	return nil
-}
-
-// ProjectPinCount returns the current number of pinned occurrences for projectID.
-func (e *Engine) ProjectPinCount(projectID string) int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.projectPins[projectID]
 }
 
 // Arbiter returns the presentation arbiter wired into this engine.

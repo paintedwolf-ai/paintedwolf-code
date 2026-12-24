@@ -23,7 +23,7 @@ func (e *Engine) watchKeyFor(watchID string) ([]byte, error) {
 	return DeriveWatchHMACKey(rootKey, watchID)
 }
 
-func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*DeliveryEnvelope, *RetrievalEntry, *sqlshape.Refusal, error) {
+func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*DeliveryEnvelope, *sqlshape.Refusal, error) {
 	// Every candidate snapshot MUST validate before publication (never accept an unvalidated retry).
 	const maxRegValidationAttempts = 2
 	var snap EvalSnapshot
@@ -33,13 +33,13 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		snap, err = e.evaluator.Evaluate(ctx, sub.Route, sub)
 		if err != nil {
 			if isAuthorityFailure(err) {
-				return nil, nil, nil, err
+				return nil, nil, err
 			}
 			var ee *EvalError
 			if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-				return nil, nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget}, nil
+				return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget}, nil
 			}
-			return nil, nil, &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL}, nil
+			return nil, &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL}, nil
 		}
 		e.mu.Lock()
 		sub.EvaluationCount++
@@ -47,7 +47,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 
 		valid, vErr := e.evaluator.ValidateBasis(ctx, sub.Route, snap)
 		if vErr != nil {
-			return nil, nil, nil, vErr
+			return nil, nil, vErr
 		}
 		if valid {
 			validated = true
@@ -60,7 +60,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		sub.Contended = true
 		sub.PendingEval = true
 		e.mu.Unlock()
-		return nil, nil, nil, nil
+		return nil, nil, nil
 	}
 
 	e.mu.Lock()
@@ -69,7 +69,7 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		sub.State = StateWaitingForCompleteness
 		sub.Position = snap.Position.Clone()
 		sub.Complete = false
-		return nil, nil, nil, nil
+		return nil, nil, nil
 	}
 
 	if refusal := neverDue(snap); refusal != nil {
@@ -86,29 +86,28 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 	switch sub.Analysis.Mode {
 	case sqlshape.ModeChange:
 		if err := e.commitChangeBaseline(sub, snap); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
-		return nil, nil, nil, nil
+		return nil, nil, nil
 
 	case sqlshape.ModeSatisfied:
 		rows, holds := satisfiedRows(snap)
 		if !holds {
 			sub.Armed = true
-			return nil, nil, nil, nil
+			return nil, nil, nil
 		}
 		sub.Armed = false
-		env, retEntry := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, nil)
+		env := e.buildEnvelope(sub, snap, DeliverySatisfied, rows, nil, nil, nil)
 		if !sub.Repeat {
 			sub.State = StateTerminal
 			sub.Terminal = TerminalCompleted
 		}
-		return &env, retEntry, nil, nil
+		return &env, nil, nil
 
 	case sqlshape.ModeOccurrence:
-		env, retEntry := e.applyOccurrenceEval(sub, snap, true)
-		return env, retEntry, nil, nil
+		return e.applyOccurrenceEval(sub, snap), nil, nil
 	}
-	return nil, nil, nil, nil
+	return nil, nil, nil
 }
 
 func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
@@ -300,7 +299,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	e.updateDueTime(cand, snap)
 
 	var envelopes []DeliveryEnvelope
-	var retEntries []*RetrievalEntry
 	cand.PendingEval = false
 
 	switch {
@@ -316,11 +314,8 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		if cand.Analysis.Mode == sqlshape.ModeSatisfied && cand.Armed {
 			if rows, holds := satisfiedRows(snap); holds {
 				cand.Armed = false
-				env, retEntry := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+				env := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
 				envelopes = append(envelopes, env)
-				if retEntry != nil {
-					retEntries = append(retEntries, retEntry)
-				}
 				if !cand.Repeat {
 					cand.State = StateTerminal
 					cand.Terminal = TerminalCompleted
@@ -328,12 +323,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 				break
 			}
 		}
-		env, retEntry := e.buildEnvelope(cand, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
+		env := e.buildEnvelope(cand, snap, DeliveryBasisChanged, nil, nil, nil, causalSet)
 		env.VisibilityReason = visReason
 		envelopes = append(envelopes, env)
-		if retEntry != nil {
-			retEntries = append(retEntries, retEntry)
-		}
 
 	case !snap.Complete && len(snap.Branches) == 0:
 		cand.Position = snap.Position.Clone()
@@ -357,11 +349,8 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			rows, holds := satisfiedRows(snap)
 			if holds && cand.Armed {
 				cand.Armed = false
-				env, retEntry := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
+				env := e.buildEnvelope(cand, snap, DeliverySatisfied, rows, nil, nil, causalSet)
 				envelopes = append(envelopes, env)
-				if retEntry != nil {
-					retEntries = append(retEntries, retEntry)
-				}
 				if !cand.Repeat {
 					cand.State = StateTerminal
 					cand.Terminal = TerminalCompleted
@@ -374,7 +363,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 
 		case sqlshape.ModeChange:
-			env, retEntry, cErr := e.evalChangeCommitLocked(cand, snap, causalSet)
+			env, cErr := e.evalChangeCommitLocked(cand, snap, causalSet)
 			if cErr != nil {
 				// Defer restores full pending facts; baseline & position stay untouched.
 				e.mu.Unlock()
@@ -382,9 +371,6 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 			if env != nil {
 				envelopes = append(envelopes, *env)
-				if retEntry != nil {
-					retEntries = append(retEntries, retEntry)
-				}
 				if !cand.Repeat {
 					cand.State = StateTerminal
 					cand.Terminal = TerminalCompleted
@@ -392,12 +378,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 
 		case sqlshape.ModeOccurrence:
-			if env, retEntry := e.applyOccurrenceEval(cand, snap, false); env != nil {
+			if env := e.applyOccurrenceEval(cand, snap); env != nil {
 				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
 				envelopes = append(envelopes, *env)
-				if retEntry != nil {
-					retEntries = append(retEntries, retEntry)
-				}
 			}
 			if snap.HasMorePages && cand.State != StateTerminal {
 				cand.PendingEval = true
@@ -406,13 +389,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 	e.mu.Unlock()
 
-	// Persist isolated candidate + retrieval + actual pending delivery envelopes BEFORE publishing!
-	var firstRet *RetrievalEntry
-	if len(retEntries) > 0 {
-		firstRet = retEntries[0]
-	}
+	// Persist the isolated candidate and its pending fires BEFORE publishing!
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, cand, firstRet, envelopes); err != nil {
+		if err := e.store.CommitEvaluationAtomic(ctx, cand, envelopes); err != nil {
 			if errors.Is(err, ErrSubscriptionTerminal) {
 				// Durable row was already canceled/terminated; sync live state and emit nothing.
 				committed = true
@@ -427,16 +406,15 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 	committed = true
 
-	// Guard against concurrent cancellation before publishing persisted candidate to memory.
+	// A subscription that ended meanwhile keeps its end; its fires are stored and
+	// still owed.
 	e.mu.Lock()
 	if sub.State == StateTerminal {
 		e.mu.Unlock()
+		e.deliverOrRetry(ctx, sub, envelopes...)
 		return
 	}
 	sub.applyCandidateCommit(cand)
-	for _, r := range retEntries {
-		e.retrievals[r.Handle] = r
-	}
 	if sub.DueAt != nil && sub.State != StateTerminal {
 		e.deadlines.Upsert(watch.KindSubscriptionDue, sub.WatchID, *sub.DueAt)
 	} else {
@@ -448,9 +426,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 	}
 	e.mu.Unlock()
 
-	for _, env := range envelopes {
-		e.deliverOrRetry(ctx, sub, env)
-	}
+	e.deliverOrRetry(ctx, sub, envelopes...)
 }
 
 func (e *Engine) commitChangeBaseline(sub *Subscription, snap EvalSnapshot) error {
@@ -470,10 +446,10 @@ func (e *Engine) commitChangeBaseline(sub *Subscription, snap EvalSnapshot) erro
 	return nil
 }
 
-func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, causalSet []string) (*DeliveryEnvelope, *RetrievalEntry, error) {
+func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, causalSet []string) (*DeliveryEnvelope, error) {
 	key, err := e.watchKeyFor(sub.WatchID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	want := map[sqlshape.Transition]bool{}
 	for _, t := range sub.Analysis.Transitions {
@@ -503,13 +479,13 @@ func (e *Engine) evalChangeCommitLocked(sub *Subscription, snap EvalSnapshot, ca
 		(want[sqlshape.TransitionBecameNonEmpty] && desc.BecameNonEmpty)
 
 	if !fired {
-		return nil, nil, nil
+		return nil, nil
 	}
-	env, retEntry := e.buildEnvelope(sub, snap, DeliveryChanged, deliveredRows, &desc, nil, causalSet)
-	return &env, retEntry, nil
+	env := e.buildEnvelope(sub, snap, DeliveryChanged, deliveredRows, &desc, nil, causalSet)
+	return &env, nil
 }
 
-func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isRegistration bool) (*DeliveryEnvelope, *RetrievalEntry) {
+func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot) *DeliveryEnvelope {
 	if snap.OccurrenceEpoch != "" && sub.OccurrenceEpoch != "" && snap.OccurrenceEpoch != sub.OccurrenceEpoch {
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
 		sub.ExaminedThrough = 0
@@ -518,8 +494,8 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		if snap.LatestOccurrenceSeq > 0 || hasUnexaminedOccRows(snap.Rows, 0) {
 			sub.PendingEval = true
 		}
-		env, retEntry := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil, nil)
-		return &env, retEntry
+		env := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil, nil)
+		return &env
 	}
 	if sub.OccurrenceEpoch == "" && snap.OccurrenceEpoch != "" {
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
@@ -528,7 +504,6 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 	if snap.OldestRetainedSeq > 0 && snap.OldestRetainedSeq > sub.ExaminedThrough+1 {
 		gapFirst := sub.ExaminedThrough + 1
 		gapLast := snap.OldestRetainedSeq - 1
-		sub.Counts.SourceRowsEvicted += gapLast - gapFirst + 1
 		sub.ExaminedThrough = gapLast
 		if snap.LatestOccurrenceSeq > gapLast || hasUnexaminedOccRows(snap.Rows, gapLast) {
 			sub.PendingEval = true
@@ -539,8 +514,8 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 			GapLastSeq:   gapLast,
 			EligibleLost: "unknown",
 		}
-		env, retEntry := e.buildEnvelope(sub, snap, DeliveryOverflow, nil, nil, overflow, nil)
-		return &env, retEntry
+		env := e.buildEnvelope(sub, snap, DeliveryOverflow, nil, nil, overflow, nil)
+		return &env
 	}
 
 	// A pending occurrence is held by its number only. One that the statement
@@ -567,13 +542,13 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 
 	if len(sub.PendingOccRows) == 0 {
 		if snap.EndOfOutput {
-			env, retEntry := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil, nil)
+			env := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil, nil)
 			if !sub.Repeat {
 				e.terminateLocked(sub, TerminalCompleted)
 			}
-			return &env, retEntry
+			return &env
 		}
-		return nil, nil
+		return nil
 	}
 
 	var missed *MissedInstants
@@ -614,15 +589,12 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		sub.DeliveredThrough = last.OccurrenceSeq
 	}
 
-	env, retEntry := e.buildEnvelope(sub, snap, DeliveryOccurrences, toDeliver, nil, nil, nil)
+	env := e.buildEnvelope(sub, snap, DeliveryOccurrences, toDeliver, nil, nil, nil)
 	env.Missed = missed
-	if !sub.Repeat && !snap.HasMorePages && !isRegistration {
+	if !sub.Repeat && !snap.HasMorePages {
 		e.terminateLocked(sub, TerminalCompleted)
 	}
-	if !sub.Repeat && !snap.HasMorePages && isRegistration {
-		e.terminateLocked(sub, TerminalCompleted)
-	}
-	return &env, retEntry
+	return &env
 }
 
 func (e *Engine) isCoalesceNewest(sub *Subscription) bool {
@@ -663,13 +635,7 @@ func (e *Engine) terminateWithNotice(ctx context.Context, sub *Subscription, rea
 		return true
 	}
 	e.terminateLocked(sub, reason)
-	released := e.releaseSubscriptionPinsLocked(sub)
-	projectID := sub.Route.ProjectID
 	e.mu.Unlock()
-
-	if released > 0 {
-		e.drainParkedDeliveries(ctx, projectID)
-	}
 	e.deliverOrRetry(ctx, sub, notice)
 	return true
 }

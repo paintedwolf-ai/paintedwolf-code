@@ -112,18 +112,16 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 	}
 
 	eng1 := NewEngine(Config{
-		BootID:        "boot-1",
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   sq97TestKey(),
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arbiter,
+		BootID:      "boot-1",
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: sq97TestKey(),
+		Store:       store,
+		Arbiter:     arbiter,
 	})
 	_, ref, err := eng1.Register(ctx, RegisterInput{
 		WatchID:  "sub-recur",
 		Handle:   "w_recur",
-		Class:    ClassAgent,
 		Route:    route,
 		Request:  sqlshape.AnalyzeRequest{Database: "$db/records.db", SQL: "SELECT id, status FROM scan_findings", Mode: sqlshape.ModeSatisfied},
 		Repeat:   true,
@@ -155,13 +153,12 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 
 	// Restart into a fresh engine and verify complete route + standing + included_results round-trip.
 	eng2 := NewEngine(Config{
-		BootID:        "boot-2",
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   sq97TestKey(),
-		Store:         store,
-		RetainedStore: retained,
-		Arbiter:       arbiter,
+		BootID:      "boot-2",
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: sq97TestKey(),
+		Store:       store,
+		Arbiter:     arbiter,
 	})
 	restored, err := eng2.RestoreFromStore(ctx)
 	if err != nil || restored != 1 {
@@ -542,7 +539,7 @@ func TestSQ97WaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 	}
 }
 
-func TestParkedDrainReauthorizesRetainsOnFailureAndSettlesTerminalWork(t *testing.T) {
+func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	ctx := t.Context()
 	database := openQueryEngineTestDB(t)
 	cat := sq97TestCatalog()
@@ -558,9 +555,8 @@ func TestParkedDrainReauthorizesRetainsOnFailureAndSettlesTerminalWork(t *testin
 		t.Fatalf("expected ErrScreeningUnavailable when screening authority missing, got %v", err)
 	}
 
-	// 2. Parked drain: outage retains pending ownership with zero pin leaks;
-	//    delivery failure retains pending ownership with zero pin leaks;
-	//    recovery delivers once; revocation retires without disclosure.
+	// 2. An outage and a failed delivery keep the fire, recovery delivers it once,
+	//    and a revoked reader never sees it.
 	var liveErr error
 	var failDelivery atomic.Bool
 	var delivered []DeliveryEnvelope
@@ -592,13 +588,11 @@ func TestParkedDrainReauthorizesRetainsOnFailureAndSettlesTerminalWork(t *testin
 
 	route := RouteContext{ProjectID: "proj-drain", SessionID: "s-drain", OwnerID: "u-drain", VisibilityFingerprint: "vis-drain"}
 	eng := NewEngine(Config{
-		BootID:        "boot-drain",
-		Catalog:       cat,
-		Evaluator:     eval,
-		KeyProvider:   sq97TestKey(),
-		Store:         store,
-		RetainedStore: retained,
-		PinQuota:      2,
+		BootID:      "boot-drain",
+		Catalog:     cat,
+		Evaluator:   eval,
+		KeyProvider: sq97TestKey(),
+		Store:       store,
 		LiveRouteResolver: func(_ context.Context, sub *Subscription) (RouteContext, error) {
 			if liveErr != nil {
 				return RouteContext{}, liveErr
@@ -624,76 +618,38 @@ func TestParkedDrainReauthorizesRetainsOnFailureAndSettlesTerminalWork(t *testin
 	}
 	sub, _ := eng.Subscription("w-park")
 
-	// Install a retrieval requiring 2 pins and park an envelope while quota is occupied.
-	retEntry := &RetrievalEntry{
-		Handle: "ret-park-1", WatchID: "w-park", ProjectID: "proj-drain",
-		SessionID: route.SessionID, OwnerID: route.OwnerID, VisibilityFingerprint: route.VisibilityFingerprint,
-		Persistable: true, BootID: "boot-drain", PinnedCount: 2,
-		ExpiresAt: time.Now().UTC().Add(time.Hour),
-	}
-	eng.mu.Lock()
-	eng.retrievals[retEntry.Handle] = retEntry
-	eng.projectPins["proj-drain"] = 2 // occupy quota
-	eng.mu.Unlock()
-
-	env := DeliveryEnvelope{
-		Handle: "w_park", WatchID: "w-park", Mode: sqlshape.ModeOccurrence, Reason: DeliveryOccurrences,
-		RetrievalHandle: retEntry.Handle, VisibilityFingerprint: route.VisibilityFingerprint,
-		RecipientSessionID: route.SessionID, RecipientOwnerID: route.OwnerID,
-		PresentationID: "pres-park-1", Complete: true,
-	}
-	if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at) VALUES ('pres-park-1', 'w-park', 'w_park', '{}', '')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.emitOrPark(ctx, sub, env); err != nil {
-		t.Fatalf("emitOrPark failed: %v", err)
-	}
-	if !sub.DeliveryParked || len(sub.ParkedEnvelopes) != 1 {
-		t.Fatalf("expected envelope to park while quota full")
+	insert := func(id string) DeliveryEnvelope {
+		if _, err := database.ExecContext(ctx, `INSERT INTO watch_query_deliveries (presentation_id, watch_id, handle, envelope_json, created_at) VALUES (?1, 'w-park', 'w_park', '{}', '')`, id); err != nil {
+			t.Fatal(err)
+		}
+		return DeliveryEnvelope{
+			Handle: "w_park", WatchID: "w-park", Mode: sqlshape.ModeOccurrence, Reason: DeliveryOccurrences,
+			VisibilityFingerprint: route.VisibilityFingerprint,
+			RecipientSessionID:    route.SessionID, RecipientOwnerID: route.OwnerID,
+			PresentationID: id, Complete: true,
+		}
 	}
 
-	// Free quota, then trigger drain under transient outage -> must retain ownership & leak 0 pins!
-	eng.mu.Lock()
-	eng.projectPins["proj-drain"] = 0
-	eng.mu.Unlock()
 	liveErr = ErrAuthorityOutage
-	eng.drainParkedDeliveries(ctx, "proj-drain")
-	if !sub.DeliveryParked || len(sub.ParkedEnvelopes) != 1 || eng.ProjectPinCount("proj-drain") != 0 || len(delivered) != 0 {
-		t.Fatalf("outage drain must retain parked envelope with 0 pins and 0 deliveries: parked=%v pins=%d del=%d",
-			sub.DeliveryParked, eng.ProjectPinCount("proj-drain"), len(delivered))
+	eng.deliverOrRetry(ctx, sub, insert("pres-park-1"))
+	if len(sub.Undelivered) != 1 || len(delivered) != 0 {
+		t.Fatalf("after an outage %d fires wait and %d were delivered", len(sub.Undelivered), len(delivered))
 	}
-
-	// Clear outage, inject transient delivery failure -> must retain ownership & roll back pins!
 	liveErr = nil
 	failDelivery.Store(true)
-	eng.drainParkedDeliveries(ctx, "proj-drain")
-	if !sub.DeliveryParked || len(sub.ParkedEnvelopes) != 1 || eng.ProjectPinCount("proj-drain") != 0 || len(delivered) != 0 {
-		t.Fatalf("failed delivery drain must retain parked envelope and roll back pins: parked=%v pins=%d del=%d",
-			sub.DeliveryParked, eng.ProjectPinCount("proj-drain"), len(delivered))
+	eng.retryDeliveries(ctx, "w-park")
+	if len(sub.Undelivered) != 1 || len(delivered) != 0 {
+		t.Fatalf("after a failed delivery %d fires wait and %d were delivered", len(sub.Undelivered), len(delivered))
 	}
-
-	// Clear delivery failure -> drains and delivers ONCE with 2 pins accounted!
 	failDelivery.Store(false)
-	eng.drainParkedDeliveries(ctx, "proj-drain")
-	if sub.DeliveryParked || len(sub.ParkedEnvelopes) != 0 || eng.ProjectPinCount("proj-drain") != 2 || len(delivered) != 1 {
-		t.Fatalf("expected clean drain once with 2 pins: parked=%v pins=%d del=%d",
-			sub.DeliveryParked, eng.ProjectPinCount("proj-drain"), len(delivered))
+	eng.retryDeliveries(ctx, "w-park")
+	if len(sub.Undelivered) != 0 || len(delivered) != 1 {
+		t.Fatalf("after recovery %d fires wait and %d were delivered", len(sub.Undelivered), len(delivered))
 	}
-
-	// Park a second envelope and revoke authority -> drain must retire WITHOUT disclosure!
-	eng.mu.Lock()
-	eng.projectPins["proj-drain"] = 0
-	sub.ParkedEnvelopes = []DeliveryEnvelope{{
-		Handle: "w_park", WatchID: "w-park", Mode: sqlshape.ModeOccurrence, Reason: DeliveryOccurrences,
-		VisibilityFingerprint: route.VisibilityFingerprint, PresentationID: "pres-park-revoked", Complete: true,
-	}}
-	sub.DeliveryParked = true
-	eng.parkedQueue["proj-drain"] = []string{"w-park"}
-	eng.mu.Unlock()
 
 	liveErr = ErrAuthorityRevoked
-	eng.drainParkedDeliveries(ctx, "proj-drain")
-	if sub.DeliveryParked || len(sub.ParkedEnvelopes) != 0 || len(delivered) != 1 {
-		t.Fatalf("revoked drain must retire envelope without disclosure: parked=%v del=%d", sub.DeliveryParked, len(delivered))
+	eng.deliverOrRetry(ctx, sub, insert("pres-park-revoked"))
+	if len(sub.Undelivered) != 0 || len(delivered) != 1 || !sub.PendingEval {
+		t.Fatalf("a revoked fire: %d wait, %d delivered, evaluation pending %t", len(sub.Undelivered), len(delivered), sub.PendingEval)
 	}
 }

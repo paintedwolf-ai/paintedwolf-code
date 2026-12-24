@@ -49,7 +49,7 @@ const (
 	KindWaitDeadline
 	KindSubscriptionDue
 	// KindSubscriptionDelivery retries deliveries the host did not take; its ID
-	// is the project.
+	// is the subscription.
 	KindSubscriptionDelivery
 )
 
