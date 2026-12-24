@@ -443,7 +443,7 @@ func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 
 // A pending round whose producer has not delivered waits on its
 // prerequisite and queues once the producer's output is ready; withdrawing
-// the waiting worker cancels that round first, so the worker can close.
+// the waiting worker cancels that round, whose settlement closes the worker.
 func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	f := newFixture(t)
 	f.job(t, "producer-job", api.WorkerStatusRunning, "")
@@ -463,8 +463,15 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	var cancelled []string
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
 		cancelled = append(cancelled, jobID)
-		_, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID})
-		return err
+		q := db.New(f.db)
+		if _, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID}); err != nil {
+			return err
+		}
+		w, err := q.GetWorker(t.Context(), f.workerID)
+		if err != nil {
+			return err
+		}
+		return workerrecords.SettleWithdrawal(t.Context(), q, w, now())
 	})
 	testutil.FailErr(t, "withdraw", err)
 	if !stop.Withdrawn || len(cancelled) != 1 || cancelled[0] != "job-1" {
