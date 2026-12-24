@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/constant"
-	"go/types"
 	"math"
 	"os"
 	"path/filepath"
@@ -17,7 +15,6 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"golang.org/x/tools/go/packages"
 )
 
 // TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges is a
@@ -540,60 +537,4 @@ func TestSettleStatusDistinguishesHealthyUnorderedFromStreamInterruption(t *test
 			t.Fatalf("SettleStatus(prior fault) = %v, want SettleInterrupted", got)
 		}
 	})
-}
-
-// TestSettleStatusCountCoversAllDeclaredStatuses discovers every typed
-// SettleStatus constant across all production files in internal/repochange via
-// go/packages + go/types and verifies that [0, SettleStatusCount) covers the
-// exact set of declared values with no gaps or out-of-range statuses.
-func TestSettleStatusCountCoversAllDeclaredStatuses(t *testing.T) {
-	t.Parallel()
-	pkgs, err := packages.Load(&packages.Config{
-		Mode: packages.NeedTypes | packages.NeedTypesInfo,
-	}, ".")
-	testutil.FailErr(t, "load repochange package types", err)
-	if len(pkgs) != 1 {
-		t.Fatalf("loaded %d packages for '.', want 1", len(pkgs))
-	}
-	if len(pkgs[0].Errors) > 0 {
-		t.Fatalf("package load errors: %v", pkgs[0].Errors)
-	}
-	scope := pkgs[0].Types.Scope()
-	statusObj := scope.Lookup("SettleStatus")
-	if statusObj == nil {
-		t.Fatal("SettleStatus type not found in repochange package scope")
-	}
-	statusType := statusObj.Type()
-
-	declared := map[int64][]string{}
-	var violations []string
-	for _, name := range scope.Names() {
-		if name == "SettleStatusCount" {
-			continue
-		}
-		c, ok := scope.Lookup(name).(*types.Const)
-		if !ok || !types.Identical(c.Type(), statusType) {
-			continue
-		}
-		val, exact := constant.Int64Val(c.Val())
-		if !exact {
-			violations = append(violations, fmt.Sprintf("%s: non-int64 constant value %v", name, c.Val()))
-			continue
-		}
-		declared[val] = append(declared[val], name)
-		if val < 0 || val >= int64(SettleStatusCount) {
-			violations = append(violations, fmt.Sprintf("%s = %d is outside [0, SettleStatusCount=%d)", name, val, SettleStatusCount))
-		}
-	}
-	if len(declared) < 2 {
-		t.Fatalf("incomplete SettleStatus constant discovery: found %d value(s): %v", len(declared), declared)
-	}
-	for v := int64(0); v < int64(SettleStatusCount); v++ {
-		if len(declared[v]) == 0 {
-			violations = append(violations, fmt.Sprintf("SettleStatus(%d) has no declared typed constant in internal/repochange", v))
-		}
-	}
-	if len(violations) > 0 {
-		t.Fatalf("SettleStatus domain coverage violations:\n%s", strings.Join(violations, "\n"))
-	}
 }

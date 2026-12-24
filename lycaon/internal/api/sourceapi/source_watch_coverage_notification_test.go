@@ -501,12 +501,6 @@ func TestWatchCoverageNotificationSerializesConcurrentAndOutOfOrderObservations(
 	}
 }
 
-// Bind first so the separate uncovered-root resync cannot mask a coverage transition.
-func bindCoverageFixture(t *testing.T, w *Watch, p *project.Project) {
-	t.Helper()
-	testutil.FailErr(t, "bind coverage fixture", w.RebindProjectWatch(t.Context(), p))
-}
-
 func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T) {
 	cases := []struct {
 		name            string
@@ -576,7 +570,6 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 				coverage.set(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true})
 			}
 
-			bindCoverageFixture(t, server.Watch, targetProj)
 			t.Cleanup(func() {
 				testutil.FailErr(t, "stop watch", server.Watch.StopProjectWatch(context.Background(), proj.ID))
 			})
@@ -635,7 +628,6 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 
 			restore()
 			needsSeed.Store(false)
-			bindCoverageFixture(t, server.Watch, targetProj)
 			if tc.partialDetach {
 				server.Watch.ensureWorkspaceWatch(t.Context(), targetProj)
 			} else {
@@ -717,7 +709,6 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 
 	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
-	bindCoverageFixture(t, server.Watch, proj)
 	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
 	awaitSourceEvents(t, "initial watch-limit resync", sink, proj.ID, 1)
 

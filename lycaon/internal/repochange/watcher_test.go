@@ -68,7 +68,7 @@ func awaitWatchDelivery(t *testing.T, root, step string, delivered, pending func
 		if pending == nil || !pending() {
 			t.Fatalf("%s: the watcher handled every change without delivering it (coverage=%+v)", step, repochange.Coverage(root))
 		}
-	case repochange.SettleUnwatched, repochange.SettleUnsettled, repochange.SettleInterrupted, repochange.SettleStatusCount:
+	case repochange.SettleUnwatched, repochange.SettleUnsettled, repochange.SettleInterrupted:
 		t.Fatalf("%s: settling the watcher returned status %d (coverage=%+v)", step, status, repochange.Coverage(root))
 	case repochange.SettleUnproven:
 		// The platform cannot prove delivery; the test deadline bounds the wait.

@@ -392,23 +392,6 @@ func (r *Terminal) DrainPTYChildReceipts(sessionID, handle string) ([]PTYChildRe
 	return out, total, proc.ptyChildReceiptsTruncated || evictedUnread
 }
 
-// PTYChildReceipts returns a non-advancing snapshot of retained child receipts,
-// total count, and truncation state.
-func (r *Terminal) PTYChildReceipts(sessionID, handle string) ([]PTYChildReceipt, int, bool) {
-	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil {
-		return nil, 0, false
-	}
-	r.jobs.mu.Lock()
-	defer r.jobs.mu.Unlock()
-	if proc.kind != processKindPTY || proc.ptyChildReceiptsTotal == 0 {
-		return nil, 0, false
-	}
-	out := make([]PTYChildReceipt, len(proc.ptyChildReceipts))
-	copy(out, proc.ptyChildReceipts)
-	return out, proc.ptyChildReceiptsTotal, proc.ptyChildReceiptsTruncated
-}
-
 // LookupPTY accepts registered terminal handles, including exited processes.
 func (r *Terminal) LookupPTY(sessionID, handle string) error {
 	proc, err := r.jobs.lookup(sessionID, handle)

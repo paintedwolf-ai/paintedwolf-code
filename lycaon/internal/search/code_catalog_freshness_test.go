@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -193,21 +194,19 @@ func TestRepeatedUnchangedCodeSearchWarmCatalogCost(t *testing.T) {
 }
 
 // TestResolveSearchCodeGenerationFailsClosedAcrossAllNonQuietSettleStatuses
-// proves that every non-quiet repochange.SettleStatus in [0, SettleStatusCount)
+// proves that every non-quiet repochange.SettleStatus
 // invalidates the cached catalog root so complete search sees unnotified writes,
 // while SettleQuiet with complete watch coverage reuses the warm generation.
 func TestResolveSearchCodeGenerationFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
-	if repochange.SettleStatusCount <= 1 {
-		t.Fatalf("incomplete SettleStatus domain discovery: count=%d", repochange.SettleStatusCount)
-	}
+	statuses, err := enumvalues.Of[repochange.SettleStatus]()
+	testutil.FailErr(t, "enumerate SettleStatus", err)
 	ctx := t.Context()
 	catalog := sourcecatalog.Process()
 	completeCoverage := func(string) repochange.WatchCoverage {
 		return repochange.WatchCoverage{Watching: true, Complete: true}
 	}
 
-	checkedNonQuiet := 0
-	for status := repochange.SettleStatus(0); status < repochange.SettleStatusCount; status++ {
+	for _, status := range statuses {
 		path := t.TempDir()
 		testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(path, "seed.txt"), []byte("seed\n"), 0o600))
 		root := CodeRoot{ProjectID: fmt.Sprintf("p-settle-%d", status), RootID: fmt.Sprintf("r-settle-%d", status), Path: path}
@@ -251,12 +250,8 @@ func TestResolveSearchCodeGenerationFailsClosedAcrossAllNonQuietSettleStatuses(t
 			}
 			continue
 		}
-		checkedNonQuiet++
 		if !foundProbe {
 			t.Fatalf("non-quiet status %d failed open: did not invalidate warm catalog to discover %s", status, probe)
 		}
-	}
-	if checkedNonQuiet != int(repochange.SettleStatusCount)-1 {
-		t.Fatalf("checked %d non-quiet SettleStatus values, want %d", checkedNonQuiet, int(repochange.SettleStatusCount)-1)
 	}
 }
