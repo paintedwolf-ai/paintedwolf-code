@@ -24,7 +24,7 @@ func recoverableToolFixture(t *testing.T) (tools.ToolContext, *projectsource.Sou
 	dir := t.TempDir()
 	ledger := bindLedgerForWrites(t, dir)
 	service := projectsource.NewSourceMutationService(ledger.LedgerDB(), ledger)
-	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close service", service.Close(context.Background())) })
 	service.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
 		t.Fatal("an agent tool reached the system Trash")
 		return desktoptrash.Receipt{}, nil

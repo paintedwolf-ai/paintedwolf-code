@@ -158,10 +158,13 @@ func (s *Store) writeQueued() {
 }
 
 func (s *Store) apply(op queuedWrite) {
+	if op.ctx.Err() != nil {
+		return // its caller has left
+	}
 	start := time.Now()
-	ctx, cancel := context.WithCancel(op.ctx)
+	ctx, cancel := context.WithCancel(s.writes)
 	defer cancel()
-	defer context.AfterFunc(s.writes, cancel)()
+	defer context.AfterFunc(op.ctx, cancel)()
 	err := op.apply(ctx, s.db)
 	if err != nil && s.writes.Err() == nil {
 		s.writesFailed.Add(1)
