@@ -292,12 +292,11 @@ func (e *Executor) applyPreInvokePolicy(
 	// The call's one card carried every tool-policy reason decided before the
 	// run. A reached stage may run under a different identity than the one
 	// decided, so its review records all of them; coverage still requires each
-	// reason the stage cites to have been on that card.
-	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
+	// reason the stage cites, and each file it changes, to have been on that card.
+	if approved, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).([]preInvokeToolPolicyApproved); ok {
 		var final *hitl.CheckpointResponse
 		fileAccess := slices.Clone(tc.Files.ApprovedFileAccess)
-		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
-			preApproved := approvedByTool[key]
+		for _, preApproved := range approved {
 			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
 				continue
 			}
@@ -305,9 +304,10 @@ func (e *Executor) applyPreInvokePolicy(
 			tc.Files.ApprovedFileAccess = fileAccess
 			confReq = e.approvedConfineRequest(ctx, *tc, confReq)
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.shownTo(tool, *tc))
 			final = preApproved.final
 		}
+		tc.AcceptOwnRevisions(ctx)
 		if final != nil {
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)

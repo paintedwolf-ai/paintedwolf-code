@@ -1,0 +1,241 @@
+//go:build darwin || linux
+
+package commands
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/detectionpack"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+const (
+	savedFilesRule  = "3b0f5f0e-0c56-4a6b-9f39-6f2f7c1f3a11"
+	savedFilesMild  = "8d1c2a77-51f3-4f0a-8b27-0f7a5f4c9b22"
+	sedCommandRule  = "  - category: command\n    pattern: \"sed *\"\n    effect: ask\n"
+	sedToolRule     = "  - category: tool\n    pattern: sed\n    effect: ask\n"
+	savedFilesPack  = "saved-files"
+	savedFilesFirst = "saved/one"
+)
+
+// savedFolder is an attached folder of ordinary files. A detection rule asks
+// about every action on a file below a folder named saved.
+func savedFolder(t *testing.T, p *programHost, command, approvals string) (string, *commandProgramSession) {
+	t.Helper()
+	folder := outsideCommandFolder(t)
+	for path, body := range map[string]string{
+		"plain.txt": "alpha\n", "saved/one": "alpha\n", "saved/two": "alpha\nold\n", "a/saved/one": "alpha\n", "b/saved/one": "alpha\n",
+		"edit.sed": "s/alpha/beta/\n", "both.sed": "w saved/two\n",
+	} {
+		testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(filepath.Join(folder, path)), 0o755))
+		testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(folder, path), []byte(body), 0o644))
+	}
+	testutil.FailErr(t, "link a folder", os.Symlink("a", filepath.Join(folder, "current")))
+	model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+		Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: "program-1", Name: "command", Args: map[string]any{"command": command}}}, FollowUpText: "Done.",
+	}}})
+	s := p.withClientAt(t, folder, model, wire.CreateSessionRequest{}, approvals)
+	s.h.SeedProgress(t, t.Context(), s.session)
+	return folder, s
+}
+
+func installSavedFilesRules(t *testing.T, s *commandProgramSession, levels map[string]string) {
+	t.Helper()
+	dir := filepath.Join(detectionpack.DevicePacksDir(filepath.Dir(s.h.DatabasePath())), savedFilesPack)
+	testutil.FailErr(t, "clear rules", os.RemoveAll(dir))
+	testutil.FailErr(t, "create rules", os.MkdirAll(filepath.Join(dir, "rules"), 0o700))
+	files := map[string]string{"pack.yaml": "id: " + savedFilesPack + "\nlabel: Saved files\ndescription: Fixture rules for ordinary files.\n"}
+	for id, level := range levels {
+		files["rules/"+id+".yml"] = "title: Saved files " + level + "\nid: " + id + "\ndescription: d\n" +
+			"logsource: {product: lycaon, service: tool_exec}\nlevel: " + level + "\ntags: [lycaon.effect.local, lycaon.effect.unrecoverable]\n" +
+			"detection:\n  sel:\n    TargetFile|contains: '/saved/'\n  condition: sel\n"
+	}
+	for name, body := range files {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+	}
+	s.h.Server.Admin.Scan.ReloadDetectionPacks(t.Context())
+}
+
+func folderFiles(t *testing.T, folder string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	testutil.FailErr(t, "read the folder", filepath.WalkDir(folder, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() || strings.Contains(path, "/.") {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(folder, path)
+		files[rel] = info.Mode().String() + "\n" + string(body)
+		return err
+	}))
+	return files
+}
+
+// An approval holds for the files, the content and the rules it showed, as they
+// were when it was asked. Whatever the action turns out to change beyond that is
+// asked when it is known.
+func TestAnApprovalHoldsForWhatItShowed(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	replace := func(path, body string) func(*testing.T, string) {
+		return func(t *testing.T, folder string) {
+			testutil.FailErr(t, "change "+path, os.WriteFile(filepath.Join(folder, path), []byte(body), 0o644))
+		}
+	}
+	for name, tc := range map[string]struct {
+		command   string
+		approvals string
+		fileRules bool
+		whileOpen func(*testing.T, string)
+		cards     int
+		after     map[string]string
+	}{
+		"file rule, a file known when reached":        {command: `F=saved/two; sed -i 's/alpha/beta/' saved/one "$F"`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"command rule, a file known when reached":     {command: `F=saved/two; sed -i 's/alpha/beta/' saved/one "$F"`, approvals: sedCommandRule, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"tool rule, a file known when reached":        {command: `F=saved/two; sed -i 's/alpha/beta/' saved/one "$F"`, approvals: sedToolRule, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"tool rule, a later file known when reached":  {command: `sed -i 's/alpha/beta/' saved/one; for f in saved/t*; do sed -i 's/alpha/beta/' "$f"; done`, approvals: sedToolRule, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"command rule, a script writes a second file": {command: `sed -n -f both.sed saved/one`, approvals: sedCommandRule, cards: 1, after: map[string]string{"saved/two": "alpha\n"}},
+		"tool rule, a script writes a second file":    {command: `sed -n -f both.sed saved/one`, approvals: sedToolRule, cards: 2, after: map[string]string{"saved/two": "alpha\n"}},
+		"command rule and the rule on its file":       {command: `sed -i 's/alpha/beta/' saved/one`, approvals: sedCommandRule, fileRules: true, cards: 1, after: map[string]string{"saved/one": "beta\n"}},
+		"tool rule, then the rule on its file":        {command: `sed -i 's/alpha/beta/' saved/one`, approvals: sedToolRule, fileRules: true, cards: 2, after: map[string]string{"saved/one": "beta\n"}},
+		"file rule, a link to another folder": {command: `sed -i 's/alpha/beta/' current/saved/one`, fileRules: true, cards: 2, after: map[string]string{"a/saved/one": "alpha\n", "b/saved/one": "beta\n"}, whileOpen: func(t *testing.T, folder string) {
+			testutil.FailErr(t, "drop the link", os.Remove(filepath.Join(folder, "current")))
+			testutil.FailErr(t, "point the link elsewhere", os.Symlink("b", filepath.Join(folder, "current")))
+		}},
+		"file rule, another script":     {command: `sed -i -f edit.sed saved/one`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
+		"command rule, another script":  {command: `sed -i -f edit.sed plain.txt`, approvals: sedCommandRule, cards: 2, after: map[string]string{"plain.txt": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
+		"file rule, another content":    {command: `sed -i 's/alpha/beta/' saved/one`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "beta\nadded\n"}, whileOpen: replace(savedFilesFirst, "alpha\nadded\n")},
+		"command rule, another content": {command: `sed -i 's/alpha/beta/' plain.txt`, approvals: sedCommandRule, cards: 2, after: map[string]string{"plain.txt": "beta\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
+		"tool rule, another script":     {command: `sed -i -f edit.sed plain.txt`, approvals: sedToolRule, cards: 2, after: map[string]string{"plain.txt": "gamma\n"}, whileOpen: replace("edit.sed", "s/alpha/gamma/\n")},
+		"tool rule, another content":    {command: `sed -i 's/alpha/beta/' plain.txt`, approvals: sedToolRule, cards: 2, after: map[string]string{"plain.txt": "beta\nadded\n"}, whileOpen: replace("plain.txt", "alpha\nadded\n")},
+		"file rule, two commands":       {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, fileRules: true, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"command rule, two commands":    {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, approvals: sedCommandRule, cards: 2, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"tool rule, two commands":       {command: `sed -i 's/alpha/beta/' saved/one && sed -i 's/alpha/beta/' saved/two`, approvals: sedToolRule, cards: 1, after: map[string]string{"saved/one": "beta\n", "saved/two": "beta\nold\n"}},
+		"tool rule, one file twice":     {command: `for i in 1 2; do sed -i 's/a/b/' plain.txt; done`, approvals: sedToolRule, cards: 1, after: map[string]string{"plain.txt": "blphb\n"}},
+		"file rule, remove two":         {command: `rm saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": gone, "saved/two": gone}},
+		"file rule, change two modes":   {command: `chmod 600 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "mode 600", "saved/two": "mode 600"}},
+		"file rule, date two":           {command: `touch -d 2020-01-01 saved/one saved/two`, fileRules: true, cards: 1, after: map[string]string{"saved/one": "year 2020", "saved/two": "year 2020"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			folder, s := savedFolder(t, p, tc.command, tc.approvals)
+			levels := map[string]string{}
+			if tc.fileRules {
+				levels[savedFilesRule] = "high"
+			}
+			installSavedFilesRules(t, s, levels)
+			var before map[string]string
+			plans := answerEveryCard(t, s, false, func() {
+				if before = folderFiles(t, folder); tc.whileOpen != nil {
+					tc.whileOpen(t, folder)
+					before = folderFiles(t, folder)
+				}
+			})
+			var cards strings.Builder
+			for _, plan := range plans {
+				fmt.Fprintf(&cards, "%s | %s\n", plan.Presentation.Command, plan.Presentation.Impact)
+			}
+			shown := cards.String()
+			for path, now := range folderFiles(t, folder) {
+				if before[path] != now && !strings.Contains(shown, path) {
+					t.Errorf("%s changed and no approval named it", path)
+				}
+			}
+			for path := range before {
+				if _, err := os.Lstat(filepath.Join(folder, path)); err != nil && !strings.Contains(shown, path) {
+					t.Errorf("%s was removed and no approval named it", path)
+				}
+			}
+			for path, want := range tc.after {
+				requireFileState(t, filepath.Join(folder, path), want)
+			}
+			if len(plans) != tc.cards {
+				t.Errorf("%d approvals, want %d:\n%s", len(plans), tc.cards, shown)
+			}
+		})
+	}
+}
+
+// A declined request leaves every file it named as it was. The files before it
+// that need no answer are handled as usual.
+func TestADeclinedBatchChangesNoNamedFile(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	folder, s := savedFolder(t, p, "rm plain.txt saved/one saved/two", "")
+	installSavedFilesRules(t, s, map[string]string{savedFilesRule: "high"})
+	before := folderFiles(t, folder)
+	plans := answerEveryCard(t, s, true, func() {})
+	delete(before, "plain.txt")
+	if after := folderFiles(t, folder); len(plans) != 1 || !maps.Equal(before, after) {
+		t.Fatalf("%d approvals, files left: %v", len(plans), slices.Sorted(maps.Keys(after)))
+	}
+}
+
+// Quieting one rule for a chat leaves another rule on the same file asking.
+func TestAQuietRuleLeavesAnotherAsking(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	_, s := savedFolder(t, p, "cp plain.txt saved/one", "")
+	installSavedFilesRules(t, s, map[string]string{savedFilesRule: "critical", savedFilesMild: "high"})
+	quiet := func(id string) {
+		s.h.Server.Admin.Capabilities.Access.Gate.PutAskQuiet(hitl.AskQuiet{
+			ChatSessionID: s.session, Key: string(wire.GateAuthorityMisuse) + ":" + savedFilesPack + "/" + id,
+		}, 0)
+	}
+	quiet(savedFilesRule)
+	if plans := allowEveryCard(t, s); len(plans) != 1 {
+		t.Fatalf("%d approvals with one of two rules quiet, want 1", len(plans))
+	}
+}
+
+// A card for several files names each one with what happens to it, and each
+// choice opens exactly those: a file that was only read stays closed to writing.
+func TestOneCardNamesAndOpensEveryFile(t *testing.T) {
+	p := newProgramHost(t, gate.PostureBalanced)
+	for name, command := range map[string]string{
+		"read first":  "sed -n -e 'r %[1]s' -e 'w %[2]s' %[1]s && sed -n -e 'r %[1]s' -e 'w %[2]s' %[1]s && sed -n -e 'r %[2]s' -e 'w %[1]s' %[2]s",
+		"write first": "sed -n 'w %[2]s' %[1]s && sed -n 'w %[2]s' %[1]s && sed -n 'w %[1]s' %[2]s",
+	} {
+		for option, cards := range map[string]int{
+			"decline": 1, "path_access_once": 3, "path_access_day": 2, "path_access_chat": 2, "path_access_project": 2, "path_access_device": 2,
+		} {
+			t.Run(name+"/"+option, func(t *testing.T) {
+				outside := outsideCommandFolder(t)
+				read, written := filepath.Join(outside, "read.txt"), filepath.Join(outside, "written.txt")
+				testutil.FailErr(t, "seed the read file", os.WriteFile(read, []byte("alpha\n"), 0o644))
+				testutil.FailErr(t, "seed the written file", os.WriteFile(written, []byte("old\n"), 0o644))
+				s := p.program(t, fmt.Sprintf(command, read, written), "")
+				answers := slices.Repeat([]string{option}, cards)
+				plans := runCommandWithApprovals(t, s, answers...)
+				first := plans[0].ToolApproval.Plan
+				access := map[string]wire.ApprovalPathAccess{}
+				for _, subject := range first.PathSubjects {
+					access[subject.Path] = subject.Access
+				}
+				if want := map[string]wire.ApprovalPathAccess{read: wire.ApprovalPathAccessRead, written: wire.ApprovalPathAccessWrite}; !maps.Equal(access, want) {
+					t.Errorf("the card asks about %v, want %v", access, want)
+				}
+				for _, reason := range []wire.ApprovalGate{wire.GateOutsideRootsRead, wire.GateOutsideRootsWrite} {
+					if !slices.Contains(first.Reasons, reason) {
+						t.Errorf("the card's reasons %v lack %s", first.Reasons, reason)
+					}
+				}
+				want := "alpha\n"
+				if option == "decline" {
+					want = "old\n"
+				}
+				requireFileState(t, written, want)
+			})
+		}
+	}
+}

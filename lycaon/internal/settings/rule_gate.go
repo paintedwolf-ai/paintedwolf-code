@@ -64,12 +64,15 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
 	res := &hitl.ApprovalResult{Detections: detections}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, detections, matches) {
+	if verdict != gate.Ask {
 		return res, nil
 	}
-	res.Decision = decision
+	asked := &hitl.ApprovalResult{Detections: detections, Decision: decision, MatchedRules: matches, Shown: hitl.ShowAction(uncovered)}
+	if hitl.CurrentActionReviewCovers(action, asked) {
+		return res, nil
+	}
+	res = asked
 	res.FileAccess = g.currentActionFileAccess(uncovered)
-	res.MatchedRules = matches
 	res.HostResourceApproval = hostResourceAskPending(g, cfg, layers, action)
 	if !facts.Leased && g.grants != nil && g.grants.hasExactActionSet(action.Scope.ChatSession()) {
 		res.GrantDelta = "This action was not in the approved action set."
