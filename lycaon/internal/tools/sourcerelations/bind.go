@@ -187,29 +187,30 @@ func (b *rootBinder) sessionFloor(ctx context.Context) (int64, bool, error) {
 	return b.cfg.History.Files.SessionActivityFloor(ctx, b.cfg.ProjectID, b.cfg.SessionID)
 }
 
-func (b *rootBinder) versionRetained(ctx context.Context, versionID, relPath string) (bool, error) {
-	if strings.TrimSpace(versionID) == "" {
-		return false, nil
-	}
-	ver, err := b.cfg.History.Files.ReadRestorableVersion(ctx, b.cfg.ProjectID, versionID)
-	if isHistoryMissing(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("read version %s: %w", versionID, err)
-	}
-	return ver.State == api.SourceVersionStateContent &&
-		(ver.RootID == "" || ver.RootID == b.cfg.Root.ID) &&
-		(relPath == "" || ver.Path == "" || ver.Path == relPath), nil
-}
-
 // retainedVersionPath is NULL when the version's bytes are not retained.
 func (b *rootBinder) retainedVersionPath(ctx context.Context, versionID, selector, relPath string) (*string, error) {
-	retained, err := b.versionRetained(ctx, versionID, relPath)
-	if err != nil || !retained {
+	stored, err := b.storedVersions(ctx, []string{versionID})
+	if err != nil {
 		return nil, err
 	}
-	return optString(VersionPath(selector, b.label(), relPath)), nil
+	return b.storedVersionPath(stored, versionID, selector, relPath), nil
+}
+
+func (b *rootBinder) storedVersions(ctx context.Context, versionIDs []string) (map[string]sourceledger.StoredVersion, error) {
+	slices.Sort(versionIDs)
+	versionIDs = slices.DeleteFunc(slices.Compact(versionIDs), func(id string) bool { return strings.TrimSpace(id) == "" })
+	if len(versionIDs) == 0 {
+		return nil, nil
+	}
+	return b.cfg.History.Files.StoredVersions(ctx, b.cfg.ProjectID, versionIDs)
+}
+
+func (b *rootBinder) storedVersionPath(stored map[string]sourceledger.StoredVersion, versionID, selector, relPath string) *string {
+	version, ok := stored[versionID]
+	if !ok || version.RootID != "" && version.RootID != b.cfg.Root.ID || relPath != "" && version.Path != "" && version.Path != relPath {
+		return nil
+	}
+	return optString(VersionPath(selector, b.label(), relPath))
 }
 
 func shortSHA(sha string) string {

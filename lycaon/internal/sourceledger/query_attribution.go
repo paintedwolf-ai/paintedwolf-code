@@ -24,6 +24,15 @@ type AttributionInterval struct {
 	EffectID           string
 }
 
+// AttributedPaths lists the present files of one root whose lines have a
+// recorded author, in path order.
+func (s *History) AttributedPaths(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error) {
+	if s == nil {
+		return nil, nil
+	}
+	return s.queries.ListSourceAttributedPaths(ctx, db.ListSourceAttributedPathsParams{ProjectID: projectID, BranchID: branch.String(), RootID: rootID})
+}
+
 type AttributionResult struct {
 	FileID     string
 	HeadSHA256 string

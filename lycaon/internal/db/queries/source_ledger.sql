@@ -192,6 +192,16 @@ SELECT project_id, branch_id, file_id, version_id, root_id,
 FROM source_branch_heads WHERE project_id = ? AND branch_id = ? AND root_id = ?
 ORDER BY path;
 
+-- Files whose present lines have a recorded author.
+-- name: ListSourceAttributedPaths :many
+SELECT h.path FROM source_branch_heads h
+WHERE h.project_id = ? AND h.branch_id = ? AND h.root_id = ? AND h.state != 'absent'
+  AND (EXISTS (
+        SELECT 1 FROM source_line_attr a
+        WHERE a.project_id = h.project_id AND a.branch_id = h.branch_id AND a.file_id = h.file_id
+    ) OR EXISTS (SELECT 1 FROM source_version_text_states s WHERE s.version_id = h.version_id))
+ORDER BY h.path;
+
 -- name: ListSourceBranchHeadsUnderPath :many
 WITH RECURSIVE location(id, rest) AS (
     SELECT root.id, CAST(sqlc.arg(parent_path) AS TEXT) || '/' FROM source_directories root
@@ -249,6 +259,20 @@ SELECT id, file_id, project_id, branch_id,
        root_id, path, state, content_sha256, byte_size, capture_state,
        capture_reason, capture_quality, created_ts, landing
 FROM source_versions WHERE id = ?;
+
+-- versions is a JSON array of version ids; one row per version whose bytes are stored.
+-- The joins keep this order, so each version is found by its id and not by its project.
+-- name: ListStoredSourceVersions :many
+WITH page AS (
+    SELECT CAST(sqlc.arg(versions) AS TEXT) AS versions
+), requested(id) AS (
+    SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.versions) AS entry
+)
+SELECT v.id, v.root_id, v.path
+FROM requested
+CROSS JOIN source_versions v ON v.id = requested.id
+CROSS JOIN source_blob_objects object ON object.sha256 = v.content_sha256
+WHERE v.project_id = sqlc.arg(project_id) AND v.state = 'content' AND v.capture_state = 'stored';
 
 -- name: InsertSourceEffect :exec
 INSERT INTO source_effects (

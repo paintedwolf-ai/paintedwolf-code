@@ -3,7 +3,6 @@ package sourcerelations
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -14,27 +13,12 @@ func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Re
 	before := b.settle(ctx)
 	pathFilter, _ := req.Equal["path"].(string)
 
-	var paths []string
-	if pathFilter != "" {
-		paths = []string{pathFilter}
-	} else {
-		snap, err := b.loadRootEffects(ctx, "")
-		if err != nil {
-			return nil, nil, err
+	paths := []string{pathFilter}
+	if pathFilter == "" {
+		var err error
+		if paths, err = b.cfg.History.Files.AttributedPaths(ctx, b.cfg.ProjectID, b.cfg.Branch, b.cfg.Root.ID); err != nil {
+			return nil, nil, fmt.Errorf("source_lines files: %w", err)
 		}
-		effects := snap.Effects
-		seen := make(map[string]struct{}, len(effects))
-		for _, eff := range effects {
-			if eff.RootID != b.cfg.Root.ID || eff.Path == "" {
-				continue
-			}
-			if _, ok := seen[eff.Path]; ok {
-				continue
-			}
-			seen[eff.Path] = struct{}{}
-			paths = append(paths, eff.Path)
-		}
-		sort.Strings(paths)
 	}
 
 	readable, err := b.cfg.Readable(ctx)

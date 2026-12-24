@@ -76,10 +76,16 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Columns names the columns the statement reads, or is nil when they are
+	// not known. A reader may leave any other column empty.
+	Columns map[string]bool
 	// First is set when the statement needs only the first rows of an order.
 	// SQLite still orders and limits the rows, so a reader may ignore it.
 	First *First
 }
+
+// Reads reports whether the statement may read a column.
+func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
 
 // First asks for the first Count rows ordered by By. Without By, any Count
 // rows answer the statement.

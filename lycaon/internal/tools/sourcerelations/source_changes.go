@@ -59,7 +59,23 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 		return SourceChangesSnapshot{}, err
 	}
 
-	workers, err := b.workerRecords(ctx, snap.Effects)
+	var workers map[string]string
+	if req.Reads("worker_id") {
+		if workers, err = b.workerRecords(ctx, snap.Effects); err != nil {
+			return SourceChangesSnapshot{}, err
+		}
+	}
+
+	var named []string
+	for _, eff := range snap.Effects {
+		if req.Reads("version_path") {
+			named = append(named, eff.AfterVersionID)
+		}
+		if req.Reads("parent_version_path") {
+			named = append(named, eff.BeforeVersionID)
+		}
+	}
+	stored, err := b.storedVersions(ctx, named)
 	if err != nil {
 		return SourceChangesSnapshot{}, err
 	}
@@ -104,15 +120,6 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 		if eff.FromPath != "" {
 			parentRel = eff.FromPath
 		}
-		versionPath, err := b.retainedVersionPath(ctx, eff.AfterVersionID, eff.AfterVersionID, eff.Path)
-		if err != nil {
-			return SourceChangesSnapshot{}, err
-		}
-		parentVersionPath, err := b.retainedVersionPath(ctx, eff.BeforeVersionID, eff.BeforeVersionID, parentRel)
-		if err != nil {
-			return SourceChangesSnapshot{}, err
-		}
-
 		rows = append(rows, recordrelations.SourceChangesRow{
 			Seq:               eff.Ordinal,
 			Epoch:             effEpoch,
@@ -134,8 +141,8 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 			GitDetail:         gitDetail,
 			VersionId:         optString(eff.AfterVersionID),
 			ParentVersionId:   optString(eff.BeforeVersionID),
-			VersionPath:       versionPath,
-			ParentVersionPath: parentVersionPath,
+			VersionPath:       b.storedVersionPath(stored, eff.AfterVersionID, eff.AfterVersionID, eff.Path),
+			ParentVersionPath: b.storedVersionPath(stored, eff.BeforeVersionID, eff.BeforeVersionID, parentRel),
 			WorkerId:          optString(workers[eff.JobID]),
 			Timestamp:         eff.TS.UTC().Format(StampTimeLayout),
 		})
