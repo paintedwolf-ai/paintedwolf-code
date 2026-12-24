@@ -16,7 +16,8 @@ type calleeLeaseFixture struct {
 	released map[string]int
 }
 
-func (f *calleeLeaseFixture) LoadCallee(_ context.Context, _ []string, name string) (relation.Snapshot, error) {
+func (f *calleeLeaseFixture) LoadQuestion(_ context.Context, _ []string, q relation.Question) (relation.Snapshot, bool, error) {
+	name := q.Callee
 	f.loads++
 	rows := slices.Clone(f.byCallee[name])
 	snap := relation.Snapshot{
@@ -36,10 +37,10 @@ func (f *calleeLeaseFixture) LoadCallee(_ context.Context, _ []string, name stri
 			}
 		}
 	}
-	return snap, nil
+	return snap, true, nil
 }
 
-// A18: A live SQLite virtual-table cursor over callee = A fetches one row;
+// A live SQLite virtual-table cursor over callee = A fetches one row;
 // a statement for B runs and closes; the cursor for A resumes and reads the
 // remaining rows intact, then releases both image and source leases on close.
 func TestCalleeCursorPinsSnapshotAcrossInterleavedQuery(t *testing.T) {

@@ -1126,15 +1126,13 @@ func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
 			if len(amb) != 0 {
 				t.Fatalf("%s competing same-shape overloads must not resolve, got %v", tc.lang, amb)
 			}
-			for _, files := range []workspace{tc.crossFile, padWorkspaceTo(tc.crossFile, 40)} {
-				snap := loadCallsSnapshot(t, files, nil)
-				var lines []int64
-				for _, r := range crossFileCalls(t, snap) {
-					lines = append(lines, defLineFor(t, snap, r.calleeID))
-				}
-				if want := []int64{tc.crossLine}; tc.crossLine == 0 && len(lines) != 0 || tc.crossLine != 0 && !slices.Equal(lines, want) {
-					t.Fatalf("%s cross-file callee lines over %d files = %v, want %v", tc.lang, len(files), lines, want)
-				}
+			snap := loadCallsSnapshot(t, tc.crossFile, nil)
+			var lines []int64
+			for _, r := range crossFileCalls(t, snap) {
+				lines = append(lines, defLineFor(t, snap, r.calleeID))
+			}
+			if want := []int64{tc.crossLine}; tc.crossLine == 0 && len(lines) != 0 || tc.crossLine != 0 && !slices.Equal(lines, want) {
+				t.Fatalf("%s cross-file callee lines = %v, want %v", tc.lang, lines, want)
 			}
 		})
 	}

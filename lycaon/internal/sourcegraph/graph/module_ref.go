@@ -97,31 +97,3 @@ func qualify(f File, module string, index int, own string) string {
 	}
 	return module
 }
-
-// inLayout gives a summary the names that the files around it decide.
-func (m *fileSummary) inLayout(l sourceLayout) *fileSummary {
-	out := *m
-	f := m.exports.file
-	out.exports.modules = l.moduleNames(f)
-	out.exports.module = out.exports.modules[0]
-	out.exports.decls = make([]summaryDecl, len(m.exports.decls))
-	for i, d := range m.exports.decls {
-		d.qualified = qualify(f, out.exports.module, d.index, d.qualified)
-		if d.index == 0 {
-			d.name = d.qualified
-		}
-		out.exports.decls[i] = d
-	}
-	out.exports.modified = make([]moduleRef, 0, len(m.exports.modified))
-	for _, ref := range m.exports.modified {
-		if name, ok := l.place(f, ref); ok {
-			out.exports.modified = append(out.exports.modified, moduleRef{name: name})
-		}
-	}
-	out.sites.calls = make([]invocation, len(m.sites.calls))
-	for i, site := range m.sites.calls {
-		site.deferred = l.placed(f, site.deferred)
-		out.sites.calls[i] = site
-	}
-	return &out
-}

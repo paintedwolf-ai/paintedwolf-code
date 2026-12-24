@@ -10,12 +10,8 @@ import (
 
 // analyze keeps one analysis, built for exactly the relations, files and room
 // asked for. It is never extended: a statement gets the rows it would get alone.
-func (s *Source) analyze(ctx context.Context, want demand, prefix string) error {
-	var ext *summaryView
-	if s.prefixBind != nil {
-		ext = s.prefixBind.index
-	}
-	if s.live != nil && s.live.answers(want, prefix, ext, relation.Room(ctx)) {
+func (s *Source) analyze(ctx context.Context, want demand) error {
+	if s.live != nil && s.live.answers(want, relation.Room(ctx)) {
 		return nil
 	}
 	s.dropLive()
@@ -31,12 +27,10 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 		}
 	}
 	a := newAnalysis(make(rows), request)
-	a.prefix = prefix
-	a.extIndex = ext
 	a.room = relation.Room(ctx)
 	a.files(s.inventory, s.partial)
-	if ext != nil {
-		a.layout = ext.layout
+	if s.bind != nil {
+		a.layout = s.bind.layout
 	} else {
 		maps.Copy(a.layout, s.outer)
 	}
@@ -55,16 +49,15 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 	if err := a.resolve(ctx, s); err != nil {
 		return err
 	}
-	s.callRowsBuilt += uint64(len(a.rows["calls"]))
 	a.finish()
 	s.live = a
 	return nil
 }
 
 // answers reports whether this analysis was built for exactly want's
-// relations over the same files, export-index state and room.
-func (a *analysis) answers(want demand, prefix string, ext *summaryView, room int64) bool {
-	if a.prefix != prefix || a.extIndex != ext || a.room != room {
+// relations and room.
+func (a *analysis) answers(want demand, room int64) bool {
+	if a.room != room {
 		return false
 	}
 	for _, rel := range semantic {
@@ -73,19 +66,6 @@ func (a *analysis) answers(want demand, prefix string, ext *summaryView, room in
 		}
 	}
 	return true
-}
-
-func (s *Source) cold(ctx context.Context, a *analysis) error {
-	if a.prefix == "" {
-		return s.coldFiles(ctx, a, s.inventory)
-	}
-	var scoped []File
-	for _, f := range s.inventory {
-		if relation.MatchesPrefix(f.Path, a.prefix) {
-			scoped = append(scoped, f)
-		}
-	}
-	return s.coldFiles(ctx, a, scoped)
 }
 
 const authorityChunk = 64
@@ -99,7 +79,8 @@ func (s *Source) checkpoint(ctx context.Context, i int) error {
 
 // Syntax is acquired before any analysis is charged, so parse scratch never
 // competes with the analysis of earlier files. Omissions keep file order.
-func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error {
+func (s *Source) cold(ctx context.Context, a *analysis) error {
+	files := s.inventory
 	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
 	reader := s.declarationReader()
 	type input struct {

@@ -1,6 +1,7 @@
 package sourceparse
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -81,6 +82,26 @@ func openStored(t *testing.T, files workspace) *graph.Stored {
 	return stored
 }
 
+// factView is a listing that has the facts of its files.
+type factView struct {
+	prefixView
+	facts *sql.Tx
+}
+
+func storedView(t *testing.T, view prefixView) factView {
+	t.Helper()
+	return factView{view, factStore(t, view.workspace)}
+}
+
+func (v factView) ReadFacts(ctx context.Context, _ relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
+	files, err := v.Files(ctx)
+	if err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
+		return false, err
+	}
+	r := filefacts.NewReader(ctx, v.facts)
+	return true, errors.Join(read(files, err != nil, r), r.Close())
+}
+
 // assertStoredRows compares the answers from stored facts, which are bound file
 // by file, with the analysis that holds the syntax of every file at once.
 func assertStoredRows(t *testing.T, files workspace) {
@@ -144,16 +165,25 @@ func assertStoredRows(t *testing.T, files workspace) {
 			t.Errorf("calls to %s leave open:\n%s\nwant\n%s", name, strings.Join(left, "\n"), strings.Join(open, "\n"))
 		}
 	}
-	for path := range files {
-		var rows [][]any
-		for _, row := range want["calls"] {
-			if reqString(t, row, calls, "path") == path {
-				rows = append(rows, row)
+	about := func(q relation.Question, held func(path string) bool) {
+		found := answer(t, stored, q, "calls", "definitions", "imports", "unresolved_calls")
+		for _, table := range []string{"calls", "definitions", "imports", "unresolved_calls"} {
+			at, rows := schemaCols(t, table)["path"], [][]any{}
+			for _, row := range want[table] {
+				if held(row[at].(string)) {
+					rows = append(rows, row)
+				}
+			}
+			if a, b := lines(rows), lines(found[table]); !slices.Equal(a, b) {
+				t.Errorf("%s of %+v:\n%s\nwant\n%s", table, q, strings.Join(b, "\n"), strings.Join(a, "\n"))
 			}
 		}
-		if a, b := lines(rows), lines(answer(t, stored, relation.Question{Path: path}, "calls")["calls"]); !slices.Equal(a, b) {
-			t.Errorf("calls in %s:\n%s\nwant\n%s", path, strings.Join(b, "\n"), strings.Join(a, "\n"))
-		}
+	}
+	for path := range files {
+		about(relation.Question{Path: path}, func(p string) bool { return p == path })
+	}
+	for _, prefix := range prefixesOf(files) {
+		about(relation.Question{Prefix: prefix}, func(p string) bool { return relation.MatchesPrefix(p, prefix) })
 	}
 }
 

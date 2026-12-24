@@ -24,7 +24,7 @@ type goFuncSlot struct {
 
 // extractDocNamespaces extracts the declared package/namespace name, all
 // package/static-container exports, and Go top-level function slots for one
-// document. Shared by full analysis and file summarization.
+// document. Shared by the analysis and the stored facts.
 func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	pkg := ""
 	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {

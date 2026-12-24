@@ -89,8 +89,8 @@ func PrefixLocal(table string) bool {
 
 // PrefixSource may answer a proven case-insensitive ASCII prefix predicate on
 // the path of each row's own file, as SQL LIKE 'prefix%' matches it. Only
-// files that can match are analyzed; the rest stay out of the snapshot's
-// rows and coverage, and a call that needs one of them is unresolved.
+// files that can match have rows and coverage in the snapshot. A call into
+// another file is resolved as it is for the whole project.
 type PrefixSource interface {
 	Source
 	LoadPrefix(ctx context.Context, tables []string, prefix string) (Snapshot, error)
@@ -128,14 +128,6 @@ func lower(b byte) byte {
 		return b + 'a' - 'A'
 	}
 	return b
-}
-
-// CalleeSource may specialize a proven exact qualified-name predicate on
-// calls. The result remains scoped to this literal and immutable generation.
-// The proof must preserve unresolved-site and missing-coverage evidence.
-type CalleeSource interface {
-	Source
-	LoadCallee(ctx context.Context, tables []string, qualifiedName string) (Snapshot, error)
 }
 
 // Question is the part of a relation that a statement can use. Path is a whole

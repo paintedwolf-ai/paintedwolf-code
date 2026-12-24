@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -69,7 +70,7 @@ func TestCallsMeanWhatTheirPlaceCanSee(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := workspace{tc.path: tc.text}
-			assertDocAndSummaryParity(t, tc.name, base)
+			assertStoredRows(t, base)
 			cache := graph.NewCacheWithBudget(nil)
 			t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
 			src := graph.NewSourceWithBudget(cache, base, New(), nil)
@@ -88,4 +89,28 @@ func TestCallsMeanWhatTheirPlaceCanSee(t *testing.T) {
 			}
 		})
 	}
+}
+
+func resolutionReasonsByPath(t *testing.T, snap relation.Snapshot) map[string]map[string]int {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	out := map[string]map[string]int{}
+	for _, row := range snap.Tables["diagnostics"] {
+		if optString(t, row, cols, "relation") != "calls" || reqString(t, row, cols, "stage") != "resolution" {
+			continue
+		}
+		p := optString(t, row, cols, "path")
+		if p == "" {
+			continue
+		}
+		reason := reqString(t, row, cols, "reason")
+		if reason == "unknown_result_use" || reason == "partial_provider" {
+			continue
+		}
+		if out[p] == nil {
+			out[p] = map[string]int{}
+		}
+		out[p][reason] += int(reqInt64(t, row, cols, "sites"))
+	}
+	return out
 }

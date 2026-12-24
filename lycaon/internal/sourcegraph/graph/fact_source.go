@@ -73,11 +73,7 @@ func (s *Source) answerFrom(ctx context.Context, tables []string, files []File, 
 		return err
 	}
 	s.inventoryDigest = digest
-	var visible func(File) bool
-	if v, ok := s.view.(PathVisibility); ok {
-		visible = v.PathVisible
-	}
-	stored, err := NewStored(ctx, facts, s.id, s.version, files, partial, visible)
+	stored, err := NewStored(ctx, facts, s.id, s.version, files, partial, s.visible())
 	if err != nil {
 		return err
 	}
@@ -101,7 +97,6 @@ func (s *Source) answerFrom(ctx context.Context, tables []string, files []File, 
 		for table, found := range part {
 			out[table] = append(out[table], found...)
 		}
-		s.callRowsBuilt += uint64(len(part["calls"]))
 		return nil
 	})
 	s.answer.within = stored.narrower

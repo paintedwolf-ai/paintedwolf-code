@@ -85,8 +85,6 @@ func bindByName(o origins, ref deferredRef) ([]decl, relation.UnresolvedCallReas
 	switch cert {
 	case uncertainLeftOut:
 		return nil, relation.ReasonOriginLeftOut
-	case uncertainOutsideScope:
-		return nil, relation.ReasonOutsideScope
 	default:
 		return found, undeclared(ref.runs)
 	}

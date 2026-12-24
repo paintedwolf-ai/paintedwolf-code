@@ -21,31 +21,30 @@ type Source struct {
 	requirements                GoRequirements
 	moduleRead                  bool
 	inventoryDigest, baseDigest string
-	compact                     *summaryView
-	prefixBind                  *prefixBinding
-	outer                       sourceLayout
-	subset                      *Source
-	subsetKey                   string
-	mu                          sync.Mutex
-	cache                       *Cache
-	transient                   relation.Budget
-	view                        View
-	parser                      Parser
-	id                          Identity
-	version                     string
-	releases                    []func()
-	liveReleases                []func()
-	inventoryReleases           []func()
-	historyReleases             []func()
-	inventory                   []File
-	partial                     bool
-	loaded                      bool
-	closed                      bool
-	live                        *analysis
-	answer                      storedAnswer
-	comparison                  rows
-	base                        View
-	callRowsBuilt               uint64
+	// bind leads out of the listed files when they are a part of a project.
+	bind              *Stored
+	outer             sourceLayout
+	subset            *Source
+	subsetKey         string
+	mu                sync.Mutex
+	cache             *Cache
+	transient         relation.Budget
+	view              View
+	parser            Parser
+	id                Identity
+	version           string
+	releases          []func()
+	liveReleases      []func()
+	inventoryReleases []func()
+	historyReleases   []func()
+	inventory         []File
+	partial           bool
+	loaded            bool
+	closed            bool
+	live              *analysis
+	answer            storedAnswer
+	comparison        rows
+	base              View
 }
 
 var _ relation.LimitedSource = (*Source)(nil)
@@ -88,21 +87,10 @@ func (s *Source) Close() error {
 	s.attach = nil
 	s.dropSubset()
 	s.dropLive()
-	if s.compact != nil {
-		s.compact.releaseAllCallees()
-	}
 	s.dropInventory()
 	s.requirements = GoRequirements{}
 	s.rollback(0)
 	return nil
-}
-
-// CallRowsBuilt returns the number of calls relation rows constructed by this
-// source across its lifetime.
-func (s *Source) CallRowsBuilt() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.callRowsBuilt
 }
 
 func (s *Source) rollback(mark int) {
@@ -159,7 +147,7 @@ func (s *Source) valid(ctx context.Context) error {
 func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.load(ctx, tables, "")
+	return s.load(ctx, tables)
 }
 
 var _ relation.PrefixSource = (*Source)(nil)
@@ -185,45 +173,13 @@ func (s *Source) dropLive() {
 	rollbackSlice(&s.historyReleases, 0)
 }
 
-// dropIndex releases the file index. A callee's rows still being read keep
-// their own charge until that reader finishes.
-func (s *Source) dropIndex() {
-	if s.compact != nil {
-		s.compact.releaseRecentCallee()
-		rollbackSlice(&s.compact.releases, 0)
-		s.compact = nil
-	}
-}
-
-// dropInventory releases the listing and the index made from it.
+// dropInventory releases the listing.
 func (s *Source) dropInventory() {
-	s.dropIndex()
 	s.inventory, s.inventoryDigest, s.loaded, s.partial = nil, "", false, false
 	rollbackSlice(&s.inventoryReleases, 0)
 }
 
-// keepIndex reports whether the file index held is the one this projection
-// would build, and drops it or what other projections added to it.
-func (s *Source) keepIndex(ctx context.Context, projection string) bool {
-	v := s.compact
-	if v == nil {
-		return false
-	}
-	collected := projection == "definitions" || projection == "both"
-	if v.room != relation.Room(ctx) || v.collected != collected || collected && v.projection != projection {
-		s.dropIndex()
-		return false
-	}
-	if v.projection != projection {
-		v.dropProjection()
-	}
-	if projection != "callee" {
-		v.releaseRecentCallee()
-	}
-	return true
-}
-
-func (s *Source) load(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
+func (s *Source) load(ctx context.Context, tables []string) (relation.Snapshot, error) {
 	ctx, err := s.acquisition(ctx)
 	if err != nil {
 		return relation.Snapshot{}, err
@@ -263,13 +219,6 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	}
 	if body {
 		s.dropSubset()
-		if prefix == "" && s.canProject(tables) {
-			s.dropLive()
-			return s.project(ctx, tables, "")
-		}
-		if prefix == "" || !want.bindings() {
-			s.dropIndex()
-		}
 	}
 	rows := make(rows)
 	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
@@ -283,15 +232,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		}
 	}
 	if body {
-		if prefix != "" && want.bindings() {
-			ext, err := s.prefixExportIndex(ctx)
-			if err != nil {
-				return relation.Snapshot{}, err
-			}
-			s.prefixBind = &prefixBinding{prefix: prefix, index: ext}
-			defer func() { s.prefixBind = nil }()
-		}
-		if err := s.analyze(ctx, want, prefix); err != nil {
+		if err := s.analyze(ctx, want); err != nil {
 			return relation.Snapshot{}, err
 		}
 		for k, v := range s.live.rows {

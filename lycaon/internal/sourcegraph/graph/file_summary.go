@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"container/list"
 	"context"
 	"path"
 	"slices"
@@ -100,61 +99,15 @@ func (s *fileSites) leave(reason relation.UnresolvedCallReason) {
 	s.unresolved = append(s.unresolved, unresolvedSites{reason, 1})
 }
 
-// fileSummary is the cached language-neutral summary of one file, split into
-// exports and sites. It says nothing that depends on another file.
+// fileSummary is the language-neutral summary of one file, split into exports
+// and sites. It says nothing that depends on another file.
 type fileSummary struct {
-	// work is the most a statement held at once to build this summary.
-	work    int64
 	exports fileExports
 	sites   fileSites
 }
 
-func (m *fileSummary) bytes() int64 {
-	n := int64(768 + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16+cap(m.exports.modified)*32+cap(m.exports.packages)*24+cap(m.exports.goFunctions)*56+cap(m.exports.decls)*216+cap(m.exports.reexports)*72+cap(m.sites.calls)*328+cap(m.sites.unresolved)*24+cap(m.exports.gaps)*32) + m.exports.loss.bytes()
-	for _, mod := range m.exports.modules {
-		n += int64(len(mod))
-	}
-	for _, mod := range m.exports.modified {
-		n += int64(len(mod.name))
-	}
-	for _, p := range m.exports.packages {
-		n += int64(len(p.name))
-	}
-	for _, g := range m.exports.goFunctions {
-		n += int64(len(g.dir) + len(g.pkg) + len(g.name))
-	}
-	for _, d := range m.exports.decls {
-		n += int64(len(d.name) + len(d.qualified) + len(d.kind) + cap(d.params.labels)*16 + cap(d.params.literal)*16)
-		for _, l := range d.params.labels {
-			n += int64(len(l))
-		}
-		for _, t := range d.params.literal {
-			n += int64(len(t))
-		}
-	}
-	for _, r := range m.exports.reexports {
-		n += int64(len(r.alias) + len(r.module) + len(r.name))
-	}
-	for _, c := range m.sites.calls {
-		n += int64(len(c.use) + len(c.deferred.runs) + len(c.deferred.lang) + len(c.deferred.module.name) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
-		for _, l := range c.deferred.args.labels {
-			n += int64(len(l))
-		}
-		for _, t := range c.deferred.args.literal {
-			n += int64(len(t))
-		}
-	}
-	return n
-}
-
 // Reuse ordinary declaration lowering, masks, import handling and lexical
 // lookup. Only the cross-file step waits for the complete inventory.
-func summarize(ctx context.Context, u *unit) (*fileSummary, error) {
-	m, _, err := summarizeWith(ctx, u, nil)
-	return m, err
-}
-
 // openCall is a call that its own file leaves open.
 type openCall func(d *document, i int, ref callReference)
 
@@ -278,124 +231,4 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		m.sites.calls = append(m.sites.calls, site)
 	}
 	return m, d, nil
-}
-
-func (c *Cache) dropModule(el *list.Element) {
-	e := c.compact.Remove(el).(*entry)
-	delete(c.modules, e.key)
-	c.stats.ModuleEvicted++
-	e.drop()
-}
-
-func (s *Source) readSummaryHit(ctx context.Context, k key) (*entry, bool, error) {
-	if err := validateFile(ctx, s.view, k.file); err != nil {
-		return nil, false, err
-	}
-	c := s.cache
-	c.mu.Lock()
-	if c.retired[k.root] || c.closed {
-		c.mu.Unlock()
-		return nil, false, ErrRevoked
-	}
-	el := c.modules[k]
-	if el == nil {
-		c.mu.Unlock()
-		return nil, false, nil
-	}
-	c.compact.MoveToFront(el)
-	e := el.Value.(*entry)
-	if e.module.exports.file.Digest != k.file.Digest || e.module.exports.file.Size != k.file.Size {
-		c.mu.Unlock()
-		return nil, true, ErrSourceChanged
-	}
-	e.refs++
-	c.stats.ModuleHits++
-	c.stats.ModulePinned++
-	c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
-	c.mu.Unlock()
-	if err := s.admitSummary(ctx, e); err != nil {
-		c.unpin(e)
-		return nil, true, err
-	}
-	return e, true, nil
-}
-
-// admitSummary asks this statement's account for what building e takes, so
-// which files a statement keeps never depends on when or by whom e was built.
-func (s *Source) admitSummary(ctx context.Context, e *entry) error {
-	if s.transient == nil {
-		return nil
-	}
-	release, err := s.transient.Reserve(ctx, s.id.RootID, e.module.work)
-	if err != nil {
-		return err
-	}
-	release()
-	return nil
-}
-
-func (s *Source) readSummaryPass(ctx context.Context, k key, pass2 bool) (*entry, error) {
-	if e, ok, err := s.readSummaryHit(ctx, k); ok || err != nil {
-		return e, err
-	}
-	c := s.cache
-	body, err := c.get(ctx, k, s.parser, s.view, s.transient)
-	if err != nil {
-		return nil, err
-	}
-	analysis := demand{"calls": true}.estimate(body.data)
-	free, err := c.reserveTransient(ctx, k.root, analysis, s.transient)
-	if err != nil {
-		c.unpin(body)
-		return nil, err
-	}
-	m, err := summarize(ctx, body.data)
-	free()
-	scratch := body.data.scratch
-	c.unpin(body)
-	if err != nil {
-		return nil, err
-	}
-	if m.exports.file.Digest != k.file.Digest || m.exports.file.Size != k.file.Size {
-		return nil, ErrSourceChanged
-	}
-	m.work = max(scratch, analysis)
-	nodes, size := m.sites.nodes, m.exports.file.Size
-	if nodes < 0 || size < 0 {
-		return nil, ErrLimit
-	}
-	release, err := c.reserve(ctx, k.root, m.bytes(), c.memory.external)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.retired[k.root] || c.closed {
-		release()
-		return nil, ErrRevoked
-	}
-	c.stats.SyntaxVisited += uint64(nodes)
-	c.stats.InputBytes += uint64(size)
-	c.stats.ModuleMisses++
-	if pass2 {
-		c.stats.ModuleRebuilds++
-	}
-	if el := c.modules[k]; el != nil {
-		release()
-		e := el.Value.(*entry)
-		e.refs++
-		c.stats.ModulePinned++
-		c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
-		return e, nil
-	}
-	e := &entry{key: k, module: m, refs: 2, release: release}
-	c.modules[k] = c.compact.PushFront(e)
-	c.stats.ModulePinned++
-	c.stats.ModulePinnedPeak = max(c.stats.ModulePinnedPeak, c.stats.ModulePinned)
-	// Leave space in the shared 64 MiB catalog account for declarations
-	// and other active roots. Pinned syntax retains its charge until release.
-	for c.residentSyntax > 32<<20 && c.lru.Len() > 0 {
-		c.drop(c.lru.Back())
-	}
-	return e, nil
 }

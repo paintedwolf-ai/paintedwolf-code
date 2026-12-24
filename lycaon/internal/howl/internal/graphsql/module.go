@@ -105,20 +105,10 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	key := strings.Join(names, "/")
 	load := root.source.Load
 	if len(names) == 1 && alias == "main" {
-		switch {
-		case relation.PathLocal(names[0]):
-			if v, ok := root.source.(relation.PathSource); ok && scope.Path != "" {
-				key += "\x00path\x00" + scope.Path
-				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
-					return v.LoadPath(ctx, names, scope.Path)
-				}
-			}
-		case names[0] == "calls":
-			if v, ok := root.source.(relation.CalleeSource); ok && scope.Callee != "" {
-				key += "\x00callee\x00" + scope.Callee
-				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
-					return v.LoadCallee(ctx, names, scope.Callee)
-				}
+		if v, ok := root.source.(relation.PathSource); ok && scope.Path != "" && relation.PathLocal(names[0]) {
+			key += "\x00path\x00" + scope.Path
+			load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
+				return v.LoadPath(ctx, names, scope.Path)
 			}
 		}
 		if v, ok := root.source.(relation.PrefixSource); ok && scope.Prefix != "" && key == names[0] {
