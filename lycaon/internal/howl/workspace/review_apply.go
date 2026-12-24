@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -28,17 +30,31 @@ func structuredFailureReason(err error) string {
 	}
 }
 
-// openReviewStates lists, as JSON, the states of a request with work left.
-const openReviewStates = `["pending","applying"]`
-
-func isTerminalReviewState(state string) bool {
-	switch state {
-	case "applied", "refused", "failed", "partial", "canceled":
-		return true
-	default:
-		return false
-	}
+// reviewStates says of every state of a request whether work is left on it.
+// A ready plan waits for a decision, which is no work.
+var reviewStates = map[string]struct{ open, ended bool }{
+	"ready":    {},
+	"pending":  {open: true},
+	"applying": {open: true},
+	"applied":  {ended: true},
+	"refused":  {ended: true},
+	"failed":   {ended: true},
+	"partial":  {ended: true},
+	"canceled": {ended: true},
 }
+
+// openReviewStates lists, as JSON, the states of a request with work left.
+var openReviewStates = func() string {
+	var open []string
+	for state, kind := range reviewStates {
+		if kind.open {
+			open = append(open, strconv.Quote(state))
+		}
+	}
+	return "[" + strings.Join(open, ",") + "]"
+}()
+
+func isTerminalReviewState(state string) bool { return reviewStates[state].ended }
 
 func durableOutcomeError(planID string, rec Review, err error) error {
 	state := rec.State
