@@ -8,7 +8,7 @@ import (
 )
 
 // RecordRoots opens the investigation databases that record commits name. A
-// worker's roots live in its parent chat's folder.
+// worker's roots live in its parent chat's folder, whatever became of its job.
 func (m *Service) RecordRoots() recordcommits.Roots { return recordRoots{m} }
 
 type recordRoots struct{ m *Service }
@@ -18,15 +18,11 @@ func (r recordRoots) HoldRoot(ctx context.Context, sessionID, rootID string) (re
 	if m.databases == nil {
 		return nil, workspace.ErrUnavailable
 	}
-	sess, err := m.store.Get(ctx, sessionID)
-	if err != nil || sess == nil {
-		return nil, workspace.ErrUnavailable
-	}
-	assignment, ok := m.databaseAssignment(ctx, sess)
+	root, ok := m.rootAuthority(ctx, sessionID)
 	if !ok {
 		return nil, workspace.ErrUnavailable
 	}
-	name, err := m.databases.SessionName(ctx, assignment.owner)
+	name, err := m.databases.SessionName(ctx, root.RootSessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +30,7 @@ func (r recordRoots) HoldRoot(ctx context.Context, sessionID, rootID string) (re
 	if err != nil {
 		return nil, err
 	}
-	d := m.databaseViews.get(assignment.owner, name, dir, m.databases)
+	d := m.databaseViews.get(root.RootSessionID, name, dir, m.databases)
 	if d == nil {
 		return nil, workspace.ErrUnavailable
 	}
