@@ -105,7 +105,8 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		CostTrackingEnabled: func() bool {
 			return r.deps.Settings.Service != nil && r.deps.Settings.Service.Pricing != nil && r.deps.Settings.Service.Pricing.Effective().CostTrackingEnabled
 		},
-		Worktree: r.deps.Sessions.Manager.Workspace.BoardWorktree(r.deps.GitMgr),
+		Worktree:  r.deps.Sessions.Manager.Workspace.BoardWorktree(r.deps.GitMgr),
+		MergePlan: r.deps.Sessions.Manager.Promotion.MergePlan(promotionstate.SharedFiles),
 	}
 	r.deps.Resources.Track("standing-flags", 80, r.Snapshot.Close)
 

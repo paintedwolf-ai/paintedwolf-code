@@ -1,8 +1,9 @@
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import type { BoardView, FindingsDigest, Finding, WorkerTask } from "../../api/types.ts";
 import {
   findingAgentLabel,
   findingsByWorker,
+  landingFor,
   reservationsFor,
   siblingNotesFor,
 } from "../../chat/worker/worker-coordination-model.ts";
@@ -60,14 +61,35 @@ function FindingRows(props: {
   );
 }
 
+function PathGroup(props: { rows: string[]; heading: string; testId: string }) {
+  return (
+    <Show when={props.rows.length > 0}>
+      <section class="den-worker-transcript-coordination-group">
+        <h4 class="den-worker-transcript-coordination-heading">{props.heading}</h4>
+        <ul class="den-worker-transcript-coordination-list">
+          <For each={props.rows}>
+            {(row) => (
+              <li class="den-worker-transcript-coordination-path" data-testid={props.testId}>
+                {row}
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
+    </Show>
+  );
+}
+
 export function WorkerCoordinationSection(props: Props) {
   const jobId = () => props.worker.id;
   const posted = () => findingsByWorker(props.findings, jobId());
   const received = () =>
     siblingNotesFor(props.findings, jobId(), props.worker.created_at);
   const reserved = () => reservationsFor(props.board, props.worker);
+  const landing = createMemo(() => landingFor(props.board, props.worker));
   const isEmpty = () =>
-    posted().length === 0 && received().length === 0 && reserved().length === 0;
+    posted().length === 0 && received().length === 0 && reserved().length === 0 &&
+    landing().conflicts.length === 0 && landing().after.length === 0;
 
   return (
     <WorkerTranscriptSection
@@ -107,23 +129,9 @@ export function WorkerCoordinationSection(props: Props) {
             />
           </section>
         </Show>
-        <Show when={reserved().length > 0}>
-          <section class="den-worker-transcript-coordination-group">
-            <h4 class="den-worker-transcript-coordination-heading">Reservations</h4>
-            <ul class="den-worker-transcript-coordination-list">
-              <For each={reserved()}>
-                {(path) => (
-                  <li
-                    class="den-worker-transcript-coordination-path"
-                    data-testid="worker-coordination-reservation"
-                  >
-                    {path}
-                  </li>
-                )}
-              </For>
-            </ul>
-          </section>
-        </Show>
+        <PathGroup rows={reserved()} heading="Reservations" testId="worker-coordination-reservation" />
+        <PathGroup rows={landing().conflicts} heading="Conflicts" testId="worker-coordination-conflict" />
+        <PathGroup rows={landing().after} heading="Lands after" testId="worker-coordination-lands-after" />
       </Show>
     </WorkerTranscriptSection>
   );

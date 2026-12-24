@@ -412,8 +412,16 @@ describe("WorkerTranscript", () => {
           state: "delivered",
           latest_job_id: "job-1",
           reservations: ["pkg/reserved.go"],
+          result_handle: "result-1",
         },
       ],
+      overlay_merge_plan: {
+        pending_count: 2,
+        entries: [
+          { overlay_id: "result-1", worker: "implementer", conflict_paths: ["pkg/conflict.go"], promote_after: ["result-2"] },
+          { overlay_id: "result-2", worker: "lexer" },
+        ],
+      },
       cost: null,
       pack_content_hash: "hash",
       detail_level: "compact",
@@ -438,6 +446,8 @@ describe("WorkerTranscript", () => {
     expect(screen.getByText("My note")).toBeTruthy();
     expect(screen.getByText("Peer note")).toBeTruthy();
     expect(screen.getByText("pkg/reserved.go")).toBeTruthy();
+    expect(screen.getByTestId("worker-coordination-conflict").textContent).toBe("pkg/conflict.go");
+    expect(screen.getByTestId("worker-coordination-lands-after").textContent).toBe("lexer");
 
     const pane = coordination.closest(".den-worker-transcript-pane");
     const sections = pane?.querySelectorAll("[data-section]");

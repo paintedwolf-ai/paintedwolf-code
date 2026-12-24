@@ -3,6 +3,7 @@ import type { BoardView, FindingsDigest, WorkerTask } from "../../api/types.ts";
 import {
   findingAgentLabel,
   findingsByWorker,
+  landingFor,
   reservationsFor,
   siblingNotesFor,
 } from "./worker-coordination-model.ts";
@@ -72,6 +73,25 @@ describe("worker-coordination-model", () => {
     expect(reservationsFor(board, row("job-old", "parser"))).toEqual(["pkg/a.go"]);
     expect(reservationsFor(board, row("job-b", "lexer"))).toEqual([]);
     expect(reservationsFor(undefined, row("job-a"))).toEqual([]);
+  });
+
+  it("landingFor reads the plan entry of the job's own result", () => {
+    const board = {
+      workers: [{ name: "parser", agent_type: "implementer", state: "delivered", latest_job_id: "job-a", result_handle: "result-a" }],
+      overlay_merge_plan: {
+        pending_count: 2,
+        entries: [
+          { overlay_id: "result-a", worker: "parser", conflict_paths: ["pkg/a.go"], promote_after: ["result-b"] },
+          { overlay_id: "result-b", worker: "lexer" },
+        ],
+      },
+    } as unknown as BoardView;
+    const row = (id: string): WorkerTask => ({
+      label: "implementer", id, agent_type: "implementer", status: "complete", created_at: "t", worker_name: "parser",
+    });
+    expect(landingFor(board, row("job-a"))).toEqual({ conflicts: ["pkg/a.go"], after: ["lexer"] });
+    expect(landingFor(board, row("job-old"))).toEqual({ conflicts: [], after: [] });
+    expect(landingFor(undefined, row("job-a"))).toEqual({ conflicts: [], after: [] });
   });
 
   it("findingAgentLabel uses the roster label for a known author", () => {

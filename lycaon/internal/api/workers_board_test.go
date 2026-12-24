@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -94,7 +95,15 @@ func TestWorkersBoardAndCancelHandlers(t *testing.T) {
 			Workers:      queue,
 			Tasks:        tasks,
 			WorkerCancel: &worker.CancelService{Queue: queue, Tasks: tasks},
-			Board:        &board.SnapshotBuilder{Tasks: tasks, Repo: repotest.NewProvider(t)},
+			Board: &board.SnapshotBuilder{
+				Tasks: tasks, Repo: repotest.NewProvider(t),
+				MergePlan: func(_ context.Context, sessionID string, planned []wire.WorkerTask) *wire.OverlayMergePlan {
+					if sessionID != coord.ID || len(planned) == 0 {
+						t.Errorf("the plan covers %d jobs of session %q", len(planned), sessionID)
+					}
+					return &wire.OverlayMergePlan{PendingCount: 1, Entries: []wire.OverlayMergePlanEntry{{OverlayID: "result", ConflictPaths: []string{"main.go"}}}}
+				},
+			},
 		},
 	})
 
@@ -124,6 +133,10 @@ func TestWorkersBoardAndCancelHandlers(t *testing.T) {
 	var view wire.BoardView
 	if okBoard.Code != http.StatusOK || json.Unmarshal(okBoard.Body.Bytes(), &view) != nil || view.SessionID != coord.ID {
 		t.Fatalf("board status = %d body = %s", okBoard.Code, okBoard.Body.String())
+	}
+
+	if view.OverlayMergePlan == nil || len(view.OverlayMergePlan.Entries) != 1 || view.OverlayMergePlan.Entries[0].OverlayID != "result" {
+		t.Fatalf("the board leaves out the landing plan: %s", okBoard.Body.String())
 	}
 
 	if rec := serve(http.MethodPost, "/v1/workers/missing-job/cancel"); rec.Code != http.StatusNotFound {

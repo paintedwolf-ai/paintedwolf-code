@@ -119,8 +119,17 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	testutil.FailErr(t, "build tool context", err)
 	testutil.FailErr(t, "bind records", tctx.Host.BindRecords(ctx, &tctx))
 	readers := tctx.Host.RecordReaders
+	view, err := app.eventPub.Board.BuildView(ctx, p.ID, root.Path, chat.ID, api.BoardDetailLevelCompact)
+	testutil.FailErr(t, "read the board a client is sent", err)
+	if plan := view.OverlayMergePlan; plan == nil || plan.PendingCount != 1 {
+		t.Errorf("one result can land, and a client reads the plan %+v", plan)
+	}
 	// A relation that needs a second connection to answer would never get one.
-	for range app.DB.Stats().Reader.MaxOpenConnections - 1 {
+	store, ok := app.DB.(*db.Store)
+	if !ok {
+		t.Fatalf("app.DB = %T", app.DB)
+	}
+	for range store.Stats().Reader.MaxOpenConnections - 1 {
 		held, err := app.DB.BeginReadTx(ctx)
 		testutil.FailErr(t, "hold a connection", err)
 		t.Cleanup(func() { _ = held.Rollback() })
