@@ -42,9 +42,17 @@ func (s *Commands) holdWindow(ctx context.Context, w *openCommandWindow) (func()
 	if !w.closing && !w.active {
 		anchor := w.anchoring
 		if anchor == nil {
+			work, finish, err := s.background.begin(ctx, w.projectID)
+			if err != nil {
+				s.windowsMu.Unlock()
+				return nil, err
+			}
 			anchor = &windowAnchor{done: make(chan struct{})}
 			w.anchoring = anchor
-			go s.reanchorWindow(context.WithoutCancel(ctx), w, anchor)
+			go func() {
+				defer finish()
+				s.reanchorWindow(work, w, anchor)
+			}()
 		}
 		s.windowsMu.Unlock()
 		select {
@@ -98,9 +106,17 @@ func (s *Commands) releaseHold(ctx context.Context, w *openCommandWindow) {
 	if w.holds > 0 || w.closing || !w.active {
 		return
 	}
+	work, finish, err := s.background.begin(ctx, w.projectID)
+	if err != nil {
+		w.active, w.incomplete = false, true
+		return
+	}
 	quiet := make(chan struct{})
 	w.quiet = quiet
-	go s.quiesceWindow(context.WithoutCancel(ctx), w, quiet)
+	go func() {
+		defer finish()
+		s.quiesceWindow(work, w, quiet)
+	}()
 }
 
 // endGrace stops a settle grace in progress. Caller holds windowsMu.

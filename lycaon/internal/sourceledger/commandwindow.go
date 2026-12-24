@@ -419,8 +419,14 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 		defer cancel()
 		return s.settleCommandWindow(settling, w, ended)
 	}
-	background := context.WithoutCancel(ctx)
+	background, finish, err := s.background.begin(ctx, w.projectID)
+	if err != nil {
+		refused, cancel := context.WithCancel(ctx)
+		cancel()
+		return s.settleCommandWindow(refused, w, ended)
+	}
 	go func() {
+		defer finish()
 		if !idle {
 			s.awaitSettlePeriod(background, nil)
 		}
@@ -476,6 +482,9 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 			req.Force, req.Wait = incomplete || !deliveryProven, true
 			passErr = s.inventory.EnsureInventory(ctx, req)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(passErr, err), err
 	}
 	release, lockErr = s.git.lockObservations(ctx, w.projectID, w.roots)
 	if release != nil {
@@ -695,6 +704,7 @@ type Commands struct {
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex
+	background   windowWork
 	git          commandsGitPort
 	inventory    commandsInventoryPort
 	// outsideSnapshots captures the write roots beyond the project.
