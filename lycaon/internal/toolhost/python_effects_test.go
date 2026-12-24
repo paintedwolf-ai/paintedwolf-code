@@ -28,6 +28,8 @@ func TestPythonEffectsCountWhatIsKnown(t *testing.T) {
 		{name: "answered request", request: &pythonadmission.HTTPRecord{Status: 200, EffectCertainty: toolcontract.EffectCompleted}, completed: 1},
 		{name: "refused request", request: &pythonadmission.HTTPRecord{Error: "denied", EffectCertainty: toolcontract.EffectNone}},
 		{name: "unanswered request", request: &pythonadmission.HTTPRecord{Error: "reset", EffectCertainty: toolcontract.EffectUnknown}, uncertain: 1},
+		{name: "request without a certainty", request: &pythonadmission.HTTPRecord{Status: 200}, uncertain: 1},
+		{name: "request with an unknown certainty", request: &pythonadmission.HTTPRecord{EffectCertainty: "later"}, uncertain: 1},
 		{name: "shared temp", temp: true, completed: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

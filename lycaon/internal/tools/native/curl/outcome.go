@@ -42,10 +42,8 @@ func TransportOutcome(err error) (int, toolcontract.ProducerResult) {
 	return f.code, toolcontract.ProducerResult{Status: f.code, Terminal: terminal, EffectCertainty: f.certainty}
 }
 
-// classify maps the owner's exchange facts to curl's exit codes: 6 DNS,
-// 7 connect, 18 partial body, 28 timeout, 47 redirects, 52 no reply, 56
-// receive failure (including a peer's TLS alert, such as a refused client
-// certificate), 60 peer certificate verification, 63 size ceiling.
+// classify names a failure as curl does and takes its effect from the exchange.
+// Without an exchange the failure is curl's own and keeps the stated certainty.
 func classify(err error) *curlFailure {
 	var failure *curlFailure
 	if errors.As(err, &failure) {
@@ -57,10 +55,20 @@ func classify(err error) *curlFailure {
 		cause = transport.Cause
 	}
 	var exchange *outboundhttp.ExchangeError
-	started, received := false, false
-	if errors.As(cause, &exchange) {
-		started, received = exchange.RequestsStarted > 0, exchange.ResponsesReceived > 0
+	found := errors.As(cause, &exchange)
+	failure = describe(cause, found && exchange.RequestsStarted > 0, found && exchange.ResponsesReceived > 0)
+	failure.cause = err
+	if found {
+		failure.certainty = outboundhttp.EffectCertainty(cause)
 	}
+	return failure
+}
+
+// describe maps the owner's exchange facts to curl's exit codes: 6 DNS,
+// 7 connect, 18 partial body, 28 timeout, 47 redirects, 52 no reply, 56
+// receive failure (including a peer's TLS alert, such as a refused client
+// certificate), 60 peer certificate verification, 63 size ceiling.
+func describe(cause error, started, received bool) *curlFailure {
 	var dns *net.DNSError
 	var op *net.OpError
 	var tlsFault *outboundhttp.TLSFault
@@ -71,41 +79,31 @@ func classify(err error) *curlFailure {
 	// crypto/tls reports a peer's alert as the "remote error" operation.
 	alert := op != nil && op.Op == "remote error"
 	timeout := errors.Is(cause, context.DeadlineExceeded) || errors.Is(cause, os.ErrDeadlineExceeded) || isTimeout(cause)
-	// After the first byte of a hop may have left, the outcome is unknown until
-	// that hop's response arrives; completed earlier redirect hops remain completed.
-	unsent := toolcontract.EffectNone
-	if received {
-		unsent = toolcontract.EffectCompleted
-	}
-	afterSend := toolcontract.EffectUnknown
-	if received && (exchange == nil || exchange.RequestsStarted <= exchange.ResponsesReceived) {
-		afterSend = toolcontract.EffectCompleted
-	}
 	switch {
 	case errors.As(cause, &dns):
-		return &curlFailure{code: 6, message: "Could not resolve host: " + dns.Name, certainty: unsent, cause: err}
+		return &curlFailure{code: 6, message: "Could not resolve host: " + dns.Name, certainty: toolcontract.EffectNone}
 	case dial && timeout:
-		return &curlFailure{code: 28, message: "Connection timed out", certainty: unsent, cause: err}
+		return &curlFailure{code: 28, message: "Connection timed out", certainty: toolcontract.EffectNone}
 	case dial:
-		return &curlFailure{code: 7, message: "Failed to connect", certainty: unsent, cause: err}
+		return &curlFailure{code: 7, message: "Failed to connect", certainty: toolcontract.EffectNone}
 	case errors.As(cause, &tlsFault):
-		return &curlFailure{code: 60, message: "SSL certificate problem: " + tlsFault.Reason, certainty: unsent, cause: err}
+		return &curlFailure{code: 60, message: "SSL certificate problem: " + tlsFault.Reason, certainty: toolcontract.EffectNone}
 	case errors.As(cause, &redirect) && redirect.LimitExceeded:
-		return &curlFailure{code: 47, message: "Maximum redirects followed", certainty: afterSend, cause: err}
+		return &curlFailure{code: 47, message: "Maximum redirects followed", certainty: toolcontract.EffectUnknown}
 	case errors.As(cause, &oversized):
-		return &curlFailure{code: 63, message: "Maximum file size exceeded", certainty: toolcontract.EffectCompleted, cause: err}
+		return &curlFailure{code: 63, message: "Maximum file size exceeded", certainty: toolcontract.EffectCompleted}
 	case errors.As(cause, &partial):
-		return &curlFailure{code: 18, message: "Transferred a partial file", certainty: toolcontract.EffectCompleted, cause: err}
+		return &curlFailure{code: 18, message: "Transferred a partial file", certainty: toolcontract.EffectCompleted}
 	case timeout:
-		return &curlFailure{code: 28, message: "Operation timed out", certainty: afterSend, cause: err}
+		return &curlFailure{code: 28, message: "Operation timed out", certainty: toolcontract.EffectUnknown}
 	case alert:
-		return &curlFailure{code: 56, message: "Failure when receiving data from the peer: " + op.Error(), certainty: afterSend, cause: err}
+		return &curlFailure{code: 56, message: "Failure when receiving data from the peer: " + op.Error(), certainty: toolcontract.EffectUnknown}
 	case started && !received:
-		return &curlFailure{code: 52, message: "Empty reply from server", certainty: toolcontract.EffectUnknown, cause: err}
+		return &curlFailure{code: 52, message: "Empty reply from server", certainty: toolcontract.EffectUnknown}
 	case !started:
-		return &curlFailure{code: 7, message: "Failed to connect", certainty: unsent, cause: err}
+		return &curlFailure{code: 7, message: "Failed to connect", certainty: toolcontract.EffectNone}
 	}
-	return &curlFailure{code: 56, message: "Failure when receiving data from the peer", certainty: afterSend, cause: err}
+	return &curlFailure{code: 56, message: "Failure when receiving data from the peer", certainty: toolcontract.EffectUnknown}
 }
 
 func isTimeout(err error) bool {

@@ -33,17 +33,20 @@ func (r *tempRoot) alter(op func(*os.Root) error) error {
 
 func (r *tempRoot) open(rel string, flag int, perm fs.FileMode) (*tempFile, error) {
 	rel = filepath.FromSlash(rel)
+	creates := flag&os.O_CREATE != 0
 	first := flag
-	if flag&os.O_CREATE != 0 {
+	if creates {
 		first |= os.O_EXCL
 	}
-	creates := flag&os.O_CREATE != 0
 	f, err := r.dir.OpenFile(rel, first, perm)
 	if first != flag && errors.Is(err, fs.ErrExist) {
-		// A link to a missing file exists itself, and opening it creates the file.
-		_, serr := r.dir.Stat(rel)
-		creates = errors.Is(serr, fs.ErrNotExist)
-		f, err = r.dir.OpenFile(rel, flag, perm)
+		// Without O_CREATE this open cannot create, whatever other programs do meanwhile.
+		f, err = r.dir.OpenFile(rel, flag&^os.O_CREATE, perm)
+		creates = errors.Is(err, fs.ErrNotExist)
+		if creates {
+			// A link to a missing file exists itself, and opening it creates the file.
+			f, err = r.dir.OpenFile(rel, flag, perm)
+		}
 	}
 	if err != nil {
 		return nil, err

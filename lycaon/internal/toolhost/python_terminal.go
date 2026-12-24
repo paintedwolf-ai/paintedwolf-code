@@ -70,16 +70,15 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 
 // pythonEffects counts what a run changed outside itself: published files,
 // requests that were answered, and its shared temporary folder. An effect is
-// uncertain when its operation failed after it may have taken hold.
+// uncertain when its operation failed after it may have taken hold, or when its
+// record does not say what it did.
 func pythonEffects(resp *portablepython.ToolResponse) (completed, uncertain int) {
 	if receipts := resp.AdmissionEvidence; receipts != nil {
 		for _, request := range receipts.HTTPRecords() {
-			switch request.EffectCertainty {
-			case toolcontract.EffectNone:
-			case toolcontract.EffectAttempted, toolcontract.EffectUnknown:
-				uncertain++
-			case toolcontract.EffectCompleted:
+			if request.EffectCertainty == toolcontract.EffectCompleted {
 				completed++
+			} else if request.EffectCertainty != toolcontract.EffectNone {
+				uncertain++
 			}
 		}
 	}
