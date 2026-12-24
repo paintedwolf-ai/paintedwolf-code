@@ -3,6 +3,7 @@ package workers
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"regexp"
@@ -147,7 +148,7 @@ func (r *recordsReader) runPython(args map[string]any) string {
 	out := coordinatorCalls(r.t, r.h, r.scripts, r.sess.ID, api.ToolCall{ID: uuid.NewString(), Name: "python", Args: args})
 	_, body, _, ok := hostmarker.SplitToolJSONBody(out.Content)
 	var result portablepython.ToolResponse
-	if !ok || json.Unmarshal([]byte(body), &result) != nil || !result.CleanCompletion || result.ExitCode != 0 {
+	if !ok || json.Unmarshal([]byte(body), &result) != nil || !result.CleanCompletion || result.ExitCode != 0 || result.StdoutTruncated {
 		r.t.Fatalf("Python with %v: %s", args, out.Content)
 	}
 	return result.Stdout
@@ -212,22 +213,15 @@ func (r *recordsReader) query(sql string, folder bool) []map[string]any {
 	code := taughtPython.ReplaceAllString(r.python, `${1}"`+database+`"${3}`) + fmt.Sprintf(`
     import json
     cursor = db.execute(%q)
-    names = [c[0] for c in cursor.description]
-    print(json.dumps([dict(zip(names, row)) for row in cursor]))
+    print(json.dumps({"columns": sorted(c[0] for c in cursor.description), "rows": len(cursor.fetchall())}))
 `, sql)
-	var python []map[string]any
-	testutil.FailErr(r.t, "decode Python's rows of "+sql, json.Unmarshal([]byte(r.runPython(map[string]any{"code": code})), &python))
-	if (len(python) == 0) != (len(shell) == 0) || len(shell) > 0 && !slices.Equal(columnsOf(python[0]), columnsOf(shell[0])) {
-		r.t.Errorf("the two routes disagree on %s:\ncommand %v\nPython %v", sql, shell, python)
+	var python struct {
+		Columns []string
+		Rows    int
+	}
+	testutil.FailErr(r.t, "decode what Python read with "+sql, json.Unmarshal([]byte(r.runPython(map[string]any{"code": code})), &python))
+	if (python.Rows == 0) != (len(shell) == 0) || len(shell) > 0 && !slices.Equal(python.Columns, slices.Sorted(maps.Keys(shell[0]))) {
+		r.t.Errorf("the two routes disagree on %s:\ncommand %v\nPython %+v", sql, shell, python)
 	}
 	return shell
-}
-
-func columnsOf(row map[string]any) []string {
-	var names []string
-	for name := range row {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }
