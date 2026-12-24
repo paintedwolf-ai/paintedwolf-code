@@ -30,7 +30,7 @@ func (m *Manager) ReleaseStoppedBranch(ctx context.Context, jobID, root string, 
 			return err
 		}
 		slog.WarnContext(ctx, "a stopped round's files stay in its workspace", "job_id", jobID, "workspace", root, "err", err)
-		return nil
+		return RefuseMountedBranch(root)
 	}
 	if err := RefuseMountedBranch(root); err != nil {
 		return err
