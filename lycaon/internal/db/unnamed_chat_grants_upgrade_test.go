@@ -34,7 +34,7 @@ func TestUpgradeKeepsOnlyChatLeasesTheirCardNamed(t *testing.T) {
 			var want []string
 			for _, lease := range leases {
 				_, err := conn.Exec(`INSERT INTO checkpoints (id, session_id, project_id, kind, status, payload_json, created_at) VALUES (?, ?, ?, 'tool_approval', 'approved', ?, '2026-10-01T00:00:00Z')`,
-					"card-"+lease.id, session, project, fmt.Sprintf(`{"approval_plan":{"subject":{"targets":%s},"options":[]}}`, lease.card))
+					"card-"+lease.id, session, project, fmt.Sprintf(`{"approval_plan":{"id":"plan","action_digest":"a","stage":"pre_spawn","recommended_option_id":"once","subject":{"targets":%s},"options":[{"id":"once","authority":[{"kind":"current_action"}]}]}}`, lease.card))
 				testutil.FailErr(t, "save card", err)
 				_, err = conn.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, ?, ?, ?, '2026-10-01T00:00:00Z')`,
 					session, lease.id, "card-"+lease.id, releasedLeaseDelta(session, lease.id, lease.category, lease.coverage))
