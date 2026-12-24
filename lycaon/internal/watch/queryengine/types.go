@@ -126,6 +126,8 @@ const (
 	TerminalSQLError         TerminalReason = "sql_error"
 	// TerminalSessionStopped is the end that a person's stop of the session gives.
 	TerminalSessionStopped TerminalReason = "session_stopped"
+	// TerminalUnreadable ends a subscription whose stored state does not decode.
+	TerminalUnreadable TerminalReason = "stored_state_unreadable"
 )
 
 // withdrawsFires reports whether a subscription that ends for this reason takes

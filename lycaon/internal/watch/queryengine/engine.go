@@ -130,6 +130,8 @@ type Subscription struct {
 	PendingCausalIDs         map[string]bool
 	HasExternalAdvance       bool
 
+	// Unreadable says why the stored state did not decode.
+	Unreadable error
 	// Undelivered holds fires that could not be offered, oldest first.
 	Undelivered     []DeliveryEnvelope
 	EvaluationCount int64

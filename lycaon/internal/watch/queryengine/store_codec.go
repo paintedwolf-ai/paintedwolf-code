@@ -192,6 +192,8 @@ func prepareEnvelopeForPersistence(ctx context.Context, tx Execer, env DeliveryE
 	return out, nil
 }
 
+// scanSubscriptionRow reads one stored subscription. One whose stored state does
+// not decode is returned with the reason in Unreadable.
 func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	sub := &Subscription{Position: NewPositionVector(), Multiset: RowMultiset{}, Keyed: KeyedMap{}}
 	var modeStr, sinceStr, stateStr, termStr string
@@ -221,80 +223,83 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	sub.Armed = armedInt != 0
 	sub.Route.CatalogVersion = sub.CatalogVersion
 
-	if err := json.Unmarshal([]byte(includedRaw), &sub.Route.IncludedResults); err != nil {
-		return nil, fmt.Errorf("malformed included_results_json for %s: %w", sub.WatchID, err)
-	}
+	sub.Unreadable = func() error {
+		if err := json.Unmarshal([]byte(includedRaw), &sub.Route.IncludedResults); err != nil {
+			return fmt.Errorf("malformed included_results_json for %s: %w", sub.WatchID, err)
+		}
 
-	if err := json.Unmarshal([]byte(paramsRaw), &sub.Request.Params); err != nil {
-		return nil, fmt.Errorf("malformed params_json for %s: %w", sub.WatchID, err)
-	}
-	if err := json.Unmarshal([]byte(attachedRaw), &sub.Request.Attached); err != nil {
-		return nil, fmt.Errorf("malformed attached_json for %s: %w", sub.WatchID, err)
-	}
-	if err := json.Unmarshal([]byte(onRaw), &sub.Request.On); err != nil {
-		return nil, fmt.Errorf("malformed on_json for %s: %w", sub.WatchID, err)
-	}
-	if err := json.Unmarshal([]byte(keysRaw), &sub.Request.Keys); err != nil {
-		return nil, fmt.Errorf("malformed keys_json for %s: %w", sub.WatchID, err)
-	}
-	if expiresRaw != "" {
-		t, err := time.Parse(time.RFC3339Nano, expiresRaw)
+		if err := json.Unmarshal([]byte(paramsRaw), &sub.Request.Params); err != nil {
+			return fmt.Errorf("malformed params_json for %s: %w", sub.WatchID, err)
+		}
+		if err := json.Unmarshal([]byte(attachedRaw), &sub.Request.Attached); err != nil {
+			return fmt.Errorf("malformed attached_json for %s: %w", sub.WatchID, err)
+		}
+		if err := json.Unmarshal([]byte(onRaw), &sub.Request.On); err != nil {
+			return fmt.Errorf("malformed on_json for %s: %w", sub.WatchID, err)
+		}
+		if err := json.Unmarshal([]byte(keysRaw), &sub.Request.Keys); err != nil {
+			return fmt.Errorf("malformed keys_json for %s: %w", sub.WatchID, err)
+		}
+		if expiresRaw != "" {
+			t, err := time.Parse(time.RFC3339Nano, expiresRaw)
+			if err != nil {
+				return fmt.Errorf("malformed expires_at for %s: %w", sub.WatchID, err)
+			}
+			sub.ExpiresAt = t.UTC()
+		}
+		anchor, err := time.Parse(time.RFC3339Nano, anchorRaw)
 		if err != nil {
-			return nil, fmt.Errorf("malformed expires_at for %s: %w", sub.WatchID, err)
+			return fmt.Errorf("malformed anchor_time for %s: %w", sub.WatchID, err)
 		}
-		sub.ExpiresAt = t.UTC()
-	}
-	anchor, err := time.Parse(time.RFC3339Nano, anchorRaw)
-	if err != nil {
-		return nil, fmt.Errorf("malformed anchor_time for %s: %w", sub.WatchID, err)
-	}
-	sub.AnchorTime = anchor.UTC()
+		sub.AnchorTime = anchor.UTC()
 
-	var posList []persistedPositionEntry
-	if err := json.Unmarshal([]byte(posRaw), &posList); err != nil {
-		return nil, fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
-	}
-	for _, pe := range posList {
-		sub.Position.Entries[StoreKey{Database: pe.Database, Store: pe.Store, Table: pe.Table}] = pe.Revision
-	}
-	var msMap map[string]int
-	if err := json.Unmarshal([]byte(msRaw), &msMap); err != nil {
-		return nil, fmt.Errorf("malformed multiset_json for %s: %w", sub.WatchID, err)
-	}
-	for kHex, c := range msMap {
-		b, err := hex.DecodeString(kHex)
-		if err != nil || len(b) != 32 {
-			return nil, fmt.Errorf("malformed multiset hash for %s", sub.WatchID)
+		var posList []persistedPositionEntry
+		if err := json.Unmarshal([]byte(posRaw), &posList); err != nil {
+			return fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
 		}
-		var h [32]byte
-		copy(h[:], b)
-		sub.Multiset[h] = c
-	}
-	var keyedMap map[string]persistedKeyedEntry
-	if err := json.Unmarshal([]byte(keyedRaw), &keyedMap); err != nil {
-		return nil, fmt.Errorf("malformed keyed_json for %s: %w", sub.WatchID, err)
-	}
-	for kHex, ke := range keyedMap {
-		kb, err1 := hex.DecodeString(kHex)
-		rb, err2 := hex.DecodeString(ke.RowHash)
-		if err1 != nil || err2 != nil || len(kb) != 32 || len(rb) != 32 {
-			return nil, fmt.Errorf("malformed keyed hash for %s", sub.WatchID)
+		for _, pe := range posList {
+			sub.Position.Entries[StoreKey{Database: pe.Database, Store: pe.Store, Table: pe.Table}] = pe.Revision
 		}
-		var kh, rh [32]byte
-		copy(kh[:], kb)
-		copy(rh[:], rb)
-		sub.Keyed[kh] = KeyedEntry{RowHash: rh, KeyValues: ke.KeyValues}
-	}
-	if digestHex != "" {
-		b, err := hex.DecodeString(digestHex)
-		if err != nil || len(b) != 32 {
-			return nil, fmt.Errorf("malformed result_digest for %s", sub.WatchID)
+		var msMap map[string]int
+		if err := json.Unmarshal([]byte(msRaw), &msMap); err != nil {
+			return fmt.Errorf("malformed multiset_json for %s: %w", sub.WatchID, err)
 		}
-		copy(sub.ResultDigest[:], b)
-	}
-	if err := json.Unmarshal([]byte(pendingRaw), &sub.PendingOccRows); err != nil {
-		return nil, fmt.Errorf("malformed pending_occ_json for %s: %w", sub.WatchID, err)
-	}
+		for kHex, c := range msMap {
+			b, err := hex.DecodeString(kHex)
+			if err != nil || len(b) != 32 {
+				return fmt.Errorf("malformed multiset hash for %s", sub.WatchID)
+			}
+			var h [32]byte
+			copy(h[:], b)
+			sub.Multiset[h] = c
+		}
+		var keyedMap map[string]persistedKeyedEntry
+		if err := json.Unmarshal([]byte(keyedRaw), &keyedMap); err != nil {
+			return fmt.Errorf("malformed keyed_json for %s: %w", sub.WatchID, err)
+		}
+		for kHex, ke := range keyedMap {
+			kb, err1 := hex.DecodeString(kHex)
+			rb, err2 := hex.DecodeString(ke.RowHash)
+			if err1 != nil || err2 != nil || len(kb) != 32 || len(rb) != 32 {
+				return fmt.Errorf("malformed keyed hash for %s", sub.WatchID)
+			}
+			var kh, rh [32]byte
+			copy(kh[:], kb)
+			copy(rh[:], rb)
+			sub.Keyed[kh] = KeyedEntry{RowHash: rh, KeyValues: ke.KeyValues}
+		}
+		if digestHex != "" {
+			b, err := hex.DecodeString(digestHex)
+			if err != nil || len(b) != 32 {
+				return fmt.Errorf("malformed result_digest for %s", sub.WatchID)
+			}
+			copy(sub.ResultDigest[:], b)
+		}
+		if err := json.Unmarshal([]byte(pendingRaw), &sub.PendingOccRows); err != nil {
+			return fmt.Errorf("malformed pending_occ_json for %s: %w", sub.WatchID, err)
+		}
+		return nil
+	}()
 	return sub, nil
 }
 

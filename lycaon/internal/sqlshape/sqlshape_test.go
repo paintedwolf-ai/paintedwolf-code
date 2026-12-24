@@ -426,3 +426,26 @@ func TestAnalyzeChangeKeysSnapshotScopedAndImmutable(t *testing.T) {
 		t.Fatalf("immutable joined to mutable should be admitted, got %+v", ref)
 	}
 }
+
+// Rows that compare equal in the order may swap at the cut, and a watch would
+// tell of a change that did not happen.
+func TestALimitOverFullSQLNeedsATotalOrder(t *testing.T) {
+	for order, total := range map[string]bool{
+		"ORDER BY state":                   false,
+		"ORDER BY state, id":               true,
+		"ORDER BY 2 DESC NULLS LAST, 1":    true,
+		"ORDER BY STATE, found.id":         true,
+		"ORDER BY state COLLATE NOCASE, 1": false,
+		"ORDER BY state || '', id":         false,
+		"":                                 false,
+	} {
+		_, ref := Analyze(
+			AnalyzeRequest{SQL: "WITH found AS (SELECT id, state FROM scan_findings) SELECT found.id, state FROM found " + order + " LIMIT 5", Mode: ModeChange, On: []Transition{TransitionAdded}},
+			testCatalog(),
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}, {Schema: "main", Relation: "scan_findings", Column: "state"}}},
+		)
+		if (ref == nil) != total || ref != nil && ref.Reason != RefusalUnstableOrder {
+			t.Errorf("%q gives %+v, want total=%t", order, ref, total)
+		}
+	}
+}

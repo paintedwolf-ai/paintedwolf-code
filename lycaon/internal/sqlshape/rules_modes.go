@@ -2,6 +2,7 @@ package sqlshape
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -576,39 +577,94 @@ func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationS
 		}
 	}
 	if req.Mode == ModeChange {
-		hasLimit, hasOrder := scanTopLevelLimitOrder(tokens)
-		out.HasLimit = hasLimit
-		if hasLimit && !hasOrder {
+		top := topLevelTokens(tokens)
+		out.HasLimit = slices.ContainsFunc(top, func(tok Token) bool { return tok.Upper == "LIMIT" })
+		if out.HasLimit && !fullSQLOrderIsTotal(top) {
 			rc.add(Refusal{Reason: RefusalUnstableOrder})
 		}
 	}
 }
 
-func scanTopLevelLimitOrder(tokens []Token) (hasLimit, hasOrder bool) {
+// topLevelTokens leaves out what stands in parentheses, and keeps them.
+func topLevelTokens(tokens []Token) []Token {
+	var top []Token
 	depth := 0
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
+	for _, tok := range tokens {
+		if tok.Raw == ")" {
+			depth--
+		}
+		if depth == 0 {
+			top = append(top, tok)
+		}
 		if tok.Raw == "(" {
 			depth++
-			continue
-		}
-		if tok.Raw == ")" {
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth != 0 || tok.Kind != TokIdent {
-			continue
-		}
-		if tok.Upper == "LIMIT" {
-			hasLimit = true
-		}
-		if tok.Upper == "ORDER" && i+1 < len(tokens) && tokens[i+1].Upper == "BY" {
-			hasOrder = true
 		}
 	}
-	return hasLimit, hasOrder
+	return top
+}
+
+// fullSQLOrderIsTotal reports whether the outer ORDER BY names every column of
+// the result, so that LIMIT always cuts at the same row. A result column counts
+// by its name or its position.
+func fullSQLOrderIsTotal(top []Token) bool {
+	word := func(from int, words ...string) int {
+		i := slices.IndexFunc(top[from:], func(tok Token) bool { return tok.Kind == TokIdent && slices.Contains(words, tok.Upper) })
+		if i < 0 {
+			return len(top)
+		}
+		return from + i
+	}
+	list, order := word(0, "SELECT")+1, word(0, "ORDER")+2
+	if list > len(top) || order > len(top) {
+		return false
+	}
+	ordered := map[string]bool{}
+	for _, term := range splitCommas(top[order:word(order, "LIMIT")]) {
+		for len(term) > 1 && slices.Contains([]string{"ASC", "DESC", "NULLS", "FIRST", "LAST"}, term[len(term)-1].Upper) {
+			term = term[:len(term)-1]
+		}
+		// A collation or an expression can make different values equal.
+		if !slices.ContainsFunc(term, func(tok Token) bool {
+			return tok.Kind != TokIdent && tok.Kind != TokQuotedIdent && tok.Kind != TokInt && tok.Raw != "."
+		}) {
+			ordered[spelled(term)] = true
+		}
+	}
+	if list < len(top) && (top[list].Upper == "DISTINCT" || top[list].Upper == "ALL") {
+		list++
+	}
+	for i, item := range splitCommas(top[list:word(list, "FROM", "UNION", "INTERSECT", "EXCEPT", "ORDER")]) {
+		if len(item) == 0 || item[len(item)-1].Raw == "*" {
+			return false
+		}
+		named := len(item) == 1 || item[len(item)-2].Raw == "." || item[len(item)-2].Upper == "AS"
+		if !ordered[strconv.Itoa(i+1)] && !ordered[spelled(item)] && (!named || !ordered[spelled(item[len(item)-1:])]) {
+			return false
+		}
+	}
+	return true
+}
+
+// spelled writes names and positions the same way whatever their case, their
+// quotes and the space between them.
+func spelled(tokens []Token) string {
+	words := make([]string, len(tokens))
+	for i, tok := range tokens {
+		words[i] = strings.ToLower(tok.Value)
+	}
+	return strings.Join(words, " ")
+}
+
+func splitCommas(tokens []Token) [][]Token {
+	parts := [][]Token{nil}
+	for _, tok := range tokens {
+		if tok.Raw == "," {
+			parts = append(parts, nil)
+			continue
+		}
+		parts[len(parts)-1] = append(parts[len(parts)-1], tok)
+	}
+	return parts
 }
 
 func branchTables(br *SelectBranch) []TableRef {
