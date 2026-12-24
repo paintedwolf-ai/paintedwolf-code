@@ -1,0 +1,41 @@
+spec_version: "1.0"
+id: GIT_PULL_NOTHING_TAKEN
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.git_pull_branch, paintedwolf.git_pull_commands, paintedwolf.git_pull_named_remote, paintedwolf.git_pull_remote, paintedwolf.git_pull_upstream, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "GIT_PULL_NOTHING_TAKEN"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:git_pull_nothing_taken
+message: The fetch finished, but it marked no single branch to pull
+what: '{% if paintedwolf.git_pull_branch %}The fetch finished. {{ paintedwolf.git_pull_branch }} and its files are unchanged.{% else %}The fetch finished. The checked-out commit and its files are unchanged.{% endif %}'
+cause: '{% if paintedwolf.git_pull_commands %}{{ paintedwolf.git_pull_branch }} has several upstream branches.{% else %}{% if paintedwolf.git_pull_named_remote %}The command names the remote {{ paintedwolf.git_pull_named_remote }} without one single branch to take from it.{% else %}{% if paintedwolf.git_pull_branch %}{% if paintedwolf.git_pull_upstream %}{{ paintedwolf.git_pull_upstream }}, the upstream of {{ paintedwolf.git_pull_branch }}, no longer exists on the remote {{ paintedwolf.git_pull_remote }}.{% else %}{{ paintedwolf.git_pull_branch }} has no upstream branch.{% endif %}{% else %}No branch is checked out.{% endif %}{% endif %}{% endif %}'
+why: A pull joins one remote branch to the current branch.
+fix: '{% if paintedwolf.git_pull_commands %}Pull the branches the task needs, one command at a time: {{ paintedwolf.git_pull_commands }}.{% else %}{% if paintedwolf.git_pull_named_remote %}Name the branch: `git pull {{ paintedwolf.git_pull_named_remote }} BRANCH`. `git ls-remote --heads {{ paintedwolf.git_pull_named_remote }}` lists its branches.{% else %}{% if paintedwolf.git_pull_branch %}{% if paintedwolf.git_pull_upstream %}List the branches that exist with `git ls-remote --heads {{ paintedwolf.git_pull_remote }}`. Pull another one only when the task calls for it.{% else %}Name the remote and the branch: `git pull REMOTE BRANCH`. `git remote -v` lists the remotes.{% endif %}{% else %}Switch to the branch that should receive the changes, then pull.{% endif %}{% endif %}{% endif %}'
+instead: Do not repeat the same command
+x-paintedwolf-scenarios:
+  - id: several_upstreams
+    vars:
+      tool: git_pull
+      git_pull_branch: main
+      git_pull_remote: origin
+      git_pull_commands: [git pull origin main, git pull origin next]
+  - id: remote_without_branch
+    vars:
+      tool: git_pull
+      git_pull_branch: main
+      git_pull_named_remote: mirror
+  - id: upstream_missing
+    vars:
+      tool: git_pull
+      git_pull_branch: topic
+      git_pull_remote: origin
+      git_pull_upstream: topic
+  - id: without_upstream
+    vars:
+      tool: git_pull
+      git_pull_branch: topic
+  - id: detached
+    vars:
+      tool: git_pull

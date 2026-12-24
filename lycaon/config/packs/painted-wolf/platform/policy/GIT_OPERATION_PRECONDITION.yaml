@@ -12,7 +12,7 @@ message: Git operation precondition failed
 what: '{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}'
 cause: '{{ paintedwolf.rejection_reason }}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}'
 why: Repository state and reviewed file contents must still match before Git changes them.
-fix: '{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% elif paintedwolf.rejection_reason == "pull_without_upstream" %}The fetch finished and nothing was merged, because the current branch has no upstream. Name the remote and the branch to pull, as in git pull REMOTE BRANCH.{% elif paintedwolf.rejection_reason == "pull_remote_without_branch" %}The fetch finished and nothing was merged, because the command names a remote and no branch to take from it. Name the branch too, as in git pull REMOTE BRANCH.{% elif paintedwolf.rejection_reason == "pull_upstream_missing" %}The fetch finished and nothing was merged, because the upstream of the current branch no longer exists on the remote. List the remote branches with git ls-remote, and name another branch only when the task calls for it.{% elif paintedwolf.rejection_reason == "pull_detached_head" %}The fetch finished and nothing was merged, because no branch is checked out. Switch to the branch that should receive the changes, then pull.{% elif paintedwolf.rejection_reason == "pull_several_branches" %}The fetch finished and nothing was merged, because it marked several branches. Pull them one at a time, as in git pull REMOTE BRANCH.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}'
+fix: '{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}'
 instead: Keep the current repository state until the precondition is resolved.
 x-paintedwolf-scenarios:
   - id: stale
@@ -21,11 +21,6 @@ x-paintedwolf-scenarios:
       profile: coordinator
       reason: repository_changed_during_review
       path: README.md
-  - id: pull_without_upstream
-    vars:
-      tool: git_pull
-      profile: coordinator
-      reason: pull_without_upstream
   - id: worker
     vars:
       tool: git_checkout
