@@ -24,11 +24,11 @@ func TestAPlanRowCarriesItsTurnAndSurface(t *testing.T) {
 	}
 	for i, raw := range rows {
 		var row struct {
-			TurnID    string `json:"turn_id"`
-			SurfaceID string `json:"surface_id"`
+			TurnID     string `json:"turn_id"`
+			ReportTurn bool   `json:"report_turn"`
 		}
 		testutil.FailErr(t, "decode", json.Unmarshal(raw, &row))
-		if row.TurnID != "turn" || row.SurfaceID != "implement_synthesis" {
+		if row.TurnID != "turn" || !row.ReportTurn {
 			t.Errorf("row %d carries %+v", i, row)
 		}
 	}

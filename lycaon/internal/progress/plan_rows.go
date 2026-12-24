@@ -40,10 +40,10 @@ type CheckWrite struct {
 type Writes struct {
 	// TurnID is the turn whose receipts may decide the declared checks.
 	TurnID string
-	// SurfaceID is that turn's surface. It limits what may change.
-	SurfaceID string
-	Items     []ItemWrite
-	Checks    []CheckWrite
+	// ReportTurn says that OnReportTurn holds for that turn.
+	ReportTurn bool
+	Items      []ItemWrite
+	Checks     []CheckWrite
 }
 
 // WriteRefusal is a decision about the item or check that Number names. It is
@@ -213,7 +213,7 @@ func applyWrites(session string, before Snapshot, writes Writes) (plan, []WriteO
 			next.rows[slices.IndexFunc(next.rows, func(r Row) bool { return r.ID == itemID(w.Number) })].skipCheck()
 		}
 	}
-	return next, outcomes, planRefusal(checkPlan(writes.SurfaceID, before.Rows, next))
+	return next, outcomes, planRefusal(checkPlan(writes.ReportTurn, before.Rows, next))
 }
 
 // moves reports whether an update asks for another place.

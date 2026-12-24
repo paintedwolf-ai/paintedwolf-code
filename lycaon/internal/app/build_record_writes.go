@@ -28,10 +28,13 @@ type recordWriter struct {
 // bindRecordWrites makes the record relations writable.
 func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
+	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: b.workerRowPreparer(workers)},
 		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
-		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: b.sessions.Manager.Coordinator.ProgressClosure}},
+		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
+			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
+		}},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
 	writes := toolexecution.RecordWrites{

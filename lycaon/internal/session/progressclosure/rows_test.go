@@ -33,8 +33,13 @@ func (f *ackFixture) commitRows(t *testing.T, op string, requests ...recordrelat
 		"plan":             &planrows.Service{Plans: f.store},
 	}})
 	call := store.Begin("session", "call-"+op, "session")
-	p, err := call.Propose(t.Context(), op, requests, map[string]recordcommits.Preparer{"plan": planrows.Preparer{TurnID: "turn"}})
-	testutil.FailErr(t, "propose", err)
+	p, err := call.Propose(t.Context(), op, requests, map[string]recordcommits.Preparer{
+		"plan": planrows.Preparer{TurnID: "turn"}, "acknowledgements": progressclosure.AcknowledgementPreparer{Closure: f.closure, Database: f.sqlDB},
+	})
+	if err != nil {
+		_, endErr := call.End(t.Context())
+		return recordcommits.Record{}, errors.Join(err, endErr)
+	}
 	record, err := call.Commit(t.Context(), p)
 	_, endErr := call.End(t.Context())
 	return record, errors.Join(err, record.Err(), endErr)

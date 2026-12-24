@@ -8,10 +8,16 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
-// checkPlan refuses a plan that a turn on the surface may not leave, however it
-// was written.
-func checkPlan(surface string, before []Row, next plan) error {
-	if surfacecatalog.ExecutionMode(surface) == surfacecatalog.ExecutionModeWrapup && !onlyCloses(before, next.rows) {
+// OnReportTurn reports whether a turn on the surface writes the final report. It
+// reads the surface catalog, so it is asked before a transaction.
+func OnReportTurn(surface string) bool {
+	return surfacecatalog.ExecutionMode(surface) == surfacecatalog.ExecutionModeWrapup
+}
+
+// checkPlan refuses a plan that a turn may not leave, however it was written.
+// The report turn may only close items.
+func checkPlan(reportTurn bool, before []Row, next plan) error {
+	if reportTurn && !onlyCloses(before, next.rows) {
 		return &MutationRejection{Code: policycode.ProgressSynthesisReconcileOnly, Data: map[string]any{}}
 	}
 	return checkPlanShape(before, next.rows)

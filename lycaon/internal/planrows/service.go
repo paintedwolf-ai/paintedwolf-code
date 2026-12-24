@@ -36,13 +36,13 @@ var (
 type Preparer struct{ TurnID, SurfaceID string }
 
 type prepared struct {
-	TurnID    string `json:"turn_id"`
-	SurfaceID string `json:"surface_id"`
+	TurnID     string `json:"turn_id"`
+	ReportTurn bool   `json:"report_turn,omitempty"`
 }
 
 // Prepare states the turn with each row.
 func (p Preparer) Prepare(_ context.Context, _ recordcommits.Commit, requests []recordrelations.WriteRequest) ([]json.RawMessage, error) {
-	raw, err := json.Marshal(prepared(p))
+	raw, err := json.Marshal(prepared{TurnID: p.TurnID, ReportTurn: progress.OnReportTurn(p.SurfaceID)})
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func decode(requests []recordrelations.WriteRequest) (progress.Writes, error) {
 		if err := json.Unmarshal(r.Prepared, &p); err != nil {
 			return out, fmt.Errorf("%w: %s row %d: %w", recordcommits.ErrPreparedUnreadable, r.Relation, r.Position, err)
 		}
-		out.TurnID, out.SurfaceID = p.TurnID, p.SurfaceID
+		out.TurnID, out.ReportTurn = p.TurnID, p.ReportTurn
 		switch {
 		case r.Relation == recordrelations.Plan && r.Op != recordrelations.RequestDelete:
 			item := itemFrom(id, r.Values)
