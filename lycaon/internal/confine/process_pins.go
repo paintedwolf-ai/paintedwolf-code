@@ -75,14 +75,7 @@ func CaptureProcessInputs(ctx context.Context, path string, paths LaunchPaths, l
 		}
 	}()
 	var err error
-	inputs.cwd, err = paths.OpenCwd(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if inputs.cwd == nil {
-		return nil, fmt.Errorf("cwd authority returned no handle")
-	}
-	inputs.cwdInfo, err = inputs.cwd.Stat()
+	inputs.cwd, inputs.cwdInfo, err = openStartFolder(ctx, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -129,8 +122,13 @@ func (p *ProcessInputs) revalidate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := p.revalidateCwd(ctx); err != nil {
+	cwd, current, err := openStartFolder(ctx, p.paths)
+	if err != nil {
 		return err
+	}
+	_ = cwd.Close()
+	if !os.SameFile(p.cwdInfo, current) {
+		return &StartFolderError{Cause: ErrLaunchIdentityChanged}
 	}
 	file, err := p.paths.OpenExecutable(ctx, p.entry.path)
 	if err != nil {
@@ -139,7 +137,7 @@ func (p *ProcessInputs) revalidate(ctx context.Context) error {
 	if file == nil {
 		return ErrLaunchIdentityChanged
 	}
-	current, err := file.Stat()
+	current, err = file.Stat()
 	_ = file.Close()
 	if err != nil {
 		return err
@@ -150,29 +148,23 @@ func (p *ProcessInputs) revalidate(ctx context.Context) error {
 	return nil
 }
 
-func (p *ProcessInputs) revalidateCwd(ctx context.Context) error {
-	cwd, err := p.paths.OpenCwd(ctx)
-	if ctx.Err() != nil {
-		if cwd != nil {
-			_ = cwd.Close()
+// openStartFolder opens the folder the program starts in under the current authority.
+func openStartFolder(ctx context.Context, paths LaunchPaths) (*os.File, os.FileInfo, error) {
+	cwd, err := paths.OpenCwd(ctx)
+	if err == nil && cwd == nil {
+		return nil, nil, fmt.Errorf("cwd authority returned no handle")
+	}
+	var info os.FileInfo
+	if err == nil {
+		if info, err = cwd.Stat(); err == nil {
+			return cwd, info, nil
 		}
-		return ctx.Err()
+		_ = cwd.Close()
 	}
-	if err != nil {
-		return &StartFolderError{Cause: err}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
 	}
-	if cwd == nil {
-		return ErrLaunchIdentityChanged
-	}
-	current, err := cwd.Stat()
-	_ = cwd.Close()
-	if err != nil {
-		return &StartFolderError{Cause: err}
-	}
-	if !os.SameFile(p.cwdInfo, current) {
-		return &StartFolderError{Cause: ErrLaunchIdentityChanged}
-	}
-	return nil
+	return nil, nil, &StartFolderError{Cause: err}
 }
 
 func (p *ProcessInputs) Close() error {
