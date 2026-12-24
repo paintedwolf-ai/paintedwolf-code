@@ -37,7 +37,7 @@ func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, m
 	if NavigationContentHash(msg.Content) != contentHash {
 		return api.Message{}, ErrNavigationContentChanged
 	}
-	if !reflect.DeepEqual(msg.NavigationRefs, expected) || reflect.DeepEqual(msg.NavigationRefs, refs) {
+	if !sameReferences(msg.NavigationRefs, expected) || reflect.DeepEqual(msg.NavigationRefs, refs) {
 		return msg, nil
 	}
 	msg.NavigationRefs = refs
@@ -69,4 +69,10 @@ func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, m
 	}
 	core.outbox.Notify()
 	return msg, nil
+}
+
+// sameReferences compares what a message refers to. It treats a message without metadata like one whose metadata
+// lists no reference; storing a view makes the second of the first.
+func sameReferences(a, b []api.NavigationReference) bool {
+	return len(a) == 0 && len(b) == 0 || reflect.DeepEqual(a, b)
 }
