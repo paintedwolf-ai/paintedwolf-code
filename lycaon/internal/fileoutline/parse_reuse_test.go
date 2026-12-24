@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -199,7 +200,7 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 			if got.Language != refTags.Language {
 				t.Fatalf("Language = %q, ref = %q", got.Language, refTags.Language)
 			}
-			if !reflect.DeepEqual(got.Definitions, refTags.Definitions) {
+			if !slices.Equal(got.Definitions, refTags.Definitions) {
 				t.Fatalf("Definitions mismatch:\ngot: %+v\nref: %+v", got.Definitions, refTags.Definitions)
 			}
 			if (got.ParseFailure == nil) != (refTags.Failure == nil) {
