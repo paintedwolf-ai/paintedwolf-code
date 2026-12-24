@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,6 +42,7 @@ func TestTranscriptRelationsAnswerThroughSQL(t *testing.T) {
 	}))
 
 	b := &serveBuilder{boards: &boards.Runtime{Recall: recall.NewService(sqlDB, dir)}}
+	b.execution.Host = &toolhost.Runtime{}
 	readers := &recordrelations.Readers{}
 	b.recordReaders().bindTranscript(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{
 		SessionID: "sess-coord", RootSessionID: "sess-coord", ProjectID: testdbseed.DefaultProjectID,
@@ -139,6 +141,7 @@ func TestResultsFollowTheFoldersOfTheirProject(t *testing.T) {
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: shown, Label: shown, Path: filepath.Join(dir, shown)}}},
 	}
 	b := &serveBuilder{boards: &boards.Runtime{Recall: recall.NewService(sqlDB, dir)}}
+	b.execution.Host = &toolhost.Runtime{}
 	readers := &recordrelations.Readers{}
 	b.recordReaders().bindTranscript(ctx, tctx, readers)
 	reach := recordrelations.Reach{Topology: recordaccess.Topology(tctx)}
