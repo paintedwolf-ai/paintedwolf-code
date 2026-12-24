@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -146,7 +147,7 @@ exit "$code"
 		}
 		entry := scancatalog.ScannerEntry{
 			ID: "undeclared", Driver: scancatalog.DriverExternal, Categories: []string{"sast", "security"},
-			Command: []string{"undeclared-" + parser, scancatalog.ArgTokenScanTarget}, OutputParser: parser,
+			Command: []string{"undeclared-" + strings.ReplaceAll(parser, "/", "-"), scancatalog.ArgTokenScanTarget}, OutputParser: parser,
 		}
 		if parser == scanoutput.OutputParserMapJSON {
 			entry.MapperID = "endings"
