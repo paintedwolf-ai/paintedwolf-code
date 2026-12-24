@@ -18075,7 +18075,7 @@ export interface components {
             detail: string;
         };
         /**
-         * @description Where a lease holds. A device lease reaches every project when it names something of the machine or was given without a project, and only its own project otherwise.
+         * @description Where a lease holds. A device lease that names a project holds only there; one without a project holds in every project. Something of the machine is always saved without one.
          * @enum {string}
          */
         ApprovalGrantReach: "chat" | "project" | "every_project";
