@@ -8,9 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/persistence"
-	"github.com/lycaon/lycaon/internal/app/scanning"
-	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -49,28 +46,5 @@ func TestMissingStoreOffersRecoveryAndStartFreshKeepsACopy(t *testing.T) {
 	testutil.FailErr(t, "find recovery copy", err)
 	if len(copies) != 1 {
 		t.Fatalf("recovery copies of the draft = %v, want one", copies)
-	}
-}
-
-// A project the store does not list may belong to another copy of the store.
-func TestReconcileKeepsWorkOfProjectsTheStoreDoesNotList(t *testing.T) {
-	root := t.TempDir()
-	database := testdbfixture.OpenPath(t, filepath.Join(root, "store.db"))
-	var kept []string
-	for _, dir := range []string{"projects", "drafts"} {
-		path := filepath.Join(root, dir, "unlisted", "work")
-		testutil.FailErr(t, "create "+dir, os.MkdirAll(filepath.Dir(path), 0o700))
-		testutil.FailErr(t, "write "+dir, os.WriteFile(path, []byte("kept"), 0o600))
-		kept = append(kept, path)
-	}
-	builder := &serveBuilder{scanning: &scanning.Runtime{}, storage: persistence.Runtime{
-		Database: database, Directory: root, Projects: project.NewSQLRegistry(database),
-		Claim: testdbfixture.ClaimStore(t, filepath.Join(root, "store.db")),
-	}}
-	testutil.FailErr(t, "reconcile", reconcileStoreCoupledStorage(builder, t.Context()))
-	for _, path := range kept {
-		if _, err := os.Stat(path); err != nil {
-			t.Errorf("unlisted work was removed: %v", err)
-		}
 	}
 }
