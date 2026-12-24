@@ -40,9 +40,10 @@ func TestRequestsNameTheDatabasesOfHeldFolders(t *testing.T) {
 	for _, dir := range []string{kept, taken} {
 		testutil.FailErr(t, "create folder", os.Mkdir(dir, 0o755))
 	}
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, kept)
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, t.TempDir())
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, ctx, sess.ID)
+	attachRootOverHTTP(t, h, sess.ProjectID, kept)
 	attached := attachRootOverHTTP(t, h, sess.ProjectID, taken)
 
 	said := map[string]bool{}
