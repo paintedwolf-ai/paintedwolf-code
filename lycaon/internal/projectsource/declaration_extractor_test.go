@@ -122,31 +122,6 @@ func TestMultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		t.Fatalf("1-letter x = %+v, want 1 row in lang/sample.go", oneLetterX.Rows)
 	}
 
-	// Verify session-scoped draft overlay (rename & line insertion) does not leak to another session.
-	draftRes, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
-		ProjectID: "proj-a07",
-		Root:      root,
-		Prefix:    "DraftInserted",
-		Extractor: ext,
-		Drafts: declindex.DeclarationDraftOverlay{
-			"lang/sample.go": []byte("package lang\n\n\n\nfunc DraftInsertedFn() {}\n"),
-		},
-	})
-	testutil.FailErr(t, "draft overlay", err)
-	if len(draftRes.Rows) != 1 || draftRes.Rows[0].Name != "DraftInsertedFn" || draftRes.Rows[0].Line != 5 || !draftRes.Rows[0].FromDraft {
-		t.Fatalf("draft overlay = %+v", draftRes.Rows)
-	}
-	otherSession, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
-		ProjectID: "proj-a07",
-		Root:      root,
-		Prefix:    "DraftInserted",
-		Extractor: ext,
-	})
-	testutil.FailErr(t, "other session", err)
-	if len(otherSession.Rows) != 0 {
-		t.Fatalf("draft leaked to other session: %+v", otherSession.Rows)
-	}
-
 	// A file with a syntax error keeps what was recognised and is not complete.
 	writeDeclFixture(t, rootDir, "lang/broken.go", "package lang\n\nfunc BeforeError() {}\nfunc (\n")
 	brokenRes, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{

@@ -3,10 +3,8 @@ package declindex
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -74,11 +72,6 @@ type DeclarationExtractor interface {
 	ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction
 }
 
-// DeclarationDraftOverlay maps root-relative slash paths to live unsaved
-// document bytes for a single session. Drafts shadow all persisted disk rows
-// for those paths without writing to the shared persistent store.
-type DeclarationDraftOverlay map[string][]byte
-
 // DeclarationRow is one persisted or draft-overlaid source declaration.
 type DeclarationRow struct {
 	Name        string
@@ -88,7 +81,6 @@ type DeclarationRow struct {
 	Line        int // 1-based
 	Ordinal     int
 	RevisionKey string
-	FromDraft   bool
 }
 
 // DeclarationFileError names an admitted file or directory whose declarations
@@ -177,7 +169,7 @@ type CleanIndex interface {
 	Instance() uint64
 	Revision() uint64
 	ValidateCoverage(ctx context.Context) (instance uint64, revision uint64, clean bool)
-	DiscoverFiles(ctx context.Context, subtree string) ([]DiscoveredFile, error)
+	DiscoverFiles(ctx context.Context) ([]DiscoveredFile, error)
 	Close() error
 }
 
@@ -199,29 +191,23 @@ type Host struct {
 
 // Query selects declarations from a root's declaration inventory.
 type Query struct {
-	ProjectID        string
-	RootID           string
-	RootPath         string
-	Scope            Scope
-	SubtreePrefix    string
-	Name             string
-	Prefix           string
-	Subseq           string
-	FoldCase         bool
-	Drafts           DeclarationDraftOverlay
-	Extractor        DeclarationExtractor
-	Admits           func(relPath string) bool
-	AdmitsDir        func(relPath string) bool
-	AdmitsCacheKey   string
-	Boundary         BoundaryFunc
-	OpenCleanIndex   func(ctx context.Context) (CleanIndex, bool)
-	WatchState       func(ctx context.Context) WatchProof
-	MaxFilesPerBatch int
-	MaxFileBytes     int64
-	WarmOnly         bool
-	Limit            int
-	RowBudget        func(rowBytes int64) error
-	BackgroundWarm   bool
+	ProjectID      string
+	RootID         string
+	RootPath       string
+	Scope          Scope
+	Name           string
+	Prefix         string
+	Subseq         string
+	FoldCase       bool
+	Extractor      DeclarationExtractor
+	Admits         func(relPath string) bool
+	Boundary       BoundaryFunc
+	OpenCleanIndex func(ctx context.Context) (CleanIndex, bool)
+	WatchState     func(ctx context.Context) WatchProof
+	MaxFileBytes   int64
+	WarmOnly       bool
+	Limit          int
+	BackgroundWarm bool
 }
 
 // metaRecord holds one row from decl_meta.
@@ -278,11 +264,6 @@ type fileIssue struct {
 	errorMsg string
 }
 
-// DeclarationRowBytes estimates the working-memory footprint of one DeclarationRow.
-func DeclarationRowBytes(r DeclarationRow) int64 {
-	return 96 + int64(len(r.Name)+len(r.FoldKey)+len(r.Kind)+len(r.Path)+len(r.RevisionKey))
-}
-
 // CompareDeclarationOrder compares two declarations by the canonical readtags
 // order: unsigned name bytes, unsigned path bytes, 1-based line, unsigned kind
 // bytes, and parser ordinal.
@@ -324,71 +305,6 @@ func FormatRevisionKey(info os.FileInfo, stamp FileStamp) string {
 // CatalogMetaPrefix formats the (size:mtime:) prefix used by index-discovered files.
 func CatalogMetaPrefix(size int64, modTime time.Time) string {
 	return fmt.Sprintf("%d:%d:", size, modTime.UnixNano())
-}
-
-// PathInSubtree reports whether rel is equal to or nested under subtree.
-func PathInSubtree(rel, subtree string) bool {
-	if subtree == "" || subtree == "." {
-		return true
-	}
-	return rel == subtree || strings.HasPrefix(rel, subtree+"/")
-}
-
-func normalizeRelPath(raw string) string {
-	cleaned := path.Clean(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")))
-	cleaned = strings.TrimPrefix(cleaned, "./")
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-		return ""
-	}
-	return cleaned
-}
-
-func normalizeDir(dir string) string {
-	dir = strings.TrimSpace(filepath.ToSlash(dir))
-	if dir == "" {
-		return "."
-	}
-	if fs.ValidPath(dir) {
-		return dir
-	}
-	return strings.TrimPrefix(path.Clean("/"+dir), "/")
-}
-
-func normalizeDraftOverlay(drafts DeclarationDraftOverlay) map[string][]byte {
-	if len(drafts) == 0 {
-		return nil
-	}
-	out := make(map[string][]byte, len(drafts))
-	for raw, data := range drafts {
-		rel := normalizeRelPath(raw)
-		if rel == "" {
-			continue
-		}
-		out[rel] = data
-	}
-	return out
-}
-
-func matchesFilter(row DeclarationRow, req Query) bool {
-	if req.Name != "" {
-		if req.FoldCase {
-			return row.FoldKey == strings.ToLower(req.Name)
-		}
-		return row.Name == req.Name
-	}
-	if req.Prefix != "" {
-		if req.FoldCase {
-			return strings.HasPrefix(row.FoldKey, strings.ToLower(req.Prefix))
-		}
-		return strings.HasPrefix(row.Name, req.Prefix)
-	}
-	if req.Subseq != "" {
-		if req.FoldCase {
-			return runeSubseqMatch(row.FoldKey, strings.ToLower(req.Subseq))
-		}
-		return runeSubseqMatch(row.Name, req.Subseq)
-	}
-	return true
 }
 
 func appendUniqueReason(reasons []string, reason string) []string {

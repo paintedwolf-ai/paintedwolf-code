@@ -260,25 +260,19 @@ func FileRevisionKey(info os.FileInfo) string {
 
 // DeclarationQuery selects declarations from a root's declaration inventory.
 type DeclarationQuery struct {
-	ProjectID        string
-	Root             Root
-	Scope            FileScope
-	SubtreePrefix    string
-	Name             string
-	Prefix           string
-	Subseq           string
-	FoldCase         bool
-	Drafts           declindex.DeclarationDraftOverlay
-	Extractor        declindex.DeclarationExtractor
-	Admits           func(relPath string) bool
-	AdmitsDir        func(relPath string) bool
-	AdmitsCacheKey   string
-	MaxFilesPerBatch int
-	MaxFileBytes     int64
-	WarmOnly         bool
-	Limit            int
-	RowBudget        func(rowBytes int64) error
-	backgroundWarm   bool
+	ProjectID      string
+	Root           Root
+	Scope          FileScope
+	Name           string
+	Prefix         string
+	Subseq         string
+	FoldCase       bool
+	Extractor      declindex.DeclarationExtractor
+	Admits         func(relPath string) bool
+	MaxFileBytes   int64
+	WarmOnly       bool
+	Limit          int
+	backgroundWarm bool
 }
 
 func toDeclScope(scope FileScope) declindex.Scope {
@@ -376,7 +370,7 @@ func (i *cleanDeclIndex) ValidateCoverage(ctx context.Context) (uint64, uint64, 
 	return p.Instance, p.Revision, true
 }
 
-func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]declindex.DiscoveredFile, error) {
+func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context) ([]declindex.DiscoveredFile, error) {
 	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
 	var out []declindex.DiscoveredFile
 	after := ""
@@ -394,9 +388,6 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 		for _, e := range entries {
 			after = e.Path
 			if e.IsDir || e.IsSymlink {
-				continue
-			}
-			if !declindex.PathInSubtree(e.Path, subtree) {
 				continue
 			}
 			out = append(out, declindex.DiscoveredFile{
@@ -445,21 +436,17 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		capturedIdentity += policy.scope.Identity()
 	}
 	return declindex.Query{
-		ProjectID:      req.ProjectID,
-		RootID:         root.ID,
-		RootPath:       root.Path,
-		Scope:          toDeclScope(req.Scope),
-		SubtreePrefix:  req.SubtreePrefix,
-		Name:           req.Name,
-		Prefix:         req.Prefix,
-		Subseq:         req.Subseq,
-		FoldCase:       req.FoldCase,
-		Drafts:         req.Drafts,
-		Extractor:      req.Extractor,
-		Admits:         req.Admits,
-		AdmitsDir:      req.AdmitsDir,
-		AdmitsCacheKey: req.AdmitsCacheKey,
-		Boundary:       func(dir string) string { return policy.boundaryPath(dir, true) },
+		ProjectID: req.ProjectID,
+		RootID:    root.ID,
+		RootPath:  root.Path,
+		Scope:     toDeclScope(req.Scope),
+		Name:      req.Name,
+		Prefix:    req.Prefix,
+		Subseq:    req.Subseq,
+		FoldCase:  req.FoldCase,
+		Extractor: req.Extractor,
+		Admits:    req.Admits,
+		Boundary:  func(dir string) string { return policy.boundaryPath(dir, true) },
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.
@@ -521,12 +508,10 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 				Valid:          true,
 			}
 		},
-		MaxFilesPerBatch: req.MaxFilesPerBatch,
-		MaxFileBytes:     req.MaxFileBytes,
-		WarmOnly:         req.WarmOnly,
-		Limit:            req.Limit,
-		RowBudget:        req.RowBudget,
-		BackgroundWarm:   req.backgroundWarm,
+		MaxFileBytes:   req.MaxFileBytes,
+		WarmOnly:       req.WarmOnly,
+		Limit:          req.Limit,
+		BackgroundWarm: req.backgroundWarm,
 	}
 }
 
@@ -559,27 +544,6 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	}
 	root := cleaned[0]
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
-}
-
-// QueryWarmDeclarationsWithSummary serves a single-snapshot warm declaration
-// aggregate summary and matching prefix rows when the root is already warm and clean.
-func (c *TreeStores) QueryWarmDeclarationsWithSummary(
-	ctx context.Context,
-	req DeclarationQuery,
-	extFields, lineNumber bool,
-) (declindex.WarmDeclarationPrefixResult, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	if c == nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, nil
-	}
-	cleaned, err := cleanRoots([]Root{req.Root})
-	if err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	root := cleaned[0]
-	return c.declManager().QueryWarmWithSummary(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), extFields, lineNumber)
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {

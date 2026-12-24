@@ -273,18 +273,17 @@ func TestAdmissionAsksTheCallerEveryTimeAndThePolicyOnce(t *testing.T) {
 			}
 			return ""
 		},
-		Admits: func(rel string) bool { leaves[rel]++; return true },
-		// "ok" is allowed once and then revoked; "denied" never is.
-		AdmitsDir: func(dir string) bool { return dir != "denied" && leaves["ok/a.go"] == 0 },
+		// The caller allows one file and then revokes.
+		Admits: func(rel string) bool { leaves[rel]++; return len(leaves) == 1 },
 	})
-	paths := []string{"vendor/v.go", "denied/s.go", "ok/a.go", "ok/b.go"}
-	for i, want := range []bool{false, false, true, false} {
+	paths := []string{"vendor/v.go", "ok/a.go", "ok/b.go"}
+	for i, want := range []bool{false, true, false} {
 		if got := admit.file(paths[i]); got != want {
 			t.Fatalf("file(%s) = %t, want %t", paths[i], got, want)
 		}
 	}
-	if len(leaves) != 1 {
-		t.Fatalf("files below a denied directory reached the caller: %v", leaves)
+	if len(leaves) != 2 {
+		t.Fatalf("the caller was asked about %v, want both files inside the boundary", leaves)
 	}
 	if asked["ok"] != 1 || asked["."] != 1 {
 		t.Fatalf("policy asked %v, want once for each directory", asked)
@@ -438,7 +437,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	}
 }
 
-func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *testing.T) {
+func TestFinalizeResultReportsUncoveredOnConcurrentRemoval(t *testing.T) {
 	ctx := t.Context()
 	rootDir := t.TempDir()
 	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(rootDir, "a.go"), []byte("DECL Alpha\n"), 0o644))
@@ -454,7 +453,6 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	testutil.FailErr(t, "ensureParserVersion", err)
 
 	// Publish only a.go; simulate b.go missing due to concurrent tombstone/removal.
-	// Also pass two extra drafts outside admittedSet so len(draftPaths) cannot mask missing b.go.
 	gen := store.nextGeneration()
 	rev, _, err := applyUpdates(ctx, db, "v1", gen, []fileUpdate{{
 		path:        "a.go",
@@ -468,24 +466,16 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	testutil.FailErr(t, "publish a.go", err)
 
 	admittedSet := map[string]struct{}{"a.go": {}, "b.go": {}}
-	extraDrafts := map[string][]byte{
-		"outside/d1.go": []byte("DECL D1\n"),
-		"outside/d2.go": []byte("DECL D2\n"),
-	}
-	draftPaths := map[string]struct{}{
-		"outside/d1.go": {},
-		"outside/d2.go": {},
-	}
 	res, err := finalizeResult(
 		ctx, db, store,
 		Query{Extractor: &testVersionedExtractor{version: "v1"}},
 		&testVersionedExtractor{version: "v1"},
-		"v1", reconciled{revision: rev, scanned: 1}, 2, ".", extraDrafts, draftPaths, admittedSet,
+		"v1", reconciled{revision: rev, scanned: 1}, 2, admittedSet,
 		nil, false, mgr.admission(Query{}),
 	)
 	testutil.FailErr(t, "finalizeResult", err)
 	if !res.Incomplete {
-		t.Fatalf("expected Incomplete=true when b.go is missing from decl_files despite extra drafts outside admittedSet, got %+v", res)
+		t.Fatalf("expected Incomplete=true when b.go is missing from decl_files, got %+v", res)
 	}
 	foundUncovered := false
 	for _, reason := range res.IncompleteReasons {
@@ -566,10 +556,10 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 
 func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
 	rootDir := t.TempDir()
-	const totalFiles = 20
+	const totalFiles = 600
 	for i := range totalFiles {
-		name := fmt.Sprintf("f%02d.go", i)
-		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(rootDir, name), []byte(fmt.Sprintf("DECL function PipeSym%02d\n", i)), 0o644))
+		name := fmt.Sprintf("f%03d.go", i)
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(rootDir, name), []byte(fmt.Sprintf("DECL function PipeSym%03d\n", i)), 0o644))
 	}
 
 	mgr := newTestManager(t)
@@ -580,20 +570,18 @@ func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
 	ext := &testCancelExtractor{
 		version: "v1",
 		onExtract: func(path string) {
-			if seen.Add(1) == 8 {
+			if seen.Add(1) == 540 {
 				cancel()
 			}
 		},
 	}
 
-	// MaxFilesPerBatch=4 with 20 files exercises the 1-deep pipelined path
-	// (beforePublish == nil, !backgroundWarm, len(stale) > batchSize).
+	// More files than one batch commit in a pipeline.
 	_, err := mgr.Enumerate(ctx, "k-pipe-cancel", Query{
-		ProjectID:        "p",
-		RootID:           "r",
-		RootPath:         rootDir,
-		Extractor:        ext,
-		MaxFilesPerBatch: 4,
+		ProjectID: "p",
+		RootID:    "r",
+		RootPath:  rootDir,
+		Extractor: ext,
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Enumerate err = %v, want context.Canceled", err)
@@ -601,11 +589,10 @@ func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
 
 	// Follow-up Enumerate on a fresh context must reuse completed persisted files.
 	res, err := mgr.Enumerate(t.Context(), "k-pipe-cancel", Query{
-		ProjectID:        "p",
-		RootID:           "r",
-		RootPath:         rootDir,
-		Extractor:        &testVersionedExtractor{version: "v1"},
-		MaxFilesPerBatch: 4,
+		ProjectID: "p",
+		RootID:    "r",
+		RootPath:  rootDir,
+		Extractor: &testVersionedExtractor{version: "v1"},
 	})
 	testutil.FailErr(t, "follow-up Enumerate", err)
 	if len(res.Rows) != totalFiles {

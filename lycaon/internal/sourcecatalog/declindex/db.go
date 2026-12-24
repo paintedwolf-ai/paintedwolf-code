@@ -530,11 +530,6 @@ func queryPersisted(ctx context.Context, q queryer, req Query, keep func(relPath
 		if !keep(r.Path) {
 			continue
 		}
-		if req.RowBudget != nil {
-			if err := req.RowBudget(DeclarationRowBytes(r)); err != nil {
-				return nil, examined, subseqSteps, err
-			}
-		}
 		out = append(out, r)
 	}
 	return out, examined, subseqSteps, rows.Err()

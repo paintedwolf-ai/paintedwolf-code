@@ -17,14 +17,13 @@ type admission struct {
 	pathAllowed func(string, Scope) bool
 	boundary    BoundaryFunc
 	admits      func(string) bool
-	admitsDir   func(string) bool
 	bounded     map[string]bool
 }
 
 func (m *Manager) admission(req Query) admission {
 	return admission{
 		scope: req.Scope, pathAllowed: m.pathAllowed, boundary: req.Boundary,
-		admits: req.Admits, admitsDir: req.AdmitsDir, bounded: make(map[string]bool),
+		admits: req.Admits, bounded: make(map[string]bool),
 	}
 }
 
@@ -36,7 +35,7 @@ func (a admission) fresh() admission {
 
 // policy leaves out the caller's callbacks.
 func (a admission) policy() admission {
-	a.admits, a.admitsDir = nil, nil
+	a.admits = nil
 	return a
 }
 
@@ -64,7 +63,7 @@ func (a admission) ancestors(rel string) bool {
 }
 
 func (a admission) oneDirectory(dir string) bool {
-	return a.pathAllowed(dir, a.scope) && a.inBounds(dir) && (a.admitsDir == nil || a.admitsDir(dir))
+	return a.pathAllowed(dir, a.scope) && a.inBounds(dir)
 }
 
 func (a admission) directory(rel string) bool {
@@ -83,18 +82,10 @@ func discoverFilesFromRoot(
 	ctx context.Context,
 	osRoot *os.Root,
 	admit admission,
-	subtree string,
 	stampOf func(os.FileInfo) FileStamp,
 	skipRegularLstat bool,
 ) ([]DiscoveredFile, []DeclarationFileError, bool, []string, bool, error) {
-	startRel := "."
-	if subtree != "" && subtree != "." {
-		startRel = subtree
-		if !admit.directory(startRel) && !admit.file(startRel) {
-			return nil, nil, false, nil, false, nil
-		}
-	}
-	info, err := osRoot.Lstat(filepath.FromSlash(startRel))
+	info, err := osRoot.Lstat(".")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, false, nil, false, nil
@@ -103,25 +94,9 @@ func discoverFilesFromRoot(
 		if errors.Is(err, os.ErrPermission) {
 			reason = "permission_denied"
 		}
-		return nil, []DeclarationFileError{{Path: startRel, State: DeclarationStateError, Error: failureText(err)}}, true, []string{reason}, false, nil
+		return nil, []DeclarationFileError{{Path: ".", State: DeclarationStateError, Error: failureText(err)}}, true, []string{reason}, false, nil
 	}
-	if !info.IsDir() {
-		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-			rel := normalizeRelPath(startRel)
-			if rel != "" && admit.file(rel) {
-				return []DiscoveredFile{{
-					Path:        rel,
-					RevisionKey: FormatRevisionKey(info, stampOf(info)),
-					Size:        info.Size(),
-				}}, nil, false, nil, false, nil
-			}
-		}
-		return nil, nil, false, nil, false, nil
-	}
-	if startRel != "." && !admit.directory(startRel) {
-		return nil, nil, false, nil, false, nil
-	}
-	if startRel == "." && !admit.inBounds(".") {
+	if !info.IsDir() || !admit.inBounds(".") {
 		return nil, nil, false, nil, false, nil
 	}
 
@@ -131,7 +106,7 @@ func discoverFilesFromRoot(
 		incomplete      bool
 		reasons         []string
 		skippedByAdmits bool
-		stack           = []string{startRel}
+		stack           = []string{"."}
 		policy          = admit.policy()
 	)
 	for len(stack) > 0 {
