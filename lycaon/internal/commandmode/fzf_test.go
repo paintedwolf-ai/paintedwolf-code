@@ -1,13 +1,13 @@
 package commandmode_test
 
 import (
-	"cmp"
 	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -111,26 +111,34 @@ func TestFzfClassifierUncertaintyPrecedenceAndEffects(t *testing.T) {
 	}
 }
 
-// Every option the pinned fzf knows is one the catalog declares, or is refused
-// by name from the arguments, FZF_DEFAULT_OPTS and the option file alike.
+// Every option the reference was recorded with is one the catalog declares, or
+// is refused by name from the arguments, FZF_DEFAULT_OPTS and the option file
+// alike.
 func TestFzfOptionsAreDeclaredOrRefusedByName(t *testing.T) {
-	pinned, err := programtest.LoadFzfInventory()
-	testutil.FailErr(t, "load the options of the pinned fzf", err)
+	suite, err := programtest.LoadUpstreamOracles()
+	testutil.FailErr(t, "load recorded argvs", err)
 	spec, err := toolcontract.CatalogCommand("fzf")
 	testutil.FailErr(t, "load the fzf declaration", err)
 	declared := toolcontract.CommandSpellings(spec)
-	values := map[string]string{"--bench": "1s"}
 	refused := map[string]bool{}
-	for _, flag := range pinned.Flags {
-		for _, option := range flag.Spellings {
-			if slices.Contains(declared, option) {
+	for _, recorded := range suite.Oracles {
+		if recorded.Command != "fzf" {
+			continue
+		}
+		parsed, err := fzf.ParseHostOptions(recorded.Argv, nil, nil, false)
+		if err != nil {
+			continue
+		}
+		for _, read := range parsed.Words {
+			option := read.Name
+			if !strings.HasPrefix(option, "--") {
+				option = option[:2]
+			}
+			if option == "--" || refused[option] || slices.Contains(declared, option) {
 				continue
 			}
 			refused[option] = true
-			words := []string{"-f", "a", option}
-			if flag.ArgKind != "none" {
-				words = append(words, cmp.Or(values[option], "value"))
-			}
+			words := []string{"-f", "a", recorded.Argv[read.Index]}
 			line := strings.Join(words, " ")
 			for source, classify := range map[string]func() (commandmode.FzfClassification, error){
 				"arguments": func() (commandmode.FzfClassification, error) {
