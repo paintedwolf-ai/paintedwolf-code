@@ -120,6 +120,8 @@ func databaseGap(ctx context.Context, f *workspace.Frame, e workspace.Entry, cau
 		return e, gapReason(cause), true, ctx.Err()
 	case errors.Is(access, workspace.ErrMoving):
 		return e, wire.DatabaseGapBusy, true, nil
+	case errors.Is(access, workspace.ErrFolderUnread):
+		return e, gapReason(access), true, nil
 	case !withoutDatabase(access):
 		return e, "", false, access
 	}
@@ -364,7 +366,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 			return out, err
 		}
 		if out.Plan, err = reviewer.sourcePlan(ctx, item); err != nil {
-			return out, err
+			return out, workspace.Unconfirmed(err)
 		}
 	case workspace.ActionInspect:
 		item, err := reviews.Inspect(ctx, req.ProposalID, req.Digest)
@@ -390,11 +392,11 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 			return s.enterDatabaseReview(ctx, sess, profile, tc, origin, f, entry, dir, paths)
 		}
 		item, err := reviews.Decide(ctx, req.ProposalID, req.Digest, action == workspace.ActionApply, revisions.PublishDatabaseChanges(tc, entry, enter))
-		if err != nil && item.State != workspace.ReviewPartial && item.State != workspace.ReviewFailed {
+		if err != nil {
 			return out, err
 		}
 		if out.Plan, err = reviewer.sourcePlan(ctx, item); err != nil {
-			return out, err
+			return out, workspace.Unconfirmed(err)
 		}
 	default:
 		return out, fmt.Errorf("%w: a source proposal takes no %s", workspace.ErrUnavailable, action)

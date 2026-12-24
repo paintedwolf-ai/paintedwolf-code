@@ -87,6 +87,9 @@ func (r *Reviews) reviewed(ctx context.Context, id, digest string) (Review, erro
 	return item, nil
 }
 
+// Decide returns a proposal only in a state that is saved, with what publishing
+// said as its reason. An error means that no decision is saved, or that one may
+// be saved after files changed.
 func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, publish Publish) (Review, error) {
 	if r.propose == nil || id == "" || digest == "" {
 		return Review{}, ErrUnavailable
@@ -113,7 +116,7 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 			return Review{}, ErrStale
 		}
 		item.State = ReviewCanceled
-		return item, r.save(ctx, item, ReviewReady)
+		return r.saved(ctx, item)
 	}
 	if item.State == ReviewApplied || item.State == ReviewPartial || item.State == ReviewFailed {
 		return item, nil
@@ -131,7 +134,7 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	}
 	if err != nil {
 		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
-		return item, errors.Join(ErrStale, r.save(ctx, item, ReviewReady))
+		return r.saved(ctx, item)
 	}
 	item.State = ReviewApplying
 	if err := r.save(ctx, item, ReviewReady); err != nil {
@@ -166,11 +169,21 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	saveErr := r.save(cleanup, item, ReviewApplying)
-	if committed > 0 || uncertain {
-		saveErr = Unconfirmed(saveErr)
+	switch err := r.save(cleanup, item, ReviewApplying); {
+	case err != nil && (committed > 0 || uncertain):
+		return Review{}, Unconfirmed(errors.Join(pubErr, err))
+	case err != nil || item.State == ReviewReady:
+		return Review{}, errors.Join(pubErr, err)
 	}
-	return item, errors.Join(pubErr, saveErr)
+	return item, nil
+}
+
+// saved ends a ready proposal and returns it once its new state is kept.
+func (r *Reviews) saved(ctx context.Context, item Review) (Review, error) {
+	if err := r.save(ctx, item, ReviewReady); err != nil {
+		return Review{}, err
+	}
+	return item, nil
 }
 
 // current derives the proposal again. ErrSourceChanged means that the source
