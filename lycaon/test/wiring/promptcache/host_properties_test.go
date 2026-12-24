@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -101,11 +102,14 @@ type hostSend struct {
 	boot    int
 	session string
 	layout  sentLayout
+	// work is the store work of the process when the send arrived.
+	work db.Work
 }
 
 // hostSendLedger records every session send of a host matrix cell so the
-// generation (P3) and append-only (P4) properties are judged from the host's
-// recorded layouts and receipts, with no predicted numbers.
+// generation (P3), append-only (P4) and steady-work (P5) properties are judged
+// from the host's recorded layouts, receipts and counts, with no predicted
+// numbers.
 type hostSendLedger struct {
 	layouts sync.Map
 	route   string
@@ -166,7 +170,7 @@ func (l *hostSendLedger) observe(_ context.Context, prod modelcall.SessionProduc
 			break
 		}
 	}
-	l.sends = append(l.sends, hostSend{boot: boot, session: sessID, layout: layout})
+	l.sends = append(l.sends, hostSend{boot: boot, session: sessID, layout: layout, work: db.ProcessWork()})
 	return &hostSendFacts{Layout: &layout}
 }
 
@@ -176,7 +180,7 @@ func (l *hostSendLedger) fail(format string, args ...any) {
 	l.errs = append(l.errs, fmt.Sprintf(format, args...))
 }
 
-// check asserts the adoption and append-only properties over every session
+// check asserts the adoption, append-only and work properties over every session
 // the cell sent for.
 func (l *hostSendLedger) check(t *testing.T, cellID string) {
 	t.Helper()
@@ -197,6 +201,7 @@ func (l *hostSendLedger) check(t *testing.T, cellID string) {
 		sends := bySession[sessID]
 		checkGenerations(t, cellID, sessID, sends)
 		checkAppendOnly(t, cellID, sessID, sends)
+		checkSteadyWork(t, cellID, sessID, sends)
 	}
 }
 
@@ -224,6 +229,48 @@ func checkAppendOnly(t *testing.T, cellID, sessID string, sends []hostSend) {
 			t.Errorf("%s session %s: send %d: %v (change %q, receipts %s)", cellID, sessID, i, err, cur.layout.Change, receiptKinds(cur.layout.Receipts))
 		}
 	}
+}
+
+// steadyWorkSteps is the shortest run of steps whose growth is told apart from
+// the difference between one step and another.
+const steadyWorkSteps = 20
+
+// checkSteadyWork is P5: a step of a long chat costs the store what the same
+// step cost early in it. A lookup repeated for every message shows as at least
+// one more statement for each step the chat is longer, and every further
+// reading of the whole chat as one more row for each row a step added.
+func checkSteadyWork(t *testing.T, cellID, sessID string, sends []hostSend) {
+	t.Helper()
+	for len(sends) > 0 {
+		n := 1
+		for n < len(sends) && sends[n].boot == sends[0].boot && sends[n].layout.Generation == sends[0].layout.Generation {
+			n++
+		}
+		if n > steadyWorkSteps {
+			statements := workGrowth(sends[:n], func(w db.Work) int64 { return w.Statements })
+			rows := workGrowth(sends[:n], func(w db.Work) int64 { return w.RowsReturned })
+			t.Logf("MEASURE %s session %s: %d sends statements %.2f rows %.2f per step", cellID, sessID, n, statements, rows)
+			if statements >= 1 {
+				t.Errorf("%s session %s: over %d sends each step runs %.2f more statements than the one before", cellID, sessID, n, statements)
+			}
+		}
+		sends = sends[n:]
+	}
+}
+
+// workGrowth is how much more a step counts for each step the chat is longer,
+// from the median step of the first and of the last third.
+func workGrowth(sends []hostSend, count func(db.Work) int64) float64 {
+	steps := make([]int64, len(sends)-1)
+	for i := range steps {
+		steps[i] = count(sends[i+1].work) - count(sends[i].work)
+	}
+	third := len(steps) / 3
+	median := func(part []int64) int64 {
+		part = slices.Sorted(slices.Values(part))
+		return part[len(part)/2]
+	}
+	return float64(median(steps[len(steps)-third:])-median(steps[:third])) / float64(len(steps)-third)
 }
 
 func validateAppendOnly(previous, current sentLayout) error {

@@ -49,11 +49,12 @@ type EvalContext struct {
 	conditions.EvalContext
 
 	OverlayRootPaths []string
-	// ProjectSettingsApply admits project rules; the zero value is closed.
-	ProjectSettingsApply bool
-	PlanProgress         guidance.PlanProgress
+	PlanProgress     guidance.PlanProgress
 	PostureRules     []string
 	ManifestRules    []string
+
+	// ProjectSettingsApply admits project rules; the zero value is closed.
+	ProjectSettingsApply bool
 }
 
 // RuleOutcome is the result of evaluating ordered rules.

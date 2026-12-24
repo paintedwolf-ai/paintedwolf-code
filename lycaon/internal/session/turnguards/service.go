@@ -101,7 +101,7 @@ type Service struct {
 	repoProvider        repoinfo.Provider
 	toolLister          tools.ToolProfileLister
 	rules               toolpolicy.RuleEvaluator
-	projectSettingsApply func(ctx context.Context, projectID string) bool
+	projectRulesApply   func(ctx context.Context, projectID string) bool
 	Profiles            *profiles.Service
 	Limits              *sessionlimits.Service
 	toolRejectFormatter *guidance.ToolRejectFormatter
@@ -163,8 +163,8 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 }
 
 // SetRules installs the rule engine and the gate on a project's own rules.
-func (m *Service) SetRules(rules toolpolicy.RuleEvaluator, projectSettingsApply func(ctx context.Context, projectID string) bool) {
-	m.rules, m.projectSettingsApply = rules, projectSettingsApply
+func (m *Service) SetRules(rules toolpolicy.RuleEvaluator, projectRulesApply func(ctx context.Context, projectID string) bool) {
+	m.rules, m.projectRulesApply = rules, projectRulesApply
 }
 
 func (m *Service) SetRejects(formatter *guidance.StaticRejectFormatter, toolFormatter *guidance.ToolRejectFormatter) {

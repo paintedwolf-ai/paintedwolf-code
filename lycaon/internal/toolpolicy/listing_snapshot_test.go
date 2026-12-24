@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -66,6 +67,45 @@ func TestListingCapturesFactsOnceAndInvocationReadsAgain(t *testing.T) {
 	eng.ListForPrompt(t.Context(), sess, "coordinator")
 	if captures != 3 {
 		t.Fatalf("second listing reused capture: %d", captures)
+	}
+}
+
+// A tool list asks each host lookup the same number of times however many tools
+// it holds. Every lookup the engine depends on is counted, so one added later is
+// held to this too; the pre-invocation guard judges each tool by design.
+func TestListingLookupsDoNotCountTools(t *testing.T) {
+	lookups := func(size int) map[string]int {
+		counts := map[string]int{}
+		deps := EngineDeps{Rules: staticRuleEvaluator{}}
+		fields := reflect.ValueOf(&deps).Elem()
+		for i := range fields.NumField() {
+			name, field := fields.Type().Field(i).Name, fields.Field(i)
+			if field.Kind() != reflect.Func || name == "PreInvoke" {
+				continue
+			}
+			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+				counts[name]++
+				out := make([]reflect.Value, field.Type().NumOut())
+				for i := range out {
+					out[i] = reflect.Zero(field.Type().Out(i))
+				}
+				return out
+			}))
+		}
+		metas := make([]tools.ToolMeta, size)
+		for i := range metas {
+			metas[i].Name = "tool_" + strconv.Itoa(i)
+		}
+		deps.ToolLister = listInvoker{metas: metas}
+		sess := &api.Session{ID: "session", ProjectID: "project", Posture: api.SessionPostureBuild}
+		if listed := NewEngine(deps).ListForPrompt(t.Context(), sess, "coordinator"); len(listed) != size {
+			t.Fatalf("listed %d of %d tools", len(listed), size)
+		}
+		return counts
+	}
+	one, many := lookups(1), lookups(200)
+	if one["ProjectSettingsApply"] == 0 || !reflect.DeepEqual(one, many) {
+		t.Fatalf("lookups for one tool %v, for 200 tools %v", one, many)
 	}
 }
 

@@ -15,14 +15,15 @@ import (
 
 // policyFacts lives for one listing or invocation, never across requests.
 type policyFacts struct {
-	workflow     WorkflowSnapshot
-	postureRules []string
-	// projectSettingsApply is read for each listing or invocation, so a trust
-	// change holds from the next one even within a turn.
-	projectSettingsApply bool
+	workflow         WorkflowSnapshot
+	postureRules     []string
 	projectRootCount int
 	overlayRootPaths []string
 	planProgress     guidance.PlanProgress
+
+	// projectSettingsApply is read for each listing or invocation, so a trust
+	// change holds from the next one even within a turn.
+	projectSettingsApply bool
 }
 
 // BuildEvalContext assembles fresh rule facts for one tool invocation.

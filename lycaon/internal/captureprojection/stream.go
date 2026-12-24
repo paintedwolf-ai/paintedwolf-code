@@ -22,11 +22,11 @@ type StreamOptions struct {
 // StreamMetadata describes actual transferred bytes, including a terminal prefix.
 // Complete is true only after EOF, an unchanged generation and settled exceptions.
 type StreamMetadata struct {
-	RawBytes, EmittedBytes                 int64
-	RawSHA256, EmittedSHA256               string
-	Redacted, Complete                     bool
-	CatalogVersion                         string
-	ManagedGeneration                      uint64
+	RawBytes, EmittedBytes   int64
+	RawSHA256, EmittedSHA256 string
+	Redacted, Complete       bool
+	CatalogVersion           string
+	ManagedGeneration        uint64
 }
 
 // ScreenStream emits only screened bytes. The source must honor its own context
