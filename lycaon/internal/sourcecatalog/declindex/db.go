@@ -431,11 +431,6 @@ func distinctRunes(s string, maxCount int) []rune {
 	return out
 }
 
-func runeSubseqMatch(haystack, needle string) bool {
-	ok, _ := runeSubseqMatchSteps(haystack, needle)
-	return ok
-}
-
 func runeSubseqMatchSteps(haystack, needle string) (bool, int64) {
 	if needle == "" {
 		return true, 0
