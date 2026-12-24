@@ -39,13 +39,16 @@ type WakeHintEntry struct {
 
 // WakeWorkRow is one durable row in watch_wake_work awaiting scheduler drain.
 type WakeWorkRow struct {
-	ID             int64
-	Store          string
-	Table          string
-	Revision       int64
-	AdvanceKind    string
-	CausalWatchIDs []string
-	CreatedAt      string
+	ID       int64
+	Store    string
+	Table    string
+	Revision int64
+	// ProjectID and Folder limit the change to one project, or to those that
+	// hold a folder. Both are empty for a change that every project may see.
+	ProjectID, Folder string
+	AdvanceKind       string
+	CausalWatchIDs    []string
+	CreatedAt         string
 }
 
 type causalAncestryKey struct{}
@@ -201,6 +204,9 @@ func (c *workConn) flushWatchedRevisions(ctx context.Context, causalIDs []string
 	c.flushing = true
 	defer func() { c.flushing = false }()
 
+	if err := c.checkPlaceColumns(ctx); err != nil {
+		return nil, fmt.Errorf("find place columns: %w", err)
+	}
 	hints := make([]WakeHintEntry, 0, len(tables))
 	for _, tbl := range tables {
 		_, err := c.inner.ExecContext(ctx, `
@@ -230,18 +236,26 @@ ON CONFLICT(table_name) DO UPDATE SET revision = revision + 1, updated_at = excl
 		}
 		_ = rows.Close()
 
-		_, err = c.inner.ExecContext(ctx, `
-INSERT INTO watch_wake_work (store, table_name, revision, advance_kind, causal_watch_ids_json, created_at)
-VALUES (?1, ?2, ?3, 'data', ?4, ?5)`,
-			[]driver.NamedValue{
-				{Ordinal: 1, Value: c.revTracker.storeName},
-				{Ordinal: 2, Value: tbl},
-				{Ordinal: 3, Value: rev},
-				{Ordinal: 4, Value: causalJSON},
-				{Ordinal: 5, Value: now},
-			})
+		places, err := c.placesOf(ctx, tbl)
 		if err != nil {
-			return nil, fmt.Errorf("insert watch_wake_work for %s: %w", tbl, err)
+			return nil, err
+		}
+		for _, place := range places {
+			_, err = c.inner.ExecContext(ctx, `
+INSERT INTO watch_wake_work (store, table_name, revision, project_id, folder, advance_kind, causal_watch_ids_json, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, 'data', ?6, ?7)`,
+				[]driver.NamedValue{
+					{Ordinal: 1, Value: c.revTracker.storeName},
+					{Ordinal: 2, Value: tbl},
+					{Ordinal: 3, Value: rev},
+					{Ordinal: 4, Value: place.project},
+					{Ordinal: 5, Value: place.folder},
+					{Ordinal: 6, Value: causalJSON},
+					{Ordinal: 7, Value: now},
+				})
+			if err != nil {
+				return nil, fmt.Errorf("insert watch_wake_work for %s: %w", tbl, err)
+			}
 		}
 		hints = append(hints, WakeHintEntry{
 			Store:    c.revTracker.storeName,
@@ -282,7 +296,7 @@ func DrainWakeWork(ctx context.Context, tx *sql.Tx, limit int) ([]WakeWorkRow, e
 		limit = 512
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, store, table_name, revision, advance_kind, causal_watch_ids_json, created_at
+SELECT id, store, table_name, revision, project_id, folder, advance_kind, causal_watch_ids_json, created_at
 FROM watch_wake_work
 ORDER BY id ASC
 LIMIT ?`, limit)
@@ -296,7 +310,7 @@ LIMIT ?`, limit)
 	for rows.Next() {
 		var r WakeWorkRow
 		var causalRaw string
-		if err := rows.Scan(&r.ID, &r.Store, &r.Table, &r.Revision, &r.AdvanceKind, &causalRaw, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Store, &r.Table, &r.Revision, &r.ProjectID, &r.Folder, &r.AdvanceKind, &causalRaw, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		if causalRaw != "" && causalRaw != "[]" {

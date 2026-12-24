@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sqlshape"
@@ -160,6 +161,67 @@ func (p *watchQueryPump) scopes(ctx context.Context, event wire.EventEnvelope) [
 		return []observedStore{{}}
 	}
 	return scopesOfChange(place, projects)
+}
+
+// byProject turns each row that names a folder into one for every project that
+// can see a change there. A folder whose projects are not known reaches all.
+func (p *watchQueryPump) byProject(ctx context.Context, rows []db.WakeWorkRow) []db.WakeWorkRow {
+	if p.projects == nil || !slices.ContainsFunc(rows, func(row db.WakeWorkRow) bool { return row.Folder != "" }) {
+		return rows
+	}
+	projects, err := p.projects(ctx)
+	if err != nil {
+		return rows
+	}
+	seeing := map[string][]string{}
+	var out []db.WakeWorkRow
+	for _, row := range rows {
+		if row.Folder == "" {
+			out = append(out, row)
+			continue
+		}
+		ids, known := seeing[row.Folder]
+		if !known {
+			ids = projectsSeeingScansOf(row.Folder, projects)
+			seeing[row.Folder] = ids
+		}
+		if len(ids) == 0 {
+			out = append(out, row)
+		}
+		for _, id := range ids {
+			row.ProjectID = id
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// projectsSeeingScansOf lists the projects that hold folder, and those that
+// share a folder with one of them: a full pass covers every folder of its
+// project, so its state in one depends on the scans of the others.
+func projectsSeeingScansOf(folder string, projects []project.Project) []string {
+	folder = gitrepo.CanonicalDir(folder)
+	folders := make([][]string, len(projects))
+	pass := map[string]bool{}
+	for i, p := range projects {
+		for _, root := range p.Roots {
+			if f := gitrepo.CanonicalDir(root.Path); f != "" {
+				folders[i] = append(folders[i], f)
+			}
+		}
+		if slices.Contains(folders[i], folder) {
+			for _, f := range folders[i] {
+				pass[f] = true
+			}
+		}
+	}
+	var ids []string
+	for i, p := range projects {
+		if slices.ContainsFunc(folders[i], func(f string) bool { return pass[f] }) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
 }
 
 // draftState is what git_status shows of one editor document.

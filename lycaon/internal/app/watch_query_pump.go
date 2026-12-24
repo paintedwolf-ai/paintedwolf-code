@@ -164,7 +164,7 @@ func (p *watchQueryPump) drainAndStep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
+		for _, row := range p.byProject(ctx, rows) {
 			p.engine.SignalHostAdvance(row)
 		}
 		if len(rows) < watchQueryWakeBatch {

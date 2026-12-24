@@ -104,6 +104,7 @@ CREATE TABLE watch_query_deliveries (
 );
 CREATE TABLE watch_wake_work (
     id INTEGER PRIMARY KEY AUTOINCREMENT, store TEXT NOT NULL, table_name TEXT NOT NULL, revision INTEGER NOT NULL,
+    project_id TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
     advance_kind TEXT NOT NULL DEFAULT 'data', causal_watch_ids_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
 );`
 	if _, err := database.ExecContext(t.Context(), ddl); err != nil {
