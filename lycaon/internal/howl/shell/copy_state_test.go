@@ -1185,9 +1185,10 @@ func TestD248DurableOutboxRecoveryAndIdempotency(t *testing.T) {
 		t.Fatalf("applied without an owner: %v", appliedLabels)
 	}
 
-	// 2. Reopen with ambiguous acknowledgement: the owner applies once and returns an
-	// error, which the operation that made the request was told; the row remains; next reopen delivers the exact same HostRequest.ID,
-	// causing zero duplicate effects and clearing the outbox.
+	// 2. Reopen with an ambiguous acknowledgement: the owner applies once and
+	// returns an error, which the operation that made the request was told. The
+	// row stays, and the next reopen delivers the same HostRequest.ID, so nothing
+	// is applied twice and the outbox empties.
 	mode = "ambiguous-ack"
 	cAmbig, err := OpenSession(t.Context(), Invocation{
 		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-1",
