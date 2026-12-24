@@ -15,7 +15,12 @@ type recordingLease struct {
 	mu        sync.Mutex
 	refusals  confine.SandboxRefusals
 	listeners []func()
+	hosts     []confine.EgressHost
+	omitted   int
 }
+
+func (l *recordingLease) ObservedHosts() []confine.EgressHost { return l.hosts }
+func (l *recordingLease) HostsOmitted() int                   { return l.omitted }
 
 func (l *recordingLease) Refusals() confine.SandboxRefusals {
 	l.mu.Lock()
