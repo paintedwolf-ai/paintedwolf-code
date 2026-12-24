@@ -52,6 +52,9 @@ type HostFacts struct {
 	// RecordRulesUnreadable reports that the rules could not be loaded, so
 	// that DeniedRecordKinds withholds every kind without a rule saying so.
 	RecordRulesUnreadable bool
+	// ReviewAssignments are the reviews a worker holds. They decide whether it
+	// can have rows of the relations about them.
+	ReviewAssignments map[string]bool
 	// RecordsDatabase is the quoted command word for the session records.
 	RecordsDatabase string
 	// FolderDatabase reports that a folder's database can be listed. A folder
@@ -220,7 +223,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	var readable []string
 	if toolcontract.CommandLanguageReachable("sqlite3", held) {
 		reach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
+			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
 		readable, err = readableTables(reach, map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",

@@ -42,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/objective"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 // ProgramRuntime holds the host services every command program composes.
@@ -627,7 +628,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
 		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
-		RecordsDatabase: tc.Host.Databases.RecordsOperand(),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
 	}, active)
 	if err != nil {
 		return nil, nil, nil, err

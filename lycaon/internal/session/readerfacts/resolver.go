@@ -73,6 +73,7 @@ type Observation struct {
 	CommandExternalHidden bool
 	DeniedRecordKinds     map[recordrelations.Kind]bool
 	RecordRulesUnreadable bool
+	ReviewAssignments     map[string]bool
 	RecordsDatabase       string
 	FolderDatabase        bool
 	SessionScratchDir     string
@@ -115,6 +116,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		CommandExternalHidden: obs.CommandExternalHidden,
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
 		RecordRulesUnreadable: obs.RecordRulesUnreadable,
+		ReviewAssignments:     obs.ReviewAssignments,
 		RecordsDatabase:       obs.RecordsDatabase,
 		FolderDatabase:        obs.FolderDatabase,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
@@ -172,6 +174,10 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	}
 	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
 	denied, rulesRead := src.Profiles.DeniedRecordKinds(ctx, sess)
+	topology, err := src.Workspaces.RecordTopology(ctx, sess)
+	if err != nil {
+		return Observation{}, fmt.Errorf("reader facts: %w", err)
+	}
 	databases := src.Workspace.DatabaseFrame(ctx, sess, "")
 	obs := Observation{
 		Session:               sess,
@@ -187,6 +193,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),
 		DeniedRecordKinds:     denied,
 		RecordRulesUnreadable: !rulesRead,
+		ReviewAssignments:     topology.ReviewAssignments,
 		RecordsDatabase:       databases.RecordsOperand(),
 		FolderDatabase:        databases.ListsFolder(),
 		IsRepo:                isRepo,

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -68,6 +67,13 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if variant.required != "" {
 						cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 					}
+					if variant.kind == shell.RecordsNotAvailable {
+						_, unavailable := workerWithoutSandbox.CanReadObject(variant.relation, false)
+						if unavailable == nil {
+							return fmt.Errorf("%s: the worker may read this relation", variant.relation)
+						}
+						cause = errors.Join(cause, unavailable)
+					}
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
 					}
@@ -89,7 +95,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							if variant.revoked {
 								return toolrejection.DatabaseRecovery{}, false
 							}
-							rec := toolrejection.DatabaseRecovery{Discovery: visibleDatabase, Relation: variant.relation}
+							rec := toolrejection.DatabaseRecovery{Discovery: variant.database(), Relation: variant.relation}
 							if variant.fallback {
 								rec.Relation = ""
 							}
@@ -105,7 +111,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
-					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
+					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", variant.database(), variant.command) {
 						want = 1
 						if cell.Reach.Status("command") == toolreach.Loadable {
 							want++
@@ -115,7 +121,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
 					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
-					if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
+					if want == 0 && !expectRoots && strings.Contains(obs.Body, variant.database()) {
 						return fmt.Errorf("%s: unreached operand exposed", label)
 					}
 					if variant.fallback && variant.command != "" && strings.Contains(obs.Body, variant.command) {
@@ -143,7 +149,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					}
 					if want > 0 {
 						call := obs.NextCalls[want-1]
-						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
+						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.database(), variant.command) {
 							return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
 						}
 					}
@@ -163,6 +169,13 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 // listScansQuery is the read an unknown scan id recovers with.
 const listScansQuery = "SELECT scan_id, scanner, state FROM scan_runs ORDER BY started_at DESC LIMIT 20"
 
+// workerWithoutSandbox is refused a relation for each reason a worker can have:
+// a kind its profile withholds, and rows only the coordinator or a reviewer has.
+var workerWithoutSandbox = recordrelations.Reach{
+	Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.ReviewKind: true},
+	Topology: recordrelations.Topology{IsWorker: true},
+}
+
 type databaseStopCase struct {
 	kind              shell.ErrorKind
 	relation, command string
@@ -179,12 +192,23 @@ type databaseStopCase struct {
 	rootsMore int
 }
 
+// database is the word of the database that serves the case's relation.
+func (c databaseStopCase) database() string {
+	if rel, ok := recordrelations.Lookup(c.relation); ok && rel.Database == recordrelations.RecordsDatabase {
+		return workspace.QuotedOperand("db", workspace.RecordsName)
+	}
+	return visibleDatabase
+}
+
 func databaseStops() ([]databaseStopCase, error) {
 	cases := []databaseStopCase{
 		{kind: shell.UnknownObject, command: ".tables"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
+		{kind: shell.RecordsNotAvailable, relation: "processes", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "workflows", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "review_subjects", command: ".tables"},
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: policycode.ScanNotFound, command: listScansQuery, revoked: true},
 	}
@@ -210,7 +234,7 @@ func databaseStops() ([]databaseStopCase, error) {
 
 // recordsStops takes from the record catalog one required value with its
 // host-built example, the same value after the grant is revoked, and one
-// table-valued argument that no example supplies.
+// table-valued argument of a relation without an example.
 func recordsStops() ([]databaseStopCase, error) {
 	catalog, err := recordrelations.Load()
 	if err != nil {
@@ -226,7 +250,7 @@ func recordsStops() ([]databaseStopCase, error) {
 			required = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), command: rel.Example(), required: rel.Requires[0].Column}
 		}
 		for _, arg := range rel.Arguments {
-			if argument == nil && !slices.ContainsFunc(rel.Requires, func(q recordrelations.Require) bool { return q.Column == arg }) {
+			if argument == nil && rel.Example() == "" {
 				argument = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), required: arg}
 			}
 		}
@@ -248,10 +272,10 @@ func recordsStops() ([]databaseStopCase, error) {
 var visibleDatabase = workspace.QuotedOperand("db", "visible.db")
 
 // databaseDiscovery reports whether raw is one read-only inspection of the
-// visible database, spelled with the standing prompt's operand.
-func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
+// database, spelled with the standing prompt's operand.
+func databaseDiscovery(ctx context.Context, raw any, database, tail string) bool {
 	text, ok := raw.(string)
-	if !ok || text != "sqlite3 -readonly "+visibleDatabase+" "+toolreach.QuoteProgram([]string{tail}) {
+	if !ok || text != "sqlite3 -readonly "+database+" "+toolreach.QuoteProgram([]string{tail}) {
 		return false
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()

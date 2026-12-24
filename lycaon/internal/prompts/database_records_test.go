@@ -86,3 +86,45 @@ func TestSessionRecordsRowFollowsReach(t *testing.T) {
 		t.Fatalf("the shipped profiles reach one state only: %d listed, %d absent", listed, absent)
 	}
 }
+
+// Reviews are named to a worker only while it holds one, since it can have no
+// rows of them otherwise.
+func TestReviewAssignmentNamesReviewRecords(t *testing.T) {
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load shipped profiles", err)
+	subjects := func(profileID string, assignments map[string]bool) []string {
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles: profiles, RootCount: 1, ReviewAssignments: assignments,
+		}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
+		testutil.FailErr(t, "build "+profileID, err)
+		vars, err := prompts.Vars(reader, nil)
+		testutil.FailErr(t, "vars", err)
+		claim, _ := vars["records_database"].(prompts.RecordsClaim)
+		return claim.Subjects
+	}
+	var reviews []string
+	for _, rel := range recordrelations.All() {
+		if rel.WorkerRows == recordrelations.WorkerRowsReviewAssignment {
+			reviews = append(reviews, rel.Subject)
+		}
+	}
+	gained := 0
+	for _, profile := range profiles {
+		if profile.ID == prompts.CoordinatorProfileID {
+			continue
+		}
+		without := subjects(profile.ID, nil)
+		for _, subject := range subjects(profile.ID, map[string]bool{"assignment": true}) {
+			if slices.Contains(without, subject) {
+				continue
+			}
+			gained++
+			if !slices.Contains(reviews, subject) {
+				t.Errorf("%s: a review assignment adds %q", profile.ID, subject)
+			}
+		}
+	}
+	if gained == 0 {
+		t.Error("a review assignment names no records to any worker")
+	}
+}

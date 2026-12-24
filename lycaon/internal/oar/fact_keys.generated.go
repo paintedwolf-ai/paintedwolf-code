@@ -604,6 +604,8 @@ var (
 	KeyRecordsApprovalUnanswered                = NewFactKey[bool]("paintedwolf.records_approval_unanswered", oarcore.TypeBool)
 	KeyRecordsExample                           = NewFactKey[string]("paintedwolf.records_example", oarcore.TypeString)
 	KeyRecordsKind                              = NewFactKey[string]("paintedwolf.records_kind", oarcore.TypeString)
+	KeyRecordsOnlyCoordinator                   = NewFactKey[bool]("paintedwolf.records_only_coordinator", oarcore.TypeBool)
+	KeyRecordsOnlyReviewer                      = NewFactKey[bool]("paintedwolf.records_only_reviewer", oarcore.TypeBool)
 	KeyRecordsRead                              = NewFactKey[[]string]("paintedwolf.records_read", oarcore.TypeListString)
 	KeyRecordsReader                            = NewFactKey[string]("paintedwolf.records_reader", oarcore.TypeString)
 	KeyRecordsRequired                          = NewFactKey[string]("paintedwolf.records_required", oarcore.TypeString)

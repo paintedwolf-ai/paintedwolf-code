@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -78,7 +79,7 @@ func checkSingleCommandSegment(reach toolreach.Request, allowMut bool, seg strin
 	if hasUnquotedOutputRedirect(cleaned) && !allowMut {
 		return false, fmt.Sprintf("output redirect in %q requires command mutation", seg)
 	}
-	words := normalizeProseCommandWords(toolvocab.SplitCommandWords(strings.TrimSpace(cleaned)))
+	words := normalizeProseCommandWords(commandmode.Words(strings.TrimSpace(cleaned)))
 	if len(words) == 0 {
 		return true, ""
 	}
@@ -279,7 +280,8 @@ func ResolveWorkerAuthorityForSession(
 		return ActorAuthority{}, err
 	}
 	metas := turn.Metas
-	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, RecordsDatabase: recordsOperand}
+	filter := platform.ToolFilter{ProfileID: target.ToolProfile, ProjectRootCount: rc, RecordsDatabase: recordsOperand,
+		RecordTopology: recordrelations.Topology{IsWorker: true}}
 	progReach, err := exec.Metadata.ProgramReach(ctx, filter)
 	if err != nil {
 		return ActorAuthority{}, err
@@ -361,26 +363,12 @@ func normalizeProseCommandWords(words []string) []string {
 }
 
 func hasUnquotedOutputRedirect(seg string) bool {
-	var quote byte
-	for i := 0; i < len(seg); i++ {
-		ch := seg[i]
-		if quote != 0 {
-			if ch == '\\' && i+1 < len(seg) {
-				i++
-				continue
-			}
-			if ch == quote {
-				quote = 0
-			}
-			continue
+	found := false
+	commandmode.ScanShell(seg, func(at int, role commandmode.ByteRole) {
+		if role == commandmode.Plain && seg[at] == '>' &&
+			(at == 0 || (seg[at-1] != '-' && seg[at-1] != '=')) && (at+1 >= len(seg) || seg[at+1] != '&') {
+			found = true
 		}
-		if ch == '\'' || ch == '"' {
-			quote = ch
-			continue
-		}
-		if ch == '>' && (i == 0 || (seg[i-1] != '-' && seg[i-1] != '=')) && (i+1 >= len(seg) || seg[i+1] != '&') {
-			return true
-		}
-	}
-	return false
+	})
+	return found
 }
