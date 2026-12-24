@@ -41,7 +41,7 @@ func Entries() []Entry {
 		{Name: "projects", IsDir: true, Preserve: true, Backup: true},
 		{Name: "source-content", IsDir: true, Preserve: true, Backup: true},
 		{Name: "worker-baselines", IsDir: true, Preserve: true, Backup: true},
-		{Name: "protections-last-read", IsDir: true, Preserve: true},
+		{Name: "protections-last-read", IsDir: true, Preserve: true, Backup: true},
 		{Name: "drafts", IsDir: true, Preserve: true, Backup: true},
 		{Name: "session-checkpoints", IsDir: true, Preserve: true, Backup: true},
 		{Name: "credential-vault.age", Preserve: true, IsSecret: true},
