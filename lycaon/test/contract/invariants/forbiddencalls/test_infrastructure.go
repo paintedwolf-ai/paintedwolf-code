@@ -208,13 +208,8 @@ func callsFunction(expr ast.Expr) bool {
 }
 
 func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr, first int) bool {
-	dynamic := invariants.AcceptUse("only fixed git init invocations identify fixture construction")
 	name := r.Argument(call, first)
 	if callsFunction(name) {
-		return false
-	}
-	program, _ := r.StringValue(f, name, dynamic)
-	if path.Base(program) != "git" {
 		return false
 	}
 	args := call.Args[first+1:]
@@ -228,6 +223,19 @@ func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.Ca
 			return false
 		}
 		args = lit.Elts
+	}
+	// A program held in a name needs its test package type-checked, which only
+	// a call that can pass init is worth.
+	if !slices.ContainsFunc(args, func(arg ast.Expr) bool {
+		value, literal := invariants.LiteralString(arg)
+		return !literal || value == "init"
+	}) {
+		return false
+	}
+	dynamic := invariants.AcceptUse("only fixed git init invocations identify fixture construction")
+	program, _ := r.StringValue(f, name, dynamic)
+	if path.Base(program) != "git" {
+		return false
 	}
 	for _, arg := range args {
 		if value, _ := r.StringValue(f, arg, dynamic); value == "init" {

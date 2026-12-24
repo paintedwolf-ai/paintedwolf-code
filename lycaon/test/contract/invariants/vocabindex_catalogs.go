@@ -22,7 +22,6 @@ func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {
 			return loadTopLevelKeysCatalog(c,
 				"coordinator-surfaces",
 				"lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml",
-				"internal/coordinator/surfacecatalog",
 			)
 		},
 		func(c *Corpus) (*Vocabulary, error) {
@@ -30,7 +29,6 @@ func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {
 				"session-postures",
 				"lycaon/config/packs/painted-wolf/platform/host/session-postures.yaml",
 				"postures",
-				"internal/sessionposture",
 			)
 		},
 		func(c *Corpus) (*Vocabulary, error) {
@@ -38,7 +36,6 @@ func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {
 				"evidence-kinds",
 				"lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml",
 				"evidence_kinds",
-				"internal/evidence",
 			)
 		},
 		loadWebResearchProvidersCatalog,
@@ -93,11 +90,10 @@ func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 		return nil, fmt.Errorf("tool names catalog loaded only %d entries", len(vals))
 	}
 	return &Vocabulary{
-		Name:      "tool-names",
-		Kind:      "catalog",
-		Source:    nativePath,
-		Values:    vals,
-		GoPackage: "internal/toolcontract",
+		Name:   "tool-names",
+		Kind:   "catalog",
+		Source: nativePath,
+		Values: vals,
 		declarations: map[string]map[string]bool{
 			nativePath: native,
 			lycaonPath: {"/tools": true},
@@ -138,12 +134,11 @@ func loadPolicyCodesCatalog(c *Corpus) (*Vocabulary, error) {
 		return nil, err
 	}
 	return &Vocabulary{
-		Name:      "policy-codes",
-		Kind:      "catalog",
-		Source:    registryPath,
-		Values:    vals,
-		Retired:   retired,
-		GoPackage: "internal/policycode",
+		Name:    "policy-codes",
+		Kind:    "catalog",
+		Source:  registryPath,
+		Values:  vals,
+		Retired: retired,
 	}, nil
 }
 
@@ -220,11 +215,10 @@ func loadProviderKindsCatalog(c *Corpus) (*Vocabulary, error) {
 		return nil, fmt.Errorf("parse %s: %w", src, err)
 	}
 	return &Vocabulary{
-		Name:      "provider-kinds",
-		Kind:      "catalog",
-		Source:    src,
-		Values:    vals,
-		GoPackage: "internal/llm",
+		Name:   "provider-kinds",
+		Kind:   "catalog",
+		Source: src,
+		Values: vals,
 	}, nil
 }
 
@@ -247,7 +241,7 @@ func parseProviderKindsCatalog(raw []byte) (map[string]bool, error) {
 	return vals, nil
 }
 
-func loadTopLevelKeysCatalog(c *Corpus, name, src, goPkg string) (*Vocabulary, error) {
+func loadTopLevelKeysCatalog(c *Corpus, name, src string) (*Vocabulary, error) {
 	var raw map[string]yaml.Node
 	if err := yaml.Unmarshal(c.Bytes(src), &raw); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", src, err)
@@ -262,15 +256,14 @@ func loadTopLevelKeysCatalog(c *Corpus, name, src, goPkg string) (*Vocabulary, e
 		return nil, fmt.Errorf("%s catalog loaded only %d entries", name, len(vals))
 	}
 	return &Vocabulary{
-		Name:      name,
-		Kind:      "catalog",
-		Source:    src,
-		Values:    vals,
-		GoPackage: goPkg,
+		Name:   name,
+		Kind:   "catalog",
+		Source: src,
+		Values: vals,
 	}, nil
 }
 
-func loadNestedMapKeysCatalog(c *Corpus, name, src, key, goPkg string) (*Vocabulary, error) {
+func loadNestedMapKeysCatalog(c *Corpus, name, src, key string) (*Vocabulary, error) {
 	var raw map[string]map[string]yaml.Node
 	if err := yaml.Unmarshal(c.Bytes(src), &raw); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", src, err)
@@ -286,11 +279,10 @@ func loadNestedMapKeysCatalog(c *Corpus, name, src, key, goPkg string) (*Vocabul
 		return nil, fmt.Errorf("%s catalog loaded only %d entries", name, len(vals))
 	}
 	return &Vocabulary{
-		Name:      name,
-		Kind:      "catalog",
-		Source:    src,
-		Values:    vals,
-		GoPackage: goPkg,
+		Name:   name,
+		Kind:   "catalog",
+		Source: src,
+		Values: vals,
 	}, nil
 }
 
@@ -314,10 +306,9 @@ func loadWebResearchProvidersCatalog(c *Corpus) (*Vocabulary, error) {
 		return nil, fmt.Errorf("web-research-providers catalog loaded only %d entries", len(vals))
 	}
 	return &Vocabulary{
-		Name:      "web-research-providers",
-		Kind:      "catalog",
-		Source:    src,
-		Values:    vals,
-		GoPackage: "pkg/api",
+		Name:   "web-research-providers",
+		Kind:   "catalog",
+		Source: src,
+		Values: vals,
 	}, nil
 }
