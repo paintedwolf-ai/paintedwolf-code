@@ -3,6 +3,7 @@ package bgprocess
 import (
 	"context"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +41,7 @@ func outputProcess(t *testing.T, reg *Registry, handle string) *Process {
 func endOutput(reg *Registry, proc *Process) {
 	proc.buffer.Flush()
 	reg.jobs.mu.Lock()
-	proc.running, proc.hasExit, proc.ended = false, true, true
+	proc.running, proc.hasExit = false, true
 	reg.jobs.mu.Unlock()
 }
 
@@ -294,6 +295,35 @@ func TestEvictionWaitsForScreening(t *testing.T) {
 
 // begunFixtureBytes is how much of the fixture value identifies it.
 const begunFixtureBytes = 8
+
+// A job that starts while a read is under way is in that read or in the next.
+func TestOutputRowsMissNoJobThatStartsDuringARead(t *testing.T) {
+	reg := outputRegistry(t, DefaultRingBufferBytes, nil)
+	reader := newOutputReader(reg)
+	const jobs = 300
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		for i := range jobs {
+			proc := outputProcess(t, reg, strconv.Itoa(i))
+			proc.buffer.Append("stdout", []byte("up"))
+			endOutput(reg, proc)
+		}
+	}()
+	for running := true; running; {
+		select {
+		case <-started:
+			running = false
+		default:
+		}
+		reader.read(t)
+	}
+	for i := range jobs {
+		if got := reader.text[strconv.Itoa(i)]; got != "up" {
+			t.Fatalf("job %d: delivered %q", i, got)
+		}
+	}
+}
 
 func TestOutputRowsMissNothingWhileJobsWrite(t *testing.T) {
 	reg := outputRegistry(t, DefaultRingBufferBytes, nil)
