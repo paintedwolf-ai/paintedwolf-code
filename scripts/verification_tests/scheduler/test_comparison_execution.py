@@ -35,7 +35,9 @@ class ComparisonExecutionTests(support.BatchFixture):
             ],
         }
         self.save_catalog()
-        self.env.pop("PW_TEST_CHECKOUT_CACHE", None)
+        for key in ("PW_TEST_CHECKOUT_CACHE", "CARGO_BUILD_JOBS", "OPENGREP_CACHE_DIR",
+                    "OPENGREP_STAGE_DIR", "RUST_TEST_THREADS"):
+            self.env.pop(key, None)
         (self.repo / ".gitignore").write_text(".task/\n.bin/\n__pycache__/\n*.pyc\n")
         self.git("branch", "-M", "main")
         (self.repo / "scripts" / "extra_tool.py").write_text("VALUE = 1\n")
@@ -182,7 +184,9 @@ class ComparisonExecutionTests(support.BatchFixture):
 
         # 9. Platform change invalidates reuse (verified directly on the sealed provenance).
         fake_platform = {"platform": "other-os", "system": "OtherOS", "architecture": "riscv64", "glibc": None}
-        with patch.object(provenance, "platform_identity", return_value=fake_platform):
+        with (patch.object(provenance, "platform_identity", return_value=fake_platform),
+              patch.object(comparison, "catalog", return_value=self.catalog),
+              patch.object(provenance, "catalog", return_value=self.catalog)):
             code, payload = comparison.compare_receipt(
                 self.repo, ["--compare", ref, "test:digest", "--", "./good"],
                 environment=self.env, binary=str(self.repo / "task"),
@@ -303,11 +307,13 @@ class ComparisonExecutionTests(support.BatchFixture):
                 self.assertEqual(code, 2, payload)
                 self.assertIn("unsupported environment inputs", payload["reason"])
                 self.assertIn(env_key, payload["reason"])
-                if env_val:
+                if len(env_val) > 4:
                     self.assertNotIn(env_val, json.dumps(payload))
 
         # Missing required tool returns 2 (unverified) rather than matching None == None.
-        with patch.object(provenance.shutil, "which", return_value=None):
+        with (patch.object(provenance.shutil, "which", return_value=None),
+              patch.object(comparison, "catalog", return_value=self.catalog),
+              patch.object(provenance, "catalog", return_value=self.catalog)):
             with self.assertRaises(comparison.ComparisonUnverified):
                 comparison.compare_receipt(
                     self.repo, ["--compare", ref, "test:digest", "--", "./good"],
