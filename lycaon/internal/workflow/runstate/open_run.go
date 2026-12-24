@@ -24,12 +24,14 @@ func RequireOpenRun(ctx context.Context, q *db.Queries, runID string) error {
 	if err != nil {
 		return err
 	}
-	return refuseEnded(runID, api.WorkflowRunStatus(status))
+	return RefuseEnded(&api.WorkflowRun{ID: runID, Status: api.WorkflowRunStatus(status)})
 }
 
-func refuseEnded(runID string, status api.WorkflowRunStatus) error {
-	if status.IsTerminal() {
-		return &NotRunnableError{RunID: runID, Status: status, Reason: string(status)}
+// RefuseEnded is RequireOpenRun for a run that is written at the revision it
+// was read at.
+func RefuseEnded(run *api.WorkflowRun) error {
+	if run.Status.IsTerminal() {
+		return &NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
 	}
 	return nil
 }
