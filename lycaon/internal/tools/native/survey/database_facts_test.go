@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -18,6 +19,7 @@ import (
 // Stored facts list the files, languages and declarations that reading the
 // project again gives, for files on disk and unsaved ones.
 func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	root := t.TempDir()
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
