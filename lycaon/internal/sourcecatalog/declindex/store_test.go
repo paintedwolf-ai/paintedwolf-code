@@ -473,7 +473,6 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemoval(t *testing.T) {
 	res, err := finalizeResult(
 		ctx, db, store,
 		Query{Extractor: &testVersionedExtractor{version: "v1"}},
-		&testVersionedExtractor{version: "v1"},
 		"v1", reconciled{revision: rev, scanned: 1}, 2, admittedSet,
 		nil, false, mgr.admission(Query{}),
 	)

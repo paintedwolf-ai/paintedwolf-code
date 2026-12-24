@@ -165,7 +165,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 
 	proof := currentProof(ctx, req, cleanIdx)
 	if seq, ok := store.matchesCoverage(proof, meta, req); ok {
-		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, reconciled{revision: meta.revision}, meta.totalFiles, nil, nil, true, admit)
+		res, err := finalizeResult(ctx, db, store, req, parserVersion, reconciled{revision: meta.revision}, meta.totalFiles, nil, nil, true, admit)
 		if err != nil {
 			return res, err
 		}
@@ -277,7 +277,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 
 	res, err := finalizeResult(
-		ctx, db, store, req, extractor, parserVersion, state, len(broadFiles),
+		ctx, db, store, req, parserVersion, state, len(broadFiles),
 		admittedSet, discoveryErrors, false, admit,
 	)
 	res.TreeWalks = treeWalks
@@ -522,7 +522,6 @@ func finalizeResult(
 	db *sql.DB,
 	store *Store,
 	req Query,
-	extractor DeclarationExtractor,
 	parserVersion string,
 	state reconciled,
 	metaTotalFiles int,
