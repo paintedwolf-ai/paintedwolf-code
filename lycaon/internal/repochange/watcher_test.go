@@ -70,14 +70,12 @@ func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
 	root := canonicalTestDir(t, dir)
 
 	var n atomic.Int32
-	var src repochange.Source
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
 		if ev.ProjectDir != root {
 			return
 		}
-		if ev.Kind == repochange.WorktreeChanged && ev.Source == repochange.SourceWatcher && slices.Contains(ev.Paths, "watched.txt") {
+		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Sources(), repochange.SourceWatcher) && slices.Contains(ev.Paths, "watched.txt") {
 			n.Add(1)
-			src = ev.Source
 		}
 	}))
 
@@ -87,9 +85,6 @@ func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
 		repochange.ResetDebouncerForTest(t.Context())
 		return n.Load() > 0
 	})
-	if src != repochange.SourceWatcher {
-		t.Fatalf("source=%q", src)
-	}
 }
 
 func TestWatcherEmitsForFilesNamedLikeDirectories(t *testing.T) {
@@ -105,7 +100,7 @@ func TestWatcherEmitsForFilesNamedLikeDirectories(t *testing.T) {
 		if ev.ProjectDir != root {
 			return
 		}
-		if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher {
+		if ev.Kind != repochange.WorktreeChanged || !slices.Contains(ev.Sources(), repochange.SourceWatcher) {
 			return
 		}
 		mu.Lock()
