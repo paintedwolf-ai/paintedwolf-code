@@ -3,14 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import type {
-  DatabaseArchiveRequest, DatabaseGap, DatabaseGapReason, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, SessionDatabase,
+  DatabaseArchiveRequest, DatabaseGap, DatabaseGapReason, DatabasePlan, DatabaseReviewAction, DatabaseReviewResult, DatabaseReviewState,
+  SessionDatabase,
 } from "../../api/types.ts";
 import {
   DATABASE_REVIEW_OPERATION, DATABASE_REVIEW_REASON, DATABASE_REVIEW_STATE, DATABASE_WRITE_EFFECT,
 } from "../../api/vocab.generated.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { databaseReviewReasonCopy } from "./database-review-copy.ts";
+import { databaseReviewCopy, databaseReviewNextStep, databaseReviewReasonCopy } from "./database-review-copy.ts";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
 
 afterEach(cleanup);
@@ -52,6 +53,19 @@ it.each(["failed", "partial"] as const)("keeps a %s disposition visible after re
   const status = screen.getByRole("status");
   await waitFor(() => expect(announce).toHaveBeenCalledWith(status.textContent, "polite"));
   expect(status.textContent).toMatch(state === "partial" ? /may have applied/ : /failed/);
+});
+
+it("shows that a proposal ended when its review finds changed files", async () => {
+  const ended: DatabasePlan = { ...plan, state: "failed", reason: "source_changed", allowed_actions: [] };
+  const { review, list } = mount(async () => ({ plan: ended, changes: [] }));
+  await screen.findByRole("button", { name: "Review source changes" });
+  list.mockResolvedValueOnce({ entries: [{ ...row, plans: [ended] }], coverage: { gaps: [] } });
+  await click("Review source changes");
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe(databaseReviewCopy(ended)));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Review source changes" })).toBeNull());
+  expect(screen.queryByRole("button", { name: "Apply source changes" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(review).toHaveBeenCalledTimes(1);
 });
 
 it("drops an obsolete inspect response across a root or policy transition", async () => {
@@ -125,6 +139,38 @@ it("words every value of a proposal", async () => {
   await click("Database reviews");
   await screen.findByText(row.name);
   expect(document.body.textContent).not.toMatch(/[a-z]_[a-z]|undefined/);
+});
+
+// The host offers these at most. A reader who may decide less is offered none.
+const offered: Record<DatabaseReviewState, DatabaseReviewAction[]> = {
+  pending: [], refused: [], canceled: [], applied: [], failed: [], authorized: [], declined: [],
+  ready: ["inspect", "apply", "cancel"], applying: ["reconcile"], partial: ["reconcile"], awaiting_approval: ["authorize", "decline"],
+};
+
+it("advises only what a proposal in its state still accepts, whatever the reason", () => {
+  const applies = databaseReviewNextStep({ state: "ready", allowed_actions: offered.ready });
+  const checks = databaseReviewNextStep({ state: "partial", allowed_actions: offered.partial });
+  const asks = databaseReviewNextStep({ state: "refused", allowed_actions: [] });
+  expect(new Set([applies, checks, asks, ""]).size).toBe(4);
+  for (const state of Object.values(DATABASE_REVIEW_STATE)) {
+    for (const actions of [offered[state], []]) {
+      const plain = databaseReviewCopy({ state, allowed_actions: actions });
+      const step = databaseReviewNextStep({ state, allowed_actions: actions });
+      expect(step === applies, state).toBe(actions.includes("apply"));
+      expect(step === checks, state).toBe(actions.includes("reconcile"));
+      expect(step === asks, state).toBe(state === "refused" || state === "failed");
+      expect(plain.endsWith(step)).toBe(true);
+      for (const reason of Object.values(DATABASE_REVIEW_REASON)) {
+        // The reason adds its fact and leaves the advice as it is.
+        const why = databaseReviewReasonCopy[reason];
+        expect(why.split(". "), reason).toHaveLength(1);
+        expect(databaseReviewCopy({ state, reason, allowed_actions: actions })).toBe(
+          [plain.slice(0, plain.length - step.length).trim(), why, step].filter(Boolean).join(" "));
+      }
+    }
+  }
+  // Its command left the chat, so the changes can no longer be applied.
+  expect(databaseReviewNextStep({ state: "ready", allowed_actions: ["cancel"] })).toBe(asks);
 });
 
 it("announces changes from the active database owner and prioritizes lost access", async () => {
@@ -252,7 +298,7 @@ it.each<[string, Partial<SessionDatabase>, string]>([
 });
 
 it.each([
-  [new LycaonApiError("diagnostic", 409, "database_source_refused", { details: { reason: "destination_read_only" } }), databaseReviewReasonCopy.destination_read_only],
+  [new LycaonApiError("diagnostic", 409, "database_source_refused", { details: { reason: "destination_read_only" } }), `${databaseReviewReasonCopy.destination_read_only} The proposal stays open. ${databaseReviewNextStep(plan)}`],
   [new LycaonApiError("The database is busy.", 409, "database_busy"), "The database is busy."],
   [new Error("offline"), "Refresh before continuing"],
 ])("gives the reason a review could not be opened", async (failure, reason) => {

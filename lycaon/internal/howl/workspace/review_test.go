@@ -305,6 +305,16 @@ func TestReviewEndsOnlyWhenTheSourceChanged(t *testing.T) {
 		t.Errorf("changed source: %+v, %v", ended, err)
 	}
 	item = submit()
+	answer = workspace.ErrSourceChanged
+	ended, err = reviews.Inspect(ctx, item.Intent.PlanID, item.Digest)
+	answer = nil
+	if err != nil || ended.State != workspace.ReviewFailed || ended.Reason != relation.ReasonSourceChanged {
+		t.Errorf("inspection of a changed source: %+v, %v", ended, err)
+	}
+	if again, err := apply(item, publish(nil, true)); err != nil || again.State != workspace.ReviewFailed {
+		t.Errorf("a proposal that ended at its inspection was published: %+v, %v", again, err)
+	}
+	item = submit()
 	if ended, err = apply(item, publish(workspace.ErrSourceChanged, true)); err != nil || ended.State != workspace.ReviewFailed {
 		t.Errorf("source changed during publication: %+v, %v", ended, err)
 	}

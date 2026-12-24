@@ -9,7 +9,7 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { databaseFailureCopy } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
 import {
-  databaseReviewOperationCopy, databaseReviewReasonCopy, databaseReviewStateCopy, databaseWriteEffectCopy,
+  databaseReviewCopy, databaseReviewNextStep, databaseReviewOperationCopy, databaseWriteEffectCopy,
 } from "./database-review-copy.ts";
 import { InvestigationActions, type InvestigationReceipts } from "./InvestigationActions.tsx";
 import { PendingRequests } from "./pending-requests.ts";
@@ -91,19 +91,19 @@ export function SessionDatabasesPanel(props: Props) {
         root_id: row.root_id, proposal_id: plan.proposal_id, digest: plan.digest, action,
       });
       if (ticket !== sequence || loaded !== scope() || client !== props.client) return;
-      if (action === "inspect") {
-        if (result.plan.proposal_id !== plan.proposal_id || result.plan.digest !== plan.digest ||
-            !result.plan.allowed_actions.includes("apply") || result.changes.length !== plan.files || !plan.files) {
+      const same = result.plan.proposal_id === plan.proposal_id && result.plan.digest === plan.digest;
+      if (action === "inspect" && (!same || result.plan.allowed_actions.includes("apply"))) {
+        if (!same || result.changes.length !== plan.files || !plan.files) {
           setError(unavailable);
           return;
         }
         setSelection(result);
       } else {
-        setStatus(databaseReviewStateCopy[result.plan.state]);
+        setStatus(databaseReviewCopy(result.plan));
         await refresh();
       }
     } catch (cause) {
-      if (ticket === sequence) setError(databaseFailureCopy(cause, unavailable));
+      if (ticket === sequence) setError(databaseFailureCopy(cause, unavailable, databaseReviewNextStep(plan)));
     } finally {
       if (ticket === sequence) setBusy(false);
     }
@@ -141,8 +141,7 @@ export function SessionDatabasesPanel(props: Props) {
                 <div>
                   <Show when={plan.operation === "sql"} fallback={
                     <p>
-                      {databaseReviewOperationCopy[plan.operation]} · {plan.files} {plan.files === 1 ? "file" : "files"} · {databaseReviewStateCopy[plan.state]}
-                      <Show when={plan.reason}>{(reason) => <> {databaseReviewReasonCopy[reason()]}</>}</Show>
+                      {databaseReviewOperationCopy[plan.operation]} · {plan.files} {plan.files === 1 ? "file" : "files"} · {databaseReviewCopy(plan)}
                     </p>
                   }>
                     <p>Generation {plan.generation} · Bound parameters {plan.parameter_count}</p>
