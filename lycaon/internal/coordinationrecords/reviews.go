@@ -108,12 +108,6 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 		}
 		authFacts := d.projectAuthorizedFacts(s.Facts)
 		authCandidate := d.projectAuthorizedCandidate(s.Candidate)
-		var rendered string
-		if s.RenderSubject != nil {
-			rendered = s.RenderSubject(authFacts, authCandidate)
-		} else {
-			rendered = defaultRenderSubject(authFacts, authCandidate)
-		}
 		out = append(out, recordrelations.ReviewSubjectsRow{
 			AssignmentId:     s.AssignmentID,
 			Purpose:          strPtr(s.Purpose),
@@ -121,7 +115,7 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 			Revision:         strPtr(s.Revision),
 			Facts:            jsonPtr(authFacts),
 			Candidate:        jsonPtr(authCandidate),
-			Subject:          rendered,
+			Subject:          renderSubject(authFacts, authCandidate),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AssignmentId < out[j].AssignmentId })
@@ -184,7 +178,7 @@ func (d Deps) projectAuthorizedFacts(facts []ReviewSubjectFact) []ReviewSubjectF
 }
 
 func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubjectCandidate {
-	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary}
+	out := ReviewSubjectCandidate{Revision: c.Revision, Summary: c.Summary, Items: nil}
 	redacted := false
 	for _, item := range c.Items {
 		hasPath := strings.TrimSpace(item.Path) != ""
@@ -204,7 +198,7 @@ func (d Deps) projectAuthorizedCandidate(c ReviewSubjectCandidate) ReviewSubject
 	return out
 }
 
-func defaultRenderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string {
+func renderSubject(facts []ReviewSubjectFact, candidate ReviewSubjectCandidate) string {
 	var lines []string
 	if strings.TrimSpace(candidate.Summary) != "" {
 		lines = append(lines, strings.TrimSpace(candidate.Summary))

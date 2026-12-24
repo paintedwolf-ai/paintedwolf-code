@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-func sortPassesDesc(passes []PassRecord) {
-	slices.SortFunc(passes, func(a, b PassRecord) int {
+func sortPassesDesc(passes []scanbase.PassRecord) {
+	slices.SortFunc(passes, func(a, b scanbase.PassRecord) int {
 		if c := cmp.Compare(b.StartedAt, a.StartedAt); c != 0 {
 			return c
 		}
@@ -24,7 +24,7 @@ func sortPassesDesc(passes []PassRecord) {
 	})
 }
 
-func encodeRequiredRoots(roots []RequiredRoot) string {
+func encodeRequiredRoots(roots []scanbase.RequiredRoot) string {
 	if len(roots) == 0 {
 		return "[]"
 	}
@@ -43,7 +43,7 @@ func encodeRequiredRoots(roots []RequiredRoot) string {
 	return string(raw)
 }
 
-func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassRecord, error) {
+func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]scanbase.PassRecord, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
 		return nil, nil
 	}
@@ -51,7 +51,7 @@ func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassR
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PassRecord, 0, len(passes))
+	out := make([]scanbase.PassRecord, 0, len(passes))
 	for _, pass := range passes {
 		if pass.ProjectID != scope.ProjectID {
 			continue
@@ -147,11 +147,11 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	if err != nil {
 		return nil, nil, err
 	}
-	passes := slices.DeleteFunc(allPasses, func(pass PassRecord) bool {
+	passes := slices.DeleteFunc(allPasses, func(pass scanbase.PassRecord) bool {
 		return pass.ProjectID != scope.ProjectID || len(pass.RequiredRoots) == 0
 	})
 	sortPassesDesc(passes)
-	current := slices.IndexFunc(passes, func(pass PassRecord) bool { return pass.Complete })
+	current := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.Complete })
 	var rows []recordrelations.ScanStatusRow
 	var gaps []recordrelations.Incomplete
 	for i, pass := range passes {
@@ -196,7 +196,7 @@ func wants(req recordrelations.Request, column string, value any) bool {
 }
 
 // missingResults counts the scanners that owe the pass a root's result.
-func missingResults(pass PassRecord, scans []api.CodeScan) int64 {
+func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) int64 {
 	var missing int64
 	for _, root := range pass.RequiredRoots {
 		rootScans, _ := scanfindings.InventoryScope{RootPath: root.CanonicalPath}.Scans(scans)

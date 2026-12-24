@@ -29,12 +29,6 @@ const (
 	StampTimeLayout = time.RFC3339
 )
 
-// RootEffectsReader is the single-snapshot root-effect query implemented by
-// *sourceledger.History.
-type RootEffectsReader interface {
-	QueryRootEffects(ctx context.Context, q sourceledger.RootEffectsQuery) (sourceledger.RootEffectsSnapshot, error)
-}
-
 // Readable compiles the path filter one profile has over one root.
 type Readable func(context.Context) (func(relPath string) bool, error)
 

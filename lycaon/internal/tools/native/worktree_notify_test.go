@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ func TestWriteTool_EmitsWorktreeChanged(t *testing.T) {
 	abs, _ := filepath.Abs(dir)
 	events := make(chan repochange.Event, 1)
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.ProjectDir != abs || ev.Source != repochange.SourceMutation {
+		if ev.ProjectDir != abs || !slices.Contains(ev.Sources(), repochange.SourceMutation) {
 			return
 		}
 		select {
@@ -41,8 +42,8 @@ func TestWriteTool_EmitsWorktreeChanged(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("write tool did not report WorktreeChanged")
 	}
-	if got.Source != repochange.SourceMutation {
-		t.Fatalf("source=%q", got.Source)
+	if !slices.Contains(got.Sources(), repochange.SourceMutation) {
+		t.Fatalf("sources=%q", got.Sources())
 	}
 	if got.ProjectDir != abs {
 		t.Fatalf("ProjectDir=%q want %q", got.ProjectDir, abs)

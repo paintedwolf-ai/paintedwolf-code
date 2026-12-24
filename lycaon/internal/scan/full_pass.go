@@ -218,7 +218,7 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 	}
 	return FullPassDraft{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Scanners: scanners,
-		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: parseCadenceTime(row.RequestedAt),
+		Trigger: api.ScanTrigger(row.Trigger), RequestedAt: parseCadenceTime(row.RequestedAt), StartOrder: row.StartOrder,
 	}, nil
 }
 
