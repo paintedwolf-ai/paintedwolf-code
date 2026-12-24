@@ -95,6 +95,23 @@ func TestGitChangesRuleFindsEachInterruptibleChange(t *testing.T) {
 	}
 }
 
+// A change to a repository that never asks what it would replace is found.
+func TestIgnoredFilesRuleFindsAChangeThatNeverAsks(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "git-changes-ask-for-ignored-files")
+	rule.Exempt = nil
+	for body, want := range map[string]invariantstest.Outcome{
+		"refuseReplacingIgnored()\n\tgitstate.BeginMutation()": invariantstest.Passes,
+		"gitstate.BeginMutation()":                             invariantstest.Violates,
+	} {
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nfunc BeginMutation() {}\n",
+			"lycaon/internal/git/change.go": "package git\n\nimport \"github.com/lycaon/lycaon/internal/gitstate\"\n\nfunc refuseReplacingIgnored() {}\n\n" +
+				"func change() {\n\t" + body + "\n}\n",
+		}), rule), want, 0)
+	}
+}
+
 var execStub = "package exec\n\ntype ExecOpts struct {\n\tDir    string\n\tLaunch any\n}\n\n" +
 	"type Prepared struct{}\n\nfunc (Prepared) Start() error { return nil }\nfunc (Prepared) Run() error { return nil }\n" +
 	"func (Prepared) Output() ([]byte, error) { return nil, nil }\nfunc (Prepared) CombinedOutput() ([]byte, error) { return nil, nil }\n" +
