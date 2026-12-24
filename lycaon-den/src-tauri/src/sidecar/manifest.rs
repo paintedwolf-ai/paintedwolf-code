@@ -9,7 +9,11 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) const FORMAT_VERSION: u32 = 2;
 pub(crate) const PACKAGE_NAME: &str = "painted-wolf-code";
 const MANIFEST_LIMIT: u64 = 16 << 20;
-pub(crate) const TOO_LARGE_GUIDANCE: &str = "The file list of this installation is larger than Painted Wolf Code accepts. Install the current package again.";
+pub(crate) const TOO_LARGE_GUIDANCE: &str = "Painted Wolf Code can't verify this installation. Install the current package again.";
+
+pub(crate) fn log_too_large(size: u64) {
+    eprintln!("Installed manifest not read: {size} bytes, limit {MANIFEST_LIMIT}");
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ManifestError {

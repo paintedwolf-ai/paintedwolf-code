@@ -2,7 +2,7 @@
 //! Unprotected native packages refuse fresh child work when package replacement
 //! changes the running desktop's installation.
 
-use super::manifest::{Manifest, ManifestError, VerifyError, TOO_LARGE_GUIDANCE};
+use super::manifest::{log_too_large, Manifest, ManifestError, VerifyError, TOO_LARGE_GUIDANCE};
 use std::io::Read;
 use std::path::Path;
 
@@ -95,9 +95,17 @@ fn admit(
 fn verify_root(root: &Path, running_exe: &Path) -> Result<(), RestartReason> {
     let manifest = std::fs::File::open(root.join("manifest.json"))
         .map_err(|_| RestartReason::ManifestUnavailable)?;
+    let size = manifest
+        .metadata()
+        .map_err(|_| RestartReason::ManifestUnavailable)?
+        .len();
     let running =
         std::fs::File::open(running_exe).map_err(|_| RestartReason::RunningImageUnavailable)?;
-    verify_current(root, manifest, running)
+    let verified = verify_current(root, manifest, running);
+    if verified == Err(RestartReason::ManifestTooLarge) {
+        log_too_large(size);
+    }
+    verified
 }
 
 fn verify_current(

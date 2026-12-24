@@ -1,5 +1,5 @@
 //! Auxiliary children execute a retained engine from the running desktop generation.
-use super::manifest::{Executable, Manifest, ManifestError, TOO_LARGE_GUIDANCE};
+use super::manifest::{log_too_large, Executable, Manifest, ManifestError, TOO_LARGE_GUIDANCE};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -94,7 +94,10 @@ fn capture(
         return Err(AdmissionError::ManifestUnavailable);
     }
     let manifest = Manifest::from_reader(file, root).map_err(|error| match error {
-        ManifestError::TooLarge => AdmissionError::ManifestTooLarge,
+        ManifestError::TooLarge => {
+            log_too_large(metadata.len());
+            AdmissionError::ManifestTooLarge
+        }
         ManifestError::ReadFailed(_) | ManifestError::Invalid(_) => {
             AdmissionError::ManifestUnavailable
         }
