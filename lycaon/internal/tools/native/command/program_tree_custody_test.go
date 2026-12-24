@@ -7,7 +7,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -170,20 +169,12 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	cpRun := makeRun()
 	srcAbs := filepath.Join(scratchDir, "ext.txt")
 	dstAbs := filepath.Join(scratchDir, "ext-copy.txt")
-	_, err = cpRun.invokeWithFileCustody(ctx, "cp", []commandprogram.PathTarget{
-		{Path: srcAbs, Write: false},
-		{Path: dstAbs, Write: true},
-	}, func() (toolcontract.ProducerResult, error) {
-		raw, readErr := os.ReadFile(srcAbs)
-		if readErr != nil {
-			return toolcontract.ProducerResult{Status: 1}, readErr
-		}
-		if writeErr := os.WriteFile(dstAbs, raw, 0o600); writeErr != nil {
-			return toolcontract.ProducerResult{Status: 1}, writeErr
-		}
-		return toolcontract.ProducerResult{Status: 0}, nil
-	})
-	testutil.FailErr(t, "cp ext.txt -> ext-copy.txt", err)
+	record, err := cpRun.beginFileTransfer(ctx, evidence.FileTransfer{From: srcAbs, To: dstAbs})
+	testutil.FailErr(t, "begin the copy", err)
+	raw, err := os.ReadFile(srcAbs)
+	testutil.FailErr(t, "read ext.txt", err)
+	testutil.FailErr(t, "cp ext.txt -> ext-copy.txt", os.WriteFile(dstAbs, raw, 0o600))
+	record(false)
 	copiedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-copy.txt")
 	testutil.FailErr(t, "Inspect ext-copy.txt", err)
 	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted || !slices.Contains(copiedAssess.SourceURLs, "https://untrusted.example.test/data") {
@@ -194,16 +185,10 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	// ExactMappingValid while preserving conservative external custody!
 	mvRun := makeRun()
 	movedAbs := filepath.Join(scratchDir, "ext-moved.txt")
-	_, err = mvRun.invokeWithFileCustody(ctx, "mv", []commandprogram.PathTarget{
-		{Path: dstAbs, Write: false},
-		{Path: movedAbs, Write: true},
-	}, func() (toolcontract.ProducerResult, error) {
-		if mvErr := os.Rename(dstAbs, movedAbs); mvErr != nil {
-			return toolcontract.ProducerResult{Status: 1}, mvErr
-		}
-		return toolcontract.ProducerResult{Status: 0}, nil
-	})
-	testutil.FailErr(t, "mv ext-copy.txt -> ext-moved.txt", err)
+	record, err = mvRun.beginFileTransfer(ctx, evidence.FileTransfer{From: dstAbs, To: movedAbs})
+	testutil.FailErr(t, "begin the move", err)
+	testutil.FailErr(t, "mv ext-copy.txt -> ext-moved.txt", os.Rename(dstAbs, movedAbs))
+	record(true)
 	movedAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "ext-moved.txt")
 	testutil.FailErr(t, "Inspect ext-moved.txt", err)
 	if !movedAssess.Found || movedAssess.ExactMappingValid || !movedAssess.ExternalUntrusted {

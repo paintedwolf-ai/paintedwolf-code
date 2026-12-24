@@ -108,9 +108,6 @@ const (
 	ChildAfterAssignments     = "after_assignments"
 	ChildFromSubcommand       = "subcommand"
 	ChildFromOptionValues     = "option_values"
-	FileCustodyRemove         = "remove"
-	FileCustodyCopy           = "copy"
-	FileCustodyMove           = "move"
 	PathFrameReviewed         = "reviewed"
 	PathFrameDirect           = "direct"
 	OptionGrammarLeadingFlags = "leading-flags"
@@ -370,10 +367,9 @@ func (c CommandSpecification) validateDeclarations() error {
 			}
 		}
 	}
-	if !slices.Contains([]string{"", FileCustodyRemove, FileCustodyCopy, FileCustodyMove}, c.Custody) ||
-		!slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
+	if !slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
 		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter}, c.OptionGrammar) {
-		return fmt.Errorf("command %q declares an unknown custody, path frame or option grammar", c.Name)
+		return fmt.Errorf("command %q declares an unknown path frame or option grammar", c.Name)
 	}
 	for _, group := range c.CapabilityGroups {
 		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect}, group) {

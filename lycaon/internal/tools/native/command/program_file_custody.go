@@ -2,15 +2,15 @@ package command
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"path/filepath"
-	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (r *programRun) scratchRelPath(normPath string) (string, bool) {
@@ -119,112 +119,81 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 	return urls, nil
 }
 
-type nativeFileCustody struct {
-	custody         string
-	sources         []string
-	destinations    []string
-	urls            []string
-	scratchSrc      *scratchexport.CustodyAssessment
-	scratchDestRels []string
-}
-
-func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, targets []commandprogram.PathTarget) (nativeFileCustody, error) {
-	if r == nil || len(targets) == 0 {
-		return nativeFileCustody{}, nil
-	}
-	spec, _ := r.catalogCommand(name)
-	plan := nativeFileCustody{custody: spec.Custody}
-	switch spec.Custody {
-	case toolcontract.FileCustodyRemove:
-		for _, target := range targets {
-			plan.sources = append(plan.sources, r.normalizeProvenancePath("", target.Path))
-		}
-	case toolcontract.FileCustodyCopy, toolcontract.FileCustodyMove:
-		for _, target := range targets {
-			path := r.normalizeProvenancePath("", target.Path)
-			if path == "" {
-				continue
-			}
-			if target.Write {
-				plan.destinations = appendUniqueProvenanceStrings(plan.destinations, path)
-			} else {
-				plan.sources = appendUniqueProvenanceStrings(plan.sources, path)
-			}
-		}
-		if len(plan.destinations) == 0 && len(targets) >= 2 {
-			if last := r.normalizeProvenancePath("", targets[len(targets)-1].Path); last != "" {
-				plan.destinations = []string{last}
-				plan.sources = nil
-				for _, target := range targets[:len(targets)-1] {
-					plan.sources = appendUniqueProvenanceStrings(plan.sources, r.normalizeProvenancePath("", target.Path))
-				}
-			}
-		}
-		urls, err := r.lookupCustodyURLs(ctx, plan.sources)
+// beginFileTransfer reads where the source came from. The returned function
+// gives that origin to the destination and takes it from a source that is gone.
+func (r *programRun) beginFileTransfer(ctx context.Context, transfer evidence.FileTransfer) (func(sourceGone bool), error) {
+	source, destination := r.normalizeProvenancePath("", transfer.From), r.normalizeProvenancePath("", transfer.To)
+	var urls []string
+	folder := false
+	if destination != "" {
+		files, isFolder, err := transferredFiles(transfer.From)
 		if err != nil {
-			return nativeFileCustody{}, err
+			return nil, err
 		}
-		plan.urls = urls
-		if len(plan.sources) == 1 {
-			if srcRel, ok := r.scratchRelPath(plan.sources[0]); ok {
-				assessment, checked, inspectErr := r.inspectScratchCustody(srcRel)
-				if inspectErr != nil {
-					return nativeFileCustody{}, inspectErr
-				}
-				if checked && assessment.Found {
-					copied := assessment
-					plan.scratchSrc = &copied
-					for _, dst := range plan.destinations {
-						if destRel, ok := r.scratchRelPath(dst); ok {
-							plan.scratchDestRels = appendUniqueProvenanceStrings(plan.scratchDestRels, destRel)
-						}
-					}
-				}
-			}
+		folder = isFolder
+		names := make([]string, len(files))
+		for i, file := range files {
+			names[i] = r.normalizeProvenancePath("", file)
+		}
+		if urls, err = r.lookupCustodyURLs(ctx, names); err != nil {
+			return nil, err
 		}
 	}
-	return plan, nil
-}
-
-func (p nativeFileCustody) apply(run *programRun) {
-	if p.custody == toolcontract.FileCustodyRemove || p.custody == toolcontract.FileCustodyMove {
-		for _, source := range p.sources {
-			if !slices.Contains(p.destinations, source) {
-				run.clearCustodyFile(source)
-			}
-		}
-	}
-	for _, destination := range p.destinations {
-		if len(p.urls) > 0 {
-			run.addCustodyFile(destination, p.urls)
-		} else {
-			run.clearCustodyFile(destination)
-		}
-	}
-	if p.scratchSrc != nil && len(p.scratchDestRels) > 0 && run != nil && run.tc.Host.ScratchExport != nil {
-		scratchDir := strings.TrimSpace(run.tc.Host.SessionScratchDir)
-		metaDir := strings.TrimSpace(run.tc.Host.SessionScratchExportMetaDir)
-		if scratchDir != "" && metaDir != "" {
-			exactCopy := p.custody == toolcontract.FileCustodyCopy && !p.scratchSrc.Mutated && !p.scratchSrc.PendingIntent
-			for _, destRel := range p.scratchDestRels {
-				if _, err := run.tc.Host.ScratchExport.RecordDerivedCopy(metaDir, scratchDir, p.scratchSrc.Record, destRel, exactCopy); err != nil {
-					run.recordCustodyError(err)
-				}
-			}
-		}
-	}
-}
-
-func (r *programRun) invokeWithFileCustody(ctx context.Context, action string, targets []commandprogram.PathTarget, invoke func() (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
-	plan, err := r.prepareNativeFileCustody(ctx, action, targets)
+	recordExport, err := r.beginExportTransfer(source, destination)
 	if err != nil {
-		result := ownerFailure(err)
-		result.EffectCertainty = toolcontract.EffectNone
-		return result, err
+		return nil, err
 	}
-	result, err := invoke()
-	if err == nil && result.Status == 0 {
-		plan.apply(r)
+	return func(sourceGone bool) {
+		recordExport(sourceGone)
+		if sourceGone && source != destination {
+			r.clearCustodyFile(source)
+		}
+		switch {
+		case destination == "":
+		case folder:
+			r.addCustodyTree(destination, urls)
+		case len(urls) > 0:
+			r.addCustodyFile(destination, urls)
+		default:
+			r.clearCustodyFile(destination)
+		}
+	}, nil
+}
+
+// beginExportTransfer does the same for the record of a saved result whose copy
+// stays in scratch.
+func (r *programRun) beginExportTransfer(source, destination string) (func(sourceGone bool), error) {
+	none := func(bool) {}
+	from, saved := r.scratchRelPath(source)
+	to, stays := r.scratchRelPath(destination)
+	if !saved || !stays {
+		return none, nil
 	}
-	return result, err
+	assessment, checked, err := r.inspectScratchCustody(from)
+	if err != nil || !checked || !assessment.Found {
+		return none, err
+	}
+	return func(sourceGone bool) {
+		exact := !sourceGone && !assessment.Mutated && !assessment.PendingIntent
+		host := r.tc.Host
+		if _, err := host.ScratchExport.RecordDerivedCopy(strings.TrimSpace(host.SessionScratchExportMetaDir), strings.TrimSpace(host.SessionScratchDir), assessment.Record, to, exact); err != nil {
+			r.recordCustodyError(err)
+		}
+	}, nil
+}
+
+// transferredFiles lists the source itself and, for a folder, all that is in it.
+func transferredFiles(source string) (files []string, folder bool, err error) {
+	err = filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if path == source && errors.Is(err, fs.ErrNotExist) {
+			return nil // The operation reports a missing source in its own words.
+		}
+		if err != nil {
+			return err
+		}
+		folder = folder || entry.IsDir()
+		files = append(files, path)
+		return nil
+	})
+	return files, folder, err
 }
