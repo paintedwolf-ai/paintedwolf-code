@@ -6,9 +6,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
-// ObservedProjects lists the projects in which a live subscription reads one of
-// the given in-memory stores.
-func (e *Engine) ObservedProjects(stores ...string) []string {
+// ProjectsReading lists the projects in which a live subscription has an input
+// that matches.
+func (e *Engine) ProjectsReading(matches func(sqlshape.RevisionInput) bool) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var projects []string
@@ -16,9 +16,7 @@ func (e *Engine) ObservedProjects(stores ...string) []string {
 		if sub.State == StateTerminal || sub.Route.ProjectID == "" || slices.Contains(projects, sub.Route.ProjectID) {
 			continue
 		}
-		if slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
-			return input.Contract == sqlshape.ContractObserved && slices.Contains(stores, input.Store)
-		}) {
+		if slices.ContainsFunc(sub.Analysis.RevisionInputs, matches) {
 			projects = append(projects, sub.Route.ProjectID)
 		}
 	}

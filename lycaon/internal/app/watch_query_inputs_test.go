@@ -20,8 +20,10 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -64,6 +66,10 @@ func (r *tableReads) set(on bool) {
 // them through its route's authority.
 var identityTables = []string{"sessions", "projects", "project_roots"}
 
+// writtenOnceTables hold rows that never change and that a reader finds only
+// through a row of a declared table, which is written with or after them.
+var writtenOnceTables = []string{"source_text_contributions"}
+
 // A watch wakes for the tables its relation declares, so a relation's reader
 // may read no other host table: a change there would leave the watch showing
 // rows that an ordinary query no longer returns.
@@ -89,6 +95,7 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
+	seedSourceChange(t, app, tc)
 	for _, relation := range subscribableRelations() {
 		readers := tc.Host.RecordReaders
 		if relation.Database != recordrelations.RecordsDatabase {
@@ -113,12 +120,27 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 			t.Errorf("%s: no rows; its reader did not reach everything it reads", relation.Name)
 		}
 		for _, table := range slices.Sorted(maps.Keys(reads.tables)) {
-			if declared[table] || slices.Contains(identityTables, table) || !hostTable(t, app, table) {
+			if declared[table] || slices.Contains(identityTables, table) || slices.Contains(writtenOnceTables, table) || !hostTable(t, app, table) {
 				continue
 			}
 			t.Errorf("%s reads %s and does not declare it as a revision input", relation.Name, table)
 		}
 	}
+}
+
+// seedSourceChange records one change that a worker's round made while a
+// commit moved the branch, so its row draws on every ledger table.
+func seedSourceChange(t *testing.T, app *ServeApp, tc tools.ToolContext) {
+	t.Helper()
+	_, err := app.DB.ExecContext(t.Context(), `INSERT INTO source_git_transitions (id, branch_id, project_id, root_id, kind, ordinal, observed_ts)
+		VALUES ('watched-commit', ?1, ?2, ?3, 'commit', 1, '2026-12-23T10:00:00Z')`, tc.Source.ProjectSourceBranch.String(), tc.Identity.ProjectID, tc.Source.ActiveRootID)
+	testutil.FailErr(t, "seed commit", err)
+	testutil.FailErr(t, "record change", tc.Source.SourceLedger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: tc.Source.ActiveRootID, Path: "a.go"},
+		ProjectID:      tc.Identity.ProjectID, BranchID: tc.Source.ProjectSourceBranch, Op: wire.SourceChangeOpWrite,
+		Origin: wire.SourceChangeOriginAgent, SessionID: tc.Identity.SessionID, JobID: "watched-job", GitTransitionID: "watched-commit",
+		Before: []byte("package a\n"), After: []byte("package a // changed\n"),
+	}))
 }
 
 func hostTable(t *testing.T, app *ServeApp, name string) bool {

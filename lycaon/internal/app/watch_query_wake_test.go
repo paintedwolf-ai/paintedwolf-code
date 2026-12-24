@@ -196,11 +196,15 @@ func TestSubscriptionsGiveWayToCommits(t *testing.T) {
 func TestOutsideChangesWakeSubscriptionsOfUnattendedProjects(t *testing.T) {
 	a := newWatchApp(t)
 	gittest.InitCommit(t, a.dir, "first")
-	handle := a.subscribe(t, `"$db/watched.db" "SELECT path FROM git_status WHERE path='made-outside.txt'"`)
+	handles := map[string]string{}
+	for _, relation := range []string{"git_status", "source_changes"} {
+		handles[relation] = a.subscribe(t, `"$db/watched.db" "SELECT path FROM `+relation+` WHERE path='made-outside.txt'"`)
+	}
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(a.dir, "made-outside.txt"), []byte("new\n"), 0o644))
-	delivery := a.wait(t, handle)
-	if delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Text != "made-outside.txt" {
-		t.Fatalf("delivery = %+v", delivery)
+	for relation, handle := range handles {
+		if delivery := a.wait(t, handle); delivery.Reason != queryengine.DeliverySatisfied || len(delivery.Rows) != 1 || delivery.Rows[0].Values[0].Text != "made-outside.txt" {
+			t.Errorf("%s delivery = %+v", relation, delivery)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -180,6 +181,12 @@ func (p *watchQueryPump) changesDraft(event wire.EventEnvelope) bool {
 	return !known || previous != state
 }
 
+// needsWatchedFiles reports whether an input advances only while the project's
+// files are watched. The ledger records outside changes that the watcher sees.
+func needsWatchedFiles(input sqlshape.RevisionInput) bool {
+	return input.Store == sourceCatalogStore || input.Store == repositoryStore || input.Table == "source_effects"
+}
+
 // followProjects keeps the files of every project watched whose files or
 // repository a live subscription reads. An idle project is otherwise parked,
 // and its changes would reach nobody.
@@ -187,7 +194,7 @@ func (p *watchQueryPump) followProjects(ctx context.Context) {
 	if p.follow == nil {
 		return
 	}
-	wanted := p.engine.ObservedProjects(sourceCatalogStore, repositoryStore)
+	wanted := p.engine.ProjectsReading(needsWatchedFiles)
 	for _, id := range wanted {
 		if p.followed[id] == nil {
 			p.followed[id] = p.follow(ctx, id)

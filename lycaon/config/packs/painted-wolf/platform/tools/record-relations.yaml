@@ -260,7 +260,14 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: source_catalog, contract: observed }
+        - { store: main, table: source_effects, contract: transactional }
+        - { store: main, table: source_operations, contract: transactional }
+        - { store: main, table: source_versions, contract: transactional }
+        - { store: main, table: source_blob_objects, contract: transactional }
+        - { store: main, table: source_effect_contributions, contract: transactional }
+        - { store: main, table: source_git_transitions, contract: transactional }
+        - { store: main, table: source_command_windows, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
       keys:
         - { columns: [epoch, seq], stability: stable, disclosure: retained }
   source_lines:

@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/boards"
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/sessions"
-	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
@@ -31,7 +30,6 @@ type recordReaders struct {
 	host      *toolhost.Runtime
 	git       *git.Manager
 	sessions  *sessions.Runtime
-	workers   *workerruntime.Runtime
 	boards    *boards.Runtime
 	security  *security.Runtime
 	workflows *workflows.Runtime
@@ -40,7 +38,7 @@ type recordReaders struct {
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
-		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
+		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions,
 		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
 	}
 }
@@ -125,16 +123,16 @@ func (r recordReaders) bindSource(_ context.Context, tctx tools.ToolContext, roo
 
 func (r recordReaders) workerRecordsByJob(ctx context.Context, jobIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(jobIDs))
-	if r.workers == nil || r.workers.Tasks == nil {
+	if r.boards == nil || r.boards.WorkerRecords == nil {
 		return out, nil
 	}
 	for _, id := range jobIDs {
-		task, found, err := r.workers.Tasks.ReadTask(ctx, id)
+		round, found, err := r.boards.WorkerRecords.RoundByJob(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		if found && task != nil && task.WorkerRecordID != "" {
-			out[id] = task.WorkerRecordID
+		if found {
+			out[id] = round.WorkerID
 		}
 	}
 	return out, nil
