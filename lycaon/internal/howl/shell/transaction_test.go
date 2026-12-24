@@ -24,8 +24,6 @@ func stopAt(h *testHost, n int, stop func()) (reached func() bool) {
 	return func() bool { h.step = nil; return steps >= n }
 }
 
-func outlastStatement() { time.Sleep(sqlconn.StatementDeadline + time.Second) }
-
 // A statement that fails leaves the program's transaction as it found it, open
 // or not. Its time runs out at each step of the host and before each fetch.
 func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
@@ -61,7 +59,7 @@ func TestReaderKeepsItsTransactionAtEveryStep(t *testing.T) {
 						}
 						return err
 					}
-					reached := stopAt(h, n, outlastStatement)
+					reached := stopAt(h, n, func() { time.Sleep(sqlconn.StatementDeadline + time.Second) })
 					open := false
 					for _, s := range script {
 						if err := read(s.sql); err != nil {
@@ -114,7 +112,7 @@ func TestStoppedWriteReportsWhatItSaved(t *testing.T) {
 					failed := 0
 					for n := 1; ; n++ {
 						ctx, cancel := context.WithCancel(t.Context())
-						stop := outlastStatement
+						stop := func() { time.Sleep(sqlconn.StatementDeadline + time.Second) }
 						if by == "caller" {
 							stop = cancel
 						}
