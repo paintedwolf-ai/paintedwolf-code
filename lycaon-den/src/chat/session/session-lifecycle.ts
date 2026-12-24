@@ -165,6 +165,7 @@ export async function enrichCreatedSession(
     projectDir,
     transcript,
     projects,
+    shouldApply,
   );
   if (!shouldApply()) return;
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap, installedSession);
@@ -345,6 +346,7 @@ export async function resumeChatSession(
     projectDir,
     transcript,
     projects,
+    shouldApply,
   );
   if (!shouldApply()) return;
   applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);

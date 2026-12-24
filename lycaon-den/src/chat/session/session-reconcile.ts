@@ -158,6 +158,7 @@ export async function reconcileActiveScope(
       projectDir,
       transcript,
       projects,
+      shouldApply,
     );
     if (!shouldApply()) return;
     // Events up to the cursor may be skipped only once the transcript that holds them is shown.

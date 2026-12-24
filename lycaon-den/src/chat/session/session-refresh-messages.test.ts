@@ -18,9 +18,10 @@ const session: Session = {
 };
 
 /** A host with one chat, whose events reach the app in order from its cursor. */
-function chatHost() {
+function chatHost(loaded: boolean) {
   const store = createAppStore();
   store.actions.setCurrentSession(session);
+  if (loaded) store.actions.installTranscriptBaseline(session.id, [], 0);
   const messages: Message[] = [];
   let delivered = 0;
   stream.resumeAfter = (cursor) => { delivered = Number(cursor); };
@@ -104,11 +105,11 @@ describe("messages that arrive while an open chat refreshes", () => {
     ...OUTCOMES.flatMap((first) => OUTCOMES.map((second) => [first, second])),
   ];
 
-  it.each(cases.map((outcomes) => ({ outcomes })))("shows them all, whatever the order: $outcomes", async ({ outcomes }) => {
+  it.each(cases.flatMap((outcomes) => [true, false].map((loaded) => ({ outcomes, loaded }))))("shows them all, whatever the order: $outcomes, chat loaded before: $loaded", async ({ outcomes, loaded }) => {
     for (const order of interleavings(outcomes.map(() => 3))) {
       // The stream delivers nothing for a different number of steps in each run.
       for (let silent = 0; silent <= order.length; silent++) {
-        const host = chatHost();
+        const host = chatHost(loaded);
         host.say();
         host.deliver();
         const refreshes = outcomes.map((outcome) => refresh(host, outcome));
