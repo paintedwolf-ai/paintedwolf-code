@@ -40,6 +40,13 @@ func (q *SQLQueue) ListBySession(ctx context.Context, projectID, sessionID strin
 	return tasks, err
 }
 
+// ListForBoard returns a session's tasks to show them, a damaged one with its readable part.
+func (q *SQLQueue) ListForBoard(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error) {
+	tasks, err := q.store.ListForBoard(ctx, projectID, sessionID)
+	q.Branches.decorateWorkspacePreparations(tasks)
+	return tasks, err
+}
+
 // ListByWorkflowRunID returns tasks bound to a workflow run.
 func (q *SQLQueue) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return q.store.ListByWorkflowRunID(ctx, runID, status...)

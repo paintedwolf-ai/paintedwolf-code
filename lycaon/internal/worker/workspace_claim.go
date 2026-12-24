@@ -69,15 +69,8 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if task.EffectiveScope().IsWrite() {
-			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-			}
-		}
-		return task, nil
-	}
-	if !task.EffectiveScope().IsWrite() {
+	unclaimed := strings.TrimSpace(task.WorkspaceRoot) == ""
+	if unclaimed && !task.EffectiveScope().IsWrite() {
 		reviewer, err := b.ReviewsWorker(ctx, task)
 		if err != nil {
 			return nil, err
@@ -91,14 +84,36 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	if err := b.provisionWorkerBranch(claimCtx, task); err != nil {
 		return nil, err
 	}
+	if err := b.restoreClaimedTree(claimCtx, task); err != nil {
+		return nil, err
+	}
 	if task.EffectiveScope().IsWrite() {
 		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 		}
 	}
 	stopPreparation()
-	b.changes.board(ctx, *task, task.ProjectID)
+	if unclaimed {
+		b.changes.board(ctx, *task, task.ProjectID)
+	}
 	return task, nil
+}
+
+// restoreClaimedTree rebuilds a workspace whose tree was lost since an earlier claim recorded it,
+// as a restart or retention loses it.
+func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	lease, _, err := ensureBranchTree(ctx, task, ws)
+	if errors.Is(err, ErrWorkerBranchGone) {
+		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	}
+	if err != nil {
+		return err
+	}
+	lease.Release()
+	return nil
 }
 
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in

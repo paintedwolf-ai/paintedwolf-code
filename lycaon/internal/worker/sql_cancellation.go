@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,10 +38,16 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}
 
 	completedAt := timelayout.Format(time.Now().UTC())
+	// A workspace whose address is damaged was not looked at, so the job keeps naming it.
+	var keepWorkspace int64
+	if rel := db.StringFromNull(job.WorkspaceRelpath); rel != "" && !jobstate.BranchReferenceValid(rel) {
+		keepWorkspace = 1
+	}
 	n, err := q.CancelWorkerJob(ctx, db.CancelWorkerJobParams{
 		ResultJson:     resultJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
 		KeptCheckpoint: keptCheckpoint,
+		KeepWorkspace:  keepWorkspace,
 		ID:             id,
 	})
 	if err != nil || n != 1 {

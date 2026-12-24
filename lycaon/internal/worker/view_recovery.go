@@ -49,6 +49,11 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 		}
 		task, ok, err := queue.ReadTask(ctx, report.WorkerID)
 		if err != nil {
+			if report.Deletable() {
+				// The next claim rebuilds its workspace.
+				workerWorkspaceLog.Warn("interrupted worker left to its next claim", "job_id", report.WorkerID, "error", err)
+				continue
+			}
 			if err := fenceUnresolvedTask(ctx, queue, report.WorkerID); err != nil {
 				errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.WorkerID, err))
 			}
@@ -73,7 +78,8 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
 	if errors.Is(err, ErrWorkerBranchUnread) {
-		return fenceUnresolvedTask(ctx, queue, task.ID)
+		// The next claim rebuilds it.
+		return nil
 	}
 	if err != nil {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})

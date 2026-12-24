@@ -42,9 +42,7 @@ func newLaneWorker(t *testing.T) *laneWorker {
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child session", err)
 	records := workerrecords.New(f.database)
-	f.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
-	})
+	f.useRecords(records)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
@@ -81,13 +79,15 @@ func (w *laneWorker) loseRecords() (restore func()) {
 	w.t.Helper()
 	closed := testdbfixture.Open(w.t, "records.db")
 	testutil.FailErr(w.t, "close the records", closed.Close())
-	use := func(records *workerrecords.Store) {
-		w.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-			Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Queue),
-		})
-	}
-	use(workerrecords.New(closed))
-	return func() { use(w.records) }
+	w.useRecords(workerrecords.New(closed))
+	return func() { w.useRecords(w.records) }
+}
+
+// useRecords gives the running engine the lanes that records name.
+func (f *engineFixture) useRecords(records *workerrecords.Store) {
+	f.engine.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+		Lanes: workerlane.New(f.engine.Workspace, records), Records: records, State: workerlane.NewM14State(f.engine.Queue),
+	})
 }
 
 // Records that cannot be read do not say that a workspace belongs to no worker, so a stop then
@@ -248,6 +248,48 @@ func (f *engineFixture) keptChange(task *api.WorkerTask, rel string) string {
 	}
 	testutil.FailErr(f.t, "read the workspace", err)
 	return string(raw)
+}
+
+// A job that no read can make whole again is still shown, can be stopped, and keeps its changes.
+func TestAWorkerWithADamagedJobCanBeStopped(t *testing.T) {
+	const edit = "unpromoted edit\n"
+	for column, value := range map[string]string{
+		"merge_status": "unheard-of", "created_at": "yesterday", "started_at": "yesterday", "workspace_relpath": "/elsewhere",
+	} {
+		t.Run(column, func(t *testing.T) {
+			f := newEngineFixture(t)
+			task := f.claimMaterializedWorker()
+			writeTreeFile(t, task.WorkspaceRoot, "app.txt", edit)
+			testdbseed.InsertSession(t, f.database, "coord", testdbseed.DefaultProjectID)
+			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET parent_session_id = 'coord', `+column+` = ? WHERE id = ?`, value, task.ID)
+			testutil.FailErr(t, "damage the job", err)
+			queue := f.engine.Queue
+			if _, _, err := queue.ReadTask(t.Context(), task.ID); err == nil {
+				t.Fatal("a damaged job was read as a whole one")
+			}
+
+			shown, err := queue.ListForBoard(t.Context(), testdbseed.DefaultProjectID, "coord")
+			testutil.FailErr(t, "show the session's workers", err)
+			if len(shown) != 1 || shown[0].ID != task.ID || shown[0].Status != api.WorkerStatusRunning {
+				t.Fatalf("shown = %+v", shown)
+			}
+			stopped, err := (&worker.CancelService{Queue: queue}).CancelJob(t.Context(), task.ID, "")
+			testutil.FailErr(t, "stop", err)
+			var status string
+			testutil.FailErr(t, "read status", f.database.QueryRowContext(t.Context(), `SELECT status FROM worker_jobs WHERE id = ?`, task.ID).Scan(&status))
+			if stopped.Status != api.WorkerStatusCanceled || status != string(api.WorkerStatusCanceled) {
+				t.Fatalf("stop answered %s, the job is %s", stopped.Status, status)
+			}
+			_, err = queue.ListPendingOutcomes(t.Context())
+			testutil.FailErr(t, "list outcomes for every worker", err)
+
+			// A sweep that cannot read the job removes nothing, whether or not it reports that.
+			_, _ = f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
+			if got := f.keptChange(task, "app.txt"); got != edit {
+				t.Fatalf("kept %q", got)
+			}
+		})
+	}
 }
 
 // Whichever read of its job fails while a round ends, the round's changes are kept, also when no

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -47,11 +48,11 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 // settleCanceledRuntime runs on every cancellation path because each one finishes here. On
 // failure the job stays cancel-requested, so maintenance retries it and its data stays put.
 func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string) error {
-	task, ok, err := b.store.readTask(ctx, jobID)
-	if err != nil {
+	task, _, err := b.store.readTask(ctx, jobID)
+	if task, err = jobstate.Readable(task, err); err != nil {
 		return err
 	}
-	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+	if task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
 	}
 	// An unanswered question after the commit keeps the workspace, but no later stop would ask it again.

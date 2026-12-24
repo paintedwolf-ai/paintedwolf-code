@@ -62,6 +62,16 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	// A write worker claims its branch; a reviewer its view of the subject.
 	unclaimed := strings.TrimSpace(task.WorkspaceRoot) == ""
 	ownWorkspace := task.EffectiveScope().IsWrite()
+	if !unclaimed && m.branches != nil {
+		present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+		if err != nil {
+			return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
+		}
+		// A tree lost since its claim, as a restart loses a mounted view, is claimed again.
+		if !present {
+			unclaimed, ownWorkspace = true, true
+		}
+	}
 	if unclaimed && !ownWorkspace && m.branches != nil {
 		if ownWorkspace, err = m.branches.ReviewsWorker(ctx, task); err != nil {
 			return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)

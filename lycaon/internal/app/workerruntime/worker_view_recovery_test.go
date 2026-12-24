@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -246,9 +247,9 @@ func TestRestartWithoutCheckpointFailsWorkerWithTypedReasonAndKeepsWork(t *testi
 	}
 }
 
-// A worker that cannot be read at startup either goes on in its rebuilt
-// workspace or is stopped with its checkpoint kept; it does not fail.
-func TestRestartWithAnUnreadJobStopsTheWorkerAndKeepsItsCheckpoint(t *testing.T) {
+// A worker that cannot be read at startup stays interrupted, and its next claim gives it back
+// the workspace it had.
+func TestRestartWithAnUnreadJobLeavesTheWorkerToItsNextClaim(t *testing.T) {
 	for nth, fired := 1, true; fired; nth++ {
 		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
 			f := newEngineFixture(t)
@@ -265,25 +266,104 @@ func TestRestartWithAnUnreadJobStopsTheWorkerAndKeepsItsCheckpoint(t *testing.T)
 			fired = database.Fired()
 			testutil.FailErr(t, "startup recovery", err)
 
-			var stopped bool
-			testutil.FailErr(t, "read stop", f.database.QueryRowContext(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM worker_jobs WHERE id = ?`, task.ID).Scan(&stopped))
-			got, _ := engine.Queue.Get(task.ID)
-			if got.Status != api.WorkerStatusRunning || stopped != fired {
-				t.Fatalf("after startup the worker is %s, stop requested=%v", got.Status, stopped)
-			}
-			if !fired {
-				if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
-					t.Fatalf("resumed branch shows %q", got)
-				}
-				return
-			}
-			testutil.FailErr(t, "finish the stop", engine.Queue.Cancel(t.Context(), task.ID, nil))
-			if got, _ := engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
-				t.Fatalf("the stopped worker is %s", got.Status)
-			}
-			_, err = engine.Recovery.VerifyCheckpointReconstructible(t.Context(), "cp-A")
-			testutil.FailErr(t, "the worker's checkpoint", err)
+			requireResumable(t, f, task)
 		})
+	}
+}
+
+// requireResumable claims a worker again and finds its last checkpoint in its workspace.
+func requireResumable(t *testing.T, f *engineFixture, task *api.WorkerTask) {
+	t.Helper()
+	var stopped bool
+	testutil.FailErr(t, "read stop", f.database.QueryRowContext(t.Context(), `SELECT cancel_requested_at IS NOT NULL FROM worker_jobs WHERE id = ?`, task.ID).Scan(&stopped))
+	if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusRunning || stopped {
+		t.Fatalf("after startup the worker is %s, stop requested=%v", got.Status, stopped)
+	}
+	claimed, err := f.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
+	testutil.FailErr(t, "claim again", err)
+	if got := f.readBranch(claimed.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
+		t.Fatalf("resumed branch shows %q", got)
+	}
+}
+
+// A lane outlives the round that lost it to a restart.
+func TestRestartGivesALaneBackToItsRound(t *testing.T) {
+	w := newLaneWorker(t)
+	round := w.startRound("job-1")
+	lane := *round
+	lane.ID = filepath.Base(round.WorkspaceRoot)
+	w.recordConnection(round.WorkspaceRoot)
+	view := w.liveView(round.WorkspaceRoot)
+	mutate(t, view, "checkpoint-A\n")
+	w.publish(&lane, view, "cp-A")
+
+	engine := w.boot()
+	w.useRecords(w.records)
+	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+	if present, err := workspace.BranchTreePresent(round.WorkspaceRoot); err != nil || present {
+		t.Fatalf("the restart did not lose the view: present=%v err=%v", present, err)
+	}
+	requireResumable(t, w.engineFixture, round)
+}
+
+// A reviewer's view is rebuilt from the sealed result it shows, without which its round ends.
+func TestRestartGivesAReviewerItsSubjectBack(t *testing.T) {
+	w := newLaneWorker(t)
+	round := w.startRound("job-1")
+	lane := *round
+	lane.ID = filepath.Base(round.WorkspaceRoot)
+	view := w.liveView(round.WorkspaceRoot)
+	mutate(t, view, "checkpoint-A\n")
+	w.publish(&lane, view, "cp-A")
+	roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
+	binding, _, err := w.engine.Workspace.CreateStackedWorkerBranch(t.Context(), roots, fixtureRootID, "reviewer.1", "cp-A")
+	testutil.FailErr(t, "prepare the reviewer's view", err)
+	w.recordConnection(binding.Root)
+
+	engine := w.boot()
+	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+	usable, err := engine.Workspace.BranchUsable(binding.Root)
+	if err != nil || !usable {
+		t.Fatalf("usable=%v err=%v", usable, err)
+	}
+	rebuilt, err := engine.Workspace.RebuildRecoveredBranch(t.Context(), binding.Root, "reviewer.1")
+	if err != nil || !rebuilt {
+		t.Fatalf("rebuilt=%v err=%v", rebuilt, err)
+	}
+	if got := w.readBranch(binding.Root, "app.txt"); got != "checkpoint-A\n" {
+		t.Fatalf("the reviewer sees %q", got)
+	}
+}
+
+// A lane lost with nothing to rebuild it from ends its round, and the worker's next one gets a
+// new lane.
+func TestALaneThatCannotBeRebuiltIsReplaced(t *testing.T) {
+	w := newLaneWorker(t)
+	round := w.startRound("job-1")
+	mutate(t, w.liveView(round.WorkspaceRoot), "only-copy\n")
+	w.recordConnection(round.WorkspaceRoot)
+
+	engine := w.boot()
+	w.useRecords(w.records)
+	testutil.FailErr(t, "startup recovery", engine.RecoverWorkerViews(t.Context()))
+	_, err := engine.Queue.Branches.ClaimWorkerBranch(t.Context(), round.ID)
+	if !errors.Is(err, worker.ErrWorkerBranchClaimFailed) {
+		t.Fatalf("claim without a workspace = %v", err)
+	}
+	won, err := engine.Queue.Fail(t.Context(), round, err)
+	if err != nil || !won {
+		t.Fatalf("fail the round: won=%v err=%v", won, err)
+	}
+	records, err := engine.Recovery.ListInterruptedRecords(filepath.Base(round.WorkspaceRoot))
+	testutil.FailErr(t, "interrupted work", err)
+	if len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "only-copy\n") {
+		t.Fatalf("only copy not preserved: %+v", records)
+	}
+	w.bindWorkspace(mountedSelector())
+	w.useRecords(w.records)
+	next := w.startRound("job-2")
+	if next.WorkspaceRoot == round.WorkspaceRoot {
+		t.Fatal("the next round runs in the lost lane")
 	}
 }
 

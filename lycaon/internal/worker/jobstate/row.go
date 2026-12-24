@@ -2,14 +2,39 @@ package jobstate
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// DamagedError is a job that was read but holds a value the host cannot use. Another read gives
+// the same answer. Task carries what is readable: enough to show the worker and to stop it, not
+// to decide anything about its result.
+type DamagedError struct {
+	Task *api.WorkerTask
+	Err  error
+}
+
+func (e *DamagedError) Error() string {
+	return fmt.Sprintf("worker job %s is damaged: %v", e.Task.ID, e.Err)
+}
+func (e *DamagedError) Unwrap() error { return e.Err }
+
+// Readable gives the readable part of a damaged job, and passes on every other answer.
+func Readable(task *api.WorkerTask, err error) (*api.WorkerTask, error) {
+	var damaged *DamagedError
+	if errors.As(err, &damaged) {
+		return damaged.Task, nil
+	}
+	return task, err
+}
 
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
@@ -53,15 +78,17 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
 		task.Failure = &failure
 	}
-	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
+	damage, err := reader.resolveWorkerWorkspace(r, &task)
+	if err != nil {
 		return nil, err
 	}
 	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
 		status := api.WorkerMergeStatus(ms)
 		if err := api.ValidateWorkerMergeStatus(status); err != nil {
-			return nil, fmt.Errorf("worker job %s: %w", r.ID, err)
+			damage = errors.Join(damage, err)
+		} else {
+			task.MergeStatus = status
 		}
-		task.MergeStatus = status
 	}
 	if r.ToolLoopsUsed.Valid && r.ToolLoopsUsed.Int64 >= 0 {
 		task.ToolLoopsUsed = int(r.ToolLoopsUsed.Int64)
@@ -69,55 +96,60 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.ToolCallsUsed.Valid && r.ToolCallsUsed.Int64 >= 0 {
 		task.ToolCallsUsed = int(r.ToolCallsUsed.Int64)
 	}
-	var err error
-	if err := loadWorkerPrerequisites(ctx, database, &task); err != nil {
+	upstream, err := loadWorkerPrerequisites(ctx, database, &task)
+	if err != nil {
 		return nil, err
 	}
+	damage = errors.Join(damage, upstream)
 	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
 		return nil, err
 	}
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
-	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
-	if err != nil {
-		return nil, err
+	if task.CreatedAt, err = db.ParseTime(r.CreatedAt); err != nil {
+		damage = errors.Join(damage, err)
 	}
-	task.StartedAt, err = db.TimePtrFromNull(r.StartedAt)
-	if err != nil {
-		return nil, err
+	for _, at := range []struct {
+		into *(*time.Time)
+		from sql.NullString
+	}{
+		{&task.StartedAt, r.StartedAt}, {&task.HeartbeatAt, r.HeartbeatAt},
+		{&task.LeaseExpiresAt, r.LeaseExpiresAt}, {&task.CompletedAt, r.CompletedAt},
+	} {
+		if *at.into, err = db.TimePtrFromNull(at.from); err != nil {
+			damage = errors.Join(damage, err)
+		}
 	}
-	task.HeartbeatAt, err = db.TimePtrFromNull(r.HeartbeatAt)
-	if err != nil {
-		return nil, err
+	if damage != nil {
+		return nil, &DamagedError{Task: &task, Err: damage}
 	}
-	task.LeaseExpiresAt, err = db.TimePtrFromNull(r.LeaseExpiresAt)
-	if err != nil {
-		return nil, err
-	}
-	task.CompletedAt, err = db.TimePtrFromNull(r.CompletedAt)
-	return &task, err
+	return &task, nil
 }
 
-func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {
+// loadWorkerPrerequisites reports an unusable upstream job as damage, apart from a failed read.
+func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) (damage, err error) {
 	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, task.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, row := range rows {
 		mergeStatus := api.WorkerMergeStatus(db.StringFromNull(row.MergeStatus))
 		if err := api.ValidateWorkerMergeStatus(mergeStatus); err != nil {
-			return fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
+			damage = errors.Join(damage, fmt.Errorf("worker prerequisite %s: %w", row.ID, err))
+			continue
 		}
 		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
 		if err := db.UnmarshalJSON(row.ScopeJson, &upstream.Scope); err != nil {
-			return err
+			damage = errors.Join(damage, err)
+			continue
 		}
 		if err := db.UnmarshalJSON(row.ResultJson, &upstream.Result); err != nil {
-			return err
+			damage = errors.Join(damage, err)
+			continue
 		}
 		task.AfterWorkers = append(task.AfterWorkers, row.ID)
 		task.Dependencies = append(task.Dependencies, api.WorkerDependency{WorkerID: row.ID, State: api.WorkerOutputState(&upstream)})
 	}
-	return nil
+	return damage, nil
 }
 
 func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {

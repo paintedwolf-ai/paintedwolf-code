@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -150,9 +151,16 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 	return q.FinishCanceled(ctx, jobID, result)
 }
 
+// readForStop also gives the readable part of a damaged job, which no other read ever makes whole.
+func readForStop(ctx context.Context, queue WorkerQueue, jobID string) (*api.WorkerTask, bool, error) {
+	task, ok, err := queue.ReadTask(ctx, jobID)
+	readable, err := jobstate.Readable(task, err)
+	return readable, ok || (err == nil && readable != nil), err
+}
+
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok, err := q.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readForStop(context.WithoutCancel(ctx), q, jobID)
 	if err != nil {
 		return err
 	}
@@ -172,7 +180,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok, err = q.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err = readForStop(context.WithoutCancel(ctx), q, jobID)
 	if err != nil {
 		return err
 	}
@@ -287,7 +295,7 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 
 func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
-	task, ok, err := q.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readForStop(context.WithoutCancel(ctx), q, jobID)
 	if err != nil {
 		return err
 	}

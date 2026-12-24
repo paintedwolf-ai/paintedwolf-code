@@ -81,6 +81,7 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"List":                            "read",
 	"ListSessionPage":                 "read",
 	"ListBySession":                   "read",
+	"ListForBoard":                    "read",
 	"ListByWorkflowRunID":             "read",
 	"ListCancellationRequestsByRunID": "read",
 	"ListByWorkspacePath":             "read",

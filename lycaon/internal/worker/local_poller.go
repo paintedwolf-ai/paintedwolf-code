@@ -283,7 +283,7 @@ func (p *LocalWorkerPoller) Abort(ctx context.Context, taskID string) error {
 			return err
 		}
 	}
-	task, found, err := p.Queue.ReadTask(context.WithoutCancel(ctx), taskID)
+	task, found, err := readForStop(context.WithoutCancel(ctx), p.Queue, taskID)
 	if err != nil {
 		return fmt.Errorf("read worker job %s to release its runtime: %w", taskID, err)
 	}
@@ -549,7 +549,7 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 	}); !won {
 		return
 	}
-	current, ok, err := p.Queue.ReadTask(ctx, task.ID)
+	current, ok, err := readForStop(ctx, p.Queue, task.ID)
 	if err != nil {
 		workerPollerLog.Warn("worker cancellation runtime release deferred", "job_id", task.ID, "error", err)
 		return
@@ -574,7 +574,7 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 	if err != nil || won {
 		return won, err
 	}
-	cur, ok, err := p.Queue.ReadTask(ctx, task.ID)
+	cur, ok, err := readForStop(ctx, p.Queue, task.ID)
 	if err != nil || !ok {
 		return false, err
 	}

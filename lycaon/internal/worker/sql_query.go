@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,6 +21,11 @@ func (s *SQLStore) List(ctx context.Context, projectID string, statuses ...api.W
 // ListBySession returns jobs for a project scoped to a coordinator session.
 func (s *SQLStore) ListBySession(ctx context.Context, projectID, sessionID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return s.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID)}, statuses...)
+}
+
+// ListForBoard returns a session's jobs to show them, a damaged one with its readable part.
+func (s *SQLStore) ListForBoard(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error) {
+	return s.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID), damaged: true})
 }
 
 // ListByWorkflowRunID returns jobs bound to a workflow run.
@@ -45,8 +51,11 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 	}
 	out := make([]api.WorkerTask, 0, len(ids))
 	for _, id := range ids {
-		task, ok := s.getTask(ctx, id)
-		if !ok {
+		task, _, err := s.readTask(ctx, id)
+		if task, err = jobstate.Readable(task, err); err != nil {
+			return nil, err
+		}
+		if task == nil {
 			return nil, fmt.Errorf("pending worker outcome %s missing", id)
 		}
 		out = append(out, *task)
@@ -65,6 +74,8 @@ func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error
 type workerListScope struct {
 	projectID, sessionID, workflowRunID, workspaceKey string
 	cancellationRequestedOnly                         bool
+	// damaged lists the readable part of a job that is damaged, for showing and stopping it.
+	damaged bool
 }
 
 func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
@@ -102,6 +113,9 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 			continue
 		}
 		task, err := s.jobs.FromRow(ctx, s.db, r)
+		if scope.damaged {
+			task, err = jobstate.Readable(task, err)
+		}
 		if err != nil {
 			return nil, err
 		}

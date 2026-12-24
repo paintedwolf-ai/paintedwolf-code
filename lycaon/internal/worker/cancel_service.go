@@ -49,7 +49,7 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if s == nil || s.Queue == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readForStop(context.WithoutCancel(ctx), s.Queue, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -66,7 +66,7 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if s == nil || s.Queue == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readForStop(context.WithoutCancel(ctx), s.Queue, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -203,7 +203,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			current, ok, err := s.Queue.ReadTask(context.WithoutCancel(ctx), jobID)
+			current, ok, err := readForStop(context.WithoutCancel(ctx), s.Queue, jobID)
 			if err != nil {
 				return api.WorkerCancelResult{}, err
 			}
@@ -219,7 +219,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Queue.ReadTask(settleCtx, jobID)
+	current, ok, err := readForStop(settleCtx, s.Queue, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}

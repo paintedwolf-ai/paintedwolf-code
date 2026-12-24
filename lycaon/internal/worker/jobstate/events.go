@@ -45,7 +45,7 @@ func (reader Reader) enqueueSingleJobEventTx(ctx context.Context, tx *sql.Tx, ou
 	if err != nil {
 		return err
 	}
-	task, err := reader.FromRow(ctx, tx, row)
+	task, err := Readable(reader.FromRow(ctx, tx, row))
 	if err != nil {
 		return err
 	}

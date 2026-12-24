@@ -51,8 +51,10 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	if err != nil {
 		return Facts{}, err
 	}
-	f.HasLane = hasLane
 	if hasLane {
+		if f.HasLane, err = s.workspaces.BranchUsable(prep.PreparationRef); err != nil {
+			return Facts{}, err
+		}
 		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}

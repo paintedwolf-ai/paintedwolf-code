@@ -18,6 +18,8 @@ type Workspaces interface {
 	CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error)
 	EvictWorkerBranch(ctx context.Context, branchRoot string) error
+	// BranchUsable reports whether a branch's tree is there or can be rebuilt.
+	BranchUsable(branchRoot string) (bool, error)
 }
 
 var (
@@ -96,7 +98,7 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		if err != nil {
 			return Binding{}, err
 		}
-		if ok {
+		if ok && req.Facts.HasLane {
 			current.Action = ActionSubject
 			return current, nil
 		}

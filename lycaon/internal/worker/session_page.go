@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,8 +69,14 @@ func (q SessionPageQuery) page(tasks []api.WorkerTask, p sessionWorkerPosition) 
 		return page, nil
 	}
 	page.Workers = tasks[:q.Limit]
-	last := page.Workers[len(page.Workers)-1]
-	p.CreatedAt, p.ID = last.CreatedAt, last.ID
+	// A page follows the last job whose place is known; a damaged one can have lost its time.
+	last := len(page.Workers) - 1
+	for ; last >= 0 && page.Workers[last].CreatedAt.IsZero(); last-- {
+	}
+	if last < 0 {
+		return page, nil
+	}
+	p.CreatedAt, p.ID = page.Workers[last].CreatedAt, page.Workers[last].ID
 	var err error
 	page.NextCursor, err = sessionWorkerPages.Encode(q.scope(), p)
 	return page, err
@@ -110,7 +117,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 	tasks := make([]api.WorkerTask, 0, len(rows))
 	var parentNames map[string]string
 	for _, row := range rows {
-		task, err := q.store.jobs.FromRow(ctx, q.store.db, row)
+		task, err := jobstate.Readable(q.store.jobs.FromRow(ctx, q.store.db, row))
 		if err != nil {
 			return SessionPage{}, err
 		}
