@@ -117,7 +117,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		}
 		if i != 0 {
 			d.owner[i] = d.owner[v.Parent]
-			if def, ok := d.definitions[v.Parent]; ok && has("function class", def.kind) {
+			if def, ok := d.definitions[v.Parent]; ok && has("function class macro", def.kind) {
 				d.owner[i] = v.Parent
 			}
 		}

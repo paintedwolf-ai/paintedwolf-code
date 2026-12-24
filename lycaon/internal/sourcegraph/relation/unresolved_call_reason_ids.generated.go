@@ -66,6 +66,14 @@ const (
 	// ReasonConstructorCall means the call constructs an object of the named type.
 	// A function with the name of the type is not its constructor.
 	ReasonConstructorCall UnresolvedCallReason = "constructor_call"
+	// ReasonUndeclaredMacro means a macro call whose macro is not proven to be in
+	// scope. call_candidates lists the project's macros of that name, never a
+	// function.
+	ReasonUndeclaredMacro UnresolvedCallReason = "undeclared_macro"
+	// ReasonUndeclaredEvent means an emitted event whose declaration is not proven
+	// to be in scope. call_candidates lists the project's events of that name,
+	// never a function.
+	ReasonUndeclaredEvent UnresolvedCallReason = "undeclared_event"
 	// ReasonUnknownCallable means the only candidate is not a function.
 	ReasonUnknownCallable UnresolvedCallReason = "unknown_callable"
 	// ReasonAmbiguousTarget means several candidates remain, all listed in
@@ -99,6 +107,8 @@ var allUnresolvedCallReasonValues = []UnresolvedCallReason{
 	ReasonStaticMember,
 	ReasonTemplateScope,
 	ReasonConstructorCall,
+	ReasonUndeclaredMacro,
+	ReasonUndeclaredEvent,
 	ReasonUnknownCallable,
 	ReasonAmbiguousTarget,
 	ReasonCandidateOverflow,

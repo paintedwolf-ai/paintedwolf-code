@@ -89,6 +89,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	if has("kotlin scala php clojure hack scheme commonlisp", d.unit.file.Lang) {
 		add(pkg, 0)
 	}
+	d.namedExports(add)
 	for i := 1; i < len(d.unit.nodes); i++ {
 		b, ok := d.definitions[i]
 		if !ok || b.kind != "class" || d.owner[i] != 0 {

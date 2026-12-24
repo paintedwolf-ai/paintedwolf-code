@@ -136,7 +136,7 @@ func (m *fileSummary) bytes() int64 {
 		n += int64(len(r.alias) + len(r.module) + len(r.name))
 	}
 	for _, c := range m.sites.calls {
-		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
+		n += int64(len(c.use) + len(c.deferred.runs) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
 		for _, l := range c.deferred.args.labels {
 			n += int64(len(l))
 		}
@@ -266,7 +266,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			site.deferred.dir = strings.Clone(site.deferred.dir)
 			site.deferred.pkg = strings.Clone(site.deferred.pkg)
 		} else {
-			if len(options) == 1 && options[0].kind == "function" && options[0].file == d.unit.file.Path {
+			if proven(options, basis) && options[0].file == d.unit.file.Path {
 				site.target = slots[options[0].index]
 			} else {
 				m.sites.leave(classifyUnresolved(len(options), basis))

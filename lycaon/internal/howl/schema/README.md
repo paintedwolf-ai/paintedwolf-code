@@ -100,6 +100,8 @@ Every call site without a unique proven callee is listed here instead of in call
 - `static_member` means a member of a declared class or module that is not exactly one function.
 - `template_scope` means a template event handler, resolved against the component instance rather than the module.
 - `constructor_call` means the call constructs an object of the named type. A function with the name of the type is not its constructor.
+- `undeclared_macro` means a macro call whose macro is not proven to be in scope. call_candidates lists the project's macros of that name, never a function.
+- `undeclared_event` means an emitted event whose declaration is not proven to be in scope. call_candidates lists the project's events of that name, never a function.
 - `unknown_callable` means the only candidate is not a function.
 - `ambiguous_target` means several candidates remain, all listed in call_candidates.
 - `candidate_overflow` means more candidates exist than call_candidates retains.

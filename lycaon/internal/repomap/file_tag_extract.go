@@ -169,7 +169,19 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
 		tag.NameRange = tag.Range
 	}
+	trimName(&tag)
 	return tag
+}
+
+// trimName drops the blank a grammar may include before a name.
+func trimName(tag *gotreesitter.Tag) {
+	if tag.Name = strings.TrimLeft(tag.Name, " \t"); tag.Name == "" {
+		return
+	}
+	if at := tag.NameRange.EndByte - uint32(len(tag.Name)); at > tag.NameRange.StartByte { //nolint:gosec // a name is shorter than its file
+		tag.NameRange.StartPoint.Column += at - tag.NameRange.StartByte
+		tag.NameRange.StartByte = at
+	}
 }
 
 func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {

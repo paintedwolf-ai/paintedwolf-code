@@ -452,11 +452,11 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 			d := m.exports.decls[site.target]
 			target = v.declFrom(m.exports.file, d)
 			options = []decl{target}
-			resolved = target.kind == "function"
+			resolved = true
 		} else if site.deferred.kind != deferNone {
 			opts, b := bindDeferred(v, noteLeftOut, m.exports.module, site.deferred)
 			options, basis = opts, b
-			if len(options) == 1 && options[0].kind == "function" {
+			if proven(options, basis) {
 				target = options[0]
 				resolved = true
 			}

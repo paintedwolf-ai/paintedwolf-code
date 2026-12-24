@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/callform"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -85,6 +86,12 @@ func (u *unit) target(i int) string {
 
 	j := u.callee(i)
 	target := strings.TrimPrefix(u.name(j), "new ")
+	if u.nodes[i].Kind == "macrocall_expression" {
+		target = strings.TrimPrefix(target, "@")
+		if _, module := u.macroCallee(i); module > 0 {
+			target = u.name(module) + "." + target
+		}
+	}
 	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
 		target = u.name(obj) + "." + target
 	}
@@ -147,7 +154,11 @@ func (u *unit) callee(i int) int {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
 		return -1
 	}
-	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name", "constructor", "type")
+	if u.nodes[i].Kind == "macrocall_expression" {
+		j, _ := u.macroCallee(i)
+		return j
+	}
+	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name", "constructor", "type", "macro")
 	if j < 0 && u.first[i] > 0 {
 		j = u.first[i]
 	}
@@ -174,6 +185,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 	if d.unit.file.Lang == "commonlisp" && d.unit.lispLocalFunction(i, target) {
 		return nil, relation.ReasonShadowedBinding
 	}
+	runs := d.runs(i)
 	head, suffix, qualified := strings.Cut(target, ".")
 	if d.unit.file.Lang == "move" && qualified {
 		module, method, ok := strings.Cut(suffix, ".")
@@ -193,10 +205,13 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			}
 		}
 		k := symbol{owner, head}
-		if d.pyWrites[k] || d.shadowed(k, i) {
+		if d.pyWrites[k] || runs == callform.Function && d.shadowed(k, i) {
 			return nil, relation.ReasonShadowedBinding
 		}
 		local := d.symbols[k]
+		if !qualified {
+			local = d.visible(i, runs, local)
+		}
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
 			if imp, ok := d.imports[k]; ok {
 				if len(local) > 0 {
@@ -225,7 +240,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 				if len(local) != 1 || local[0].kind != "class" {
 					return nil, relation.ReasonDynamicReceiver
 				}
-				matches := d.symbols[symbol{local[0].index, suffix}]
+				matches := d.visible(i, runs, d.symbols[symbol{local[0].index, suffix}])
 				if len(matches) == 1 && !d.decls[matches[0].index].static {
 					return nil, relation.ReasonDynamicReceiver
 				}
@@ -237,7 +252,14 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			break
 		}
 	}
-	return nil, relation.ReasonUnresolvedTarget
+	if runs != callform.Function {
+		*deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
+		if qualified {
+			// Textual scope holds only names written without a path.
+			deferred.module, deferred.name = "", target[strings.LastIndexByte(target, '.')+1:]
+		}
+	}
+	return nil, undeclared(runs)
 }
 
 func declsFor(d *document, list []binding) []decl {
@@ -250,7 +272,7 @@ func declsFor(d *document, list []binding) []decl {
 
 func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	if imp.invalid {
-		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, nil, certain, "", imp.name)
+		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, d.runs(i), nil, certain, "", imp.name)
 	}
 	name := imp.name
 	if qualified {
@@ -260,9 +282,9 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 		name = suffix
 	}
 	if d.usesModulePaths() {
-		return d.lookupPath(imp, name, qualified, deferred)
+		return d.lookupPath(imp, d.runs(i), name, qualified, deferred)
 	}
-	*deferred = deferredRef{kind: deferImport, lang: d.unit.file.Lang, module: imp.module, name: name}
+	*deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: d.unit.file.Lang, module: imp.module, name: name}
 	return nil, relation.ReasonImportBinding
 }
 
@@ -272,12 +294,12 @@ func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file
 
 // lookupPath takes the meaning of an imported path from its use: alias::name
 // needs the path to be a module, and alias() needs it to be a member.
-func (d *document) lookupPath(imp imported, name string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+func (d *document) lookupPath(imp imported, runs, name string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	full := imp.module
 	if imp.name != "" {
 		full += "." + imp.name
 	}
-	ref := deferredRef{kind: deferModulePath, lang: d.unit.file.Lang, module: full, name: name}
+	ref := deferredRef{kind: deferModulePath, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
 	if !qualified {
 		cut := strings.LastIndexByte(full, '.')
 		if cut < 0 {
@@ -290,7 +312,7 @@ func (d *document) lookupPath(imp imported, name string, qualified bool, deferre
 		*deferred = ref
 		return nil, relation.ReasonImportBinding
 	}
-	return importedMember(d.analysis.origins, d.analysis.noteLeftOut, ref.lang, matched, certain, "", ref.name)
+	return importedMember(d.analysis.origins, d.analysis.noteLeftOut, ref.lang, ref.runs, matched, certain, "", ref.name)
 }
 
 // callReference is what a call site names, as its own file reads it. When
@@ -334,7 +356,7 @@ func (d *document) invoke(i int) {
 	if site.deferred.kind != deferNone {
 		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, site.deferred)
 	}
-	if len(candidates) != 1 || candidates[0].kind != "function" {
+	if !proven(candidates, basis) {
 		d.unresolved(i, target, candidates, basis)
 		return
 	}
@@ -368,6 +390,8 @@ func classifyUnresolved(optionCount int, basis relation.UnresolvedCallReason) re
 	switch {
 	case optionCount > MaxCandidates:
 		return relation.ReasonCandidateOverflow
+	case namedOnly(basis):
+		return basis
 	case optionCount > 1:
 		return relation.ReasonAmbiguousTarget
 	case optionCount == 1:
@@ -402,6 +426,9 @@ func (d *document) unresolved(i int, name string, options []decl, basis relation
 }
 
 func (d *document) result(i int) (any, string) {
+	if d.runs(i) == callform.Event {
+		return int64(0), "discarded"
+	}
 	owner := d.owner[i]
 	for child := i; ; {
 		parent := d.unit.nodes[child].Parent
