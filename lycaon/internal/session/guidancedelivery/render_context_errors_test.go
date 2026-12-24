@@ -57,6 +57,22 @@ func (s stubFrameSource) BuildCoordinatorTurnFrame(context.Context, string, *api
 	return s.frame, s.err
 }
 
+type recordedSignals []string
+
+func (r *recordedSignals) Append(_ context.Context, _ string, messages ...api.Message) error {
+	for _, msg := range messages {
+		*r = append(*r, msg.HostSignalID)
+	}
+	return nil
+}
+
+func (r *recordedSignals) AppendWorkerNotice(ctx context.Context, session string, message api.Message, _ api.WorkerResultRef) (api.Message, error) {
+	if err := r.Append(ctx, session, message); err != nil {
+		return api.Message{}, err
+	}
+	return message, nil
+}
+
 func newRenderContextErrorHarness(t *testing.T, sessions Sessions, transcripts TranscriptStore, frame inject.CoordinatorTurnFrameSource, reader RequestReader) (*Service, *recordedSignals) {
 	t.Helper()
 	kicks := &kick.KickEngine{}
