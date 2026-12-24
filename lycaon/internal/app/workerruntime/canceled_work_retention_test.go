@@ -54,8 +54,8 @@ func writeTreeFile(t *testing.T, root, rel, content string) {
 	testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(content), 0o644))
 }
 
-func endedTree(task *api.WorkerTask) workspace.EndedTree {
-	return workspace.EndedTree{
+func stoppedBranch(task *api.WorkerTask) workspace.StoppedBranch {
+	return workspace.StoppedBranch{
 		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
 		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath},
 	}
@@ -325,7 +325,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := f.engine.Workspace.RetainCanceledWork(ctx, endedTree(task))
+	err := f.engine.Workspace.RetainCanceledWork(ctx, stoppedBranch(task))
 	assertRetentionBlocked(t, f, task, err)
 }
 
@@ -429,7 +429,7 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), endedTree(task)))
+	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), stoppedBranch(task)))
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))
@@ -443,7 +443,7 @@ func TestWorkDoneAfterARetentionIsRetainedToo(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "first attempt\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), endedTree(task)))
+	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), stoppedBranch(task)))
 	writeTreeFile(t, task.WorkspaceRoot, "second.txt", "second attempt\n")
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))

@@ -47,7 +47,7 @@ func (m *Manager) keepUnheldWork(ctx context.Context, jobID, root string) error 
 			return nil
 		}
 	}
-	return m.keepTree(ctx, EndedTree{JobID: jobID, Root: root}, delta.viewID, delta.changed, delta.unlisted)
+	return m.keepTree(ctx, StoppedBranch{JobID: jobID, Root: root}, delta.viewID, delta.changed, delta.unlisted)
 }
 
 // refuseUnheldWork is the condition for evicting a tree that is rebuilt from its checkpoint later. Work

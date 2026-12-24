@@ -20,12 +20,12 @@ import (
 
 var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain work in")
 
-// EndedTree is the branch tree of a worker's round that was canceled or failed.
-type EndedTree struct {
+// StoppedBranch is the branch of a worker's round that was canceled or failed.
+type StoppedBranch struct {
 	JobID, Root, BaselinePath string
 	// Primary is the task's root, which qualifies changed paths when the branch recorded no layout.
 	Primary projectroot.RootRef
-	// Stays says that a later round goes on in the tree.
+	// Stays says that a later round goes on in the branch.
 	Stays bool
 }
 
@@ -34,12 +34,12 @@ type EndedTree struct {
 // A tree whose changes cannot be listed is kept whole with unknown scope, because a baseline
 // that may never return must not stop the cancel. A failure to retain leaves the tree in place
 // and reports the worker unresolved.
-func (m *Manager) RetainCanceledWork(ctx context.Context, tree EndedTree) error {
-	jobID, root := tree.JobID, tree.Root
+func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) error {
+	jobID, root := branch.JobID, branch.Root
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	viewID, primary := jobID, tree.Primary
+	viewID, primary := jobID, branch.Primary
 	primary.IsPrimary = true
 	roots := []projectroot.RootRef{primary}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
@@ -59,36 +59,36 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, tree EndedTree) error 
 		}
 		roots = layout.Roots
 	}
-	changed, err := m.changedWorkingFilesOf(ctx, root, tree.BaselinePath, roots)
-	return m.keepTree(ctx, tree, viewID, changed, err)
+	changed, err := m.changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
+	return m.keepTree(ctx, branch, viewID, changed, err)
 }
 
 // keepTree moves a tree's changes to the recovery folder, or the whole tree if they could not be listed.
-func (m *Manager) keepTree(ctx context.Context, tree EndedTree, viewID string, changed []recovery.ChangedWorkingFile, unlisted error) error {
+func (m *Manager) keepTree(ctx context.Context, branch StoppedBranch, viewID string, changed []recovery.ChangedWorkingFile, unlisted error) error {
 	coord, err := m.keepingCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
-		return unresolvedRetention(tree.JobID, viewID, tree.Root, err)
+		return unresolvedRetention(branch.JobID, viewID, branch.Root, err)
 	}
 	after := recovery.TreeRemoved
-	if tree.Stays {
+	if branch.Stays {
 		after = recovery.TreeStays
 	}
 	err = unlisted
 	switch {
 	case unlisted == nil:
-		_, err = coord.PreserveChangedWorkingFiles(tree.JobID, viewID, "changed paths of a worker that ended", changed, after)
+		_, err = coord.PreserveChangedWorkingFiles(branch.JobID, viewID, "changed paths of a worker that ended", changed, after)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		_, err = coord.PreserveWholeWorkingTree(tree.JobID, viewID, fmt.Sprintf("changes of a worker that ended could not be listed: %v", unlisted), tree.Root, after)
+		_, err = coord.PreserveWholeWorkingTree(branch.JobID, viewID, fmt.Sprintf("changes of a worker that ended could not be listed: %v", unlisted), branch.Root, after)
 	}
-	if tree.Stays && errors.Is(err, syscall.ENOSPC) {
+	if branch.Stays && errors.Is(err, syscall.ENOSPC) {
 		// The tree itself still holds the work, and is compared again before it is removed.
-		slog.WarnContext(ctx, "no room to copy a round's changes; they stay in its workspace", "job_id", tree.JobID, "err", err)
+		slog.WarnContext(ctx, "no room to copy a round's changes; they stay in its workspace", "job_id", branch.JobID, "err", err)
 		return nil
 	}
 	if err != nil {
-		return unresolvedRetention(tree.JobID, viewID, tree.Root, err)
+		return unresolvedRetention(branch.JobID, viewID, branch.Root, err)
 	}
 	return nil
 }
