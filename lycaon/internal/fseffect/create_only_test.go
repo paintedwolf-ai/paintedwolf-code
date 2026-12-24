@@ -45,3 +45,25 @@ func TestCreateOnlyPublishesAtAFreeNameOnly(t *testing.T) {
 		})
 	}
 }
+
+// A staged file another program changed never gets the name, reviewed or not.
+func TestChangedStagedFileIsNotPublished(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "document.txt")
+	result, err := replace(ReplaceRequest{Location: PathLocation(target), Source: strings.NewReader("mine"), Mode: 0o644}, func(at stage) error {
+		if at != stageValidated {
+			return nil
+		}
+		staged, err := filepath.Glob(filepath.Join(dir, ".document.txt.*.tmp"))
+		if err != nil || len(staged) != 1 {
+			t.Fatalf("staged files = %v, %v", staged, err)
+		}
+		return os.WriteFile(staged[0], []byte("your"), 0o600)
+	})
+	if !errors.Is(err, ErrPostcondition) || result.Publication != PublicationNotCommitted {
+		t.Fatalf("publication = %v, %v", result.Publication, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("folder holds %v, %v", entries, err)
+	}
+}

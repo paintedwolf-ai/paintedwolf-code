@@ -14,6 +14,10 @@ const (
 	PublicationDurable
 	// PublicationVerified additionally confirms the committed bytes and digest.
 	PublicationVerified
+	// PublicationIncomplete means part of the content stands at the destination
+	// name of a volume without exclusive renames. The file stays, because
+	// another program may have written to it.
+	PublicationIncomplete
 )
 
 // Committed reports whether the publication crossed its irreversible rename.

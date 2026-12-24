@@ -205,6 +205,13 @@
       "emit": "guard:visual_capture",
       "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
     },
+    "CAPTURE_DOWNLOAD_INCOMPLETE": {
+      "branch_instruction": "Tell the user where the incomplete file is and why it was not finished.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "Saving the download to {{ paintedwolf.path }} stopped partway: {{ paintedwolf.reason }}"
+    },
     "CAPTURE_DOWNLOAD_REFUSED": {
       "branch_instruction": "Continue without the refused file, or ask the user where it belongs.",
       "category": "informational",

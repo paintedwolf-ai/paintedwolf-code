@@ -54,7 +54,7 @@ type ReplaceRequest struct {
 	Mode       os.FileMode
 	// CreateOnly publishes only at a free name; a taken one returns os.ErrExist.
 	// A volume that cannot rename exclusively gets the content written at the
-	// name itself, where a stop can leave a partial file.
+	// name itself, where a stop or a failure can leave a partial file.
 	CreateOnly bool
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool

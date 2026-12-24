@@ -320,10 +320,8 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageValidated); err != nil {
 			return result, err
 		}
-		if req.ReviewStaged != nil {
-			if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
-				return result, fmt.Errorf("reviewed staging changed: %w", err)
-			}
+		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
+			return result, fmt.Errorf("staged file changed: %w", err)
 		}
 		if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, !req.CreateOnly); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)

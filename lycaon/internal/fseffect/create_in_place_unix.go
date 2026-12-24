@@ -3,7 +3,10 @@
 package fseffect
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -23,42 +26,47 @@ func exclusiveRenameUnavailable(err error) bool {
 
 // createInPlace copies a staged file into the parent's name, which it creates
 // exclusively, and removes the staged one. A plain rename could replace a file
-// another program saves there, so nothing is renamed over the name.
-func createInPlace(parent *openedParent, staged string, mode uint32, buffer []byte, inject func(stage) error) error {
+// another program saves there, so nothing is renamed over the name. Once the new
+// file holds something it is never removed: another program can open it by its
+// name, and nothing shows whose bytes it holds then.
+func createInPlace(parent *openedParent, staged string, mode uint32, want Result, buffer []byte, sync func(int) error) (PublicationState, error) {
 	in, err := unix.Openat(parent.fd, staged, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	source := os.NewFile(uintptr(in), staged)
 	defer func() { _ = source.Close() }()
 	out, err := unix.Openat(parent.fd, parent.name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	defer func() { _ = unix.Close(out) }()
-	written, err := io.CopyBuffer(fdWriter(out), struct{ io.Reader }{source}, buffer)
+	hasher := sha256.New()
+	written, err := io.CopyBuffer(io.MultiWriter(fdWriter(out), hasher), struct{ io.Reader }{source}, buffer)
+	if err == nil && hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {
+		err = fmt.Errorf("%w: staged bytes changed", ErrPostcondition)
+	}
 	if err == nil {
 		err = unix.Fchmod(out, mode)
 	}
 	if err == nil {
-		err = fsyncFD(out)
-	}
-	if err == nil {
-		err = injectAt(inject, stageCopied)
+		err = sync(out)
 	}
 	// Identities are compared only now: a FAT file changes its inode number with its first byte.
 	var created, current unix.Stat_t
 	ours := unix.Fstat(out, &created) == nil && unix.Fstatat(parent.fd, parent.name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
-		created.Dev == current.Dev && created.Ino == current.Ino && current.Size == written
+		created.Dev == current.Dev && created.Ino == current.Ino
 	switch {
-	case err != nil && ours:
-		_ = unix.Unlinkat(parent.fd, parent.name, 0)
-		return err
-	case err != nil:
-		return err
+	case !ours && err == nil:
+		return PublicationNotCommitted, unix.EEXIST
 	case !ours:
-		return unix.EEXIST
+		return PublicationNotCommitted, err
+	case err != nil && written == 0 && current.Size == 0:
+		_ = unix.Unlinkat(parent.fd, parent.name, 0)
+		return PublicationNotCommitted, err
+	case err != nil:
+		return PublicationIncomplete, err
 	}
 	_ = unix.Unlinkat(parent.fd, staged, 0)
-	return nil
+	return PublicationReplaced, nil
 }
