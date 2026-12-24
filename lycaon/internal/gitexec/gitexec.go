@@ -55,6 +55,9 @@ type Opts struct {
 	// Offline refuses every Git transport, local paths included, whatever the
 	// subcommand or repository configuration.
 	Offline bool
+	// ReflogAction names the command Git records its ref updates under; empty
+	// keeps Git's own.
+	ReflogAction string
 }
 
 // hostConfigReader reads user transport and signing configuration.

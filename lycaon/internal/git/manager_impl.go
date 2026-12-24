@@ -508,53 +508,10 @@ func (m *gitBranchManager) Push(ctx context.Context, projectDir string) error {
 
 // PushRef publishes the checkout branch to its upstream or an explicit remote/ref.
 func (m *gitBranchManager) PushRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("push", remote, ref)
+	operands, err := remoteOperands(remote, ref)
 	if err != nil {
 		return err
 	}
-	return m.runRemote(ctx, projectDir, args, nil)
-}
-
-// Pull fast-forwards the current branch from its upstream.
-func (m *gitBranchManager) Pull(ctx context.Context, projectDir string) error {
-	return m.PullRef(ctx, projectDir, "", "")
-}
-
-// PullRef fast-forwards the checkout branch from its upstream or an explicit remote/ref.
-func (m *gitBranchManager) PullRef(ctx context.Context, projectDir, remote, ref string) error {
-	args, err := remoteSyncArgs("fetch", remote, ref)
-	if err != nil {
-		return err
-	}
-	return m.runRemote(ctx, projectDir, args, fastForward)
-}
-
-func remoteSyncArgs(verb, remote, ref string) ([]string, error) {
-	remote = strings.TrimSpace(remote)
-	ref = strings.TrimSpace(ref)
-	args := []string{verb}
-	if remote == "" && ref == "" {
-		return args, nil
-	}
-	if remote == "" {
-		return nil, fmt.Errorf("remote is required when ref is set")
-	}
-	if err := validateGitRef(remote, "remote"); err != nil {
-		return nil, err
-	}
-	args = append(args, gitargv.EndOfOptions, remote)
-	if ref != "" {
-		if err := validateGitRef(ref, "ref"); err != nil {
-			return nil, err
-		}
-		args = append(args, ref)
-	}
-	return args, nil
-}
-
-// runRemote exchanges objects and refs with a remote, which a request can stop
-// at any time, then applies what arrived to the checkout.
-func (m *gitBranchManager) runRemote(ctx context.Context, projectDir string, args []string, apply func(context.Context, string) error) error {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
 		return err
@@ -567,36 +524,37 @@ func (m *gitBranchManager) runRemote(ctx context.Context, projectDir string, arg
 	if err := checkLockedVerify(ctx); err != nil {
 		return err
 	}
-	out, code, err := gitexec.Run(ctx, dir, args, networkOpts("", 0))
+	out, code, err := gitexec.Run(ctx, dir, append([]string{"push", gitargv.EndOfOptions}, operands...), networkOpts("", 0))
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("git %s failed: %s", args[0], strings.TrimSpace(string(out)))
-	}
-	defer notifyRepoChange(ctx, dir, repochange.HeadMoved)
-	if apply == nil {
-		return nil
-	}
-	return apply(ctx, dir)
-}
-
-// fastForward moves the branch to what the last fetch marked for merging. The
-// network profile lets large files be read from the remote.
-func fastForward(ctx context.Context, dir string) (err error) {
-	ctx, finish, err := gitstate.BeginMutation(ctx, dir, nil)
-	if err != nil {
-		return err
-	}
-	defer finish(&err)
-	out, code, err := gitexec.Run(ctx, dir, []string{"merge", "--ff-only", "FETCH_HEAD"}, networkOpts("", 0))
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("git merge failed: %s", strings.TrimSpace(string(out)))
+		return fmt.Errorf("git push failed: %s", strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// remoteOperands are the validated operands of a push or pull; none means the
+// branch's own upstream.
+func remoteOperands(remote, ref string) ([]string, error) {
+	remote = strings.TrimSpace(remote)
+	ref = strings.TrimSpace(ref)
+	if remote == "" && ref == "" {
+		return nil, nil
+	}
+	if remote == "" {
+		return nil, fmt.Errorf("remote is required when ref is set")
+	}
+	if err := validateGitRef(remote, "remote"); err != nil {
+		return nil, err
+	}
+	if ref == "" {
+		return []string{remote}, nil
+	}
+	if err := validateGitRef(ref, "ref"); err != nil {
+		return nil, err
+	}
+	return []string{remote, ref}, nil
 }
 
 // Checkout switches the working tree to an existing branch.
