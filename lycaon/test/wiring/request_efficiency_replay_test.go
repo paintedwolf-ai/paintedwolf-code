@@ -408,7 +408,13 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	// Phase 2: Seed long history with tool receipts/handles so continuation exceeds 1,800-token chunk threshold,
 	// run full compaction + local synthesis enrichment, then exercise generic chunk passes.
-	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "seed", 64, true)
+	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "seed", 64, func(msgs []wire.Message) {
+		for i := range msgs {
+			if msgs[i].ID == "seed-tool-26" && len(msgs[i].EvidenceHandles) > 0 {
+				msgs[i].EvidenceHandles[0] = "command#25"
+			}
+		}
+	})
 
 	synthBeforeCompaction := synth.synthCalls.Load()
 	compactReport := forceCompactSettled(t, ctx, h, sess.ID)

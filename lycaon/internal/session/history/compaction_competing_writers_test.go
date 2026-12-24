@@ -532,13 +532,16 @@ func TestForceCompactPreservesCoverageAcrossCoveredPasses(t *testing.T) {
 	defer h.close(t)
 
 	sess, canonical := seedMultiPassCompactionSession(t, h, 100)
-	wantCovered := canonical[len(canonical)-1].Ord
+	wantLast := canonical[len(canonical)-1]
+	wantCovered := wantLast.Ord
 	buildMultiPassReferencesBaseline(t, h, sess.ID, 140)
 
 	view, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "read view after multi-pass ForceCompact", err)
-	if !ok || view == nil || view.CoveredThroughOrd != wantCovered {
-		t.Fatalf("CoveredThroughOrd = %v, want %d", view, wantCovered)
+	if !ok || view == nil || view.CoveredThroughOrd != wantCovered ||
+		view.CoveredThroughID != wantLast.ID || view.SourceSeq != wantLast.Seq {
+		t.Fatalf("covered boundary = (ord=%d id=%q seq=%d), want (ord=%d id=%q seq=%d)",
+			view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq, wantCovered, wantLast.ID, wantLast.Seq)
 	}
 	openerCount := 0
 	for _, msg := range view.Messages {

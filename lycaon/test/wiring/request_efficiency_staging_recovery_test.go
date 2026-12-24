@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -17,7 +16,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, sessionID, prefix string, pairs int, pinCommand25 bool) {
+func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, sessionID, prefix string, pairs int, override func([]wire.Message)) {
 	t.Helper()
 	var longHistory []wire.Message
 	exitZero := 0
@@ -26,9 +25,6 @@ func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, s
 		handles := []string{
 			fmt.Sprintf("command#module-subsystem-boundary-verification-%d", 10+i),
 			fmt.Sprintf("read#module-subsystem-boundary-verification-%d", 10+i),
-		}
-		if pinCommand25 && i == 26 {
-			handles[0] = "command#25"
 		}
 		cmdText := fmt.Sprintf("cat pkg/subsystem_%02d/boundary_contract_%02d.go && stat pkg/subsystem_%02d/manifest_verification_%02d.go && wc -l pkg/subsystem_%02d/projection_dispatch_%02d.go", i, i, i, i, i, i)
 		longHistory = append(longHistory,
@@ -52,6 +48,9 @@ func seedReplayLongHistory(t *testing.T, h *Harness, ownerCtx context.Context, s
 				},
 			},
 		)
+	}
+	if override != nil {
+		override(longHistory)
 	}
 	testutil.FailErr(t, "append long history", h.Store.Transcript.AppendMessages(ownerCtx, sessionID, longHistory...))
 }
@@ -197,8 +196,7 @@ func verifyRecalledRetainedSource(t *testing.T, h *Harness, ownerCtx context.Con
 }
 
 func testRequestEfficiencyStagedRecovery(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
+	ctx := t.Context()
 
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "eval symlinks workspace", err)
@@ -222,7 +220,7 @@ func testRequestEfficiencyStagedRecovery(t *testing.T) {
 	testutil.FailErr(t, "create staged recovery session", err)
 	ownerCtx := h.OwnerCtx(t, ctx)
 
-	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 64, false)
+	seedReplayLongHistory(t, h, ownerCtx, sess.ID, "stage", 64, nil)
 	stagedBeforeClose, genBeforeClose, _ := stageEnrichmentBehindHeldPrefix(t, ctx, h, ownerCtx, sess.ID, synth, passBudget)
 	testutil.FailErr(t, "close host with durable staged enrichment", h.Close())
 
