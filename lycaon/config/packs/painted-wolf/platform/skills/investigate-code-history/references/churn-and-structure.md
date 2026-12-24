@@ -1,6 +1,6 @@
 # Compare change history with today's code
 
-{% if can_run.sqlite3 and can_git_read %}The folder's database under Workspace folders holds its commits and the definitions and calls of its current files. Run each query with `sqlite3 -readonly` on that database.
+{% if can_git_read %}The folder's database under Workspace folders holds its commits and the definitions and calls of its current files. Run each query with `sqlite3 -readonly` on that database.
 
 ## Often changed and often called
 
@@ -32,5 +32,4 @@ SELECT sha, old_path, path FROM main.git_commit_files WHERE status = 'R' ORDER B
 ```
 
 Call it the same function only when its definition is in both versions: compare `git show <sha>^:./<old_path>` with `git show <sha>:./<path>`. Without that row, two paths with similar code are separate files. With it, but without the definition in both, only the file continued.
-{% else %}This reader cannot query the folder's commits in its database. {% if can_git_read %}Count changes with `git log --oneline -- <path>`, and search for the callers of the definitions you name.{% else %}Report the comparison as not made.{% endif %}
-{% endif %}
+{% else %}This reader does not reach the folder's commits. Report the comparison as not made.{% endif %}
