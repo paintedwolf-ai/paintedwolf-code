@@ -109,45 +109,56 @@ func (r *Records) writable() error {
 // ErrArtifactDeleted protects tombstoned IDs.
 var ErrArtifactDeleted = errors.New("artifact is deleted")
 
-// Commit writes a record, projection, and event atomically.
-func (r *Records) Commit(ctx context.Context, rec ArtifactRecord) error {
+// Commit writes a record, projection, and event atomically. It returns the
+// record it replaced, whose creation time the new one keeps.
+func (r *Records) Commit(ctx context.Context, rec ArtifactRecord) (ArtifactRecord, error) {
+	none := ArtifactRecord{}
 	if err := r.writable(); err != nil {
-		return err
+		return none, err
 	}
 	rec = normalizeRecord(rec)
 	if rec.ID == "" || rec.ProjectID == "" || rec.ContentHash == "" {
-		return fmt.Errorf("artifact id, project id, and content hash required")
+		return none, fmt.Errorf("artifact id, project id, and content hash required")
 	}
 	tx, err := r.sqlDB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return none, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := r.queries.WithTx(tx)
+	row, err := qtx.GetArtifactInProject(ctx, db.GetArtifactInProjectParams{ProjectID: rec.ProjectID, ID: rec.ID})
+	replaces, err := foundOrErr(err)
+	if err != nil {
+		return none, err
+	}
+	prior := recordFrom(row)
+	if replaces {
+		rec.CreatedAt = prior.CreatedAt
+	}
 	params, err := upsertParams(rec)
 	if err != nil {
-		return err
+		return none, err
 	}
 	written, err := qtx.UpsertArtifact(ctx, params)
 	if err != nil {
-		return err
+		return none, err
 	}
 	if written == 0 {
-		return fmt.Errorf("%w: %s", ErrArtifactDeleted, rec.ID)
+		return none, fmt.Errorf("%w: %s", ErrArtifactDeleted, rec.ID)
 	}
 	if write := r.projection.Write; write != nil {
 		if err := write(ctx, tx, rec.ProjectID, rec); err != nil {
-			return err
+			return none, err
 		}
 	}
 	if err := r.enqueueTx(ctx, tx, rec, api.ArtifactChangeOpWritten); err != nil {
-		return err
+		return none, err
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return none, err
 	}
 	r.outbox.Notify()
-	return nil
+	return prior, nil
 }
 
 // BindEvidenceHandleTx stamps a host-minted evidence handle onto a live

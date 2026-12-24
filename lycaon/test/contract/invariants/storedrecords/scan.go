@@ -16,7 +16,6 @@ const (
 	module     = "github.com/lycaon/lycaon"
 	dbPackage  = module + "/internal/db"
 	queriesDir = "lycaon/internal/db/queries"
-	schemaDir  = "lycaon/internal/db"
 )
 
 // function is one production function with the values its variables take.
@@ -52,13 +51,7 @@ type scanner struct {
 func scan(r *invariants.Run) (map[string]string, int) {
 	queries, err := statements(r.Tree(queriesDir, ".sql"))
 	r.Must(err)
-	var schema strings.Builder
-	for _, file := range r.Tree(schemaDir, ".sql") {
-		if file.Rel == schemaDir+"/schema.sql" {
-			schema.WriteString(file.Text())
-		}
-	}
-	columns, err := tableColumns(schema.String())
+	columns, err := tableColumns(r.Text(invariants.SchemaPath))
 	r.Must(err)
 	prog := callgraph.New(r.Types(), module)
 	s := &scanner{
