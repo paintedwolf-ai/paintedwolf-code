@@ -323,8 +323,8 @@ func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 		gaps = append(gaps, SyntaxGap{Reason: g.Reason, Line: g.Line, Column: g.Column})
 	}
 	a.unread(file.File, gaps)
-	proven := !file.head.HasText || file.head.Broken || len(gaps) > 0 || !a.scoped(file.Lang, file.head.DirectProof, file.head.DirectImports)
-	if proven && !a.request["definitions"] {
+	unscoped := !file.head.HasText || file.head.Broken || len(gaps) > 0 || !a.scoped(file.Lang, file.head.DirectProof, file.head.DirectImports)
+	if unscoped && !a.request["definitions"] {
 		return
 	}
 	decls := s.decls(s.facts.Decls(file.id))
@@ -336,7 +336,7 @@ func (s *Stored) cover(a *analysis, file *storedFile, q *storedQuestion) {
 			a.definition(dec.id, dec.name, dec.qualified, dec.kind, file.File, dec.node)
 		}
 	}
-	if !proven {
+	if !unscoped {
 		a.recordScope(file.File, decls[0].node, decls[0].id, file.head.DirectProof, file.head.DirectImports)
 	}
 }

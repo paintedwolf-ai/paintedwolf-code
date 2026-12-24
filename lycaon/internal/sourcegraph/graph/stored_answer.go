@@ -196,7 +196,8 @@ func (q *storedQuestion) admit(limit int) error {
 }
 
 // within is the directory with the most calls that is no larger than limit, or
-// empty when no directory narrows the question so far.
+// empty when none is. Only a prefix that LIKE reads letter by letter narrows a
+// question, so directories with a wildcard in their names do not count.
 func (q *storedQuestion) within(limit int) string {
 	totals := map[string]int{}
 	for _, file := range q.files {
@@ -209,6 +210,9 @@ func (q *storedQuestion) within(limit int) string {
 	}
 	best := ""
 	for _, dir := range slices.Sorted(maps.Keys(totals)) {
+		if strings.ContainsAny(dir, "%_") {
+			continue
+		}
 		if totals[dir] <= limit && totals[dir] > totals[best] {
 			best = dir
 		}

@@ -169,6 +169,57 @@ func TestStoredFactsAnswerAsTheAnalysisDoes(t *testing.T) {
 	}
 }
 
+// An answer that names no gap is the one that the whole project gives, whatever
+// is wrong with one of its files.
+func TestAnswersWithoutGapsMissNothing(t *testing.T) {
+	t.Parallel()
+	calls := schemaCols(t, "calls")
+	defs := schemaCols(t, "definitions")
+	// The files hold the same positions in both projects, but not the same ids.
+	places := func(rows [][]any, except string) []string {
+		out := []string{}
+		for _, row := range rows {
+			if path := reqString(t, row, calls, "path"); path != except {
+				out = append(out, fmt.Sprint(path, row[calls["line"]], row[calls["column"]]))
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	complete := 0
+	for _, fx := range originRouteFixtures {
+		for _, files := range []workspace{fx.files, fx.aliasFiles, fx.memberFiles} {
+			whole := openStored(t, files)
+			var names []string
+			for _, row := range answer(t, whole, relation.Question{}, "definitions")["definitions"] {
+				names = append(names, reqString(t, row, defs, "qualified_name"))
+			}
+			for path, text := range files {
+				for _, damaged := range []string{text[:len(text)/2], text + "\n)(\n", "\x00"} {
+					changed := maps.Clone(files)
+					changed[path] = damaged
+					part := openStored(t, changed)
+					for _, name := range names {
+						q := relation.Question{Callee: name}
+						got := answer(t, part, q, "calls")
+						if slices.ContainsFunc(got["diagnostics"], func(d []any) bool { return d[2] == "calls" && d[0] != "unknown_result_use" }) {
+							continue
+						}
+						complete++
+						want := places(answer(t, whole, q, "calls")["calls"], path)
+						if found := places(got["calls"], path); !slices.Equal(found, want) {
+							t.Errorf("%s/%s with %s as %q: calls to %s are %q, want %q", fx.route, fx.lang, path, damaged, name, found, want)
+						}
+					}
+				}
+			}
+		}
+	}
+	if complete == 0 {
+		t.Fatal("no answer was complete")
+	}
+}
+
 func TestFileFactsSurviveTheDatabase(t *testing.T) {
 	t.Parallel()
 	db := factDatabase(t)
