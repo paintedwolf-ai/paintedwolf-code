@@ -67,7 +67,7 @@ func parseUniqKey(inv *invocation) (uniqKey, error) {
 // text is the part of a record uniq compares.
 func (k uniqKey) text(record []byte) []byte {
 	i := 0
-	for field := 0; field < k.fields; field++ {
+	for field := 0; field < k.fields && i < len(record); field++ {
 		for i < len(record) && (record[i] == ' ' || record[i] == '\t') {
 			i++
 		}
@@ -75,7 +75,8 @@ func (k uniqKey) text(record []byte) []byte {
 			i++
 		}
 	}
-	record = record[min(i+k.chars, len(record)):]
+	record = record[i:]
+	record = record[min(k.chars, len(record)):]
 	if k.width >= 0 && k.width < len(record) {
 		record = record[:k.width]
 	}

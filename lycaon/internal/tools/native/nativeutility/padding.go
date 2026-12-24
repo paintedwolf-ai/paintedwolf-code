@@ -1,9 +1,9 @@
 package nativeutility
 
 import (
+	"bytes"
 	"io"
 	"math"
-	"strings"
 )
 
 // Digits reads the decimal number text starts with and how many digits it
@@ -27,10 +27,10 @@ func WritePadding(out io.Writer, fill byte, count int) error {
 	if count <= 0 {
 		return nil
 	}
-	chunk := strings.Repeat(string(rune(fill)), min(count, outputChunkBytes))
+	chunk := bytes.Repeat([]byte{fill}, min(count, outputChunkBytes))
 	for count > 0 {
 		n := min(count, len(chunk))
-		if _, err := io.WriteString(out, chunk[:n]); err != nil {
+		if _, err := out.Write(chunk[:n]); err != nil {
 			return err
 		}
 		count -= n

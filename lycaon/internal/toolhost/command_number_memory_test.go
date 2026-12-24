@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // numberMark stands for the number in a program of this rule.
@@ -74,6 +75,9 @@ var numberPrograms = []string{
 	`printf 'a: [1]\n' | yq '.a | flatten(NUMBER)'`,
 	"x=abc; echo \"${x:0:NUMBER}\"",
 	"echo {1..NUMBER}",
+	"stat -f '%NUMBERz' .",
+	"stat -f '%.NUMBERz' .",
+	"printf 'a b\\n' | join -o 1.NUMBER - /dev/null",
 }
 
 var (
@@ -152,7 +156,10 @@ func TestCommandsReserveWhatANumberAsksFor(t *testing.T) {
 		runtime.ReadMemStats(&before)
 		out, err := f.Call(t, t.Context(), program+" >/dev/null")
 		runtime.ReadMemStats(&after)
-		testutil.FailErr(t, program, err)
+		// A program can be refused before it starts, which is an answer too.
+		if toolrejection.AsToolReject(err) == nil {
+			testutil.FailErr(t, program, err)
+		}
 		if memory != nil {
 			peak := memory.Peak()
 			reserved = peak.Working + peak.State
@@ -162,6 +169,9 @@ func TestCommandsReserveWhatANumberAsksFor(t *testing.T) {
 	check := func(t *testing.T, example catalogNumberExample, program, small string) {
 		t.Helper()
 		base, _, outcome := measure(t, example, strings.ReplaceAll(program, numberMark, small))
+		if outcome == "" {
+			t.Fatalf("%s with %s did not start", program, small)
+		}
 		if refused := decodeProgramOutcome(t, outcome).Refusal; refused != nil {
 			t.Logf("%s with %s is refused: %s", program, small, refused.Code)
 		}
