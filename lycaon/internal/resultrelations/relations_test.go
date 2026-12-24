@@ -89,6 +89,11 @@ func newHost(t *testing.T) *host {
 	manager.WithRecovery(checkpoints)
 	h.services = worker.NewSQLServices(h.db, 16)
 	h.records = workerrecords.New(h.db)
+	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
+		round, ok, err := h.records.RoundByJob(context.Background(), jobID)
+		return round.CheckpointID, err == nil && ok && round.SettledAt != ""
+	})
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	lanes := &worker.WorkerLanes{
 		Lanes: workerlane.New(manager, h.records), Records: h.records, State: workerlane.NewM14State(h.services.Tasks), Checkpoints: checkpoints,
 	}
