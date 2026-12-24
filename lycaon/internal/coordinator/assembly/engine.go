@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -484,8 +485,9 @@ func (e *AssemblyEngine) Cache() *SessionPromptCache {
 }
 
 // CommitTurnContext advances delivered findings and messages only after a
-// successful response. Each feed keeps its own cursor.
-func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, responseID string) error {
+// successful response to a request that carried delivered. Each feed keeps its
+// own cursor.
+func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, responseID string, delivered []api.Message) error {
 	deps := e.deps()
 	turn := e.cache.LoadTurn(sessionID)
 	if recorder := deps.Deliveries.SiblingNotes; recorder != nil && (len(turn.PendingSiblingNotes) > 0 || turn.LastSeenSiblingNoteID != 0) {
@@ -493,9 +495,12 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 	}
-	if recorder := deps.Deliveries.Messages; recorder != nil && len(turn.PendingMessages) > 0 {
-		if err := recorder.CommitMessages(ctx, sessionID, responseID, turn.PendingMessages); err != nil {
-			return err
+	if recorder := deps.Deliveries.Messages; recorder != nil {
+		reads := MessageReads{Pending: slices.Concat(turn.PendingMessages, QueriedMessages(delivered)), Placed: DeliveredInstructions(delivered)}
+		if len(reads.Pending)+len(reads.Placed) > 0 {
+			if err := recorder.CommitMessages(ctx, sessionID, responseID, reads); err != nil {
+				return err
+			}
 		}
 		turn.PendingMessages = nil
 	}

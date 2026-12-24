@@ -6,32 +6,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// For each declared recipient and an undeclared one: the coordinator receives
-// worker words as untrusted data, a worker receives its coordinator's words
-// with user authority, and an undeclared recipient gets no parts.
-func TestWorkerMessagesPartsFollowRecipient(t *testing.T) {
-	block := WorkerMessagesBlock{Header: "header", Messages: "messages"}
-	cases := map[WorkerMessageRecipient]struct {
-		parts     int
-		authority api.ContentAuthority
-		trust     api.ContentTrustTier
-	}{
-		RecipientCoordinator: {2, api.ContentAuthorityNone, api.ContentTrustTierUntrusted},
-		RecipientWorker:      {2, api.ContentAuthorityUser, api.ContentTrustTierTrusted},
-		"":                   {0, "", ""},
-		"undeclared":         {0, "", ""},
+// The host's framing carries system authority and the coordinator's words
+// carry user authority, so a worker follows them without taking them for the host's.
+func TestWorkerMessagesPartsKeepEachAuthority(t *testing.T) {
+	parts := WorkerMessagesParts(WorkerMessagesBlock{Header: "header", Messages: "messages"})
+	if len(parts) != 2 || parts[0].Authority != api.ContentAuthoritySystem || parts[0].Origin != api.MessageOriginHost ||
+		parts[1].Authority != api.ContentAuthorityUser || parts[1].Origin != api.MessageOriginPeerAgent {
+		t.Fatalf("parts = %+v", parts)
 	}
-	for recipient, want := range cases {
-		parts := WorkerMessagesParts(block, recipient)
-		if len(parts) != want.parts {
-			t.Fatalf("%q: %d parts, want %d", recipient, len(parts), want.parts)
-		}
-		if want.parts == 0 {
-			continue
-		}
-		data := parts[1]
-		if data.Authority != want.authority || data.TrustTier != want.trust {
-			t.Fatalf("%q: authority %q trust %q, want %q %q", recipient, data.Authority, data.TrustTier, want.authority, want.trust)
-		}
+	if parts := WorkerMessagesParts(WorkerMessagesBlock{}); parts != nil {
+		t.Fatalf("empty block has parts %+v", parts)
 	}
 }

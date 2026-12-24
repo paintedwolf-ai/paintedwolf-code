@@ -26,23 +26,21 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	m2, err := f.store.AppendMessage(t.Context(), child, op("w-1"), w.WorkerID, workerrecords.MessageSpec{Body: "worker note"})
 	testutil.FailErr(t, "append w-1", err)
 
-	// Store enforcement: missing message, wrong recipient, foreign session, invalid source.
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: 999}}, workerrecords.ReadSourcePresented, "resp-bad")
+	// Store enforcement: missing message, wrong recipient, foreign session.
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: 999}}}, "resp-bad")
 	wantErr(t, "missing message", err, workerrecords.ErrMessageNotFound)
-	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-wrong-side")
 	wantErr(t, "coordinator reading worker instruction", err, workerrecords.ErrNotRecipient)
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}}, "resp-wrong-side")
 	wantErr(t, "worker reading coordinator message", err, workerrecords.ErrNotRecipient)
-	_, err = f.store.Messages.RecordReads(t.Context(), f.other, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-foreign")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.other, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-foreign")
 	wantErr(t, "foreign session reading", err, workerrecords.ErrWorkerNotFound)
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSource("inferred"), "resp-src")
-	wantErr(t, "invalid source", err, workerrecords.ErrInvalidRead)
 
 	// Atomic batch: one invalid ref rolls back the whole batch.
-	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{
 		{WorkerID: w.WorkerID, Seq: m1.Seq},
 		{WorkerID: w.WorkerID, Seq: m2.Seq},
-	}, workerrecords.ReadSourcePresented, "resp-atomic")
+	}}, "resp-atomic")
 	wantErr(t, "mixed batch", err, workerrecords.ErrNotRecipient)
 	reads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "reads after rolled back batch", err)
@@ -53,13 +51,13 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	// First read records host time and ref; repeat after clock advance is a no-op.
 	clock = clock.Add(5 * time.Second)
 	wantReadAt := timelayout.Format(clock)
-	n, err := f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	n, err := f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-1")
 	testutil.FailErr(t, "first read", err)
 	if n != 1 {
 		t.Fatalf("first read inserted = %d, want 1", n)
 	}
 	clock = clock.Add(10 * time.Minute)
-	n, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourceQuery, "resp-2")
+	n, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Queried: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}}, "resp-2")
 	testutil.FailErr(t, "repeat read", err)
 	if n != 0 {
 		t.Fatalf("repeat read inserted = %d, want 0", n)
@@ -93,18 +91,19 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	}
 
 	// Block excludes from outstanding across all queries; a later read supersedes the block.
-	testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), f.coord, w.WorkerID, m2.Seq, workerrecords.BlockReasonScreened))
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}}, "")
+	testutil.FailErr(t, "record block", err)
 	coordOut, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "coord outstanding after block", err)
 	unreadCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "unread count after block", err)
-	pendingWorkers, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
-	testutil.FailErr(t, "pending workers after block", err)
-	if len(coordOut.Messages) != 0 || unreadCount != 0 || len(pendingWorkers) != 0 {
-		t.Fatalf("blocked message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, len(pendingWorkers))
+	status, err := f.store.Messages.CoordinatorStatus(t.Context(), f.coord)
+	testutil.FailErr(t, "status after block", err)
+	if len(coordOut.Messages) != 0 || unreadCount != 0 || status.UnreadMessages != 0 {
+		t.Fatalf("blocked message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, status.UnreadMessages)
 	}
 	clock = clock.Add(time.Minute)
-	n, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourceQuery, "cmd-1")
+	n, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Queried: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}}, "cmd-1")
 	testutil.FailErr(t, "read supersedes block", err)
 	if n != 1 {
 		t.Fatalf("read after block inserted = %d, want 1", n)
@@ -118,7 +117,7 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 
 // Generated state machine over sends, reads, repeats, and blocks verifies I2
 // and that ListOutstanding, UnreadCoordinatorCount, and
-// PendingCoordinatorMessageWorkers always agree with the model.
+// CoordinatorStatus always agree with the model.
 func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 	f := newFixture(t)
 	clock := time.Date(2026, 12, 21, 11, 0, 0, 0, time.UTC)
@@ -164,7 +163,7 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 				reader = f.coord
 			}
 			ref := fmt.Sprintf("resp-%d", step)
-			n, err := f.store.Messages.RecordReads(t.Context(), reader, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}, workerrecords.ReadSourcePresented, ref)
+			n, err := f.store.Messages.RecordOutcomes(t.Context(), reader, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}}, ref)
 			testutil.FailErr(t, "record read", err)
 			if m.read {
 				if n != 0 {
@@ -185,7 +184,8 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 			if m.toCoord {
 				reader = f.coord
 			}
-			testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), reader, w.WorkerID, seq, workerrecords.BlockReasonScreened))
+			_, err := f.store.Messages.RecordOutcomes(t.Context(), reader, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}}, "")
+			testutil.FailErr(t, "record block", err)
 			m.blocked = true
 		case 4: // verify agreement
 			wantCoordOut := 0
@@ -206,10 +206,10 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 			testutil.FailErr(t, "list worker outstanding", err)
 			cCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
 			testutil.FailErr(t, "coord unread count", err)
-			pending, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
-			testutil.FailErr(t, "pending workers", err)
-			if len(cOut.Messages) != wantCoordOut || cCount != wantCoordOut || (wantCoordOut > 0) != (len(pending) == 1) {
-				t.Fatalf("step %d: coordinator outstanding mismatch: list=%d count=%d pending=%d want=%d", step, len(cOut.Messages), cCount, len(pending), wantCoordOut)
+			status, err := f.store.Messages.CoordinatorStatus(t.Context(), f.coord)
+			testutil.FailErr(t, "coordinator status", err)
+			if len(cOut.Messages) != wantCoordOut || cCount != wantCoordOut || status.UnreadMessages != int64(wantCoordOut) || (wantCoordOut > 0) != (status.UnreadWorkers == 1) {
+				t.Fatalf("step %d: coordinator outstanding mismatch: list=%d count=%d pending=%d want=%d", step, len(cOut.Messages), cCount, status.UnreadMessages, wantCoordOut)
 			}
 			if len(wOut.Messages) != wantWorkerOut {
 				t.Fatalf("step %d: worker outstanding mismatch: list=%d want=%d", step, len(wOut.Messages), wantWorkerOut)
@@ -265,15 +265,24 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 			args: []any{"w1", "coord", "coord"},
 		},
 		{
-			name: "ListPendingCoordinatorMessageWorkers",
+			name: "CountCoordinatorUnreadMessages",
 			sql: `EXPLAIN QUERY PLAN
-				SELECT w.id, w.name, MIN(m.created_at)
+				SELECT COUNT(*), COUNT(DISTINCT m.worker_id)
 				FROM workers w JOIN worker_messages m ON m.worker_id = w.id
-				WHERE w.session_id = ? AND m.recipient_role = 'coordinator'
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?)
-				  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?)
-				GROUP BY w.id, w.name, w.created_at`,
+				LEFT JOIN worker_message_reads r ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?
+				LEFT JOIN worker_message_blocks b ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?
+				WHERE w.session_id = ? AND m.recipient_role = 'coordinator' AND r.seq IS NULL AND b.seq IS NULL`,
 			args: []any{"coord", "coord", "coord"},
+		},
+		{
+			name: "ListWorkerInstructionsToPlace",
+			sql: `EXPLAIN QUERY PLAN
+				SELECT m.id FROM worker_messages m
+				LEFT JOIN worker_round_openings o ON o.worker_id = m.worker_id AND o.round = 1 AND o.seq = m.seq
+				LEFT JOIN worker_message_reads r ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?
+				LEFT JOIN worker_message_blocks b ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?
+				WHERE m.worker_id = ? AND m.recipient_role = 'worker' AND o.seq IS NULL ORDER BY m.seq`,
+			args: []any{"child-1", "child-1", "w1"},
 		},
 	}
 	for _, tc := range queries {

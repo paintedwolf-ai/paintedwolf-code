@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/promptattach"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/session"
@@ -92,7 +93,11 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if r.deps.Workers.Cancel != nil {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
-	r.WorkerMessages = &workermessaging.Delivery{Records: r.WorkerRecords}
+	r.WorkerMessages = &workermessaging.Delivery{
+		Records:    r.WorkerRecords,
+		Transcript: r.deps.Sessions.Manager.Runner.Transcript,
+		Injects:    prompts.NewInjectRenderer(r.deps.Sessions.PromptEngine),
+	}
 	r.deps.Sessions.Manager.SetWorkerMessages(r.WorkerMessages)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {

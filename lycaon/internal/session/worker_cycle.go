@@ -199,13 +199,21 @@ func (m *Host) SetWorkerRoster(roster assembly.WorkerRosterSource) {
 	m.Coordinator.Assembly.WorkerRoster = roster
 }
 
+// WorkerMessages places a worker's instructions in its conversation and tells
+// both sides what is waiting for them.
+type WorkerMessages interface {
+	assembly.MessageDeliveryRecorder
+	TakeInstructions(ctx context.Context, sessionID string) ([]api.Message, error)
+}
+
 // SetWorkerMessages sets how messages between a coordinator and its workers
 // reach their requests.
-func (m *Host) SetWorkerMessages(delivery assembly.MessageDeliveryRecorder) {
-	if m == nil || m.Coordinator.Assembly == nil {
+func (m *Host) SetWorkerMessages(delivery WorkerMessages) {
+	if m == nil || m.Coordinator.Assembly == nil || m.Coordinator.Inbox == nil {
 		return
 	}
 	m.Coordinator.Assembly.MessageDelivery = delivery
+	m.Coordinator.Inbox.Instructions = delivery.TakeInstructions
 }
 
 // SetWatchDelivery sets how watch observations are reserved and committed per request.

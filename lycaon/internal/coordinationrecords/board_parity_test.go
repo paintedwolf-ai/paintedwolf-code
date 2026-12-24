@@ -19,6 +19,7 @@ type stubWorkerSource struct {
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
 	messages     map[string][]workerrecords.Message
+	states       map[string]map[int64]workerrecords.MessageState
 	reservations []api.BoardReservationEntry
 }
 
@@ -33,6 +34,9 @@ func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerr
 }
 func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return s.rounds[workerID], s.messages[workerID], nil
+}
+func (s *stubWorkerSource) MessageStates(_ context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	return s.states[workerID], nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil

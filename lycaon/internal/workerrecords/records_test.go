@@ -48,12 +48,12 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	for _, m := range first.Messages {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: m.Seq})
 	}
-	inserted, err := f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-1")
+	inserted, err := f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: refs}, "resp-1")
 	testutil.FailErr(t, "record reads", err)
 	if inserted != len(refs) {
 		t.Fatalf("inserted = %d, want %d", inserted, len(refs))
 	}
-	insertedAgain, err := f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-2")
+	insertedAgain, err := f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: refs}, "resp-2")
 	testutil.FailErr(t, "record reads again", err)
 	if insertedAgain != 0 {
 		t.Fatalf("repeat read inserted %d rows, want 0", insertedAgain)
@@ -70,7 +70,7 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	if len(coordPage.Messages) != 1 || !coordPage.Messages[0].NeedsReply || coordPage.Messages[0].RoundOrdinal != 1 || coordPage.Messages[0].SenderID != "child-1" {
 		t.Fatalf("coordinator page = %+v", coordPage.Messages)
 	}
-	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: coordPage.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-c1")
+	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: coordPage.Messages[0].Seq}}}, "resp-c1")
 	testutil.FailErr(t, "record coordinator read", err)
 	afterCoord, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
 	testutil.FailErr(t, "coordinator after read", err)

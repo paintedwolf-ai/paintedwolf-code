@@ -1,0 +1,10 @@
+# Inform Binding — one instruction stored in a worker's conversation.
+'on': inject.worker_instruction
+effect: inform
+render: worker-instruction
+tier: builtin
+when: 'true'
+invariants:
+  trigger_class: assembly_inject
+  fires_in:
+  - before a worker's model call while its conversation lacks an instruction

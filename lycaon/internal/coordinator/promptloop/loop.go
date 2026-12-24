@@ -217,7 +217,7 @@ loop:
 			break
 		}
 		if l.Context.Deps.CommitTurnContext != nil {
-			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID); err != nil {
+			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID, st.takeDeliveredRequest()); err != nil {
 				return nil, err
 			}
 		}
@@ -296,7 +296,10 @@ func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoop
 	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
 		return sent, err
 	}
-	return sent, l.takePhaseGuidance(ctx, id, st)
+	if err := l.takePhaseGuidance(ctx, id, st); err != nil {
+		return sent, err
+	}
+	return sent, l.takeInstructions(ctx, id, st)
 }
 
 func (l *turnInbox) takeUserSend(

@@ -729,7 +729,8 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 		testutil.FailErr(t, "append instruction", err)
 		sentSeq = m.Seq
 		if tc.blockIt {
-			testutil.FailErr(t, "block instruction", f.records.Messages.RecordBlock(t.Context(), f.child, f.worker.WorkerID, sentSeq, workerrecords.BlockReasonScreened))
+			_, err = f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: f.worker.WorkerID, Seq: sentSeq}}}, "")
+			testutil.FailErr(t, "block instruction", err)
 		}
 	}
 	if tc.cancelRequested {
@@ -841,7 +842,7 @@ func TestSettlementDrainsOverflowBacklogInBoundedRounds(t *testing.T) {
 			seen[inst.Seq] = true
 			refs = append(refs, workerrecords.MessageRef{WorkerID: f.worker.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.records.Messages.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
+		_, err = f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Presented: refs}, "resp-"+jobID)
 		testutil.FailErr(t, "record reads "+jobID, err)
 
 		comp, err = f.q.store.CompleteJob(t.Context(), jobID, deliveredResult("complete"), tok, "", false, "", "", "")
@@ -1410,7 +1411,7 @@ func TestResultsAheadIgnoresFailedCanceledAndHostWrittenResults(t *testing.T) {
 	for _, inst := range frame.Instructions {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: f.worker.WorkerID, Seq: inst.Seq})
 	}
-	_, err = f.records.Messages.RecordReads(t.Context(), f.child, refs, workerrecords.ReadSourcePresented, "resp-round-4")
+	_, err = f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Presented: refs}, "resp-round-4")
 	testutil.FailErr(t, "record round 4 opening reads", err)
 	claimed4, err := f.q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim round 4", err)

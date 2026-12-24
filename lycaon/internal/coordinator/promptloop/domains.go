@@ -84,7 +84,7 @@ type ContextDeps struct {
 type ContextSurfaceDeps struct {
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
-	CommitTurnContext   func(context.Context, string, string) error
+	CommitTurnContext   func(ctx context.Context, sessionID, responseID string, delivered []api.Message) error
 	PrepareAgentPolicy  func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
 	ToolProcedures      func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
 	ToolProcedureInputs func(ctx context.Context, reader prompts.Reader) ([]string, error)
@@ -227,6 +227,9 @@ type InboxDeps struct {
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)
+	// TakeInstructions stores and returns the instructions a worker's
+	// conversation does not contain yet.
+	TakeInstructions func(ctx context.Context, sessionID string) ([]api.Message, error)
 }
 
 type promptContext struct {

@@ -8801,7 +8801,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_continuation" | "worker_decision_answer" | "closeout_blocked";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_continuation" | "worker_instruction" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -12713,6 +12713,27 @@ export interface components {
             inline_budget_bytes: number;
             limit?: components["schemas"]["CommandProgramOutputLimit"];
         };
+        CommandMessageRead: {
+            /** Format: uuid */
+            worker_id: string;
+            /** Format: int64 */
+            round: number;
+            /** Format: int64 */
+            seq: number;
+            /**
+             * @description Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+             * @enum {string}
+             */
+            state: "read_complete" | "read_incomplete" | "read_blocked";
+            /** @description Command that reads this one message whole. Present when the body was cut and fits one result. */
+            read_command?: string;
+        };
+        /** @description Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged. */
+        CommandMessageReads: {
+            /** @description SHA-256 of the stdout text delivered with this result. */
+            stdout_digest: string;
+            messages: components["schemas"]["CommandMessageRead"][];
+        };
         CommandProgramReceipt: {
             /** Format: uuid */
             id: string;
@@ -12741,6 +12762,7 @@ export interface components {
             activity_revision?: number;
             /** @description Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence. */
             outputs?: components["schemas"]["CommandProgramOutputWindow"][];
+            message_reads?: components["schemas"]["CommandMessageReads"];
         };
         /** @description Measured discovery work. Counts are observations, not a completion estimate. */
         ToolProgress: {
@@ -35944,6 +35966,8 @@ export type ChatContentReference = components["schemas"]["ChatContentReference"]
 export type CommandActivity = components["schemas"]["CommandActivity"];
 export type CommandProgramOutputLimit = components["schemas"]["CommandProgramOutputLimit"];
 export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOutputWindow"];
+export type CommandMessageRead = components["schemas"]["CommandMessageRead"];
+export type CommandMessageReads = components["schemas"]["CommandMessageReads"];
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
 export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];

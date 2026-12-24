@@ -198,7 +198,8 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		f.requestStop(t)
 		f.fence(t)
 		after := f.instruct(t, "after-stop", "screened after stop")
-		testutil.FailErr(t, "block instruction", f.records.Messages.RecordBlock(t.Context(), f.child, f.worker.WorkerID, after, workerrecords.BlockReasonScreened))
+		_, err := f.records.Messages.RecordOutcomes(t.Context(), f.child, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: f.worker.WorkerID, Seq: after}}}, "")
+		testutil.FailErr(t, "block instruction", err)
 		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
 
 		f.assertNoNextRound(t, "")

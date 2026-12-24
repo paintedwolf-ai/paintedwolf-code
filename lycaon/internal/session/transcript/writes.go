@@ -19,6 +19,14 @@ func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(
 	return m.append(ctx, sessionID, msgs, commit)
 }
 
+// GetMessage reads one stored message, or store.ErrMessageNotFound.
+func (m *Service) GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error) {
+	if m == nil || m.transcriptStore == nil {
+		return api.Message{}, fmt.Errorf("session store not configured")
+	}
+	return m.transcriptStore.GetMessage(ctx, sessionID, messageID)
+}
+
 func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, commit func(*sql.Tx) error) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")

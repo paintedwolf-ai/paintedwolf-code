@@ -73,6 +73,7 @@ var packBoardFieldTable = []BoardFieldHome{
 	{Section: "workers", Field: "workers.disposition_label", Levels: workerBoardLevels, NotNeeded: "typed_column", DerivedBy: "worker_details.disposition"},
 	{Section: "workers", Field: "workers.workspace_label", Levels: workerBoardLevels, NotNeeded: "typed_column", DerivedBy: "workers.workspace_state"},
 	{Section: "workers", Field: "workers.unread_message_count", Levels: workerBoardLevels, Relation: "workers", Column: "unread_messages"},
+	{Section: "workers", Field: "workers.replies_waiting", Levels: workerBoardLevels, Relation: "workers", Column: "replies_waiting"},
 	{Section: "workers", Field: "workers.updated_at", Levels: workerBoardLevels, Relation: "workers", Column: "updated_at"},
 	{Section: "workers", Field: "workers.read_paths", Levels: workerBoardLevels, Relation: "worker_paths", Column: "path"},
 	{Section: "workers", Field: "workers.read_omitted", Levels: workerBoardLevels, NotNeeded: "derived_count", DerivedBy: "worker_paths"},

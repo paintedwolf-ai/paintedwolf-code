@@ -511,6 +511,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
 	}
+	st.deliveredRequest = req.Messages
 	if proseFinish {
 		completion, tokens, err = l.finalizeProseFinishCompletion(
 			ctx, sess, st, client, req, sourceRequest, onProgress, llmCallID, providerID, model, completion, tokens,

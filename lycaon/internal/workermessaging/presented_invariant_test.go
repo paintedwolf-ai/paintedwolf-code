@@ -2,9 +2,9 @@ package workermessaging_test
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +66,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
 	inj := prompts.NewInjectRenderer(pe)
 
+	delivery := newDelivery(t, f.sqlDB)
 	newEngine := func() *assembly.AssemblyEngine {
 		eng := &assembly.AssemblyEngine{}
 		eng.SetDeps(assembly.AssemblyDeps{
@@ -73,7 +74,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 			Injects:    inj,
 			TurnReader: turnreadertest.Fixture{}.TurnReader,
 			Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			Deliveries: assembly.Deliveries{Messages: &workermessaging.Delivery{Records: workerrecords.New(f.sqlDB)}},
+			Deliveries: assembly.Deliveries{Messages: delivery},
 		})
 		return eng
 	}
@@ -113,7 +114,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	})
 	testutil.FailErr(t, "append in-flight", err)
 
-	testutil.FailErr(t, "commit response 1", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-1"))
+	testutil.FailErr(t, "commit response 1", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-1", nil))
 	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after resp-1", err)
 	if len(reads) != 1 {
@@ -127,12 +128,14 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 		t.Fatalf("in-flight message seq %d was marked read by resp-1", inFlight.Seq)
 	}
 
-	// 4. Next answered request shows the in-flight message and records it;
-	// the opening instruction's first read (I2) stays untouched.
+	// 4. The next answered request carries the in-flight message in its
+	// conversation and records it; the opening read stays untouched.
+	taken, err := delivery.TakeInstructions(t.Context(), workerSess.ID)
+	testutil.FailErr(t, "take in-flight", err)
 	eng.BeginPromptTurn(workerSess.ID)
-	_, err = eng.BuildCompletionMessages(t.Context(), workerSess, []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil)
+	built, err := eng.BuildCompletionMessages(t.Context(), workerSess, append([]api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, taken...), nil)
 	testutil.FailErr(t, "request 2 assembly", err)
-	testutil.FailErr(t, "commit response 2", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-2"))
+	testutil.FailErr(t, "commit response 2", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-2", built))
 
 	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after resp-2", err)
@@ -146,24 +149,26 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 		t.Fatalf("in-flight read = %+v, want source=presented ref=resp-2", reads[inFlight.Seq])
 	}
 
-	// 5. Coordinator side: failed request drops set, answered request records exact presented set.
+	// 5. A coordinator is told of a message without being shown it, so the
+	// answer reads nothing.
 	coordSess := &api.Session{
 		ID: "coord", ProjectID: testdbseed.DefaultProjectID,
 		Posture: api.SessionPostureBuild, AgentType: "coordinator", WorkspacePath: t.TempDir(),
 	}
-	wMsg1, err := f.records.AppendMessage(t.Context(), f.alpha, workerrecords.Op{ID: "w-msg-1"}, f.alphaID, workerrecords.MessageSpec{Body: "worker note 1"})
-	testutil.FailErr(t, "append worker note 1", err)
+	_, err = f.records.AppendMessage(t.Context(), f.alpha, workerrecords.Op{ID: "w-msg-1"}, f.alphaID, workerrecords.MessageSpec{Body: "worker note 1"})
+	testutil.FailErr(t, "append worker note", err)
 	eng.BeginPromptTurn(coordSess.ID)
-	_, err = eng.BuildCompletionMessages(t.Context(), coordSess, []api.Message{{Role: api.MessageRoleUser, Content: "check"}}, nil)
-	testutil.FailErr(t, "coord failed assembly", err)
-	wMsg2, err := f.records.AppendMessage(t.Context(), f.alpha, workerrecords.Op{ID: "w-msg-2"}, f.alphaID, workerrecords.MessageSpec{Body: "worker note 2"})
-	testutil.FailErr(t, "append worker note 2", err)
-	// Commit records only wMsg1 (wMsg2 arrived after assembly).
-	testutil.FailErr(t, "commit coord resp-1", eng.CommitTurnContext(t.Context(), coordSess.ID, "coord-resp-1"))
+	built, err = eng.BuildCompletionMessages(t.Context(), coordSess, []api.Message{{Role: api.MessageRoleUser, Content: "check"}}, nil)
+	testutil.FailErr(t, "coordinator assembly", err)
+	for _, message := range built {
+		if strings.Contains(message.Content, "worker note 1") {
+			t.Fatalf("the coordinator's request contains the message: %s", message.Content)
+		}
+	}
+	testutil.FailErr(t, "commit coordinator answer", eng.CommitTurnContext(t.Context(), coordSess.ID, "coord-resp-1", built))
 	coordReads, err := f.records.Messages.Reads(t.Context(), f.coord, f.alphaID, f.coord.SessionID)
 	testutil.FailErr(t, "coord reads", err)
-	if len(coordReads) != 1 || coordReads[wMsg1.Seq].Ref != "coord-resp-1" {
-		t.Fatalf("coord reads = %+v, want only seq %d (not %d)", coordReads, wMsg1.Seq, wMsg2.Seq)
+	if len(coordReads) != 0 {
+		t.Fatalf("coord reads = %+v, want none", coordReads)
 	}
-	_ = fmt.Sprintf("%d", wMsg2.Seq)
 }

@@ -411,7 +411,7 @@ func checkWW06RestartAfterFailedRender(t *testing.T, base time.Time) {
 	if !strings.Contains(block, rec.Handle) || !strings.Contains(block, "cmd-render-1") {
 		t.Fatalf("retry render missing watch observation block: %q", block)
 	}
-	testutil.FailErr(t, "commit retry turn", eng2.CommitTurnContext(t.Context(), coordSess.ID, "resp-retry-1"))
+	testutil.FailErr(t, "commit retry turn", eng2.CommitTurnContext(t.Context(), coordSess.ID, "resp-retry-1", nil))
 	eng2.EndPromptTurn(coordSess.ID)
 
 	view, err := store.Inspect(t.Context(), owner, rec.Handle)

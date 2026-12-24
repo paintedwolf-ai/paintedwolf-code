@@ -10,6 +10,9 @@
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
+# read_columns  columns whose complete delivery is their recipient's read of the
+#               row's message, and the identity columns a statement projects
+#               beside them; separate from evidence
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
@@ -279,6 +282,7 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
+    read_columns: { identity: [worker_id, round, seq], content: [text] }
     untrusted: [text]
     persistable: false
     completeness: delivery_only

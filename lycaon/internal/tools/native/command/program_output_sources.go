@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -126,7 +127,7 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 		if err != nil || proj == nil {
 			continue
 		}
-		for _, group := range groupNumberedDeliveries(proj.Mappings) {
+		for _, group := range groupNumberedDeliveries(withoutMessageRows(proj.Mappings)) {
 			var lines []evidence.DeliveredLine
 			for _, m := range group {
 				streamStart, streamEnd := winStart+m.OutputStartByte, winStart+m.OutputEndByte
@@ -168,20 +169,10 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 	if credited[first.Source.SourceID] {
 		return
 	}
-	var delivered []byte
-	merged := first
-	merged.OutputStartByte = 0
-	for i, line := range lines {
-		if line.Mapping.PrintedLine != 0 || line.Mapping.Source != first.Source {
-			return
-		}
-		if i > 0 && (line.Mapping.SourceStartByte != merged.SourceEndByte || line.Mapping.OutputStartByte != lines[i-1].Mapping.OutputEndByte) {
-			return
-		}
-		delivered = append(delivered, line.Bytes...)
-		merged.SourceEndByte = line.Mapping.SourceEndByte
+	merged, delivered, ok := joinRecordFragments(lines)
+	if !ok {
+		return
 	}
-	merged.OutputEndByte = int64(len(delivered))
 	last := lines[len(lines)-1].Mapping
 	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, last.OutputEndByte)
 	obs, err := evidence.ConfirmDeliveredRecord(relName, identity, string(rel.Evidence.Kind), first.Source, delivered, merged, responseID, deliveryID)
@@ -201,6 +192,34 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		credited[first.Source.SourceID] = true
 		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
 	}
+}
+
+// joinRecordFragments joins the consecutive fragments of one delivered row.
+func joinRecordFragments(lines []evidence.DeliveredLine) (toolcontract.StreamSourceMapping, []byte, bool) {
+	merged := lines[0].Mapping
+	merged.OutputStartByte = 0
+	var delivered []byte
+	for i, line := range lines {
+		if line.Mapping.PrintedLine != 0 || line.Mapping.Source != merged.Source {
+			return merged, nil, false
+		}
+		if i > 0 && (line.Mapping.SourceStartByte != merged.SourceEndByte || line.Mapping.OutputStartByte != lines[i-1].Mapping.OutputEndByte) {
+			return merged, nil, false
+		}
+		delivered = append(delivered, line.Bytes...)
+		merged.SourceEndByte = line.Mapping.SourceEndByte
+	}
+	merged.OutputEndByte = int64(len(delivered))
+	return merged, delivered, true
+}
+
+// withoutMessageRows leaves the mappings that can earn evidence. A message row
+// can cover the same bytes and would part the fragments of an evidence row.
+func withoutMessageRows(mappings []toolcontract.StreamSourceMapping) []toolcontract.StreamSourceMapping {
+	return slices.DeleteFunc(slices.Clone(mappings), func(m toolcontract.StreamSourceMapping) bool {
+		_, _, ok := readRelationMessage(m.Source.SourceID)
+		return ok
+	})
 }
 
 func tagRecordDelivery(run *programRun, reference, relation, identity string) {

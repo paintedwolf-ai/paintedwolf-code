@@ -662,18 +662,35 @@ anchors:
   - id: inject.worker_messages
     title: Worker messages inject
     description: >-
-      The oldest undelivered page of messages for this session: what its
-      workers said to the coordinator, or what the coordinator instructed this
-      worker. Delivery commits only after a successful response.
+      What a session is told about worker messages without showing any: for a
+      coordinator, how many it has not read and which workers wait for its
+      reply; for a worker, how many instructions of its running round its
+      conversation may no longer contain.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
     envelope:
       vars:
         recipient: { type: string, required: true }
-        message_count: { type: int, required: true }
-        has_needs_reply: { type: bool, required: true }
-        more: { type: bool, required: true }
+        can_read: { type: bool, required: true }
+        unread_messages: { type: int }
+        unread_workers: { type: int }
+        waiting_names: { type: "string[]" }
+        waiting_others: { type: int }
+        round: { type: int }
+        left_out: { type: int }
+
+  - id: inject.worker_instruction
+    title: Worker instruction inject
+    description: >-
+      One instruction the coordinator sent during a worker's running round,
+      stored in the worker's conversation where it is first shown.
+    trigger_class: assembly_inject
+    surface: agent
+    planes: [inform]
+    envelope:
+      vars:
+        shown_before: { type: bool, required: true }
 
   - id: inject.worker_charter
     title: Worker charter inject
@@ -691,7 +708,7 @@ anchors:
     title: Worker round inject
     description: >-
       A worker's running round on every request: its standing brief and the
-      instructions the round received, kept after delivery and compaction
+      instructions the round started with, kept after delivery and compaction
       until the round delivers, and on a later round how its workspace was
       prepared and what became of its last changes.
     trigger_class: assembly_inject
