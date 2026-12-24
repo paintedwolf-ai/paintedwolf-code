@@ -6,17 +6,19 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
-func TestResultDispositionPrefersChangeStateThenCheckpointThenAccounting(t *testing.T) {
+func TestResultDispositionPrefersChangeStateThenChangesThenAccounting(t *testing.T) {
 	for _, tc := range []struct {
-		change, checkpoint, accounted, want string
+		change          string
+		changed         bool
+		accounted, want string
 	}{
-		{workerrecords.ChangeLanded, "cp-1", "t", workerrecords.ChangeLanded},
-		{"", "cp-1", "t", workerrecords.ResultOpen},
-		{"", "", "t", workerrecords.ResultAccounted},
-		{"", "", "", workerrecords.ResultUnaccounted},
+		{workerrecords.ChangeLanded, true, "t", workerrecords.ChangeLanded},
+		{"", true, "t", workerrecords.ResultOpen},
+		{"", false, "t", workerrecords.ResultAccounted},
+		{"", false, "", workerrecords.ResultUnaccounted},
 	} {
-		if got := workerrecords.ResultDisposition(tc.change, tc.checkpoint, tc.accounted); got != tc.want {
-			t.Errorf("ResultDisposition(%q, %q, %q) = %q, want %q", tc.change, tc.checkpoint, tc.accounted, got, tc.want)
+		if got := workerrecords.ResultDisposition(tc.change, tc.changed, tc.accounted); got != tc.want {
+			t.Errorf("ResultDisposition(%q, %v, %q) = %q, want %q", tc.change, tc.changed, tc.accounted, got, tc.want)
 		}
 	}
 }

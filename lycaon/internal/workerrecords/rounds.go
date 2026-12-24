@@ -29,8 +29,14 @@ type Round struct {
 	ReviewSubject       string `json:"review_subject,omitempty"`
 	CreatedAt           string `json:"created_at"`
 	SettledAt           string `json:"settled_at,omitempty"`
-	// CheckpointID is what the round published; a result handle resolves to it.
+	// Changed reports a settled round whose result has changes.
+	Changed bool `json:"changed,omitempty"`
+	// CheckpointID stores those changes. It is empty on a changed round whose
+	// checkpoint is not recorded.
 	CheckpointID string `json:"checkpoint_id,omitempty"`
+	// OwnBranch reports a round that ran in a branch of its own, so its result
+	// holds no earlier round's changes.
+	OwnBranch bool `json:"own_branch,omitempty"`
 	// ResultID is the round's immutable result once its job settled.
 	ResultID string `json:"result_id,omitempty"`
 	// Brief is the worker's standing brief when the round was admitted, after
@@ -43,7 +49,7 @@ func roundFromRow(r db.WorkerRounds) Round {
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID,
 		InstructionFirstSeq: r.InstructionFirstSeq.Int64, InstructionLastSeq: r.InstructionLastSeq.Int64,
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
-		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, Changed: r.Changed != 0, CheckpointID: r.CheckpointID, OwnBranch: r.OwnBranch != 0, Brief: r.Brief,
 	}
 }
 
@@ -136,7 +142,7 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, Changed: r.Changed, CheckpointID: r.CheckpointID, OwnBranch: r.OwnBranch, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -340,7 +346,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, Changed: r.Changed, CheckpointID: r.CheckpointID, OwnBranch: r.OwnBranch, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -371,7 +377,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 	round := roundFromRow(db.WorkerRounds{
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, Changed: r.Changed, CheckpointID: r.CheckpointID, OwnBranch: r.OwnBranch, Brief: r.Brief,
 	})
 	round.ResultID = r.ResultID
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}
@@ -435,7 +441,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, Changed: r.Changed, CheckpointID: r.CheckpointID, OwnBranch: r.OwnBranch, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out.LatestRound = &round
@@ -451,7 +457,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	}); err == nil {
 		out.LatestChangedSettled = &Round{
 			WorkerID: w.ID, Ordinal: changed.Ordinal, JobID: changed.JobID,
-			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: "present",
+			ResultID: changed.ResultID, SettledAt: changed.SettledAt, Changed: true,
 		}
 		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState}
 	} else if !db.IsNoRows(err) {

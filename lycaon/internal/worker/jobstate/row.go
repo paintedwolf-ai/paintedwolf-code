@@ -130,7 +130,7 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.Round = int(round.Ordinal)
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
-			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.CheckpointID, round.AccountedAt))
+			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.Changed != 0, round.AccountedAt))
 			task.ShelveReason = round.ShelveReason
 		}
 		if round.ReviewSubjectJson != "" {

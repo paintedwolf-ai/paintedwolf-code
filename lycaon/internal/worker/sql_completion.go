@@ -111,11 +111,14 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 				return JobCompletion{}, err
 			}
 		}
-		if mergeStatus != api.WorkerMergeStatusPending {
+		var changed int64
+		if mergeStatus == api.WorkerMergeStatusPending {
+			changed = 1
+		} else {
 			checkpointID = ""
 		}
 		if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-			SettledAt: db.NullString(completedAt), CheckpointID: checkpointID, JobID: id,
+			SettledAt: db.NullString(completedAt), Changed: changed, CheckpointID: checkpointID, JobID: id,
 		}); err != nil {
 			return JobCompletion{}, err
 		}

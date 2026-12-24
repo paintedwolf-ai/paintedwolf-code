@@ -93,7 +93,7 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 	gen = assertGenBumped(t, "worker_outcome_deliveries INSERT", gen, readParentGen(t, ctx, store, "parent-1"))
 
 	// 8. Round settlement (worker_rounds UPDATE settled_at).
-	_, err = store.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'chk1' WHERE worker_id = 'w1' AND ordinal = 1`, now)
+	_, err = store.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, changed = 1, checkpoint_id = 'chk1' WHERE worker_id = 'w1' AND ordinal = 1`, now)
 	testutil.FailErr(t, "settle worker_rounds", err)
 	gen = assertGenBumped(t, "worker_rounds settled_at", gen, readParentGen(t, ctx, store, "parent-1"))
 

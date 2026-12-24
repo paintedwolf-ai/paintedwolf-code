@@ -39,6 +39,10 @@ func TestHandlesResolveExactlyAndRefuseStaleCheckpoints(t *testing.T) {
 	}
 }
 
+func (f fakeCheckpoints) StoredCheckpoint(_ context.Context, jobID string) (string, error) {
+	return "", errors.New("no stored changes for " + jobID)
+}
+
 // A zero-edit round still gets a handle; it carries no checkpoint.
 func TestZeroEditRoundHasAHandleWithoutChanges(t *testing.T) {
 	f := newRoundFixture(t)

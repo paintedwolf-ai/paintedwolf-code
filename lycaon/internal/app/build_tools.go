@@ -230,6 +230,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	workerOps := &workerops.Service{
 		Reader: b.boards.WorkerReader(), Agents: prompts.AgentMutationCapable,
 		Accounted: b.boards.ReleaseAccounted, Release: b.workerRuntime.Queue.ReleaseAdmitted,
+		StoredCheckpoint: b.workerRuntime.Queue.Branches.StoredCheckpoint,
 		WakeParked: func(ctx context.Context, jobID string) error {
 			settled, err := waits.SettleWorkerWait(ctx, jobID, awaitstore.Condition{Kind: "instruction", Outcome: "received"})
 			if err != nil || !settled {

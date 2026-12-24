@@ -31,7 +31,7 @@ func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
 	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID}
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
-		if round.ResultID == "" || round.CheckpointID == "" {
+		if round.ResultID == "" || !round.Changed {
 			continue
 		}
 		if r.ChangedResult == "" {
@@ -117,6 +117,9 @@ type Service struct {
 	// WakeParked settles a parked round's wait because an instruction
 	// arrived; the worker resumes and reads it at its next model call.
 	WakeParked func(ctx context.Context, jobID string) error
+	// StoredCheckpoint names the checkpoint of a changed result whose round
+	// records none.
+	StoredCheckpoint func(ctx context.Context, jobID string) (string, error)
 
 	// locks serializes operations on one worker so admission and result
 	// disposition observe one consistent state.
@@ -325,10 +328,10 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 		changed := false
 		for _, r := range snap.Rounds {
 			if r.ResultID == ref.ResultID {
-				changed = r.CheckpointID != ""
+				changed = r.Changed
 				break
 			}
-			if r.ResultID != "" && r.CheckpointID != "" && snap.Dispositions[r.ResultID].ChangeState == "" {
+			if r.ResultID != "" && r.Changed && snap.Dispositions[r.ResultID].ChangeState == "" {
 				carried = append(carried, r)
 			}
 		}
@@ -551,17 +554,23 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 		return workerrecords.ReviewSubject{}, err
 	}
 	subject := workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID}
+	changed := false
 	for _, r := range snap.Rounds {
 		if r.ResultID == ref.ResultID {
-			subject.CheckpointID = r.CheckpointID
+			subject.CheckpointID, changed = r.CheckpointID, r.Changed
 		}
 	}
-	if subject.CheckpointID == "" {
+	if !changed {
 		return workerrecords.ReviewSubject{}, ErrReviewNoChanges
 	}
 	switch change := snap.Dispositions[ref.ResultID].ChangeState; change {
 	case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
 		return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
+	}
+	if subject.CheckpointID == "" {
+		if subject.CheckpointID, err = s.StoredCheckpoint(ctx, ref.JobID); err != nil {
+			return workerrecords.ReviewSubject{}, err
+		}
 	}
 	return subject, nil
 }

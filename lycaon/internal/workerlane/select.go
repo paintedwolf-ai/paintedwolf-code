@@ -13,7 +13,7 @@ const (
 	// ActionKeep reuses the lane as it is.
 	ActionKeep Action = "keep"
 	// ActionPrepare creates the worker's first lane, from FromCheckpoint
-	// when the worker starts on an earlier result.
+	// when the worker starts on an earlier result, its own or another's.
 	ActionPrepare Action = "prepare"
 	// ActionRefresh rebuilds the lane from current source after a landing.
 	ActionRefresh Action = "refresh"
@@ -44,8 +44,10 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
-	// BaseCheckpoint is the sealed checkpoint a stacked worker starts on.
-	BaseCheckpoint string
+	// StartCheckpoint is the sealed checkpoint a worker's first lane starts
+	// on: its own open changes, else a stacked worker's base. Empty means
+	// current source.
+	StartCheckpoint string
 	// LastChange is the fate of the latest settled result that has changes;
 	// LastResultID names that result, which a refresh or reset follows.
 	LastChange   ChangeState
@@ -94,7 +96,7 @@ func Select(f Facts) Selection {
 		return Selection{Action: ActionSource}
 	}
 	if !f.HasLane {
-		return Selection{Action: ActionPrepare, FromCheckpoint: f.BaseCheckpoint}
+		return Selection{Action: ActionPrepare, FromCheckpoint: f.StartCheckpoint}
 	}
 	switch f.LastChange {
 	case ChangeLanded:

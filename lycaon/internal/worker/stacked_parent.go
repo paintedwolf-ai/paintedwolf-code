@@ -2,23 +2,33 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// sealedOverlayPublisher states a finished materialized parent's overlay as a checkpoint.
-type sealedOverlayPublisher interface {
-	PublishSealedOverlayCheckpoint(ctx context.Context, sealed workspace.SealedOverlay) (string, error)
+// ErrNotStored reports open changes that no checkpoint holds.
+var ErrNotStored = errors.New("the result's changes are not stored")
+
+// StoredCheckpoint names the checkpoint that stores a job's changes.
+func (b *BranchService) StoredCheckpoint(ctx context.Context, jobID string) (string, error) {
+	task, ok := b.store.getTask(ctx, jobID)
+	if !ok || task == nil {
+		return "", fmt.Errorf("%w: job %s", ErrNotStored, jobID)
+	}
+	return b.resultCheckpoint(ctx, task, b.rootRefs(ctx, task))
 }
 
 // stackedParentCheckpoint names the immutable checkpoint a stacked worker starts from. A worker whose
 // base already landed, or that has no base, starts from the live project. A parent still producing
 // its result has nothing immutable to stack on: its working tree is never a source.
-func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, lookup func(context.Context, string) (*api.WorkerTask, bool), publisher sealedOverlayPublisher) (string, error) {
+func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (string, error) {
 	if task == nil {
 		return "", fmt.Errorf("worker task required")
 	}
@@ -26,10 +36,7 @@ func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []
 	if baseID == "" {
 		return "", nil
 	}
-	if lookup == nil {
-		return "", fmt.Errorf("base overlay %q is unavailable", baseID)
-	}
-	base, ok := lookup(ctx, baseID)
+	base, ok := b.store.getTask(ctx, baseID)
 	if !ok || base == nil {
 		return "", fmt.Errorf("base overlay %q is unavailable", baseID)
 	}
@@ -46,22 +53,56 @@ func stackedParentCheckpoint(ctx context.Context, task *api.WorkerTask, roots []
 	if !base.EffectiveScope().IsWrite() {
 		return "", fmt.Errorf("base overlay %q has no complete branch", baseID)
 	}
-	if overlay := strings.TrimSpace(base.WorkspaceOverlayPath); overlay != "" {
+	return b.resultCheckpoint(ctx, base, roots)
+}
+
+// resultCheckpoint names the checkpoint that stores a result, making it when
+// the changes are a sealed overlay. A settled round is immutable, so one that
+// has no checkpoint recorded is answered from its files each time.
+func (b *BranchService) resultCheckpoint(ctx context.Context, result *api.WorkerTask, roots []projectroot.RootRef) (string, error) {
+	round, err := b.store.queries.GetWorkerRoundByJob(ctx, result.ID)
+	if err != nil && !db.IsNoRows(err) {
+		return "", err
+	}
+	if round.CheckpointID != "" {
+		return round.CheckpointID, nil
+	}
+	return b.unrecordedCheckpoint(ctx, result, roots)
+}
+
+func (b *BranchService) unrecordedCheckpoint(ctx context.Context, result *api.WorkerTask, roots []projectroot.RootRef) (string, error) {
+	if overlay := strings.TrimSpace(result.WorkspaceOverlayPath); overlay != "" {
+		b.mu.Lock()
+		publisher := b.workerWorkspace
+		b.mu.Unlock()
 		if publisher == nil {
-			return "", fmt.Errorf("base overlay %q has no checkpoint store", baseID)
+			return "", fmt.Errorf("%w: job %s has no checkpoint store", ErrNotStored, result.ID)
 		}
-		// The parent's result is its delta over its own parent, so that link joins the chain.
-		grandparent, err := stackedParentCheckpoint(ctx, base, roots, lookup, publisher)
+		// The overlay is a delta over the result's own base, so that link joins the chain.
+		parent, err := b.stackedParentCheckpoint(ctx, result, roots)
 		if err != nil {
 			return "", err
 		}
 		return publisher.PublishSealedOverlayCheckpoint(ctx, workspace.SealedOverlay{
-			JobID: base.ID, ProjectID: base.ProjectID, BaselinePath: base.WorkspaceBaselinePath, OverlayPath: overlay, Roots: roots,
-			ParentCheckpointID: grandparent,
+			JobID: result.ID, ProjectID: result.ProjectID, BaselinePath: result.WorkspaceBaselinePath, OverlayPath: overlay, Roots: roots,
+			ParentCheckpointID: parent,
 		})
 	}
-	if _, checkpointID, published := workspace.BranchCheckpoint(base.WorkspaceRoot); published {
-		return checkpointID, nil
+	// Rounds share a lane's branch, so its last checkpoint may be another round's.
+	storeDir, checkpointID, published := workspace.BranchCheckpoint(result.WorkspaceRoot)
+	if !published {
+		return "", fmt.Errorf("%w: job %s", ErrNotStored, result.ID)
 	}
-	return "", fmt.Errorf("base overlay %q has no published result to stack on", baseID)
+	store, err := checkpoint.NewStore(storeDir)
+	if err != nil {
+		return "", err
+	}
+	manifest, err := store.LoadManifest(checkpointID)
+	if err != nil {
+		return "", fmt.Errorf("%w: job %s: %w", ErrNotStored, result.ID, err)
+	}
+	if manifest.WorkerID != result.ID {
+		return "", fmt.Errorf("%w: job %s", ErrNotStored, result.ID)
+	}
+	return checkpointID, nil
 }

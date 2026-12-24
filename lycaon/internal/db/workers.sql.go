@@ -352,7 +352,7 @@ FROM worker_rounds r
 LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = ?1 AND r.ordinal < ?2
-  AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+  AND r.settled_at IS NOT NULL AND r.changed = 1
 ORDER BY r.ordinal DESC LIMIT 1
 `
 
@@ -384,7 +384,7 @@ func (q *Queries) GetLatestSettledChangedWorkerRoundBefore(ctx context.Context, 
 
 const getLatestSettledWorkerResultRound = `-- name: GetLatestSettledWorkerResultRound :one
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.changed, r.checkpoint_id, r.own_branch, r.brief,
        res.id AS result_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at
@@ -406,7 +406,9 @@ type GetLatestSettledWorkerResultRoundRow struct {
 	OperationID         string         `json:"operation_id"`
 	CreatedAt           string         `json:"created_at"`
 	SettledAt           sql.NullString `json:"settled_at"`
+	Changed             int64          `json:"changed"`
 	CheckpointID        string         `json:"checkpoint_id"`
+	OwnBranch           int64          `json:"own_branch"`
 	Brief               string         `json:"brief"`
 	ResultID            string         `json:"result_id"`
 	ChangeState         string         `json:"change_state"`
@@ -427,7 +429,9 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.Changed,
 		&i.CheckpointID,
+		&i.OwnBranch,
 		&i.Brief,
 		&i.ResultID,
 		&i.ChangeState,
@@ -459,7 +463,7 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, changed, checkpoint_id, own_branch, brief
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL
 `
 
@@ -477,7 +481,9 @@ func (q *Queries) GetUnsettledWorkerRound(ctx context.Context, workerID string) 
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.Changed,
 		&i.CheckpointID,
+		&i.OwnBranch,
 		&i.Brief,
 	)
 	return i, err
@@ -793,7 +799,7 @@ func (q *Queries) GetWorkerResultOwner(ctx context.Context, id string) (GetWorke
 
 const getWorkerRound = `-- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, changed, checkpoint_id, own_branch, brief
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?
 `
 
@@ -816,7 +822,9 @@ func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) 
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.Changed,
 		&i.CheckpointID,
+		&i.OwnBranch,
 		&i.Brief,
 	)
 	return i, err
@@ -824,7 +832,7 @@ func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) 
 
 const getWorkerRoundByJob = `-- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, changed, checkpoint_id, own_branch, brief
 FROM worker_rounds WHERE job_id = ?
 `
 
@@ -842,7 +850,9 @@ func (q *Queries) GetWorkerRoundByJob(ctx context.Context, jobID string) (Worker
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.Changed,
 		&i.CheckpointID,
+		&i.OwnBranch,
 		&i.Brief,
 	)
 	return i, err
@@ -880,7 +890,7 @@ func (q *Queries) GetWorkerRoundProvenanceByJob(ctx context.Context, jobID strin
 const getWorkerRoundWireByJob = `-- name: GetWorkerRoundWireByJob :one
 SELECT w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
        CAST(COALESCE(res.id, '') AS TEXT) AS result_id,
-       r.checkpoint_id, r.review_subject_json,
+       r.changed, r.review_subject_json,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
@@ -897,7 +907,7 @@ type GetWorkerRoundWireByJobRow struct {
 	WorkerName        string `json:"worker_name"`
 	Ordinal           int64  `json:"ordinal"`
 	ResultID          string `json:"result_id"`
-	CheckpointID      string `json:"checkpoint_id"`
+	Changed           int64  `json:"changed"`
 	ReviewSubjectJson string `json:"review_subject_json"`
 	SettledAt         string `json:"settled_at"`
 	AccountedAt       string `json:"accounted_at"`
@@ -913,7 +923,7 @@ func (q *Queries) GetWorkerRoundWireByJob(ctx context.Context, jobID string) (Ge
 		&i.WorkerName,
 		&i.Ordinal,
 		&i.ResultID,
-		&i.CheckpointID,
+		&i.Changed,
 		&i.ReviewSubjectJson,
 		&i.SettledAt,
 		&i.AccountedAt,
@@ -947,14 +957,14 @@ SELECT CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.worker_id = w.id) AS I
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.changed = 1
              AND COALESCE(d.change_state, '') = ''
        ) AS INTEGER) AS has_open_changes,
        CAST(EXISTS (
            SELECT 1 FROM worker_rounds r
            JOIN worker_results res ON res.worker_job_id = r.job_id
            JOIN worker_result_dispositions d ON d.result_id = res.id
-           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.checkpoint_id != ''
+           WHERE r.worker_id = w.id AND r.settled_at IS NOT NULL AND r.changed = 1
              AND d.change_state = 'shelved'
        ) AS INTEGER) AS has_shelved_changes
 FROM workers w
@@ -1599,6 +1609,7 @@ JOIN worker_jobs j ON j.id = prior.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
+  AND r.own_branch = 0
   AND COALESCE(d.change_state, '') IN (
       -- codegen:ChangeState.unsettled:start
       '', 'shelved'
@@ -1609,7 +1620,8 @@ ORDER BY prior.ordinal
 
 // The earlier rounds of the worker that ran this job whose changes are still
 // pending. A worker's lane carries every undisposed earlier result into its
-// later rounds, so landing a later round lands these with it.
+// later rounds, so landing a later round lands these with it. A round in a
+// branch of its own carries nothing.
 func (q *Queries) ListWorkerAncestorPendingJobs(ctx context.Context, jobID string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkerAncestorPendingJobs, jobID)
 	if err != nil {
@@ -1684,6 +1696,7 @@ JOIN worker_jobs j ON j.id = later.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
+  AND later.own_branch = 0
   AND COALESCE(d.change_state, '') IN (
       -- codegen:ChangeState.unsettled:start
       '', 'shelved'
@@ -1694,7 +1707,7 @@ ORDER BY later.ordinal
 
 // The later rounds of the worker that ran this job whose changes are still
 // pending. Their lanes carried this job's changes, so rejecting it rejects
-// these with it.
+// these with it. A round in a branch of its own carried nothing.
 func (q *Queries) ListWorkerLaterPendingJobs(ctx context.Context, jobID string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkerLaterPendingJobs, jobID)
 	if err != nil {
@@ -1899,7 +1912,7 @@ func (q *Queries) ListWorkerResultDispositions(ctx context.Context, workerID str
 
 const listWorkerRounds = `-- name: ListWorkerRounds :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.changed, r.checkpoint_id, r.own_branch, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ? ORDER BY r.ordinal
@@ -1916,7 +1929,9 @@ type ListWorkerRoundsRow struct {
 	OperationID         string         `json:"operation_id"`
 	CreatedAt           string         `json:"created_at"`
 	SettledAt           sql.NullString `json:"settled_at"`
+	Changed             int64          `json:"changed"`
 	CheckpointID        string         `json:"checkpoint_id"`
+	OwnBranch           int64          `json:"own_branch"`
 	Brief               string         `json:"brief"`
 	ResultID            string         `json:"result_id"`
 }
@@ -1941,7 +1956,9 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.SettledAt,
+			&i.Changed,
 			&i.CheckpointID,
+			&i.OwnBranch,
 			&i.Brief,
 			&i.ResultID,
 		); err != nil {
@@ -1960,7 +1977,7 @@ func (q *Queries) ListWorkerRounds(ctx context.Context, workerID string) ([]List
 
 const listWorkerRoundsBefore = `-- name: ListWorkerRoundsBefore :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.changed, r.checkpoint_id, r.own_branch, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ?1 AND r.ordinal < ?2
@@ -1984,7 +2001,9 @@ type ListWorkerRoundsBeforeRow struct {
 	OperationID         string         `json:"operation_id"`
 	CreatedAt           string         `json:"created_at"`
 	SettledAt           sql.NullString `json:"settled_at"`
+	Changed             int64          `json:"changed"`
 	CheckpointID        string         `json:"checkpoint_id"`
+	OwnBranch           int64          `json:"own_branch"`
 	Brief               string         `json:"brief"`
 	ResultID            string         `json:"result_id"`
 }
@@ -2009,7 +2028,9 @@ func (q *Queries) ListWorkerRoundsBefore(ctx context.Context, arg ListWorkerRoun
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.SettledAt,
+			&i.Changed,
 			&i.CheckpointID,
+			&i.OwnBranch,
 			&i.Brief,
 			&i.ResultID,
 		); err != nil {
@@ -2216,18 +2237,25 @@ func (q *Queries) SetWorkerResultChangeState(ctx context.Context, arg SetWorkerR
 }
 
 const settleWorkerRoundByJob = `-- name: SettleWorkerRoundByJob :execrows
-UPDATE worker_rounds SET settled_at = ?1, checkpoint_id = ?2
-WHERE job_id = ?3 AND settled_at IS NULL
+UPDATE worker_rounds SET settled_at = ?1, checkpoint_id = ?2,
+    changed = (?2 != '' OR CAST(?3 AS INTEGER) = 1)
+WHERE job_id = ?4 AND settled_at IS NULL
 `
 
 type SettleWorkerRoundByJobParams struct {
 	SettledAt    sql.NullString `json:"settled_at"`
 	CheckpointID string         `json:"checkpoint_id"`
+	Changed      int64          `json:"changed"`
 	JobID        string         `json:"job_id"`
 }
 
 func (q *Queries) SettleWorkerRoundByJob(ctx context.Context, arg SettleWorkerRoundByJobParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, settleWorkerRoundByJob, arg.SettledAt, arg.CheckpointID, arg.JobID)
+	result, err := q.db.ExecContext(ctx, settleWorkerRoundByJob,
+		arg.SettledAt,
+		arg.CheckpointID,
+		arg.Changed,
+		arg.JobID,
+	)
 	if err != nil {
 		return 0, err
 	}

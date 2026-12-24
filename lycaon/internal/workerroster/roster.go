@@ -258,7 +258,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	}
 	if round, ok := snap.LatestResult(); ok {
 		d := snap.Dispositions[round.ResultID]
-		disp := workerrecords.ResultDisposition(d.ChangeState, round.CheckpointID, d.AccountedAt)
+		disp := workerrecords.ResultDisposition(d.ChangeState, round.Changed, d.AccountedAt)
 		status := ""
 		if s.Reader.Jobs != nil {
 			if job, found := s.Reader.Jobs.Get(round.JobID); found && job != nil {

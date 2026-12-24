@@ -48,6 +48,9 @@ func (b *BranchService) SetWorkerLanes(lanes *WorkerLanes) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lanes = lanes
+	if lanes != nil {
+		lanes.branches = b
+	}
 }
 
 // SetProjectStore loads project roots when provisioning worker sandboxes.

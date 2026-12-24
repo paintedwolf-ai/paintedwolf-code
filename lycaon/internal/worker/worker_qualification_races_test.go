@@ -100,6 +100,10 @@ func (s *mutableLaneState) PromotionUnsettled(ctx context.Context, jobID string)
 	return s.inner.PromotionUnsettled(ctx, jobID)
 }
 
+func (s *mutableLaneState) BuiltOn(ctx context.Context, jobID string) ([]string, error) {
+	return s.inner.BuiltOn(ctx, jobID)
+}
+
 func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, bool, error) {
 	s.mu.Lock()
 	rec, hold := s.recover, s.holders

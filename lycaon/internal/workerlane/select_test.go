@@ -10,7 +10,7 @@ func TestSelectFollowsTheWorkspaceTable(t *testing.T) {
 	}{
 		{"read round", Facts{}, Selection{Action: ActionSource}},
 		{"first write round", Facts{Write: true}, Selection{Action: ActionPrepare}},
-		{"stacked first round", Facts{Write: true, BaseCheckpoint: "cp-base"}, Selection{Action: ActionPrepare, FromCheckpoint: "cp-base"}},
+		{"stacked first round", Facts{Write: true, StartCheckpoint: "cp-base"}, Selection{Action: ActionPrepare, FromCheckpoint: "cp-base"}},
 		{"corrections keep the lane", Facts{Write: true, HasLane: true}, Selection{Action: ActionKeep}},
 		{"shelved keeps the lane", Facts{Write: true, HasLane: true, LastChange: ChangeShelved}, Selection{Action: ActionKeep}},
 		{"landed refreshes", Facts{Write: true, HasLane: true, LastChange: ChangeLanded}, Selection{Action: ActionRefresh}},

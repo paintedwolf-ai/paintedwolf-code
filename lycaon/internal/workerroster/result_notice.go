@@ -30,7 +30,7 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 	if err != nil {
 		return "", false, false, err
 	}
-	return resultNoticeDisposition(changeState, round.CheckpointID, job), strings.TrimSpace(disp.AccountedAt) != "", true, nil
+	return resultNoticeDisposition(changeState, round.Changed, job), strings.TrimSpace(disp.AccountedAt) != "", true, nil
 }
 
 // ResultNotice describes a settled round for its coordinator's notice: the
@@ -65,7 +65,7 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	notice := map[string]any{
 		"worker":       w.Name,
 		"leg_status":   api.WorkerTaskLegStatus(*job),
-		"disposition":  resultNoticeDisposition(changeState, round.CheckpointID, job),
+		"disposition":  resultNoticeDisposition(changeState, round.Changed, job),
 		"acknowledged": strings.TrimSpace(disp.AccountedAt) != "",
 	}
 	if resultID != "" {
@@ -113,7 +113,7 @@ func (s Source) loadResultDisposition(
 	return disp, changeState, resultID, nil
 }
 
-func resultNoticeDisposition(changeState, checkpointID string, job *api.WorkerTask) string {
+func resultNoticeDisposition(changeState string, changed bool, job *api.WorkerTask) string {
 	switch strings.TrimSpace(changeState) {
 	case workerrecords.ChangeLanded:
 		return "landed"
@@ -122,7 +122,7 @@ func resultNoticeDisposition(changeState, checkpointID string, job *api.WorkerTa
 	case workerrecords.ChangeShelved:
 		return "shelved"
 	}
-	if strings.TrimSpace(checkpointID) != "" {
+	if changed {
 		return "pending"
 	}
 	if job != nil && job.EffectiveScope().IsWrite() && strings.TrimSpace(job.WorkspaceRoot) != "" && job.MergeStatus == api.WorkerMergeStatusPending {
