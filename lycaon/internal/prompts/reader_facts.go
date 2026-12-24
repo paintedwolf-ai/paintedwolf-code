@@ -443,7 +443,7 @@ func publishTurnReaderScalars(
 		return err
 	}
 
-	return publishProfileAndRunnerScalars(buildPub, host, turn.ProjectedSchemas != nil, offered, requestable, offeredSet, authority.Effects, command, reachHeld, effectiveSchemas, runnerSecretVariableTools, secretProcessEnvAdmitted, deps)
+	return publishProfileAndRunnerScalars(buildPub, host, turn.ProjectedSchemas != nil, offered, requestable, offeredSet, authority, command, reachHeld, effectiveSchemas, runnerSecretVariableTools, secretProcessEnvAdmitted, deps)
 }
 
 func publishProfileAndRunnerScalars(
@@ -452,7 +452,7 @@ func publishProfileAndRunnerScalars(
 	explicitProjected bool,
 	offered, requestable []string,
 	offeredSet map[string]bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	command commandFlags,
 	reachHeld map[string]bool,
 	effectiveSchemas map[string]map[string]any,
@@ -461,7 +461,7 @@ func publishProfileAndRunnerScalars(
 	deps *factToolRecorder,
 ) error {
 	writeTools := orderedEnabledTools(nativeWriteTools, offeredSet)
-	runnerMutates := commandEffectFlags(true, effects).mutation
+	runnerMutates := commandEffectFlags(true, authority.Effects).mutation
 	if offeredSet[toolcontract.ToolPython] && runnerMutates {
 		writeTools = append([]string{toolcontract.ToolPython}, writeTools...)
 	}
@@ -497,7 +497,7 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandExternalExec, deps.bool("profile_command_external_exec", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandNetworkEgress, deps.bool("profile_command_network_egress", command.networkEgress, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasCodeRewrite, deps.bool("profile_has_code_rewrite", len(codeRewriteContributors) > 0, codeRewriteContributors...)),
-		PublishReaderScalar(buildPub, ReaderFactPythonResolvesSecrets, deps.bool("python_resolves_secrets", host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets, "python")),
+		PublishReaderScalar(buildPub, ReaderFactPythonResolvesSecrets, deps.bool("python_resolves_secrets", host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, authority.Effects).ResolvesSecrets, "python")),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasManagedSecrets, deps.bool("profile_has_managed_secrets", len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet), nativeSecretTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasPageControls, deps.bool("profile_has_page_controls", len(pageControlTools) > 0, pageControlTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasRetrieval, deps.bool("profile_has_retrieval", len(retrievalTools) > 0, retrievalTools...)),
