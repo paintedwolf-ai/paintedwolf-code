@@ -128,6 +128,75 @@ func assertSingleIdlePublication(
 	}
 }
 
+func assertSuccessorHeldActive(
+	t *testing.T,
+	h *quiescenceHarness,
+	promptCalls *atomic.Int32,
+	successorWorkCompleted *atomic.Bool,
+) {
+	t.Helper()
+	if got := collectIdleEvents(t, h.eventCh); len(got) != 0 {
+		t.Fatalf("unexpected early idle events while successor active: %+v", got)
+	}
+	whileActive, err := h.store.Sessions.Get(t.Context(), h.sess.ID)
+	testutil.FailErr(t, "read session while successor active", err)
+	if whileActive.Status != api.SessionStatusBusy {
+		t.Fatalf("session status while successor active = %s, want busy", whileActive.Status)
+	}
+	if promptCalls.Load() != 1 {
+		t.Fatalf("RunPrompt calls while successor active = %d, want 1", promptCalls.Load())
+	}
+	if successorWorkCompleted.Load() {
+		t.Fatal("successor work completed before release barrier")
+	}
+	if !h.rt.CoordinatorLoop().Admission.PromptExecutionActive(h.sess.ID) {
+		t.Fatal("expected successor prompt execution ownership to remain active")
+	}
+	if !h.rt.CoordinatorLoop().Turns.Active(h.sess.ID) || !h.rt.CoordinatorLoop().Turns.Busy() {
+		t.Fatal("expected successor async turn to remain active in registry")
+	}
+	if got := h.svc.Disposition(true); got != api.SessionIdleDispositionTurnError {
+		t.Fatalf("Disposition(true) after caller cancel = %q, want turn_error (not shutdown)", got)
+	}
+}
+
+func assertSuccessorSettledIdle(
+	t *testing.T,
+	h *quiescenceHarness,
+	promptCalls *atomic.Int32,
+	successorWorkCompleted *atomic.Bool,
+	successorSawCancel *atomic.Bool,
+) {
+	t.Helper()
+	if successorSawCancel.Load() {
+		t.Fatal("predecessor caller cancellation propagated to successor turn context")
+	}
+	if !successorWorkCompleted.Load() {
+		t.Fatal("expected successor work to complete normally")
+	}
+	if promptCalls.Load() != 1 {
+		t.Fatalf("final RunPrompt calls = %d, want 1", promptCalls.Load())
+	}
+	if h.rt.CoordinatorLoop().Admission.PromptExecutionActive(h.sess.ID) {
+		t.Fatal("expected successor prompt execution ownership to be released")
+	}
+	if h.rt.CoordinatorLoop().Turns.Active(h.sess.ID) || h.rt.CoordinatorLoop().Turns.Busy() {
+		t.Fatal("expected async turn registry to be drained after successor completion")
+	}
+	if h.svc.Pending(h.sess.ID) {
+		t.Fatal("expected no pending deferred settlement after successor completion")
+	}
+	finalSess, err := h.store.Sessions.Get(t.Context(), h.sess.ID)
+	testutil.FailErr(t, "read session after successor completion", err)
+	if finalSess.Status != api.SessionStatusIdle {
+		t.Fatalf("final session status = %s, want idle", finalSess.Status)
+	}
+	assertSingleIdlePublication(t, h, api.SessionIdleDispositionCompleted)
+	if rec, ok := h.rt.CoordinatorLoop().Waits.ActiveSleepRecord(h.sess.ID); !ok || rec.Kind != loopwake.SleepHoldIdleAfterHost {
+		t.Fatalf("expected idle-after-host sleep record after successor completion, got ok=%t rec=%+v", ok, rec)
+	}
+}
+
 func TestQuiescenceSettlement_PredecessorCancelAcrossSuccessorBegin(t *testing.T) {
 	cases := []struct {
 		name                  string
@@ -236,31 +305,7 @@ func TestQuiescenceSettlement_PredecessorCancelAcrossSuccessorBegin(t *testing.T
 			testutil.FailErr(t, "cancelled predecessor Drain",
 				h.svc.Drain(predCtx, h.sess.ID))
 
-			// Verify successor ownership, no early idle, no extra prompt, no consumed
-			// successor work, and no host shutdown implication while successor is held.
-			if got := collectIdleEvents(t, h.eventCh); len(got) != 0 {
-				t.Fatalf("unexpected early idle events while successor active: %+v", got)
-			}
-			whileActive, err := h.store.Sessions.Get(t.Context(), h.sess.ID)
-			testutil.FailErr(t, "read session while successor active", err)
-			if whileActive.Status != api.SessionStatusBusy {
-				t.Fatalf("session status while successor active = %s, want busy", whileActive.Status)
-			}
-			if promptCalls.Load() != 1 {
-				t.Fatalf("RunPrompt calls while successor active = %d, want 1", promptCalls.Load())
-			}
-			if successorWorkCompleted.Load() {
-				t.Fatal("successor work completed before release barrier")
-			}
-			if !h.rt.CoordinatorLoop().Admission.PromptExecutionActive(h.sess.ID) {
-				t.Fatal("expected successor prompt execution ownership to remain active")
-			}
-			if !h.rt.CoordinatorLoop().Turns.Active(h.sess.ID) || !h.rt.CoordinatorLoop().Turns.Busy() {
-				t.Fatal("expected successor async turn to remain active in registry")
-			}
-			if got := h.svc.Disposition(true); got != api.SessionIdleDispositionTurnError {
-				t.Fatalf("Disposition(true) after caller cancel = %q, want turn_error (not shutdown)", got)
-			}
+			assertSuccessorHeldActive(t, h, &promptCalls, &successorWorkCompleted)
 
 			// Let the successor finish normally, then drain and join.
 			releaseSuccessorTurn()
@@ -273,33 +318,7 @@ func TestQuiescenceSettlement_PredecessorCancelAcrossSuccessorBegin(t *testing.T
 			testutil.FailErr(t, "drain successor turn", h.svc.Drain(t.Context(), h.sess.ID))
 			h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(t.Context())
 
-			if successorSawCancel.Load() {
-				t.Fatal("predecessor caller cancellation propagated to successor turn context")
-			}
-			if !successorWorkCompleted.Load() {
-				t.Fatal("expected successor work to complete normally")
-			}
-			if promptCalls.Load() != 1 {
-				t.Fatalf("final RunPrompt calls = %d, want 1", promptCalls.Load())
-			}
-			if h.rt.CoordinatorLoop().Admission.PromptExecutionActive(h.sess.ID) {
-				t.Fatal("expected successor prompt execution ownership to be released")
-			}
-			if h.rt.CoordinatorLoop().Turns.Active(h.sess.ID) || h.rt.CoordinatorLoop().Turns.Busy() {
-				t.Fatal("expected async turn registry to be drained after successor completion")
-			}
-			if h.svc.Pending(h.sess.ID) {
-				t.Fatal("expected no pending deferred settlement after successor completion")
-			}
-			finalSess, err := h.store.Sessions.Get(t.Context(), h.sess.ID)
-			testutil.FailErr(t, "read session after successor completion", err)
-			if finalSess.Status != api.SessionStatusIdle {
-				t.Fatalf("final session status = %s, want idle", finalSess.Status)
-			}
-			assertSingleIdlePublication(t, h, api.SessionIdleDispositionCompleted)
-			if rec, ok := h.rt.CoordinatorLoop().Waits.ActiveSleepRecord(h.sess.ID); !ok || rec.Kind != loopwake.SleepHoldIdleAfterHost {
-				t.Fatalf("expected idle-after-host sleep record after successor completion, got ok=%t rec=%+v", ok, rec)
-			}
+			assertSuccessorSettledIdle(t, h, &promptCalls, &successorWorkCompleted, &successorSawCancel)
 		})
 	}
 }
