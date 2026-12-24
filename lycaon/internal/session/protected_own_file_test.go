@@ -1,0 +1,93 @@
+package session
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+)
+
+// A generator that writes a protected file and reads it back is refused once.
+// The refusal asks for exactly that file, and after the approval the same
+// command gets through, whether or not its folder is still there.
+func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
+	if testing.Short() {
+		t.Skip("applied confinement is slow to set up")
+	}
+	testutil.RequireConfinement(t, confine.Available())
+	confinefixture.RequireRefusalReports(t)
+	self, err := os.Executable()
+	testutil.FailErr(t, "os.Executable", err)
+	const generator = `set -e; mkdir -p "$1"; printf 'KEY=\n' >"$1/.env"; cat "$1/.env" >"$1/config"; echo generated`
+
+	for _, startsAnew := range []bool{false, true} {
+		t.Run(map[bool]string{false: "folder kept", true: "folder removed"}[startsAnew], func(t *testing.T) {
+			project := fspath.CanonicalPath(t.TempDir())
+			app := filepath.Join(project, "app")
+			secret := filepath.Join(app, ".env")
+			f := newCapabilityReviewFixture(t, true)
+			ask := command.SandboxWriteRootAsk{
+				SessionID: f.context.Identity.SessionID, ProjectID: f.context.Identity.ProjectID,
+				ToolCallID: "generate", ProjectDir: project, ToolName: "command", Command: "generate app",
+			}
+			run := func() (string, bool, confine.SandboxRefusals) {
+				t.Helper()
+				c, ok := confine.DefaultConfinement(hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+					Roots:         []string{project},
+					ReadDenyNames: confine.ReadDenyNames{Below: []string{project}, Names: []string{".env"}},
+					PathGrants:    f.checkpoints.authority.PathGrants(ask.SessionID, ask.ProjectID),
+				}))
+				if !ok {
+					t.Fatal("no confinement was built")
+				}
+				lease, err := confine.BindAction(c, confine.EgressCommand{SessionID: ask.SessionID, ToolName: "command", CommandLine: ask.Command})
+				testutil.FailErr(t, "bind action", err)
+				defer lease.Close(t.Context())
+				cmd, cleanup, err := confinetest.Command(context.Background(), self, "/bin/sh", []string{"-c", generator, "generate", app}, *c)
+				testutil.FailErr(t, "build confined command", err)
+				defer cleanup()
+				out, runErr := cmd.CombinedOutput()
+				return string(out), runErr == nil, lease.SettledRefusals(t.Context())
+			}
+
+			out, finished, refusals := run()
+			t.Logf("first run: %q, refusals %+v", out, refusals.Refusals)
+			if finished {
+				t.Fatal("the run read a protected file nobody approved")
+			}
+			broker := &WriteRootCheckpointBroker{
+				Checkpoints: f.checkpoints, Runtime: f.checkpoints.write, ReadRuntime: f.checkpoints.read, Authority: f.checkpoints.authority,
+			}
+			broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
+				SandboxWriteRootAsk: ask, ActionID: "generate-action", ReadDenyPaths: []string{secret},
+				Observation: confine.Observation{
+					Applied: true, TerminationReason: "exited", FailedStages: []string{ask.Command}, Refusals: refusals,
+				},
+			})
+			if len(f.checkpoints.requests) != 1 {
+				t.Fatalf("the refusal led to %d questions, want 1", len(f.checkpoints.requests))
+			}
+			plan := f.checkpoints.requests[0].ApprovalPlan
+			t.Logf("question: %+v, subject %+v", plan.Presentation, plan.Subject)
+			if len(plan.PathSubjects) != 1 || plan.PathSubjects[0].Path != secret || plan.PathSubjects[0].Access != pathgrant.AccessRead || plan.PathSubjects[0].Folder {
+				t.Fatalf("the question is not about exactly %s: %+v", secret, plan.PathSubjects)
+			}
+
+			if startsAnew {
+				testutil.FailErr(t, "remove generated folder", os.RemoveAll(app))
+			}
+			if out, finished, refusals := run(); !finished {
+				t.Fatalf("the approved run failed: %q, refusals %+v", out, refusals.Refusals)
+			}
+		})
+	}
+}
