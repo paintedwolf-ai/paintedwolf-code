@@ -13922,7 +13922,7 @@ export interface components {
          * @description The reason a human was interrupted. Closed set; every approval card names one.
          * @enum {string}
          */
-        ApprovalGate: "secret_outbound" | "consent_drift" | "remote_package_execution" | "remote_package_execution_known" | "authority_misuse" | "agent_policy_change" | "sensitive_location" | "agent_chosen_outbound" | "secret_exposed_outbound" | "user_rule" | "outside_roots_write" | "outside_roots_read" | "unobserved_channel" | "explicit_approval_request" | "capability_widening" | "first_host" | "mcp_unleased" | "incomplete_facts";
+        ApprovalGate: "secret_outbound" | "consent_drift" | "remote_package_execution" | "remote_package_execution_known" | "authority_misuse" | "agent_policy_change" | "sensitive_location" | "agent_chosen_outbound" | "secret_exposed_outbound" | "user_rule" | "content_review" | "review_unread" | "outside_roots_write" | "outside_roots_read" | "unobserved_channel" | "explicit_approval_request" | "capability_widening" | "first_host" | "mcp_unleased" | "incomplete_facts";
         ApprovalCitedFact: {
             /** @description The approval gate this fact supports. */
             gate?: components["schemas"]["ApprovalGate"];

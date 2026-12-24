@@ -858,6 +858,8 @@ export const APPROVAL_GATE = {
   AGENT_CHOSEN_OUTBOUND: "agent_chosen_outbound",
   SECRET_EXPOSED_OUTBOUND: "secret_exposed_outbound",
   USER_RULE: "user_rule",
+  CONTENT_REVIEW: "content_review",
+  REVIEW_UNREAD: "review_unread",
   OUTSIDE_ROOTS_WRITE: "outside_roots_write",
   OUTSIDE_ROOTS_READ: "outside_roots_read",
   UNOBSERVED_CHANNEL: "unobserved_channel",
