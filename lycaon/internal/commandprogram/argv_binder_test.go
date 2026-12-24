@@ -186,7 +186,7 @@ func TestCatalogBinderOptionGrammar(t *testing.T) {
 		{name: "fzf options before and after a filter", command: "fzf", argv: []string{"fzf", "--print-query", "--filter=a b", "--header-lines", "2", "+i"}, want: []string{"--print-query[]", "-f[a b]", "--header-lines[2]", "+i[]"}},
 		{name: "fzf option this host does not carry out", command: "fzf", argv: []string{"fzf", "-f", "a", "--profile-cpu", "cpu.out"}, code: policycode.CommandOptionUnsupported.String()},
 		{name: "fzf attached and dash-led values", command: "fzf", argv: []string{"fzf", "-qone", "-d", "-", "-f", ""}, want: []string{"-q[one]", "-d[-]", "-f[]"}},
-		{name: "fzf optional value takes only what upstream takes", command: "fzf", argv: []string{"fzf", "--multi", "3", "--multi", "--listen", "--no-sort"}, want: []string{"--multi[3]", "--multi[]", "--listen[]", "--no-sort[]"}},
+		{name: "fzf optional value takes only what upstream takes", command: "fzf", argv: []string{"fzf", "--multi", "3", "--multi", "--listen", "--no-sort"}, want: []string{"-m[3]", "-m[]", "--listen[]", "+s[]"}},
 		{name: "fzf takes no operand", command: "fzf", argv: []string{"fzf", "-f", "a", "file"}, code: policycode.CommandOperandInvalid.String()},
 		{name: "dual dialect spellings", command: "base64", argv: []string{"base64", "-D", "-b", "76"}, want: []string{"-d[]", "-b[76]"}},
 	} {

@@ -692,8 +692,9 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 	if r := h.exec("alpha\n", "fzf", "--print-query", "--header-lines", "1"); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != policycode.FzfTerminalRequired {
 		t.Fatalf("interactive fzf in a command: %v, want %s", r.err, policycode.FzfTerminalRequired)
 	}
-	if r := h.exec("alpha\n", "fzf", "--preview", "cat {}"); r.err == nil {
-		t.Fatal("expected refusal for effect fzf without effect port")
+	h.exec("alpha\n", "fzf", "--preview", "cat {}").refused(t, "preview in a command", policycode.FzfTerminalRequired.String())
+	if r := h.exec("alpha\n", "fzf", "-f", "a", "--history", "kept.txt"); r.err == nil {
+		t.Fatal("expected refusal for a kept history without effect port")
 	}
 
 	var effectCalled bool
@@ -703,7 +704,7 @@ func TestFzfClassifierAndPorts(t *testing.T) {
 		return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 	})
 
-	rEff := h.exec("picked\n", "fzf", "--preview", "cat {}")
+	rEff := h.exec("picked\n", "fzf", "-f", "a", "--history", "kept.txt")
 	if rEff.err != nil || !effectCalled || rEff.stdout != "effect_ok\n" {
 		t.Fatalf("effect port run = (%v, called=%v, %q)", rEff.err, effectCalled, rEff.stdout)
 	}

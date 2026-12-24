@@ -3674,7 +3674,7 @@
           "fixture_id": "fzf-option-gap-line",
           "consumption": "optional-attached-or-next",
           "sample_values": [
-            "-"
+            "."
           ]
         },
         {

@@ -97,6 +97,12 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 		}
 	}
 
+	// A selection is made on a screen, which a command has none of, so nobody
+	// is asked to approve what it would start.
+	if classified.Known && classified.Mode != commandmode.FzfModeReadOnly && classified.Options.Filter == nil {
+		return nil, "", fzfTerminalRequired(classified.Reasons)
+	}
+
 	if commandmode.FzfKeepsHistory(classified.Options) {
 		review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: classified.Options.HistoryPath, Write: true})
 	}
@@ -161,16 +167,8 @@ func runFzf(inv *invocation) error {
 		return err
 	}
 
-	switch plan.classified.Mode {
-	case commandmode.FzfModeInteractive:
-		return fzfTerminalRequired(plan.classified.Reasons)
-	case commandmode.FzfModeEffect:
+	if plan.classified.Mode == commandmode.FzfModeEffect {
 		return runFzfEffect(inv, plan.classified)
-	case commandmode.FzfModeReadOnly:
-	}
-
-	if opts.Filter == nil {
-		return fzfTerminalRequired(plan.classified.Reasons)
 	}
 	return runFzfFilter(inv, opts)
 }

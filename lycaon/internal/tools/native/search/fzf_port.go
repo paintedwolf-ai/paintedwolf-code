@@ -11,9 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 )
 
-// HostFzfEffectPort implements FzfEffectPort for portable command fzf
-// invocations that carry host effects (such as --history in filter mode) while
-// preserving no-terminal refusal for interactive-only effect modes.
+// HostFzfEffectPort implements FzfEffectPort for an fzf filter that keeps a
+// history file.
 // All file and permission checks delegate to fzfhost.HostAuthority backed by
 // the invocation's real ToolContext and ProgramPaths (no default booleans),
 // and filter execution delegates to IS04's single runFzfFilter implementation.
@@ -35,16 +34,6 @@ func (p *HostFzfEffectPort) RunEffect(ctx context.Context, req FzfEffectRequest)
 	}
 	if cwd == "" {
 		cwd = req.ToolContext.ActiveRootPath()
-	}
-
-	// Non-filter effect-capable modes require an interactive terminal surface.
-	if req.Options.Filter == nil {
-		res := toolcontract.ProducerResult{
-			Status:          2,
-			Terminal:        toolcontract.ProducerFailed,
-			EffectCertainty: toolcontract.EffectNone,
-		}
-		return res, fzfTerminalRequired(req.Classification.Reasons)
 	}
 
 	hostAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{

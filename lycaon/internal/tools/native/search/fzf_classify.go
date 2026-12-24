@@ -26,10 +26,8 @@ type FzfEffectRequest struct {
 	RunFilter      func(context.Context) error
 }
 
-// FzfEffectPort is the typed port for effect-capable fzf
-// invocations (--preview, command-bearing --bind, --history, --listen, --tmux,
-// --walker, FZF_DEFAULT_COMMAND, dynamic actions). A nil port refuses before
-// any side effect.
+// FzfEffectPort is the typed port for an fzf filter with an effect on the
+// host, which is --history alone. A nil port refuses before any side effect.
 type FzfEffectPort interface {
 	RunEffect(ctx context.Context, req FzfEffectRequest) (toolcontract.ProducerResult, error)
 }

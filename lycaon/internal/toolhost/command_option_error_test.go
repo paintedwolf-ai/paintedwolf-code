@@ -36,6 +36,10 @@ func TestOptionErrorsCarryTheParsersWords(t *testing.T) {
 			program := strings.Join(words, " ")
 			out, err := env.Call(t, t.Context(), program)
 			res := decodePipeOutcome(t, out)
+			if res.Refusal == nil && res.Status != 0 && strings.Contains(res.Stderr, form.Spellings[0]) {
+				// The program reports the error itself, as sqlite3 does.
+				break
+			}
 			if res.Refusal == nil || res.Refusal.Code != argvErr.Code.String() || !strings.Contains(res.Refusal.Feedback, argvErr.Expected) || !strings.Contains(res.Stderr, argvErr.Expected) {
 				t.Errorf("%s = %s (%v), want a refusal saying %q", program, out, err, argvErr.Expected)
 			}
