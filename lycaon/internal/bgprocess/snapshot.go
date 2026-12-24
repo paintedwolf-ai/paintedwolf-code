@@ -64,13 +64,14 @@ func (r *Registry) Snapshot(ctx context.Context, sessionID, handle string, tailB
 		return Snapshot{}, err
 	}
 	r.jobs.mu.Lock()
+	exited := proc.exitShownLocked()
 	var terminationReason TerminationReason
-	if proc.hasExit {
+	if exited {
 		terminationReason = proc.reason
 	}
 	snap := Snapshot{
 		TerminationReason: terminationReason,
-		HasExit:           proc.hasExit,
+		HasExit:           exited,
 		ExitCode:          proc.exitCode,
 		SettledProcesses:  proc.settledProcesses,
 		Failure:           proc.failure,
@@ -122,7 +123,7 @@ func (r *Registry) State(sessionID, handle string) (known, running bool) {
 	if proc == nil {
 		return false, false
 	}
-	return true, proc.running
+	return true, proc.runningShownLocked()
 }
 
 // HasRunning includes awaited jobs as well as visible background jobs.
@@ -149,7 +150,7 @@ func (r *Registry) HasRunningHandles(sessionID string, handles []string) bool {
 				continue
 			}
 		}
-		if proc.running || proc.pendingDrainLocked() {
+		if proc.runningShownLocked() || proc.pendingDrainLocked() {
 			return true
 		}
 	}
@@ -176,7 +177,7 @@ func DeliverableFinishedHandles(r *Registry, sessionID string, handles []string)
 				continue
 			}
 		}
-		if !proc.running && !proc.discarded && proc.hasExit && proc.reason.DeliversToSession() {
+		if !proc.discarded && proc.exitShownLocked() && proc.reason.DeliversToSession() {
 			out = append(out, handle)
 		}
 	}
@@ -220,7 +221,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	chunks, next, truncated := proc.buffer.ReadSince(cursor)
 	r.jobs.mu.Lock()
 	hasExit, exitCode, failure := proc.exitShownLocked(), proc.exitCode, proc.failure
-	running := proc.running || (proc.hasExit && !hasExit)
+	running := proc.runningShownLocked()
 	liveness := proc.livenessLocked()
 	settledProcesses := 0
 	if hasExit {
@@ -324,11 +325,11 @@ func (r *Output) List(ctx context.Context, sessionID string) []api.BackgroundPro
 		}
 		item := api.BackgroundProcess{
 			ProcessID: proc.Handle,
-			Running:   proc.running,
+			Running:   proc.runningShownLocked(),
 			Liveness:  proc.livenessLocked(),
 			Stages:    toAPIStages(proc.Stages),
 		}
-		if proc.hasExit {
+		if proc.exitShownLocked() {
 			code := proc.exitCode
 			item.ExitCode = &code
 			item.Activity = proc.settledActivityLocked()
@@ -450,7 +451,7 @@ func (r *Registry) LookupByLineage(lineageID string) (LineageJob, bool) {
 				ProjectID:     proc.ProjectID,
 				Command:       hostcmd.CommandLine(stages),
 				Background:    !proc.silent,
-				Running:       proc.running,
+				Running:       proc.runningShownLocked(),
 			}, true
 		}
 	}
@@ -480,6 +481,5 @@ func (r *processTable) exitState(proc *Process) (running, hasExit bool, exitCode
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	exited := proc.exitShownLocked()
-	return proc.running || (proc.hasExit && !exited), exited, proc.exitCode, proc.reason, proc.livenessLocked()
+	return proc.runningShownLocked(), proc.exitShownLocked(), proc.exitCode, proc.reason, proc.livenessLocked()
 }

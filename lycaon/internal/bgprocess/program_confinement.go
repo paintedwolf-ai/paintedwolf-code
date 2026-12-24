@@ -168,7 +168,7 @@ func (proc *Process) confinementLocked() JobConfinement {
 	var settledCopy *confine.Observation
 	if proc.settledObservation != nil {
 		obs := proc.settledObservation.Merge(confine.Observation{Applied: proc.settledObservation.Applied})
-		obs.Running = proc.running
+		obs.Running = proc.runningShownLocked()
 		settledCopy = &obs
 	}
 	return JobConfinement{Boundary: proc.boundary, Report: proc.facts.Report, stages: stages, settled: settledCopy}

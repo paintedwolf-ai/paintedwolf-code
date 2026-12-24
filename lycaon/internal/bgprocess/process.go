@@ -82,8 +82,14 @@ func (p *Process) exitShownLocked() bool {
 	return p.hasExit && (p.recorded || p.kind == processKindPTY)
 }
 
+// runningShownLocked reports whether readers may still count the job as running.
+// Between a command's exit and its ended record it is.
+func (p *Process) runningShownLocked() bool {
+	return p.running || (p.hasExit && !p.exitShownLocked())
+}
+
 func (p *Process) livenessLocked() api.JobLiveness {
-	if p == nil || p.exitShownLocked() || (!p.running && !p.hasExit) {
+	if p == nil || !p.runningShownLocked() {
 		return ""
 	}
 	if p.livenessUnknown {

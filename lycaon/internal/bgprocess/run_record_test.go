@@ -273,6 +273,14 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 				if known, running := registry.State(start.SessionID, start.Handle); !known || !running || !read.Output.Running || read.Output.ExitCode != nil {
 					t.Errorf("the end was shown before its record: known=%t running=%t output=%+v", known, running, read.Output)
 				}
+				if !registry.HasRunning(start.SessionID) || len(bgprocess.DeliverableFinishedHandles(registry, start.SessionID, nil)) != 0 {
+					t.Error("the session was told that its last command had ended before the record")
+				}
+				for _, job := range registry.Output.List(t.Context(), start.SessionID) {
+					if !job.Running || job.ExitCode != nil {
+						t.Errorf("the list showed the exit before its record: %+v", job)
+					}
+				}
 				for _, job := range registry.LedgerJobs(start.SessionID) {
 					if job.Exited {
 						t.Errorf("the ledger listed the exit before its record: %+v", job)

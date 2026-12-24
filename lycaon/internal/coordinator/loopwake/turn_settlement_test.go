@@ -317,6 +317,7 @@ func TestIdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) 
 // Stale idle-after-host yields immediately.
 func TestStaleIdleAfterHostYieldsImmediately(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-stale-idle")
+	owed := h.trackOwed()
 	h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
 	if cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, HostTurnFacts()); cont != UserTurnSettled {
 		t.Fatalf("setup continuation = %v, want UserTurnSettled", cont)

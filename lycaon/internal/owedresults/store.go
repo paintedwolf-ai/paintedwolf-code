@@ -49,8 +49,8 @@ type Occurrence struct {
 type Row struct {
 	Occurrence
 	OpenedAt time.Time
-	// StartsTurn is false for a command's end, and for a row an upgrade or a
-	// rewind left owed.
+	// StartsTurn is false for a command's end, for a row an upgrade or a rewind
+	// left owed, and while the session is stopped.
 	StartsTurn bool
 	// WorkerID and Round name the round a worker's row settled. Both are zero
 	// for a job that runs no worker round.

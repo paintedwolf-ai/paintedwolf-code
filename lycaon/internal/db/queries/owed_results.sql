@@ -25,9 +25,13 @@ WHERE kind = 'worker_question' AND source_id = sqlc.arg(worker_job_id) AND close
 
 -- An open row with what decides how it is shown and whether it starts a turn:
 -- the worker and round it settled, and whether the host finished its own steps
--- for it.
+-- for it. After a person stops a session, nothing starts by itself until the
+-- person writes again.
 -- name: ListOpenOwedResults :many
-SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at, owed.starts_turn,
+SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
+       CAST(owed.starts_turn = 1 AND NOT EXISTS (
+           SELECT 1 FROM watch_session_state stop WHERE stop.session_id = owed.session_id AND stop.stopped_at IS NOT NULL
+       ) AS INTEGER) AS starts_turn,
        CAST(COALESCE(this_round.worker_id, '') AS TEXT) AS worker_id,
        CAST(COALESCE(this_round.ordinal, 0) AS INTEGER) AS round_ordinal,
        CAST(EXISTS (
@@ -40,9 +44,11 @@ WHERE owed.session_id = ? AND owed.closed_at IS NULL
 ORDER BY owed.opened_at, owed.kind, owed.source_id, owed.attempt;
 
 -- name: ListSessionsOwedTurn :many
-SELECT DISTINCT session_id FROM owed_results
-WHERE closed_at IS NULL AND starts_turn = 1
-ORDER BY session_id;
+SELECT DISTINCT owed.session_id FROM owed_results owed
+WHERE owed.closed_at IS NULL AND owed.starts_turn = 1 AND NOT EXISTS (
+    SELECT 1 FROM watch_session_state stop WHERE stop.session_id = owed.session_id AND stop.stopped_at IS NOT NULL
+)
+ORDER BY owed.session_id;
 
 -- name: ListSessionsOwedScan :many
 SELECT session_id FROM owed_results

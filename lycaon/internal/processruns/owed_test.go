@@ -108,8 +108,13 @@ func TestAnEndIsOwedOnceToTheSessionThatDoesNotKnowIt(t *testing.T) {
 						}
 					}
 					check("first report")
-					finish()
-					promote()
+					again := func() {
+						finish()
+						if background != "never" {
+							promote()
+						}
+					}
+					again()
 					check("repeated reports")
 
 					testutil.FailErr(t, "show", db.InTx(t.Context(), database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
@@ -118,8 +123,7 @@ func TestAnEndIsOwedOnceToTheSessionThatDoesNotKnowIt(t *testing.T) {
 						return err
 					}))
 					want = false
-					finish()
-					promote()
+					again()
 					testutil.FailErr(t, "restart", processruns.New(database, handle+"-boot-3", plainCommand).RecoverLost(t.Context()))
 					check("reports after it was shown")
 				})
