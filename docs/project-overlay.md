@@ -76,7 +76,7 @@ The host reads the file at every decision. A part that tries to grant or loosen 
 
 ### `oar-config.yaml` — which stock rules speak
 
-A project may turn a stock OAR rule off for its chats (`disable`) or lower it to `monitor` (`enforcement`), because these rules guide an agent's work. A rule marked `mandatory` refuses both. Turning a rule off lifts no refusal: Ask mode, approvals, confinement and protected paths are enforced by the operation itself, and the rule only explains them. The file applies while the project-settings switches are on, and an agent changes it only under review.
+A project may turn a stock OAR rule off for its chats (`disable`) or lower it to `monitor` (`enforcement`), because these rules guide an agent's work. A rule marked `mandatory` refuses both. Ask mode, approvals, confinement and protected paths do not depend on these rules, so no entry here lifts them. The file applies while the project-settings switches are on, and an agent changes it only under review.
 
 ### `limits.yaml` — spend tightening only
 
