@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,6 +73,19 @@ func workFor(agent, status string) []api.ToolCall {
 	}
 }
 
+// withoutHandles leaves out the names that a round gives its observations.
+func withoutHandles(g *api.CitationGrounding) api.CitationGrounding {
+	if g == nil {
+		return api.CitationGrounding{}
+	}
+	out := *g
+	out.EvidenceRecords = slices.Clone(g.EvidenceRecords)
+	for i := range out.EvidenceRecords {
+		out.EvidenceRecords[i].Handle = ""
+	}
+	return out
+}
+
 // A row delivers the result that the complete_leg tool delivers from the same
 // values, and ends the round with its command.
 func TestADeliveredRowIsTheToolsResult(t *testing.T) {
@@ -91,8 +105,8 @@ func TestADeliveredRowIsTheToolsResult(t *testing.T) {
 				f.drain()
 
 				byTool, byRow := f.settledReport(tool), f.settledReport(row)
-				if byTool.Status != byRow.Status || !reflect.DeepEqual(byTool.CompletionReport, byRow.CompletionReport) || !reflect.DeepEqual(byTool.Grounding, byRow.Grounding) {
-					t.Errorf("tool delivered %s %+v\nrow delivered  %s %+v", byTool.Status, byTool.CompletionReport, byRow.Status, byRow.CompletionReport)
+				if byTool.Status != byRow.Status || !reflect.DeepEqual(byTool.CompletionReport, byRow.CompletionReport) || !reflect.DeepEqual(withoutHandles(byTool.Grounding), withoutHandles(byRow.Grounding)) {
+					t.Errorf("tool delivered %s %+v %+v\nrow delivered  %s %+v %+v", byTool.Status, byTool.CompletionReport, byTool.Grounding, byRow.Status, byRow.CompletionReport, byRow.Grounding)
 				}
 				if byRow.CompletionReport == nil || byRow.CompletionReport.Brief != "Read main" {
 					t.Errorf("row delivered %+v", byRow.CompletionReport)
