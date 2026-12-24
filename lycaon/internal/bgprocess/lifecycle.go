@@ -3,7 +3,6 @@ package bgprocess
 import (
 	"context"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -38,7 +37,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 		killScreen *ptyScreen
 		killCancel context.CancelFunc
 	)
-	if !admitted && proc.running && !proc.hasExit && !proc.stopped {
+	if !admitted && proc.running && !proc.settling && !proc.stopped {
 		proc.stopped = true
 		proc.reason = teardownReason
 		killAsync = proc.async
@@ -172,7 +171,7 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 		<-waitClosed
 		return
 	}
-	if !proc.running || proc.hasExit || proc.stopped {
+	if !proc.running || proc.settling || proc.stopped {
 		r.jobs.mu.Unlock()
 		return
 	}
@@ -370,24 +369,15 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	if r == nil || proc == nil {
 		return confine.Observation{}
 	}
-	proc.endMu.Lock()
-	releaseEnd := sync.OnceFunc(proc.endMu.Unlock)
-	defer releaseEnd()
 	r.jobs.mu.Lock()
 	if proc.discarded {
 		// The retained physical drain owns release and closes only after it
 		// finishes; terminal publication must not take that custody away.
 		r.jobs.mu.Unlock()
-		r.recordSettled(ctx, proc)
 		return confine.Observation{}
 	}
-	if !proc.hasExit || proc.terminalPublished {
+	if !proc.hasExit || proc.terminalPublished || proc.silent {
 		r.jobs.mu.Unlock()
-		return confine.Observation{}
-	}
-	if proc.silent {
-		r.jobs.mu.Unlock()
-		r.recordSettled(ctx, proc)
 		return confine.Observation{}
 	}
 	proc.terminalPublished = true
@@ -420,8 +410,6 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	r.jobs.mu.Unlock()
 	body, _, screening := r.safeOutput(ctx, proc)
 	completion.Tail = screenedOrSuppressed(CutTail(body, r.ringBufferBytes), screening)
-	r.recordSettled(ctx, proc)
-	releaseEnd()
 	if emitEnd && publishProject != nil {
 		publishProject(ctx, endEv)
 	}

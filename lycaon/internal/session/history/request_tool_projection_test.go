@@ -62,6 +62,11 @@ func TestRecordedToolReferenceNamesRecoveryInvocation(t *testing.T) {
 		t.Fatal("recovery cue exceeded its projection budget or changed the original observation")
 	}
 
+	recalled := projectRecordedToolBodies(recallReachCtx(t), []api.Message{row})[0]
+	if strings.Contains(recalled.Content, recordQuery) || !strings.Contains(recalled.Content, `recall(history={"message_id":"original"})`) {
+		t.Fatalf("a reader with only recall is not sent to it: %s", recalled.Content)
+	}
+
 	withoutRecords := projectRecordedToolBodies(t.Context(), []api.Message{row})[0]
 	if strings.Contains(withoutRecords.Content, recordQuery) {
 		t.Fatalf("negative witness names a query its reader cannot run: %s", withoutRecords.Content)

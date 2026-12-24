@@ -23,7 +23,7 @@ Return the report fence with those `where` entries corrected.
 {% endif %}URLs printed by commands are output, not observed web pages. Cite the command handle for its recorded outcome; do not link output URLs as sources.
 
 Copy exact handles; do not construct a handle from a tool name or call count. An explicit handle cites the captured observation, even when `superseded_by` names newer file evidence. Use the newer observation for current file contents. Git and command receipts remain evidence of their recorded outcomes after files change.
-{% if session_records %}When an observation is no longer in context, read its recorded lines with `sqlite3 -readonly {{ session_records }} "SELECT session_id, handle_id, line_no, text FROM observation_lines WHERE handle_id = 'HANDLE' ORDER BY session_id, line_no"`, then copy the line from the rows, not from memory.{% endif %}
+{% if session_records %}When an observation is no longer in context, read its recorded lines with `sqlite3 -readonly {{ session_records }} "SELECT session_id, handle_id, line_no, text FROM observation_lines WHERE handle_id = 'HANDLE' ORDER BY session_id, line_no"`, then copy the line from the rows, not from memory.{% elif profile_has_recall %}When an observation is no longer in context, recover it with `recall(query="handle:…")` with its exact handle alone{% if mints.read %} (such as `handle:read#3`){% endif %}, or a `path:` query, then copy the line from the returned body, not from memory.{% endif %}
 {% if repair_observations %}
 Observed repair choices (not inferred support for your report). Cite a choice without `lines` by its bare handle, with no line number:
 {{ repair_observations }}

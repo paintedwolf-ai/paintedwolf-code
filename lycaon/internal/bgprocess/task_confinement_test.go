@@ -104,3 +104,37 @@ func TestConfinementReadsCountConnectionsOfEveryStage(t *testing.T) {
 		t.Fatalf("settling the stage changed the read from %+v to %+v", live, settled)
 	}
 }
+
+// A destination that several stages reached shows the reply to the latest
+// attempt, in whichever order the stages end.
+func TestADestinationShowsTheReplyToItsLatestAttempt(t *testing.T) {
+	for _, latestEndsFirst := range []bool{false, true} {
+		r := NewRegistry(DefaultConfig(), Hooks{})
+		r.Output.SetCaptureProjector(projectionProjector())
+		handle, _ := runningProgram(t, r, ProgramHistory{})
+		var ends []func()
+		for _, host := range []confine.EgressHost{
+			{Host: "a.example", Port: 80, Allowed: true, Attempts: 2, Reply: 2, ResponseStatus: 500, Outcome: "response_received"},
+			{Host: "a.example", Port: 80, Allowed: true, Attempts: 1, Reply: 3, Outcome: "connect_failed", DialError: "timeout"},
+			{Host: "a.example", Port: 80, Allowed: true, Attempts: 1},
+		} {
+			lease := &recordingLease{hosts: []confine.EgressHost{host}}
+			settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(lease))
+			ends = append(ends, func() { settle(confine.SandboxRefusals{}, lease.hosts) })
+		}
+		if latestEndsFirst {
+			ends[0], ends[1] = ends[1], ends[0]
+		}
+		for ended := range len(ends) + 1 {
+			tasks, err := r.Output.Confinements(t.Context(), "session", handle)
+			testutil.FailErr(t, "read confinement", err)
+			got := tasks[0].Network
+			if len(got) != 1 || got[0].Attempts != 4 || got[0].ResponseStatus != 0 || got[0].Outcome != "connect_failed" || got[0].DialError != "timeout" {
+				t.Fatalf("latest ends first %t, %d stages ended: network = %+v", latestEndsFirst, ended, got)
+			}
+			if ended < len(ends) {
+				ends[ended]()
+			}
+		}
+	}
+}

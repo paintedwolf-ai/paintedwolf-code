@@ -442,6 +442,7 @@ const (
 	srcAbsentMember  = "a member of an absent template value resolves empty, so a test on the member holds only when the value is present"
 	srcScanOnlyKind  = "internal/app/build_workflows.go registers only the scan obligation kind, and internal/workflow/obligation.go stamps obligations.<kind> only for a registered kind"
 	srcRecallFields  = "config/packs/painted-wolf/platform/tools/schemas/recall.yaml declares query beside history, no projection drops history, and prompts.GuidanceRenderer.RenderWithReach derives both facts from the one recall reach"
+	srcReadsHistory  = "toolreach.Request.ReadsHistory is true for every request whose RecordsDatabase(messages) is set, and prompts.GuidanceRenderer.RenderWithReach derives both facts from that request"
 	srcNonBlockLevel = "a warn or nudge effect is not block"
 )
 
@@ -454,6 +455,7 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 	{Atom: "obligations.scan", Implies: "obligations", Recipient: interactions.RecipientCoordinator, Source: srcAbsentMember},
 	{Atom: "obligations", Implies: "obligations.scan", Recipient: interactions.RecipientCoordinator, Source: srcScanOnlyKind},
 	{Atom: "can_recall_query", Implies: "can_recall_history", Recipient: unscopedRecipient, Source: srcRecallFields},
+	{Atom: "session_records", Implies: "can_read_history", Recipient: unscopedRecipient, Source: srcReadsHistory},
 	{Atom: `effect == "warn"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
 	{Atom: `effect == "nudge"`, Implies: `effect != "block"`, Recipient: unscopedRecipient, Source: srcNonBlockLevel},
 }

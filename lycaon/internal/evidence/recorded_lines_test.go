@@ -49,6 +49,7 @@ func TestRecordedLinesKeepTheirPlace(t *testing.T) {
 		"over the cap":           {overCap, nil, false},
 		"program without output": {BuildProgramHTTPRecord(roots, ProgramHTTPProvenance{ProgramID: "program-1", ObservedURLs: []string{"https://example.com/a"}}), nil, false},
 		"another tool":           {Record{SourceTool: "read", Body: []string{"a\nb\n"}}, []string{"1  a", "2  b"}, true},
+		"a body in parts":        {Record{SourceTool: "read", Body: []string{"a\n", "", "b", ""}}, []string{"1  a", "2  ", "3  b", "4  "}, true},
 	} {
 		lines, complete := tc.rec.RecordedLines()
 		var got []string

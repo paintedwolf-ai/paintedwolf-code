@@ -9,5 +9,9 @@ steps:
     say: "Read a rejected citation's recorded observation with {% if load %}{{ load }}, then {% endif %}{{ call }}, putting its exact handle in place of HANDLE. Copy the line and excerpt from `text`, not from memory. With only a path, find its handle in `observations`."
     otherwise: "Copy the line and excerpt from an observation still shown in this chat."
     or:
+      - tool: "recall"
+        args:
+          query: "handle:<handle>"
+        say: "Recover each rejected citation's recorded observation with {% if load %}{{ load }}, then {% endif %}{{ call }}, passing its exact handle alone, or a `path:` query when you have only the path; copy the line and excerpt from the returned body, not from memory."
       - program: ["cat", "-n", "FILE"]
         say: "Re-read the cited lines with {% if load %}{{ load }}, then {% endif %}{{ call }} and cite that observation."

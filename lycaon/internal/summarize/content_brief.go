@@ -2,9 +2,9 @@ package summarize
 
 import (
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // ContentInput is revision-pinned source plus its shared structural analysis.
@@ -21,16 +21,13 @@ func BriefContent(ctx context.Context, input ContentInput, caps Caps) (Result, e
 	structure := StructureCandidate{
 		RelPath:       input.Path,
 		Kind:          StructureKindFile,
-		LineCount:     outline.TotalLines,
+		LineCount:     textfile.CountLines(input.Content),
 		Head:          input.Content,
 		StartLine:     1,
 		ContentHash:   HashString(input.Content),
 		Language:      outline.Language,
 		OutlineSource: outline.Source,
 		Parses:        outline.Parses,
-	}
-	if structure.LineCount <= 0 {
-		structure.LineCount = strings.Count(input.Content, "\n") + 1
 	}
 	for _, symbol := range outline.Symbols {
 		structure.Symbols = append(structure.Symbols, StructureSymbol{

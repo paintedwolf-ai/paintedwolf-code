@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // maxTreeVerifyBytes caps the working-tree file a host citation check will read.
@@ -41,7 +42,7 @@ func HostVerifyFindingAgainstTree(roots evidence.CitationRoots, citedPath string
 	content := string(data)
 	prefixed := evidence.FormatReadBodyForVerification(content)
 	rec := evidence.Record{Kind: "read", Shape: evidence.ShapeFileRegion, Path: display, Body: []string{prefixed}}
-	if total := evidence.CountTextLines(content); total > 0 {
+	if total := textfile.CountLines(content); total > 0 {
 		rec.LineRanges = []evidence.LineRange{{Start: 1, End: total}}
 	}
 	matched, _ := evidence.VerifyFileRegion(rec, evidence.Claim{Path: display, Line: line, Excerpt: excerpt})
