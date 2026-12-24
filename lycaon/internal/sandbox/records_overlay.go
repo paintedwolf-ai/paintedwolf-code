@@ -88,14 +88,18 @@ func validateOverlayKinds(field string, kinds []recordrelations.Kind) error {
 // authoritative catalog-closed mapping from ResolveReleasedToolOperations.
 // Neither newly added live contracts nor future retirements expand the frozen
 // wildcard set. Current live denials remain separate and are preserved.
+//
+// unknown lists the selectors that name no released tool, no current tool and
+// no command. v1.0.2 loaded a profile with such a selector, so an installed
+// profile keeps it; a records overlay, which is new, refuses it.
 func TranslateReleasedSelectors(
 	selectors []string,
 	inventory []string,
 	relations []recordrelations.Relation,
 	retiredLookup func(string) (toolcontract.Retirement, bool),
-) ([]string, error) {
+) (operations, unknown []string, err error) {
 	if len(selectors) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if len(inventory) == 0 {
 		inventory = toolcontract.ReleasedV102ToolInventory()
@@ -108,19 +112,18 @@ func TranslateReleasedSelectors(
 	}
 	_, toolToOps, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, retiredLookup)
 	if err != nil {
-		return nil, &OverlayTranslationError{
+		return nil, nil, &OverlayTranslationError{
 			Reason: OverlayErrAmbiguousSuccessor,
 			Detail: err.Error(),
 		}
 	}
 
 	seen := map[string]bool{}
-	var out []string
 	addOp := func(op string) {
 		op = strings.TrimSpace(op)
 		if op != "" && !seen[op] {
 			seen[op] = true
-			out = append(out, op)
+			operations = append(operations, op)
 		}
 	}
 
@@ -142,22 +145,11 @@ func TranslateReleasedSelectors(
 			}
 		}
 		if len(matches) == 0 {
-			if !strings.Contains(sel, "*") {
-				// Current live tool outside v1.0.2: keep separate as a live denial.
-				if _, ok := toolcontract.Lookup(sel); ok {
-					continue
-				}
-				return nil, &OverlayTranslationError{
-					Selector: sel,
-					Reason:   OverlayErrUnknownSelector,
-					Detail:   "selector matches no frozen v1.0.2 released tool or current live tool contract",
-				}
+			// A live tool outside v1.0.2 or a command stays a live denial.
+			if _, ok := toolcontract.Lookup(sel); !ok && !toolcontract.IsCatalogCommand(sel) {
+				unknown = append(unknown, sel)
 			}
-			return nil, &OverlayTranslationError{
-				Selector: sel,
-				Reason:   OverlayErrUnknownSelector,
-				Detail:   "wildcard selector matches no tool in the frozen v1.0.2 released inventory",
-			}
+			continue
 		}
 
 		for _, matched := range matches {
@@ -172,7 +164,7 @@ func TranslateReleasedSelectors(
 				continue
 			}
 			if len(ret.Successors) == 0 {
-				return nil, &OverlayTranslationError{
+				return nil, nil, &OverlayTranslationError{
 					Selector:    sel,
 					MatchedTool: matched,
 					Reason:      OverlayErrMissingSuccessor,
@@ -184,7 +176,7 @@ func TranslateReleasedSelectors(
 					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm {
 						continue
 					}
-					return nil, &OverlayTranslationError{
+					return nil, nil, &OverlayTranslationError{
 						Selector:    sel,
 						MatchedTool: matched,
 						Reason:      OverlayErrMissingSuccessor,
@@ -194,7 +186,7 @@ func TranslateReleasedSelectors(
 				if _, isLive := toolcontract.Lookup(succ); isLive {
 					continue
 				}
-				return nil, &OverlayTranslationError{
+				return nil, nil, &OverlayTranslationError{
 					Selector:    sel,
 					MatchedTool: matched,
 					Reason:      OverlayErrMissingSuccessor,
@@ -203,8 +195,8 @@ func TranslateReleasedSelectors(
 			}
 		}
 	}
-	sort.Strings(out)
-	return out, nil
+	sort.Strings(operations)
+	return operations, unknown, nil
 }
 
 // NarrowProfileRecords applies overlay to base using the compiled relation
@@ -298,9 +290,16 @@ func NarrowProfileRecordsWithCatalog(
 		sort.Strings(nextOps)
 	}
 
-	translatedDeniedOps, err := TranslateReleasedSelectors(overlay.DenyTools, inventory, relations, lookup)
+	translatedDeniedOps, unknown, err := TranslateReleasedSelectors(overlay.DenyTools, inventory, relations, lookup)
 	if err != nil {
 		return ToolProfile{}, err
+	}
+	if len(unknown) > 0 {
+		return ToolProfile{}, &OverlayTranslationError{
+			Selector: unknown[0],
+			Reason:   OverlayErrUnknownSelector,
+			Detail:   "selector names no tool of v1.0.2, no current tool and no command",
+		}
 	}
 	nextDeniedOps := mergeUniqueSorted(base.DenyRecordWriteOperations, overlay.DenyRecordWriteOperations, translatedDeniedOps)
 
