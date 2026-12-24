@@ -9929,6 +9929,8 @@ export interface components {
             staged_count: number;
             unstaged_count: number;
             changed_count: number;
+            /** @description True when discarding every change would lose a text that neither Git nor source history can restore. */
+            discard_loses_text?: boolean;
         };
         GitChangesPage: {
             repo_id: string;
@@ -16133,10 +16135,10 @@ export interface components {
             /** @description Sentence-case action label suitable for a button tooltip or menu row. */
             label: string;
             /**
-             * @description trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy.
+             * @description trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy. mode is a change of a file's permissions.
              * @enum {string}
              */
-            kind: "create" | "rename" | "move" | "copy" | "trash" | "delete";
+            kind: "create" | "rename" | "move" | "copy" | "trash" | "delete" | "mode";
             /** Format: uuid */
             root_id: string;
             /** @description Root-relative path the history action will create, remove, or move. */

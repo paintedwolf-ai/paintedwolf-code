@@ -25869,6 +25869,9 @@ components:
           type: integer
         changed_count:
           type: integer
+        discard_loses_text:
+          type: boolean
+          description: True when discarding every change would lose a text that neither Git nor source history can restore.
       required:
         - available
         - repo_id
@@ -40688,7 +40691,8 @@ components:
             - copy
             - trash
             - delete
-          description: trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy.
+            - mode
+          description: trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy. mode is a change of a file's permissions.
         root_id:
           type: string
           format: uuid

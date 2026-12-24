@@ -5403,6 +5403,8 @@ type GitStatusSummary struct {
 	StagedCount   int    `json:"staged_count"`
 	UnstagedCount int    `json:"unstaged_count"`
 	ChangedCount  int    `json:"changed_count"`
+	// True when discarding every change would lose a text that neither Git nor source history can restore.
+	DiscardLosesText bool `json:"discard_loses_text,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -10622,7 +10624,7 @@ type SourceHistoryAction struct {
 	ID string `json:"id"`
 	// Sentence-case action label suitable for a button tooltip or menu row.
 	Label string `json:"label"`
-	// trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy.
+	// trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy. mode is a change of a file's permissions.
 	Kind   string `json:"kind"`
 	RootID string `json:"root_id"`
 	// Root-relative path the history action will create, remove, or move.
