@@ -135,7 +135,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"command_external_hidden":            {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":             {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                   {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
-	"command_records_only":               {Name: "command_records_only", Type: "bool", States: "Command reaches only host records and skill files on this turn."},
+	"command_records_only":               {Name: "command_records_only", Type: "bool", States: "Command runs only the forms open to a reader without project access on this turn."},
 	"coordination_records":               {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
 	"execution_mode":                     {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"has_any_git_root":                   {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
