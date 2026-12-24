@@ -45,6 +45,8 @@ type RingBuffer struct {
 	lastWrite *time.Duration
 	// partial holds the incomplete last character of each writer.
 	partial map[outputWriter]string
+	// closed means the writers have ended.
+	closed bool
 }
 
 type outputWriter struct {
@@ -83,9 +85,9 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 	return start
 }
 
-// Flush records the characters still held when their writers have ended, and
-// reports whether there were any.
-func (b *RingBuffer) Flush() bool {
+// Close records the characters still held once the writers have ended, and
+// reports whether there were any. Nothing is written after it.
+func (b *RingBuffer) Close() bool {
 	b.sequence.mu.Lock()
 	defer b.sequence.mu.Unlock()
 	b.mu.Lock()
@@ -97,6 +99,7 @@ func (b *RingBuffer) Flush() bool {
 		b.appendLocked(writer, b.partial[writer])
 	}
 	clear(b.partial)
+	b.closed = true
 	return b.nextCursor > before
 }
 
@@ -147,6 +150,12 @@ func (b *RingBuffer) Head() int64 {
 		return b.nextCursor
 	}
 	return b.chunks[0].Cursor
+}
+
+func (b *RingBuffer) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
 }
 
 func (b *RingBuffer) lastEvicted() uint64 {
