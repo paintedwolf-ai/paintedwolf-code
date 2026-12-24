@@ -108,7 +108,7 @@ func TestSerializePreservingMixedEOLBoundedWorkOnLargeRewrittenInterior(t *testi
 	}
 	// Deterministic O(N + maxD^2) work invariant including failed Myers steps:
 	// must stay far below quadratic (4000*4000 = 16,000,000).
-	maxAllowedSteps := 12*(interiorLines+2) + (maxMixedEOLMyersD+1)*(maxMixedEOLMyersD+2)
+	maxAllowedSteps := 12*(interiorLines+2) + (maxGapDifferences+1)*(maxGapDifferences+2)
 	if steps > maxAllowedSteps {
 		t.Fatalf("alignment work %d exceeded bounded limit %d (quadratic regression)", steps, maxAllowedSteps)
 	}
@@ -116,8 +116,8 @@ func TestSerializePreservingMixedEOLBoundedWorkOnLargeRewrittenInterior(t *testi
 
 func TestSerializePreservingMixedEOLUnresolvedSurvivingInteriorFailsClosed(t *testing.T) {
 	// 150 replaced lines before + 260 identical alternating interior lines + 150
-	// replaced lines after: total edit distance (600) exceeds maxMixedEOLMyersD
-	// AND gap cell count (560*560 = 313,600) exceeds maxMixedEOLLCSCells, while
+	// replaced lines after: total edit distance (600) exceeds maxGapDifferences
+	// AND gap cell count (560*560 = 313,600) exceeds maxTableCells, while
 	// 260 original lines survive. Must fail closed instead of silently normalizing.
 	const replacedBlock = 150
 	const repeatedLines = 260
@@ -147,14 +147,14 @@ func TestSerializePreservingMixedEOLUnresolvedSurvivingInteriorFailsClosed(t *te
 	if !errors.Is(err, ErrMixedEOLAlignmentUnresolved) {
 		t.Fatalf("expected ErrMixedEOLAlignmentUnresolved, got %v", err)
 	}
-	maxAllowedSteps := 12*(2*replacedBlock+repeatedLines+2) + (maxMixedEOLMyersD+1)*(maxMixedEOLMyersD+2)
+	maxAllowedSteps := 12*(2*replacedBlock+repeatedLines+2) + (maxGapDifferences+1)*(maxGapDifferences+2)
 	if steps > maxAllowedSteps {
 		t.Fatalf("unresolved-gap alignment work %d exceeded bounded limit %d", steps, maxAllowedSteps)
 	}
 }
 
 func TestSerializePreservingMixedEOLRepeatedInteriorAlternatingTerminators(t *testing.T) {
-	// 260 identical interior lines (> sqrt(maxMixedEOLLCSCells)) with alternating
+	// 260 identical interior lines (> sqrt(maxTableCells)) with alternating
 	// CRLF/LF terminators and no unique interior anchors, where only the two
 	// different lines immediately surrounding the run are edited.
 	const repeatedLines = 260

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -73,92 +74,9 @@ func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
 	tLines := splitLinesKeepTerm(string(target))
 	wLines := splitLinesKeepTerm(string(worker))
 
-	tEdits := diffLineAnchored(bLines, tLines)
-	wEdits := diffLineAnchored(bLines, wLines)
+	tEdits := diffLines(bLines, tLines)
+	wEdits := diffLines(bLines, wLines)
 	return combineLineEdits(bLines, tEdits, wEdits)
-}
-
-type lineEdit struct {
-	startIdx int
-	endIdx   int
-	repl     []string
-}
-
-func diffLineAnchored(base, mod []string) []lineEdit {
-	if len(base) == 0 {
-		if len(mod) == 0 {
-			return nil
-		}
-		return []lineEdit{{startIdx: 0, endIdx: 0, repl: mod}}
-	}
-	// Map unique anchor lines in base and mod for clean non-overlapping hunk extraction.
-	bAnchors, mAnchors := findSharedUniqueAnchors(base, mod)
-	var edits []lineEdit
-	bPos, mPos := 0, 0
-	for i := 0; i < len(bAnchors); i++ {
-		bIdx, mIdx := bAnchors[i], mAnchors[i]
-		if ed, ok := trimmedLineEdit(base, mod, bPos, bIdx, mPos, mIdx); ok {
-			edits = append(edits, ed)
-		}
-		bPos = bIdx + 1
-		mPos = mIdx + 1
-	}
-	if ed, ok := trimmedLineEdit(base, mod, bPos, len(base), mPos, len(mod)); ok {
-		edits = append(edits, ed)
-	}
-	return edits
-}
-
-func trimmedLineEdit(base, mod []string, bStart, bEnd, mStart, mEnd int) (lineEdit, bool) {
-	for bStart < bEnd && mStart < mEnd && base[bStart] == mod[mStart] {
-		bStart++
-		mStart++
-	}
-	for bEnd > bStart && mEnd > mStart && base[bEnd-1] == mod[mEnd-1] {
-		bEnd--
-		mEnd--
-	}
-	if bStart == bEnd && mStart == mEnd {
-		return lineEdit{}, false
-	}
-	return lineEdit{
-		startIdx: bStart,
-		endIdx:   bEnd,
-		repl:     append([]string(nil), mod[mStart:mEnd]...),
-	}, true
-}
-
-func findSharedUniqueAnchors(base, mod []string) ([]int, []int) {
-	n, m := len(base), len(mod)
-	dp := make([][]int, n+1)
-	for i := range dp {
-		dp[i] = make([]int, m+1)
-	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if base[i] == mod[j] {
-				dp[i][j] = 1 + dp[i+1][j+1]
-			} else if dp[i+1][j] >= dp[i][j+1] {
-				dp[i][j] = dp[i+1][j]
-			} else {
-				dp[i][j] = dp[i][j+1]
-			}
-		}
-	}
-	var bOut, mOut []int
-	for i, j := 0, 0; i < n && j < m; {
-		if base[i] == mod[j] {
-			bOut = append(bOut, i)
-			mOut = append(mOut, j)
-			i++
-			j++
-		} else if dp[i+1][j] >= dp[i][j+1] {
-			i++
-		} else {
-			j++
-		}
-	}
-	return bOut, mOut
 }
 
 func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, bool) {
@@ -173,7 +91,7 @@ func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, bool) {
 			nextW = &wEdits[wi]
 		}
 		if nextT != nil && nextW != nil && editsOverlap(*nextT, *nextW) {
-			if nextT.startIdx == nextW.startIdx && nextT.endIdx == nextW.endIdx && slicesEqual(nextT.repl, nextW.repl) {
+			if nextT.startIdx == nextW.startIdx && nextT.endIdx == nextW.endIdx && slices.Equal(nextT.repl, nextW.repl) {
 				out = append(out, base[bPos:nextT.startIdx]...)
 				out = append(out, nextT.repl...)
 				bPos = nextT.endIdx
@@ -215,36 +133,6 @@ func editsOverlap(a, b lineEdit) bool {
 		return b.startIdx >= a.startIdx && b.startIdx <= aEnd
 	}
 	return a.startIdx < bEnd && b.startIdx < aEnd
-}
-
-func splitLinesKeepTerm(s string) []string {
-	if s == "" {
-		return nil
-	}
-	var lines []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			lines = append(lines, s[start:i+1])
-			start = i + 1
-		}
-	}
-	if start < len(s) {
-		lines = append(lines, s[start:])
-	}
-	return lines
-}
-
-func slicesEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func sha256Hex(data []byte) string {
