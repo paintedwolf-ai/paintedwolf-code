@@ -361,7 +361,6 @@ func pathAccessDurationOptions(
 				Tree:   subj.Folder,
 			}
 			grant := ApprovalGrant{
-				ID:            pathGrantID(action, predicatePath, spec.scope, spec.rung),
 				Scope:         spec.scope,
 				Predicate:     ApprovalGrantPredicate{Category: ApprovalGrantCategoryPath, Pattern: subj.Path, Path: &predicatePath},
 				ChatSessionID: action.Scope.ChatSession(),
@@ -376,6 +375,10 @@ func pathAccessDurationOptions(
 				ReaskWhen:     reaskWhen,
 				Source:        "checkpoint",
 			}
+			if spec.scope == ApprovalGrantScopeDevice {
+				grant = grant.ForDevice()
+			}
+			grant.ID = pathGrantID(grant, spec.rung)
 			delta := ApprovalAuthorityDelta{
 				Kind:       AuthorityGrant,
 				Grant:      &grant,
@@ -460,14 +463,15 @@ func pathCoverageFor(p pathgrant.Path) string {
 	return CoverageReadsOf(p.Path)
 }
 
-func pathGrantID(action ProposedAction, p pathgrant.Path, scope ApprovalGrantScope, rung ApprovalOptionRung) string {
+func pathGrantID(grant ApprovalGrant, rung ApprovalOptionRung) string {
+	p := *grant.Predicate.Path
 	shape := "exact"
 	if p.Tree {
 		shape = "tree"
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
-		string(scope), string(rung), string(ApprovalGrantCategoryPath), p.Path, string(p.Access), shape,
-		action.Scope.ChatSession(), action.Scope.ProjectID,
+		string(grant.Scope), string(rung), string(ApprovalGrantCategoryPath), p.Path, string(p.Access), shape,
+		grant.ChatSessionID, grant.ProjectID,
 	}, "\x00")))
 	return "grant_" + hex.EncodeToString(sum[:8])
 }
@@ -571,12 +575,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 		grantCopy.Predicate.Path = &p
 		grantCopy.Predicate.Pattern = chosenPath
 		grantCopy.Coverage = pathCoverageFor(p)
-		actionScope := ProposedAction{Scope: ActionScope{
-			SessionID:     grantCopy.ChatSessionID,
-			RootSessionID: grantCopy.ChatSessionID,
-			ProjectID:     grantCopy.ProjectID,
-		}}
-		grantCopy.ID = pathGrantID(actionScope, p, grantCopy.Scope, option.Rung)
+		grantCopy.ID = pathGrantID(grantCopy, option.Rung)
 		delta.Grant = &grantCopy
 		out.Authority[i] = delta
 	}

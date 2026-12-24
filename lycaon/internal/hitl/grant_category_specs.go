@@ -36,9 +36,9 @@ type ApprovalGrantCategorySpec struct {
 	StoredInExternalRuntime bool
 	// DeviceRungAllowed is true when a predicate subject may offer the 30-day device rung.
 	DeviceRungAllowed bool
-	// DeviceHoldsEverywhere is true when a device grant names something of the
-	// machine, so it holds in every project and not only where it was given.
-	DeviceHoldsEverywhere bool
+	// NamesMachine is true when the subject belongs to the machine and not to a
+	// project. A device grant of it is saved without a project.
+	NamesMachine bool
 	// ElevatedEffect is the fixed elevated-access descriptor implied by this category.
 	ElevatedEffect api.ElevatedAccessEffect
 }
@@ -61,19 +61,19 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		DeviceRungAllowed: true,
 	},
 	{
-		Category:              ApprovalGrantCategoryPath,
-		WireCategory:          api.ApprovalGrantCategoryPath,
-		Reusable:              true,
-		DeviceRungAllowed:     true,
-		DeviceHoldsEverywhere: true,
+		Category:          ApprovalGrantCategoryPath,
+		WireCategory:      api.ApprovalGrantCategoryPath,
+		Reusable:          true,
+		DeviceRungAllowed: true,
+		NamesMachine:      true,
 	},
 	{
-		Category:              ApprovalGrantCategoryHostResource,
-		WireCategory:          api.ApprovalGrantCategoryHostResource,
-		Reusable:              true,
-		TypedOverlayMatcher:   true,
-		DeviceRungAllowed:     true,
-		DeviceHoldsEverywhere: true,
+		Category:            ApprovalGrantCategoryHostResource,
+		WireCategory:        api.ApprovalGrantCategoryHostResource,
+		Reusable:            true,
+		TypedOverlayMatcher: true,
+		DeviceRungAllowed:   true,
+		NamesMachine:        true,
 	},
 	{
 		Category:          ApprovalGrantCategoryHost,
@@ -94,13 +94,13 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		TypedOverlayMatcher: true,
 	},
 	{
-		Category:              ApprovalGrantCategorySocketPath,
-		WireCategory:          api.ApprovalGrantCategorySocketPath,
-		Reusable:              true,
-		TypedOverlayMatcher:   true,
-		RuntimeChatBound:      true,
-		ElevatedEffect:        api.ElevatedAccessEffectLocalService,
-		DeviceHoldsEverywhere: true,
+		Category:            ApprovalGrantCategorySocketPath,
+		WireCategory:        api.ApprovalGrantCategorySocketPath,
+		Reusable:            true,
+		TypedOverlayMatcher: true,
+		RuntimeChatBound:    true,
+		ElevatedEffect:      api.ElevatedAccessEffectLocalService,
+		NamesMachine:        true,
 	},
 	{
 		Category:                ApprovalGrantCategorySocketCapability,
@@ -121,11 +121,11 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		ElevatedEffect:          api.ElevatedAccessEffectDirectNetwork,
 	},
 	{
-		Category:              ApprovalGrantCategoryLocalPort,
-		WireCategory:          api.ApprovalGrantCategoryLocalPort,
-		Reusable:              true,
-		TypedOverlayMatcher:   true,
-		DeviceHoldsEverywhere: true,
+		Category:            ApprovalGrantCategoryLocalPort,
+		WireCategory:        api.ApprovalGrantCategoryLocalPort,
+		Reusable:            true,
+		TypedOverlayMatcher: true,
+		NamesMachine:        true,
 	},
 	{
 		Category:     ApprovalGrantCategorySecret,
@@ -133,10 +133,10 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Reusable:     true,
 	},
 	{
-		Category:              ApprovalGrantCategorySecretRedact,
-		WireCategory:          api.ApprovalGrantCategorySecretRedact,
-		Reusable:              true,
-		DeviceHoldsEverywhere: true,
+		Category:     ApprovalGrantCategorySecretRedact,
+		WireCategory: api.ApprovalGrantCategorySecretRedact,
+		Reusable:     true,
+		NamesMachine: true,
 	},
 	{
 		Category:     ApprovalGrantCategoryActionSet,
@@ -157,8 +157,8 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Category: ApprovalGrantCategoryControlPlane,
 	},
 	{
-		Category:              ApprovalGrantCategoryTrustDestination,
-		DeviceHoldsEverywhere: true,
+		Category:     ApprovalGrantCategoryTrustDestination,
+		NamesMachine: true,
 	},
 }
 

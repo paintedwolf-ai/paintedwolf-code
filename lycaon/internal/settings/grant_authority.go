@@ -244,9 +244,7 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		grant.Title = hitl.TitleAllowOnThisDevice
 		grant.ExpiresAt = &expires
 		grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
-		if grant.Reach() == api.ApprovalGrantReachEveryProject {
-			grant.ChatSessionID = ""
-		}
+		grant = grant.ForDevice()
 		grant.Coverage = grant.CoverageWithReach()
 		coverage = grant.Coverage
 	}
@@ -311,7 +309,7 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 			grant.Title = hitl.TitleAllowOnThisDevice
 			grant.ExpiresAt = &expires
 			grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
-			grant.ChatSessionID = ""
+			grant = grant.ForDevice()
 			grant.Coverage = grant.CoverageWithReach()
 		}
 		grant.ID = hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryPath, root, idChat, idProject, idWitness, nil)

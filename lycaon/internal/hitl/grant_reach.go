@@ -6,15 +6,24 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Reach says where a grant holds. A device grant of a category bound to its
-// project holds only there; one given without a project holds in every project.
+// ForDevice returns the device grant of g's subject. Something of the machine is
+// granted without a project; a site or an MCP tool keeps the project of its card.
+func (g ApprovalGrant) ForDevice() ApprovalGrant {
+	g.Scope, g.ChatSessionID = ApprovalGrantScopeDevice, ""
+	if spec, _ := ApprovalGrantCategorySpecFor(g.Predicate.Category); spec.NamesMachine {
+		g.ProjectID, g.ProjectDir = "", ""
+	}
+	return g
+}
+
+// Reach says where a grant holds, from the grant alone: a device grant that
+// names a project holds there, and one without a project in every project.
 func (g ApprovalGrant) Reach() api.ApprovalGrantReach {
 	switch g.Scope {
 	case ApprovalGrantScopeProject:
 		return api.ApprovalGrantReachProject
 	case ApprovalGrantScopeDevice:
-		spec, _ := ApprovalGrantCategorySpecFor(g.Predicate.Category)
-		if spec.DeviceHoldsEverywhere || strings.TrimSpace(g.ProjectID) == "" {
+		if strings.TrimSpace(g.ProjectID) == "" {
 			return api.ApprovalGrantReachEveryProject
 		}
 		return api.ApprovalGrantReachProject
