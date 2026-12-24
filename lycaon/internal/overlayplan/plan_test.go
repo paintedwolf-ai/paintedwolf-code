@@ -243,3 +243,55 @@ func TestAPlanJudgesOnlyWhatItsReaderNeeds(t *testing.T) {
 		}
 	}
 }
+
+// What a landing wants first holds the promise back and keeps the result's
+// place, for a superseded round as for a current one.
+func TestWhatALandingNeedsHoldsItBack(t *testing.T) {
+	job := func(id string) api.WorkerTask {
+		return api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPreviewed}
+	}
+	tasks := []api.WorkerTask{job("lands"), job("conflicts"), job("waits"), job("lost")}
+	results := map[string]overlayplan.Result{}
+	for _, task := range tasks {
+		results[task.ID] = overlayplan.Result{Handle: "h-" + task.ID, Worker: task.ID, WorkerID: "w-" + task.ID, Round: 1}
+	}
+	unreadable := errors.New("unreadable")
+	build := func(landings bool) map[string]overlayplan.Entry {
+		plan := overlayplan.Build("s", tasks, overlayplan.Sources{
+			Results: results, JudgeLandings: landings, JudgeUnshared: true,
+			Judge: func(task api.WorkerTask) (overlayplan.Judgement, error) {
+				switch task.ID {
+				case "conflicts":
+					return overlayplan.Judgement{Needs: overlayplan.NeedsResolution}, nil
+				case "waits":
+					return overlayplan.Judgement{Needs: overlayplan.NeedsOthersFirst, After: []string{"lands"}}, nil
+				case "lost":
+					return overlayplan.Judgement{}, unreadable
+				}
+				return overlayplan.Judgement{}, nil
+			},
+		})
+		out := map[string]overlayplan.Entry{}
+		for _, e := range plan.Entries {
+			out[e.JobID] = e
+		}
+		return out
+	}
+	asked := build(true)
+	for id, want := range map[string]overlayplan.Reason{
+		"lands": "", "conflicts": overlayplan.NeedsResolution, "waits": overlayplan.NeedsOthersFirst, "lost": overlayplan.ReasonUnreadable,
+	} {
+		e := asked[id]
+		if e.Waits() != want || e.Promotable != (want == "") || e.Position == 0 {
+			t.Errorf("%s waits for %q, promotable %v, at %d; want %q and a place", id, e.Waits(), e.Promotable, e.Position, want)
+		}
+	}
+	if got := asked["waits"].BlockedBy; !slices.Equal(got, []string{"h-lands"}) {
+		t.Errorf("the result that waits is held back by %v", got)
+	}
+	for id, e := range build(false) {
+		if !e.Promotable || e.Needs != "" {
+			t.Errorf("a plan that did not ask about landings says %s needs %q", id, e.Needs)
+		}
+	}
+}

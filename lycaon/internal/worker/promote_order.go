@@ -194,10 +194,11 @@ func enrichAssessmentPromoteOrders(
 	}
 	files, done, err := svc.openResultFiles(ctx, chat, task, assessment.checkpointID)
 	if err != nil {
+		// Its order then reads as undecided, never as independent.
 		slog.WarnContext(ctx, "read a result to order its landing", "job_id", task.ID, "error", err)
-		return
+	} else {
+		defer done()
 	}
-	defer done()
 	assessment.PathOrders = nil
 
 	addOrder := func(rel string, siblings []string, conflicts bool) {
@@ -205,7 +206,11 @@ func enrichAssessmentPromoteOrders(
 			siblings = svc.overlapJobsForPath(ctx, chat, rel, task.ID)
 		}
 		if siblings = chat.apart(ctx, task.ID, siblings); len(siblings) > 0 {
-			assessment.PathOrders = append(assessment.PathOrders, computePathPromoteOrder(ctx, svc, chat, task, rel, files, conflicts, siblings))
+			order := undecidedPathOrder(rel)
+			if err == nil {
+				order = computePathPromoteOrder(ctx, svc, chat, task, rel, files, conflicts, siblings)
+			}
+			assessment.PathOrders = append(assessment.PathOrders, order)
 		}
 	}
 	for _, rel := range assessment.CleanPaths {
