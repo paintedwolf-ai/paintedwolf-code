@@ -197,8 +197,7 @@ func (p *preparedOperation) targets() []string {
 }
 
 // differences visits the paths that differ between the current commit and oid,
-// limited to the kinds of difference filter names; empty means every kind. A
-// file name that is not UTF-8 is left out: history has no path for it.
+// limited to the kinds of difference filter names; empty means every kind.
 func (p *preparedOperation) differences(ctx context.Context, dir, oid, filter string, visit func(string) error) error {
 	args := []string{"diff", "--name-only", "--no-renames", "-z"}
 	if filter != "" {
@@ -210,9 +209,6 @@ func (p *preparedOperation) differences(ctx context.Context, dir, oid, filter st
 			return nil
 		}
 		path, err := gitstate.ParsePath(raw)
-		if errors.Is(err, gitstate.ErrUnnamedPath) {
-			return nil
-		}
 		if err != nil {
 			return err
 		}

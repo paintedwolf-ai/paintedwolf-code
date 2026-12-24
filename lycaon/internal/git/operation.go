@@ -374,10 +374,9 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	if err != nil {
 		return state, "", err
 	}
-	codes := read.Codes()
-	state.Dirty = len(codes) > 0
-	for _, code := range codes {
-		if code[0] == 'U' || code[1] == 'U' || code == "AA" || code == "DD" {
+	state.Dirty = len(read.Changes) > 0
+	for _, change := range read.Changes {
+		if code := change.Code; code[0] == 'U' || code[1] == 'U' || code == "AA" || code == "DD" {
 			state.Conflicts, err = gitPaths(ctx, dir, "diff", "--name-only", "--diff-filter=U", "-z", "--")
 			break
 		}

@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -138,12 +137,9 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 		if err := p.prepareWorktree(ctx); err != nil {
 			return nil, err
 		}
-		changed, unnamed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
+		changed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
 		if err != nil {
 			return nil, err
-		}
-		if unnamed > 0 {
-			return nil, gitstate.ErrUnnamedPath
 		}
 		for _, c := range changed {
 			if matchesDirPrefix(c, rel) {
@@ -181,13 +177,8 @@ func expandStashPaths(ctx context.Context, p Prepared, dir, repoRoot string, raw
 	if err != nil {
 		return nil, err
 	}
-	for _, code := range status.Unnamed {
-		if includeUntracked || code != "??" {
-			return nil, gitstate.ErrUnnamedPath
-		}
-	}
 	var dirty []string
-	for _, f := range status.Files {
+	for _, f := range status.Changes() {
 		if strings.HasPrefix(f.Status, "!") {
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
@@ -53,11 +54,14 @@ func mutationScope(roots []RootSpec, mutation gitstate.Mutation) (affected []Roo
 		affected = append(affected, root)
 		collect := func(from []string) (refs []PathRef) {
 			for _, path := range from {
-				rel, seen := path, true
+				// History stores paths as text, so it has none for other names.
+				rel, seen := path, utf8.ValidString(path)
 				switch {
 				case inside == above: // the repository's own folder
 				case isInside:
-					rel, seen = strings.CutPrefix(path, inside+"/")
+					var under bool
+					rel, under = strings.CutPrefix(path, inside+"/")
+					seen = seen && under
 				default:
 					rel = above + "/" + path
 				}

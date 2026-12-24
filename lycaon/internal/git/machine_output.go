@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/gitstate"
 )
@@ -171,3 +172,10 @@ func (p *lastTouchParser) record(record []byte) error {
 	}
 	return nil
 }
+
+// NamedPath reports whether a path can be shown, stored and asked for. A list
+// of changes counts the files that fail it.
+func NamedPath(path string) bool { return utf8.ValidString(path) }
+
+// PathText is the path for a message.
+func PathText(path string) string { return strings.ToValidUTF8(path, "\uFFFD") }

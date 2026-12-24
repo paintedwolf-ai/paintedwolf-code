@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 )
 
-// Change is one record of git status. From is the rename or copy source.
+// Change is one record of git status. From is the rename or copy source. Paths
+// are Git's own bytes, which need not be UTF-8.
 type Change struct {
 	Code string
 	Path string
@@ -19,20 +19,6 @@ type Change struct {
 type Status struct {
 	Branch  string
 	Changes []Change
-	// Unnamed holds the changes with a file name that is not UTF-8. Their paths
-	// are Git's own bytes, which no request can address.
-	Unnamed []Change
-}
-
-// Codes lists the two-letter code of every change, unnamed ones included.
-func (s Status) Codes() []string {
-	codes := make([]string, 0, len(s.Changes)+len(s.Unnamed))
-	for _, changes := range [][]Change{s.Changes, s.Unnamed} {
-		for _, change := range changes {
-			codes = append(codes, change.Code)
-		}
-	}
-	return codes
 }
 
 // StatusReader builds a Status from records as Git writes them.
@@ -50,7 +36,7 @@ func (r *StatusReader) Record(record []byte) error {
 		}
 		change := *r.pending
 		change.From, r.pending = string(record), nil
-		r.keep(change)
+		r.status.Changes = append(r.status.Changes, change)
 		return nil
 	}
 	if len(record) == 0 {
@@ -68,16 +54,8 @@ func (r *StatusReader) Record(record []byte) error {
 		r.pending = &change
 		return nil
 	}
-	r.keep(change)
+	r.status.Changes = append(r.status.Changes, change)
 	return nil
-}
-
-func (r *StatusReader) keep(change Change) {
-	if utf8.ValidString(change.Path) && utf8.ValidString(change.From) {
-		r.status.Changes = append(r.status.Changes, change)
-	} else {
-		r.status.Unnamed = append(r.status.Unnamed, change)
-	}
 }
 
 // Finish returns the status once Git has written its last record.
@@ -101,17 +79,11 @@ func ParseStatus(raw []byte) (Status, error) {
 
 var errEmptyPath = errors.New("empty path")
 
-// ErrUnnamedPath reports a file name that is not UTF-8. A list of changes counts
-// such a file; a request that has to address it is refused.
-var ErrUnnamedPath = errors.New("a changed file has a name that is not UTF-8")
-
-// ParsePath reads one path that Git wrote without quoting.
+// ParsePath reads one path that Git wrote without quoting. It keeps Git's own
+// bytes: a name that is not UTF-8 works in a Git command and on disk.
 func ParsePath(raw []byte) (string, error) {
 	if len(raw) == 0 {
 		return "", fmt.Errorf("parse git path: %w", errEmptyPath)
-	}
-	if !utf8.Valid(raw) {
-		return "", ErrUnnamedPath
 	}
 	return string(raw), nil
 }

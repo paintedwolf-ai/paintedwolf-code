@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -150,18 +149,13 @@ func (b *bisect) start() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, code := range status.Unnamed {
-		if code != "??" {
-			return 0, gitstate.ErrUnnamedPath
-		}
-	}
-	for _, entry := range status.Files {
+	for _, entry := range status.Changes() {
 		if entry.Status != "??" {
 			return 0, &toolrejection.ToolReject{
 				Code: policycode.GitBisectDirtyTree,
 				Data: map[string]any{
 					"command":           "git bisect start",
-					"path":              entry.Path,
+					"path":              git.PathText(entry.Path),
 					"scratch_available": strings.TrimSpace(b.tc.Host.SessionScratchDir) != "",
 				},
 			}

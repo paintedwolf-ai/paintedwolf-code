@@ -8,13 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -181,12 +179,8 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 		if err != nil {
 			return settleGitError(err, stderr, toolcontract.EffectNone)
 		}
-		changed := func(code string) bool { return code[1] != ' ' && code[1] != '?' && code[1] != '!' }
-		if slices.ContainsFunc(st.Unnamed, changed) {
-			return settleGitError(gitstate.ErrUnnamedPath, stderr, toolcontract.EffectNone)
-		}
-		for _, f := range st.Files {
-			if changed(f.Status) {
+		for _, f := range st.Changes() {
+			if f.Status[1] != ' ' && f.Status[1] != '?' && f.Status[1] != '!' {
 				staged = append(staged, f.Path)
 			}
 		}

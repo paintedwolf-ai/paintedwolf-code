@@ -57,7 +57,7 @@ func (m *gitDiffStatusManager) Status(ctx context.Context, projectDir string) (*
 	if err != nil {
 		return nil, err
 	}
-	read, err := readPorcelainStatus(ctx, dir, true)
+	branch, entries, err := readPorcelainStatus(ctx, dir, true)
 	if err != nil {
 		return nil, err
 	}
@@ -70,16 +70,16 @@ func (m *gitDiffStatusManager) Status(ctx context.Context, projectDir string) (*
 		status.HeadShort = head
 	}
 	for _, change := range read.Changes {
-		status.Files = append(status.Files, GitStatusEntry{Path: change.Path, OldPath: change.From, Status: change.Code})
-	}
-	for _, change := range read.Unnamed {
-		status.Unnamed = append(status.Unnamed, change.Code)
-	}
-	for _, code := range read.Codes() {
-		if code[0] != ' ' && code[0] != '?' {
+		entry := GitStatusEntry{Path: change.Path, OldPath: change.From, Status: change.Code}
+		if NamedPath(entry.Path) && NamedPath(entry.OldPath) {
+			status.Files = append(status.Files, entry)
+		} else {
+			status.Unnamed = append(status.Unnamed, entry)
+		}
+		if entry.Status[0] != ' ' && entry.Status[0] != '?' {
 			status.StagedCount++
 		}
-		if code[1] != ' ' && code[1] != '!' {
+		if entry.status[1] != ' ' && entry.status[1] != '!' {
 			status.UnstagedCount++
 		}
 	}
@@ -147,18 +147,18 @@ func parseStatusBranchLine(rest string, status *GitStatus) {
 	}
 }
 
-// ChangedPaths returns repo-relative paths with staged or unstaged changes, and
-// how many more changes have a file name that is not UTF-8.
-func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir string) (paths []string, unnamed int, err error) {
+// ChangedPaths returns repo-relative paths with staged or unstaged changes.
+func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir string) ([]string, error) {
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	read, err := readPorcelainStatus(ctx, dir, false)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	seen := map[string]struct{}{}
+	var paths []string
 	for _, change := range read.Changes {
 		// A rename changes its source too; a copy leaves the source in place.
 		for _, path := range []string{change.Path, renameSource(change)} {
@@ -169,7 +169,7 @@ func (m *gitDiffStatusManager) ChangedPaths(ctx context.Context, projectDir stri
 			paths = append(paths, path)
 		}
 	}
-	return paths, len(read.Unnamed), nil
+	return paths, nil
 }
 
 // Diff returns git diff output for optional paths (worktree vs index, staged

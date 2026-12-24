@@ -75,14 +75,8 @@ func TestChangesStayVisibleBesideANameThatIsNotUTF8(t *testing.T) {
 		shown = append(shown, file.Path)
 	}
 	slices.Sort(shown)
-	if !slices.Equal(shown, want) || !slices.Equal(status.Unnamed, []string{"AD"}) || status.ChangedCount() != 3 || status.StagedCount != 1 || status.UnstagedCount != 3 {
+	if !slices.Equal(shown, want) || !slices.Equal(status.Unnamed, []GitStatusEntry{{Path: "caf\xe9.txt", Status: "AD"}}) || status.ChangedCount() != 3 || status.StagedCount != 1 || status.UnstagedCount != 3 {
 		t.Errorf("status = %+v", status)
-	}
-	changed, unnamed, err := mgr.ChangedPaths(t.Context(), dir)
-	testutil.FailErr(t, "read changed paths", err)
-	slices.Sort(changed)
-	if !slices.Equal(changed, want) || unnamed != 1 {
-		t.Errorf("changed paths = %v and %d unnamed", changed, unnamed)
 	}
 	commit, err := mgr.CommitStatus(t.Context(), dir)
 	testutil.FailErr(t, "read commit status", err)
@@ -103,14 +97,13 @@ func TestChangesStayVisibleBesideANameThatIsNotUTF8(t *testing.T) {
 	}
 }
 
-// A rename needs both names, so one that is not UTF-8 leaves the change counted.
+// A rename needs both names, so one that is not UTF-8 makes it one counted change.
 func TestRenameWithANameThatIsNotUTF8IsOneCountedChange(t *testing.T) {
 	t.Parallel()
 	for _, names := range [][2]string{{"caf\xe9.txt", "old.txt"}, {"new.txt", "caf\xe9.txt"}} {
 		read, err := gitstate.ParseStatus([]byte(strings.Join([]string{"R  " + names[0], names[1], " M kept.txt", ""}, "\x00")))
 		testutil.FailErr(t, "parse status", err)
-		if len(read.Changes) != 1 || read.Changes[0].Path != "kept.txt" ||
-			!slices.Equal(read.Unnamed, []gitstate.Change{{Code: "R ", Path: names[0], From: names[1]}}) {
+		if !slices.Equal(read.Changes, []gitstate.Change{{Code: "R ", Path: names[0], From: names[1]}, {Code: " M", Path: "kept.txt"}}) {
 			t.Errorf("status of %q = %+v", names, read)
 		}
 		long, err := parseCommitStatus([]byte(strings.Join([]string{"# branch.oid abc",

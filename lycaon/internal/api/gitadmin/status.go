@@ -134,13 +134,9 @@ func (s *Handler) gitStatusSummary(ctx context.Context, target CheckoutTarget) (
 // discardLosesText reports whether discarding every change would lose the only
 // copy of a text. The review of an agent's change asks history the same.
 func (s *Handler) discardLosesText(ctx context.Context, target CheckoutTarget, status *git.GitStatus) bool {
-	// History has no path for an unnamed file, so it kept none that is still here.
-	if slices.ContainsFunc(status.Unnamed, func(code string) bool { return code[1] != 'D' }) {
-		return true
-	}
 	project, dir := target.ProjectedProject, target.Repo.Toplevel
 	roots := historyRoots(project)
-	return slices.ContainsFunc(status.Files, func(file git.GitStatusEntry) bool {
+	return slices.ContainsFunc(status.Changes(), func(file git.GitStatusEntry) bool {
 		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(file.Path)))
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return false

@@ -12,7 +12,7 @@ export function boardHasGitPulse(board?: BoardView | null): board is BoardView &
   return board?.git != null && typeof board.git.available === "boolean";
 }
 
-/** Board git slice as a workspace status. Files stay until the next status read replaces them. */
+/** Board git slice as a workspace status. The next status read replaces what the pulse does not carry. */
 export function gitStatusFromBoardPulse(
   git: BoardGitSlice,
   previous?: GitWorkspaceStatus,
@@ -38,6 +38,7 @@ export function gitStatusFromBoardPulse(
       ? (previous?.changed_count ?? 0)
       : git.staged_count + git.unstaged_count,
     files: previous?.files ?? [],
+    discard_loses_text: previous?.discard_loses_text,
   };
 }
 
