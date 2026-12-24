@@ -282,7 +282,7 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	kept := q.Branches.keepChanges(ctx, task).checkpointID
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
 		won, err = q.store.CancelJob(ctx, jobID, result, kept)

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SpaceReserveReleaser frees room set aside for finishing a cancel on a full volume.
@@ -44,8 +45,9 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 	return err
 }
 
-// settleCanceledRuntime runs on every cancellation path because each one finishes here. On
-// failure the job stays cancel-requested, so maintenance retries it and its data stays put.
+// settleCanceledRuntime runs on every cancellation path because each one finishes here, and for a
+// failed round whose changes no checkpoint holds. On failure the job does not end: maintenance retries
+// a requested cancel, and its data stays put.
 func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string) error {
 	task, ok := b.store.getTask(ctx, jobID)
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
@@ -67,4 +69,16 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string)
 		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
 	}
 	return nil
+}
+
+// retainFailedChanges moves a failed round's changes to the recovery folder when no checkpoint could
+// hold them and its workspace goes away. On failure the round has not ended, and its data stays put.
+func (b *BranchService) retainFailedChanges(ctx context.Context, task *api.WorkerTask, kept keptChanges) error {
+	b.mu.Lock()
+	lanes := b.lanes
+	b.mu.Unlock()
+	if !kept.unpublished || lanes.Holds(ctx, task) {
+		return nil
+	}
+	return b.settleCanceledRuntime(ctx, task.ID)
 }

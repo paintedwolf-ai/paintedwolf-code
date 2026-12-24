@@ -19,7 +19,7 @@ import (
 
 var errNoRecoveryCoordinator = errors.New("no recovery coordinator to retain work in")
 
-// RetainCanceledWork keeps the bytes of a canceled materialized worker's changed paths before
+// RetainCanceledWork keeps the bytes of a canceled or failed materialized worker's changed paths before
 // its tree may be deleted. A mounted view is skipped: settlement already salvaged its delta.
 // A tree whose changes cannot be listed is kept whole with unknown scope, because a baseline
 // that may never return must not stop the cancel. A failure to retain leaves the tree in place
@@ -55,11 +55,11 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	changed, err := m.changedWorkingFilesOf(ctx, root, baselinePath, roots)
 	switch {
 	case err == nil:
-		_, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
+		_, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a worker that ended", changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		_, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		_, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a worker that ended could not be listed: %v", err), root)
 	}
 	if err != nil {
 		return unresolvedRetention(jobID, viewID, root, err)

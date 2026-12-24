@@ -269,7 +269,8 @@ func TestOverlayDivergencePathsSafetyNet(t *testing.T) {
 		WorkspaceRoot: overlay,
 		Scope:         &scope,
 	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
+	div, err := session.OverlayWorkspaceDivergencePaths(t.Context(), task, nil)
+	testutil.FailErr(t, "compare with the project", err)
 	if len(div) != 2 {
 		t.Fatalf("divergence = %v want index.html + extra.js", div)
 	}
@@ -301,7 +302,9 @@ func TestOverlayWorkspaceAvailableRejectsSymlinkRoot(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), branch); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch}) {
+	available, err := session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch})
+	testutil.FailErr(t, "read the root", err)
+	if available {
 		t.Fatal("OverlayWorkspaceAvailable accepted a symlink root")
 	}
 }

@@ -42,23 +42,30 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 	}
 }
 
-// keptCheckpoint publishes the checkpoint of a write round that ends
+// keptChanges is what became of the changes of a round that ended without delivering.
+type keptChanges struct {
+	// checkpointID holds the round's changes under its result.
+	checkpointID string
+	// unpublished says that the round has, or may have, changes no checkpoint holds.
+	unpublished bool
+}
+
+// keepChanges publishes the checkpoint of a write round that ends
 // without delivering, so its changes stay under its result.
-func (b *BranchService) keptCheckpoint(ctx context.Context, task *api.WorkerTask) string {
+func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) keptChanges {
 	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-		return ""
+		return keptChanges{}
 	}
 	if _, status, _ := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); status != api.WorkerMergeStatusPending {
-		return ""
+		return keptChanges{}
 	}
 	published, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
 	if err != nil {
-		workerWorkspaceLog.Warn("ended round kept its branch without a checkpoint", "job_id", task.ID, "error", err)
-		return ""
+		workerWorkspaceLog.Warn("ended round's changes could not be published", "job_id", task.ID, "error", err)
 	}
-	if !published {
-		return ""
+	if err != nil || !published {
+		return keptChanges{unpublished: true}
 	}
 	_, checkpointID, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
 	if checkpointID != "" {
@@ -66,7 +73,7 @@ func (b *BranchService) keptCheckpoint(ctx context.Context, task *api.WorkerTask
 			workerWorkspaceLog.Warn("failed to mark workspace at kept checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
 		}
 	}
-	return checkpointID
+	return keptChanges{checkpointID: checkpointID, unpublished: checkpointID == ""}
 }
 
 type branchCompletion struct {
