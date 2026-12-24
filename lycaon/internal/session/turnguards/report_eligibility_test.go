@@ -21,8 +21,6 @@ import (
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -237,6 +235,13 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 	}
 }
 
+// settledRun is the only finished run of a check.
+type settledRun invocation.VerificationSettlement
+
+func (r settledRun) ListVerificationSettlements(context.Context, string) ([]invocation.VerificationSettlement, error) {
+	return []invocation.VerificationSettlement{invocation.VerificationSettlement(r)}, nil
+}
+
 func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification.Service) {
 	t.Helper()
 	failedRow := progress.Row{
@@ -244,6 +249,7 @@ func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification
 		State: progress.ProgressStatePending,
 		Label: "Run full verification gate",
 		Verification: &progress.VerificationRecord{
+			CheckID: 2,
 			Objective: progress.VerificationObjective{
 				ItemID:    "p2",
 				SessionID: "coord-1",
@@ -261,29 +267,23 @@ func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification
 		},
 	}
 
-	db := testdbfixture.Open(t, "verification.db")
-	testdbseed.InsertSession(t, db, "coord-1", "proj-1")
-	rec := invocation.NewSQLRecorder(db).VerificationBindings()
-	_, err := rec.RecordVerificationSettlement(t.Context(), invocation.VerificationSettlement{
-		ProgramID:            "prog-full-fail-1",
-		TerminalOccurrenceID: "occ-full-fail-1",
-		SessionID:            "coord-1",
-		RootSessionID:        "coord-1",
-		TurnID:               "u1",
-		ObjectiveID:          "p2",
-		ToolCallID:           "call-full-fail-1",
-		ChildReceiptID:       "rcpt-full-fail-1",
-		RunDisposition:       "exact",
-		ExecutionState:       "executed",
-		ObservedVerdict:      "failed",
-		ObjectiveDecision:    "failed",
-		SourceRevision:       "rev-current",
-		SourceRootDigest:     "digest-current",
-	})
-	testutil.FailErr(t, "record failed verification settlement", err)
-
 	verifSvc := sessionverification.New(nil, nil, nil, nil)
-	verifSvc.SetSettlementReader(rec)
+	verifSvc.SetSettlementReader(settledRun{
+		ProgramID:         "prog-full-fail-1",
+		SessionID:         "coord-1",
+		RootSessionID:     "coord-1",
+		TurnID:            "u1",
+		ObjectiveID:       "p2",
+		CheckID:           2,
+		ToolCallID:        "call-full-fail-1",
+		ChildReceiptID:    "rcpt-full-fail-1",
+		RunDisposition:    "exact",
+		ExecutionState:    "executed",
+		ObservedVerdict:   "failed",
+		ObjectiveDecision: "failed",
+		SourceRevision:    "rev-current",
+		SourceRootDigest:  "digest-current",
+	})
 	return failedRow, verifSvc
 }
 
@@ -384,6 +384,7 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 
 	noReceiptRow := failedRow
 	noReceiptRow.Verification = &progress.VerificationRecord{
+		CheckID:   2,
 		Objective: failedRow.Verification.Objective,
 		Decision:  progress.VerificationDecision{Status: "failed"},
 	}

@@ -37,7 +37,7 @@ func (q *Queries) DeleteSessionProgressItems(ctx context.Context, sessionID stri
 
 const getSessionProgressHeader = `-- name: GetSessionProgressHeader :one
 
-SELECT workflow_run_id, updated_at, document_version, next_item_seq
+SELECT workflow_run_id, updated_at, document_version, next_item_seq, next_check_seq
 FROM session_progress
 WHERE session_id = ?
 `
@@ -47,9 +47,10 @@ type GetSessionProgressHeaderRow struct {
 	UpdatedAt       string `json:"updated_at"`
 	DocumentVersion int64  `json:"document_version"`
 	NextItemSeq     int64  `json:"next_item_seq"`
+	NextCheckSeq    int64  `json:"next_check_seq"`
 }
 
-// Coordinator progress header and ordered items, keyed by root session.
+// Coordinator progress header, ordered items, keyed by root session.
 func (q *Queries) GetSessionProgressHeader(ctx context.Context, sessionID string) (GetSessionProgressHeaderRow, error) {
 	row := q.db.QueryRowContext(ctx, getSessionProgressHeader, sessionID)
 	var i GetSessionProgressHeaderRow
@@ -58,22 +59,22 @@ func (q *Queries) GetSessionProgressHeader(ctx context.Context, sessionID string
 		&i.UpdatedAt,
 		&i.DocumentVersion,
 		&i.NextItemSeq,
+		&i.NextCheckSeq,
 	)
 	return i, err
 }
 
 const insertSessionProgressItem = `-- name: InsertSessionProgressItem :exec
-INSERT INTO session_progress_items (session_id, item_id, ord, state, label, verification_json)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO session_progress_items (session_id, item_id, ord, state, label)
+VALUES (?, ?, ?, ?, ?)
 `
 
 type InsertSessionProgressItemParams struct {
-	SessionID        string `json:"session_id"`
-	ItemID           string `json:"item_id"`
-	Ord              int64  `json:"ord"`
-	State            string `json:"state"`
-	Label            string `json:"label"`
-	VerificationJson string `json:"verification_json"`
+	SessionID string `json:"session_id"`
+	ItemID    string `json:"item_id"`
+	Ord       int64  `json:"ord"`
+	State     string `json:"state"`
+	Label     string `json:"label"`
 }
 
 func (q *Queries) InsertSessionProgressItem(ctx context.Context, arg InsertSessionProgressItemParams) error {
@@ -83,24 +84,22 @@ func (q *Queries) InsertSessionProgressItem(ctx context.Context, arg InsertSessi
 		arg.Ord,
 		arg.State,
 		arg.Label,
-		arg.VerificationJson,
 	)
 	return err
 }
 
 const listSessionProgressItems = `-- name: ListSessionProgressItems :many
-SELECT item_id, ord, state, label, verification_json
+SELECT item_id, ord, state, label
 FROM session_progress_items
 WHERE session_id = ?
 ORDER BY ord
 `
 
 type ListSessionProgressItemsRow struct {
-	ItemID           string `json:"item_id"`
-	Ord              int64  `json:"ord"`
-	State            string `json:"state"`
-	Label            string `json:"label"`
-	VerificationJson string `json:"verification_json"`
+	ItemID string `json:"item_id"`
+	Ord    int64  `json:"ord"`
+	State  string `json:"state"`
+	Label  string `json:"label"`
 }
 
 func (q *Queries) ListSessionProgressItems(ctx context.Context, sessionID string) ([]ListSessionProgressItemsRow, error) {
@@ -117,7 +116,6 @@ func (q *Queries) ListSessionProgressItems(ctx context.Context, sessionID string
 			&i.Ord,
 			&i.State,
 			&i.Label,
-			&i.VerificationJson,
 		); err != nil {
 			return nil, err
 		}
@@ -132,14 +130,53 @@ func (q *Queries) ListSessionProgressItems(ctx context.Context, sessionID string
 	return items, nil
 }
 
+const mintSessionProgressCheck = `-- name: MintSessionProgressCheck :one
+INSERT INTO session_progress (session_id, updated_at, next_check_seq)
+VALUES (?, ?, 2)
+ON CONFLICT(session_id) DO UPDATE SET next_check_seq = session_progress.next_check_seq + 1
+RETURNING next_check_seq - 1
+`
+
+type MintSessionProgressCheckParams struct {
+	SessionID string `json:"session_id"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func (q *Queries) MintSessionProgressCheck(ctx context.Context, arg MintSessionProgressCheckParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, mintSessionProgressCheck, arg.SessionID, arg.UpdatedAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const mintSessionProgressItem = `-- name: MintSessionProgressItem :one
+INSERT INTO session_progress (session_id, updated_at, next_item_seq)
+VALUES (?, ?, 2)
+ON CONFLICT(session_id) DO UPDATE SET next_item_seq = session_progress.next_item_seq + 1
+RETURNING next_item_seq - 1
+`
+
+type MintSessionProgressItemParams struct {
+	SessionID string `json:"session_id"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func (q *Queries) MintSessionProgressItem(ctx context.Context, arg MintSessionProgressItemParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, mintSessionProgressItem, arg.SessionID, arg.UpdatedAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const upsertSessionProgressHeader = `-- name: UpsertSessionProgressHeader :exec
-INSERT INTO session_progress (session_id, workflow_run_id, updated_at, document_version, next_item_seq)
-VALUES (?, ?, ?, 1, ?)
+INSERT INTO session_progress (session_id, workflow_run_id, updated_at, document_version, next_item_seq, next_check_seq)
+VALUES (?, ?, ?, 1, ?, ?)
 ON CONFLICT(session_id) DO UPDATE SET
     workflow_run_id = excluded.workflow_run_id,
     updated_at = excluded.updated_at,
     document_version = session_progress.document_version + 1,
-    next_item_seq = excluded.next_item_seq
+    next_item_seq = excluded.next_item_seq,
+    next_check_seq = excluded.next_check_seq
 `
 
 type UpsertSessionProgressHeaderParams struct {
@@ -147,6 +184,7 @@ type UpsertSessionProgressHeaderParams struct {
 	WorkflowRunID string `json:"workflow_run_id"`
 	UpdatedAt     string `json:"updated_at"`
 	NextItemSeq   int64  `json:"next_item_seq"`
+	NextCheckSeq  int64  `json:"next_check_seq"`
 }
 
 func (q *Queries) UpsertSessionProgressHeader(ctx context.Context, arg UpsertSessionProgressHeaderParams) error {
@@ -155,6 +193,7 @@ func (q *Queries) UpsertSessionProgressHeader(ctx context.Context, arg UpsertSes
 		arg.WorkflowRunID,
 		arg.UpdatedAt,
 		arg.NextItemSeq,
+		arg.NextCheckSeq,
 	)
 	return err
 }

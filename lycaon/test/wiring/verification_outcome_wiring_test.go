@@ -140,28 +140,8 @@ func bindObjectiveStep(callID, label, checker, selector string) scriptedTurnStep
 
 func listVerificationSettlements(t *testing.T, h *Harness, rootSessionID string) []invocation.VerificationSettlement {
 	t.Helper()
-	rows, err := h.DB.QueryContext(t.Context(), `
-		SELECT program_id, terminal_occurrence_id, session_id, root_session_id,
-		       turn_id, objective_id, tool_call_id, child_receipt_id,
-		       run_disposition, execution_state, observed_verdict, objective_decision,
-		       source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name
-		FROM verification_settlements
-		WHERE root_session_id = ?
-		ORDER BY settled_at ASC, program_id ASC`, rootSessionID)
-	testutil.FailErr(t, "query verification_settlements", err)
-	defer func() { _ = rows.Close() }()
-	var out []invocation.VerificationSettlement
-	for rows.Next() {
-		var s invocation.VerificationSettlement
-		testutil.FailErr(t, "scan verification_settlements", rows.Scan(
-			&s.ProgramID, &s.TerminalOccurrenceID, &s.SessionID, &s.RootSessionID,
-			&s.TurnID, &s.ObjectiveID, &s.ToolCallID, &s.ChildReceiptID,
-			&s.RunDisposition, &s.ExecutionState, &s.ObservedVerdict, &s.ObjectiveDecision,
-			&s.SourceRevision, &s.SourceRootDigest, &s.Subject, &s.DetailRef, &s.RefusalCode, &s.DisplayName,
-		))
-		out = append(out, s)
-	}
-	testutil.FailErr(t, "rows err", rows.Err())
+	out, err := invocation.NewSQLRecorder(testdbfixture.OpenPath(t, h.DatabasePath())).VerificationBindings().ListVerificationSettlements(t.Context(), rootSessionID)
+	testutil.FailErr(t, "read verification settlements", err)
 	return out
 }
 
@@ -644,7 +624,6 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 	writeFixtureScript(t, projDir, "watched_job.sh", "#!/bin/sh\necho 'watched output line'\nexit 2\n")
 
 	var sessionID string
-	var dupSettlement invocation.VerificationSettlement
 	var actualHandle string
 	var sawCommandOutput bool
 	t.Run("phase1", func(t *testing.T) {
@@ -753,7 +732,6 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 		if len(afterWake) != 1 {
 			t.Fatalf("duplicate wake delivery on handle %q counted twice: %d", actualHandle, len(afterWake))
 		}
-		dupSettlement = before[0]
 
 		// Inline code `[verify: project]` stays literal in rendered content.
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
@@ -769,18 +747,6 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 	})
 
 	t.Run("phase2_reload", func(t *testing.T) {
-		// Verify duplicate settlement is idempotent on the durable SQLite store.
-		t.Run("idempotent_settlement_reopen", func(t *testing.T) {
-			rawDB := testdbfixture.OpenPath(t, filepath.Join(stateDir, "wiring-test.db"))
-			rec := invocation.NewSQLRecorder(rawDB).VerificationBindings()
-			dupSettlement.SettledAt = time.Now().UTC()
-			inserted, err := rec.RecordVerificationSettlement(t.Context(), dupSettlement)
-			testutil.FailErr(t, "record duplicate settlement", err)
-			if inserted {
-				t.Fatalf("duplicate watch/terminal settlement must be idempotent (inserted=false)")
-			}
-		})
-
 		h2 := BuildForTestAt(t, stateDir)
 		after := listVerificationSettlements(t, h2, sessionID)
 		if len(after) != 1 {

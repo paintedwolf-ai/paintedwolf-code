@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -67,12 +68,13 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 	primary, branch := t.TempDir(), workertest.NewBranch(t, database)
 	testutil.FailErr(t, "primary-only file", os.WriteFile(filepath.Join(primary, "primary.go"), nil, 0600))
 	testutil.FailErr(t, "worker-only file", os.WriteFile(filepath.Join(branch, "worker.go"), nil, 0600))
-	queue := worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	queue := services.Queue
 	srv := contractfixture.NewTestServer(t, func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
-		d.Workflow.Workers = queue
+		d.Workflow.Workers, d.Workflow.Tasks = queue, services.Tasks
 	})
 	proj := contractfixture.CreateProjectForTest(t, srv, primary)
 	rootID := proj.Roots[0].ID
@@ -112,6 +114,10 @@ type navCountingBranches struct {
 	calls atomic.Int32
 }
 
+func (c *navCountingBranches) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
+	return c.inner.Lineage(ctx, projectID, sessionID)
+}
+
 func (c *navCountingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	c.calls.Add(1)
 	return c.inner.EnsureWorkerBranch(ctx, jobID)
@@ -126,18 +132,19 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	testutil.FailErr(t, "worker file", os.WriteFile(filepath.Join(branch, "worker.go"), []byte("package worker\n"), 0o600))
 	testutil.FailErr(t, "gone worker file", os.WriteFile(filepath.Join(goneBranch, "gone.go"), []byte("package gone\n"), 0o600))
 
-	queue := worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	queue := services.Queue
 	branchCounter := &navCountingBranches{inner: queue.Branches}
 	srv := contractfixture.NewTestServer(t, func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
-		d.Workflow.Workers = queue
+		d.Workflow.Workers, d.Workflow.Tasks = queue, services.Tasks
 	})
 	workspaces := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database,
 		Sessions: srv.Admin.SessionAdmin.Navigation.SessionStore,
-		Workers:  queue,
+		Tasks:    services.Tasks,
 		Branches: branchCounter,
 		Projects: srv.Sources.Workspace.ProjectRegistry,
 	})

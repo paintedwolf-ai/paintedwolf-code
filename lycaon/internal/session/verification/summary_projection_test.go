@@ -2,6 +2,7 @@ package verification
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +17,22 @@ import (
 func intPtr(v int) *int    { return &v }
 func boolPtr(v bool) *bool { return &v }
 
+// checkOf numbers the check of item p<N> as N.
+func checkOf(item string) uint64 {
+	n, err := strconv.ParseUint(strings.TrimPrefix(item, "p"), 10, 64)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
 func makeObjectiveRow(id, label, turnID, identity, version, kind, selector, expected, decision, reason string) progress.Row {
 	return progress.Row{
 		ID:    id,
 		State: progress.ProgressStatePending,
 		Label: label,
 		Verification: &progress.VerificationRecord{
+			CheckID:    checkOf(id),
 			DeclaredAt: time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC),
 			Objective: progress.VerificationObjective{
 				SessionID: "sess-1",
@@ -52,8 +63,8 @@ func TestBuildVerificationSummaryA1MixedOutcomesAndCap(t *testing.T) {
 
 	settlements := []invocation.VerificationSettlement{
 		{
-			ProgramID: "prog-full", TerminalOccurrenceID: "program_settled:prog-full",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-full",
+			ProgramID: "prog-full",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-full",
 			RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "failed", ObjectiveDecision: "failed",
 			ExitCode: intPtr(255), AssertionSatisfied: boolPtr(false),
 			SourceRevision: "rev-1", SourceRootDigest: "repo-root", Subject: "repo-root",
@@ -64,8 +75,8 @@ func TestBuildVerificationSummaryA1MixedOutcomesAndCap(t *testing.T) {
 	for i := 1; i <= 7; i++ {
 		id := "prog-var-" + string(rune('0'+i))
 		settlements = append(settlements, invocation.VerificationSettlement{
-			ProgramID: id, TerminalOccurrenceID: "program_settled:" + id,
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-" + id,
+			ProgramID: id,
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-" + id,
 			RunDisposition: "related", ExecutionState: "executed", ObservedVerdict: "passed",
 			ExitCode: intPtr(0), SourceRevision: "rev-1", SourceRootDigest: "repo-root", Subject: "repo-root",
 			DisplayName: "pytest subset-" + string(rune('0'+i)), SettledAt: base.Add(time.Duration(i+1) * time.Minute),
@@ -73,8 +84,8 @@ func TestBuildVerificationSummaryA1MixedOutcomesAndCap(t *testing.T) {
 	}
 	// Add a blocked related pre-spawn rerun at the end.
 	settlements = append(settlements, invocation.VerificationSettlement{
-		ProgramID: "call-docker-refused", TerminalOccurrenceID: "pre_spawn_refusal:call-docker-refused",
-		SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-docker-refused",
+		ProgramID: "call-docker-refused",
+		SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-docker-refused",
 		RunDisposition: "related", ExecutionState: "unstarted", ObservedVerdict: "",
 		SourceRevision: "rev-1", SourceRootDigest: "repo-root", Subject: "repo-root",
 		RefusalCode: "CAPABILITY_REFUSED", DisplayName: "tox -e unit_docker", SettledAt: base.Add(10 * time.Minute),
@@ -127,8 +138,8 @@ func TestBuildVerificationSummarySevenObjectivesPriorityAndCap(t *testing.T) {
 	var settlements []invocation.VerificationSettlement
 	for i, row := range objectives {
 		settlements = append(settlements, invocation.VerificationSettlement{
-			ProgramID: "prog-" + row.ID, TerminalOccurrenceID: "program_settled:prog-" + row.ID,
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: row.ID, ToolCallID: "call-" + row.ID,
+			ProgramID: "prog-" + row.ID,
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: row.ID, CheckID: row.Verification.CheckID, ToolCallID: "call-" + row.ID,
 			RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "passed", ObjectiveDecision: row.Verification.Decision.Status,
 			ExitCode: intPtr(0), SourceRevision: "rev-1", SourceRootDigest: "root", Subject: "root",
 			DisplayName: row.Label, SettledAt: base.Add(time.Duration(i+1) * time.Minute),
@@ -159,15 +170,15 @@ func TestBuildVerificationSummaryNoExactRunYetAndExactVsRelatedBlocked(t *testin
 	obj := makeObjectiveRow("p1", "Full gate", "turn-1", "root", "rev-1", "exit_status", "full", "0", "unverified", "blocked")
 	settlements := []invocation.VerificationSettlement{
 		{
-			ProgramID: "call-exact-blocked", TerminalOccurrenceID: "pre_spawn_refusal:call-exact-blocked",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-exact-blocked",
+			ProgramID: "call-exact-blocked",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-exact-blocked",
 			RunDisposition: "exact", ExecutionState: "unstarted", ObservedVerdict: "", ObjectiveDecision: "unverified",
 			SourceRevision: "rev-1", SourceRootDigest: "root", Subject: "root",
 			RefusalCode: "SANDBOX_REFUSED", DisplayName: "tox -e full", SettledAt: base.Add(1 * time.Minute),
 		},
 		{
-			ProgramID: "call-related-blocked", TerminalOccurrenceID: "pre_spawn_refusal:call-related-blocked",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-related-blocked",
+			ProgramID: "call-related-blocked",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-related-blocked",
 			RunDisposition: "related", ExecutionState: "unstarted", ObservedVerdict: "",
 			SourceRevision: "rev-1", SourceRootDigest: "root", Subject: "root",
 			RefusalCode: "CAPABILITY_REFUSED", DisplayName: "tox -e unit_docker", SettledAt: base.Add(2 * time.Minute),
@@ -207,8 +218,8 @@ func TestBuildVerificationSummaryA2StaleUnknownAndAssertionDistinctions(t *testi
 	settlements := []invocation.VerificationSettlement{
 		// Prior-intent exact pass MUST NOT win Pass 1 current exact slot.
 		{
-			ProgramID: "prog-prior", TerminalOccurrenceID: "program_settled:prog-prior",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-0", ObjectiveID: "p1", ToolCallID: "call-prior",
+			ProgramID: "prog-prior",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-0", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-prior",
 			RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "passed", ObjectiveDecision: "verified",
 			ExitCode: intPtr(1), AssertionSatisfied: boolPtr(true),
 			SourceRevision: "rev-2", SourceRootDigest: "root", Subject: "root",
@@ -216,8 +227,8 @@ func TestBuildVerificationSummaryA2StaleUnknownAndAssertionDistinctions(t *testi
 		},
 		// Current failure on rev-2.
 		{
-			ProgramID: "prog-curr-fail", TerminalOccurrenceID: "program_settled:prog-curr-fail",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-curr-fail",
+			ProgramID: "prog-curr-fail",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-curr-fail",
 			RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "failed", ObjectiveDecision: "failed",
 			ExitCode: intPtr(2), AssertionSatisfied: boolPtr(false),
 			SourceRevision: "rev-2", SourceRootDigest: "root", Subject: "root",
@@ -225,8 +236,8 @@ func TestBuildVerificationSummaryA2StaleUnknownAndAssertionDistinctions(t *testi
 		},
 		// Late stale success from rev-1 MUST NOT win Pass 1 current exact slot.
 		{
-			ProgramID: "prog-stale", TerminalOccurrenceID: "program_settled:prog-stale",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-stale",
+			ProgramID: "prog-stale",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-stale",
 			RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "passed", ObjectiveDecision: "unverified",
 			ExitCode: intPtr(1), AssertionSatisfied: boolPtr(false),
 			SourceRevision: "rev-1", SourceRootDigest: "root", Subject: "root",
@@ -234,8 +245,8 @@ func TestBuildVerificationSummaryA2StaleUnknownAndAssertionDistinctions(t *testi
 		},
 		// Unknown source identity attempt.
 		{
-			ProgramID: "prog-unknown", TerminalOccurrenceID: "program_settled:prog-unknown",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", ToolCallID: "call-unknown",
+			ProgramID: "prog-unknown",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: 1, ToolCallID: "call-unknown",
 			RunDisposition: "related", ExecutionState: "executed", ObservedVerdict: "unverifiable",
 			ExitCode: intPtr(0), AssertionSatisfied: boolPtr(false),
 			SourceRevision: "", SourceRootDigest: "", Subject: "root",
@@ -285,7 +296,7 @@ func TestBuildVerificationSummaryA4A8DedupLegacyScreeningAndModelIsolation(t *te
 	// Duplicate settlement + matching evidence record for the same program/tool_call_id.
 	settlements := []invocation.VerificationSettlement{
 		{
-			ProgramID: "prog-1", TerminalOccurrenceID: "program_settled:prog-1",
+			ProgramID: "prog-1",
 			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ToolCallID: "call-1",
 			RunDisposition: "observation", ExecutionState: "executed", ObservedVerdict: "passed",
 			ExitCode: intPtr(0), SourceRevision: "rev-1", SourceRootDigest: "root",
@@ -294,7 +305,7 @@ func TestBuildVerificationSummaryA4A8DedupLegacyScreeningAndModelIsolation(t *te
 		},
 		// Exact duplicate wake for same (program_id, terminal_occurrence_id).
 		{
-			ProgramID: "prog-1", TerminalOccurrenceID: "program_settled:prog-1",
+			ProgramID: "prog-1",
 			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ToolCallID: "call-1",
 			RunDisposition: "observation", ExecutionState: "executed", ObservedVerdict: "passed",
 			ExitCode: intPtr(0), SourceRevision: "rev-1", SourceRootDigest: "root",
@@ -395,7 +406,7 @@ func TestRunningVerificationComparesOnlySourceTrees(t *testing.T) {
 		progress.VerificationArtifactSourceTree: api.VerificationSourceMatchDifferentSource,
 	} {
 		obj := makeObjectiveRow("p1", "Check", "turn", "root", "rev", "exit_status", "check", "0", "failed", "")
-		binding := invocation.ProgramObjectiveBinding{ProgramID: "running", ToolCallID: "call", ToolName: "command", RunDisposition: "exact", Objective: obj.Verification.Objective}
+		binding := invocation.ProgramObjectiveBinding{ProgramID: "running", ToolCallID: "call", ToolName: "command", RunDisposition: "exact", CheckID: 1, Objective: obj.Verification.Objective}
 		binding.Objective.Artifact.Kind = kind
 		summary := BuildVerificationSummary(SummaryInput{RunningBindings: []invocation.ProgramObjectiveBinding{binding}, CurrentRevision: "new", CurrentRootDigest: "root"})
 		if len(summary.Attempts) != 1 || summary.Attempts[0].SourceMatch != want {
@@ -422,12 +433,12 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 		Decision: progress.VerificationDecision{ReceiptID: "child-exec-1", Status: "failed"},
 	}}
 
-	// Same command represented across all three stores (progress.History, verification_settlements, evidence.Record),
+	// Same command represented across all three stores (progress.History, settlements, evidence.Record),
 	// plus a blocked retry and a still-running bound program.
 	settlements := []invocation.VerificationSettlement{
 		{
-			ProgramID: "prog-1", TerminalOccurrenceID: "program_settled:prog-1",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2",
+			ProgramID: "prog-1",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2", CheckID: 2,
 			ToolCallID: "call-1", ChildReceiptID: "child-exec-1",
 			RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "failed", ObjectiveDecision: "failed",
 			ExitCode: intPtr(255), AssertionSatisfied: boolPtr(false),
@@ -435,8 +446,8 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 			DisplayName: "tox -e full", SettledAt: base.Add(1 * time.Minute),
 		},
 		{
-			ProgramID: "call-blocked-2", TerminalOccurrenceID: "pre_spawn_refusal:call-blocked-2",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2",
+			ProgramID: "call-blocked-2",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2", CheckID: 2,
 			ToolCallID: "call-blocked-2", ChildReceiptID: "call-blocked-2",
 			RunDisposition: "exact", ExecutionState: "unstarted", ObservedVerdict: "", ObjectiveDecision: "failed",
 			SourceRevision: "rev-1", SourceRootDigest: "root", Subject: "root",
@@ -448,7 +459,7 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 			ProgramID: "prog-running-3", SessionID: "sess-1", RootSessionID: "sess-1",
 			ToolCallID: "call-running-3", ToolName: "command",
 			RunDisposition: "exact", DisplayName: "tox -e full",
-			Objective: currObj.Verification.Objective, AdmittedAt: base.Add(3 * time.Minute),
+			CheckID: 2, Objective: currObj.Verification.Objective, AdmittedAt: base.Add(3 * time.Minute),
 		},
 	}
 	records := []evidence.Record{
@@ -494,8 +505,8 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 	noToolCallSummary := BuildVerificationSummary(SummaryInput{
 		Objectives: []progress.Row{currObj},
 		Settlements: []invocation.VerificationSettlement{{
-			ProgramID: "prog-no-call", TerminalOccurrenceID: "program_settled:prog-no-call",
-			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2",
+			ProgramID: "prog-no-call",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2", CheckID: 2,
 			ToolCallID: "", ChildReceiptID: "child-only-1",
 			RunDisposition: "related", ExecutionState: "executed", ObservedVerdict: "failed",
 			ExitCode: intPtr(1), SourceRevision: "rev-1", SourceRootDigest: "root",
@@ -532,7 +543,7 @@ func TestVerificationSummaryShortCircuitsWithoutVerificationData(t *testing.T) {
 func TestBuildVerificationSummaryRefusesValuesOutsideVocabulary(t *testing.T) {
 	at := time.Date(2026, 4, 1, 11, 0, 0, 0, time.UTC)
 	valid := invocation.VerificationSettlement{
-		ProgramID: "prog-ok", TerminalOccurrenceID: "occ-ok", ToolCallID: "tc-ok",
+		ProgramID: "prog-ok", ToolCallID: "tc-ok",
 		RunDisposition: api.VerificationRunDispositionObservation, ExecutionState: api.VerificationExecutionStateExecuted,
 		ObservedVerdict: api.VerificationObservedVerdictPassed, SettledAt: at,
 	}
@@ -544,7 +555,7 @@ func TestBuildVerificationSummaryRefusesValuesOutsideVocabulary(t *testing.T) {
 	}
 	for i, corrupt := range outside {
 		bad := valid
-		bad.ProgramID, bad.TerminalOccurrenceID, bad.ToolCallID = "prog-bad", "occ-bad", "tc-bad"
+		bad.ProgramID, bad.ToolCallID = "prog-bad", "tc-bad"
 		corrupt(&bad)
 		summary := BuildVerificationSummary(SummaryInput{Settlements: []invocation.VerificationSettlement{valid, bad}})
 		if summary == nil || len(summary.Attempts) != 1 || summary.Attempts[0].CheckRef != "tc-ok" {
@@ -554,5 +565,45 @@ func TestBuildVerificationSummaryRefusesValuesOutsideVocabulary(t *testing.T) {
 	row := makeObjectiveRow("p1", "Gate", "turn-1", "repo-root", "rev-1", "exit_status", "gate", "0", "pending", "")
 	if summary := BuildVerificationSummary(SummaryInput{Objectives: []progress.Row{row}}); summary != nil && summary.RequestedCheck != nil {
 		t.Fatalf("objective with an out-of-vocabulary decision became the requested check: %+v", summary.RequestedCheck)
+	}
+}
+
+// Beside the item's check, a run of one it had before decides nothing.
+func TestARunOfAReplacedCheckIsOnlyRelated(t *testing.T) {
+	row := makeObjectiveRow("p1", "Gate", "turn-1", "root", "rev-1", "exit_status", "gate", "0", "unverified", "awaiting_receipt")
+	for name, tc := range map[string]struct {
+		check       uint64
+		disposition api.VerificationRunDisposition
+		decision    api.VerificationDecision
+	}{
+		"current":  {row.Verification.CheckID, api.VerificationRunDispositionExact, api.VerificationDecisionVerified},
+		"replaced": {row.Verification.CheckID + 1, api.VerificationRunDispositionRelated, ""},
+	} {
+		summary := BuildVerificationSummary(SummaryInput{
+			Objectives: []progress.Row{row},
+			Settlements: []invocation.VerificationSettlement{{
+				ProgramID: "ended", ToolCallID: "call-ended",
+				SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p1", CheckID: tc.check,
+				RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "passed", ObjectiveDecision: "verified",
+				ExitCode: intPtr(0), SourceRevision: "rev-1", SourceRootDigest: "root", DisplayName: "gate",
+			}},
+			RunningBindings: []invocation.ProgramObjectiveBinding{{
+				ProgramID: "running", ToolCallID: "call-running", ToolName: "command", RunDisposition: "exact",
+				CheckID: tc.check, Objective: row.Verification.Objective,
+			}},
+			CurrentRevision: "rev-1", CurrentRootDigest: "root", CurrentTurnID: "turn-1",
+		})
+		if len(summary.Attempts) != 2 {
+			t.Fatalf("%s: attempts %+v", name, summary.Attempts)
+		}
+		for _, a := range summary.Attempts {
+			want := tc.decision
+			if a.ExecutionState == api.VerificationExecutionStateRunning {
+				want = ""
+			}
+			if a.RunDisposition != tc.disposition || a.ObjectiveDecision != want {
+				t.Errorf("%s: %s is %q and decides %q, want %q and %q", name, a.ToolCallID, a.RunDisposition, a.ObjectiveDecision, tc.disposition, want)
+			}
+		}
 	}
 }

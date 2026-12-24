@@ -140,13 +140,6 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	if len(finalSummary.Attempts) != 1 || finalSummary.Attempts[0].ExecutionState != "executed" {
 		t.Fatalf("expected 1 executed attempt in verification_summary, got %+v", finalSummary.Attempts)
 	}
-
-	// Re-running settlement idempotently keeps exactly 1 attempt.
-	inserted, err := bindings.RecordVerificationSettlement(t.Context(), settlements[0])
-	testutil.FailErr(t, "idempotent settlement replay", err)
-	if inserted {
-		t.Fatal("replayed authoritative settlement must be a no-op")
-	}
 }
 
 func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {

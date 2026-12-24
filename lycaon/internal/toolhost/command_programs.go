@@ -2,15 +2,18 @@ package toolhost
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sshproxy"
@@ -25,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/query"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
@@ -126,10 +130,21 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		if t.spills != nil {
 			spills = t.spills(spills)
 		}
+		// The program's sqlite3 commands share one call, opened by the first.
+		records := sync.OnceValue(func() *shell.RecordRequests {
+			return tc.Host.RecordRequests.In(recordrelations.WriteContextForegroundSQLite).Begin(tc.Identity.ToolCallID)
+		})
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
-			Natives:         map[string]command.NativeOperation{},
+			SettleInvocation: func(ctx context.Context) error {
+				settled, err := records().End(ctx)
+				if err != nil {
+					return DatabaseStop(shell.Kind(err), err, shell.Result{Records: settled})
+				}
+				return nil
+			},
+			Natives: map[string]command.NativeOperation{},
 			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
 				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 			},
@@ -139,7 +154,9 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				builtinTC := ports.ToolContext
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
 				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
-				release := func() { _ = baseSpills.Close() }
+				release := func() {
+					_ = baseSpills.Close()
+				}
 				builtins := textOwners.Builtins(text)
 				var bound hostenv.NativeBindings
 				if b, ok := ports.Nested.(hostenv.NativeBindings); ok {
@@ -157,6 +174,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
+		// Every sqlite3 of one command shares it: what one read, none may save.
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue
@@ -178,7 +197,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
-							return toolcontract.ProducerResult{}, err
+							return nativeutility.Settle(err, 0, false), err
 						}
 						currentTC = admitted
 						publication.Program.Paths = admittedPaths

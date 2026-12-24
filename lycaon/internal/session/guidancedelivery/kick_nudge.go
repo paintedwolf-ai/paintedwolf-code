@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -177,9 +176,9 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 				subjectObserved = observed
 				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
 				itemRenderCtx.ObservedWorker = &kick.WorkerObservation{Attempt: observed.Attempt, Decision: observed.Decision}
-				if observed.HasNotice {
-					itemRenderCtx.CompletedResult = observed.Notice
-					if handle, _ := observed.Notice["result_handle"].(string); handle != "" && observed.Attempt > 0 && !observed.Facts.DecisionPending && !observed.Facts.Presented {
+				if observed.Notice != nil {
+					itemRenderCtx.CompletedResult = observed.Notice.Vars()
+					if handle := observed.Notice.ResultHandle; handle != "" && observed.Attempt > 0 && !observed.Facts.DecisionPending && !observed.Facts.Presented {
 						notice = &api.WorkerResultRef{JobID: subject, ResultID: handle, Attempt: observed.Attempt}
 					}
 				}
@@ -220,8 +219,8 @@ func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) st
 		return ""
 	}
 	if observed.Facts.OverlayPending() {
-		if handle, _ := observed.Notice["result_handle"].(string); strings.TrimSpace(handle) != "" {
-			return "overlay:" + strings.TrimSpace(handle)
+		if observed.Notice != nil && observed.Notice.ResultHandle != "" {
+			return "overlay:" + observed.Notice.ResultHandle
 		}
 		return "overlay"
 	}
@@ -340,7 +339,13 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
-	rc.PartialWorkers = len(surface.PartialWorkerSummaryJobIDs(msgs))
+	if m.state != nil {
+		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
+			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
+			rc.PartialWorkers = len(names)
+			rc.PartialWorkerNames = names
+		}
+	}
 	if !sess.IsWorkerChild() {
 		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
 		if len(paths) > 0 {

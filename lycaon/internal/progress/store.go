@@ -8,8 +8,9 @@ import (
 
 // AckOutcome reports transaction-scoped worker handle resolution and accounting.
 type AckOutcome struct {
-	AccountedJobIDs []string
-	UnknownHandles  []string
+	AccountedJobIDs     []string
+	UnknownHandles      []string
+	StoppedWithWorkLeft []string
 }
 
 // TxReconciler coordinates durable result accounting inside the progress transaction
@@ -26,10 +27,12 @@ type ApplyOptions struct {
 	TurnID          string
 	Observation     *VerificationObservation
 	CurrentArtifact VerificationArtifact
-	PrincipalID     string
-	RunID           string
-	Basis           PreparedProgressBasis
-	Reconciler      TxReconciler
+	// Run is the run that made the observation, or nil when no program did.
+	Run         *RunEnd
+	PrincipalID string
+	RunID       string
+	Basis       PreparedProgressBasis
+	Reconciler  TxReconciler
 }
 
 // Store persists root-session progress rows and workflow run bindings.

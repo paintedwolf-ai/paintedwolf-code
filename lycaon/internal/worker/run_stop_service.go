@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -29,6 +30,7 @@ type WorkerRunStopSession interface {
 // RunStopService coordinates worker shutdown and unstarted worker withdrawal.
 type RunStopService struct {
 	Queue          WorkerQueue
+	Tasks          WorkerTasks
 	Holds          WorkerRunStopSession
 	Cancellations  WorkerCancellationProjection
 	Reports        ChangeReportDeps
@@ -38,14 +40,14 @@ type RunStopService struct {
 
 // CancelWorkersByRunID cancels and settles every worker in the run.
 func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason string) error {
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
 	}
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Queue.ListByWorkflowRunID(context.WithoutCancel(ctx), runID,
+	tasks, err := s.Tasks.ListByWorkflowRunID(context.WithoutCancel(ctx), runID,
 		api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting)
 	if err != nil {
 		return err
@@ -66,14 +68,14 @@ func (s *RunStopService) CancelWorkersByRunID(ctx context.Context, runID, reason
 
 // SettleWorkerCancellationsByRunID drains exactly the requests committed by the workflow transition.
 func (s *RunStopService) SettleWorkerCancellationsByRunID(ctx context.Context, runID, reason string) error {
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
 	}
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Queue.ListCancellationRequestsByRunID(context.WithoutCancel(ctx), runID)
+	tasks, err := s.Tasks.ListCancellationRequestsByRunID(context.WithoutCancel(ctx), runID)
 	if err != nil {
 		return err
 	}
@@ -90,14 +92,14 @@ func (s *RunStopService) SettleWorkerCancellationsByRunID(ctx context.Context, r
 
 // HoldPendingWorkersByRunID moves pending jobs to held for a workflow run.
 func (s *RunStopService) HoldPendingWorkersByRunID(ctx context.Context, runID, occurrenceID string) error {
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
 	}
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return nil
 	}
-	tasks, err := s.Queue.ListByWorkflowRunID(ctx, runID, api.WorkerStatusPending, api.WorkerStatusHeld)
+	tasks, err := s.Tasks.ListByWorkflowRunID(ctx, runID, api.WorkerStatusPending, api.WorkerStatusHeld)
 	if err != nil {
 		return err
 	}
@@ -170,24 +172,23 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Queue.Get(jobID); ok {
+	if current, ok := s.Tasks.Get(jobID); ok {
 		task = *current
 	}
 	if task.Status.IsTerminal() {
 		return nil
 	}
 	result := hostCancellationResult(settleCtx, task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
+	report := *result.ChangeReport
 	sessionID := strings.TrimSpace(task.ParentSessionID)
 	if s.Cancellations != nil && sessionID != "" {
 		return s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
 			Report:         report,
 			Result:         result,
 		})
@@ -287,7 +288,7 @@ func (r *SQLDecisionResolver) SetOnResolved(fn func(ctx context.Context, expecte
 }
 
 func (r *SQLDecisionResolver) Resolve(ctx context.Context, expected api.WorkerDecisionRequest, message api.Message) error {
-	if r == nil || r.messages == nil || r.queue == nil || r.database == nil || r.database != r.queue.db {
+	if r == nil || r.messages == nil || r.queue == nil || r.database == nil || r.database != r.queue.store.db {
 		return fmt.Errorf("decision resolver not configured")
 	}
 	return r.resolve(ctx, expected, message)
@@ -337,6 +338,11 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 		}
 		if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(current.DecisionID) != "" {
+			if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, current.DecisionID, questionledgers.DecisionAnswered, "", time.Now().UTC()); err != nil {
+				return nil, err
+			}
 		}
 		return []api.Message{message}, nil
 	})

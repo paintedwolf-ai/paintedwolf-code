@@ -2,13 +2,13 @@ package inject
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -90,6 +90,7 @@ type BoardInjectData struct {
 	RootOmittedCount  int
 	WorkersOmitted    int
 	Lines             []BoardLineView
+	ScanCoverageQuery string
 }
 
 const (
@@ -108,6 +109,10 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		lineBudget = boardMultiRootDataBudget
 	}
 	orientLines, _ := packboard.FormatInjectBodyScoped(snap, scope, omitDelegation, now, lineBudget)
+	var scanCoverageQuery string
+	if snap.Scans != nil && snap.Scans.CurrentAssessment != nil && packboard.ScanLimitationCount(snap.Scans.CurrentAssessment.WarningSummary) > 0 {
+		scanCoverageQuery = packboard.ScanCoverageQuery(scannedRootOperand(reader), snap.Scans.CurrentAssessment.AssessmentID)
+	}
 	nowLine := packboard.FormatNowLine(now)
 	lines := make([]BoardLineView, 0, len(orientLines))
 	for i, text := range orientLines {
@@ -149,7 +154,29 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		RootOmittedCount:  rootOmittedCount,
 		WorkersOmitted:    workersOmitted,
 		Lines:             lines,
+		ScanCoverageQuery: scanCoverageQuery,
 	}
+}
+
+// scannedRootOperand is the reader's database operand for the active root,
+// which is the root a board reports scans of. It is empty when the reader may
+// not read that root's scan records.
+func scannedRootOperand(reader prompts.Reader) string {
+	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
+		return ""
+	}
+	facts, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return ""
+	}
+	roots, _ := facts["workspace_roots"].([]map[string]any)
+	for _, row := range roots {
+		if row["is_active"] == true {
+			claim, _ := row["database"].(prompts.DatabaseClaim)
+			return claim.Operand
+		}
+	}
+	return ""
 }
 
 func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootView, int) {
@@ -215,6 +242,7 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		"root_omitted_count":  data.RootOmittedCount,
 		"workers_omitted":     data.WorkersOmitted,
 		"lines":               lines,
+		"scan_coverage_query": data.ScanCoverageQuery,
 	}
 	return prompts.Vars(data.Reader, occurrence)
 }
@@ -281,10 +309,10 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 
 // WorkerLegInjectToMap converts the DTO for pongo2 render.
 func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
-	partial := []string{}
+	var partial []CutList
 	checklistRows, omitted := boundWorkerRows(data.Checklist)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("checklist", omitted))
+		partial = append(partial, CutList{List: CutListChecklist, Shown: len(checklistRows), Omitted: omitted})
 	}
 	checklist := make([]map[string]any, len(checklistRows))
 	for i, item := range checklistRows {
@@ -295,7 +323,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	siblingRows, omitted := boundWorkerRows(data.SiblingNotes)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("peer findings", omitted))
+		partial = append(partial, CutList{List: CutListSiblingNotes, Shown: len(siblingRows), Omitted: omitted})
 	}
 	siblingNotes := make([]map[string]any, len(siblingRows))
 	for i, note := range siblingRows {
@@ -308,7 +336,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	reservedRows, omitted := boundWorkerRows(data.ReservedPaths)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("reserved paths", omitted))
+		partial = append(partial, CutList{List: CutListReservedPaths, Shown: len(reservedRows), Omitted: omitted})
 	}
 	reservedPaths := make([]map[string]any, len(reservedRows))
 	for i, hold := range reservedRows {
@@ -320,23 +348,23 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 	}
 	failedLeaves, omitted := boundWorkerRows(data.FailedLeaves)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("failed leaves", omitted))
+		partial = append(partial, CutList{List: CutListFailedLeaves, Shown: len(failedLeaves), Omitted: omitted})
 	}
 	completionCriteria, omitted := boundWorkerRows(data.CompletionCriteria)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("completion criteria", omitted))
+		partial = append(partial, CutList{List: CutListCompletionCriteria, Shown: len(completionCriteria), Omitted: omitted})
 	}
 	allowedTools, omitted := boundWorkerRows(data.AllowedTools)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("allowed tools", omitted))
+		partial = append(partial, CutList{List: CutListAllowedTools, Shown: len(allowedTools), Omitted: omitted})
 	}
 	scanDigest, omitted := boundWorkerRows(data.ScanDigest)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("scan digest", omitted))
+		partial = append(partial, CutList{List: CutListScanDigest, Shown: len(scanDigest), Omitted: omitted})
 	}
 	layoutTopLevel, omitted := boundWorkerRows(data.LayoutTopLevel)
 	if omitted > 0 {
-		partial = append(partial, workerOmission("layout entries", omitted))
+		partial = append(partial, CutList{List: CutListLayoutTopLevel, Shown: len(layoutTopLevel), Omitted: omitted})
 	}
 	return map[string]any{
 		"review_handle":       data.ReviewHandle,
@@ -359,7 +387,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"sibling_notes":       siblingNotes,
 		"reserved_paths":      reservedPaths,
 		"layout_top_level":    layoutTopLevel,
-		"partial_collections": partial,
+		"partial_collections": cutListRows(partial),
 	}
 }
 
@@ -368,8 +396,4 @@ func boundWorkerRows[T any](rows []T) ([]T, int) {
 		return rows, 0
 	}
 	return rows[:pongoplain.MaxCollectionItems], len(rows) - pongoplain.MaxCollectionItems
-}
-
-func workerOmission(name string, count int) string {
-	return name + " (" + strconv.Itoa(count) + " omitted)"
 }

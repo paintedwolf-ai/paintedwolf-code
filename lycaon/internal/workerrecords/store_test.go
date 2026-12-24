@@ -2,7 +2,6 @@ package workerrecords_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func wantErr(t *testing.T, label string, err, want error) {
@@ -99,36 +99,6 @@ func TestOperationReplayAndMismatch(t *testing.T) {
 	wantErr(t, "missing identity", err, workerrecords.ErrOperationRequired)
 }
 
-// The hook commits with the state: a failing hook leaves nothing behind, and
-// the same operation can then run.
-func TestHookCommitsWithStateOrNothing(t *testing.T) {
-	f := newFixture(t)
-	failing := workerrecords.Op{ID: "op-hook", Hook: func(context.Context, *sql.Tx, any) error { return errors.New("outbox unavailable") }}
-	spec := workerrecords.WorkerSpec{Name: "w", AgentType: "implementer", ScopeMode: "write"}
-	_, err := f.store.CreateWorker(t.Context(), f.coord, failing, spec)
-	if err == nil {
-		t.Fatal("hook failure ignored")
-	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM workers`); n != 0 {
-		t.Fatalf("workers after failed hook = %d", n)
-	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM worker_operations`); n != 0 {
-		t.Fatalf("receipts after failed hook = %d", n)
-	}
-	calls := 0
-	ok := workerrecords.Op{ID: "op-hook", Hook: func(ctx context.Context, tx *sql.Tx, receipt any) error {
-		calls++
-		return outboxHook("worker.created")(ctx, tx, receipt)
-	}}
-	_, err = f.store.CreateWorker(t.Context(), f.coord, ok, spec)
-	testutil.FailErr(t, "create after failure", err)
-	_, err = f.store.CreateWorker(t.Context(), f.coord, ok, spec)
-	testutil.FailErr(t, "replay", err)
-	if calls != 1 || countRows(t, f.db, `SELECT COUNT(*) FROM event_outbox WHERE topic = 'worker.created'`) != 1 {
-		t.Fatalf("hook calls = %d; a replay must not emit again", calls)
-	}
-}
-
 func TestCrossSessionDenial(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
@@ -142,7 +112,7 @@ func TestCrossSessionDenial(t *testing.T) {
 	wantErr(t, "message", err, workerrecords.ErrWorkerNotFound)
 	_, err = f.store.AccountResult(t.Context(), f.other, op("x-account"), "result-1")
 	wantErr(t, "account", err, workerrecords.ErrResultNotFound)
-	_, err = f.store.History(t.Context(), f.other, w.WorkerID, 0, 10)
+	_, err = f.store.Messages.History(t.Context(), f.other, w.WorkerID, 0, 10)
 	wantErr(t, "history", err, workerrecords.ErrWorkerNotFound)
 
 	self, err := f.store.Self(t.Context(), child)
@@ -167,6 +137,28 @@ func TestCrossSessionDenial(t *testing.T) {
 	other := f.createWorker(t, "create-peer", workerrecords.WorkerSpec{Name: "peer"})
 	_, err = f.store.AppendMessage(t.Context(), child, op("c-peer"), other.WorkerID, workerrecords.MessageSpec{Body: "hello peer"})
 	wantErr(t, "addressing a peer", err, workerrecords.ErrWorkerNotFound)
+}
+
+// A round cannot begin on a job that already ended or is being stopped, and the worker can
+// still take another round afterwards.
+func TestNoRoundBeginsOnAnEndedJob(t *testing.T) {
+	f := newFixture(t)
+	w := f.createWorker(t, "create", workerrecords.WorkerSpec{Name: "fixer"})
+	admit := func(jobID string) error {
+		_, err := f.store.AdmitRound(t.Context(), f.coord, op("admit-"+jobID), w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+		return err
+	}
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		f.insertJob(t, string(status), coordSession, "", string(status))
+		wantErr(t, "a round on a "+string(status)+" job", admit(string(status)), workerrecords.ErrJobEnded)
+	}
+	f.insertJob(t, "stopping", coordSession, "", string(api.WorkerStatusHeld))
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET cancel_requested_at = ? WHERE id = 'stopping'`, stamp())
+	testutil.FailErr(t, "request the stop", err)
+	wantErr(t, "a round on a job being stopped", admit("stopping"), workerrecords.ErrJobEnded)
+
+	f.insertJob(t, "next", coordSession, "", string(api.WorkerStatusHeld))
+	testutil.FailErr(t, "admit the next round", admit("next"))
 }
 
 func TestRoundsAdmitOneUnsettledRound(t *testing.T) {

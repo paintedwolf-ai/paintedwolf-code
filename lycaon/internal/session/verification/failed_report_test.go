@@ -8,38 +8,29 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
+func TestCurrentFailedVerificationRowIDsNeedAMatchingSettlement(t *testing.T) {
 	ctx := t.Context()
-	db := testdbfixture.Open(t, "verification.db")
-	testdbseed.InsertSession(t, db, "sess-1", "project")
-	testdbseed.InsertSession(t, db, "sess-other", "project")
-	testdbseed.InsertChildSession(t, db, "sess-child-1", "sess-1")
-	rec := invocation.NewSQLRecorder(db).VerificationBindings()
-
 	now := time.Now().UTC()
 	baseSettlement := func(objID, rcptID string, mutate func(*invocation.VerificationSettlement)) invocation.VerificationSettlement {
 		s := invocation.VerificationSettlement{
-			ProgramID:            "prog-" + objID,
-			TerminalOccurrenceID: "occ-" + objID,
-			SessionID:            "sess-1",
-			RootSessionID:        "sess-1",
-			TurnID:               "turn-1",
-			ObjectiveID:          objID,
-			ToolCallID:           "call-" + objID,
-			ChildReceiptID:       rcptID,
-			RunDisposition:       "exact",
-			ExecutionState:       "executed",
-			ObservedVerdict:      "failed",
-			ObjectiveDecision:    "failed",
-			SourceRevision:       "rev-1",
-			SourceRootDigest:     "root-1",
-			SettledAt:            now,
+			ProgramID:         "prog-" + objID,
+			SessionID:         "sess-1",
+			RootSessionID:     "sess-1",
+			TurnID:            "turn-1",
+			ObjectiveID:       objID,
+			CheckID:           checkOf(objID),
+			ToolCallID:        "call-" + objID,
+			ChildReceiptID:    rcptID,
+			RunDisposition:    "exact",
+			ExecutionState:    "executed",
+			ObservedVerdict:   "failed",
+			ObjectiveDecision: "failed",
+			SourceRevision:    "rev-1",
+			SourceRootDigest:  "root-1",
+			SettledAt:         now,
 		}
 		if mutate != nil {
 			mutate(&s)
@@ -47,7 +38,7 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 		return s
 	}
 
-	fixtures := []invocation.VerificationSettlement{
+	fixtures := settlementReader{
 		baseSettlement("p2", "rcpt-1", nil),
 		baseSettlement("p3", "rcpt-other", func(s *invocation.VerificationSettlement) {
 			s.SessionID, s.RootSessionID = "sess-other", "sess-other"
@@ -72,14 +63,10 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 			s.TurnID = "turn-other"
 		}),
 	}
-	for _, s := range fixtures {
-		_, err := rec.RecordVerificationSettlement(ctx, s)
-		testutil.FailErr(t, "record settlement "+s.ObjectiveID, err)
-	}
 
 	currentRev, currentRoot := "rev-1", "root-1"
 	svc := New(nil, nil, nil, nil)
-	svc.SetSettlementReader(rec)
+	svc.SetSettlementReader(fixtures)
 	svc.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentRoot
 	})
@@ -148,6 +135,12 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 	if revCalls != 0 || settReader.calls != 0 {
 		t.Fatalf("expected 0 revision and settlement reads when no candidate row exists, got revCalls=%d settCalls=%d", revCalls, settReader.calls)
 	}
+}
+
+type settlementReader []invocation.VerificationSettlement
+
+func (r settlementReader) ListVerificationSettlements(context.Context, string) ([]invocation.VerificationSettlement, error) {
+	return r, nil
 }
 
 type failingSettlementReader struct{}

@@ -34,6 +34,8 @@ type PythonExecutionRequest struct {
 	RootPath string
 	RootID   string
 	ToolCtx  tools.ToolContext
+	// ExecutionID is the dispatched command's own.
+	ExecutionID string
 }
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
@@ -48,6 +50,9 @@ type PythonExecutionResponse struct {
 	Stderr                   string
 	StopCode                 policycode.Code
 	StopMsg                  string
+	Untrusted                bool
+	CopyRelations            []string
+	CopyTarget               string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
 }
@@ -148,13 +153,14 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
-		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
-		RootPath: cwd.Root.Path,
-		RootID:   rootID,
-		CWD:      cwd.Abs,
-		Env:      env,
-		Stdin:    streams.Input,
-		ToolCtx:  tc,
+		ExecutionID: request.Invocation.Identity.ExecutionID,
+		ReadOnly:    readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
+		RootPath:    cwd.Root.Path,
+		RootID:      rootID,
+		CWD:         cwd.Abs,
+		Env:         env,
+		Stdin:       streams.Input,
+		ToolCtx:     tc,
 	}
 	if err := configure(&req); err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
@@ -169,6 +175,9 @@ func runManagedPython(
 			Terminal:        toolcontract.ProducerFailed,
 			EffectCertainty: toolcontract.EffectUnknown,
 		}, err
+	}
+	if resp.Untrusted {
+		MarkUntrustedOutput(ctx)
 	}
 	if resp.Stdout != "" && streams.Output != nil {
 		if _, werr := io.WriteString(streams.Output, resp.Stdout); werr != nil {
@@ -204,6 +213,12 @@ func runManagedPython(
 		}
 		if resp.SecretRequestPosition != "" {
 			facts["secret_request_position"] = resp.SecretRequestPosition
+		}
+		if len(resp.CopyRelations) > 0 {
+			facts["database_copy_relations"] = resp.CopyRelations
+		}
+		if resp.CopyTarget != "" {
+			facts["database_copy_target"] = resp.CopyTarget
 		}
 		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
 	}

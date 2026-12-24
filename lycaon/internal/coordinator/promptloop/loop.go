@@ -217,7 +217,7 @@ loop:
 			break
 		}
 		if l.Context.Deps.CommitTurnContext != nil {
-			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID); err != nil {
+			if err := l.Context.Deps.CommitTurnContext(turnCtx, id, assistantMsg.ID, st.takeDeliveredRequest()); err != nil {
 				return nil, err
 			}
 		}

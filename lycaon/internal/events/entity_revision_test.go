@@ -39,7 +39,6 @@ func TestEntityRevisionReachesTheWire(t *testing.T) {
 		},
 		{"progress carries its session revision", api.EventTopicProgress, func() { pub.PublishProgress(ctx, "session-1", 3) }, 3},
 		{"queue carries its draft revision", api.EventTopicQueue, func() { pub.PublishQueue(ctx, "session-1", 4) }, 4},
-		{"findings carries its session revision", api.EventTopicFindings, func() { pub.PublishFindings(ctx, "session-1", 5) }, 5},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

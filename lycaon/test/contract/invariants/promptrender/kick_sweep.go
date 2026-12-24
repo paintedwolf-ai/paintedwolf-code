@@ -7,14 +7,21 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -400,7 +407,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_sample":             []string{"read#99"},
 		"pinned_body_chars":            512,
 		"retained_document":            true,
-		"changes":                      []map[string]any{{"kind": "added", "label": "a", "variable": "a"}, {"kind": "removed", "label": "b", "variable": "b"}, {"kind": "renamed", "old_label": "old-c", "old_variable": "old_c", "label": "c", "variable": "c"}},
+		"changes":                      []map[string]any{{"kind": "added", "label": "a", "variable": "a"}, {"kind": "removed", "label": "b", "variable": "b", "unbound_variable": "b"}, {"kind": "renamed", "old_label": "old-c", "old_variable": "old_c", "label": "c", "variable": "c", "unbound_variable": "old_c"}},
 		"changes_omitted":              1,
 		"primary_changed":              true,
 		"new_primary":                  map[string]any{"label": "a", "variable": "a"},
@@ -426,7 +433,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"scan_findings_count":          3,
 		"worker":                       "impl-1",
 		"producer":                     "scout-1",
-		"producer_state":               "closed",
 		"notice_kind":                  "quiet",
 		"round_ordinal":                2,
 		"workflow_work_id":             "work-1",
@@ -435,7 +441,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tokens":                       4200,
 		"spend_under_cent":             true,
 		"latest_message_seq":           4,
-		"worker_result":                map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
+		"worker_result":                map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1},
 		"worker_digest":                "2 files updated",
 		"evidence_digest":              "[read#1] a.go:1",
 		"last_worker_decision_request": map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},
@@ -465,7 +471,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"new_primary":              map[string]any{"label": "b", "variable": "b"},
 		"pending_overlays":         2,
 		"batch_phase":              "closed",
-		"producer_state":           "rejected",
 		"notice_kind":              "progress",
 		"in_flight":                "queued",
 		"spend_under_cent":         false,
@@ -483,7 +488,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"pending_overlays":       0,
 		"partial_workers":        2,
 		"in_flight":              "model_call",
-		"producer_state":         "pending",
 	}
 	extraD := map[string]any{
 		"pending_overlays": 0,
@@ -495,6 +499,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"document_issues":  []map[string]any{{"message": "bad citation", "offenders": []string{"ungrounded-ref"}}},
 		"offenders_sample": []string{"ungrounded-ref"},
 		"repair_targets":   []map[string]any{{"claim": "c1", "web_link": true}, {"claim": "c2", "web_link": false}},
+	}
+	if kick == "coordinator-worker-prerequisite-blocked" {
+		return prerequisiteBlockedKickEnvelopes()
 	}
 	if kick == "coordinator-roots-changed" {
 		protected := maps.Clone(extraA)
@@ -513,7 +520,75 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	return append(out, extraA, extraB, extraC, extraD, extraE)
 }
 
-func phaseKickVariants() []map[string]any {
+// prerequisiteBlockedKickEnvelopes produces every prerequisite-blocked
+// envelope through the real coordinatorcontrol.Workers.PrerequisiteBlocked
+// producer across the closed worker.BlockedPrerequisiteReason set.
+func prerequisiteBlockedKickEnvelopes() []map[string]any {
+	reasons := []worker.BlockedPrerequisiteReason{
+		worker.BlockedPrerequisiteFailed,
+		worker.BlockedPrerequisiteClosed,
+		worker.BlockedPrerequisiteRejected,
+		worker.BlockedPrerequisiteShelved,
+	}
+	nameVariants := []map[string]string{
+		{"consumer-job": "impl-1", "producer-job": "scout-1"},
+		{},
+	}
+	var out []map[string]any
+	for _, names := range nameVariants {
+		for _, reason := range reasons {
+			var captured anchor.Envelope
+			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+				LoopWakeDeps: func() loopwake.LoopDeps {
+					return loopwake.LoopDeps{
+						GetSession: func(_ context.Context, sessionID string) (*api.Session, error) {
+							return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
+						},
+						IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+						Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+						ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+							return workeroutcomes.ParentReading{Known: true}, nil
+						},
+						QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
+							captured = env
+						},
+					}
+				},
+			})
+			w := &coordinatorcontrol.Workers{
+				Runtime: rt,
+				Names: func(_ context.Context, jobID string) (string, bool, error) {
+					name, ok := names[jobID]
+					return name, ok, nil
+				},
+			}
+			w.PrerequisiteBlocked(context.Background(), "coord", "consumer-job", "producer-job", string(reason))
+			if len(captured.Vars) == 0 {
+				panic("PrerequisiteBlocked emitted no envelope for reason " + string(reason))
+			}
+			out = append(out, captured.Vars)
+		}
+	}
+	return out
+}
+
+// workflowEvidenceDigest is the evidence digest the host stamps for a review
+// run, rendered by its producer from a completed scan with findings.
+func workflowEvidenceDigest(ctx context.Context) string {
+	return scan.WorkflowEvidenceDigest(runScanStub{scans: []api.CodeScan{{
+		ID: "0b9e4c1a-5d2f-4e8a-9c3b-7f6d1e2a4b58", Status: api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2,
+	}}})(ctx, "run-1")
+}
+
+// runScanStub serves a workflow run's scans to the digest producer.
+type runScanStub struct{ scans []api.CodeScan }
+
+func (s runScanStub) ListByWorkflowRunID(context.Context, string) ([]api.CodeScan, error) {
+	return s.scans, nil
+}
+
+func phaseKickVariants(ctx context.Context) []map[string]any {
 	return []map[string]any{
 		{
 			"options_criterion":        "Minimize blast radius",
@@ -526,7 +601,7 @@ func phaseKickVariants() []map[string]any {
 				"survey_claims":     map[string]any{"threat_model": "Untrusted HTTP input", "claims": "- claim-1: validated"},
 				"survey_challenged": map[string]any{"challenges": "- claim-1: survives"},
 			},
-			"evidence_digest": "[read#1] main.go:1",
+			"evidence_digest": workflowEvidenceDigest(ctx),
 			"obligations":     map[string]any{"scan": map[string]any{"findings_count": 2, "error": "partial"}},
 		},
 		{

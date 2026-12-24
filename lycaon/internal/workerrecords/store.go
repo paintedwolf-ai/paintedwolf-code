@@ -29,6 +29,7 @@ const (
 	RoleCoordinator Role = "coordinator"
 	RoleWorker      Role = "worker"
 	RolePerson      Role = "person"
+	RoleHost        Role = "host"
 )
 
 func (r Role) valid() bool {
@@ -52,11 +53,9 @@ type Actor struct {
 	PrincipalID string
 }
 
-// Op identifies one mutation. Hook runs inside the transaction after the
-// state change, so its writes commit or roll back with it.
+// Op identifies one mutation.
 type Op struct {
-	ID   string
-	Hook func(ctx context.Context, tx *sql.Tx, receipt any) error
+	ID string
 }
 
 var (
@@ -71,6 +70,7 @@ var (
 	ErrInvalidName         = errors.New("worker name must be 1 to 64 characters without surrounding space")
 	ErrInvalidAgent        = errors.New("worker agent required")
 	ErrInvalidScope        = errors.New("worker scope mode must be read or write")
+	ErrInvalidResultsAhead = errors.New("results_ahead must be zero or greater")
 	ErrBindingTaken        = errors.New("workflow work already bound to another worker")
 	ErrBindingInvalid      = errors.New("binding belongs to another session")
 	ErrWorkerClosed        = errors.New("worker is closed")
@@ -78,9 +78,12 @@ var (
 	ErrRoundNotFound       = errors.New("round not found")
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
 	ErrJobBinding          = errors.New("job belongs to another worker")
+	ErrJobEnded            = errors.New("the worker's job was stopped before its round began")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
+	ErrMessageTooLarge     = errors.New("message exceeds size limit")
 	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")
-	ErrPageStale           = errors.New("delivery page is not the outstanding page")
+	ErrMessageNotFound     = errors.New("message not found")
+	ErrNotRecipient        = errors.New("reader session is not the message recipient")
 	ErrNoRunningRound      = errors.New("worker has no running round to instruct")
 	ErrInvalidProfile      = errors.New("worker agent and scope mode must both be set")
 	ErrResultNotFound      = errors.New("result not found")
@@ -97,7 +100,12 @@ var (
 
 // Store reads and writes worker records.
 type Store struct {
-	handle     db.Handle
+	// Messages holds each side's delivery state and the stored history.
+	Messages *Messages
+
+	handle db.Handle
+	// tx is set on a store bound by Within; its caller commits.
+	tx         *sql.Tx
 	q          *db.Queries
 	now        func() time.Time
 	frameCache *roundFrameCache
@@ -105,12 +113,30 @@ type Store struct {
 
 // New returns a store over handle.
 func New(handle db.Handle) *Store {
+	q := db.New(handle)
+	now := func() time.Time { return time.Now().UTC() }
 	return &Store{
+		Messages:   &Messages{handle: handle, q: q, now: now},
 		handle:     handle,
-		q:          db.New(handle),
-		now:        func() time.Time { return time.Now().UTC() },
+		q:          q,
+		now:        now,
 		frameCache: newRoundFrameCache(MaxCachedRoundFrames),
 	}
+}
+
+// Within returns the store bound to tx, so several operations and the caller's
+// own writes take effect together. The caller commits. The bound store carries
+// no Messages.
+func (s *Store) Within(tx *sql.Tx) *Store {
+	return &Store{handle: s.handle, tx: tx, q: s.q.WithTx(tx), now: s.now, frameCache: newRoundFrameCache(MaxCachedRoundFrames)}
+}
+
+// transact runs fn in the bound transaction, or in one of its own.
+func (s *Store) transact(ctx context.Context, fn func(q *db.Queries, tx *sql.Tx) error) error {
+	if s.tx != nil {
+		return fn(s.q, s.tx)
+	}
+	return db.InTx(ctx, s.handle, s.q, nil, fn)
 }
 
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }
@@ -123,7 +149,7 @@ func (a Actor) check() error {
 }
 
 // run executes fn once per operation identity. A replay with the same kind
-// and request returns the stored receipt without running fn or the hook.
+// and request returns the stored receipt without running fn.
 func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, request any, fn func(q *db.Queries, tx *sql.Tx) (R, error)) (R, error) {
 	var zero R
 	if err := actor.check(); err != nil {
@@ -136,49 +162,46 @@ func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, 
 	if err != nil {
 		return zero, err
 	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return zero, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
-	prior, err := q.GetWorkerOperation(ctx, op.ID)
-	switch {
-	case err == nil:
-		if prior.Kind != kind || prior.RequestDigest != digest || prior.SessionID != actor.SessionID {
-			return zero, ErrOperationConflict
+	var receipt R
+	err = s.transact(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		replayed, err := replay(ctx, q, actor, op, kind, digest, &receipt)
+		if err != nil || replayed {
+			return err
 		}
-		var receipt R
-		if err := json.Unmarshal([]byte(prior.ReceiptJson), &receipt); err != nil {
-			return zero, fmt.Errorf("decode receipt %s: %w", op.ID, err)
+		if receipt, err = fn(q, tx); err != nil {
+			return err
 		}
-		return receipt, nil
-	case !db.IsNoRows(err):
-		return zero, err
-	}
-	receipt, err := fn(q, tx)
-	if err != nil {
-		return zero, err
-	}
-	raw, err := json.Marshal(receipt)
-	if err != nil {
-		return zero, err
-	}
-	if err := q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
-		OperationID: op.ID, SessionID: actor.SessionID, Kind: kind, RequestDigest: digest,
-		ReceiptJson: string(raw), CreatedAt: s.stamp(),
-	}); err != nil {
-		return zero, err
-	}
-	if op.Hook != nil {
-		if err := op.Hook(ctx, tx, receipt); err != nil {
-			return zero, err
+		raw, err := json.Marshal(receipt)
+		if err != nil {
+			return err
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		return q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
+			OperationID: op.ID, SessionID: actor.SessionID, Kind: kind, RequestDigest: digest,
+			ReceiptJson: string(raw), CreatedAt: s.stamp(),
+		})
+	})
+	if err != nil {
 		return zero, err
 	}
 	return receipt, nil
+}
+
+// replay loads the receipt this operation identity already recorded.
+func replay(ctx context.Context, q *db.Queries, actor Actor, op Op, kind, digest string, receipt any) (bool, error) {
+	prior, err := q.GetWorkerOperation(ctx, op.ID)
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if prior.Kind != kind || prior.RequestDigest != digest || prior.SessionID != actor.SessionID {
+		return false, ErrOperationConflict
+	}
+	if err := json.Unmarshal([]byte(prior.ReceiptJson), receipt); err != nil {
+		return false, fmt.Errorf("decode receipt %s: %w", op.ID, err)
+	}
+	return true, nil
 }
 
 func requestDigest(kind string, actor Actor, request any) (string, error) {
@@ -203,6 +226,14 @@ const (
 	sideCoordinator
 	sideWorker
 )
+
+// recipient is the role that messages to this side are addressed to.
+func (s side) recipient() Role {
+	if s == sideCoordinator {
+		return RoleCoordinator
+	}
+	return RoleWorker
+}
 
 func actorSide(w db.Workers, actor Actor) side {
 	switch {

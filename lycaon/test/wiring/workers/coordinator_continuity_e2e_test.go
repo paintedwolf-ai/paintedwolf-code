@@ -350,14 +350,15 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 
 	client := &continuityReplayClient{
 		workerFn: func(ctx context.Context, jobID string, req modelcall.CompletionRequest) modelcall.Completion {
-			task, ok := h.Workers.Queue.Get(jobID)
+			task, ok := h.Workers.Tasks.Get(jobID)
 			if !ok || task == nil {
 				return modelcall.Completion{Content: "Done."}
 			}
 			wName := strings.TrimSpace(task.WorkerName)
-			// Hold only the final designated runnable worker (w6) until the parent's first
-			// all_workers_idle lease is armed, cancellation-aware so teardown never hangs.
-			if task.Round == 1 && wName == "w6" {
+			// A result that settles while the parent is still starting workers refuses its
+			// next start, so every runnable worker holds until the parent's first
+			// all_workers_idle lease is armed. Cancellation ends the hold at teardown.
+			if task.Round == 1 && wName != "w7" {
 				select {
 				case <-firstLeaseArmed:
 				case <-ctx.Done():
@@ -391,7 +392,8 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 			}
 			mu.Unlock()
 			_ = req
-			status := "partial"
+			// A blocked round waits for the coordinator; a partial one carries on by itself.
+			status := "blocked"
 			if wName == "w1" || task.Round >= 2 {
 				status = "complete"
 			}
@@ -423,14 +425,14 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	testutil.FailErr(t, "initial prompt", err)
 
 	// Wait until parent's first all_workers_idle lease is armed and w7 is parked,
-	// BEFORE releasing the last runnable round-1 publication (w6).
+	// BEFORE releasing the runnable round-1 workers.
 	var firstLease await.Lease
 	testutil.WaitFor(t, "first parent all_workers_idle lease armed while w7 parked", func() bool {
 		lease, ok, leaseErr := awaitStore.ForSession(ctx, sess.ID)
 		if leaseErr != nil || !ok || len(lease.Conditions) == 0 || lease.Conditions[0].Kind != "all_workers_idle" {
 			return false
 		}
-		tasks, listErr := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
+		tasks, listErr := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 		if listErr != nil || len(tasks) < 7 {
 			return false
 		}
@@ -446,7 +448,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 
 	var w7Task *api.WorkerTask
 	testutil.WaitFor(t, "six round-1 workers finished after first lease armed while w7 parked", func() bool {
-		tasks, listErr := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
+		tasks, listErr := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 		if listErr != nil || len(tasks) < 7 {
 			return false
 		}
@@ -463,7 +465,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		}
 		return done == 6 && w7Task != nil
 	})
-	// First lease must STILL be armed after the last runnable publication (w6) while w7 is parked.
+	// First lease must STILL be armed after the last runnable publication while w7 is parked.
 	stillArmed, hasFirstLease, err := awaitStore.ForSession(ctx, sess.ID)
 	testutil.FailErr(t, "recheck first parent wait lease", err)
 	if !hasFirstLease || stillArmed.ID != firstLease.ID {
@@ -507,7 +509,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	// Wait for w6 round 2 to park on its running read and verify 5 distinct round-2 operations.
 	var w6Task *api.WorkerTask
 	testutil.WaitFor(t, "five round-2 follow-ups with w6 parked", func() bool {
-		tasks, listErr := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
+		tasks, listErr := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID)
 		if listErr != nil {
 			return false
 		}
@@ -528,7 +530,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 
 	if idleLeaseSettledEarly {
 		// Confirm w7 was STILL parked when early draft rejection and restored instruct_worker ran.
-		w7Now, ok := h.Workers.Queue.Get(w7Task.ID)
+		w7Now, ok := h.Workers.Tasks.Get(w7Task.ID)
 		if !ok || w7Now == nil || w7Now.Status != api.WorkerStatusWaiting {
 			t.Fatalf("expected w7 to still be parked after the early idle-lease settlement, got %+v", w7Now)
 		}
@@ -544,7 +546,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		curSess, sErr := sessionstore.NewSQL(h.DB).Sessions.Get(ctx, sess.ID)
 		_, hasLease, lErr := awaitStore.ForSession(ctx, sess.ID)
 		pendingResumes, rErr := pendingSessionResumes(ctx, awaitStore, sess.ID)
-		pending, pErr := h.Workers.Queue.ListPendingOutcomes(ctx)
+		pending, pErr := h.Workers.Tasks.ListPendingOutcomes(ctx)
 		statusStr := ""
 		if curSess != nil {
 			statusStr = string(curSess.Status)
@@ -630,7 +632,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 
 func assertFiveDistinctRound2Operations(t *testing.T, ctx context.Context, h *wiring.Harness, projectID, sessID string) {
 	t.Helper()
-	tasks, err := h.Workers.Queue.ListBySession(ctx, projectID, sessID)
+	tasks, err := h.Workers.Tasks.ListBySession(ctx, projectID, sessID)
 	testutil.FailErr(t, "list tasks for round-2 op check", err)
 	r1Child := map[string]string{}
 	for _, tk := range tasks {
@@ -662,18 +664,18 @@ func assertFiveDistinctRound2Operations(t *testing.T, ctx context.Context, h *wi
 		t.Fatalf("round-2 follow-up workers = %d, want exact w2-w6", len(r2Jobs))
 	}
 	rows, err := h.DB.QueryContext(ctx,
-		`SELECT operation_id, receipt_json FROM worker_operations WHERE kind = 'start_round' AND session_id = ?`,
+		`SELECT operation_id, receipt_json FROM worker_operations WHERE kind = 'admit_round' AND session_id = ?`,
 		sessID,
 	)
-	testutil.FailErr(t, "query start_round operations", err)
+	testutil.FailErr(t, "query admit_round operations", err)
 	defer rows.Close()
 	matchedJobs := map[string]string{}
 	seenOps := map[string]bool{}
 	for rows.Next() {
 		var opID, raw string
 		testutil.FailErr(t, "scan worker_operation", rows.Scan(&opID, &raw))
-		var rec workerrecords.RoundStartReceipt
-		testutil.FailErr(t, "unmarshal RoundStartReceipt", json.Unmarshal([]byte(raw), &rec))
+		var rec workerrecords.RoundReceipt
+		testutil.FailErr(t, "unmarshal RoundReceipt", json.Unmarshal([]byte(raw), &rec))
 		if rec.Ordinal != 2 {
 			continue
 		}
@@ -686,7 +688,7 @@ func assertFiveDistinctRound2Operations(t *testing.T, ctx context.Context, h *wi
 	testutil.FailErr(t, "iterate worker_operations", rows.Err())
 	for name, tk := range r2Jobs {
 		if matchedJobs[tk.ID] == "" {
-			t.Fatalf("round-2 worker %s job %s has no persisted RoundStartReceipt", name, tk.ID)
+			t.Fatalf("round-2 worker %s job %s has no persisted RoundReceipt", name, tk.ID)
 		}
 	}
 }

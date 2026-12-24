@@ -87,6 +87,7 @@ func TestSourceEvidenceCloseoutAllowsExplicitUnverifiedAfterBoundedAttempts(t *t
 }
 
 type sourceEvidenceWorkerQueue struct {
+	unboundWorkerTasks
 	task *api.WorkerTask
 }
 
@@ -128,7 +129,7 @@ func workerSourceEvidenceCloseoutHarness(t *testing.T) (*Host, *api.Session, *ap
 		Status: api.WorkerStatusRunning, MergeStatus: api.WorkerMergeStatusPending,
 		Scope: &scope, WorkspaceBaselinePath: raw,
 	}
-	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil)
+	mgr.SetWorkerQueue(sourceEvidenceWorkerQueue{task: task}, nil, nil, nil)
 	return mgr, child, task, nil
 }
 
@@ -169,7 +170,9 @@ func TestWorkerDecisionPauseAllowsHandoff(t *testing.T) {
 	}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: task.ID, Child: child.ID})
 	mgr.SetDecisionStore(decisions)
-	testutil.FailErr(t, "record worker decision", decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}))
+	if _, putErr := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: task.ID, Question: "Choose the contract", Options: []string{"A", "B"}}); putErr != nil {
+		testutil.FailErr(t, "record worker decision", putErr)
+	}
 	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, child, history, "Waiting for a decision", guidance.CloseoutDraft{}, "", true, []string{"request_decision"}, true)
 	if blocked || reject != nil {
 		t.Fatalf("accepted decision forced worker closeout: blocked=%v reject=%v", blocked, reject)
