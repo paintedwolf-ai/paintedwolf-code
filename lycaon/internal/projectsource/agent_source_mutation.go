@@ -32,8 +32,17 @@ func (m *agentSourceMutation) ID() string { return m.row.ID }
 
 // PrepareEffect records intent before the caller applies the file change.
 func (s *SourceMutationService) PrepareEffect(ctx context.Context, effect sourceeffect.Plan) (sourceeffect.Pending, error) {
+	if s != nil && effect.Record.ProjectID != "" {
+		if err := s.settleStoppedMoves(ctx, effect.Record.ProjectID); err != nil {
+			return nil, err
+		}
+	}
 	pending, err := s.prepareAgentEffect(ctx, effect)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireSettledPaths(ctx, pending.row.ID, pending.row.ProjectID, pending.row.Plan.ledgerInputs(pending.row.ID)); err != nil {
+		pending.release()
 		return nil, err
 	}
 	if err := s.Journal.insert(ctx, pending.row); err != nil {

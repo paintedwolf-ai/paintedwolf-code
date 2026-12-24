@@ -3,6 +3,7 @@ package projectsource
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,6 +29,21 @@ func (e *UnsavedTextError) Error() string {
 
 func (e *UnsavedTextError) Unwrap() error { return ErrSourceExists }
 
+// admitMove runs where the operation holds its paths and nothing has changed
+// yet, for the first request and for each repetition.
+func (s *SourceMutationService) admitMove(ctx context.Context, row *sourceMutationRow) error {
+	records := row.Plan.ledgerInputs(row.ID)
+	if err := s.requireSettledPaths(ctx, row.ID, row.ProjectID, records); err != nil {
+		return err
+	}
+	for _, record := range records {
+		if err := s.CheckMove(ctx, record, row.Plan.RootPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // CheckMove refuses a move onto unsaved text. root is the folder on disk that
 // the record's destination is relative to.
 func (s *SourceMutationService) CheckMove(ctx context.Context, record sourceledger.RecordInput, root string) error {
@@ -50,30 +66,105 @@ func (s *SourceMutationService) CheckMove(ctx context.Context, record sourceledg
 // UnsettledOperation names an operation that moves, removes or restores the
 // path, or a folder above it, and has not been recorded. Empty means none.
 func (s *SourceMutationService) UnsettledOperation(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (string, error) {
-	if s.Journal.db == nil {
-		return "", nil
+	rows, err := s.unsettledMoves(ctx, projectID)
+	for _, row := range rows {
+		if row.Plan.movesEntry(branch, rootID, path) {
+			return row.ID, nil
+		}
 	}
-	rows, err := s.Journal.db.QueryContext(ctx, `SELECT id, plan_json FROM source_mutations WHERE project_id=?
- AND (status IN (?,?) OR status=? AND COALESCE(json_extract(plan_json,'$.hold_started'),0)=1) ORDER BY created_at, id`,
+	return "", err
+}
+
+// unsettledMoves lists the operations that move an entry and are not recorded,
+// oldest first. A failed one counts while it holds the entry.
+func (s *SourceMutationService) unsettledMoves(ctx context.Context, projectID string) ([]*sourceMutationRow, error) {
+	if s.Journal.db == nil {
+		return nil, nil
+	}
+	rows, err := s.Journal.db.QueryContext(ctx, `SELECT id, status, plan_json FROM source_mutations WHERE project_id=?
+ AND (status IN (?,?) OR status=? AND COALESCE(json_extract(plan_json,'$.hold_started'),0)=1) ORDER BY rowid`,
 		projectID, SourceMutationPrepared, SourceMutationFileApplied, SourceMutationFailed)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	var out []*sourceMutationRow
 	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			return "", err
+		var raw string
+		row := &sourceMutationRow{ProjectID: projectID}
+		if err := rows.Scan(&row.ID, &row.Status, &raw); err != nil {
+			return nil, err
 		}
-		var plan sourceMutationPlan
-		if err := json.Unmarshal([]byte(raw), &plan); err != nil {
-			return "", fmt.Errorf("decode source mutation %s: %w", id, err)
+		if err := json.Unmarshal([]byte(raw), &row.Plan); err != nil {
+			return nil, fmt.Errorf("decode source mutation %s: %w", row.ID, err)
 		}
-		if plan.movesEntry(branch, rootID, path) {
-			return id, nil
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// settleStoppedMoves records the moves that changed the disk and then stopped,
+// so a further move starts from recorded places. An operation that still runs
+// holds its paths and is left to finish.
+func (s *SourceMutationService) settleStoppedMoves(ctx context.Context, projectID string) error {
+	rows, err := s.unsettledMoves(ctx, projectID)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	memory, err := newSourceOperationMemory()
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if !row.Status.IsInFlight() || !row.Plan.moves() {
+			continue
+		}
+		release, err := s.Paths.reserveSourcePlan(row.Plan)
+		if errors.Is(err, ErrSourceBusy) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		release()
+		if err := s.recoverOne(ctx, row, memory); err != nil {
+			return fmt.Errorf("finish the earlier file operation %s: %w", row.ID, err)
 		}
 	}
-	return "", rows.Err()
+	return nil
+}
+
+// requireSettledPaths refuses an operation on paths that an earlier one still
+// moves.
+func (s *SourceMutationService) requireSettledPaths(ctx context.Context, operationID, projectID string, records []sourceledger.RecordInput) error {
+	rows, err := s.unsettledMoves(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ID == operationID {
+			continue
+		}
+		for _, in := range records {
+			from := in.FromRootID
+			if from == "" {
+				from = in.RootID
+			}
+			if row.Plan.movesEntry(in.BranchID, in.RootID, in.Path) || in.FromPath != "" && row.Plan.movesEntry(in.BranchID, from, in.FromPath) {
+				return ErrSourceBusy
+			}
+		}
+	}
+	return nil
+}
+
+func (p *sourceMutationPlan) moves() bool {
+	for _, in := range p.ledgerInputs("") {
+		if in.Op == api.SourceChangeOpRename || in.Op == api.SourceChangeOpDelete {
+			return true
+		}
+	}
+	return p.Kind == sourcePlanRestore
 }
 
 // movesEntry reports whether the operation takes the path away from its place
