@@ -10,6 +10,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+import verification_plan
 from verification_lifecycle import comparison, provenance
 from verification_tests import support
 
@@ -185,8 +186,8 @@ class ComparisonExecutionTests(support.BatchFixture):
         # 9. Platform change invalidates reuse (verified directly on the sealed provenance).
         fake_platform = {"platform": "other-os", "system": "OtherOS", "architecture": "riscv64", "glibc": None}
         with (patch.object(provenance, "platform_identity", return_value=fake_platform),
-              patch.object(comparison, "catalog", return_value=self.catalog),
-              patch.object(provenance, "catalog", return_value=self.catalog)):
+              patch.object(verification_plan, "CATALOG", self.scripts / "verification-plan.json"),
+              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon")):
             code, payload = comparison.compare_receipt(
                 self.repo, ["--compare", ref, "test:digest", "--", "./good"],
                 environment=self.env, binary=str(self.repo / "task"),
@@ -312,8 +313,8 @@ class ComparisonExecutionTests(support.BatchFixture):
 
         # Missing required tool returns 2 (unverified) rather than matching None == None.
         with (patch.object(provenance.shutil, "which", return_value=None),
-              patch.object(comparison, "catalog", return_value=self.catalog),
-              patch.object(provenance, "catalog", return_value=self.catalog)):
+              patch.object(verification_plan, "CATALOG", self.scripts / "verification-plan.json"),
+              patch.object(verification_plan, "GO_MODULE", self.repo / "lycaon")):
             with self.assertRaises(comparison.ComparisonUnverified):
                 comparison.compare_receipt(
                     self.repo, ["--compare", ref, "test:digest", "--", "./good"],
