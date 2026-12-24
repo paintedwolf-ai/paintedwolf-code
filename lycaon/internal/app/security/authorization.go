@@ -41,13 +41,13 @@ func (b *Runtime) BuildAuthorization(moduleRoot string, profiles []sandbox.ToolP
 		}
 		return out
 	}
-	sealer.SpawnAllowlist = func(ctx context.Context, sess *api.Session) []string {
+	sealer.SpawnAllowlist = func(ctx context.Context, sess *api.Session) ([]string, error) {
 		if b.spawnAgents != nil && sess != nil {
-			if roster := b.spawnAgents(ctx, sess.ID); len(roster) > 0 {
-				return roster
+			if roster, err := b.spawnAgents(ctx, sess.ID); err != nil || len(roster) > 0 {
+				return roster, err
 			}
 		}
-		return spawn.AmbientAllowedAgents()
+		return spawn.AmbientAllowedAgents(), nil
 	}
 	return nil
 }
@@ -56,6 +56,6 @@ func (b *Runtime) BindMCPInventory(providers MCPProviders) {
 		return authzcontext.MCPInventory{ProviderIDs: providers.EnabledProviderIDs()}
 	}
 }
-func (b *Runtime) BindSpawnAgents(source func(context.Context, string) []string) {
+func (b *Runtime) BindSpawnAgents(source func(context.Context, string) ([]string, error)) {
 	b.spawnAgents = source
 }

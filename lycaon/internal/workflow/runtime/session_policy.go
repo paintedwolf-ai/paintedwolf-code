@@ -73,6 +73,21 @@ func (m *SessionPolicy) AssertSessionRunnable(ctx context.Context, sessionID str
 	return m.AssertRunnable(ctx, active.ID)
 }
 
+// AllowedAgents returns the workflow roster, including contributed agents for ambient runs.
+func (m *SessionPolicy) AllowedAgents(ctx context.Context, sessionID string) ([]string, error) {
+	active, manifest, err := m.activeManifest(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if active == nil {
+		return spawn.AmbientAllowedAgents(), nil
+	}
+	if len(manifest.AllowedAgents) == 0 {
+		return nil, nil
+	}
+	return m.RosterFor(active, manifest), nil
+}
+
 // RosterFor supplies the task roster shared by dispatch and prompt assembly.
 func (m *SessionPolicy) RosterFor(active *api.WorkflowRun, manifest workflowdef.Manifest) []string {
 	declared := append([]string(nil), manifest.AllowedAgents...)

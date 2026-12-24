@@ -33,7 +33,7 @@ type Sealer struct {
 	MCPInventory    func(ctx context.Context) MCPInventory
 	ToolAccess      func(ctx context.Context, sess *api.Session) (sandbox.ToolAccess, error)
 	RegisteredTools func() []string
-	SpawnAllowlist  func(ctx context.Context, sess *api.Session) []string
+	SpawnAllowlist  func(ctx context.Context, sess *api.Session) ([]string, error)
 }
 
 // Seal assembles and appends the effective grant set when config_hash drifted.
@@ -54,6 +54,10 @@ func (s *Sealer) Seal(ctx context.Context, sess *api.Session, profileID, workerJ
 	if err != nil {
 		return fmt.Errorf("%w: tool access: %w", authzledger.ErrSealFailed, err)
 	}
+	spawnAllowlist, err := s.spawnAllowlist(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("%w: spawn roster: %w", authzledger.ErrSealFailed, err)
+	}
 	perms := ApprovalConfigForSession(s.Perms, sess)
 	mcpInv := s.mcpInventory(ctx)
 	mcpInv.Tools = MCPToolsFromProfile(profile)
@@ -65,7 +69,7 @@ func (s *Sealer) Seal(ctx context.Context, sess *api.Session, profileID, workerJ
 		ChatGrants:     s.chatGrants(sess.ID),
 		WorkerJobID:    workerJobID,
 		MCPInventory:   mcpInv,
-		SpawnAllowlist: s.spawnAllowlist(ctx, sess),
+		SpawnAllowlist: spawnAllowlist,
 	}
 	c := Assemble(in)
 	latest, err := s.Store.LatestContext(ctx, sess.ID)
@@ -124,9 +128,9 @@ func (s *Sealer) mcpInventory(ctx context.Context) MCPInventory {
 	return s.MCPInventory(ctx)
 }
 
-func (s *Sealer) spawnAllowlist(ctx context.Context, sess *api.Session) []string {
+func (s *Sealer) spawnAllowlist(ctx context.Context, sess *api.Session) ([]string, error) {
 	if s == nil || s.SpawnAllowlist == nil {
-		return spawn.AmbientAllowedAgents()
+		return spawn.AmbientAllowedAgents(), nil
 	}
 	return s.SpawnAllowlist(ctx, sess)
 }

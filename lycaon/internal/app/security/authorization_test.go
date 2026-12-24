@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -28,11 +29,12 @@ func TestAuthorizationRuntimeSealsActualToolAndSpawnInventoryAndDetectsDrift(t *
 	testutil.FailErr(t, "load authorization chat", err)
 	runtime := &Runtime{database: database}
 	roster := []string{"implementer"}
-	runtime.BindSpawnAgents(func(_ context.Context, id string) []string {
+	var rosterErr error
+	runtime.BindSpawnAgents(func(_ context.Context, id string) ([]string, error) {
 		if id != sess.ID {
 			t.Fatalf("spawn roster asked for another chat:%q", id)
 		}
-		return roster
+		return roster, rosterErr
 	})
 	err = runtime.BuildAuthorization("", []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"read": true}, DenyTools: []string{"blocked_*"}}}, nil, func() hitl.ApprovalGate { return nil }, func() []tools.ToolMeta {
 		return []tools.ToolMeta{{Name: "read"}, {Name: "mcp_fixture_query"}, {Name: "blocked_write"}}
@@ -44,6 +46,10 @@ func TestAuthorizationRuntimeSealsActualToolAndSpawnInventoryAndDetectsDrift(t *
 	}
 	roster = []string{"implementer", "reviewer"}
 	testutil.FailErr(t, "seal changed spawn inventory", runtime.Authority.Sealer.Seal(t.Context(), sess, "fixture", ""))
+	rosterErr = errors.New("workflow cannot be read")
+	if err := runtime.Authority.Sealer.Seal(t.Context(), sess, "fixture", ""); !errors.Is(err, rosterErr) {
+		t.Fatalf("seal with an unread spawn roster = %v", err)
+	}
 	rows, err := runtime.Authority.Store.ListContexts(t.Context(), sess.ID)
 	testutil.FailErr(t, "read runtime authorization chain", err)
 	if len(rows) != 2 || rows[0].ConfigHash == rows[1].ConfigHash || rows[1].PrevHash != rows[0].RowHash {
