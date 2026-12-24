@@ -2,7 +2,7 @@
 package hitl
 
 import (
-	"github.com/lycaon/lycaon/internal/pathgrant"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,6 +59,8 @@ type ActionInvocation struct {
 	Args          map[string]any
 	Files         []string
 	ResolvedFiles []string
+	// Places tells where each of Files lies, in the same order.
+	Places []projectroot.FilePlaces `json:"-"`
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
 	NativePathTargets []NativePathTarget
@@ -81,6 +85,31 @@ type CurrentActionReview struct {
 	Detection      *DetectionMatch
 	MatchedRules   []ApprovalRuleMatch
 	AgentPolicy    []AgentPolicyTarget
+	// Files are the files the card named and what it said happens to them.
+	Files []NativePathTarget
+}
+
+// ReviewedFiles returns the files an action names, each once and at its physical
+// path. ResolvedFiles lists those paths in the same order, policy writes last. A
+// tool that binds no operands is taken to write the paths it names.
+func ReviewedFiles(action ProposedAction) []NativePathTarget {
+	var files []NativePathTarget
+	inv := action.Invocation
+	for i, path := range inv.Files {
+		target := NativePathTarget{Path: path, Write: true}
+		if i < len(inv.NativePathTargets) {
+			target.Write = inv.NativePathTargets[i].Write
+		}
+		if i < len(inv.ResolvedFiles) && inv.ResolvedFiles[i] != "" {
+			target.Path = inv.ResolvedFiles[i]
+		} else if canonical := pathgrant.Canonical(path); canonical != "" {
+			target.Path = canonical
+		}
+		if !slices.Contains(files, target) {
+			files = append(files, target)
+		}
+	}
+	return files
 }
 
 // ActionKeyForCurrentReview returns the action identity for current-call review
@@ -148,6 +177,11 @@ func CurrentActionReviewCovers(
 			return false
 		}
 	}
+	for _, file := range ReviewedFiles(action) {
+		if !slices.Contains(review.Files, file) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -167,10 +201,30 @@ type NativePathTarget struct {
 	Write bool
 }
 
+// UnplacedFile is the place of a file named by a path alone.
+func UnplacedFile(path string) projectroot.Place {
+	path = filepath.ToSlash(path)
+	return projectroot.Place{Rel: path, Abs: path}
+}
+
+// FilePlaces tells where the files the action names lie.
+func (a ProposedAction) FilePlaces() []projectroot.FilePlaces {
+	if len(a.Invocation.Places) == len(a.Invocation.Files) {
+		return a.Invocation.Places
+	}
+	places := make([]projectroot.FilePlaces, 0, len(a.Invocation.Files))
+	for _, file := range a.Invocation.Files {
+		places = append(places, projectroot.FilePlaces{Own: []projectroot.Place{UnplacedFile(file)}})
+	}
+	return places
+}
+
 // ActionScope binds an action to its project and session context.
 type ActionScope struct {
-	ProjectID          string
-	ProjectDir         string
+	ProjectID  string
+	ProjectDir string
+	// Folders are the project's attached folders.
+	Folders            []projectroot.RootRef `json:"-"`
 	SessionID          string
 	RootSessionID      string
 	SessionScratchRoot string

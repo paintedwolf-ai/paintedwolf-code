@@ -176,6 +176,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 			}
 			existing.review.MatchedRules = uniqueCompactSlice(existing.review.MatchedRules, matchedRules)
 			existing.review.AgentPolicy = uniqueCompactSlice(existing.review.AgentPolicy, agentPolicy)
+			existing.review.Files = uniqueCompactSlice(existing.review.Files, hitl.ReviewedFiles(action))
 			existing.mu.Unlock()
 			return
 		}
@@ -188,7 +189,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 			SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 			InvocationID: tc.Invocation.ID, ActionID: effectAction, ActionKey: actionKey,
 			Cited: cited, ReasonSegments: segments, Detection: detection,
-			MatchedRules: matchedRules, AgentPolicy: agentPolicy,
+			MatchedRules: matchedRules, AgentPolicy: agentPolicy, Files: hitl.ReviewedFiles(action),
 		},
 	}
 }
@@ -232,6 +233,7 @@ func (tc ToolContext) CurrentActionReview(args map[string]any, req confine.Reque
 	}
 	out.MatchedRules = append([]hitl.ApprovalRuleMatch(nil), r.review.MatchedRules...)
 	out.AgentPolicy = append([]hitl.AgentPolicyTarget(nil), r.review.AgentPolicy...)
+	out.Files = append([]hitl.NativePathTarget(nil), r.review.Files...)
 	return &out
 }
 

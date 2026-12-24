@@ -3,13 +3,14 @@ package platform
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -26,7 +27,11 @@ type PolicyContext struct {
 	ToolArgs        map[string]any
 	PathArguments   []string
 	// ResolvedFiles holds physical path identities for the invocation.
-	ResolvedFiles      []string
+	ResolvedFiles []string
+	// Places tells where each file the arguments name lies, and Folders names the
+	// project's attached folders.
+	Places             []projectroot.FilePlaces
+	Folders            []projectroot.RootRef
 	NativePathTargets  []hitl.NativePathTarget
 	ApprovedFileAccess []pathgrant.Path
 	// Dynamic tool identities come from the host registry.

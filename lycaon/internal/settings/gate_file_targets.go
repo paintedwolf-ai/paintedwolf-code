@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
@@ -201,6 +202,7 @@ func withoutReviewedControlPlaneReads(ctx context.Context, action hitl.ProposedA
 	targets := make([]hitl.NativePathTarget, 0, len(inv.NativePathTargets))
 	files := make([]string, 0, len(inv.NativePathTargets))
 	resolved := make([]string, 0, len(inv.ResolvedFiles))
+	places := make([]projectroot.FilePlaces, 0, len(inv.Places))
 	for i, target := range inv.NativePathTargets {
 		if !target.Write && exactControlPlaneRead(ctx, target.Path) {
 			continue
@@ -210,9 +212,12 @@ func withoutReviewedControlPlaneReads(ctx context.Context, action hitl.ProposedA
 		if len(inv.ResolvedFiles) == len(inv.NativePathTargets) {
 			resolved = append(resolved, inv.ResolvedFiles[i])
 		}
+		if len(inv.Places) == len(inv.NativePathTargets) {
+			places = append(places, inv.Places[i])
+		}
 	}
 	if len(targets) != len(inv.NativePathTargets) {
-		inv.NativePathTargets, inv.Files, inv.ResolvedFiles = targets, files, resolved
+		inv.NativePathTargets, inv.Files, inv.ResolvedFiles, inv.Places = targets, files, resolved, places
 		action.Invocation = inv
 	}
 	return action

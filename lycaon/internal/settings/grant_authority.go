@@ -597,7 +597,7 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 // approvalScopeRef resolves the settings layer an action is evaluated against.
 // An action carrying either project identity reads the project layer.
 func approvalScopeRef(action hitl.ProposedAction) (llm.SettingsScope, ProjectRef) {
-	return ScopeForProjectRef(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir})
+	return ScopeForProjectRef(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir, Folders: action.Scope.Folders})
 }
 
 // effectiveConfig is the merged device-and-project approval policy for one action.
@@ -605,7 +605,7 @@ func (g *RuleApprovalGate) effectiveConfig(action hitl.ProposedAction) ApprovalC
 	if g == nil || g.store == nil {
 		return ApprovalConfig{}
 	}
-	return g.store.EffectiveConfig(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir})
+	return g.store.EffectiveConfig(ProjectRef{ID: action.Scope.ProjectID, Dir: action.Scope.ProjectDir, Folders: action.Scope.Folders})
 }
 
 func (g *RuleApprovalGate) GrantCovers(action hitl.ProposedAction) bool {

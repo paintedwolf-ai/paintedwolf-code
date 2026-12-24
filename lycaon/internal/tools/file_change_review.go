@@ -23,6 +23,14 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Folder marks a change of a whole folder at Path.
+	Folder bool
+}
+
+// ChangesFiles reports a change to files a person may have to review: their
+// text, their place or their metadata. Staging and a new folder change none.
+func (c FileChange) ChangesFiles() bool {
+	return c.Preview.Target != FileChangeTargetIndex && (!c.Folder || c.Preview.Operation != string(api.SourceChangeOpCreate))
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.

@@ -61,6 +61,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			Scope: hitl.ActionScope{
 				ProjectID:          tc.Identity.ProjectID,
 				ProjectDir:         tc.ActiveRootPath(),
+				Folders:            tools.ProjectFolders(tc),
 				SessionID:          tc.Identity.SessionID,
 				RootSessionID:      tc.ChatSessionID(),
 				SessionScratchRoot: tc.Host.SessionScratchDir,
@@ -72,6 +73,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			},
 		}
 		files, policies := map[string]bool{}, map[string]bool{}
+		placer := tools.NewFilePlacer(tc)
 		for _, change := range changes {
 			action.Mutations.RecoveryLoss = action.Mutations.RecoveryLoss || change.RecoveryLoss
 			for _, path := range []string{change.Path, change.FromPath} {
@@ -80,6 +82,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 					action.Invocation.Files = append(action.Invocation.Files, path)
 					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
+					action.Invocation.Places = append(action.Invocation.Places, placer.OfChange(ctx, change, path))
 				}
 				if change.Preview.Target == tools.FileChangeTargetIndex || policies[path] {
 					continue
@@ -90,6 +93,13 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				}
 			}
 			action.Mutations.FileChanges = append(action.Mutations.FileChanges, change.Preview)
+		}
+		// The tool call's receipt already matches this invocation, its arguments
+		// and its boundary. The changes are part of that action, so its approval
+		// holds for them as far as it named their files and reasons.
+		if review := tc.CurrentActionReview(args, confReq); review != nil {
+			review.ActionKey = hitl.ActionKeyForCurrentReview(action)
+			action.Invocation.CurrentActionReview = review
 		}
 		result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 		if err != nil {
