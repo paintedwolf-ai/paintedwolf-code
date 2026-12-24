@@ -61,6 +61,9 @@ func (r *outputReader) read(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read rows: %v", err)
 	}
+	r.checkBounds(t, got)
+	got = got.ByNumber()
+	r.checkBounds(t, got)
 	head := map[string]int64{}
 	for _, task := range got.Tasks {
 		head[task.ID] = task.Head
@@ -98,6 +101,32 @@ func (r *outputReader) read(t *testing.T) {
 		r.text[row.TaskID] += row.Text
 	}
 	r.through = got.Through
+}
+
+// checkBounds requires each task's rows to reach from its Head to Held, so what
+// is missing is exactly what the bounds say, whatever other tasks hold back.
+func (r *outputReader) checkBounds(t *testing.T, got OutputRows) {
+	t.Helper()
+	at := map[string]int64{}
+	for _, task := range got.Tasks {
+		at[task.ID] = task.Head
+		for _, seen := range r.byStart[task.ID] {
+			if gone := seen.Offset < task.Head; gone != (seen.Seq <= task.Evicted) {
+				t.Fatalf("task %+v disagrees with row %+v about what is gone", task, seen)
+			}
+		}
+	}
+	for _, row := range got.Rows {
+		if row.Offset != at[row.TaskID] {
+			t.Fatalf("row %+v does not follow %d", row, at[row.TaskID])
+		}
+		at[row.TaskID] = row.EndOffset
+	}
+	for _, task := range got.Tasks {
+		if at[task.ID] != task.Held || (task.Held < task.End) != (task.HeldSeq > 0) || task.Ended && task.Held != task.End {
+			t.Fatalf("task %+v has rows to %d", task, at[task.ID])
+		}
+	}
 }
 
 // Over generated chunkings, interleavings, retention limits and read points, a
