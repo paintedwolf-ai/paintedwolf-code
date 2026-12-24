@@ -205,14 +205,11 @@ func TestOnlyTheClosingOperationClaimsTheClose(t *testing.T) {
 			return closed
 		}
 		withdraw := func() bool {
-			receipt, err := f.store.Close(t.Context(), f.coord, op("withdraw"), w.WorkerID, "withdrawn")
-			testutil.FailErr(t, "withdraw", err)
-			stored, err := f.store.Worker(t.Context(), f.coord, w.WorkerID)
-			testutil.FailErr(t, "read closed", err)
-			if receipt.ClosedAt != stored.ClosedAt {
-				t.Errorf("receipt closed at %q, worker at %q", receipt.ClosedAt, stored.ClosedAt)
+			_, err := f.store.Close(t.Context(), f.coord, op("withdraw"), w.WorkerID, "withdrawn")
+			if !errors.Is(err, workerrecords.ErrWorkerClosed) {
+				testutil.FailErr(t, "withdraw", err)
 			}
-			return !receipt.AlreadyClosed
+			return err == nil
 		}
 		first, second := withdraw, abort
 		if abortFirst {

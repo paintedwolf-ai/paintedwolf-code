@@ -115,6 +115,10 @@ func (j replayWorkerJobs) Get(id string) (*api.WorkerTask, bool) {
 	return j.queue.Get(id)
 }
 
+func (j replayWorkerJobs) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	return j.queue.ReadTask(ctx, id)
+}
+
 type replayFixture struct {
 	t            *testing.T
 	sessionStore *store.Repositories
