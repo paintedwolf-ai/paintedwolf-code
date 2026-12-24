@@ -993,6 +993,9 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 	}
 	for i, c := range cases {
 		path := folder(i) + "/out/p"
+		if other := folder(i) + "/out/P"; name(path) == name(other) && named[path] && named[other] && c.choice != "" && c.second != "" && c.choice != c.second && !refused[i] {
+			t.Errorf("%+v: two different choices for one file were taken for one", c)
+		}
 		if refused[i] || !named[path] || c.second != "" {
 			continue
 		}
