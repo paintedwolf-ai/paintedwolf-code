@@ -2,6 +2,7 @@ package batchcontrol
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -91,7 +92,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	if msgErr != nil {
 		return
 	}
-	rounds, hasRounds, roundsErr := m.state.WorkerRounds(ctx, sessionID)
+	rounds, _, roundsErr := m.state.WorkerRounds(ctx, sessionID)
 	if roundsErr != nil {
 		return
 	}
@@ -115,26 +116,32 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	}
 
 	if state.BatchPhase == batch.PhaseIntegrate {
-		m.IntegrateComplete(ctx, sess, sessionID)
+		if err := m.IntegrateComplete(ctx, sess, sessionID); err != nil {
+			slog.WarnContext(ctx, "integration not finished: landed worker changes unread", "session_id", sessionID, "error", err)
+			return
+		}
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 		return
 	}
-	if (hasRounds && workeroutcomes.HasSettledWorkerCompletion(rounds)) ||
-		(!hasRounds && surface.TerminalWorkerCompletionSince(msgs, api.UserIntentBoundary(msgs))) {
+	if workeroutcomes.HasSettledWorkerCompletion(rounds) {
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 	}
 }
 
-func (m *Service) IntegrateComplete(ctx context.Context, sess *api.Session, sessionID string) {
+func (m *Service) IntegrateComplete(ctx context.Context, sess *api.Session, sessionID string) error {
 	if m == nil || sess == nil {
-		return
+		return nil
 	}
-	paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workerQueue, sess.ProjectID, sess.ID)
+	paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workerQueue, sess.ProjectID, sess.ID)
+	if err != nil {
+		return err
+	}
 	env := anchor.Envelope{}
 	if len(paths) > 0 {
 		env.PromotedPaths = paths
 	}
 	m.guidance.Emit(ctx, sessionID, anchor.OverlayPromoteComplete, env)
+	return nil
 }
 
 func (m *Service) DisarmTerminal(ctx context.Context, sessionID string) {

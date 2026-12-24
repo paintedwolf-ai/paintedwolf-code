@@ -52,7 +52,10 @@ func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *a
 	if err != nil {
 		return api.Message{}, false, err
 	}
-	block := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More)
+	block, err := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More)
+	if err != nil {
+		return api.Message{}, false, err
+	}
 	if block.Header == "" {
 		return api.Message{}, false, nil
 	}

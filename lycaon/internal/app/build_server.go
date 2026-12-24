@@ -483,8 +483,9 @@ func (b *serveBuilder) quietRounds() *worker.QuietRounds {
 		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
 			pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
 				return workerrecords.ProducerStateFromQueries(ctx, queries, id)
-			}, b.workerRuntime.Queue.Get, *task)
-			return err == nil && pending
+			}, b.workerRuntime.Queue.ReadTask, *task)
+			// A quiet notice for a worker that may be waiting would mislead, so an unread prerequisite counts as waiting.
+			return err != nil || pending
 		},
 	}
 	if checkpoints, ok := b.sessions.Checkpoints.(*hitl.Checkpoints); ok {

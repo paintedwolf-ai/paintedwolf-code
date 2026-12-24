@@ -31,13 +31,15 @@ func TestWorkerCopyInterpolationSensitivity(t *testing.T) {
 		t.Fatalf("turn-state interpolation failed:\nb1=%s\nb2=%s", b1, b2)
 	}
 
-	m1 := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s1", "coordinator", []inject.WorkerMessageLine{
+	m1, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s1", "coordinator", []inject.WorkerMessageLine{
 		{Worker: "scout-alpha", Seq: 11, NeedsReply: true, Body: "payload-alpha"},
 	}, false)
-	m2 := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s2", "coordinator", []inject.WorkerMessageLine{
+	contractcheck.FailErr(t, "render the first messages", err)
+	m2, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s2", "coordinator", []inject.WorkerMessageLine{
 		{Worker: "scout-beta", Seq: 22, NeedsReply: true, Body: "payload-beta"},
 		{Worker: "scout-beta", Seq: 23, Body: "second-beta"},
 	}, true)
+	contractcheck.FailErr(t, "render the second messages", err)
 	if m1.Header == m2.Header || m1.Messages == m2.Messages || !strings.Contains(m1.Messages, "scout-alpha") || strings.Contains(m1.Messages, "scout-beta") {
 		t.Fatalf("worker-messages interpolation failed:\nm1=%+v\nm2=%+v", m1, m2)
 	}

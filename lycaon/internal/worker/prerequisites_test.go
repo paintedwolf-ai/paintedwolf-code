@@ -715,7 +715,7 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	}
 
 	// 2. PrerequisitePending
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.Get, api.WorkerTask{AfterWorkers: []string{firstJobID}})
+	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.ReadTask, api.WorkerTask{AfterWorkers: []string{firstJobID}})
 	testutil.FailErr(t, "PrerequisitePending", err)
 	if pending != !wantReady {
 		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)
@@ -952,7 +952,7 @@ func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, record
 	if dep.Dependencies[0].State != wantDepState {
 		t.Fatalf("dep.Dependencies[0].State = %q, want %q", dep.Dependencies[0].State, wantDepState)
 	}
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.Get, *dep)
+	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.ReadTask, *dep)
 	testutil.FailErr(t, "PrerequisitePending", err)
 	if pending != !wantReady {
 		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)

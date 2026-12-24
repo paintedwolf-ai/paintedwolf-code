@@ -115,25 +115,6 @@ func TestResolveTurnProfileHostCycleAfterPromotion(t *testing.T) {
 	}
 }
 
-func TestTerminalWorkerCompletionSinceRespectsVisibleUserBoundary(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "dispatch fixes"},
-		{Role: api.MessageRoleAssistant, Content: `<task job_id="j1" agent_type="implementer" state="complete"><summary>done</summary></task>`,
-			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j1", Status: "complete"},
-		},
-	}
-	if !surface.TerminalWorkerCompletionSince(history, 1) {
-		t.Fatal("expected terminal worker after visible user boundary")
-	}
-	inline := []api.Message{
-		{Role: api.MessageRoleUser, Content: "fix physics"},
-		{Role: api.MessageRoleAssistant, Content: "Reading pacifism.py."},
-	}
-	if surface.TerminalWorkerCompletionSince(inline, 1) {
-		t.Fatal("inline investigate turn must not count as terminal worker completion")
-	}
-}
-
 func TestResolveTurnProfileImplementerSynthesisWhenIdle(t *testing.T) {
 	profile := surface.ResolveTurnProfile(
 		api.CoordinatorRunContext{},
@@ -184,27 +165,6 @@ func pendingMergeHistory() []api.Message {
 </task>`,
 		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j1", Status: api.WorkerSummaryStatusOpen},
 	}}
-}
-
-func TestTerminalWorkerCompletionSinceSkipsContinuingParts(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "dispatch fixes"},
-		{
-			Role:          api.MessageRoleAssistant,
-			Content:       `<task worker="impl" agent_type="implementer" state="partial" next_round="2"><summary>part 1</summary></task>`,
-			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-part", WorkerRecordID: "w-1", Round: 1, NextRound: 2, Status: api.WorkerSummaryStatusPartial},
-		},
-	}
-	if surface.TerminalWorkerCompletionSince(history, 1) {
-		t.Fatal("continuing part with next_round must not count as terminal worker completion")
-	}
-	history = append(history, api.Message{
-		Role:          api.MessageRoleAssistant,
-		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-done", WorkerRecordID: "w-1", Round: 2, Status: api.WorkerSummaryStatusComplete},
-	})
-	if !surface.TerminalWorkerCompletionSince(history, 1) {
-		t.Fatal("complete summary must count as terminal worker completion")
-	}
 }
 
 func TestResolveTurnProfilePartialWithPendingOverlayUsesOverlayPromote(t *testing.T) {

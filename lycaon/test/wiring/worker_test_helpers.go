@@ -222,7 +222,7 @@ func workerQueueQuiescent(ctx context.Context, h *Harness, projectID string) boo
 		if len(job.AfterWorkers) == 0 || h.Workers.Records == nil {
 			return false
 		}
-		waiting, wErr := workerops.PrerequisitePending(ctx, h.Workers.Records.ProducerStateForJob, h.Workers.Queue.Get, job)
+		waiting, wErr := workerops.PrerequisitePending(ctx, h.Workers.Records.ProducerStateForJob, h.Workers.Queue.ReadTask, job)
 		if wErr != nil || !waiting {
 			return false
 		}

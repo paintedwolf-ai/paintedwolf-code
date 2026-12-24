@@ -353,6 +353,29 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 	return result.RowsAffected()
 }
 
+const fenceIdleWorkerJob = `-- name: FenceIdleWorkerJob :execrows
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
+WHERE id = ?2 AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+)
+`
+
+type FenceIdleWorkerJobParams struct {
+	RequestedAt sql.NullString `json:"requested_at"`
+	ID          string         `json:"id"`
+}
+
+// A stopped job that no executor holds has no turn left to close out.
+func (q *Queries) FenceIdleWorkerJob(ctx context.Context, arg FenceIdleWorkerJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, fenceIdleWorkerJob, arg.RequestedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getFollowingUnfinishedRoundJob = `-- name: GetFollowingUnfinishedRoundJob :one
 WITH RECURSIVE following(worker_id, next_round) AS (
     SELECT origin.worker_id, origin.next_round FROM worker_rounds origin WHERE origin.job_id = ?1
@@ -1112,7 +1135,7 @@ func (q *Queries) ListFailedWorkerFindingNotes(ctx context.Context, jobID string
 
 const listInterruptedWorkerCancellationIDs = `-- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
-WHERE cancel_requested_at IS NOT NULL
+WHERE (cancel_requested_at IS NOT NULL OR EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id))
   AND (status IN (
       -- codegen:WorkerStatus.unleased:start
       'pending', 'waiting', 'held'
@@ -1122,6 +1145,7 @@ WHERE cancel_requested_at IS NOT NULL
 ORDER BY created_at, id LIMIT 256
 `
 
+// Jobs whose stop nobody is carrying out.
 func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expiredBefore sql.NullString) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listInterruptedWorkerCancellationIDs, expiredBefore)
 	if err != nil {
@@ -2359,6 +2383,7 @@ UPDATE worker_jobs
 SET status = 'waiting', claimed_by = NULL, claim_token = NULL,
     heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?1 AND status = 'running' AND claim_token = ?2 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type ParkWorkerJobParams struct {
@@ -2367,6 +2392,7 @@ type ParkWorkerJobParams struct {
 }
 
 // ParkWorkerJob releases a worker claim while a durable wait lease owns its wakeup.
+// A stopped job does not wait.
 func (q *Queries) ParkWorkerJob(ctx context.Context, arg ParkWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, parkWorkerJob, arg.ID, arg.ClaimToken)
 	if err != nil {
@@ -2562,6 +2588,7 @@ SET status = 'pending', error = ?1, failure_json = ?2,
     claimed_by = NULL, claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type RetryWorkerJobParams struct {
@@ -2571,7 +2598,7 @@ type RetryWorkerJobParams struct {
 	ClaimToken  sql.NullString `json:"claim_token"`
 }
 
-// Retry preserves the child session and workspace.
+// Retry preserves the child session and workspace. A stopped job is never repeated.
 func (q *Queries) RetryWorkerJob(ctx context.Context, arg RetryWorkerJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, retryWorkerJob,
 		arg.Error,
@@ -2756,6 +2783,7 @@ SET status = 'held', result_json = ?1, error = NULL, failure_json = NULL,
     claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
 WHERE id = ?3 AND status = 'running'
   AND claim_token = ?4 AND cancel_requested_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_stops s WHERE s.worker_job_id = worker_jobs.id)
 `
 
 type SuspendWorkerJobForDecisionParams struct {
@@ -2765,7 +2793,7 @@ type SuspendWorkerJobForDecisionParams struct {
 	ClaimToken  sql.NullString `json:"claim_token"`
 }
 
-// Decision requests suspend the worker.
+// Decision requests suspend the worker. A stopped worker is not left asking.
 func (q *Queries) SuspendWorkerJobForDecision(ctx context.Context, arg SuspendWorkerJobForDecisionParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, suspendWorkerJobForDecision,
 		arg.ResultJson,

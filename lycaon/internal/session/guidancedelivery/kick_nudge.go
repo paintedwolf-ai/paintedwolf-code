@@ -340,14 +340,19 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
 	if m.state != nil {
-		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
-			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
-			rc.PartialWorkers = len(names)
-			rc.PartialWorkerNames = names
+		rounds, _, err := m.state.WorkerRounds(ctx, sessionID)
+		if err != nil {
+			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load worker rounds: %w", err)
 		}
+		names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
+		rc.PartialWorkers = len(names)
+		rc.PartialWorkerNames = names
 	}
 	if !sess.IsWorkerChild() {
-		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
+		paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
+		if err != nil {
+			return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load landed worker changes: %w", err)
+		}
 		if len(paths) > 0 {
 			rc.PromotedPaths = paths
 		}
