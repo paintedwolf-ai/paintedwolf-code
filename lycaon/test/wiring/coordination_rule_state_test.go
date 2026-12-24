@@ -100,7 +100,8 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 		t.Helper()
 		// A start needs a plan, and a rewind takes the plan back.
 		h.SeedProgress(t, t.Context(), sessionID)
-		before := len(model.calls)
+		// What a finished worker caused after the turn before is not of this turn.
+		clear(model.calls)
 		_, err := h.Sessions.Manager.Submissions.Prompt(h.OwnerCtx(t, t.Context()), sessionID, "Read main.go.")
 		testutil.FailErr(t, "run a turn", err)
 		testutil.WaitFor(t, "every started worker finishes", func() bool {
@@ -111,7 +112,7 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 		WaitForSessionIdleGate(t, h, t.Context(), sessionID)
 		messages, err := h.Store.Transcript.GetMessages(t.Context(), sessionID)
 		testutil.FailErr(t, "read transcript", err)
-		if len(model.calls) == before {
+		if len(model.calls) == 0 {
 			t.Fatal("the turn tried to start no worker")
 		}
 		for _, msg := range messages {
@@ -131,8 +132,8 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 				t.Errorf("call %s: got %v with the rule set to %v", msg.ToolResult.ToolCallID, msg.ToolResult.Codes, denied)
 			}
 		}
-		if len(model.calls) != before {
-			t.Fatalf("%d calls have no result", len(model.calls)-before)
+		if len(model.calls) != 0 {
+			t.Fatalf("%d calls have no result", len(model.calls))
 		}
 	}
 
