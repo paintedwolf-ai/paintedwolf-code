@@ -6,7 +6,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
-	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -24,10 +23,10 @@ func (s *Conversation) handleSessionFindings(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	root := sessiontree.RootID(r.Context(), s.sessionStore, sess.ID)
-	rows, err := s.sessions.Workers.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
+	digest, err := s.sessions.Workers.Notes.FindingsDigest(r.Context(), root)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, findings.BuildDigestFromRows(rows))
+	httpio.WriteJSON(w, http.StatusOK, digest)
 }

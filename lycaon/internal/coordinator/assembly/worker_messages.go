@@ -5,9 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +24,14 @@ type MessageDeliveryRecorder interface {
 	RoundFrame(ctx context.Context, sess *api.Session) (frame WorkerRoundDelivery, ok bool, err error)
 }
 
-// MessageReads is what one answered request carried of worker messages.
+// RecordReadRecorder settles the records that command output in an answered
+// request carried to its session.
+type RecordReadRecorder interface {
+	Settle(ctx context.Context, sessionID, responseID string, reads []api.CommandRecordRead) error
+}
+
+// MessageReads is what the host itself placed of worker messages in one
+// answered request.
 type MessageReads struct {
 	Pending []PendingMessageRead
 	// Placed are the stored instructions the request contained.
@@ -53,43 +58,8 @@ func DeliveredInstructions(messages []api.Message) []DeliveredInstruction {
 // PendingMessageRead identifies one message whose complete body was placed in
 // the current request and will be recorded as read if the provider answers.
 type PendingMessageRead struct {
-	WorkerID  string
-	Seq       int64
-	Recipient inject.WorkerMessageRecipient
-	// Outcome is how the request settles the message; zero means it was shown.
-	Outcome MessageOutcome
-}
-
-// MessageOutcome is how an answered request settles a message.
-type MessageOutcome int
-
-const (
-	// MessagePresented was placed in the request by the host.
-	MessagePresented MessageOutcome = iota
-	// MessageQueried reached the model whole in a query's output.
-	MessageQueried
-	// MessageScreened had text replaced by a screening notice in a query's output.
-	MessageScreened
-)
-
-// QueriedMessages are the coordinator messages that command results in this
-// request carry whole or screened. Results the request cut or replaced carry
-// none, because their stdout no longer matches its receipt.
-func QueriedMessages(messages []api.Message) []PendingMessageRead {
-	var out []PendingMessageRead
-	for _, reads := range transcript.DeliveredMessageReads(messages) {
-		item := PendingMessageRead{WorkerID: reads.WorkerID, Seq: reads.Seq, Recipient: inject.RecipientCoordinator}
-		switch reads.State {
-		case toolcontract.MessageReadComplete:
-			item.Outcome = MessageQueried
-		case toolcontract.MessageReadBlocked:
-			item.Outcome = MessageScreened
-		default:
-			continue
-		}
-		out = append(out, item)
-	}
-	return out
+	WorkerID string
+	Seq      int64
 }
 
 // WorkerRoundDelivery pairs a worker's running round frame with the opening

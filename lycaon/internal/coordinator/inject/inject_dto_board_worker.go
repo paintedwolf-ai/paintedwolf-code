@@ -29,10 +29,8 @@ type BoardLineView struct {
 	Text string
 }
 
-// SiblingNoteView is one peer record_finding for worker-leg inject.
-type SiblingNoteView struct {
-	ID      int64
-	HasBody bool
+// PeerRefusalView is one refusal another worker met, for worker-leg inject.
+type PeerRefusalView struct {
 	Agent   string
 	Summary string
 	Ref     string
@@ -58,10 +56,8 @@ type WorkerLegInjectData struct {
 	AllowedTools       []string
 	Checklist          []ChecklistItemView
 	ScanDigest         []string
-	HasPeerFindings    bool
-	SiblingNotesMore   bool
-	SiblingNotesAfter  int64
-	SiblingNotes       []SiblingNoteView
+	Findings           FindingCounts
+	PeerRefusals       []PeerRefusalView
 	ReservedPaths      []ReservedPathView
 	LayoutTopLevel     []string
 	ReviewHandle       string
@@ -258,14 +254,13 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		}
 		checklist = append(checklist, ChecklistItemView{Index: i + 1, Text: text})
 	}
-	siblingNotes := make([]SiblingNoteView, 0, len(ctx.SiblingNotes))
-	for _, note := range ctx.SiblingNotes {
+	refusals := make([]PeerRefusalView, 0, len(ctx.PeerRefusals))
+	for _, note := range ctx.PeerRefusals {
 		summary := strings.TrimSpace(note.Summary)
 		if summary == "" {
 			continue
 		}
-		siblingNotes = append(siblingNotes, SiblingNoteView{
-			ID: note.ID, HasBody: note.HasBody,
+		refusals = append(refusals, PeerRefusalView{
 			Agent:   strings.TrimSpace(note.Agent),
 			Summary: summary,
 			Ref:     strings.TrimSpace(note.Ref),
@@ -295,10 +290,8 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		AllowedTools:       append([]string(nil), ctx.LegTools...),
 		Checklist:          checklist,
 		ScanDigest:         append([]string(nil), ctx.ScanDigest...),
-		HasPeerFindings:    ctx.HasPeerFindings || len(ctx.SiblingNotes) > 0,
-		SiblingNotes:       siblingNotes,
-		SiblingNotesMore:   ctx.SiblingNotesMore,
-		SiblingNotesAfter:  ctx.SiblingNotesAfter,
+		Findings:           ctx.Findings,
+		PeerRefusals:       refusals,
 		ReservedPaths:      reservedPaths,
 		LayoutTopLevel:     append([]string(nil), ctx.LayoutTopLevel...),
 		ReviewHandle:       strings.TrimSpace(ctx.ReviewHandle),
@@ -321,14 +314,13 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 			"text":  item.Text,
 		}
 	}
-	siblingRows, omitted := boundWorkerRows(data.SiblingNotes)
+	refusalRows, omitted := boundWorkerRows(data.PeerRefusals)
 	if omitted > 0 {
-		partial = append(partial, CutList{List: CutListSiblingNotes, Shown: len(siblingRows), Omitted: omitted})
+		partial = append(partial, CutList{List: CutListPeerRefusals, Shown: len(refusalRows), Omitted: omitted})
 	}
-	siblingNotes := make([]map[string]any, len(siblingRows))
-	for i, note := range siblingRows {
-		siblingNotes[i] = map[string]any{
-			"id": note.ID, "has_body": note.HasBody,
+	refusals := make([]map[string]any, len(refusalRows))
+	for i, note := range refusalRows {
+		refusals[i] = map[string]any{
 			"agent":   note.Agent,
 			"summary": note.Summary,
 			"ref":     note.Ref,
@@ -381,10 +373,9 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"allowed_tools":       allowedTools,
 		"checklist":           checklist,
 		"scan_digest":         scanDigest,
-		"has_peer_findings":   data.HasPeerFindings,
-		"sibling_notes_more":  data.SiblingNotesMore,
-		"sibling_notes_after": data.SiblingNotesAfter,
-		"sibling_notes":       siblingNotes,
+		"findings_total":      data.Findings.Total,
+		"findings_unread":     data.Findings.Unread,
+		"peer_refusals":       refusals,
 		"reserved_paths":      reservedPaths,
 		"layout_top_level":    layoutTopLevel,
 		"partial_collections": cutListRows(partial),

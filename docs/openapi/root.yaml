@@ -1399,6 +1399,8 @@ components:
       $ref: components/schemas/session/workflow-feedback.yaml#/components/schemas/WorkflowBoundaryKind
     Finding:
       $ref: components/schemas/findings.yaml#/components/schemas/Finding
+    FindingReader:
+      $ref: components/schemas/findings.yaml#/components/schemas/FindingReader
     FindingsDigest:
       $ref: components/schemas/findings.yaml#/components/schemas/FindingsDigest
     FindingsEvent:

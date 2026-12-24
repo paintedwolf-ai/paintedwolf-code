@@ -52,6 +52,8 @@ type Assembly struct {
 	Notes    *workeroutcomes.Notes
 	// MessageDelivery delivers coordinator and worker messages into requests.
 	MessageDelivery assembly.MessageDeliveryRecorder
+	// RecordReads settles the records a request's command output carried.
+	RecordReads assembly.RecordReadRecorder
 	// WatchDelivery reserves and commits collected watch observations per request.
 	WatchDelivery assembly.WatchDeliveryRecorder
 	// WorkerRoster lists a coordinator's workers for its requests.
@@ -83,8 +85,8 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		Agents:                m.Profiles.Agents,
 		Workflows:             m.Workflow.Manifests,
 		CoordinatorFrame:      m.Frame,
-		Workers:               assembly.Workers{Leg: m.WorkerContext, Roster: m.WorkerRoster, Branch: m.Workspaces.OnWorkerBranch},
-		Deliveries:            assembly.Deliveries{SiblingNotes: m.Notes, Messages: m.MessageDelivery, Watches: m.WatchDelivery},
+		Workers:               assembly.Workers{Leg: m.WorkerContext, Peers: m.Notes, Roster: m.WorkerRoster, Branch: m.Workspaces.OnWorkerBranch},
+		Deliveries:            assembly.Deliveries{Messages: m.MessageDelivery, Records: m.RecordReads, Watches: m.WatchDelivery},
 		PeerReservations:      m.Workspaces,
 		ImplementSessionState: m.State.ForSession,
 		ExecutionModes:        rt.ExecutionModeStore(),

@@ -15,10 +15,8 @@ type WorkerLegContext struct {
 	Checklist          []string
 	LegTools           []string
 	ScanDigest         []string
-	HasPeerFindings    bool
-	SiblingNotesMore   bool
-	SiblingNotesAfter  int64
-	SiblingNotes       []SiblingNote
+	Findings           FindingCounts
+	PeerRefusals       []PeerRefusal
 	ReservedPaths      []ReservedPath
 	AgentsMDMessage    api.Message
 	LayoutTopLevel     []string
@@ -29,11 +27,14 @@ type WorkerLegContext struct {
 	ViewKind     string
 }
 
-// SiblingNote is one cross-cutting finding from another worker, pushed into a
-// worker's per-turn context so peers never poll for shared findings.
-type SiblingNote struct {
-	ID      int64
-	HasBody bool
+// FindingCounts counts the findings that other workers shared with a worker.
+type FindingCounts struct {
+	Total  int64
+	Unread int64
+}
+
+// PeerRefusal is a refusal another worker met that this one can avoid.
+type PeerRefusal struct {
 	Agent   string
 	Summary string
 	Ref     string
@@ -50,11 +51,4 @@ type ReservedPath struct {
 // BuildWorkerPromptContext returns the worker prompt context from leg input.
 func BuildWorkerPromptContext(leg WorkerLegContext) WorkerLegContext {
 	return leg
-}
-
-// SiblingNotePage is the bounded peer context prepared for one model request.
-type SiblingNotePage struct {
-	Notes  []SiblingNote
-	Cursor int64
-	More   bool
 }

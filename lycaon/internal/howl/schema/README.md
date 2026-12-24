@@ -492,7 +492,7 @@ CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, ro
 ## records.shared_findings
 
 ```sql
-CREATE TABLE shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, agent TEXT, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, worker_id TEXT, summary TEXT NOT NULL, has_body INTEGER NOT NULL CHECK(has_body IN (0,1)), body TEXT, ref TEXT NOT NULL, unread INTEGER NOT NULL CHECK(unread IN (0,1)), read_state TEXT, read_at TEXT, created_at TEXT NOT NULL);
 ```
 
 ## records.review_runs

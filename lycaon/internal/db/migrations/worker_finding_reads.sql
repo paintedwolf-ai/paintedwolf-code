@@ -36,12 +36,11 @@ CREATE INDEX idx_shared_finding_blocks_reader ON shared_finding_blocks(reader_se
 -- worker identity; worker_id is empty when it names neither.
 CREATE VIEW published_findings AS
 SELECT f.id, f.session_id, f.agent, f.summary, f.ref, f.body, f.created_at,
-    CAST(COALESCE(
-        (SELECT r.worker_id FROM worker_rounds r WHERE r.job_id = f.agent),
-        (SELECT w.id FROM workers w WHERE w.id = f.agent),
-        ''
-    ) AS TEXT) AS worker_id
-FROM findings f;
+    CAST(COALESCE(w.id, '') AS TEXT) AS worker_id,
+    CAST(COALESCE(w.name, '') AS TEXT) AS worker_name
+FROM findings f
+LEFT JOIN worker_rounds r ON r.job_id = f.agent
+LEFT JOIN workers w ON w.id = COALESCE(r.worker_id, f.agent);
 
 -- The one answer to which workers a finding is addressed to and what each has
 -- seen of it. A read supersedes an earlier block.

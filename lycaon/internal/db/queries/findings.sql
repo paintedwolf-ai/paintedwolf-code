@@ -8,41 +8,6 @@ WHERE NOT EXISTS (
     AND agent = ?2 AND summary = ?3 AND ref = ?4 AND body = ?5
 );
 
--- name: ListFindingsAfterID :many
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ? AND id > ?
-  AND (sqlc.arg(exclude_agent) = '' OR agent != sqlc.arg(exclude_agent))
-ORDER BY id
-LIMIT sqlc.arg(page_limit);
-
--- name: ListFindingsSinceAfterID :many
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ? AND created_at > ? AND id > ?
-  AND (sqlc.arg(exclude_agent) = '' OR agent != sqlc.arg(exclude_agent))
-ORDER BY id
-LIMIT sqlc.arg(page_limit);
-
--- name: ListRecentFindings :many
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ?
-ORDER BY id DESC
-LIMIT ?;
-
--- name: GetFinding :one
-SELECT id, agent, summary, ref, body, created_at FROM findings
-WHERE session_id = ? AND id = ?;
-
--- name: LatestWorkerFindingDelivery :one
-SELECT cursor, notes_json FROM worker_finding_delivery WHERE worker_job_id = ?;
-
--- name: RecordWorkerFindingDelivery :exec
-INSERT INTO worker_finding_delivery(worker_job_id, response_id, cursor, notes_json)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(worker_job_id) DO UPDATE SET
-  response_id = excluded.response_id, cursor = excluded.cursor, notes_json = excluded.notes_json
-WHERE excluded.cursor > worker_finding_delivery.cursor
-  AND excluded.response_id != worker_finding_delivery.response_id;
-
 -- name: FindFindingID :one
 SELECT id FROM findings
 WHERE session_id = ? AND agent = ? AND summary = ? AND ref = ? AND body = ?
@@ -63,7 +28,7 @@ VALUES (?, ?, ?, ?);
 -- name: ListSharedFindings :many
 -- One page of a session's findings in order, with the state of the reader's
 -- side. read_state is empty for a finding not addressed to that session.
-SELECT f.id, f.worker_id, f.summary, f.ref, f.created_at,
+SELECT f.id, f.worker_id, f.worker_name, f.summary, f.ref, f.created_at,
     CAST(f.body != '' AS INTEGER) AS has_body,
     CAST(CASE WHEN CAST(sqlc.arg(with_body) AS INTEGER) != 0 THEN f.body ELSE '' END AS TEXT) AS body,
     CAST(COALESCE(a.read_state, '') AS TEXT) AS read_state,
@@ -82,8 +47,26 @@ FROM finding_addressees WHERE reader_session_id = ?;
 
 -- name: ListFindingAddressees :many
 SELECT finding_id, worker_id, read_state, read_at FROM finding_addressees
-WHERE session_id = ? AND finding_id >= sqlc.arg(first_id)
+WHERE session_id = ? AND finding_id > sqlc.arg(after_id)
 ORDER BY finding_id, worker_id;
+
+-- name: ListFindingsToRead :many
+SELECT finding_id FROM finding_addressees
+WHERE reader_session_id = ? AND read_state != 'read';
+
+-- name: NewestFindingsAfter :one
+-- The id that a session's newest findings follow.
+SELECT CAST(COALESCE(MIN(newest.id), 1) - 1 AS INTEGER) AS after_id FROM (
+    SELECT id FROM findings WHERE session_id = ? ORDER BY id DESC LIMIT ?
+) newest;
+
+-- name: FindingsRevision :one
+-- Advances with every finding of the session and every read or block of one.
+SELECT CAST(COALESCE(MAX(f.id), 0)
+    + (SELECT COUNT(*) FROM shared_finding_reads r JOIN findings rf ON rf.id = r.finding_id WHERE rf.session_id = sqlc.arg(session_id))
+    + (SELECT COUNT(*) FROM shared_finding_blocks b JOIN findings bf ON bf.id = b.finding_id WHERE bf.session_id = sqlc.arg(session_id))
+    AS INTEGER) AS revision
+FROM findings f WHERE f.session_id = sqlc.arg(session_id);
 
 -- name: InsertSharedFindingRead :execrows
 INSERT INTO shared_finding_reads (finding_id, reader_session_id, read_at, source, ref)

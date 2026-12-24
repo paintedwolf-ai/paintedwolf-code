@@ -157,7 +157,7 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 		if err != nil {
 			return BatchApplyResult{}, fmt.Errorf("insert finding row %d: %w", row.Ordinal, err)
 		}
-		if err := s.announceTx(ctx, tx, req.ProjectID, rootSession, seq); err != nil {
+		if err := s.announceTx(ctx, tx, req.ProjectID, rootSession, FormatFindingID(rootSession, seq)); err != nil {
 			return BatchApplyResult{}, fmt.Errorf("finding row %d: %w", row.Ordinal, err)
 		}
 		statuses = append(statuses, BatchRowStatus{

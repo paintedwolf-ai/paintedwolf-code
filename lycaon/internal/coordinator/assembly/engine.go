@@ -2,7 +2,7 @@ package assembly
 
 import (
 	"context"
-	"slices"
+	"errors"
 	"strings"
 	"sync/atomic"
 
@@ -114,9 +114,9 @@ type SkillSource interface {
 // Deliveries are the pages a request carries that commit only after its
 // response succeeds, so a failed request shows them again.
 type Deliveries struct {
-	SiblingNotes SiblingNoteDeliveryRecorder
-	Messages     MessageDeliveryRecorder
-	Watches      WatchDeliveryRecorder
+	Messages MessageDeliveryRecorder
+	Records  RecordReadRecorder
+	Watches  WatchDeliveryRecorder
 }
 
 // WorkerRosterSource returns a coordinator session's bounded worker roster.
@@ -126,7 +126,9 @@ type WorkerRosterSource func(ctx context.Context, sessionID string) (rows []map[
 // and a coordinator's roster of its workers, one map per worker in roster
 // order with how many it left out.
 type Workers struct {
-	Leg    WorkerContextBuilder
+	Leg WorkerContextBuilder
+	// Peers tells a worker what its peers share and which calls were refused.
+	Peers  PeerContext
 	Roster WorkerRosterSource
 	// Branch reports the isolated branch root for a worker child session.
 	Branch func(ctx context.Context, sess *api.Session) (string, bool)
@@ -484,25 +486,27 @@ func (e *AssemblyEngine) Cache() *SessionPromptCache {
 	return &e.cache
 }
 
-// CommitTurnContext advances delivered findings and messages only after a
-// successful response to a request that carried delivered. Each feed keeps its
-// own cursor.
+// CommitTurnContext records what a request delivered to its session, only after
+// a successful response to it.
 func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, responseID string, delivered []api.Message) error {
 	deps := e.deps()
 	turn := e.cache.LoadTurn(sessionID)
-	if recorder := deps.Deliveries.SiblingNotes; recorder != nil && (len(turn.PendingSiblingNotes) > 0 || turn.LastSeenSiblingNoteID != 0) {
-		if err := recorder.CommitSiblingNotes(ctx, sessionID, responseID, turn.LastSeenSiblingNoteID, turn.PendingSiblingNotes); err != nil {
-			return err
-		}
-	}
 	if recorder := deps.Deliveries.Messages; recorder != nil {
-		reads := MessageReads{Pending: slices.Concat(turn.PendingMessages, QueriedMessages(delivered)), Placed: DeliveredInstructions(delivered)}
+		reads := MessageReads{Pending: turn.PendingMessages, Placed: DeliveredInstructions(delivered)}
 		if len(reads.Pending)+len(reads.Placed) > 0 {
 			if err := recorder.CommitMessages(ctx, sessionID, responseID, reads); err != nil {
 				return err
 			}
 		}
 		turn.PendingMessages = nil
+	}
+	if reads := transcript.DeliveredRecordReads(delivered); len(reads) > 0 {
+		if deps.Deliveries.Records == nil {
+			return errors.New("command output carries records with read state and no recorder is configured")
+		}
+		if err := deps.Deliveries.Records.Settle(ctx, sessionID, responseID, reads); err != nil {
+			return err
+		}
 	}
 	if recorder := deps.Deliveries.Watches; recorder != nil && turn.PendingWatches.DeliveryID != "" {
 		if err := recorder.CommitWatches(ctx, sessionID, turn.PendingWatches); err != nil {

@@ -159,7 +159,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if len(parts) == 0 && !msg.Authority.Effective().IsInstruction() {
 			parts = api.MessageTextParts(msg)
 		}
-		msg.RequestAssembly.MessageStdoutDigest = messageStdoutDigest(msg, parts)
+		msg.RequestAssembly.RecordStdoutDigest = recordStdoutDigest(msg, parts)
 		parts = projectSourceText(msg, parts)
 		parts = projectCommandResult(msg, parts)
 		if decision := checkpointDecisionParts(msg); len(decision) > 0 {

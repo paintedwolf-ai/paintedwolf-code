@@ -103,7 +103,7 @@ CREATE TABLE records.worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_statu
 CREATE TABLE records.worker_paths(task_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
 CREATE TABLE records.path_reservations(path TEXT NOT NULL, task_id TEXT NOT NULL, leg_label TEXT, PRIMARY KEY(path,task_id));
 CREATE TABLE records.overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
-CREATE TABLE records.shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, agent TEXT, summary TEXT NOT NULL, body TEXT, ref TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE records.shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, worker_id TEXT, summary TEXT NOT NULL, has_body INTEGER NOT NULL CHECK(has_body IN (0,1)), body TEXT, ref TEXT NOT NULL, unread INTEGER NOT NULL CHECK(unread IN (0,1)), read_state TEXT, read_at TEXT, created_at TEXT NOT NULL);
 CREATE TABLE records.review_runs(run_id TEXT NOT NULL PRIMARY KEY, phase TEXT NOT NULL, revision TEXT, work_ids TEXT, questions TEXT, review_prerequisite TEXT);
 CREATE TABLE records.review_assignments(assignment_id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, work_id TEXT, agent TEXT, purpose TEXT, job_status TEXT, revision TEXT, predecessor_job_ids TEXT);
 CREATE TABLE records.review_subjects(assignment_id TEXT NOT NULL PRIMARY KEY, purpose TEXT, coverage_required INTEGER, revision TEXT, facts TEXT, candidate TEXT, subject TEXT NOT NULL);

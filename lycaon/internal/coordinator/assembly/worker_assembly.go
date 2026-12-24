@@ -9,18 +9,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// siblingNoteInjectCap bounds how many fresh peer notes ride one worker turn.
-const siblingNoteInjectCap = 8
-
 // WorkerContextBuilder loads leg metadata for child session prompts.
 type WorkerContextBuilder interface {
 	BuildWorkerPromptContext(ctx context.Context, childSessionID string, sess *api.Session) (inject.WorkerLegContext, error)
 }
 
-// SiblingNoteDeliveryRecorder prepares retained context and commits it after a response.
-type SiblingNoteDeliveryRecorder interface {
-	PrepareSiblingNotes(context.Context, string, int) (inject.SiblingNotePage, error)
-	CommitSiblingNotes(context.Context, string, string, int64, []inject.SiblingNote) error
+// PeerContext tells a worker what other workers shared and were refused.
+type PeerContext interface {
+	FindingCounts(ctx context.Context, childSessionID string) (inject.FindingCounts, error)
+	PeerRefusals(ctx context.Context, childSessionID string) []inject.PeerRefusal
 }
 
 // PeerReservationSource returns active handoff_reserve holds from sibling workers.

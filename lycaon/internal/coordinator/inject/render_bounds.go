@@ -39,7 +39,7 @@ const (
 // Closed-set list keys for worker-leg partial_collections.
 const (
 	CutListChecklist          = "checklist"
-	CutListSiblingNotes       = "sibling_notes"
+	CutListPeerRefusals       = "peer_refusals"
 	CutListReservedPaths      = "reserved_paths"
 	CutListFailedLeaves       = "failed_leaves"
 	CutListCompletionCriteria = "completion_criteria"

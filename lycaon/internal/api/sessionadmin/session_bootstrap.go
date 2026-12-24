@@ -45,12 +45,11 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 		progressSnapshot, _ = s.ProgressStore.Snapshot(r.Context(), root)
 	}
 	progressDigest := progress.BuildDigest(progressSnapshot)
-	rows, err := s.Sessions.Workers.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
+	findingsDigest, err := s.Sessions.Workers.Notes.FindingsDigest(r.Context(), root)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	findingsDigest := findings.BuildDigestFromRows(rows)
 	queue := s.Sessions.Chats.Drafts.Snapshot(id)
 	coordinator, _ := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
 	workers, checkpoints, err := s.sessionBootstrapWorkersAndCheckpoints(

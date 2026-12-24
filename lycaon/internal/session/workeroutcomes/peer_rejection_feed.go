@@ -21,6 +21,11 @@ const maxPeerRejectionLineRunes = 160
 
 const peerRejectionFeedCap = 128
 
+// TaskReader finds a worker's job.
+type TaskReader interface {
+	Get(string) (*api.WorkerTask, bool)
+}
+
 // PeerRejectionFeed records tool rejects that sibling workers should not repeat.
 type PeerRejectionFeed struct {
 	sessions interface {
@@ -29,7 +34,7 @@ type PeerRejectionFeed struct {
 	workers TaskReader
 	mu      sync.RWMutex
 	// entries bounds notes by root session.
-	entries scopedstore.LRU[[]inject.SiblingNote]
+	entries scopedstore.LRU[[]inject.PeerRefusal]
 }
 
 func NewPeerRejectionFeed() *PeerRejectionFeed {
@@ -54,7 +59,7 @@ func (f *PeerRejectionFeed) RecordPeerToolReject(rootSessionID, agent, code, con
 	if summary == "" {
 		return
 	}
-	note := inject.SiblingNote{
+	note := inject.PeerRefusal{
 		Agent:   strings.TrimSpace(agent),
 		Summary: summary,
 		Ref:     ref,
@@ -76,7 +81,7 @@ func (f *PeerRejectionFeed) RecordPeerToolReject(rootSessionID, agent, code, con
 }
 
 // RecentForRoot returns the newest peer rejection notes for a coordinator root session.
-func (f *PeerRejectionFeed) RecentForRoot(rootSessionID string, max int) []inject.SiblingNote {
+func (f *PeerRejectionFeed) RecentForRoot(rootSessionID string, max int) []inject.PeerRefusal {
 	if f == nil || max <= 0 {
 		return nil
 	}
@@ -91,9 +96,9 @@ func (f *PeerRejectionFeed) RecentForRoot(rootSessionID string, max int) []injec
 	if start < 0 {
 		start = 0
 	}
-	out := make([]inject.SiblingNote, 0, len(list)-start)
+	out := make([]inject.PeerRefusal, 0, len(list)-start)
 	for _, note := range list[start:] {
-		out = append(out, inject.SiblingNote{
+		out = append(out, inject.PeerRefusal{
 			Agent:   note.Agent,
 			Summary: note.Summary,
 			Ref:     note.Ref,

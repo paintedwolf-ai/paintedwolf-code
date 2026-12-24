@@ -115,7 +115,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
-	messageReads, err := staged.messageReads(ctx, run.memory)
+	recordReads, err := staged.recordReads(ctx, run.memory)
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
@@ -128,7 +128,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		run.tc.Effects.Out.CommandStarted = projection.StartedChildren > 0
 		defer func() {
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
-			run.tc.Effects.Out.CommandProgram.MessageReads = messageReads
+			run.tc.Effects.Out.CommandProgram.RecordReads = recordReads
 		}()
 	}
 	facts.apply(&out)
@@ -257,15 +257,15 @@ type screenedProgramOutput struct {
 	ranges        []deliveredOutputPart
 	releaseSample func()
 
-	releaseMessages []func()
+	releaseRecords []func()
 }
 
 type screenedProgramOutputs []screenedProgramOutput
 
 // observeRedactions keeps where a stream's screening notices are, so an unread
-// message one of them replaced is known. Only stdout carries message rows.
+// record one of them replaced is known. Only stdout carries record rows.
 func (o *screenedProgramOutput) observeRedactions(r *ProgramRuntime, run *programRun) func(context.Context, secretmatch.StreamSpan) error {
-	if r.UnreadMessages == nil || o.name != "stdout" {
+	if r.UnreadRecords == nil || o.name != "stdout" {
 		return nil
 	}
 	return func(ctx context.Context, span secretmatch.StreamSpan) error {
@@ -273,7 +273,7 @@ func (o *screenedProgramOutput) observeRedactions(r *ProgramRuntime, run *progra
 		if err != nil {
 			return err
 		}
-		o.redactions, o.releaseMessages = append(o.redactions, span), append(o.releaseMessages, release)
+		o.redactions, o.releaseRecords = append(o.redactions, span), append(o.releaseRecords, release)
 		return nil
 	}
 }
@@ -283,7 +283,7 @@ func (outputs screenedProgramOutputs) close() {
 		if output.releaseSample != nil {
 			output.releaseSample()
 		}
-		for _, release := range output.releaseMessages {
+		for _, release := range output.releaseRecords {
 			release()
 		}
 		_ = output.spill.Close()
@@ -389,11 +389,11 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 		if err == nil && snapshot != nil {
 			resolved := resolveOutputMappings(ctx, r.Recorder, run, snapshot.Mappings, spill.Blob.Size)
 			_ = snapshot.Close()
-			output.releaseMessages = append(output.releaseMessages, resolved.Close)
+			output.releaseRecords = append(output.releaseRecords, resolved.Close)
 			mappings = resolved.values
 		}
 	}
-	if sample.messages, err = r.messageRowsIn(ctx, run, output, mappings); err != nil {
+	if sample.records, err = r.recordRowsIn(ctx, run, output, mappings); err != nil {
 		return err
 	}
 	sample.memory = run.memory

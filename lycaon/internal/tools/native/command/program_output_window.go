@@ -83,7 +83,7 @@ type outputSample struct {
 	total      int64
 	lines      int
 	last       byte
-	messages   messageRows
+	records    recordRows
 	memory     *toolcontract.ProgramMemory
 }
 

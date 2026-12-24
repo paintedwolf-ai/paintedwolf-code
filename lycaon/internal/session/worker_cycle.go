@@ -51,7 +51,6 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		m.Runner.Settlement.SetWorkers(tasks)
 		m.Coordinator.Batch.SetWorkers(tasks)
 		m.Workers.State.SetWorkers(tasks)
-		m.Workers.Notes.SetWorkers(tasks)
 		m.Verification.SetWorkers(tasks)
 		if m.Workers.Rejections != nil {
 			m.Workers.Rejections.SetSources(m.Coordinator.Context.Sessions, tasks)
@@ -213,6 +212,14 @@ func (m *Host) SetWorkerMessages(delivery WorkerMessages) {
 	}
 	m.Coordinator.Assembly.MessageDelivery = delivery
 	m.Coordinator.Inbox.Instructions = delivery.TakeInstructions
+}
+
+// SetRecordReads sets what settles the records that requests carried by query.
+func (m *Host) SetRecordReads(reads assembly.RecordReadRecorder) {
+	if m == nil || m.Coordinator.Assembly == nil {
+		return
+	}
+	m.Coordinator.Assembly.RecordReads = reads
 }
 
 // SetWatchDelivery sets how watch observations are reserved and committed per request.

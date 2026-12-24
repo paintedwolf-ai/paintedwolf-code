@@ -8,12 +8,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// messageStdoutDigest is the digest of the stdout a request presents from parts,
-// for a command result whose receipt names worker messages. A compacted result
+// recordStdoutDigest is the digest of the stdout a request presents from parts,
+// for a command result whose receipt names records with read state. A compacted result
 // can keep its whole ToolResult, so only the presented text counts.
-func messageStdoutDigest(message api.Message, parts []api.MessageContentPart) string {
+func recordStdoutDigest(message api.Message, parts []api.MessageContentPart) string {
 	result := message.ToolResult
-	if message.Role != api.MessageRoleTool || message.Origin != api.MessageOriginTool || len(parts) != 1 || !commandReceiptBound(result) || result.CommandProgram.MessageReads == nil {
+	if message.Role != api.MessageRoleTool || message.Origin != api.MessageOriginTool || len(parts) != 1 || !commandReceiptBound(result) || result.CommandProgram.RecordReads == nil {
 		return ""
 	}
 	_, body := resultHandles(message, parts[0].Content)
@@ -26,15 +26,15 @@ func messageStdoutDigest(message api.Message, parts []api.MessageContentPart) st
 	return hex.EncodeToString(digest[:])
 }
 
-// DeliveredMessageReads lists what command results in a projected request carry
-// of worker messages. A result counts only while the request presents the
+// DeliveredRecordReads lists what command results in a projected request carry
+// of records with read state. A result counts only while the request presents the
 // stdout its receipt describes.
-func DeliveredMessageReads(messages []api.Message) []api.CommandMessageRead {
-	var out []api.CommandMessageRead
+func DeliveredRecordReads(messages []api.Message) []api.CommandRecordRead {
+	var out []api.CommandRecordRead
 	for _, message := range messages {
-		digest := message.RequestAssembly.MessageStdoutDigest
-		if digest != "" && digest == message.ToolResult.CommandProgram.MessageReads.StdoutDigest {
-			out = append(out, message.ToolResult.CommandProgram.MessageReads.Messages...)
+		digest := message.RequestAssembly.RecordStdoutDigest
+		if digest != "" && digest == message.ToolResult.CommandProgram.RecordReads.StdoutDigest {
+			out = append(out, message.ToolResult.CommandProgram.RecordReads.Records...)
 		}
 	}
 	return out

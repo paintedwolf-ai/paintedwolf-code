@@ -274,11 +274,11 @@ func (w *messageReadWorld) run(script string, wholeRows bool, selected []*sentMe
 		full = []byte(out.Stdout)
 	}
 	screened := strings.Contains(string(full), w.notice)
-	reads := map[workerrecords.MessageRef]api.CommandMessageRead{}
+	reads := map[workerrecords.MessageRef]api.CommandRecordRead{}
 	if receipt.MessageReads != nil {
 		for _, read := range receipt.MessageReads.Messages {
 			reads[workerrecords.MessageRef{WorkerID: read.WorkerID, Seq: read.Seq}] = read
-			if read.State != toolcontract.MessageReadIncomplete {
+			if read.State != toolcontract.RecordReadIncomplete {
 				got = append(got, fmt.Sprintf("%s/%d %s", read.WorkerID, read.Seq, read.State))
 			}
 		}
@@ -292,14 +292,14 @@ func (w *messageReadWorld) run(script string, wholeRows bool, selected []*sentMe
 		switch {
 		case m.secret && (strings.Contains(out.Stdout, m.opening+w.notice) || strings.Contains(out.Stdout, w.notice+m.closing)):
 			carried.screened = append(carried.screened, m.ref)
-			want = append(want, fmt.Sprintf("%s/%d %s", m.ref.WorkerID, m.ref.Seq, toolcontract.MessageReadBlocked))
+			want = append(want, fmt.Sprintf("%s/%d %s", m.ref.WorkerID, m.ref.Seq, toolcontract.RecordReadBlocked))
 		case screened:
 		case shown:
 			carried.whole = append(carried.whole, m.ref)
-			want = append(want, fmt.Sprintf("%s/%d %s", m.ref.WorkerID, m.ref.Seq, toolcontract.MessageReadComplete))
+			want = append(want, fmt.Sprintf("%s/%d %s", m.ref.WorkerID, m.ref.Seq, toolcontract.RecordReadComplete))
 		case strings.Contains(out.Stdout, m.prefix()):
 			read := reads[m.ref]
-			if read.State != toolcontract.MessageReadIncomplete {
+			if read.State != toolcontract.RecordReadIncomplete {
 				w.t.Fatalf("%s: message %v was cut and its fact is %+v", script, m.ref, read)
 			}
 			if (read.ReadCommand != "") != (len(m.row()) <= command.CommandOutputBudget(16000)) {

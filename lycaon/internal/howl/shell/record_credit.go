@@ -382,9 +382,9 @@ func (c *rowCreditPlan) rowPin(mode string, values []any, rowBytes []byte) (tool
 			c.noteNullIdentity()
 			return toolcontract.SourcePin{}, false
 		}
-		parts[i] = url.PathEscape(part)
+		parts[i] = part
 	}
-	identity := strings.Join(parts, "/")
+	identity := recordrelations.JoinIdentity(parts...)
 	sum := sha256.Sum256(rowBytes)
 	digest := hex.EncodeToString(sum[:])
 	return toolcontract.SourcePin{

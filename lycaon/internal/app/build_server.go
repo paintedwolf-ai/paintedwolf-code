@@ -376,7 +376,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 				if b.boards == nil || b.boards.Findings == nil {
 					return false, nil
 				}
-				stored, err := b.boards.Findings.List(ctx, sessionID, 0)
+				stored, err := b.boards.Findings.Shared(ctx, findings.SharedQuery{RootSession: sessionID})
 				if err != nil {
 					return false, err
 				}

@@ -2,52 +2,34 @@ package findings
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 )
 
-// SummaryMaxChars bounds automatic peer announcements.
+// SummaryMaxChars bounds a finding's summary, which its readers see first.
 const SummaryMaxChars = 320
 
-// BodyMaxBytes bounds retained detail, read through read_findings.
+// BodyMaxBytes bounds a finding's retained detail.
 const BodyMaxBytes = 8192
 
-// DefaultListCap is the default max findings returned for worklog projection.
-const DefaultListCap = 20
-
-const defaultHistoryLimit = 200
-
-var ErrNotFound = errors.New("finding not found")
-
-// Finding is one cross-worker note keyed by root session.
+// Finding is one note a worker shared, keyed by root session.
 type Finding struct {
-	HasBody bool
 	ID      int64
-	Agent   string
-	Body    string
 	Summary string
 	Ref     string
-	TS      time.Time
+	HasBody bool
+	// Body is empty unless the query asked for it.
+	Body string
+	TS   time.Time
 }
 
 // Store records worker findings keyed by root session.
 type Store interface {
 	// Append reports whether it inserted a new finding.
-	Append(context.Context, string, string, string, string, string) (bool, error)
-	Delivery(context.Context, string) (Delivery, error)
-	CommitDelivery(context.Context, string, string, Delivery) error
-	Get(context.Context, string, int64) (Finding, error)
-	Recent(context.Context, string, string, int64, int, time.Time) ([]Finding, int64, error)
-	List(context.Context, string, int) ([]Finding, error)
+	Append(ctx context.Context, sessionID, agent, summary, ref, body string) (bool, error)
+	Shared(ctx context.Context, query SharedQuery) ([]Shared, error)
 }
 
 func normalizeFindingFields(agent, summary, ref string) (string, string, string) {
 	return strings.TrimSpace(agent), strings.TrimSpace(summary), strings.TrimSpace(ref)
-}
-
-// Delivery retains the bounded peer context used by a successful model request.
-type Delivery struct {
-	Cursor int64
-	Notes  []Finding
 }

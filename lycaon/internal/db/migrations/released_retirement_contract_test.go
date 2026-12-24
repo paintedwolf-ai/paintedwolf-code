@@ -172,6 +172,9 @@ func TestRegisteredRetirementsReproduceReleasedCorpusRows(t *testing.T) {
 					if r.Table == "delegations" || r.Table == "delegation_legs" {
 						releasedstore.SeedDelegations(t, database)
 					}
+					if r.Table == "worker_finding_delivery" {
+						releasedstore.SeedFindingDelivery(t, database)
+					}
 					if r.Table == "source_worktrees" {
 						releasedstore.SeedSourceWorktrees(t, database)
 					}

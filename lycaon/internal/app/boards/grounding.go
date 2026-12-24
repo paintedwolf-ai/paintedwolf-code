@@ -21,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recordreads"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/decisions"
@@ -99,6 +101,15 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 		Injects:    prompts.NewInjectRenderer(r.deps.Sessions.PromptEngine),
 	}
 	r.deps.Sessions.Manager.SetWorkerMessages(r.WorkerMessages)
+	reads, err := recordreads.New(map[recordrelations.Name]recordreads.Ledger{
+		recordrelations.WorkerRounds:   r.WorkerMessages,
+		recordrelations.SharedFindings: r.Findings,
+	})
+	if err != nil {
+		return err
+	}
+	r.RecordReads = reads
+	r.deps.Sessions.Manager.SetRecordReads(reads)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {

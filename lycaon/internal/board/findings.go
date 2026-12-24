@@ -3,9 +3,7 @@ package board
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -47,35 +45,34 @@ func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolConte
 		if id < 1 {
 			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "finding_id", "reason": "positive_integer_required"}}
 		}
-		f, err := store.Get(ctx, root, id)
-		if errors.Is(err, findings.ErrNotFound) {
-			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "finding_id", "reason": "finding_not_in_this_session"}}
-		}
+		rows, err := store.Shared(ctx, findings.SharedQuery{RootSession: root, Seq: id, WithBody: true})
 		if err != nil {
 			return "", err
 		}
-		data, err := json.Marshal(findings.ToWire(f))
+		if len(rows) == 0 {
+			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "finding_id", "reason": "finding_not_in_this_session"}}
+		}
+		data, err := json.Marshal(findings.ToWire(rows[0]))
 		return string(data), err
 	}
 	after, err := findingIndex(args["findings_after"])
 	if err != nil {
 		return "", err
 	}
-	rows, next, err := store.Recent(ctx, root, "", after, 9, time.Time{})
+	rows, err := store.Shared(ctx, findings.SharedQuery{RootSession: root, After: after, Limit: 9})
 	if err != nil {
 		return "", err
 	}
 	more := len(rows) > 8
 	if more {
 		rows = rows[:8]
-		next = rows[len(rows)-1].ID
 	}
+	next := after
 	// Lists announce bodies; a single-finding read returns the full detail.
 	wire := make([]api.Finding, 0, len(rows))
 	for _, row := range rows {
-		item := findings.ToWire(row)
-		item.Body = ""
-		wire = append(wire, item)
+		wire = append(wire, findings.ToWire(row))
+		next = row.ID
 	}
 	data, err := json.Marshal(readFindingsPageResult{Findings: wire, NextAfter: next, HasMore: more})
 	return string(data), err

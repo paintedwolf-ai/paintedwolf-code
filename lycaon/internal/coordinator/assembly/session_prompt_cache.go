@@ -25,8 +25,6 @@ type TurnAssemblyScratch struct {
 	BoardBlock                 string
 	BoardKey                   string
 	BoardSurfaceID             string
-	LastSeenSiblingNoteID      int64
-	PendingSiblingNotes        []inject.SiblingNote
 	ModeTransitionCauses       []surface.ModeTransitionCause
 	TransitionInjectKey        string
 	TransitionInjectBlock      string

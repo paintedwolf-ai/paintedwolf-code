@@ -8,13 +8,16 @@ package workermessaging
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordreads"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -37,7 +40,10 @@ type Delivery struct {
 	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) ([]string, error)
 }
 
-var _ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
+var (
+	_ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
+	_ recordreads.Ledger               = (*Delivery)(nil)
+)
 
 func workerActor(sessionID string) workerrecords.Actor {
 	return workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleWorker, PrincipalID: sessionID}
@@ -167,40 +173,21 @@ func (d *Delivery) LeftOut(ctx context.Context, sess *api.Session, history []api
 	return round, leftOut, nil
 }
 
-// CommitMessages records read facts for the exact messages shown in an
+// CommitMessages records the instructions the host placed in a worker's
 // answered request.
 func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID string, reads assembly.MessageReads) error {
 	if d == nil || d.Records == nil || len(reads.Pending)+len(reads.Placed) == 0 {
 		return nil
 	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	if len(reads.Placed) > 0 || reads.Pending[0].Recipient == inject.RecipientWorker {
-		actor = workerActor(sessionID)
-	}
+	actor := workerActor(sessionID)
 	var outcomes workerrecords.MessageOutcomes
 	if err := d.placedOutcomes(ctx, actor, reads.Placed, &outcomes); err != nil {
 		return err
 	}
 	for _, item := range reads.Pending {
-		ref := workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq}
-		switch item.Outcome {
-		case assembly.MessagePresented:
-			outcomes.Presented = append(outcomes.Presented, ref)
-		case assembly.MessageQueried:
-			outcomes.Queried = append(outcomes.Queried, ref)
-		case assembly.MessageScreened:
-			outcomes.Screened = append(outcomes.Screened, ref)
-		}
+		outcomes.Presented = append(outcomes.Presented, workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq})
 	}
-	// A command result stays in later requests, so most repeat settled messages.
-	var err error
-	if outcomes.Queried, err = d.Records.Messages.NotRead(ctx, actor, outcomes.Queried); err != nil {
-		return err
-	}
-	if outcomes.Screened, err = d.Records.Messages.NotRead(ctx, actor, outcomes.Screened); err != nil {
-		return err
-	}
-	_, err = d.Records.Messages.RecordOutcomes(ctx, actor, outcomes, responseID)
+	_, err := d.Records.Messages.RecordOutcomes(ctx, actor, outcomes, responseID)
 	return err
 }
 
@@ -233,28 +220,61 @@ func (d *Delivery) placedOutcomes(ctx context.Context, actor workerrecords.Actor
 	return nil
 }
 
-// Unread keeps the messages that a coordinator session receives and has yet to
-// read. A worker reads its instructions from its round, never by query.
-func (d *Delivery) Unread(ctx context.Context, sessionID string, messages []api.CommandMessageRead) ([]api.CommandMessageRead, error) {
-	if d == nil || d.Records == nil || len(messages) == 0 {
-		return nil, nil
+// A worker reads its instructions from its round, so only the coordinator's
+// messages are read by query.
+func queryReader(sessionID string) workerrecords.Actor {
+	return workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+}
+
+// messageRefs names the messages of worker_rounds identities: worker, round
+// and sequence, of which the sequence is unique within the worker.
+func messageRefs(identities [][]string) ([]workerrecords.MessageRef, error) {
+	refs := make([]workerrecords.MessageRef, 0, len(identities))
+	for _, identity := range identities {
+		if len(identity) != 3 {
+			return nil, fmt.Errorf("worker message identity has %d values", len(identity))
+		}
+		seq, err := strconv.ParseInt(identity[2], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("worker message sequence: %w", err)
+		}
+		refs = append(refs, workerrecords.MessageRef{WorkerID: identity[0], Seq: seq})
 	}
-	refs := make([]workerrecords.MessageRef, 0, len(messages))
-	for _, message := range messages {
-		refs = append(refs, workerrecords.MessageRef{WorkerID: message.WorkerID, Seq: message.Seq})
+	return refs, nil
+}
+
+// NotReadRecords keeps the messages that a coordinator session receives and
+// has yet to read.
+func (d *Delivery) NotReadRecords(ctx context.Context, sessionID string, identities [][]string) ([][]string, error) {
+	refs, err := messageRefs(identities)
+	if err != nil || len(refs) == 0 {
+		return nil, err
 	}
-	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	unread, err := d.Records.Messages.NotRead(ctx, actor, refs)
+	unread, err := d.Records.Messages.NotRead(ctx, queryReader(sessionID), refs)
 	if err != nil {
 		return nil, err
 	}
-	var out []api.CommandMessageRead
-	for _, message := range messages {
-		if slices.Contains(unread, workerrecords.MessageRef{WorkerID: message.WorkerID, Seq: message.Seq}) {
-			out = append(out, message)
+	var out [][]string
+	for i, ref := range refs {
+		if slices.Contains(unread, ref) {
+			out = append(out, identities[i])
 		}
 	}
 	return out, nil
+}
+
+// SettleRecords records the messages an answered request carried by query.
+func (d *Delivery) SettleRecords(ctx context.Context, sessionID, responseID string, outcomes recordreads.Outcomes) error {
+	whole, err := messageRefs(outcomes.Whole)
+	if err != nil {
+		return err
+	}
+	screened, err := messageRefs(outcomes.Screened)
+	if err != nil {
+		return err
+	}
+	_, err = d.Records.Messages.RecordOutcomes(ctx, queryReader(sessionID), workerrecords.MessageOutcomes{Queried: whole, Screened: screened}, responseID)
+	return err
 }
 
 // RoundFrame reads a worker session's running round for its every request.
@@ -296,9 +316,8 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 	for _, m := range frame.Instructions {
 		out.Frame.Instructions = append(out.Frame.Instructions, instructionLine(m))
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
-			WorkerID:  frame.WorkerID,
-			Seq:       m.Seq,
-			Recipient: inject.RecipientWorker,
+			WorkerID: frame.WorkerID,
+			Seq:      m.Seq,
 		})
 	}
 	return out, true, nil

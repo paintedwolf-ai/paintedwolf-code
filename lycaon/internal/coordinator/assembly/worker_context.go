@@ -16,16 +16,11 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 		return nil, err
 	}
 	legCtx.Checklist = FilterChecklistDedup(legCtx.Checklist, turn.ProcessSteps)
-	if deps.Deliveries.SiblingNotes != nil {
-		page, err := deps.Deliveries.SiblingNotes.PrepareSiblingNotes(ctx, sess.ID, siblingNoteInjectCap)
-		if err != nil {
+	if deps.Workers.Peers != nil {
+		if legCtx.Findings, err = deps.Workers.Peers.FindingCounts(ctx, sess.ID); err != nil {
 			return nil, err
 		}
-		legCtx.SiblingNotes = page.Notes
-		legCtx.SiblingNotesMore = page.More
-		legCtx.SiblingNotesAfter = page.Cursor
-		turn.LastSeenSiblingNoteID = page.Cursor
-		turn.PendingSiblingNotes = page.Notes
+		legCtx.PeerRefusals = deps.Workers.Peers.PeerRefusals(ctx, sess.ID)
 	}
 	if deps.PeerReservations != nil {
 		legCtx.ReservedPaths = deps.PeerReservations.PeerReservations(ctx, sess.ID)
@@ -53,8 +48,7 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 	}
 	hostCtx := legCtx
 	hostCtx.ScanDigest = nil
-	hostCtx.HasPeerFindings = len(legCtx.SiblingNotes) > 0
-	hostCtx.SiblingNotes = nil
+	hostCtx.PeerRefusals = nil
 	hostBlock, err := inject.RenderWorkerLegInject(ctx, deps.Injects, reader, sess.ID, hostCtx)
 	if err != nil {
 		return nil, fmt.Errorf("worker-leg host projection: %w", err)
@@ -82,18 +76,18 @@ func workerLegContentParts(hostBlock string, legCtx inject.WorkerLegContext) []a
 		})
 	}
 
-	if peer := renderPeerNotesData(legCtx.SiblingNotes); peer != "" {
+	if peer := renderPeerRefusals(legCtx.PeerRefusals); peer != "" {
 		parts = append(parts,
 			api.MessageContentPart{
 				Content: peer, Origin: api.MessageOriginPeerAgent,
-				Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: "sibling_notes",
+				Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: "peer_refusals",
 			},
 		)
 	}
 	return parts
 }
 
-func renderPeerNotesData(notes []inject.SiblingNote) string {
+func renderPeerRefusals(notes []inject.PeerRefusal) string {
 	var lines []string
 	for _, note := range notes {
 		summary := strings.TrimSpace(note.Summary)
@@ -101,9 +95,6 @@ func renderPeerNotesData(notes []inject.SiblingNote) string {
 			continue
 		}
 		line := summary
-		if note.ID > 0 {
-			line = fmt.Sprintf("finding %d: %s", note.ID, line)
-		}
 		if agent := strings.TrimSpace(note.Agent); agent != "" {
 			line = agent + ": " + line
 		}

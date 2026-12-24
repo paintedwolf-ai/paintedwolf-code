@@ -88,7 +88,7 @@ type Evidence struct {
 }
 
 // ReadColumns declares the columns whose complete delivery is their
-// recipient's read of the row's message. It grounds no citation.
+// reader's read of the row. It grounds no citation.
 type ReadColumns struct {
 	Identity []string `yaml:"identity"`
 	Content  []string `yaml:"content"`

@@ -12,8 +12,16 @@ components:
           type: boolean
         body:
           type: string
-        agent:
+        worker_id:
           type: string
+          description: The worker that shared the finding. Absent when none is recorded.
+        worker_name:
+          type: string
+        readers:
+          type: array
+          description: The workers this finding is addressed to.
+          items:
+            $ref: '#/components/schemas/FindingReader'
         summary:
           type: string
         ref:
@@ -23,8 +31,17 @@ components:
           type: string
           format: date-time
       required:
-        - agent
         - summary
+
+    FindingReader:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [worker_id, read_state]
+      properties:
+        worker_id: {type: string}
+        read_state: {type: string, enum: [unread, read, blocked], description: "Whether the worker's model has read the summary, has not read it yet, or had text of it replaced by a screening notice."}
+        read_at: {type: string, format: date-time, x-go-type: "string", description: Absent until it is read, and where no time was recorded.}
 
     FindingsDigest:
       x-go-generate: true
