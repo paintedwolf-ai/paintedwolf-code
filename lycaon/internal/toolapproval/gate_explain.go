@@ -1,6 +1,7 @@
 package toolapproval
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,10 +28,9 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.What = withDetail(base.What, "this runs on a channel the app cannot observe")
 		base.IfWrong = "Effects on the far side of this channel are not recorded and cannot be shown to you afterwards."
 	case api.GateAuthorityMisuse:
-		base.What = withDetail(base.What, CitedValue(decision, "detection.rule"))
+		base.What = withDetail(base.What, strings.Join(citedValues(decision, "detection.rule"), "; "))
 		base.IfWrong = authorityMisuseIfWrong(
-			gate.EffectLocation(CitedValue(decision, "effect.location")),
-			gate.EffectRecovery(CitedValue(decision, "effect.recovery")),
+			citedValues(decision, "effect.location"), citedValues(decision, "effect.recovery"),
 		)
 	case api.GateAgentPolicyChange:
 		base.What = "Change project instructions, skills, prompts, or settings that agents follow."
@@ -89,9 +89,13 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 
 // authorityMisuseIfWrong states the cited effect. A missing or undeclared
 // value takes its restrictive reading: external, or unrecoverable.
-func authorityMisuseIfWrong(location gate.EffectLocation, recovery gate.EffectRecovery) string {
-	external := location.Effective() == gate.EffectLocationExternalSystem
-	unrecoverable := recovery.Effective() == gate.EffectRecoveryUnrecoverable
+func authorityMisuseIfWrong(locations, recoveries []string) string {
+	external := len(locations) == 0 || slices.ContainsFunc(locations, func(location string) bool {
+		return gate.EffectLocation(location).Effective() == gate.EffectLocationExternalSystem
+	})
+	unrecoverable := len(recoveries) == 0 || slices.ContainsFunc(recoveries, func(recovery string) bool {
+		return gate.EffectRecovery(recovery).Effective() == gate.EffectRecoveryUnrecoverable
+	})
 	switch {
 	case external && unrecoverable:
 		return "This changes an external system and cannot be undone from here."
@@ -159,6 +163,16 @@ func citedCount(decision *gate.Decision, key string) int {
 		}
 	}
 	return count
+}
+
+func citedValues(decision *gate.Decision, key string) []string {
+	var values []string
+	for _, f := range decision.Cited {
+		if f.Key == key {
+			values = append(values, f.Value)
+		}
+	}
+	return values
 }
 
 func CitedValue(decision *gate.Decision, key string) string {
