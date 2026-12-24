@@ -18,8 +18,9 @@ import (
 // fetchHead lists what the last fetch brought.
 const fetchHead = "FETCH_HEAD"
 
-// fetchedCommit is the commit the last fetch named for merging. Without an
-// upstream a fetch still lists every branch it brought, and none of those is one.
+// fetchedCommit is the commit the last fetch named for merging, or the only one
+// it brought. Without an upstream a fetch lists its branches and names none, so
+// several of them leave no commit to choose.
 func fetchedCommit(dir string) (string, error) {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok {
@@ -29,21 +30,28 @@ func fetchedCommit(dir string) (string, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	found := ""
+	var named, brought []string
 	for line := range strings.Lines(string(raw)) {
 		fields := strings.SplitN(line, "\t", 3)
-		if len(fields) != 3 || fields[1] == "not-for-merge" || !validObjectID(fields[0]) {
+		if len(fields) != 3 || !validObjectID(fields[0]) {
 			continue
 		}
-		if found != "" {
-			return "", operationRefusal("several_fetched_branches")
+		brought = append(brought, fields[0])
+		if fields[1] != "not-for-merge" {
+			named = append(named, fields[0])
 		}
-		found = fields[0]
 	}
-	if found == "" {
+	if len(named) == 0 {
+		named = brought
+	}
+	switch len(named) {
+	case 0:
 		return "", operationRefusal("fetch_head_missing")
+	case 1:
+		return named[0], nil
+	default:
+		return "", operationRefusal("several_fetched_branches")
 	}
-	return found, nil
 }
 
 // affectedPaths names every file the planned operation can change: the local

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // GitMutationContext records a managed repository effect as its actor's.
@@ -83,7 +84,7 @@ func (s *Git) beginGitMutation(ctx context.Context, projectID string, roots []Ro
 		}
 	}()
 	// Existing drift belongs to its previous observer, never this invocation.
-	prior, err := s.observeRoots(ctx, projectID, roots, gitAttribution{})
+	prior, err := s.observeRoots(ctx, projectID, roots, outsideGitChange)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +125,9 @@ func (s *Git) observeRoots(ctx context.Context, projectID string, roots []RootSp
 func gitObservationKey(projectID string, root RootSpec) string {
 	return projectID + "\x00" + root.BranchID.String() + "\x00" + root.ID
 }
+
+// outsideGitChange is a movement nobody here made.
+var outsideGitChange = gitAttribution{actor: Contributor{Origin: api.SourceChangeOriginExternal}}
 
 type gitAttribution struct {
 	actor           Contributor

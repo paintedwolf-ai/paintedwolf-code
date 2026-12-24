@@ -53,10 +53,10 @@ func (s *Git) observeGitState(ctx context.Context, projectID string, roots []Roo
 	terminal := make(map[string]string)
 	var failures []error
 	for _, root := range roots {
-		attribution := gitAttribution{}
+		attribution := outsideGitChange
 		if window := s.commands.attributionWindow(projectID, []RootSpec{root}); window != nil {
-			attribution = gitAttribution{actor: Contributor{SessionID: window.sessionID, Turn: window.turn,
-				ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id}
+			attribution = gitAttribution{actor: Contributor{Origin: api.SourceChangeOriginExternal, SessionID: window.sessionID,
+				Turn: window.turn, ToolCallID: window.toolCallID, ToolName: window.toolName}, commandWindowID: window.id}
 		}
 		transitionID, err := s.observeRootGitState(ctx, projectID, root, attribution)
 		if err != nil {
@@ -117,9 +117,6 @@ func (s *Git) commitGitTransitions(
 	attribution gitAttribution,
 ) (string, error) {
 	origin := attribution.actor.Origin
-	if origin == "" {
-		origin = api.SourceChangeOriginExternal
-	}
 	person, err := actorPerson(ctx, s.people, origin, attribution.actor.PersonID)
 	if err != nil {
 		return "", err

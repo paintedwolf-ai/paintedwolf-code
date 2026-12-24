@@ -20,7 +20,7 @@ func (p *operationPlan) usesPrivateIndex() bool {
 // changed. Git names HEAD in the entry's subject; one width keeps the subject
 // the same in a rehearsal, whose object count differs.
 func (p *operationPlan) stashEverything(ctx context.Context, dir string) error {
-	p.args = []string{"stash", "push"}
+	p.args = []string{"stash", "push", "--quiet"}
 	if p.request.IncludeUntracked {
 		p.args = append(p.args, "--include-untracked")
 	}

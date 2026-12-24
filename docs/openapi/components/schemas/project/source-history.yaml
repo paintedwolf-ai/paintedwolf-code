@@ -15,8 +15,8 @@ components:
           description: Sentence-case action label suitable for a button tooltip or menu row.
         kind:
           type: string
-          enum: [create, rename, move, copy, trash, delete]
-          description: trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy.
+          enum: [create, rename, move, copy, trash, delete, mode]
+          description: trash is a Files deletion that moved the entry to the system Trash; delete is an agent deletion that removed it from disk. Both keep a complete recovery copy. mode is a change of a file's permissions.
         root_id:
           type: string
           format: uuid
