@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/fsnotify/fsnotify"
@@ -42,8 +43,10 @@ type repositoryFixture struct {
 	mu     sync.Mutex
 	reads  int
 	refuse func(folder string) bool
-	added  map[string]int
-	stream *folderStream
+	// unreadable names the files and folders that exist and cannot be read.
+	unreadable func(path string) bool
+	added      map[string]int
+	stream     *folderStream
 }
 
 // folderStream refuses the folders its fixture names.
@@ -78,7 +81,16 @@ func newRepositoryFixture(t *testing.T) *repositoryFixture {
 		f.mu.Lock()
 		f.reads++
 		f.mu.Unlock()
+		if f.fails(path) {
+			return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EMFILE}
+		}
 		return os.ReadFile(path)
+	}
+	f.watches.readDir = func(path string) ([]os.DirEntry, error) {
+		if f.fails(path) {
+			return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EMFILE}
+		}
+		return os.ReadDir(path)
 	}
 	return f
 }
@@ -88,6 +100,19 @@ func (f *repositoryFixture) refuseFolders(refuse func(string) bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.refuse = refuse
+}
+
+// failReads replaces the paths no read succeeds for.
+func (f *repositoryFixture) failReads(unreadable func(string) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unreadable = unreadable
+}
+
+func (f *repositoryFixture) fails(path string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.unreadable != nil && f.unreadable(path)
 }
 
 func (f *repositoryFixture) takeReads() int {
@@ -323,6 +348,39 @@ func TestAReplacedGitFolderIsFollowedAgain(t *testing.T) {
 	}
 }
 
+// A Git folder with the same refs may take the place of another. Every open
+// checkout then has another index, which only the notice about the folder tells.
+func TestAnotherGitFolderWithTheSameRefsReportsEveryIndex(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		f := newRepositoryFixture(t)
+		f.watches.recursive = recursive
+		main, linked := f.repository(t, 1, 1)
+		checkouts := []*refObserver{f.checkout(main), f.checkout(linked[0])}
+		reported := map[string]int{}
+		unbind := RegisterObserver(func(_ context.Context, ev Event) {
+			if ev.Kind == IndexChanged {
+				reported[ev.ProjectDir]++
+			}
+		})
+		gitDir, aside := filepath.Join(main, ".git"), filepath.Join(filepath.Dir(main), "aside")
+		testutil.FailErr(t, "move Git folder", os.Rename(gitDir, aside))
+		testutil.FailErr(t, "copy Git folder", os.CopyFS(gitDir, os.DirFS(aside)))
+		for _, refs := range checkouts {
+			testutil.FailErr(t, "write index", os.WriteFile(refs.surfaces.index(), []byte("another"), 0o600))
+		}
+		checkouts[0].repository.observe(t.Context(), fsnotify.Event{Name: gitDir, Op: fsnotify.Remove})
+		unbind()
+		if want := map[string]int{main: 1, linked[0]: 1}; !maps.Equal(reported, want) {
+			t.Errorf("recursive %t: reported indexes %v, want %v", recursive, reported, want)
+		}
+		for _, refs := range checkouts {
+			if takeChange(refs) != 0 {
+				t.Errorf("recursive %t: the same refs were reported as changed in %s", recursive, refs.root)
+			}
+		}
+	}
+}
+
 // Renewing the watch of a folder loses the pending notice that the folder was
 // replaced. Only a comparison of the whole folder makes up for that.
 func TestANoticeAboutLogsKeepsTheWatchOfTheGitFolder(t *testing.T) {
@@ -339,6 +397,118 @@ func TestANoticeAboutLogsKeepsTheWatchOfTheGitFolder(t *testing.T) {
 		}
 		if f.added[gitDir] != before {
 			t.Errorf("a notice about logs renewed the watch of %s", gitDir)
+		}
+	}
+}
+
+// A read that fails says nothing about a file, new or known. The answer is
+// incomplete, nothing is reported, and the next comparison finds the change.
+func TestAFailedReadIsNoAnswer(t *testing.T) {
+	for _, change := range []struct {
+		name, notice, file, unreadable string
+		want                           Kind
+	}{
+		{"new tag", "refs/tags/v1", "refs/tags/v1", "refs/tags/v1", RefsChanged},
+		{"moved branch", "refs/heads/main", "refs/heads/main", "refs/heads/main", HeadMoved},
+		{"packed refs", "packed-refs", "packed-refs", "packed-refs", HeadMoved},
+		{"index", "index", "index", "index", IndexChanged},
+		{"log", "logs/HEAD", "logs/HEAD", "logs/HEAD", HeadMoved},
+		{"index of a linked checkout", "worktrees/side-0/index", "worktrees/side-0/index", "worktrees/side-0/index", IndexChanged},
+		{"file in a new folder", "refs/remotes/origin/new", "refs/remotes/origin/new/topic", "refs/remotes/origin/new/topic", RefsChanged},
+		{"new folder of refs", "refs/remotes/origin/new", "refs/remotes/origin/new/topic", "refs/remotes/origin/new", RefsChanged},
+		{"folder of linked checkouts", "worktrees", "worktrees/new/HEAD", "worktrees", HeadMoved},
+		{"folder of logs", "logs", "logs/refs/heads/new", "logs", HeadMoved},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			f := newRepositoryFixture(t)
+			main, linked := f.repository(t, 1, 1)
+			checkouts := []*refObserver{f.checkout(main), f.checkout(linked[0])}
+			indexes := 0
+			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+				if ev.Kind == IndexChanged {
+					indexes++
+				}
+			}))
+			reported := func() Kind {
+				var kind Kind
+				for _, refs := range checkouts {
+					kind = max(kind, takeChange(refs))
+				}
+				if indexes > 0 {
+					indexes, kind = 0, IndexChanged
+				}
+				return kind
+			}
+			in := func(name string) string { return filepath.Join(main, ".git", filepath.FromSlash(name)) }
+			repository := checkouts[0].repository
+			makeDir(t, filepath.Dir(in(change.file)))
+			testutil.FailErr(t, "write file", os.WriteFile(in(change.file), []byte("changed\n"), 0o600))
+			f.failReads(func(path string) bool { return path == in(change.unreadable) })
+			repository.observe(t.Context(), fsnotify.Event{Name: in(change.notice), Op: fsnotify.Create})
+			for _, read := range []string{"event", "read of Git state"} {
+				if kind := reported(); kind != 0 || checkouts[0].complete() {
+					t.Fatalf("after the %s: reported %d, complete %t; want an incomplete answer", read, kind, checkouts[0].complete())
+				}
+				repository.compareUnwatched(t.Context())
+			}
+			f.failReads(nil)
+			repository.compareUnwatched(t.Context())
+			if kind := reported(); kind != change.want || !checkouts[0].complete() {
+				t.Errorf("once it can be read: reported %d, complete %t; want %d", kind, checkouts[0].complete(), change.want)
+			}
+			repository.compareUnwatched(t.Context())
+			if kind := reported(); kind != 0 {
+				t.Errorf("the change was reported again as %d", kind)
+			}
+		})
+	}
+}
+
+// What a failed read leaves unknown is compared with the last state that was
+// read, and forgotten once the file or its folder is gone.
+func TestAFailedReadKeepsTheLastState(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 1, 0)
+	refs := f.checkout(main)
+	folder := filepath.Join(main, ".git", "refs", "remotes", "origin", "team-0")
+	topic := filepath.Join(folder, "topic")
+	fail := func() {
+		f.failReads(func(path string) bool { return pathWithin(folder, path) })
+		refs.repository.compareAll(t.Context())
+		if kind := takeChange(refs); kind != 0 || refs.complete() {
+			t.Fatalf("a failed read: reported %d, complete %t", kind, refs.complete())
+		}
+		f.failReads(nil)
+	}
+	fail()
+	refs.repository.observe(t.Context(), fsnotify.Event{Name: topic, Op: fsnotify.Write})
+	refs.repository.compareUnwatched(t.Context())
+	if kind := takeChange(refs); kind != 0 || !refs.complete() {
+		t.Errorf("an unchanged branch: reported %d, complete %t", kind, refs.complete())
+	}
+	fail()
+	testutil.FailErr(t, "remove folder", os.RemoveAll(folder))
+	refs.repository.observe(t.Context(), fsnotify.Event{Name: folder, Op: fsnotify.Remove})
+	if kind := takeChange(refs); kind != RefsChanged || !refs.complete() {
+		t.Errorf("a removed folder: reported %d, complete %t", kind, refs.complete())
+	}
+}
+
+// Git may put branch a in the place of branch a/b and back. Neither leaves
+// anything unread.
+func TestABranchMayTakeThePlaceOfAFolder(t *testing.T) {
+	f := newRepositoryFixture(t)
+	main, _ := f.repository(t, 1, 0)
+	refs := f.checkout(main)
+	branch := filepath.Join(main, ".git", "refs", "heads", "a")
+	nested := filepath.Join(branch, "b")
+	for _, file := range []string{nested, branch, nested} {
+		testutil.FailErr(t, "remove branch", os.RemoveAll(branch))
+		makeDir(t, filepath.Dir(file))
+		testutil.FailErr(t, "write branch", os.WriteFile(file, []byte("moved\n"), 0o600))
+		refs.repository.compareAll(t.Context())
+		if kind := takeChange(refs); kind != HeadMoved || !refs.complete() {
+			t.Errorf("%s: reported %d, complete %t", file, kind, refs.complete())
 		}
 	}
 }

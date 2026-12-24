@@ -264,7 +264,7 @@ func TestNoticesOlderThanTheWatchReportNoGitChange(t *testing.T) {
 				}
 			}))
 			refs := newRepositoryFixture(t).checkout(root)
-			if _, ok := refs.repository.states[filepath.Join(common, "refs", "heads", "main")]; !ok {
+			if _, ok := refs.repository.files.states[filepath.Join(common, "refs", "heads", "main")]; !ok {
 				t.Fatal("the repository's branches are not followed")
 			}
 			testutil.FailErr(t, "walk git folder", filepath.WalkDir(common, func(path string, _ os.DirEntry, err error) error {

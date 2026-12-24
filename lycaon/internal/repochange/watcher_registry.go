@@ -93,8 +93,10 @@ type WatchCoverage struct {
 	// PolicyUnwatched counts lazy boundary roots, not unknown missing registrations.
 	PolicyUnwatched int
 	Complete        bool
-	// GitComplete is false while a folder of the repository's refs, index or logs
-	// has no watch. CompareUnwatchedGit reports what changed there.
+	// GitComplete is false while a root is opening, until it has joined the watch
+	// of its repository, and while a folder of the repository's refs, index or
+	// logs has no watch or could not be read. CompareUnwatchedGit reports what
+	// changed there.
 	GitComplete bool
 	// Faulted means the platform stream reported an error; events since then
 	// may be missing.

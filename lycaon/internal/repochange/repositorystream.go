@@ -272,19 +272,19 @@ func (r *repositoryRefs) dropGoneRefusals() {
 func (r *repositoryRefs) complete() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return !r.lost && len(r.refused) == 0
+	return !r.lost && !r.unread && len(r.refused) == 0
 }
 
-// report logs the first time part of the repository has no watch.
+// report logs the first time part of the repository is not followed.
 func (r *repositoryRefs) report() {
 	r.mu.Lock()
-	incomplete := r.lost || len(r.refused) > 0
+	incomplete := r.lost || r.unread || len(r.refused) > 0
 	warn := incomplete && !r.reported
 	r.reported = incomplete
-	refused, lost := len(r.refused), r.lost
+	refused, unread, lost := len(r.refused), r.unread, r.lost
 	r.mu.Unlock()
 	if warn {
-		slog.Warn("part of a repository has no watch; it is compared when Git state is read",
-			"repository_hash", observability.OpaqueRootHash(r.surfaces.commonDir), "unwatched_dirs", refused, "stream_lost", lost)
+		slog.Warn("part of a repository is not watched or could not be read; it is compared when Git state is read",
+			"repository_hash", observability.OpaqueRootHash(r.surfaces.commonDir), "unwatched_dirs", refused, "unread", unread, "stream_lost", lost)
 	}
 }

@@ -3,11 +3,13 @@ package repochange
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // linkedCheckoutFiles are the files of a linked checkout's administrative
@@ -49,7 +51,7 @@ func (s refSurfaces) repeatsRefs(path string) bool {
 }
 
 // decides returns what a change of path, once it exists as a file, means, or
-// zero when neither ownFiles nor below lists it. A changed packed-refs can also mean
+// zero when neither below nor logsBelow lists it. A changed packed-refs can also mean
 // RefsChanged alone, which its content tells.
 func (s refSurfaces) decides(path string) Kind {
 	switch {
@@ -78,19 +80,36 @@ func (s refSurfaces) holdsFiles(path string) bool {
 	return path == s.checkouts() || filepath.Dir(path) == s.checkouts() || s.holdsRefs(path)
 }
 
-// read returns the state of one file that decides something.
-func (s refSurfaces) read(path string, readFile func(string) ([]byte, error)) refFileState {
+// read returns the state of one file that decides something. A file that is not
+// there has the empty state; any other failure says nothing about the file.
+func (s refSurfaces) read(path string, readFile func(string) ([]byte, error)) (refFileState, error) {
 	raw, err := readFile(path)
+	switch {
+	case absent(err):
+		return refFileState{}, nil
+	case err != nil:
+		return refFileState{}, err
+	case filepath.Base(path) == "packed-refs":
+		return readPackedRefs(raw), nil
+	case s.decides(path) == RefsChanged:
+		return refFileState{refs: digestOf(raw)}, nil
+	}
+	return refFileState{own: digestOf(raw)}, nil
+}
+
+// absent reports an error that proves nothing of the wanted kind is at a path.
+// Branch a may take the place of branch a/b, and the other way around.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR)
+}
+
+// isFolder reports whether a folder is, or may be, at path.
+func isFolder(path string) bool {
+	info, err := os.Stat(path)
 	if err != nil {
-		return refFileState{}
+		return !absent(err)
 	}
-	if filepath.Base(path) == "packed-refs" {
-		return readPackedRefs(raw)
-	}
-	if s.decides(path) == RefsChanged {
-		return refFileState{refs: digestOf(raw)}
-	}
-	return refFileState{own: digestOf(raw)}
+	return info.IsDir()
 }
 
 // readPackedRefs keeps tags and remote branches apart from the local branches
@@ -138,25 +157,24 @@ func digestOf(raw []byte) fileDigest {
 }
 
 // below lists the shared files under one folder that exist now, and those a
-// linked checkout may have. follow receives each folder before it is listed, so
+// linked checkout may have. follow receives each folder before list reads it, so
 // a file that comes later raises an event.
-func (s refSurfaces) below(path string, follow func(string)) []string {
+func (s refSurfaces) below(path string, follow func(string), list func(string) []fs.DirEntry) []string {
 	switch {
 	case path == s.commonDir:
 		follow(path)
-		return slices.Concat(s.single(), s.below(s.refs(), follow), s.below(s.checkouts(), follow))
+		return slices.Concat(s.single(), s.below(s.refs(), follow, list), s.below(s.checkouts(), follow, list))
 	case s.holdsRefs(path):
-		return s.refsBelow(path, follow)
+		return s.refsBelow(path, follow, list)
 	case path == s.checkouts():
 		if !isFolder(path) {
 			return nil
 		}
 		follow(path)
-		entries, _ := os.ReadDir(path)
 		var files []string
-		for _, entry := range entries {
+		for _, entry := range list(path) {
 			if entry.IsDir() {
-				files = append(files, s.below(filepath.Join(path, entry.Name()), follow)...)
+				files = append(files, s.below(filepath.Join(path, entry.Name()), follow, list)...)
 			}
 		}
 		return files
@@ -174,22 +192,43 @@ func (s refSurfaces) below(path string, follow func(string)) []string {
 	return nil
 }
 
-func (s refSurfaces) refsBelow(folder string, follow func(string)) []string {
-	var files []string
-	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		switch {
-		case err != nil || entry == nil:
-			return nil //nolint:nilerr // WalkDir visitor: what went away meanwhile has no refs.
-		case entry.IsDir() && !s.holdsRefs(path):
-			return fs.SkipDir
-		case entry.IsDir():
-			follow(path)
+func (s refSurfaces) refsBelow(path string, follow func(string), list func(string) []fs.DirEntry) []string {
+	if !isFolder(path) {
 		// Git writes a ref under this name first and never keeps it.
-		case s.decides(path) != 0 && !strings.HasSuffix(path, ".lock"):
+		if s.decides(path) == 0 || strings.HasSuffix(path, ".lock") {
+			return nil
+		}
+		return []string{path}
+	}
+	follow(path)
+	var files []string
+	for _, entry := range list(path) {
+		child := filepath.Join(path, entry.Name())
+		switch {
+		case !entry.IsDir():
+			if s.decides(child) != 0 && !strings.HasSuffix(child, ".lock") {
+				files = append(files, child)
+			}
+		case s.holdsRefs(child):
+			files = append(files, s.refsBelow(child, follow, list)...)
+		}
+	}
+	return files
+}
+
+// logsBelow lists the logs under one folder that say more than their ref.
+func (s refSurfaces) logsBelow(folder string, list func(string) []fs.DirEntry) []string {
+	var files []string
+	for _, entry := range list(folder) {
+		path := filepath.Join(folder, entry.Name())
+		switch {
+		case s.repeatsRefs(path):
+		case entry.IsDir():
+			files = append(files, s.logsBelow(path, list)...)
+		default:
 			files = append(files, path)
 		}
-		return nil
-	})
+	}
 	return files
 }
 

@@ -2,8 +2,6 @@ package repochange
 
 import (
 	"context"
-	"io/fs"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -20,8 +18,8 @@ const refNotifyDebounce = 200 * time.Millisecond
 type refObserver struct {
 	root         string
 	repositories *repositoryWatches
-	// states holds the checkout's own files, guarded by the repository's ops.
-	states map[string]refFileState
+	// files holds the checkout's own files, guarded by the repository's ops.
+	files refFiles
 
 	mu         sync.Mutex
 	surfaces   refSurfaces
@@ -93,21 +91,12 @@ func (w *refObserver) attach() (repository *repositoryRefs, joined bool) {
 	return repository, false
 }
 
-// ownFiles lists the checkout's own files that exist now.
-func (w *refObserver) ownFiles() []string {
-	files := []string{w.surfaces.index()}
-	_ = filepath.WalkDir(w.surfaces.logs(), func(path string, entry fs.DirEntry, err error) error {
-		switch {
-		case err != nil || entry == nil:
-			return nil //nolint:nilerr // WalkDir visitor: what went away meanwhile has no files.
-		case w.surfaces.repeatsRefs(path):
-			return fs.SkipDir
-		case !entry.IsDir():
-			files = append(files, path)
-		}
-		return nil
-	})
-	return files
+// changed compares one of the checkout's own files.
+func (w *refObserver) changed(path string) []refChange {
+	if kind := w.files.changed(path); kind != 0 {
+		return []refChange{{reader: w, kind: kind}}
+	}
+	return nil
 }
 
 func (w *refObserver) watched() (*repositoryRefs, bool) {

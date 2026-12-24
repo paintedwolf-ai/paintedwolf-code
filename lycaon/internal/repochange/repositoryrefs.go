@@ -22,6 +22,7 @@ type repositoryWatches struct {
 	work     *workscope.Group
 	open     func(string) (PlatformWatcher, error)
 	readFile func(string) ([]byte, error)
+	readDir  func(string) ([]os.DirEntry, error)
 	// recursive means one registration observes every folder beneath it.
 	recursive bool
 
@@ -31,7 +32,7 @@ type repositoryWatches struct {
 
 func newRepositoryWatches(maxDirs int, budget *descriptors.WatchRegistrations, work *workscope.Group) *repositoryWatches {
 	return &repositoryWatches{
-		maxDirs: maxDirs, budget: budget, work: work, open: openPlatformWatcher, readFile: os.ReadFile,
+		maxDirs: maxDirs, budget: budget, work: work, open: openPlatformWatcher, readFile: os.ReadFile, readDir: os.ReadDir,
 		recursive: descriptors.RecursiveWatch, byFolder: map[string]*repositoryRefs{},
 	}
 }
@@ -41,10 +42,11 @@ func (r *repositoryWatches) acquire(commonDir string) *repositoryRefs {
 	defer r.mu.Unlock()
 	repository := r.byFolder[commonDir]
 	if repository == nil {
+		surfaces := refSurfaces{gitDir: commonDir, commonDir: commonDir}
 		repository = &repositoryRefs{
 			watches:  r,
-			surfaces: refSurfaces{gitDir: commonDir, commonDir: commonDir},
-			states:   map[string]refFileState{},
+			surfaces: surfaces,
+			files:    r.files(surfaces),
 			readers:  map[*refObserver]struct{}{},
 			folders:  map[string]int{},
 			refused:  map[string]struct{}{},
@@ -81,7 +83,7 @@ type repositoryRefs struct {
 	// ops lets one caller at a time register folders and compare files. It is
 	// never held while observers run.
 	ops      sync.Mutex
-	states   map[string]refFileState
+	files    refFiles
 	baseline bool
 	readers  map[*refObserver]struct{}
 
@@ -94,6 +96,8 @@ type repositoryRefs struct {
 	folders map[string]int
 	// refused holds the folders that exist and have no watch.
 	refused map[string]struct{}
+	// unread means a file or folder could not be read.
+	unread bool
 	// lost means the stream failed or its folder was replaced.
 	lost     bool
 	closed   bool
@@ -118,24 +122,34 @@ func (r *repositoryRefs) join(ctx context.Context, reader *refObserver) []refCha
 	r.ops.Lock()
 	// A checkout that closed since it acquired the watch was dropped already.
 	if current, open := reader.watched(); !open || current != r {
-		r.ops.Unlock()
+		r.unlock()
 		return nil
 	}
 	changes := r.reopenLocked(ctx)
 	r.followOwn(reader)
-	reader.states = map[string]refFileState{}
-	for _, path := range reader.ownFiles() {
-		reader.states[path] = reader.surfaces.read(path, r.watches.readFile)
-	}
+	reader.files = r.watches.files(reader.surfaces)
+	r.compareOwn(reader)
 	r.readers[reader] = struct{}{}
-	r.ops.Unlock()
+	r.unlock()
 	r.report()
 	return changes
 }
 
+// unlock ends an operation under ops and keeps whether every file was read.
+func (r *repositoryRefs) unlock() {
+	unread := len(r.files.unread) > 0
+	for reader := range r.readers {
+		unread = unread || len(reader.files.unread) > 0
+	}
+	r.mu.Lock()
+	r.unread = unread
+	r.mu.Unlock()
+	r.ops.Unlock()
+}
+
 func (r *repositoryRefs) drop(reader *refObserver) {
 	r.ops.Lock()
-	defer r.ops.Unlock()
+	defer r.unlock()
 	delete(r.readers, reader)
 	logs := reader.surfaces.logs()
 	for other := range r.readers {
@@ -149,7 +163,7 @@ func (r *repositoryRefs) drop(reader *refObserver) {
 // reopenLost replaces a stream that failed or whose folder was replaced.
 func (r *repositoryRefs) reopenLost(ctx context.Context) []refChange {
 	r.ops.Lock()
-	defer r.ops.Unlock()
+	defer r.unlock()
 	return r.reopenLocked(ctx)
 }
 
@@ -161,7 +175,7 @@ func (r *repositoryRefs) reopenLocked(ctx context.Context) []refChange {
 		return nil
 	}
 	r.openStream(ctx)
-	return r.compareEverything()
+	return r.compare(r.surfaces.commonDir)
 }
 
 func (r *repositoryRefs) close() {
@@ -177,18 +191,10 @@ func (r *repositoryRefs) close() {
 // compareAll follows events that were dropped, whatever they were about.
 func (r *repositoryRefs) compareAll(ctx context.Context) {
 	r.ops.Lock()
-	changes := r.compareEverything()
-	r.ops.Unlock()
+	changes := r.compare(r.surfaces.commonDir)
+	r.unlock()
 	r.report()
 	deliver(ctx, changes)
-}
-
-func (r *repositoryRefs) compareEverything() []refChange {
-	changes := r.compare(r.surfaces.commonDir)
-	for reader := range r.readers {
-		changes = append(changes, r.compareOwn(reader)...)
-	}
-	return changes
 }
 
 // observe compares what one notice is about. A notice may repeat something
@@ -204,30 +210,24 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 		}
 	case r.surfaces.own(path):
 	case r.surfaces.holdsFiles(path):
-		info, err := os.Stat(ev.Name)
-		created := ev.Op&fsnotify.Create != 0 && err == nil && info.IsDir()
-		_, known := r.states[path]
+		created := ev.Op&fsnotify.Create != 0 && isFolder(ev.Name)
+		_, known := r.files.states[path]
 		if removed && !known {
 			r.forget(path)
 		}
 		if created || removed && !known {
 			// Files inside may have come or gone without a notice of their own.
 			changes = append(changes, r.compare(path)...)
-			for reader := range r.readers {
-				if pathWithin(path, reader.surfaces.gitDir) {
-					changes = append(changes, r.compareOwn(reader)...)
-				}
-			}
 		} else if r.surfaces.decides(path) != 0 {
-			changes = append(changes, r.everyone(r.changed(path))...)
+			changes = append(changes, r.everyone(r.files.changed(path))...)
 		}
 	case r.surfaces.decides(path) != 0:
-		changes = append(changes, r.everyone(r.changed(path))...)
+		changes = append(changes, r.everyone(r.files.changed(path))...)
 	}
 	if descriptors.WatchEntryDescriptors && ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 		r.reprice(filepath.Dir(ev.Name))
 	}
-	r.ops.Unlock()
+	r.unlock()
 	r.report()
 	deliver(ctx, changes)
 }
@@ -253,91 +253,52 @@ func (r *repositoryRefs) observeOwn(path string) []refChange {
 			r.followOwn(reader)
 			changes = append(changes, r.compareOwn(reader)...)
 		} else if reader.surfaces.own(path) {
-			changes = append(changes, r.ownChanged(reader, path)...)
+			changes = append(changes, reader.changed(path)...)
 		}
 	}
 	return changes
 }
 
 func (r *repositoryRefs) compareOwn(reader *refObserver) []refChange {
-	paths := map[string]struct{}{}
-	for path := range reader.states {
-		paths[path] = struct{}{}
-	}
-	for _, path := range reader.ownFiles() {
+	paths := reader.files.known(reader.surfaces.gitDir)
+	paths[reader.surfaces.index()] = struct{}{}
+	for _, path := range reader.surfaces.logsBelow(reader.surfaces.logs(), reader.files.list) {
 		paths[path] = struct{}{}
 	}
 	var changes []refChange
 	for path := range paths {
-		changes = append(changes, r.ownChanged(reader, path)...)
+		changes = append(changes, reader.changed(path)...)
 	}
 	return changes
 }
 
-func (r *repositoryRefs) ownChanged(reader *refObserver, path string) []refChange {
-	kind := reader.surfaces.decides(path)
-	if kind == 0 {
-		return nil
-	}
-	current := reader.surfaces.read(path, r.watches.readFile)
-	if !remember(reader.states, path, current) {
-		return nil
-	}
-	return []refChange{{reader: reader, kind: kind}}
-}
-
-// remember stores what a file holds and reports whether that is new.
-func remember(states map[string]refFileState, path string, current refFileState) bool {
-	previous := states[path]
-	if current == (refFileState{}) {
-		delete(states, path)
-	} else {
-		states[path] = current
-	}
-	return previous != current
-}
-
-// compare reads the shared files at and below path and those known to have
-// been there. The first comparison is the starting point and reports nothing.
+// compare reads the shared files at and below path, those known to have been
+// there, and the own files of each checkout whose folder lies there. The first
+// comparison of shared files is the starting point and reports nothing.
 func (r *repositoryRefs) compare(path string) []refChange {
-	paths := map[string]struct{}{}
-	for known := range r.states {
-		if pathWithin(path, known) {
-			paths[known] = struct{}{}
-		}
-	}
-	for _, file := range r.surfaces.below(path, r.follow) {
+	paths := r.files.known(path)
+	for _, file := range r.surfaces.below(path, r.follow, r.files.list) {
 		paths[file] = struct{}{}
 	}
+	var changes []refChange
 	for reader := range r.readers {
 		if pathWithin(path, reader.surfaces.gitDir) {
 			r.followOwn(reader)
+			changes = append(changes, r.compareOwn(reader)...)
 		}
 	}
 	r.dropGoneRefusals()
 	var kind Kind
 	for file := range paths {
-		if changed := r.changed(file); kind != HeadMoved && changed != 0 {
+		if changed := r.files.changed(file); kind != HeadMoved && changed != 0 {
 			kind = changed
 		}
 	}
 	if !r.baseline {
 		r.baseline = true
-		return nil
+		return changes
 	}
-	return r.everyone(kind)
-}
-
-func (r *repositoryRefs) changed(path string) Kind {
-	previous := r.states[path]
-	current := r.surfaces.read(path, r.watches.readFile)
-	if !remember(r.states, path, current) {
-		return 0
-	}
-	if previous.own != current.own {
-		return r.surfaces.decides(path)
-	}
-	return RefsChanged
+	return append(changes, r.everyone(kind)...)
 }
 
 func (r *repositoryRefs) everyone(kind Kind) []refChange {
@@ -351,37 +312,32 @@ func (r *repositoryRefs) everyone(kind Kind) []refChange {
 	return changes
 }
 
-// compareUnwatched reads the files no event speaks for, and watches their
-// folders if that is possible now.
+// compareUnwatched reads the files no event speaks for and those that could not
+// be read, and watches their folders if that is possible now.
 func (r *repositoryRefs) compareUnwatched(ctx context.Context) {
 	r.ops.Lock()
 	r.mu.Lock()
-	lost, refused := r.lost, slices.Sorted(maps.Keys(r.refused))
+	lost, refused := r.lost, slices.Collect(maps.Keys(r.refused))
 	r.mu.Unlock()
 	var changes []refChange
 	if lost {
 		changes = r.reopenLocked(ctx)
-	} else if len(refused) > 0 {
+	} else {
 		covered := ""
-		for _, folder := range refused {
-			if covered == "" || !pathWithin(covered, folder) {
-				covered = folder
-				changes = append(changes, r.compare(folder)...)
+		for _, path := range slices.Sorted(slices.Values(slices.AppendSeq(slices.Clone(refused), maps.Keys(r.files.unread)))) {
+			if covered == "" || !pathWithin(covered, path) {
+				covered = path
+				changes = append(changes, r.compare(path)...)
 			}
 		}
 		for reader := range r.readers {
-			if slices.Contains(refused, reader.surfaces.gitDir) || slices.Contains(refused, reader.surfaces.logs()) {
+			if len(reader.files.unread) > 0 || slices.Contains(refused, reader.surfaces.logs()) {
 				r.followOwn(reader)
 				changes = append(changes, r.compareOwn(reader)...)
 			}
 		}
 	}
-	r.ops.Unlock()
+	r.unlock()
 	r.report()
 	deliver(ctx, changes)
-}
-
-func isFolder(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
 }
