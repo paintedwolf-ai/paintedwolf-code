@@ -967,13 +967,11 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 	names, around := map[string]bool{}, map[string]bool{}
 	for path := range named {
 		lies := []string{path}
-		link, rest, inside := path[:len("c0000/out/p")], "", false
-		if len(path) > len("c0000/out/p") && path[len("c0000/out/p")] == '/' {
-			rest, inside = path[len("c0000/out/p"):], true
-		}
-		for _, side := range []map[string]pathSnapshot{before, after} {
-			if place := at(side, link); inside && place.Kind == "link" {
-				lies = append(lies, filepath.Join(filepath.Dir(link), string(place.Bytes))+rest)
+		for link := filepath.Dir(path); link != "."; link = filepath.Dir(link) {
+			for _, side := range []map[string]pathSnapshot{before, after} {
+				if place := at(side, link); place.Kind == "link" {
+					lies = append(lies, filepath.Join(filepath.Dir(link), string(place.Bytes), strings.TrimPrefix(path, link)))
+				}
 			}
 		}
 		for _, place := range lies {
