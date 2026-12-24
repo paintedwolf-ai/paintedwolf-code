@@ -235,8 +235,7 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 		return false
 	}
 	for _, detection := range result.Detections {
-		detection.CorrelationID = ""
-		if !slices.Contains(review.Detections, detection) {
+		if !slices.ContainsFunc(review.Detections, detection.sameRule) {
 			return false
 		}
 	}
@@ -246,6 +245,12 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 		}
 	}
 	return true
+}
+
+// sameRule ignores the correlation id, which only groups related alerts.
+func (m DetectionMatch) sameRule(other DetectionMatch) bool {
+	m.CorrelationID, other.CorrelationID = "", ""
+	return m == other
 }
 
 func (review *CurrentActionReview) coversFiles(result *ApprovalResult) bool {

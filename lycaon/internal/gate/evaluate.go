@@ -685,19 +685,19 @@ func detectionEffectClass(m Match, reaches bool) string {
 	return effect
 }
 
-// fileGateConcerns says which crossing each filesystem gate asks about. Granted
-// path geometry alone silences them; a host, tool, or MCP lease does not.
-var fileGateConcerns = map[api.ApprovalGate]func(FileTarget) bool{
-	// Protected subjects ask inside attached roots too.
-	api.GateSensitiveLocation: func(t FileTarget) bool {
+// concerns says whether a filesystem gate asks about this crossing. Granted
+// path geometry alone silences it; a host, tool, or MCP lease does not.
+func (t FileTarget) concerns(gate api.ApprovalGate) bool {
+	switch gate {
+	case api.GateSensitiveLocation:
+		// Protected subjects ask inside attached roots too.
 		return t.ProtectedSubject || t.OutsideRoots && t.Sensitive
-	},
-	api.GateOutsideRootsWrite: func(t FileTarget) bool {
+	case api.GateOutsideRootsWrite:
 		return t.OutsideRoots && !t.WithinConfinement && t.Mode != ModeRead
-	},
-	api.GateOutsideRootsRead: func(t FileTarget) bool {
+	case api.GateOutsideRootsRead:
 		return t.OutsideRoots && !t.WithinConfinement && t.Mode == ModeRead
-	},
+	}
+	return false
 }
 
 // crossings lists the target and the others of its action.
@@ -713,10 +713,7 @@ func (f Facts) concerned(gates ...api.ApprovalGate) []FileTarget {
 		return nil
 	}
 	return slices.DeleteFunc(f.File.crossings(), func(t FileTarget) bool {
-		return !slices.ContainsFunc(gates, func(g api.ApprovalGate) bool {
-			concerns, filesystem := fileGateConcerns[g]
-			return filesystem && concerns(t)
-		})
+		return !slices.ContainsFunc(gates, t.concerns)
 	})
 }
 
