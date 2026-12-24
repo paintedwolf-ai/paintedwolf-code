@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -114,5 +116,45 @@ func TestCommandOutputKeepsTheEncodingWhenTheSaveFails(t *testing.T) {
 	testutil.FailErr(t, "document", err)
 	if doc.Encoding != textfile.UTF16LEBOM || f.disk(t, "dir/a.txt") != string(before) {
 		t.Fatalf("document=%+v", doc)
+	}
+}
+
+// Unsaved text is read, and added to, as the file its save would write: a line
+// nobody changed keeps its ending.
+func TestCommandsReadAndExtendUnsavedTextAsItsSavedFile(t *testing.T) {
+	type unsaved struct{ held, extended string }
+	want, seed := map[string]unsaved{}, map[string]string{}
+	for _, encoding := range testutil.SelfIdentifyingTextEncodings() {
+		for ending, text := range map[string]string{
+			"lf": "one\ntwo\nthree\n", "crlf": "one\r\ntwo\r\nthree\r\n", "mixed": "one\r\ntwo\nthree\r\n",
+		} {
+			name := encoding + "-" + ending + ".txt"
+			held := strings.Replace(text, "two", "TWO", 1)
+			seed[name] = string(testutil.EncodeTextFixture(t, text, encoding))
+			want[name] = unsaved{held: string(testutil.EncodeTextFixture(t, held, encoding)), extended: string(testutil.EncodeTextFixture(t, held+"four\n", encoding))}
+		}
+	}
+	f := newRevisionFixture(t, seed)
+	for name, file := range want {
+		opened, err := f.service.Open(t.Context(), f.project, name, f.rootID, "", "window", nil)
+		testutil.FailErr(t, "open "+name, err)
+		_, err = f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, editordoc.SnapshotReplacement{
+			DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+			Content:         strings.Replace(opened.Draft, "two", "TWO", 1), EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+		testutil.FailErr(t, "type into "+name, err)
+		captured, err := f.revisions.CaptureBytes(t.Context(), f.tctx, name, 1<<20)
+		testutil.FailErr(t, "capture "+name, err)
+		if string(captured.Bytes) != file.held {
+			t.Errorf("%s is read as %q, want %q", name, captured.Bytes, file.held)
+		}
+		captured.Close()
+		destination, err := f.revisions.CaptureDestination(t.Context(), f.tctx, name)
+		testutil.FailErr(t, "capture destination "+name, err)
+		_, err = f.write.Apply(t.Context(), native.WriteInput{Path: name, Exact: true, Append: true, Bytes: []byte(strings.TrimPrefix(file.extended, file.held)),
+			Admission: native.WriteExecutionPinned, Destination: destination}, f.tctx)
+		testutil.FailErr(t, "append to "+name, err)
+		if got := f.disk(t, name); got != file.extended {
+			t.Errorf("%s holds %q after the append, want %q", name, got, file.extended)
+		}
 	}
 }
