@@ -350,10 +350,13 @@ func checkLedger(dir string) error {
 	}
 	info, err := os.Lstat(path)
 	if err == nil {
-		if privateFile(path, info) && info.Size() > 0 {
-			return nil
+		if !privateFile(path, info) {
+			return unreadable("ledger is not a private file")
 		}
-		return unreadable("ledger is not a private file")
+		if info.Size() == 0 {
+			return damaged("empty ledger")
+		}
+		return nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err

@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -175,8 +177,32 @@ func TestChatRecoversDatabasesAfterAnUnreadableStart(t *testing.T) {
 	if frame, err := c.service.DatabaseFrame(ctx, c.sess, ""); frame != nil || !errors.Is(err, workspace.ErrUnreadable) {
 		t.Fatalf("a chat without readable saved names got %v, %v", frame, err)
 	}
+	refs, err := c.service.Roots(ctx, c.sess)
+	testutil.FailErr(t, "folders", err)
+	// projected reports what the standing block and a change notice carry.
+	projected := func(profile string) [2][2]bool {
+		t.Helper()
+		standing, _ := prompts.WorkspaceRootRows(refs, c.sess.WorkspaceRootID)
+		notice := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, c.sess.WorkspaceRootID)
+		c.service.RefreshDatabaseRows(ctx, c.sess.ID, profile, notice)
+		var out [2][2]bool
+		for i, rows := range [][]map[string]any{c.service.ProjectDatabases(ctx, c.sess.ID, profile, standing), notice["after"].([]map[string]any)} {
+			_, bound := rows[0]["database_candidate"]
+			out[i] = [2]bool{bound, rows[0]["databases_unread"] == true}
+		}
+		return out
+	}
+	if got := projected("fixture"); got != [2][2]bool{{false, true}, {false, true}} {
+		t.Errorf("unreadable databases projected as bound, unread = %v", got)
+	}
+	if got := projected("without databases"); got != [2][2]bool{} {
+		t.Errorf("a reader without databases got %v", got)
+	}
 	testutil.FailErr(t, "remove damage", os.Remove(names))
 	if frame, err := c.service.DatabaseFrame(ctx, c.sess, ""); frame == nil || err != nil {
 		t.Fatal("the chat's databases stayed unavailable after its saved names became readable")
+	}
+	if got := projected("fixture"); got != [2][2]bool{{true, false}, {true, false}} {
+		t.Errorf("readable databases projected as bound, unread = %v", got)
 	}
 }
