@@ -2,7 +2,7 @@
 
 This page owns the threat model, how the security layers compose, and confinement. Approvals and grants are in [Authorization](authorization.md); credentials and redaction in [Secrets and redaction](secrets.md).
 
-**See also:** [Architecture](architecture.md#security-boundaries) · [Project overlay](project-overlay.md#project-trust) · [Detection packs](detection-packs.md) · [MCP](mcp.md) · [Privacy](privacy.md)
+**See also:** [Architecture](architecture.md#security-boundaries) · [Project overlay](project-overlay.md#project-trust) · [Detection packs](detection-packs.md) · [MCP](mcp.md) · [Git](git.md#agent-git) · [Privacy](privacy.md)
 
 **Machine truth:** [`internal/confine`](../lycaon/internal/confine), [`internal/egress`](../lycaon/internal/egress), [`internal/hostproxy`](../lycaon/internal/hostproxy), [`internal/isolation`](../lycaon/internal/isolation), [`internal/gate`](../lycaon/internal/gate), [`internal/protectedpath`](../lycaon/internal/protectedpath), [`cmd/pw-launch`](../lycaon/cmd/pw-launch), security catalogs under `lycaon/config/`; vulnerability reporting in [`SECURITY.md`](../SECURITY.md)
 
@@ -165,8 +165,6 @@ An exact socket may front a daemon with more power than its path suggests: appro
 
 A file card names exactly the path requested, and the person may widen it to any ancestor folder. No folder is refused as too broad: inside every grant, including `/`, the control-plane, protected and agent-policy floors stay closed, and key-material and credential-store paths are granted only by exact path. Those paths come from two detection packs the boundary reads ([floor inputs](detection-packs.md#packs-that-are-floor-inputs)). A write grant allows reading, and approving a missing path creates it. A refused command reports the refused paths; nothing is derived from a containing folder or repository.
 
-Git runs in a hermetic boundary: repository configuration cannot gain execution, remotes are admitted before contact, and credentials go only to admitted recipients ([Agent Git](git.md#agent-git)).
-
 ## Untrusted content (inbound)
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
@@ -174,10 +172,6 @@ Fetched pages, tool output, MCP results, project prose and model output are data
 ### Rule of two
 
 The host avoids combining private data, untrusted content and external communication in one unbounded path; where a workflow needs all three, confinement, screening and approval reduce the combined authority. Untrusted content is framed as data, markup renders sanitized, and remote images never load in the app.
-
-## Outbound secret guardrails
-
-The secret screen checks host-built plaintext against observed credential evidence and patterns before it leaves, and redaction happens before anything persists. If a required checkpoint cannot be created, the action fails rather than proceeding. See [Secrets and redaction](secrets.md).
 
 ## Invariants
 
