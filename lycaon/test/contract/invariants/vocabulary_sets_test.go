@@ -14,8 +14,9 @@ import (
 )
 
 // The vocabulary rules compare sets across the whole repository, so their
-// control is the repository itself. Their failing example puts seeded files
-// beside its documents, frontend and scripts. Go tables are left out.
+// control is the repository itself, which TestInvariants evaluates. Their
+// failing example puts seeded files beside its documents, frontend and scripts.
+// Go tables are left out.
 func TestVocabularySets(t *testing.T) {
 	shared, err := invariants.Shared()
 	contractcheck.FailErr(t, "load the repository", err)
@@ -56,7 +57,6 @@ message: The example was refused
 			result := invariants.Evaluate(tc.seeded, invariantstest.Bare(rule))
 			invariantstest.Expect(t, result, invariantstest.Violates, tc.count)
 			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.key)
-			invariantstest.Expect(t, invariants.Evaluate(shared, rule), invariantstest.Passes, 0)
 		})
 	}
 }

@@ -99,6 +99,15 @@ func LoadFixture(root string) *Corpus {
 	return snib.LoadFixture(root, Layout)
 }
 
+// Open returns a new corpus of the enclosing repository. The caller closes it.
+func Open() (*Corpus, error) {
+	root, err := snib.FindRoot("lycaon/go.mod")
+	if err != nil {
+		return nil, err
+	}
+	return Load(root), nil
+}
+
 var shared struct {
 	once   sync.Once
 	corpus *Corpus
@@ -107,12 +116,6 @@ var shared struct {
 
 // Shared returns the process-wide corpus of the enclosing repository.
 func Shared() (*Corpus, error) {
-	shared.once.Do(func() {
-		var root string
-		root, shared.err = snib.FindRoot("lycaon/go.mod")
-		if shared.err == nil {
-			shared.corpus = Load(root)
-		}
-	})
+	shared.once.Do(func() { shared.corpus, shared.err = Open() })
 	return shared.corpus, shared.err
 }
