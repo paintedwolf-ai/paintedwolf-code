@@ -12,7 +12,7 @@ import (
 func TestPlainHelpPrintsTheSummary(t *testing.T) {
 	t.Parallel()
 	manifest := pythoncatalog.ImageManifest{Distributions: []pythoncatalog.DistributionRecord{{Name: "example", NormalizedName: "example", Imports: []string{"example"}, Public: true}}}
-	svc := Service{catalogManifest: manifest}
+	svc := Service{runtime: consoleLaunchObserver{t: t}, catalogManifest: manifest}
 	summary, inventory := pythoncatalog.RenderCompactDiscoverySummary(manifest), pythoncatalog.RenderPackageHelp(manifest)
 	if summary == inventory {
 		t.Fatal("the summary and the inventory are the same page")
