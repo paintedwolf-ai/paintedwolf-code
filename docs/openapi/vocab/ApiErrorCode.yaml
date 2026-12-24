@@ -868,6 +868,11 @@ values:
     comment: >-
       in-app file create refused because a file or folder already occupies that path
     groups: [file_changed]
+  - id: source_has_unsaved_text
+    status: 409
+    comment: >-
+      rename refused because a document at the destination has no file and holds unsaved text; details.path names it
+    groups: [file_changed]
   - id: source_cross_root
     status: 400
     comment: >-

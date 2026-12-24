@@ -20,6 +20,13 @@ type retargetRecord struct {
 	BranchID                                                   sourcebranch.ID
 }
 
+// UnsavedTextError refuses a rename onto a document with unsaved text. Its path
+// has no file, so the file system alone would let the rename through.
+type UnsavedTextError struct{ Path string }
+
+func (e *UnsavedTextError) Error() string { return e.Path + " has unsaved text in the editor" }
+
+// PrepareRetarget records that the documents at a path follow its rename.
 func (l *LifecycleService) PrepareRetarget(ctx context.Context, p *project.Project, plan projectsource.SourceRenamePlan) (string, error) {
 	s := l.s
 	s.ops.Lock()
@@ -36,9 +43,15 @@ func (l *LifecycleService) PrepareRetarget(ctx context.Context, p *project.Proje
 	if rootPath(p, plan.RootID) == "" {
 		return "", ErrRootDetached
 	}
-	_, err := s.store.db.ExecContext(ctx, `INSERT INTO editor_retargets (id, project_id, branch_id, root_id, from_path, to_path, created_at, source_operation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		intent.ID, intent.ProjectID, intent.BranchID, intent.RootID,
-		intent.FromPath, intent.ToPath, now.Format(time.RFC3339Nano), intent.SourceOperationID)
+	err := s.store.Tx(ctx, func(tx *sql.Tx) error {
+		if err := requireNoUnsavedText(ctx, tx, intent); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO editor_retargets (id, project_id, branch_id, root_id, from_path, to_path, created_at, source_operation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			intent.ID, intent.ProjectID, intent.BranchID, intent.RootID,
+			intent.FromPath, intent.ToPath, now.Format(time.RFC3339Nano), intent.SourceOperationID)
+		return err
+	})
 	if err != nil {
 		return "", err
 	}
@@ -70,115 +83,134 @@ func (l *LifecycleService) ReconcilePendingRetargets(ctx context.Context) error 
 	return reconcileErr
 }
 
-func (r externalReconciler) reconcileRetargetLocked(ctx context.Context, id string) error {
-	s := r.s
-	intent, err := s.retargetIntent(ctx, id)
-	if err != nil {
-		return err
-	}
-	var status string
-	err = s.store.db.QueryRowContext(ctx, `SELECT status FROM source_mutations WHERE id=? AND project_id=? AND json_extract(plan_json,'$.root_id')=? AND json_extract(plan_json,'$.from_path')=? AND json_extract(plan_json,'$.to_path')=?`, intent.SourceOperationID, intent.ProjectID, intent.RootID, intent.FromPath, intent.ToPath).Scan(&status)
+func requireNoUnsavedText(ctx context.Context, tx *sql.Tx, intent *retargetRecord) error {
+	var path string
+	err := tx.QueryRowContext(ctx, `SELECT path FROM editor_documents WHERE project_id=? AND branch_id=? AND root_id=? AND dirty=1 AND (path=? OR substr(path, 1, length(?)+1)=?||'/') ORDER BY path LIMIT 1`,
+		intent.ProjectID, intent.BranchID, intent.RootID, intent.ToPath, intent.ToPath, intent.ToPath).Scan(&path)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if projectsource.SourceMutationStatus(status) != projectsource.SourceMutationCommitted {
-		return nil
-	}
-	if err := s.retargetDocumentsLocked(ctx, intent); err != nil {
-		return err
-	}
-	return s.finishRetarget(ctx, intent)
+	return &UnsavedTextError{Path: path}
 }
 
-func (r externalReconciler) retargetIntent(ctx context.Context, id string) (*retargetRecord, error) {
+// reconcileRetargetLocked moves the documents of a finished rename and ends its
+// intent in one transaction, so a rename is followed exactly once.
+func (r externalReconciler) reconcileRetargetLocked(ctx context.Context, id string) error {
+	s := r.s
+	var moved []*Document
+	var superseded []string
+	err := s.store.Tx(ctx, func(tx *sql.Tx) error {
+		intent, err := committedRetarget(ctx, tx, id)
+		if err != nil || intent == nil {
+			return err
+		}
+		if moved, superseded, err = s.retargetDocuments(ctx, tx, intent); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM editor_retargets WHERE id=?`, intent.ID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.forgetDocuments(ctx, superseded)
+	for _, document := range moved {
+		s.changed(ctx, document, false)
+	}
+	return nil
+}
+
+// committedRetarget reads the intent of a rename whose file has moved, or nil
+// while the rename is unfinished and after its documents have followed.
+func committedRetarget(ctx context.Context, tx *sql.Tx, id string) (*retargetRecord, error) {
 	var intent retargetRecord
-	err := r.s.store.db.QueryRowContext(ctx, `SELECT id, project_id, branch_id, root_id, from_path, to_path, source_operation_id FROM editor_retargets WHERE id=?`, strings.TrimSpace(id)).Scan(
+	err := tx.QueryRowContext(ctx, `SELECT r.id, r.project_id, r.branch_id, r.root_id, r.from_path, r.to_path, r.source_operation_id
+ FROM editor_retargets r JOIN source_mutations m ON m.id=r.source_operation_id AND m.project_id=r.project_id
+ WHERE r.id=? AND m.status=? AND json_extract(m.plan_json,'$.root_id')=r.root_id
+   AND json_extract(m.plan_json,'$.from_path')=r.from_path AND json_extract(m.plan_json,'$.to_path')=r.to_path`,
+		strings.TrimSpace(id), projectsource.SourceMutationCommitted).Scan(
 		&intent.ID, &intent.ProjectID, &intent.BranchID, &intent.RootID,
 		&intent.FromPath, &intent.ToPath, &intent.SourceOperationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &intent, nil
 }
 
-func (r externalReconciler) retargetDocumentsLocked(ctx context.Context, intent *retargetRecord) error {
-	s := r.s
-	rows, err := s.store.db.QueryContext(ctx, `SELECT id, path, revision FROM editor_documents WHERE project_id=? AND branch_id=? AND root_id=? AND (path=? OR substr(path, 1, ?) = ?) ORDER BY length(path) DESC`,
-		intent.ProjectID, intent.BranchID, intent.RootID,
-		intent.FromPath, len(intent.FromPath)+1, intent.FromPath+"/")
+// retargetDocuments takes the documents at or below a renamed path along and
+// returns them with the ids of the documents that gave way. A document that
+// received unsaved text at the destination stays there; the arriving one then
+// stays at its old path, absent.
+func (r externalReconciler) retargetDocuments(ctx context.Context, tx *sql.Tx, intent *retargetRecord) (moved []*Document, superseded []string, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM editor_documents WHERE project_id=? AND branch_id=? AND root_id=? AND (path=? OR substr(path, 1, length(?)+1)=?||'/') ORDER BY path`,
+		intent.ProjectID, intent.BranchID, intent.RootID, intent.FromPath, intent.FromPath, intent.FromPath)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	type update struct {
-		id, path string
-		revision int64
-	}
-	var updates []update
-	for rows.Next() {
-		var row update
-		if err := rows.Scan(&row.id, &row.path, &row.revision); err != nil {
-			return err
-		}
-		row.path = intent.ToPath + strings.TrimPrefix(row.path, intent.FromPath)
-		updates = append(updates, row)
-	}
-	// An incomplete row scan cannot commit.
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	tx, err := s.store.db.BeginTx(ctx, nil)
+	ids, err := scanIDs(rows)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	var superseded []string
-	for _, row := range updates {
-		// The rename replaced the destination's file, so its document ends too.
-		occupied, err := supersedeDocumentAt(ctx, tx, intent, row.path, row.id)
+	for _, id := range ids {
+		occupant, unsaved, err := occupantAfterRename(ctx, tx, intent, id)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		superseded = append(superseded, occupied...)
-		result, err := tx.ExecContext(ctx, `UPDATE editor_documents SET path=?, revision=revision+1, updated_at=? WHERE id=? AND revision=?`, row.path, now, row.id, row.revision)
+		if unsaved {
+			_, err = tx.ExecContext(ctx, `UPDATE editor_documents SET absent=1, revision=revision+1, updated_at=? WHERE id=?`, now, id)
+		} else {
+			if occupant != "" {
+				if err := deleteDocument(ctx, tx, occupant); err != nil {
+					return nil, nil, err
+				}
+				superseded = append(superseded, occupant)
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE editor_documents SET path=?||substr(path, length(?)+1), revision=revision+1, updated_at=? WHERE id=?`, intent.ToPath, intent.FromPath, now, id)
+		}
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected != 1 {
-			return ErrRevisionConflict
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.forgetDocuments(ctx, superseded)
-	for _, row := range updates {
-		document, err := s.store.Get(ctx, row.id)
-		// Retargeted metadata is already durable. A foreign-vault document has
-		// no readable draft to broadcast to active editor clients.
+		document, err := r.s.store.scanDocument(ctx, tx.QueryRowContext(ctx, `SELECT `+documentColumns+` FROM editor_documents WHERE id=?`, id))
+		// A foreign-vault document moves too, but has no readable draft to announce.
 		if errors.Is(err, ErrRecoveryUnavailable) {
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		s.changed(ctx, document, false)
+		moved = append(moved, document)
 	}
-	return nil
+	return moved, superseded, nil
 }
 
-func scanDocumentIDs(rows *sql.Rows) ([]string, error) {
+// occupantAfterRename finds the document at the path another one is moving to.
+func occupantAfterRename(ctx context.Context, tx *sql.Tx, intent *retargetRecord, mover string) (id string, unsaved bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT there.id, there.dirty FROM editor_documents mover JOIN editor_documents there
+ ON there.project_id=mover.project_id AND there.branch_id=mover.branch_id AND there.root_id=mover.root_id
+ AND there.path=?||substr(mover.path, length(?)+1) AND there.id<>mover.id WHERE mover.id=?`,
+		intent.ToPath, intent.FromPath, mover).Scan(&id, &unsaved)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return id, unsaved, err
+}
+
+func deleteDocument(ctx context.Context, tx *sql.Tx, id string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM source_text_contributions WHERE document_id=?`, id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM editor_documents WHERE id=?`, id)
+	return err
+}
+
+func scanIDs(rows *sql.Rows) ([]string, error) {
 	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
@@ -189,29 +221,6 @@ func scanDocumentIDs(rows *sql.Rows) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
-}
-
-// supersedeDocumentAt removes any documents already at the path another
-// document is moving onto and returns their ids.
-func supersedeDocumentAt(ctx context.Context, tx *sql.Tx, intent *retargetRecord, path, mover string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM editor_documents WHERE project_id=? AND branch_id=? AND root_id=? AND path=? AND id<>?`,
-		intent.ProjectID, intent.BranchID, intent.RootID, path, mover)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := scanDocumentIDs(rows)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM source_text_contributions WHERE document_id=?`, id); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM editor_documents WHERE id=?`, id); err != nil {
-			return nil, err
-		}
-	}
-	return ids, nil
 }
 
 // forgetDocuments drops the runtime state of documents whose rows are gone.
@@ -237,24 +246,10 @@ func (r externalReconciler) forgetDocuments(ctx context.Context, ids []string) {
 	s.agentReads.mu.Unlock()
 }
 
-func (r externalReconciler) finishRetarget(ctx context.Context, intent *retargetRecord) error {
-	_, err := r.s.store.db.ExecContext(ctx, `DELETE FROM editor_retargets WHERE id=?`, intent.ID)
-	return err
-}
-
 func (r externalReconciler) pendingRetargets(ctx context.Context) ([]string, error) {
 	rows, err := r.s.store.db.QueryContext(ctx, `SELECT id FROM editor_retargets ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return scanIDs(rows)
 }
