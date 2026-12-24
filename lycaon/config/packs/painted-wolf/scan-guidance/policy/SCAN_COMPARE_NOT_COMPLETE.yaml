@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - command
-requires_facts: [paintedwolf.rejection_code, paintedwolf.scan_new_status, paintedwolf.scan_old_status, paintedwolf.scan_wait_command]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.scan_new_status, paintedwolf.scan_old_status]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_NOT_COMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
@@ -14,19 +14,10 @@ message: Scan not complete — cannot compare yet
 what: The baseline scan is {{ paintedwolf.scan_old_status }} and the new scan is {{ paintedwolf.scan_new_status }}; both must complete successfully.
 cause: scan_comparison() reads authoritative finding sets written only when a scan completes successfully.
 why: Incomplete rows have no stable finding buckets to diff.
-fix: '{% if paintedwolf.scan_wait_command %}While the scan runs, block until it ends with {{ paintedwolf.scan_wait_command }}.{% else %}Try again after the scan ends.{% endif %} A failed or canceled scan needs its failure resolved and an intentional new assessment. Preserve assigned comparison IDs and report any replacement needed.'
+fix: 'Try again after the scan ends. A failed or canceled scan needs its failure resolved and an intentional new assessment. Preserve assigned comparison IDs and report any replacement needed.'
 instead: Branch on Code; compare only complete scans
 x-paintedwolf-scenarios:
   - id: default
-    vars:
-      detail: bad args
-      path: src/main.go
-      profile: coordinator
-      scan_old_status: complete
-      scan_new_status: running
-      scan_wait_command: 'wait "$db/app.db" "SELECT state FROM scan_runs WHERE scan_id = ''scan-2'' AND state IN (''complete'', ''failed'')"'
-      tool: command
-  - id: no-wait-permission
     vars:
       detail: bad args
       path: src/main.go

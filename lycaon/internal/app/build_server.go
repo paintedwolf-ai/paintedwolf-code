@@ -88,7 +88,7 @@ func (b *serveBuilder) wireServer() error {
 		PreflightEnv: readiness.New(b.providers.Service, b.decisions.Decider, b.processes.Path).Environment()}, Storage: api.StorageDependencies{
 		DataDir: b.storage.Directory, StorePath: b.storage.Path, WorkerBranchRoot: b.workerRuntime.BranchRoot,
 		ModuleRoot: b.catalog.ModuleRoot, StoreRevision: b.storage.Revision, MinDenVersion: os.Getenv("LYCAON_MIN_DEN_VERSION")}, Approvals: api.ApprovalsDependencies{
-		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities, SecretSpans: b.security.Spans,
+		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities(), SecretSpans: b.security.Spans,
 		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
 			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
@@ -516,8 +516,6 @@ func (b *serveBuilder) serveApp() *ServeApp {
 		storeClaim:           b.storage.Claim,
 		decider:              b.decisions.Decider,
 		projects:             b.storage.Projects,
-		projectRegistry:      b.storage.Projects,
-		scanning:             b.scanning,
 		eventPub:             b.events.Publisher,
 		recovery:             b.startup.recovery,
 	}
