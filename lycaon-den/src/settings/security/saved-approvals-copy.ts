@@ -36,8 +36,8 @@ export const SAVED_APPROVALS_COPY = {
   revokeElevatedPartial: "Some elevated-access approvals could not be revoked. The remaining approvals are still listed here.",
   revokedNotice: "Saved approval revoked.",
   summaryError: "Could not check all approvals for this chat. Some worker approvals may be missing from this view.",
-  scopeLabel: (scope: "chat" | "project" | "device", projectOnly: boolean) =>
-    scope === "chat" ? "This chat" : scope === "project" ? "This project" : projectOnly ? "Device · This project only" : "Device · Other chats may use this",
+  scopeLabel: (scope: "chat" | "project" | "device", reach: ApprovalGrantReach) =>
+    scope === "chat" ? "This chat" : scope === "project" ? "This project" : reach === "project" ? "Device · This project only" : "Device · Every project",
   chickletTip:
     "Every row here also shows Revoke on its original decision card. Revoking in either place takes effect in both.",
   searchPlaceholder: "Search by name, path, or host",

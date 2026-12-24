@@ -37,6 +37,7 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 			ElevatedEffects: hitl.ElevatedGrantEffects(grant),
 			ID:              grant.ID,
 			Scope:           wire.ApprovalGrantScope(grant.Scope),
+			Reach:           grant.Reach(),
 			Category:        spec.WireCategory,
 			Title:           grant.Title,
 			Coverage:        grant.Coverage,

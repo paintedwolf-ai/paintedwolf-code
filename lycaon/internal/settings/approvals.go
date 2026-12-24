@@ -632,11 +632,7 @@ func (s *ApprovalStore) SocketPathsForProject(projectID string) []confine.Socket
 		if grant.Category != ApprovalCategorySocketPath {
 			continue
 		}
-		if grant.Scope == hitl.ApprovalGrantScopeProject {
-			if grant.ProjectID != projectID {
-				continue
-			}
-		} else if grant.Scope != hitl.ApprovalGrantScopeDevice {
+		if !grant.ToDomain().HoldsIn(projectID) {
 			continue
 		}
 		g := confine.SocketGrant{

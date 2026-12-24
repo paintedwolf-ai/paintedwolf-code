@@ -350,11 +350,6 @@ func pathAccessDurationOptions(
 			expiresAt = &expires
 		}
 
-		coverage := baseCoverage
-		if spec.rung == ApprovalRungDevice {
-			coverage = baseCoverage + DeviceCoverageSuffix
-		}
-
 		deltas := make([]ApprovalAuthorityDelta, 0, len(subjects))
 		for _, subj := range subjects {
 			predicatePath := pathgrant.Path{
@@ -395,7 +390,7 @@ func pathAccessDurationOptions(
 			Rung:           spec.rung,
 			Scope:          spec.scope,
 			Title:          spec.title,
-			Coverage:       coverage,
+			Coverage:       baseCoverage,
 			ExpiresWhen:    spec.expires,
 			ReaskWhen:      reaskWhen,
 			DecisionAction: ApprovalOptionApprove,
@@ -573,9 +568,6 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 		grantCopy.Predicate.Path = &p
 		grantCopy.Predicate.Pattern = chosenPath
 		grantCopy.Coverage = pathCoverageFor(p)
-		if option.Rung == ApprovalRungDevice {
-			grantCopy.Coverage += DeviceCoverageSuffix
-		}
 		actionScope := ProposedAction{Scope: ActionScope{
 			SessionID:     grantCopy.ChatSessionID,
 			RootSessionID: grantCopy.ChatSessionID,

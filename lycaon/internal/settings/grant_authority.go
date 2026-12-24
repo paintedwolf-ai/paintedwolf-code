@@ -244,7 +244,7 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		grant.Title = hitl.TitleAllowOnThisDevice
 		grant.ExpiresAt = &expires
 		grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
-		if deviceSpatialCategory(rule.Category) {
+		if grant.Reach() == api.ApprovalGrantReachEveryProject {
 			grant.ChatSessionID = ""
 		} else {
 			grant.Coverage = coverage + hitl.DeviceCoverageSuffix
@@ -256,12 +256,6 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 		ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: gate.ReusePredicate, Grant: grant,
 	}
-}
-
-// deviceSpatialCategory is a machine-local subject: device scope matches the
-// named catalog ids on any project.
-func deviceSpatialCategory(cat ApprovalCategory) bool {
-	return cat == ApprovalCategoryHostResource
 }
 
 func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
@@ -539,15 +533,8 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 			if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Path == "" {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().HoldsIn(project) {
 				out = append(out, *grant.Path)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.Path)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -579,15 +566,8 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 			if grant.Category != ApprovalCategoryLocalPort || grant.LocalPort == nil || !grant.LocalPort.Valid() {
 				continue
 			}
-			switch grant.Scope {
-			case hitl.ApprovalGrantScopeDevice:
+			if grant.ToDomain().HoldsIn(project) {
 				out = append(out, *grant.LocalPort)
-			case hitl.ApprovalGrantScopeProject:
-				if project != "" && grant.ProjectID == project {
-					out = append(out, *grant.LocalPort)
-				}
-			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
-				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
