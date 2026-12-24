@@ -146,6 +146,9 @@ func TestAnApprovalHoldsForWhatItShowed(t *testing.T) {
 			var cards strings.Builder
 			for _, plan := range plans {
 				fmt.Fprintf(&cards, "%s | %s\n", plan.Presentation.Command, plan.Presentation.Impact)
+				for _, target := range plan.Subject.Targets {
+					fmt.Fprintf(&cards, "\t%s\n", target.Label)
+				}
 			}
 			shown := cards.String()
 			for path, now := range folderFiles(t, folder) {

@@ -703,8 +703,9 @@ func (t FileTarget) concerns(gate api.ApprovalGate) bool {
 		return t.OutsideRoots && !t.WithinConfinement && t.Mode != ModeRead
 	case api.GateOutsideRootsRead:
 		return t.OutsideRoots && !t.WithinConfinement && t.Mode == ModeRead
+	default:
+		return false
 	}
-	return false
 }
 
 // crossings lists the target and the others of its action.

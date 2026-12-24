@@ -142,7 +142,7 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 	if e.Approvals.approvalGate == nil {
 		return nil, nil
 	}
-	const tool = "write"
+	const tool = toolcontract.ToolWrite
 	words := commandprogram.ArgvReview{OperationID: tool, Command: operator, Operands: []string{path}, Options: []commandprogram.ReviewedOption{}}
 	args := words.Arguments()
 	action := e.outsideFileAction(ctx, tc, tool, args, hitl.NativePathTarget{Path: path, Write: true})
