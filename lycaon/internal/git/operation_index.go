@@ -176,7 +176,7 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 	if linfo.Size() > maxBytes {
 		return nil, false, nil
 	}
-	f, err := gitRoot.Open("index")
+	f, err := gitrepo.OpenFileIn(gitRoot, "index")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return operationIndex{}, true, nil
@@ -185,7 +185,7 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 	}
 	defer func() { _ = f.Close() }()
 	openedInfo, err := f.Stat()
-	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(linfo, openedInfo) {
+	if err != nil || !os.SameFile(linfo, openedInfo) {
 		return nil, false, fmt.Errorf("%w: index", ErrUnsafeGitStorage)
 	}
 	if openedInfo.Size() > maxBytes {
@@ -273,7 +273,7 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool, error) {
 	if err != nil || leafInfo.Mode()&os.ModeSymlink != 0 || !leafInfo.Mode().IsRegular() {
 		return "", nil, false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, objRel)
 	}
-	f, err := commonRoot.Open(objRel)
+	f, err := gitrepo.OpenFileIn(commonRoot, objRel)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil, false, nil
@@ -281,7 +281,7 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool, error) {
 		return "", nil, false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, objRel)
 	}
 	openedInfo, err := f.Stat()
-	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(leafInfo, openedInfo) {
+	if err != nil || !os.SameFile(leafInfo, openedInfo) {
 		_ = f.Close()
 		return "", nil, false, fmt.Errorf("%w: %s", ErrUnsafeGitStorage, objRel)
 	}
