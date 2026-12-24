@@ -80,7 +80,8 @@ func ResolveStoredZone(requested, hostZone string) (string, *time.Location, erro
 			Message: fmt.Sprintf("unknown IANA time zone %q", z),
 		}
 	}
-	return loc.String(), loc, nil
+	name := loc.String()
+	return name, loc, nil
 }
 
 // ValidateCalendarShape checks SD22 section 2g's calendar shape rules.
