@@ -36,6 +36,7 @@ for flags in ["-json", "-list", "-csv", "-column", "-column -noheader", "-line"]
         "SELECT 'a'||char(10)||'b' AS s,'x' AS t UNION ALL SELECT 'hi', '1'||char(10)||'2' ORDER BY 1;",
         "SELECT char(9)||'a'||char(10)||'b' q, 2 n;",
         "SELECT x'004162' b, '1'||char(0)||'z' t;",
+        "SELECT 9e999 a, -9e999 b;",
     ]:
         record(flags.split(), sql)
 print(json.dumps(dict(version=version, cases=cases), ensure_ascii=False, indent=2))
