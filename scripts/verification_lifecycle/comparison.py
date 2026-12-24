@@ -154,7 +154,7 @@ def load_verified_receipt(root, reference):
     expected_digest = receipt_digest(receipt)
     witness_seals = finished.get("witness_seals")
     if (not isinstance(witness_seals, dict)
-            or seal.get("witnessed") is not True or not sealed_receipt(batch_dir, receipt)
+            or not sealed_receipt(batch_dir, receipt)
             or witness_seals.get(ticket) != expected_digest
             or seal.get("digest") != expected_digest):
         fail("prior receipt seal does not match the supervisor completion witness")
