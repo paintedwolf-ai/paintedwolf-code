@@ -214,6 +214,9 @@ func (u *unit) receiverOf(j int) (int, int) {
 // an optional chain.
 const computedKinds = "parenthesized_expression pointer_expression bracket_index_expression indexing_expression subset subset2 optional_chain array_literal dictionary_literal simple_expansion expansion command_substitution tuple_expression comparison_expression additive_expression multiplicative_expression equality_expression conjunction_expression disjunction_expression infix_expression nil_coalescing_expression range_expression ternary_expression"
 
+// Literals have a word in them that is not the name of a callee.
+const literalKinds = "struct_expression key_path_expression"
+
 // computed reports a callee whose value its own syntax produces at run time:
 // a call result, a variable, a function literal, an expression of
 // computedKinds or elementKinds, or a member access with nothing after its
@@ -227,7 +230,7 @@ func (u *unit) computed(j int) bool {
 	for u.first[value] != 0 && u.next[u.first[value]] == 0 {
 		value = u.first[value]
 	}
-	if kind := u.nodes[value].Kind; strings.HasPrefix(kind, "number") || strings.HasPrefix(kind, "numeric") || strings.HasPrefix(kind, "integer") {
+	if kind := u.nodes[value].Kind; strings.HasPrefix(kind, "number") || strings.HasPrefix(kind, "numeric") || strings.HasPrefix(kind, "integer") || has(literalKinds, kind) {
 		return true
 	}
 	// Nodes are in preorder, so the callee's subtree follows it contiguously.

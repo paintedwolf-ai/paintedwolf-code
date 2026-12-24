@@ -77,7 +77,7 @@ func has(list, name string) bool {
 
 // Judges reports whether some call nodes of a grammar are not calls.
 func Judges(lang string) bool {
-	return special[lang] != "" || has("bash julia swift javascript typescript tsx", lang)
+	return special[lang] != "" || has("bash julia ocaml swift javascript typescript tsx", lang)
 }
 
 // IsCall reports whether node i, which has a call's node kind, is a call.
@@ -88,6 +88,9 @@ func IsCall(lang string, t Tree, i int) bool {
 		return !arithmetic(t, i)
 	case "julia":
 		return !juliaHead(t, i)
+	case "ocaml":
+		// A constructor builds a value.
+		return !has("constructor_path tag", t.Kind(first))
 	case "swift":
 		// The grammar can parse a trailing closure as a second call of the
 		// call it completes.

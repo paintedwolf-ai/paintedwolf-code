@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/callform"
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 )
 
@@ -51,16 +52,51 @@ func recognized(m gotreesitter.QueryMatch, lang *gotreesitter.Language) bool {
 	return true
 }
 
-// upTo walks from a name to the last node that does not hold the whole
-// declaration or call. The name can stand beside its call.
+// upTo walks from a name to the last node below the whole declaration or call.
+// A name beside its call ends at the first node that holds more than the call.
 func upTo(name, whole *gotreesitter.Node) iter.Seq[*gotreesitter.Node] {
 	return func(yield func(*gotreesitter.Node) bool) {
-		for n := name; n != nil && (n.StartByte() > whole.StartByte() || n.EndByte() < whole.EndByte()); n = n.Parent() {
-			if !yield(n) {
+		for n := name; n != nil && n != whole; n = n.Parent() {
+			if holds(n, whole) && !holds(whole, n) || !yield(n) {
 				return
 			}
 		}
 	}
+}
+
+func holds(outer, inner *gotreesitter.Node) bool {
+	return outer.StartByte() <= inner.StartByte() && inner.EndByte() <= outer.EndByte()
+}
+
+// Place says how a projection of the named syntax takes a node.
+type Place uint8
+
+const (
+	// Leave is punctuation, a keyword, a comment or skipped blank text.
+	Leave Place = iota
+	// Take is a node of its own.
+	Take
+	// Open is a hidden rule of the grammar. Recovery can leave one in the tree
+	// with whole statements below it, which belong to the node above.
+	Open
+)
+
+// PlaceOf decides it for every projection. Recovery marks what it skipped as
+// extra, like a comment, and whole calls can stand in it.
+func PlaceOf(node *gotreesitter.Node, lang *gotreesitter.Language) Place {
+	switch {
+	case node == nil:
+		return Leave
+	case node.IsError():
+		return Take
+	case node.IsExtra() && (node.ChildCount() == 0 || tsparse.NodeTextKind(node.Type(lang)) == tsparse.TextComment):
+		return Leave
+	case node.IsNamed():
+		return Take
+	case node.ChildCount() > 0:
+		return Open
+	}
+	return Leave
 }
 
 // DamageOf finds what recovery did to a node.

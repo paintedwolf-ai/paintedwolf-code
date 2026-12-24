@@ -124,12 +124,13 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 
 // Keep stack growth proportional to depth, even for very wide lists.
 func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, comments bool, base int) error {
+	// A cursor over a hidden rule has the graph node above it and its depth.
 	type cursor struct {
-		n         *ts.Node
-		next, idx int
+		n                *ts.Node
+		next, idx, depth int
 	}
 	faulty := root.HasErrorOrMissing()
-	add := func(n *ts.Node, field string, parent int) cursor {
+	add := func(n *ts.Node, field string, parent, depth int) cursor {
 		pt := n.StartPoint()
 		idx := len(out.Nodes)
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
@@ -137,9 +138,9 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		if faulty {
 			out.Nodes[idx].Damage = repomap.DamageOf(n, lang)
 		}
-		return cursor{n: n, idx: idx}
+		return cursor{n: n, idx: idx, depth: depth}
 	}
-	stack := []cursor{add(root, "", -1)}
+	stack := []cursor{add(root, "", -1, 1)}
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -152,7 +153,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		i := top.next
 		top.next++
 		child := top.n.Child(i)
-		if child == nil || !child.IsNamed() && !child.IsError() {
+		if child == nil {
 			continue
 		}
 		if comments && child.Type(lang) == "comment" {
@@ -168,11 +169,15 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 			at := child.StartPoint()
 			out.Comments = append(out.Comments, graph.CommentSpan{Start: int(child.StartByte()), End: int(child.EndByte()), Line: int(at.Row) + 1, Column: int(at.Column) + 1})
 		}
-		// Text the parser skipped is an extra too, and has to stay known.
-		if child.IsExtra() && !child.IsError() {
+		place := repomap.PlaceOf(child, lang)
+		if place == repomap.Leave {
 			continue
 		}
-		if len(out.Nodes) >= graph.MaxNodes || len(stack) >= 1024 {
+		if place == repomap.Open {
+			stack = append(stack, cursor{n: child, idx: top.idx, depth: top.depth})
+			continue
+		}
+		if len(out.Nodes) >= graph.MaxNodes || top.depth >= 1024 {
 			return graph.ErrLimit
 		}
 		if len(out.Nodes) == cap(out.Nodes) {
@@ -184,7 +189,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 			copy(grown, out.Nodes)
 			out.Nodes = grown
 		}
-		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx))
+		stack = append(stack, add(child, top.n.FieldNameForChild(i, lang), top.idx, top.depth+1))
 	}
 	return nil
 }

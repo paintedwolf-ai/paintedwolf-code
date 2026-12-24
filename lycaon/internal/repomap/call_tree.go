@@ -30,9 +30,15 @@ func newCallTree(name string, lang *gotreesitter.Language, tree *gotreesitter.Tr
 }
 
 func (t *callTree) add(n *gotreesitter.Node, lang *gotreesitter.Language, parent int) {
-	// Text the parser skipped can be extra and unnamed, and still holds calls.
-	if n == nil || !n.IsError() && (!n.IsNamed() || n.IsExtra()) {
+	switch PlaceOf(n, lang) {
+	case Leave:
 		return
+	case Open:
+		for k := range n.ChildCount() {
+			t.add(n.Child(k), lang, parent)
+		}
+		return
+	case Take:
 	}
 	i := len(t.nodes)
 	t.nodes = append(t.nodes, callNode{kind: n.Type(lang), start: n.StartByte(), end: n.EndByte(), parent: parent})
@@ -46,7 +52,7 @@ func (t *callTree) add(n *gotreesitter.Node, lang *gotreesitter.Language, parent
 		p.last = i
 	}
 	switch t.nodes[i].kind {
-	case "list", "list_lit", "call", "call_expression", "new_expression", "command":
+	case "list", "list_lit", "call", "call_expression", "new_expression", "command", "application_expression":
 		t.sites[[2]uint32{n.StartByte(), n.EndByte()}] = i
 	default:
 	}
