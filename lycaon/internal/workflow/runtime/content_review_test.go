@@ -1,6 +1,8 @@
 package runtime_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -8,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -118,4 +122,91 @@ func TestAttachedWorkflowAsksForNoReview(t *testing.T) {
 	_, err = mgr.Children.InvokeChild(t.Context(), run.ID, workflowdef.InvokeWorkflowSpec{WorkflowID: "attached", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone})
 	testutil.FailErr(t, "call attached workflow", err)
 	requireReview(t, mgr, sessions, nil, "")
+}
+
+var errUnread = errors.New("store cannot be read")
+
+// failingRead fails the read whose turn it is, counted over all stores.
+type failingRead struct{ left int }
+
+func (f *failingRead) next() error {
+	f.left--
+	if f.left == 0 {
+		return errUnread
+	}
+	return nil
+}
+
+type failingRuns struct {
+	runstate.RunsRepository
+	*failingRead
+}
+
+func (r failingRuns) ActiveBySession(ctx context.Context, id string) (*api.WorkflowRun, error) {
+	if err := r.next(); err != nil {
+		return nil, err
+	}
+	return r.RunsRepository.ActiveBySession(ctx, id)
+}
+
+func (r failingRuns) Get(ctx context.Context, id string) (*api.WorkflowRun, error) {
+	if err := r.next(); err != nil {
+		return nil, err
+	}
+	return r.RunsRepository.Get(ctx, id)
+}
+
+func (r failingRuns) RunManifest(ctx context.Context, id string) (string, error) {
+	if err := r.next(); err != nil {
+		return "", err
+	}
+	return r.RunsRepository.RunManifest(ctx, id)
+}
+
+type failingSessions struct {
+	workflowruntime.Sessions
+	*failingRead
+}
+
+func (s failingSessions) Get(ctx context.Context, id string) (*api.Session, error) {
+	if err := s.next(); err != nil {
+		return nil, err
+	}
+	return s.Sessions.Get(ctx, id)
+}
+
+// No read on the way from a worker to the review of a calling workflow can fail
+// and leave the answer that nobody asks.
+func TestUnreadWorkflowReviewIsNeverAnAnswer(t *testing.T) {
+	mgr, sessions, _, _ := testManagerWithRegistry(t)
+	addWorkflows(mgr, reviewWorkflow("caller", &review{}, nil), reviewWorkflow("called", nil, nil))
+	run, err := startRun(t.Context(), mgr, "sess-1", "caller", "1.0.0")
+	testutil.FailErr(t, "start caller", err)
+	_, err = mgr.Children.InvokeChild(t.Context(), run.ID, workflowdef.InvokeWorkflowSpec{WorkflowID: "called", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone})
+	testutil.FailErr(t, "call workflow", err)
+	chat, err := sessions.Sessions.Get(t.Context(), "sess-1")
+	testutil.FailErr(t, "read chat", err)
+	worker, err := sessions.Sessions.CreateChild(t.Context(), chat, api.SpawnChildRequest{AgentType: "implementer", Prompt: "Change the sources."})
+	testutil.FailErr(t, "create worker", err)
+
+	policy, read := *mgr.Policy, &failingRead{}
+	resolver := *policy.Resolver
+	policy.Runs = failingRuns{policy.Runs, read}
+	policy.Sessions = failingSessions{policy.Sessions, read}
+	resolver.Runs = policy.Runs
+	policy.Resolver = &resolver
+	for failing := 1; ; failing++ {
+		read.left = failing
+		_, got, err := policy.ContentReview(t.Context(), worker.ID)
+		if read.left > 0 {
+			testutil.FailErr(t, "read review", err)
+			if got == nil || failing == 1 {
+				t.Fatalf("review = %+v after %d reads", got, failing-1)
+			}
+			return
+		}
+		if !errors.Is(err, errUnread) {
+			t.Errorf("read %d failed and the answer was %+v, %v", failing, got, err)
+		}
+	}
 }

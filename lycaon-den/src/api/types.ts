@@ -7773,6 +7773,8 @@ export interface components {
             path: string;
             before?: string;
             after: string;
+            /** @description Name of the workflow whose content review asks. Absent when no workflow is known to ask. */
+            workflow?: string;
             /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. */
             hunks: components["schemas"]["ContentApplyHunk"][];
         };
