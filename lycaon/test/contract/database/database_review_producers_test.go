@@ -126,9 +126,14 @@ const (
 	retargetCall   = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,d.id FROM calls c CROSS JOIN snapshot s CROSS JOIN definitions d WHERE d.name='Other'"
 )
 
-// renaming reads the definition first and names it in the request, so that a
-// gap in the source reaches the proposal and not the selection.
+// renaming selects the definition by its name, as a request usually does.
 func renaming(name, next string) func(*testing.T, reviewWorld) string {
+	return asking(strings.NewReplacer("OLD", name, "NEW", next).Replace(renameRequest))
+}
+
+// renamingID names a definition that an earlier command returned. The gap in
+// the source then reaches the proposal and not the selection.
+func renamingID(name, next string) func(*testing.T, reviewWorld) string {
 	return func(t *testing.T, w reviewWorld) string {
 		t.Helper()
 		found := w.run(t, "SELECT id FROM definitions WHERE name='"+name+"'")
@@ -171,7 +176,7 @@ var reviewProducers = map[relation.ReviewReason]struct {
 	},
 	relation.ReasonIncompleteInventory: {
 		source:  map[string]string{"source.go": reviewedSource, "large.go": "package src\n//" + strings.Repeat("x", graph.MaxFileBytes) + "\n"},
-		request: renaming("Callee", "Next"), state: workspace.ReviewRefused,
+		request: renamingID("Callee", "Next"), state: workspace.ReviewRefused,
 	},
 	relation.ReasonIncompleteSource: {
 		source:  map[string]string{"source.go": reviewedSource + "func Open(){ elsewhere.Missing() }\n"},

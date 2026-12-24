@@ -20,7 +20,6 @@ const (
 	OperandWindowsName OperandReason = "windows_name"
 	// OperandNullDevice is the null device where a file or folder is needed.
 	OperandNullDevice OperandReason = "null_device"
-	OperandNotAFolder OperandReason = "not_a_folder"
 	// OperandFolderChanged is a folder that was replaced after the command started
 	// to use it.
 	OperandFolderChanged OperandReason = "folder_changed"
@@ -35,7 +34,6 @@ var allOperandReasonValues = []OperandReason{
 	OperandWindowsPath,
 	OperandWindowsName,
 	OperandNullDevice,
-	OperandNotAFolder,
 	OperandFolderChanged,
 	OperandReadOnlyFile,
 }
