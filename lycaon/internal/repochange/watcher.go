@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
@@ -18,8 +19,26 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
+var nextWatchContinuity atomic.Uint64
+
+// droppedWindows records event windows the kernel dropped.
+type droppedWindows struct {
+	// open holds between a dropped window and the resync that closes it.
+	open  bool
+	count int
+}
+
+// watchCapacity records that the kernel refused the last registration for lack
+// of per-user watch capacity, until a later registration succeeds.
+type watchCapacity struct {
+	reached  bool
+	reported bool
+}
+
 type worktreeWatcher struct {
 	root    string
+	stream  uint64
+	key     string
 	watcher PlatformWatcher
 	budget  *descriptors.WatchRegistrations
 	maxDirs int
@@ -45,15 +64,9 @@ type worktreeWatcher struct {
 	closed          bool
 	startup         watchStartup
 	opened          Epoch
-	// overflowed holds between a dropped event window and the resync that
-	// closes it; overflows counts the windows for diagnostics.
-	overflowed bool
-	overflows  int
-	// watchLimit records that the kernel refused the last registration for
-	// lack of per-user watch capacity, until a later registration succeeds.
-	watchLimit    bool
-	limitReported bool
-	streamErrors  uint64
+	overflow        droppedWindows
+	watchLimit      watchCapacity
+	streamErrors    uint64
 	// rootInfo is the directory identity captured when the root bound; a stat
 	// failure or identity change (e.g. unmounted volume) marks the watcher faulted.
 	rootInfo os.FileInfo
@@ -88,6 +101,8 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	w := &worktreeWatcher{
 		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
 		root:        root,
+		stream:      nextWatchContinuity.Add(1),
+		key:         rootKey(root),
 		watcher:     fw,
 		budget:      budget,
 		maxDirs:     maxDirs,
@@ -171,7 +186,7 @@ func (w *worktreeWatcher) addDirFor(path string, cost int, consumer watchConsume
 		w.noteRegistrationFailureLocked(path, err)
 		return addFailed
 	}
-	w.watchLimit = false
+	w.watchLimit.reached = false
 	w.watched[path] = cost
 	if w.watchOwners == nil {
 		w.watchOwners = map[string]watchConsumers{}
@@ -187,11 +202,11 @@ func (w *worktreeWatcher) noteRegistrationFailureLocked(path string, err error) 
 	if !errors.Is(err, syscall.ENOSPC) {
 		return
 	}
-	w.watchLimit = true
-	if w.limitReported {
+	w.watchLimit.reached = true
+	if w.watchLimit.reported {
 		return
 	}
-	w.limitReported = true
+	w.watchLimit.reported = true
 	slog.Debug("watch coverage will refresh on the next inventory pass", "watched_dirs", len(w.watched))
 }
 
@@ -265,6 +280,11 @@ func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 // Zero truncation clears the shortfall and re-arms its warning.
 func (w *worktreeWatcher) setTruncated(missing int) {
 	w.mu.Lock()
+	// A newly covered directory may have changed during truncation. Even
+	// clients that missed the entire interruption must discard their proof.
+	if missing == 0 && w.truncated != 0 {
+		w.stream = nextWatchContinuity.Add(1)
+	}
 	w.truncated = missing
 	if missing == 0 {
 		w.reported = false
@@ -312,7 +332,7 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 		return true
 	}
 	watchLost := rootWatchRemoved || (watched && w.watcher != nil && !w.watcher.HasWatch(w.root))
-	currentInfo, statErr := os.Stat(w.root)
+	currentInfo, statErr := os.Stat(w.notifyDir())
 	rootMissing := statErr != nil || !currentInfo.IsDir()
 	identityChanged := !rootMissing && rootInfo != nil && !os.SameFile(rootInfo, currentInfo)
 	if !watchLost && !rootMissing && !identityChanged {
@@ -412,14 +432,29 @@ func watchMountPoint(physicalRoot string) string {
 	return filepath.Clean(volume.Target)
 }
 
+// notifyDir returns the ProjectDir to publish for this watcher. While w.root
+// still resolves to w.key, it preserves the caller's spelling; if an alias was
+// removed or retargeted to a different physical directory, it falls back to
+// w.key so events from the watched tree are never attributed to the new target.
+func (w *worktreeWatcher) notifyDir() string {
+	if w.key == "" || w.root == w.key {
+		return w.root
+	}
+	if rootKey(w.root) == w.key {
+		return w.root
+	}
+	return w.key
+}
+
 func (w *worktreeWatcher) notifyResync() {
+	dir := w.notifyDir()
 	if w.debounce != nil {
-		w.debounce.NotifyWorktreeChangesWithCause(w.loopContext, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+		w.debounce.NotifyWorktreeChanges(w.loopContext, dir, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 		return
 	}
 	Notify(w.loopContext, Event{
-		ProjectDir: w.root, Kind: WorktreeChanged,
-		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherResync,
+		ProjectDir: dir, Kind: WorktreeChanged,
+		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher,
 	})
 }
 
@@ -473,9 +508,9 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
-		Complete:  w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
-		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
-		Incarnation: w.incarnation, Opened: w.opened,
+		Complete:  !w.closed && w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflow.open,
+		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflow.count, WatchLimit: w.watchLimit.reached,
+		Incarnation: w.incarnation, Opened: w.opened, stream: w.stream,
 	}
 }
 
@@ -522,7 +557,7 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 				return
 			}
 			w.bumpLossEpoch()
-			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+			w.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 			w.refs.reconcile(ctx, w.addRefDir)
 		case ack := <-w.syncCh:
 			status := w.drainPending(ctx)
@@ -548,7 +583,7 @@ func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
 		return
 	}
 	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root_hash", observability.OpaqueRootHash(w.root), "error_class", watchErrorClass(err))
-	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherDrop)
+	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.notifyDir(), []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherDrop)
 	w.refs.reconcile(ctx, w.addRefDir)
 }
 
@@ -624,7 +659,7 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 	if filepath.Base(relSlash) == ".git" && filepath.Dir(relSlash) != "." && ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 		checkout := filepath.ToSlash(filepath.Dir(relSlash))
 		w.releaseSubtreeFor(filepath.Join(w.root, filepath.FromSlash(checkout)), watchConsumerCatalog)
-		w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: checkout, Kind: WorktreeChangeStructural}}, SourceWatcher)
+		w.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: checkout, Kind: WorktreeChangeStructural}}, SourceWatcher)
 		return
 	}
 	if w.scope.BoundaryPath(relSlash, false) != "" {
@@ -647,21 +682,21 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 				for _, bd := range boundaryDirs {
 					credChanges := w.adoptCredentialTree(bd.abs, bd.rel)
 					if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
-						w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
+						w.cred.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), credChanges, SourceWatcher)
 					}
 				}
 			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
+			w.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), changes, SourceWatcher)
 			return
 		}
 		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !w.credentialExcluded(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
 			credChanges := w.adoptCredentialTree(ev.Name, relSlash)
 			if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
-				w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
+				w.cred.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), credChanges, SourceWatcher)
 			}
 		}
 	}
-	w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
+	w.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
 }
 
 // recoverOverflow closes a dropped-event window. The stream itself stays
@@ -670,15 +705,15 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 // window counts as incomplete only until that delivery returns.
 func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
-	w.overflowed = true
-	w.overflows++
-	count := w.overflows
+	w.overflow.open = true
+	w.overflow.count++
+	count := w.overflow.count
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)
-	Notify(ctx, Event{ProjectDir: w.root, Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherOverflow})
+	Notify(ctx, Event{ProjectDir: w.notifyDir(), Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherOverflow})
 	w.refs.reconcile(ctx, w.addRefDir)
 	w.mu.Lock()
-	w.overflowed = false
+	w.overflow.open = false
 	w.mu.Unlock()
 }
 

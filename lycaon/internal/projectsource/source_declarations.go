@@ -179,10 +179,11 @@ const (
 )
 
 // declarationGapRetryable declares, for every gap reason, whether a later
-// pass can close the gap: a time budget that ran out, or a catalog or index
-// still warming. The other reasons are reported as coverage gaps.
+// pass can close the gap: work that was kept for the next request, a time
+// budget that ran out, or a catalog or index still warming. The other reasons
+// are reported as coverage gaps.
 var declarationGapRetryable = map[DeclarationGapReason]bool{
-	DeclarationPending:           false,
+	DeclarationPending:           true,
 	DeclarationTimeBudget:        true,
 	DeclarationSymbolBudget:      false,
 	DeclarationFilesSkipped:      false,
@@ -190,6 +191,7 @@ var declarationGapRetryable = map[DeclarationGapReason]bool{
 	DeclarationCatalogIncomplete: true,
 	DeclarationCatalogRefreshing: true,
 	DeclarationIndexWarming:      true,
+	DeclarationWatchUnproven:     false,
 }
 
 // Retryable reports whether a later pass may close the gap. An undeclared

@@ -68,12 +68,14 @@ var readerScalarBehavioralFamily = map[string]string{
 	"can_any_git_read":              "derived_capability",
 	"can_git_commit":                "derived_capability",
 	"can_git_bisect":                "derived_capability",
+	"can_indexed_command_search":    "derived_capability",
 	"can_request_git_read":          "derived_capability",
 	"can_request_git_commit":        "derived_capability",
 	"can_request_git_bisect":        "derived_capability",
 	"can_spawn_implementer":         "derived_capability",
 	"can_spawn_web_research":        "derived_capability",
 	"can_spawn_workers":             "derived_capability",
+	"private_tmp_programs":          "derived_capability",
 
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",

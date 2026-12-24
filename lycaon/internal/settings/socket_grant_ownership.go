@@ -52,21 +52,43 @@ func closeSocketOwners(owners map[string]socketGrantLease) {
 	}
 }
 
-// scheduleSocketExpiryLocked is called with mu held after an ownership change.
-func (s *ApprovalStore) scheduleSocketExpiryLocked() {
-	if s.socketTimer != nil {
-		s.socketTimer.Stop()
-		s.socketTimer = nil
+// scheduleExpiryLocked is called with mu held after a grant or owner changes.
+// It arms one timer for the first socket owner or local-port grant to end.
+func (s *ApprovalStore) scheduleExpiryLocked() {
+	if s.expiry != nil {
+		s.expiry.Stop()
+		s.expiry = nil
+	}
+	if s.closed {
+		return
 	}
 	var deadline time.Time
+	consider := func(end *time.Time) {
+		if end != nil && (deadline.IsZero() || end.Before(deadline)) {
+			deadline = *end
+		}
+	}
 	for _, owner := range s.socketLeases {
-		if owner.expiresAt != nil && (deadline.IsZero() || owner.expiresAt.Before(deadline)) {
-			deadline = *owner.expiresAt
+		consider(owner.expiresAt)
+	}
+	if s.global != nil {
+		for _, grant := range s.global.Grants {
+			if grant.LocalPort != nil && grant.ExpiresAt != nil && grant.ExpiresAt.After(s.expiredThrough) {
+				consider(grant.ExpiresAt)
+			}
 		}
 	}
 	if !deadline.IsZero() {
-		s.socketTimer = time.AfterFunc(time.Until(deadline), func() { s.expireSocketOwners(time.Now()) })
+		s.expiry = time.AfterFunc(time.Until(deadline), func() { s.expire(time.Now()) })
 	}
+}
+
+func (s *ApprovalStore) expire(now time.Time) {
+	s.mu.Lock()
+	s.expiredThrough = now
+	s.mu.Unlock()
+	s.expireSocketOwners(now)
+	s.portGrantsEnded.Announce()
 }
 
 func (s *ApprovalStore) expireSocketOwners(now time.Time) {
@@ -78,7 +100,7 @@ func (s *ApprovalStore) expireSocketOwners(now time.Time) {
 			delete(s.socketLeases, id)
 		}
 	}
-	s.scheduleSocketExpiryLocked()
+	s.scheduleExpiryLocked()
 	s.mu.Unlock()
 	for _, lease := range expired {
 		lease.Close()
@@ -96,9 +118,9 @@ func (s *ApprovalStore) Close() {
 	s.closed = true
 	owners := s.socketLeases
 	s.socketLeases = nil
-	if s.socketTimer != nil {
-		s.socketTimer.Stop()
-		s.socketTimer = nil
+	if s.expiry != nil {
+		s.expiry.Stop()
+		s.expiry = nil
 	}
 	s.mu.Unlock()
 	closeSocketOwners(owners)
@@ -124,5 +146,5 @@ func (s *ApprovalStore) retireSocketOwners(stale map[string]string) {
 			owner.lease.Close()
 		}
 	}
-	s.scheduleSocketExpiryLocked()
+	s.scheduleExpiryLocked()
 }

@@ -29,6 +29,8 @@ type Owners struct {
 	Pins      PinRecorder
 	// Write is the shared write door jq-edit publishes through.
 	Write *native.WriteTool
+	// Clock bounds query_elapsed_ms; nil uses commandprogram.SystemClock.
+	Clock commandprogram.Clock
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -86,6 +88,13 @@ func (o *Owners) Commands() []string {
 		}
 	}
 	return out
+}
+
+func (o *Owners) clock() commandprogram.Clock {
+	if o != nil && o.Clock != nil {
+		return o.Clock
+	}
+	return commandprogram.SystemClock()
 }
 
 func (o *Owners) limit(id string) int64 {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,5 +71,68 @@ func TestProjectStopPreservesReboundRootWhileOldCallbackDrains(t *testing.T) {
 		t.Fatalf("rebound stream did not observe %q within 15s", "changed.txt")
 	case <-t.Context().Done():
 		t.Fatalf("test ended before rebound stream observed %q: %v", "changed.txt", t.Context().Err())
+	}
+}
+
+// Replacing a project's roots publishes the previous binding's pending window
+// once, as that project's resync, before the new binding takes over.
+func TestProjectRootReplacementFlushesPendingResyncOnce(t *testing.T) {
+	sink := &capturePub{}
+	t.Cleanup(Bind(sink))
+	projectID := t.Name()
+	first := []RootSpec{{ID: "a", WorkspaceID: "workspace", Path: t.TempDir()}}
+	replaced := []RootSpec{first[0], {ID: "b", WorkspaceID: "workspace", Path: t.TempDir()}}
+	t.Cleanup(func() {
+		testutil.FailErr(t, "stop replaced project", StopProjectWatch(context.Background(), projectID))
+	})
+	var reconciled atomic.Int32
+	observer := func(_ context.Context, _ string, batch ExternalBatch) {
+		if batch.Resync {
+			reconciled.Add(1)
+		}
+	}
+	if !EnsureProjectWatch(t.Context(), nil, projectID, "", first, observer) {
+		t.Fatal("first binding was not new")
+	}
+	watchRegMu.Lock()
+	previous := watchers[watchKey{projectID, ""}]
+	watchRegMu.Unlock()
+	// Hold the pending batch open without arming a real timer so only the
+	// replacement drain can flush it.
+	var scheduled atomic.Int32
+	previous.changes.mu.Lock()
+	previous.changes.afterFunc = func(_ time.Duration, _ func()) convergerTimer {
+		scheduled.Add(1)
+		return nil
+	}
+	previous.changes.mu.Unlock()
+	previous.changes.queueResync(t.Context())
+	if got := scheduled.Load(); got != 1 {
+		t.Fatalf("pending window scheduled %d timers before replacement, want 1", got)
+	}
+	if !previous.changes.busy() {
+		t.Fatal("pending window was not active before replacement")
+	}
+	if got := len(sink.batches()); got != 0 {
+		t.Fatalf("pending window published %d batches before replacement", got)
+	}
+	if got := reconciled.Load(); got != 0 {
+		t.Fatalf("pending window reconciled %d times before replacement", got)
+	}
+	if !EnsureProjectWatch(t.Context(), nil, projectID, "", replaced, observer) {
+		t.Fatal("root replacement was not a new binding")
+	}
+	if previous.changes.busy() {
+		t.Fatal("previous binding remained active after root replacement")
+	}
+	batches := sink.batches()
+	if len(batches) != 1 {
+		t.Fatalf("root replacement published %d batches, want 1: %+v", len(batches), batches)
+	}
+	if got := batches[0]; got.ProjectID != projectID || got.WorkspaceID != "workspace" || !got.Resync || len(got.Changes) != 0 {
+		t.Fatalf("root replacement batch = %+v", got)
+	}
+	if got := reconciled.Load(); got != 1 {
+		t.Fatalf("root replacement reconciled %d times, want 1", got)
 	}
 }

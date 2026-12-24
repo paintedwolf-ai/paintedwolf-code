@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -22,16 +23,32 @@ func watchRestoreRoot(t *testing.T, path string) {
 	}
 }
 
-func fixtureStamp(t *testing.T, dir string) DirectoryStamp {
+func fixtureStamp(t *testing.T, dir string) fspath.FileObservation {
 	t.Helper()
 	info, err := os.Lstat(dir)
 	testutil.FailErr(t, "stat fixture directory", err)
-	return directoryStampOf(info)
+	return fspath.ObserveFile(info)
+}
+
+// awaitSettledDirectories returns once a listing of each directory that starts
+// now would settle.
+func awaitSettledDirectories(t *testing.T, root string, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		testutil.WaitFor(t, "a listing of "+dir+" would settle", func() bool {
+			directory, err := os.Open(filepath.Join(root, filepath.FromSlash(dir)))
+			testutil.FailErr(t, "open directory", err)
+			defer func() { _ = directory.Close() }()
+			_, settled, err := listingStamp(directory)
+			testutil.FailErr(t, "read listing stamp", err)
+			return settled
+		})
+	}
 }
 
 // writeRestoreCheckpoint seals one root listing with the given stamp and saves
 // it where the store restores from.
-func writeRestoreCheckpoint(t *testing.T, store *indexStore, stamp DirectoryStamp, unresolved bool, complete bool) {
+func writeRestoreCheckpoint(t *testing.T, store *indexStore, stamp fspath.FileObservation, settled, unresolved, complete bool) {
 	t.Helper()
 	builder, err := newStructuralBuilder(store, nil)
 	testutil.FailErr(t, "create cached structure", err)
@@ -43,7 +60,7 @@ func writeRestoreCheckpoint(t *testing.T, store *indexStore, stamp DirectoryStam
 		testutil.FailErr(t, "add unknown cached child", index.SetBatch(t.Context(), []pagedview.RangeItem[TreeItem]{item}))
 	}
 	observation := DirectoryObservation{Path: ".", Sequence: 1, FirstListed: 1, Complete: complete,
-		Observed: time.Now(), Epoch: repochange.CurrentEpoch(store.root.Path), Stamp: stamp}
+		Observed: time.Now(), Epoch: repochange.CurrentEpoch(store.root.Path), Stamp: stamp, Settled: settled}
 	testutil.FailErr(t, "save cached root", builder.save(t.Context(), index, observation))
 	generation, err := builder.seal(t.Context(), 1)
 	testutil.FailErr(t, "seal cached generation", err)
@@ -73,11 +90,11 @@ func TestStructuralRestoreRequiresCompleteResolvedAndWatchedCoverage(t *testing.
 			if test.watched {
 				watchRestoreRoot(t, store.root.Path)
 			}
-			var stamp DirectoryStamp
+			var stamp fspath.FileObservation
 			if test.stamped {
 				stamp = fixtureStamp(t, store.root.Path)
 			}
-			writeRestoreCheckpoint(t, store, stamp, test.unresolved, test.complete)
+			writeRestoreCheckpoint(t, store, stamp, true, test.unresolved, test.complete)
 			restored, stale := store.restoreStructure(t.Context())
 			defer store.structure.close()
 			if restored != test.want {
@@ -98,7 +115,8 @@ func TestStructuralRestoreRequiresCompleteResolvedAndWatchedCoverage(t *testing.
 func TestStructuralRestoreReportsListingsWhoseStampMoved(t *testing.T) {
 	store := checkpointTestStore(t)
 	watchRestoreRoot(t, store.root.Path)
-	writeRestoreCheckpoint(t, store, DirectoryStamp{Modified: 1, Changed: 1}, false, true)
+	moved := fspath.FileObservation{Known: true, Changed: 1}
+	writeRestoreCheckpoint(t, store, moved, true, false, true)
 	restored, stale := store.restoreStructure(t.Context())
 	defer store.structure.close()
 	if !restored {
@@ -129,6 +147,45 @@ func TestStructuralRestoreReportsListingsWhoseStampMoved(t *testing.T) {
 	}
 }
 
+// A directory that changed in the clock tick of its listing can change again
+// without moving its stamp, so restore relists it however late the checkpoint
+// was written.
+func TestStructuralRestoreRelistsAnUnsettledListing(t *testing.T) {
+	store := checkpointTestStore(t)
+	watchRestoreRoot(t, store.root.Path)
+	writeRestoreCheckpoint(t, store, fixtureStamp(t, store.root.Path), false, false, true)
+	later := time.Now().Add(time.Hour)
+	testutil.FailErr(t, "date checkpoint", os.Chtimes(store.structureFile, later, later))
+	restored, stale := store.restoreStructure(t.Context())
+	defer store.structure.close()
+	if !restored {
+		t.Fatal("a checkpoint with real coverage was discarded instead of revalidated")
+	}
+	if len(stale) != 1 || stale[0] != "." {
+		t.Fatalf("stale listings = %v, want the unsettled root", stale)
+	}
+}
+
+// Exchanging two directories keeps both change times on XFS, so the times at a
+// path can stay equal while another directory stands there.
+func TestStructuralStampSeesAnExchangedDirectory(t *testing.T) {
+	path := t.TempDir()
+	for _, name := range []string{"here", "there"} {
+		testutil.FailErr(t, "create directory", os.Mkdir(filepath.Join(path, name), 0o700))
+	}
+	root, err := os.OpenRoot(path)
+	testutil.FailErr(t, "open root", err)
+	defer func() { _ = root.Close() }()
+	stamp := fixtureStamp(t, filepath.Join(path, "here"))
+	exchanged := stamp
+	exchanged.Identity = fixtureStamp(t, filepath.Join(path, "there")).Identity
+	for recorded, want := range map[fspath.FileObservation]bool{stamp: true, exchanged: false} {
+		if got := structuralStampHolds(root, DirectoryObservation{Path: "here", Complete: true, Settled: true, Stamp: recorded}); got != want {
+			t.Errorf("stamp %+v holds = %t, want %t", recorded, got, want)
+		}
+	}
+}
+
 func TestStructuralRestoreRejectsUnstampedHeaderBeforeReadingPages(t *testing.T) {
 	store := checkpointTestStore(t)
 	var output bytes.Buffer
@@ -152,8 +209,9 @@ func TestStructuralCheckpointRestoresAcrossEnginesByDirectoryStamp(t *testing.T)
 	for _, rel := range []string{"src/a.txt", "src/deep/b.txt", "other/c.txt"} {
 		writeIndexFile(t, rootPath, rel, "content")
 	}
-	watchRestoreRoot(t, rootPath)
 	dirs := []string{".", "src", "src/deep", "other"}
+	awaitSettledDirectories(t, rootPath, dirs...)
+	watchRestoreRoot(t, rootPath)
 
 	first := New()
 	first.Trees.treeDir = treeDir
@@ -167,7 +225,7 @@ func TestStructuralCheckpointRestoresAcrossEnginesByDirectoryStamp(t *testing.T)
 		for _, dir := range dirs {
 			observation, err := firstStore.readObservation(t.Context(), dir)
 			testutil.FailErr(t, "read first observation", err)
-			if !observation.Stamp.known() {
+			if !observation.Stamp.Known {
 				return false
 			}
 			before[dir] = observation
@@ -200,7 +258,7 @@ func TestStructuralCheckpointRestoresAcrossEnginesByDirectoryStamp(t *testing.T)
 		testutil.FailErr(t, "add a file while nothing runs", os.WriteFile(added, []byte("content"), 0o600))
 		info, err := os.Stat(otherDir)
 		testutil.FailErr(t, "stat the changed directory", err)
-		return directoryStampOf(info) != before["other"].Stamp
+		return fspath.ObserveFile(info) != before["other"].Stamp
 	})
 
 	second := New()

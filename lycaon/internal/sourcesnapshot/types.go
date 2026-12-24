@@ -184,7 +184,7 @@ type Snapshot struct {
 	Roots         []Root
 	// Boundaries are the directories this generation did not observe.
 	Boundaries []Boundary
-	// ComparisonOnly marks a direct comparison made without delivery proof.
+	// ComparisonOnly marks a direct comparison made while delivery lagged.
 	// It cannot be reused for a verification receipt.
 	ComparisonOnly bool `json:"-"`
 }
@@ -235,4 +235,6 @@ type Request struct {
 	// Settle flushes each watched root's platform watcher barrier before
 	// reading pending deltas, for authoritative gate decisions.
 	Settle bool
+	// unproven records that a comparison's settled watchers cannot prove order.
+	unproven bool
 }

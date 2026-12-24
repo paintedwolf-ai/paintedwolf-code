@@ -137,4 +137,7 @@ type PathGrantReader interface {
 // PortGrantReader lists active local-port grants visible to a chat session and project.
 type PortGrantReader interface {
 	PortGrants(session, project string) []LocalPort
+	// WatchPortGrants calls fn whenever a local-port grant ends, before the
+	// change that ends it returns.
+	WatchPortGrants(fn func()) (stop func())
 }

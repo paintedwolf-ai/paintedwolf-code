@@ -3,6 +3,7 @@ package settings
 import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/socketref"
+	"github.com/lycaon/lycaon/internal/watchers"
 	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
@@ -162,8 +163,13 @@ type ApprovalStore struct {
 	bundled      ApprovalConfig
 	global       *ApprovalConfig
 	socketLeases map[string]socketGrantLease
-	socketTimer  *time.Timer
+	expiry       *time.Timer
 	closed       bool
+	// expiredThrough is the last expiry announced. An expired grant stays in
+	// the overlay until the next write.
+	expiredThrough time.Time
+	// portGrantsEnded is announced without mu held.
+	portGrantsEnded watchers.Set
 }
 
 // NewApprovalStoreAt loads the global overlay at globalPath.
@@ -183,6 +189,7 @@ func NewApprovalStoreAt(globalPath string) (*ApprovalStore, error) {
 		}
 		cfg.Grants = pruneExpiredGrants(cfg.Grants, time.Now().UTC())
 		s.global = &cfg
+		s.scheduleExpiryLocked()
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -743,9 +750,10 @@ func (s *ApprovalStore) putGlobalLocked(cfg ApprovalConfig, incoming ...*socketr
 	s.socketLeases = owners
 	n := cloneApprovalConfig(cfg)
 	s.global = &n
-	s.scheduleSocketExpiryLocked()
+	s.scheduleExpiryLocked()
 	s.mu.Unlock()
 	closeSocketOwners(oldOwners)
+	s.portGrantsEnded.Announce()
 	return nil
 }
 

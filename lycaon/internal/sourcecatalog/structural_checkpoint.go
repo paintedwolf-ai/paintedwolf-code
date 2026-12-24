@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
-const structuralFormat = "structural-tree-v3"
+const structuralFormat = "structural-tree-v4"
 const structuralFileSuffix = ".tree"
 
 // A checkpoint restores directory by directory, so one a few minutes old costs
@@ -22,16 +22,16 @@ const structuralCheckpointInterval = 5 * time.Minute
 
 // Checkpoint scheduling owns its admission and cancellation independently of publication.
 type structuralCheckpoint struct {
-	mu             sync.Mutex
-	cancel         context.CancelFunc
-	done           chan struct{}
-	pending        bool
-	urgent         chan struct{}
-	drained        bool
-	lastError      error
-	nextWrite      time.Time
-	fingerprint    pagedview.Fingerprint
-	hasFingerprint bool
+	mu        sync.Mutex
+	cancel    context.CancelFunc
+	done      chan struct{}
+	pending   bool
+	urgent    chan struct{}
+	drained   bool
+	lastError error
+	nextWrite time.Time
+	// written is the content of the last checkpoint that this process wrote.
+	written *pagedview.Fingerprint
 }
 
 func (s *structuralCheckpoint) Schedule(parent context.Context, write func(context.Context) (bool, error)) {
@@ -140,7 +140,7 @@ func (s *indexStore) checkpointStructure(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	s.checkpoint.mu.Lock()
-	unchanged := s.checkpoint.hasFingerprint && s.checkpoint.fingerprint == fingerprint
+	unchanged := s.checkpoint.written != nil && *s.checkpoint.written == fingerprint
 	s.checkpoint.mu.Unlock()
 	if unchanged {
 		return false, nil
@@ -151,7 +151,7 @@ func (s *indexStore) checkpointStructure(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	s.checkpoint.mu.Lock()
-	s.checkpoint.fingerprint, s.checkpoint.hasFingerprint = fingerprint, true
+	s.checkpoint.written = &fingerprint
 	s.checkpoint.mu.Unlock()
 	slog.DebugContext(ctx, "Structural checkpoint written", "root", s.root.ID, "generation", pin.Generation,
 		"directories", pin.value.directories.Len(), "write_ms", time.Since(started).Milliseconds())

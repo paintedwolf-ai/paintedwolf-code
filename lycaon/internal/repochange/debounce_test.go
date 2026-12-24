@@ -43,6 +43,7 @@ func TestDebouncer_CoalescesWorktreeBurst(t *testing.T) {
 }
 
 func TestNotifyWorktreeDebounced_EmitsWithSource(t *testing.T) {
+	holdWatcherLifetime(t)
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) }) // t.Context() is already canceled during cleanup
 
 	var got Event
@@ -68,6 +69,7 @@ func TestNotifyWorktreeDebounced_EmitsWithSource(t *testing.T) {
 
 // Flush callbacks may queue more work while the lock is released.
 func TestFlushForTestDeliversWorkQueuedDuringTheFlush(t *testing.T) {
+	holdWatcherLifetime(t)
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 
 	dir := t.TempDir()
@@ -99,7 +101,8 @@ func TestDebouncerPreservesStructuredChangeKinds(t *testing.T) {
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir, err := filepath.Abs(dir)
+	testutil.FailErr(t, "abs", err)
 	var mu sync.Mutex
 	var got Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -148,6 +151,14 @@ func TestStructuralPathsDistinguishesContentOnlyFromResync(t *testing.T) {
 	}
 }
 
+// holdWatcherLifetime keeps the process registry and its debouncer open for the
+// test, as an engine does, whatever an earlier test released.
+func holdWatcherLifetime(t *testing.T) {
+	t.Helper()
+	release := AcquireWatcherLifetime()
+	t.Cleanup(func() { testutil.FailErr(t, "release watcher lifetime", release(context.Background())) })
+}
+
 // Two sources can report into one burst, in either order. Each report keeps
 // its own source, and only the watcher's are held to the private paths.
 func TestOneBurstKeepsEachReportsOwnSource(t *testing.T) {
@@ -172,7 +183,7 @@ func TestOneBurstKeepsEachReportsOwnSource(t *testing.T) {
 				got := map[string][]Source{}
 				deliveries := 0
 				t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-					if ev.ProjectDir != canonicalDir(root) {
+					if ev.ProjectDir != absClean(root) {
 						return
 					}
 					deliveries++

@@ -18,7 +18,7 @@ func TestPrivateTreeSuppressesOnlyItsOwnWatcherChanges(t *testing.T) {
 	stage := filepath.Join(root, "staging")
 	release := HoldPrivateTree(stage)
 	defer release()
-	wantDir := canonicalDir(root)
+	wantDir := filepath.Clean(root)
 	var mu sync.Mutex
 	var got []string
 	unbind := RegisterObserver(func(_ context.Context, event Event) {
@@ -47,7 +47,7 @@ func TestInFlightSaveStagingNeverReachesObservers(t *testing.T) {
 	// The user's file follows the staging grammar; only the door's entry is private.
 	lookalike := ".notes.txt.0123456789abcdef01234567.tmp"
 	testutil.FailErr(t, "write user lookalike", os.WriteFile(filepath.Join(root, lookalike), []byte("user"), 0o600))
-	wantDir := canonicalDir(root)
+	wantDir := filepath.Clean(root)
 	var mu sync.Mutex
 	var got []string
 	unbind := RegisterObserver(func(_ context.Context, event Event) {

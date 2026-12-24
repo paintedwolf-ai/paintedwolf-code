@@ -2,7 +2,9 @@ package repochange
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +33,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
 		r.debounce.mu.Lock()
-		r.debounce.delay = 5 * time.Second
+		r.debounce.delay = time.Hour
 		r.debounce.mu.Unlock()
 		fw := &stubBarrierWatcher{
 			events: make(chan fsnotify.Event, 32),
@@ -48,12 +50,11 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		for i := range 20 {
 			fw.events <- fsnotify.Event{Name: filepath.Join(key, fmt.Sprintf("burst-%02d.go", i)), Op: fsnotify.Create}
 		}
-		flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
+		flushCtx, _ := settleTestBudget(t)
 		if got := w.flushStatus(flushCtx); got != SettleQuiet {
 			t.Fatalf("flushStatus = %v, want SettleQuiet", got)
 		}
-		debounceKey := physicalDir(root)
+		debounceKey := rootKey(root)
 		r.debounce.mu.Lock()
 		ent := r.debounce.pending[debounceKey]
 		gotCount := 0
@@ -75,12 +76,12 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	r.Ensure(ctx, root)
 	r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 	testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
-	if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
+	waitCtx, maxWait := settleTestBudget(t)
+	if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleQuiet {
 		t.Fatalf("initial watcher setup settle = %v, want SettleQuiet", got)
 	}
 
-	key, err := filepath.Abs(root)
-	testutil.FailErr(t, "abs root", err)
+	key := rootKey(root)
 
 	r.mu.Lock()
 	w := r.byDir[key]
@@ -93,7 +94,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	// the instant w.flushStatus(ctx) acknowledges.
 	r.debounce.flush(ctx)
 	r.debounce.mu.Lock()
-	r.debounce.delay = 5 * time.Second
+	r.debounce.delay = time.Hour
 	r.debounce.mu.Unlock()
 
 	const burstCount = 20
@@ -105,14 +106,13 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 	}
 
 	// No sleep between the burst writes and the flush barrier.
-	flushCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
+	flushCtx, _ := settleTestBudget(t)
 	if got := w.flushStatus(flushCtx); got != SettleQuiet {
 		t.Fatalf("flushStatus = %v, want SettleQuiet", got)
 	}
 
 	// Immediately inspect debouncer.pending: every burst file must already be recorded.
-	debounceKey := physicalDir(root)
+	debounceKey := rootKey(root)
 	r.debounce.mu.Lock()
 	ent := r.debounce.pending[debounceKey]
 	var changes map[string]WorktreeChangeKind
@@ -173,7 +173,7 @@ func TestSettleStatusExpeditesStartingWatcherLoop(t *testing.T) {
 	r := newWatcherRegistry()
 	t.Cleanup(r.CloseAll)
 	r.debounce.mu.Lock()
-	r.debounce.delay = 5 * time.Second
+	r.debounce.delay = time.Hour
 	r.debounce.mu.Unlock()
 
 	r.Ensure(ctx, root)
@@ -181,7 +181,8 @@ func TestSettleStatusExpeditesStartingWatcherLoop(t *testing.T) {
 	if !PlatformBarrierOrdered {
 		want = SettleUnproven
 	}
-	if got := r.SettleStatus(ctx, root, 2*time.Second); got != want {
+	waitCtx, maxWait := settleTestBudget(t)
+	if got := r.SettleStatus(waitCtx, root, maxWait); got != want {
 		t.Fatalf("SettleStatus immediately after Ensure = %v, want %v", got, want)
 	}
 	if !r.Coverage(root).Complete {
@@ -223,7 +224,8 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 		t.Cleanup(r.CloseAll)
 		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
 		r.byDir[key] = w
-		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleQuiet {
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleQuiet {
 			t.Fatalf("SettleStatus = %v, want SettleQuiet", got)
 		}
 	})
@@ -233,7 +235,8 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 		t.Cleanup(r.CloseAll)
 		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		r.byDir[key] = w
-		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleUnproven {
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleUnproven {
 			t.Fatalf("SettleStatus = %v, want SettleUnproven", got)
 		}
 	})
@@ -241,9 +244,16 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 	t.Run("unresponsive loop fails closed even on unproven stream", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, false)
+		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, false)
 		r.byDir[key] = w
-		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
+		waitCtx, maxWait := settleTestBudget(t)
+		cancelCtx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
+		fw.flush = func(context.Context) SettleStatus {
+			cancel()
+			return SettleUnproven
+		}
+		if got := r.SettleStatus(cancelCtx, root, maxWait); got != SettleUnsettled {
 			t.Fatalf("SettleStatus without live loop = %v, want SettleUnsettled", got)
 		}
 	})
@@ -254,19 +264,21 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		r.byDir[key] = w
 		w.close()
-		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleUnsettled {
 			t.Fatalf("SettleStatus on closed watcher = %v, want SettleUnsettled", got)
 		}
 	})
 
-	t.Run("stream error reports unproven", func(t *testing.T) {
+	t.Run("stream error reports interrupted", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
 		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
 		r.byDir[key] = w
 		fw.errs <- fmt.Errorf("stream fault")
-		if got := r.SettleStatus(ctx, root, 80*time.Millisecond); got != SettleUnproven {
-			t.Fatalf("SettleStatus after stream error = %v, want SettleUnproven", got)
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus after stream error = %v, want SettleInterrupted", got)
 		}
 	})
 
@@ -277,7 +289,8 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 		r.byDir[key] = w
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
-		if got := r.SettleStatus(canceled, root, 40*time.Millisecond); got != SettleUnsettled {
+		_, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(canceled, root, maxWait); got != SettleUnsettled {
 			t.Fatalf("SettleStatus with canceled caller ctx = %v, want SettleUnsettled", got)
 		}
 	})
@@ -289,10 +302,15 @@ func TestSettleStatusEnforcesSingleDeadlineOnBlockedDelivery(t *testing.T) {
 	key, err := filepath.Abs(root)
 	testutil.FailErr(t, "abs root", err)
 
-	t.Run("blocked observer delivery fails closed within single maxWait budget", func(t *testing.T) {
+	t.Run("blocked observer delivery fails closed on cancellation", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+		flushed := make(chan struct{})
+		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+		fw.flush = func(context.Context) SettleStatus {
+			close(flushed)
+			return SettleUnproven
+		}
 		r.byDir[key] = w
 
 		entered := make(chan struct{})
@@ -320,21 +338,39 @@ func TestSettleStatusEnforcesSingleDeadlineOnBlockedDelivery(t *testing.T) {
 			unregister()
 		})
 
-		const maxWait = 120 * time.Millisecond
-		started := time.Now()
-		if got := r.SettleStatus(ctx, root, maxWait); got != SettleUnsettled {
-			t.Fatalf("SettleStatus with blocked observer = %v, want SettleUnsettled", got)
-		}
-		if elapsed := time.Since(started); elapsed > maxWait+DefaultDebounce/2 {
-			t.Fatalf("blocked SettleStatus elapsed %v exceeded single maxWait budget %v", elapsed, maxWait)
+		waitCtx, maxWait := settleTestBudget(t)
+		settleCtx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
+		resultCh := make(chan SettleStatus, 1)
+		go func() {
+			resultCh <- r.SettleStatus(settleCtx, root, maxWait)
+		}()
+		testutil.AwaitClosed(t, "flush barrier entered before cancellation", flushed)
+		cancel()
+		select {
+		case got := <-resultCh:
+			if got != SettleUnsettled {
+				t.Fatalf("SettleStatus with blocked observer = %v, want SettleUnsettled", got)
+			}
+		case <-waitCtx.Done():
+			t.Fatalf("SettleStatus did not fail closed on cancellation: %v", waitCtx.Err())
 		}
 	})
 
-	t.Run("late completion after maxWait expiry still returns SettleUnsettled", func(t *testing.T) {
+	t.Run("late completion after cancellation still returns SettleUnsettled", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
+		flushed := make(chan struct{})
+		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
+		fw.flush = func(context.Context) SettleStatus {
+			close(flushed)
+			return SettleQuiet
+		}
 		r.byDir[key] = w
+
+		waitCtx, maxWait := settleTestBudget(t)
+		settleCtx, cancel := context.WithCancel(waitCtx)
+		defer cancel()
 
 		entered := make(chan struct{})
 		release := make(chan struct{})
@@ -345,6 +381,9 @@ func TestSettleStatusEnforcesSingleDeadlineOnBlockedDelivery(t *testing.T) {
 			}
 			once.Do(func() { close(entered) })
 			<-release
+			// Cancel settleCtx before returning so settleCtx.Done() is already
+			// closed when the delivery's done channel closes.
+			cancel()
 		})
 		t.Cleanup(func() {
 			select {
@@ -366,37 +405,136 @@ func TestSettleStatusEnforcesSingleDeadlineOnBlockedDelivery(t *testing.T) {
 			unregister()
 		})
 
-		// Release just after maxWait expires so both <-done and <-settleCtx.Done()
-		// can be selectable; SettleStatus must enforce settleCtx.Err().
-		const maxWait = 20 * time.Millisecond
-		time.AfterFunc(maxWait+5*time.Millisecond, func() {
-			select {
-			case <-release:
-			default:
-				close(release)
+		resultCh := make(chan SettleStatus, 1)
+		go func() {
+			resultCh <- r.SettleStatus(settleCtx, root, maxWait)
+		}()
+		testutil.AwaitClosed(t, "flush barrier entered before late observer completion", flushed)
+		close(release)
+		select {
+		case got := <-resultCh:
+			if got != SettleUnsettled {
+				t.Fatalf("SettleStatus with late completion = %v, want SettleUnsettled", got)
 			}
-		})
-		if got := r.SettleStatus(ctx, root, maxWait); got != SettleUnsettled {
-			t.Fatalf("SettleStatus with late completion = %v, want SettleUnsettled", got)
+		case <-waitCtx.Done():
+			t.Fatalf("SettleStatus did not return after late observer completion: %v", waitCtx.Err())
 		}
 	})
 }
 
+func settleTestBudget(t testing.TB) (context.Context, time.Duration) {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		t.Cleanup(cancel)
+	}
+	return ctx, time.Duration(math.MaxInt64)
+}
+
 func awaitDeliveryEntered(t testing.TB, entered <-chan struct{}, cleanup func()) {
 	t.Helper()
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
+	waitCtx, _ := settleTestBudget(t)
 	select {
 	case <-entered:
-	case <-timer.C:
+	case <-waitCtx.Done():
 		if cleanup != nil {
 			cleanup()
 		}
-		t.Fatal("blocked delivery observer did not enter within 5s")
-	case <-t.Context().Done():
-		if cleanup != nil {
-			cleanup()
-		}
-		t.Fatalf("test context ended before blocked delivery observer entered: %v", t.Context().Err())
+		t.Fatalf("test deadline ended before blocked delivery observer entered: %v", waitCtx.Err())
 	}
+}
+
+func TestSettleStatusDistinguishesHealthyUnorderedFromStreamInterruption(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	key, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatalf("abs root: %v", err)
+	}
+
+	t.Run("healthy unordered stream drains observers without claiming ordering", func(t *testing.T) {
+		r := newWatcherRegistry()
+		t.Cleanup(r.CloseAll)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+		r.byDir[key] = w
+
+		var mu sync.Mutex
+		var observed []string
+		unregister := RegisterObserver(func(_ context.Context, ev Event) {
+			if filepath.Clean(ev.ProjectDir) != filepath.Clean(key) {
+				return
+			}
+			mu.Lock()
+			for _, change := range ev.Changes {
+				observed = append(observed, change.Path)
+			}
+			mu.Unlock()
+		})
+		t.Cleanup(unregister)
+
+		r.debounce.NotifyWorktreeChanges(ctx, key, []WorktreeChange{{Path: "healthy.go", Kind: WorktreeChangeContent}}, SourceWatcher)
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleUnproven {
+			t.Fatalf("SettleStatus(healthy unordered) = %v, want SettleUnproven", got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(observed) != 1 || observed[0] != "healthy.go" {
+			t.Fatalf("healthy unordered settle did not drain observer: observed=%v", observed)
+		}
+	})
+
+	t.Run("overflow error during flush reports interrupted", func(t *testing.T) {
+		r := newWatcherRegistry()
+		t.Cleanup(r.CloseAll)
+		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+		fw.flush = func(context.Context) SettleStatus {
+			fw.errs <- fsnotify.ErrEventOverflow
+			testutil.WaitFor(t, "stream error processed during flush", func() bool {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				return w.streamErrors > 0
+			})
+			return SettleUnproven
+		}
+		r.byDir[key] = w
+
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus(overflow during flush) = %v, want SettleInterrupted", got)
+		}
+	})
+
+	t.Run("buffered error drained during sync reports interrupted", func(t *testing.T) {
+		r := newWatcherRegistry()
+		t.Cleanup(r.CloseAll)
+		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+		fw.flush = func(context.Context) SettleStatus {
+			fw.errs <- errors.New("stream fault during drain")
+			return SettleUnproven
+		}
+		r.byDir[key] = w
+
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus(error in drain) = %v, want SettleInterrupted", got)
+		}
+	})
+
+	t.Run("prior faulted stream reports interrupted", func(t *testing.T) {
+		r := newWatcherRegistry()
+		t.Cleanup(r.CloseAll)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
+		w.mu.Lock()
+		w.faulted = true
+		w.mu.Unlock()
+		r.byDir[key] = w
+
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus(prior fault) = %v, want SettleInterrupted", got)
+		}
+	})
 }

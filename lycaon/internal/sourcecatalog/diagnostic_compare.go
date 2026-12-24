@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -178,7 +179,7 @@ func walkDirectSubtree(
 	policy walkPolicy,
 	faults map[string]struct{},
 	refusedDirs map[string]string,
-) (map[string]diskNodeRecord, map[string]struct{}, map[string]DirectoryStamp, DiagnosticReadCounts, bool, error) {
+) (map[string]diskNodeRecord, map[string]struct{}, map[string]fspath.FileObservation, DiagnosticReadCounts, bool, error) {
 	return walkDirectSubtreeWithStat(ctx, rootPath, cfg, policy, faults, refusedDirs, (*os.File).Stat)
 }
 
@@ -190,7 +191,7 @@ func walkDirectSubtreeWithStat(
 	faults map[string]struct{},
 	refusedDirs map[string]string,
 	statDir func(*os.File) (os.FileInfo, error),
-) (map[string]diskNodeRecord, map[string]struct{}, map[string]DirectoryStamp, DiagnosticReadCounts, bool, error) {
+) (map[string]diskNodeRecord, map[string]struct{}, map[string]fspath.FileObservation, DiagnosticReadCounts, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, nil, DiagnosticReadCounts{}, false, err
 	}
@@ -210,7 +211,7 @@ func walkDirectSubtreeWithStat(
 
 	diskEntries := make(map[string]diskNodeRecord)
 	fullSampledDirs := make(map[string]struct{})
-	dirStamps := make(map[string]DirectoryStamp)
+	dirStamps := make(map[string]fspath.FileObservation)
 	var reads DiagnosticReadCounts
 	truncated := false
 
@@ -237,12 +238,12 @@ func walkDirectSubtreeWithStat(
 			continue
 		}
 		dirInfo, statErr := statDir(f)
-		var stamp DirectoryStamp
+		var stamp fspath.FileObservation
 		if statErr == nil && dirInfo != nil {
-			stamp = directoryStampOf(dirInfo)
+			stamp = fspath.ObserveFile(dirInfo)
 		}
 		// Validate directory stamp BEFORE calling ReadDir so no listing occurs for an unverified directory.
-		if statErr != nil || !stamp.known() {
+		if statErr != nil || !stamp.Known {
 			_ = f.Close()
 			truncated = true
 			continue

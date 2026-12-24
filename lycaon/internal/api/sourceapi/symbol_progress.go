@@ -32,19 +32,41 @@ type symbolProgressCache struct {
 }
 
 type symbolProgressEntry struct {
-	retained  bool
-	gate      chan struct{}
-	users     int
-	used      time.Time
-	stamp     string
-	state     symbolsearch.Progress
-	discovery projectsource.DeclarationSearch
+	retained   bool
+	gate       chan struct{}
+	users      int
+	used       time.Time
+	generation uint64
+	stamp      string
+	state      symbolsearch.Progress
+	discovery  projectsource.DeclarationSearch
 }
 
 func (e *symbolProgressEntry) reset(stamp string, discovery projectsource.DeclarationSearch) {
+	e.generation++
 	e.state = symbolsearch.Progress{}
 	e.discovery = discovery
 	e.stamp = stamp
+}
+
+// resetIfCompleted clears a retained entry that finished its project slice once
+// the enclosing federated leg has no remaining resumable project work. It never
+// waits past ctx (the leg budget) and only clears the exact progress generation
+// that the settling leg owned, so competing requests never lose newer or reused
+// progress on contention.
+func (e *symbolProgressEntry) resetIfCompleted(ctx context.Context, generation uint64) {
+	if e == nil || generation == 0 || ctx.Err() != nil {
+		return
+	}
+	select {
+	case <-e.gate:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { e.gate <- struct{}{} }()
+	if e.generation == generation && e.state.Complete() {
+		e.reset("", nil)
+	}
 }
 
 // revalidateRetainedMatches re-observes retained match files through the
@@ -127,6 +149,8 @@ type symbolSourceStamp struct {
 	Revision    uint64
 	Instance    uint64
 	Epoch       repochange.Epoch
+	Continuity  uint64
+	Watched     bool
 	ValidatedAt time.Time
 }
 
@@ -140,11 +164,23 @@ func symbolStamp(ctx context.Context, p *project.Project, rootIDs []string) (str
 		if !selected {
 			continue
 		}
+		observed := time.Now()
 		status, err := sourcecatalog.Process().Trees.IndexStatus(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path})
 		if err != nil {
 			return "", err
 		}
-		stamps = append(stamps, symbolSourceStamp{Root: root.Path, Revision: status.Revision, Instance: status.Instance, Epoch: repochange.CurrentEpoch(root.Path), ValidatedAt: status.ValidatedAt})
+		// A root with no published generation has nothing older for this slice to
+		// read, so the generation it goes on to read cannot predate this sample.
+		validated := status.ValidatedAt
+		if validated.IsZero() {
+			validated = observed
+		}
+		watch := repochange.Coverage(root.Path)
+		stamps = append(stamps, symbolSourceStamp{
+			Root: root.Path, Revision: status.Revision, Instance: status.Instance,
+			Epoch: repochange.CurrentEpoch(root.Path), ValidatedAt: validated,
+			Continuity: watch.Continuity(), Watched: watch.Complete,
+		})
 	}
 	body, err := json.Marshal(stamps)
 	return string(body), err
@@ -234,12 +270,14 @@ func symbolEpochsCurrent(stamp string) bool {
 		return false
 	}
 	for _, source := range sources {
-		if !repochange.EpochCurrent(source.Root, source.Epoch) {
+		watch := repochange.Coverage(source.Root)
+		if !repochange.EpochCurrent(source.Root, source.Epoch) || source.Continuity != watch.Continuity() ||
+			source.Watched != watch.Complete || (source.Watched && source.Continuity == 0) {
 			return false
 		}
 		// Incomplete watches trust an observed generation only within the catalog
 		// reconciliation interval; discovery coverage gaps remain independent.
-		if !repochange.Coverage(source.Root).Complete &&
+		if !watch.Complete &&
 			(source.ValidatedAt.IsZero() || time.Since(source.ValidatedAt) > repochange.CoverageRevalidationInterval) {
 			return false
 		}

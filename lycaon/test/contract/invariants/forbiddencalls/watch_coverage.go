@@ -113,11 +113,11 @@ type epochFunc struct {
 // consults watch epochs. It reports false for every other callee.
 func (out *epochFunc) classifyRepochangeCall(name string) bool {
 	switch name {
-	case "EpochCurrent", "EpochCurrentByKey":
+	case "EpochCurrent", "EpochCurrentByKey", "TryEpochSnapshot":
 		out.comparesEpochs = true
 	case "CredentialEpochCurrentByKey", "CurrentCredentialEpochByKey":
 		out.comparesCredEpochs = true
-	case "Coverage", "DirWatched":
+	case "Coverage", "TryCoverage", "DirWatched":
 		out.consultsCatalog = true
 	case "CredentialCoverage":
 		out.consultsCred = true
@@ -365,7 +365,7 @@ func collectRepochangeEpochVars(info *types.Info, body *ast.BlockStmt, repochang
 
 // isRepochangeEpochExpr reports whether expr evaluates to repochange.Epoch (or
 // a pointer to it), accesses repochange.Epoch.Value, selects an epoch field on
-// repochange.Event (WorktreeEpoch, FirstWorktreeEpoch, OpenedEpoch), or
+// repochange.Event (WorktreeEpoch, FirstWorktreeEpoch), or
 // references a local variable derived from one. Non-repochange counters (such
 // as CRDT int64 epochs or uint64 background activity counters) and struct
 // literals containing a map of epochs return false.

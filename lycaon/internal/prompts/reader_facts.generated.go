@@ -13,6 +13,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_git_bisect",
 	"can_git_commit",
 	"can_git_read",
+	"can_indexed_command_search",
 	"can_name_secret_variable",
 	"can_orient",
 	"can_request_command_verify",
@@ -42,6 +43,7 @@ var declaredReaderFactScalarNames = []string{
 	"multi_root",
 	"native_edit_limit_mib",
 	"on_worker_branch",
+	"private_tmp_programs",
 	"profile_can_park_command",
 	"profile_command_external_exec",
 	"profile_command_mutation",
@@ -112,6 +114,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
 	"can_git_read":                       {Name: "can_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command."},
+	"can_indexed_command_search":         {Name: "can_indexed_command_search", Type: "bool", States: "Attached workspace roots exist and portable command admits both indexed search examples (rg --files -0 | fzf --read0 -f and readtags --project-tags -p -ne -)."},
 	"can_name_secret_variable":           {Name: "can_name_secret_variable", Type: "bool", States: "An offered tool that creates a secret accepts variable in its projected schema."},
 	"can_orient":                         {Name: "can_orient", Type: "bool", States: "An inline workspace orientation tool is offered on this turn."},
 	"can_request_command_verify":         {Name: "can_request_command_verify", Type: "bool", States: "Command is loadable via request_tools and will admit external verification checks."},
@@ -141,6 +144,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"multi_root":                         {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
 	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
 	"on_worker_branch":                   {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
+	"private_tmp_programs":               {Name: "private_tmp_programs", Type: "[]string", States: "Reachable command programs that run in Portable Python on a read-only surface, where each run gets a private temporary folder instead of the session program temporary folder."},
 	"profile_can_park_command":           {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
@@ -240,6 +244,7 @@ var (
 	ReaderFactCanGitBisect                   = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
 	ReaderFactCanGitCommit                   = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
 	ReaderFactCanGitRead                     = ReaderScalarKey[bool]{Name: "can_git_read", Type: "bool"}
+	ReaderFactCanIndexedCommandSearch        = ReaderScalarKey[bool]{Name: "can_indexed_command_search", Type: "bool"}
 	ReaderFactCanNameSecretVariable          = ReaderScalarKey[bool]{Name: "can_name_secret_variable", Type: "bool"}
 	ReaderFactCanOrient                      = ReaderScalarKey[bool]{Name: "can_orient", Type: "bool"}
 	ReaderFactCanRequestCommandVerify        = ReaderScalarKey[bool]{Name: "can_request_command_verify", Type: "bool"}
@@ -269,6 +274,7 @@ var (
 	ReaderFactMultiRoot                      = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
 	ReaderFactNativeEditLimitMiB             = ReaderScalarKey[int]{Name: "native_edit_limit_mib", Type: "int"}
 	ReaderFactOnWorkerBranch                 = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
+	ReaderFactPrivateTmpPrograms             = ReaderScalarKey[[]string]{Name: "private_tmp_programs", Type: "[]string"}
 	ReaderFactProfileCanParkCommand          = ReaderScalarKey[bool]{Name: "profile_can_park_command", Type: "bool"}
 	ReaderFactProfileCommandExternalExec     = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
 	ReaderFactProfileCommandMutation         = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}

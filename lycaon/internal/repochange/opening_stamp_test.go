@@ -14,7 +14,7 @@ import (
 // burst reach observers as paths, contiguous after the resync.
 func TestChangesAfterPendingResyncArriveAsPaths(t *testing.T) {
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir := dir
 	var mu sync.Mutex
 	var events []Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {

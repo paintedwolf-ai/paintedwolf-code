@@ -21,7 +21,7 @@ func TestNewWorktreeWatcherAndDirWatchedBoundaries(t *testing.T) {
 		t.Fatalf("expected valid rootInfo dir, got %v", w.rootInfo)
 	}
 
-	reg := &watcherRegistry{byDir: map[string]*worktreeWatcher{canonicalDir(root): w}}
+	reg := &watcherRegistry{byDir: map[string]*worktreeWatcher{rootKey(root): w}}
 
 	// Positive: registered root is watched.
 	if !reg.DirWatched(root, ".") {

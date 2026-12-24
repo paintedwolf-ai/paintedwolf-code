@@ -5,7 +5,6 @@ package repochange
 import (
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/fsnotify/fsevents"
 	"github.com/fsnotify/fsnotify"
@@ -24,7 +23,8 @@ func TestFSEventsStreamsReportSettleUnproven(t *testing.T) {
 		r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 		testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
-		if got := r.SettleStatus(ctx, root, time.Second); got != SettleUnproven {
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleUnproven {
 			t.Fatalf("SettleStatus on Darwin primary stream = %v, want SettleUnproven", got)
 		}
 	})
@@ -40,8 +40,7 @@ func TestFSEventsStreamsReportSettleUnproven(t *testing.T) {
 		r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 		testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
-		key, err := filepath.Abs(root)
-		testutil.FailErr(t, "abs root", err)
+		key := rootKey(root)
 		r.mu.Lock()
 		w := r.byDir[key]
 		r.mu.Unlock()
@@ -50,7 +49,8 @@ func TestFSEventsStreamsReportSettleUnproven(t *testing.T) {
 		}
 		testutil.FailErr(t, "add secondary stream root", w.watcher.Add(secondary))
 
-		if got := r.SettleStatus(ctx, root, time.Second); got != SettleUnproven {
+		waitCtx, maxWait := settleTestBudget(t)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleUnproven {
 			t.Fatalf("SettleStatus with secondary pump = %v, want SettleUnproven", got)
 		}
 	})

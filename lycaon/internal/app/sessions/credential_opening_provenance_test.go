@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -184,8 +183,7 @@ func TestCredentialPureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 			}
 			correlatedRootStruct := false
 			for _, ev := range coldSharedEvs {
-				if ev.Kind != repochange.WorktreeChanged || !slices.Contains(ev.Sources(), repochange.SourceWatcher) ||
-					ev.ProducerCause != repochange.CauseWatcherEvent || ev.WorktreeEpoch <= rec.InputEpoch ||
+				if ev.Kind != repochange.WorktreeChanged || ev.Producer() != repochange.ProducerWatcherEvent || ev.WorktreeEpoch <= rec.InputEpoch ||
 					ev.FirstWorktreeEpoch > rec.EndEpoch {
 					continue
 				}
@@ -265,12 +263,12 @@ func TestCredentialConservativeReconciliationOnLossReplacementAliasGapAndUnregis
 		releaseDebounce := func() { restoreOnce.Do(restore) }
 		t.Cleanup(releaseDebounce)
 
-		repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root,
+		repochange.NotifyWorktreeChangesDebounced(t.Context(), root,
 			[]repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-			repochange.SourceWatcher, repochange.CauseOpeningBind)
-		done := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root,
+			repochange.SourceWatcher)
+		done := repochange.NotifyWorktreeChangesDebounced(t.Context(), root,
 			[]repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-			repochange.SourceWatcher, repochange.CauseWatcherOverflow)
+			repochange.SourceWatcher)
 		releaseDebounce()
 		testutil.AwaitClosed(t, "merged opening+overflow delivered", done)
 

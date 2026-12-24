@@ -5,13 +5,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDirectoryScratchRecordRoundTrip(t *testing.T) {
-	for _, observed := range []time.Time{{}, time.Unix(1726543210, 123456789).UTC()} {
-		original := structuralDirectory{page: 123456, observation: DirectoryObservation{Path: "a/\xff", Sequence: 91, FirstListed: 42, Entries: 9000, Invalidation: 77, Complete: true, Observed: observed, Failure: "read \xff failed", Epoch: repochange.Epoch{BootID: "boot", Value: 99}, Stamp: DirectoryStamp{Modified: -5, Changed: 1726543210123456789}}}
+	for index, observed := range []time.Time{{}, time.Unix(1726543210, 123456789).UTC()} {
+		original := structuralDirectory{page: 123456, observation: DirectoryObservation{Path: "a/\xff", Sequence: 91, FirstListed: 42, Entries: 9000, Invalidation: 77, Complete: index == 0, Settled: index == 1, Observed: observed, Failure: "read \xff failed", Epoch: repochange.Epoch{BootID: "boot", Value: 99}, Stamp: fspath.FileObservation{Identity: fspath.AllocationIdentity{Device: 5, Inode: 1<<63 + 7}, Changed: -1726543210123456789, Size: 4096, Links: 3, Known: index == 0}}}
 		encoded, err := encodeDirectoryWorkRecord(original)
 		testutil.FailErr(t, "encode scratch directory", err)
 		decoded, err := decodeDirectoryWorkRecord(original.observation.Path, encoded)

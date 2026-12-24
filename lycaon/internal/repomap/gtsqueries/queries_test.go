@@ -119,10 +119,24 @@ var querySamples = map[string]string{
 	"scss":            "@mixin foo { color: red; }\n.bar { color: blue; }\n",
 	"less":            ".foo() { color: red; }\n",
 	"ruby":            "class Engine\n  def do_it(a)\n    1\n  end\nend\nmodule M\nend\n",
+	"apex":            "public class Engine {\n  public void run(Integer a) { log(a); }\n}\n",
 	"c":               "const unsigned int kNoCellIdx = 1;\nstruct Cell {};\nint run(void) { return 0; }\n",
+	"c_sharp":         "class Engine {\n  void Run(int a) { Log(a); }\n}\n",
 	"cpp":             "const uint32_t kNoCellIdx = 1;\nclass Cell {};\nint run() { return 0; }\n",
+	"dart":            "class Engine {\n  void run(int a) { log(a); }\n}\n",
 	"go":              "package p\nconst Max = 1\nvar Current = 2\ntype Box struct{}\nfunc Run() {}\nfunc (Box) Size() {}\n",
+	"hack":            "<?hh\nfunction run(int $a): void { log($a); }\n",
+	"java":            "class Engine {\n  void run(int a) { log(a); }\n}\n",
+	"javascript":      "class Engine {\n  run(a) { log(a); }\n}\nfunction top() { return 1; }\n",
+	"kotlin":          "class Engine {\n  fun run(a: Int) { log(a) }\n}\n",
+	"lua":             "function run(a)\n  log(a)\nend\n",
+	"move":            "module 0x1::engine {\n  public fun run(a: u64) { log(a); }\n}\n",
+	"python":          "class Engine:\n    def run(self, a):\n        log(a)\n",
+	"rust":            "struct Engine;\nfn run(a: i32) { log(a); }\n",
+	"scala":           "object Engine {\n  def run(a: Int) = { log(a) }\n}\n",
+	"solidity":        "contract Engine {\n  function run(uint a) public { log(a); }\n}\n",
 	"typescript":      "export const Max = 1;\nexport type Point = { x: number };\nexport class Box { size(): number { return 1; } }\nexport function run(): void {}\n",
+	"tsx":             "export function Widget() { return <div />; }\n",
 	"swift":           "class Engine {\n  func run() {}\n}\nstruct Point {}\nenum State {}\nprotocol Runner {}\n",
 	"elixir":          "defmodule M do\n  def run(a) do\n    1\n  end\n  defp priv() do\n    2\n  end\nend\n",
 	"julia":           "struct Engine\n  n::Int\nend\nfunction run(a)\n  1\nend\nrun2(x) = x\n",
@@ -164,7 +178,7 @@ var querySamples = map[string]string{
 
 // Queries need both valid node types and a definition match.
 func TestCuratedQueries(t *testing.T) {
-	for name, query := range tagsQueries {
+	for name, query := range allCuratedQueries() {
 		query := strings.TrimSpace(query)
 		t.Run(name, func(t *testing.T) {
 			if query == "" {
@@ -203,9 +217,10 @@ func TestCuratedQueries(t *testing.T) {
 
 // TestNoOrphanSamples keeps samples aligned with queries.
 func TestNoOrphanSamples(t *testing.T) {
+	curated := allCuratedQueries()
 	for name := range querySamples {
-		if _, ok := tagsQueries[name]; !ok {
-			t.Errorf("%s: sample has no corresponding query in tagsQueries", name)
+		if _, ok := curated[name]; !ok {
+			t.Errorf("%s: sample has no corresponding query in curated tags queries", name)
 		}
 	}
 }

@@ -55,11 +55,11 @@ func stepReasonForActivity(step credentialStep) api.CredentialIndexingStepReason
 // was lost, expired or could not be proven.
 func (r credentialProducerReason) repairsCoverage() bool {
 	switch r {
-	case reasonCoverageExpired, reasonEpochGap, reasonResync,
+	case reasonCoverageExpired, reasonEpochGap,
 		reasonWatcherResync, reasonDebounceCollapse:
 		return true
 	case reasonNone, reasonColdAdmit, reasonFullRequested, reasonEpochMismatch, reasonWatcherEvent, reasonMutationEvent,
-		reasonGitHostEvent, reasonTTLEvent, reasonIndexOnly, reasonHeadMoved, reasonPublicationWait, reasonPendingOverflow,
+		reasonGitHostEvent, reasonIndexOnly, reasonHeadMoved, reasonPublicationWait, reasonPendingOverflow,
 		reasonUnknown, reasonOpeningBind,
 		reasonCoverageResync, reasonMutationResync,
 		reasonWatcherOverflow, reasonWatcherDrop,

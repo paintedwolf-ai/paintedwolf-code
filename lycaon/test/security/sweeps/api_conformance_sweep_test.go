@@ -98,12 +98,14 @@ func TestAPIConformance(t *testing.T) {
 	sweep.runTerminal(t)
 
 	sweep.hold = newConformanceHold()
-	// Editor presence is held still: a participant's expiry is host work on a
-	// timer, and on wall time it would land in whichever read is measured then.
+	// Editor presence and paced repository measurements are held still: both are
+	// host work on a timer, and on wall time it would land in whichever read is
+	// measured then.
+	clock := programtest.NewManualClock()
 	h := wiring.BuildForTest(t, wiring.WithChangeDebounce(conformanceDebounce), wiring.WithFileOperationHold(sweep.hold.wait),
 		wiring.WithInstalledPack(filepath.Join("testdata", "conformance-pack")),
 		wiring.WithMCPConnector(conformanceMCP()), wiring.WithModelFeedFixture(),
-		wiring.WithPresenceClock(programtest.NewManualClock()))
+		wiring.WithPresenceClock(clock), wiring.WithRepoClock(clock))
 	hub := h.MemoryHub()
 	if hub == nil {
 		t.Fatal("conformance sweep needs the in-memory event hub")
@@ -125,7 +127,7 @@ func TestAPIConformance(t *testing.T) {
 
 	sweep.handler, sweep.notices = h.Server, conformanceNotices(t)
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
-	effects := openConformanceEffects(t, h, hub, projectDir, conformanceDebounce)
+	effects := openConformanceEffects(t, h, hub, projectDir)
 	sweep.effects, sweep.keyRows = effects, effects
 	bindConformanceFixtures(sweep.values, project, sess, "README.md")
 	sweep.values.bind("/v1/providers/{provider_id}", "", provider)

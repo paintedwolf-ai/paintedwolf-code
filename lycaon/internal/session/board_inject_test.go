@@ -43,8 +43,8 @@ func boardInjectManager(t *testing.T) (*session.Host, *llmtest.RecordingClient, 
 	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	reconP := repotest.NewProvider(t)
 	builder := &board.SnapshotBuilder{
-		Repo:    reconP,
-		Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
+		Repo:  reconP,
+		Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
 	}
 	mgr.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: builder}, board.DefaultInjectFormatter(), mgr.Promotion)
 	return mgr, rec, store, reconP
@@ -52,11 +52,7 @@ func boardInjectManager(t *testing.T) (*session.Host, *llmtest.RecordingClient, 
 
 func materializeRepoBrief(t *testing.T, p repoinfo.Provider, dir string) {
 	t.Helper()
-	p.Warm(dir)
-	ctx := t.Context()
-	if _, err := repotest.AwaitBrief(ctx, p, dir); err != nil {
-		testutil.FailErr(t, "AwaitBrief", err)
-	}
+	repotest.AwaitBrief(t, p, dir)
 }
 
 func packBoardMessages(msgs []api.Message) []api.Message {
@@ -153,7 +149,7 @@ func TestInjectOmitsWorkflowWhenRunContext(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr2)
 	wirePromptTestManager(t, mgr2)
 	mgr2.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	builder := &board.SnapshotBuilder{Repo: repotest.NewProvider(t), Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID)}
+	builder := &board.SnapshotBuilder{Repo: repotest.NewProvider(t), Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID)}
 	mgr2.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: builder}, board.DefaultInjectFormatter(), mgr2.Promotion)
 	mgr2.SetCoordinatorTurnFrameSource(&phaseStubCoordinator{phase: "implement"})
 

@@ -48,6 +48,8 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
+`rg`, `find`, `fzf` and `readtags` read the source catalog in-process ([search utilities](search.md#search-utilities-in-programs)).
+
 ### HTTP actions
 
 HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks so an agent does not build polling loops.
@@ -129,7 +131,7 @@ The source ledger records every project change with its actor, read through one 
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A `path` naming a folder selects everything below it, to preview or to drop. Dropped paths report `dropped`, and the project keeps what it had. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion checks current evidence, conflicts and syntax health of prepared bytes, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest holds the complete record, and a spill manifest lists omitted paths ([Changed paths](worker-result-contract.md#changed-paths)). A folder `path` selects everything below it to preview or drop; dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
 
 ### Scan visibility (host inject)
 

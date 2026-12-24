@@ -3,6 +3,7 @@ package workerworkspace
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -42,7 +43,8 @@ type Service struct {
 	calls                  Calls
 	events                 *events.Publisher
 	Touches                *TouchLedger
-	branchState            func(string) (tools.BranchWorkspace, error)
+	branchState            func(string, *branchgen.Registry) (tools.BranchWorkspace, error)
+	incarnations           *branchgen.Registry
 	unregisterRepoObserver func()
 	names                  workercompletion.WorkerNames
 }
@@ -50,7 +52,7 @@ type Service struct {
 // SetWorkerNames names the siblings that hold reserved paths.
 func (m *Service) SetWorkerNames(names workercompletion.WorkerNames) { m.names = names }
 
-func New(sessions Sessions, workspace Workspace, branchState func(string) (tools.BranchWorkspace, error)) *Service {
+func New(sessions Sessions, workspace Workspace, branchState func(string, *branchgen.Registry) (tools.BranchWorkspace, error)) *Service {
 	s := &Service{store: sessions, workspace: workspace, branchState: branchState, Touches: NewTouchLedger()}
 	s.WorkspaceTrackerRegistry.svc = s
 	s.WorkspaceObservationOps.svc = s
@@ -70,3 +72,6 @@ func (m *Service) SetTasks(tasks Tasks)                     { m.tasks = tasks }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }
 
 func (m *Service) SetBranches(branches Branches) { m.branches = branches }
+
+// SetIncarnations binds the registry that announces replaced and removed branches.
+func (m *Service) SetIncarnations(reg *branchgen.Registry) { m.incarnations = reg }

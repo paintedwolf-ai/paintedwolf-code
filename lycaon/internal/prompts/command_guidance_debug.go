@@ -20,11 +20,13 @@ const sandboxConfinementPartial = "partials/sandbox-confinement.md"
 // command schema and prompt guidance templates.
 func CommandGuidanceFactKeys() []string {
 	return []string{
+		"can_indexed_command_search",
 		"command_external_hidden",
 		"command_external_shown",
 		"command_on_floor",
 		"is_coordinator",
 		"platform_os",
+		"private_tmp_programs",
 		"profile_command_external_exec",
 		"profile_command_mutation",
 		"profile_command_network_egress",
@@ -32,6 +34,7 @@ func CommandGuidanceFactKeys() []string {
 		"profile_has_command",
 		"profile_has_command_output",
 		"profile_has_command_stop",
+		"profile_has_python",
 		"profile_has_terminal_open",
 		"profile_has_terminal_send",
 		"profile_has_verify",

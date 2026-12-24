@@ -284,21 +284,24 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         if recovery:
             recoveries.append({"value": value, **recovery})
 
+    def disable_and_observe() -> str:
+        set_animations("false")
+        return wait_for_portal_boolean(
+            session, "org.gnome.desktop.interface", "enable-animations", False,
+            "portal-did-not-reflect-reduced-motion-toggle",
+        )
+
     try:
         set_animations("true")
         portal_default = wait_for_portal_boolean(
             session, "org.gnome.desktop.interface", "enable-animations", True,
             "portal-did-not-reflect-default-motion-toggle",
         )
-        set_animations("false")
-        portal_reduced = wait_for_portal_boolean(
-            session, "org.gnome.desktop.interface", "enable-animations", False,
-            "portal-did-not-reflect-reduced-motion-toggle",
-        )
 
         # Require an active repeatable animated-surface hook AND screenshot tool;
         # portal toggle + static launch alone must NEVER claim passed.
         if not callable(animator):
+            portal_reduced = disable_and_observe()
             app = a11y.InstalledApp(binding)
             try:
                 with app:
@@ -316,7 +319,6 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
             raise refusal
 
         # Phase 1: enable-animations=true -> verify baseline animation actually moves frames.
-        set_animations("true")
         app_on = a11y.InstalledApp(binding)
         try:
             with app_on:
@@ -336,23 +338,34 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
             raise failure
 
         # Phase 2: enable-animations=false -> verify steady-state frames stop animating.
-        set_animations("false")
+        portal_reduced = disable_and_observe()
         app_off = a11y.InstalledApp(binding)
         try:
             with app_off:
                 witness_off = a11y.interactive_window(app_off)
                 with animator(app_off) as region:
                     anim_off_diffs = a11y._capture_frame_diffs(app_off.observations.get("session", session), region=region)
-                streams = app_off.streams()
         finally:
             app_off.stop()
+        streams = app_off.streams()
     finally:
         try:
             set_animations(original_anim)
-        except CaseUnavailable:
-            pass
+            if a11y._gsettings_get(session, "org.gnome.desktop.interface", "enable-animations") != original_anim:
+                raise CaseFailed("animation-preference-not-restored")
+            wait_for_portal_boolean(
+                session, "org.gnome.desktop.interface", "enable-animations", original_anim == "true",
+                "portal-animation-preference-not-restored",
+            )
+        except CaseUnavailable as error:
+            raise CaseFailed("animation-preference-not-restored") from error
 
+    if any(app.observations.get("capture_complete") is not True or app.observations.get("output_limit")
+           for app in (app_on, app_off)):
+        raise CaseFailed("reduced-motion-app-capture-incomplete")
     steady_off = anim_off_diffs if region is not None or len(anim_off_diffs) < 3 else anim_off_diffs[1:-1]
+    if not steady_off:
+        raise CaseFailed("missing-reduced-motion-frame-observation")
     if any(d["changed_pixels"] > 0 for d in steady_off):
         failure = CaseFailed("installed-app-continued-animating-under-reduced-motion")
         failure.observations = {

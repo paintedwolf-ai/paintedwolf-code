@@ -435,7 +435,8 @@
       ],
       "existing_rejection_code": "USE_FIND_NOT_COMMAND",
       "command_forms": [
-        "find"
+        "find",
+        "fzf"
       ]
     },
     {
@@ -783,7 +784,8 @@
       "existing_rejection_code": "USE_GREP_REGEX",
       "command_forms": [
         "grep",
-        "rg"
+        "rg",
+        "readtags"
       ]
     },
     {

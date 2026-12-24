@@ -65,7 +65,7 @@ func setupStaleAdmissionIndex(t *testing.T, roots ...string) *credentialFiles {
 
 func publishAdmissionStreamChange(ctx context.Context, rootDir, rel string, kind repochange.WorktreeChangeKind) {
 	ch := []repochange.WorktreeChange{{Path: rel, Kind: kind}}
-	repochange.NotifyWorktreeChangesDebouncedWithCause(ctx, rootDir, ch, repochange.SourceWatcher, repochange.CauseWatcherEvent)
+	repochange.NotifyWorktreeChangesDebounced(ctx, rootDir, ch, repochange.SourceWatcher)
 }
 
 func buildAdmissionScreenedHTTPProvider(t *testing.T, files *credentialFiles) (modelcall.Provider, *atomic.Int64, func() string) {

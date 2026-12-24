@@ -15,3 +15,18 @@ func ResetDebouncerForTest(ctx context.Context) {
 		reg.credDebounce.FlushForTest(ctx)
 	}
 }
+
+// RefMovesScheduledForTest counts the HeadMoved deliveries root's watcher has
+// scheduled. Each one is delivered after the ref debounce unless the watcher closes.
+func RefMovesScheduledForTest(root string) uint64 {
+	r := processWatchers()
+	r.mu.Lock()
+	w := r.byDir[rootKey(root)]
+	r.mu.Unlock()
+	if w == nil {
+		return 0
+	}
+	w.refs.mu.Lock()
+	defer w.refs.mu.Unlock()
+	return w.refs.sequence
+}

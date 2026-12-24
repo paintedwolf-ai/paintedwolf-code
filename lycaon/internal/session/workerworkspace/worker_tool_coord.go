@@ -99,7 +99,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
 		tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
 		tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
-		branchState, err := m.branchState(root)
+		branchState, err := m.branchState(root, m.incarnations)
 		if err != nil {
 			return tctx, err
 		}
@@ -278,7 +278,7 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 	}
 	tctx.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
 	tctx.Source.Roots = layout.Roots
-	branchState, err := m.branchState(root)
+	branchState, err := m.branchState(root, m.incarnations)
 	if err != nil {
 		return tctx, err
 	}

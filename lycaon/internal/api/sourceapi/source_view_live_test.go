@@ -87,6 +87,9 @@ func TestTreeRefreshStopsWithView(t *testing.T) {
 	cancel()
 	refreshes := 0
 	r, group := newTestTreeRefresher(ctx, func(*treeRefresher) { refreshes++ })
+	// The quiet wait is already over when the loop starts; only the view's end
+	// can stop the refresh.
+	r.quiet = 0
 	r.notify()
 	group.Wait(t.Context())
 	if refreshes != 0 {

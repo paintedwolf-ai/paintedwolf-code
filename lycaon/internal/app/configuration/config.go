@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -70,6 +71,8 @@ type Config struct {
 	TestProgramClock commandprogram.Clock
 	// TestPresenceClock overrides the clock editor presence expires on.
 	TestPresenceClock commandprogram.Clock
+	// TestRepoClock overrides the clock that paces repository measurements.
+	TestRepoClock repoinfo.Clock
 	// TestStoreCommitObserver sees each store write transaction as it commits.
 	TestStoreCommitObserver db.CommitObserver
 	// TestSecretMatcher supplies outbound secret matching in tests.

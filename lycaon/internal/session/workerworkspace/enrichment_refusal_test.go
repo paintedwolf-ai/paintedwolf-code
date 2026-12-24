@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -150,13 +151,14 @@ type boundBranch struct{}
 
 func (*boundBranch) ValidateMeta(context.Context) error          { return nil }
 func (*boundBranch) EnsureParents(context.Context, string) error { return nil }
+func (*boundBranch) Watch(func()) func()                         { return func() {} }
 func TestWriteWorkerEnrichmentBindsPersistedBranchRoots(t *testing.T) {
 	root := t.TempDir()
 	meta := enginepaths.MetaDirForBranchRoot(root)
 	testutil.FailErr(t, "create branch metadata directory", os.MkdirAll(meta, 0700))
 	testutil.FailErr(t, "persist complete branch layout", workspace.WriteJobMeta(meta, workspace.JobMeta{SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: root, IsPrimary: true}}}))
 	branch := &boundBranch{}
-	service := New(nil, nil, func(path string) (tools.BranchWorkspace, error) {
+	service := New(nil, nil, func(path string, _ *branchgen.Registry) (tools.BranchWorkspace, error) {
 		if path != root {
 			t.Fatalf("branch lookup=%q", path)
 		}

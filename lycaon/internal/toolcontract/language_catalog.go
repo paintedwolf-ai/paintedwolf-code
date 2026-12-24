@@ -80,7 +80,10 @@ type CommandSpecification struct {
 	ProgramSelector bool `json:"program_selector,omitempty"`
 	// ModeSelector names a host grammar that selects among Effects; absent,
 	// each mode's declared When conditions select it.
-	ModeSelector   string          `json:"mode_selector,omitempty"`
+	ModeSelector string `json:"mode_selector,omitempty"`
+	// UnresolvedMode names the declared effect mode an invocation takes while
+	// its host selector cannot settle it; absent, such an invocation is refused.
+	UnresolvedMode string          `json:"unresolved_mode,omitempty"`
 	OperationModes []OperationMode `json:"operation_modes,omitempty"`
 	// ReadsWorktree marks a form that reads the disk-backed worktree unless
 	// its selected operation mode declares otherwise.

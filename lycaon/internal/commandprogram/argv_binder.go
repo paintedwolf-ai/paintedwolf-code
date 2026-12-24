@@ -191,6 +191,7 @@ type BoundOption struct {
 type BoundItem struct {
 	Option  *BoundOption
 	Operand *Field
+	Words   WordSpan
 }
 
 // BoundArgv is the typed option record of one utility form invocation.
@@ -200,6 +201,9 @@ type BoundArgv struct {
 	Items        []BoundItem
 	EndOfOptions bool
 	Help         bool
+	// optionsStart is the word after the command, its global options and its
+	// subcommand words.
+	optionsStart int
 }
 
 func (b BoundArgv) Operands() Fields {
@@ -262,8 +266,11 @@ type ArgvReview struct {
 
 // PathTarget is a bound native file operand and its exact access direction.
 type PathTarget struct {
-	Path  string `json:"path"`
-	Write bool   `json:"write"`
+	// Unresolved records a missing reserved path expansion in this field.
+	// It belongs to preparation only and must never reach an approval.
+	Unresolved bool   `json:"-"`
+	Path       string `json:"path"`
+	Write      bool   `json:"write"`
 }
 
 type ReviewedOption struct {
@@ -386,6 +393,7 @@ func (CatalogBinder) Bind(spec toolcontract.CommandSpecification, argv Fields) (
 		}
 		scope = "subcommand"
 	}
+	bound.optionsStart = b.index
 	return bound, b.options(scope)
 }
 
@@ -418,6 +426,7 @@ type argvBinding struct {
 	spec  toolcontract.CommandSpecification
 	argv  Fields
 	index int
+	words WordSpan
 	bound *BoundArgv
 }
 
@@ -454,6 +463,8 @@ func (b *argvBinding) options(scope string) error {
 		return b.clusterOptions()
 	case toolcontract.OptionGrammarInterpreter:
 		return b.interpreterOptions(scope)
+	case toolcontract.OptionGrammarDashTerminated:
+		return b.dashTerminatedOptions(scope)
 	}
 	operandsOnly := false
 	for b.index < len(b.argv) {
@@ -461,8 +472,7 @@ func (b *argvBinding) options(scope string) error {
 		switch {
 		case operandsOnly || !optionWord(word.Value):
 			b.index++
-			operand := word
-			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+			b.operand(word)
 			operandsOnly = operandsOnly || b.spec.OperandsEndOptions
 		case word.Value == "--":
 			b.index++
@@ -486,8 +496,7 @@ func (b *argvBinding) interpreterOptions(scope string) error {
 		switch {
 		case operandsOnly || word.Value == "-" || !optionWord(word.Value):
 			b.index++
-			operand := word
-			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+			b.operand(word)
 			operandsOnly = true
 		case word.Value == "--":
 			b.index++
@@ -542,10 +551,39 @@ func (b *argvBinding) shortForm(letter byte) (toolcontract.OptionForm, bool) {
 	return toolcontract.OptionForm{}, false
 }
 
+// dashTerminatedOptions binds options and operands in any order until a lone
+// "-" ends the options.
+func (b *argvBinding) dashTerminatedOptions(scope string) error {
+	operandsOnly := false
+	for b.index < len(b.argv) {
+		word := b.argv[b.index]
+		switch {
+		case operandsOnly:
+			b.index++
+			operand := word
+			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+		case word.Value == "-":
+			b.index++
+			b.bound.EndOfOptions = true
+			operandsOnly = true
+		case !optionWord(word.Value):
+			b.index++
+			operand := word
+			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+		default:
+			if err := b.option(word, scope); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (b *argvBinding) leadingOptions(valid func(string) bool) error {
 	operandsOnly := false
 	for b.index < len(b.argv) {
 		word := b.argv[b.index]
+		b.words = WordSpan{First: b.index}
 		b.index++
 		if !operandsOnly && word.Value == "--" {
 			b.bound.EndOfOptions = true
@@ -556,13 +594,13 @@ func (b *argvBinding) leadingOptions(valid func(string) bool) error {
 			for i := 1; i < len(word.Value); i++ {
 				flag := "-" + word.Value[i:i+1]
 				form, _ := b.exact(flag, "")
+				b.words.letter(word.Value, i, false)
 				b.record(form, flag, word, nil, "")
 			}
 			continue
 		}
 		operandsOnly = true
-		operand := word
-		b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+		b.operand(word)
 	}
 	return nil
 }
@@ -573,6 +611,7 @@ func (b *argvBinding) clusterOptions() error {
 	operandsOnly := false
 	for b.index < len(b.argv) {
 		word := b.argv[b.index]
+		b.words = WordSpan{First: b.index}
 		b.index++
 		switch {
 		case !operandsOnly && word.Value == "--":
@@ -589,6 +628,7 @@ func (b *argvBinding) clusterOptions() error {
 					return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 				}
 				spelling := "-" + suffix[i:i+1]
+				b.words.letter(word.Value, i+1, form.Arity != 0)
 				if form.Arity == 0 {
 					b.record(form, spelling, word, nil, "")
 					continue
@@ -607,8 +647,7 @@ func (b *argvBinding) clusterOptions() error {
 				break
 			}
 		default:
-			operand := word
-			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+			b.operand(word)
 		}
 	}
 	return nil
@@ -618,6 +657,7 @@ func (b *argvBinding) clusterOptions() error {
 func optionWord(word string) bool { return len(word) > 1 && word[0] == '-' }
 
 func (b *argvBinding) option(word Field, scope string) error {
+	b.words = WordSpan{First: b.index}
 	b.index++
 	if form, ok := b.exact(word.Value, scope); ok {
 		if word.Value == "--help" && !b.spec.ProgramSelector {
@@ -657,6 +697,7 @@ func (b *argvBinding) option(word Field, scope string) error {
 		if !ok {
 			return b.fail(policycode.CommandOptionUnsupported, word, "catalogued short option "+spelling)
 		}
+		b.words.letter(word.Value, i+1, form.Arity != 0)
 		if form.Arity == 0 {
 			b.record(form, spelling, word, nil, "")
 			continue
@@ -751,10 +792,10 @@ func (b *argvBinding) consume(form toolcontract.OptionForm, spelling string, wor
 	return nil
 }
 
-// optional handles forms that never take a following nonempty word: an
-// attached value (--porcelain=v1), or, for optional-attached-or-empty, also
-// a following empty word (GNU sed -i.bak, or BSD sed -i followed by an empty
-// argument).
+// optional handles forms with an optional value: an attached value
+// (--porcelain=v1), a following empty word for optional-attached-or-empty
+// (GNU sed -i.bak, BSD sed -i ”), or a following digit-led word for
+// optional-attached-or-numeric (fzf -s/--sort).
 func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, word Field, value Field, attached bool) error {
 	switch form.Consumption {
 	case "optional-attached-value":
@@ -768,6 +809,15 @@ func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, wo
 		if attached {
 			values = append(values, value)
 		} else if b.index < len(b.argv) && b.argv[b.index].Value == "" {
+			values = append(values, b.argv[b.index])
+			b.index++
+		}
+		b.record(form, spelling, word, values, "")
+	case "optional-attached-or-numeric":
+		values := Fields{}
+		if attached {
+			values = append(values, value)
+		} else if b.index < len(b.argv) && len(b.argv[b.index].Value) > 0 && b.argv[b.index].Value[0] >= '0' && b.argv[b.index].Value[0] <= '9' {
 			values = append(values, b.argv[b.index])
 			b.index++
 		}
@@ -815,7 +865,14 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 }
 
 func (b *argvBinding) record(form toolcontract.OptionForm, spelling string, word Field, values Fields, terminator string) {
-	b.bound.Items = append(b.bound.Items, BoundItem{Option: &BoundOption{Key: form.Spellings[0], Spelling: spelling, Scope: form.Scope, ValueRole: form.ValueRole, Values: values, Terminator: terminator, Span: word.Span}})
+	words := b.words
+	words.End = b.index
+	b.bound.Items = append(b.bound.Items, BoundItem{Words: words, Option: &BoundOption{Key: form.Spellings[0], Spelling: spelling, Scope: form.Scope, ValueRole: form.ValueRole, Values: values, Terminator: terminator, Span: word.Span}})
+}
+
+// operand records the word just taken.
+func (b *argvBinding) operand(word Field) {
+	b.bound.Items = append(b.bound.Items, BoundItem{Operand: &word, Words: WordSpan{First: b.index - 1, End: b.index}})
 }
 
 func (b *argvBinding) fail(code policycode.Code, word Field, expected string) error {

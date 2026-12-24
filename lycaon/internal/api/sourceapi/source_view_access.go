@@ -78,9 +78,8 @@ func (s *Views) requestedSourceView(w http.ResponseWriter, r *http.Request) (*so
 	s.ComparisonViews.refreshComparisonScreen(view)
 	view.touch()
 	s.sourceViewRegistry().presentations.Renew(func(p *sourcePresentation) bool { return p.read.id == view.id })
-	ctx, cancel := context.WithCancelCause(r.Context())
-	stop := context.AfterFunc(view.ctx, func() { cancel(pagedview.ErrExpired) }) //nolint:contextcheck // View expiry also cancels the request.
-	return view, r.WithContext(ctx), func() { stop(); cancel(context.Canceled); release() }, true
+	ctx, stop := untilViewEnds(r.Context(), view.ctx, pagedview.ErrExpired)
+	return view, r.WithContext(ctx), func() { stop(); release() }, true
 }
 
 // Every retained read rechecks the current project and session relationship.

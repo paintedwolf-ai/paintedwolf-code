@@ -67,7 +67,7 @@ func (a *attachmentRegistry) snapshot() []*attachmentRegistration {
 	return slices.Clone(a.registrations)
 }
 
-func allowsRootWatch(ctx context.Context, registrations []*attachmentRegistration, root string) bool {
+func attachedByAny(ctx context.Context, registrations []*attachmentRegistration, root string) bool {
 	if len(registrations) == 0 {
 		return true
 	}
@@ -82,6 +82,12 @@ func allowsRootWatch(ctx context.Context, registrations []*attachmentRegistratio
 // watched again only when one of them reports it attached.
 func SetAttachments(attached Attachments) func() {
 	return watcherLifetimes.attachments.set(attached)
+}
+
+// RootAttached reports whether a project attaches root. A process with no
+// registered authority treats every root as attached.
+func RootAttached(ctx context.Context, root string) bool {
+	return attachedByAny(ctx, watcherLifetimes.attachments.snapshot(), rootKey(root))
 }
 
 // EnsureAttachedRoot starts watching a root only while a project attaches it.
@@ -99,8 +105,15 @@ func (r *watcherRegistry) ReleaseRoot(root string) {
 	if r == nil {
 		return
 	}
-	if key := canonicalDir(root); key != "" {
-		r.attachments.markReleased(key)
+	// A retargeted symlink still holds the directory it was bound to, and late
+	// callers resolve the directory it names now.
+	r.mu.Lock()
+	bound := r.aliases[absClean(root)]
+	r.mu.Unlock()
+	for _, key := range []string{bound, rootKey(root)} {
+		if key != "" {
+			r.attachments.markReleased(key)
+		}
 	}
 	r.CloseRoot(root)
 }

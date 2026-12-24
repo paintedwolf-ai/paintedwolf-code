@@ -3130,6 +3130,54 @@
         }
       },
       "qualification": "normative contract definition; native runtime qualification in program_lsof_test.go"
+    },
+    {
+      "id": "fzf-filter-nul-records",
+      "program": "printf 'alpha.go\\0beta.go\\0' | fzf --read0 -f 'beta'",
+      "setup": {
+        "files": {},
+        "host_facts": {},
+        "helpers": {}
+      },
+      "expected": {
+        "stdout": "beta.go\n",
+        "stderr": "",
+        "status": 0,
+        "diagnostic": null,
+        "source_span": null,
+        "semantic_effects": [],
+        "receipts": {
+          "zero_program_effects": false,
+          "required_completed_operations": [],
+          "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
+        }
+      },
+      "qualification": "normative contract definition; native runtime qualification in fzf_test.go and command_indexed_pipeline_test.go"
+    },
+    {
+      "id": "readtags-concrete-tags-prefix",
+      "program": "readtags -t tags -p -ne - Search",
+      "setup": {
+        "files": {
+          "tags": "SearchSource\tsrc/search.go\t12;\"\tf\tline:12\nOtherSym\tsrc/other.go\t4;\"\tf\tline:4\n"
+        },
+        "host_facts": {},
+        "helpers": {}
+      },
+      "expected": {
+        "stdout": "SearchSource\tsrc/search.go\t12;\"\tf\tline:12\n",
+        "stderr": "",
+        "status": 0,
+        "diagnostic": null,
+        "source_span": null,
+        "semantic_effects": [],
+        "receipts": {
+          "zero_program_effects": false,
+          "required_completed_operations": [],
+          "effect_inventory": "semantic_effects lists mutations/launches; query/transform execution is represented by receipts, not inferred absent"
+        }
+      },
+      "qualification": "normative contract definition; native runtime qualification in readtags_test.go and readtags_project_test.go"
     }
   ]
 }

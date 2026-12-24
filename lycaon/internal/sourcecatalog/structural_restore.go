@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -89,8 +90,9 @@ func (s *indexStore) restoreStructure(ctx context.Context) (bool, []string) {
 }
 
 // verifyStructuralStamps stats every checkpointed directory and returns those
-// whose stamp moved, whose path is gone, or which never completed. A created or
-// deleted directory surfaces through its parent, whose stamp moved with it.
+// whose stamp moved, whose path is gone, or whose listing never completed or
+// settled. A created or deleted directory surfaces through its parent, whose
+// stamp moved with it.
 func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *structuralGeneration) ([]string, error) {
 	root, release, err := s.navigation.Acquire(ctx, s.root.Path)
 	if err != nil {
@@ -142,6 +144,9 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 				if !open {
 					return
 				}
+				if d := s.stores.Directories; d != nil && d.onVerifyStamp != nil {
+					d.onVerifyStamp(s.root.Path, directory.observation.Path)
+				}
 				if !structuralStampHolds(root, directory.observation) {
 					mu.Lock()
 					stale = append(stale, directory.observation.Path)
@@ -170,13 +175,12 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 	return stale, nil
 }
 
+// structuralStampHolds reports whether a recorded listing still describes its
+// directory.
 func structuralStampHolds(root *os.Root, observation DirectoryObservation) bool {
-	if !observation.Complete || observation.Failure != "" || !observation.Stamp.known() {
+	if !observation.Complete || observation.Failure != "" || !observation.Settled {
 		return false
 	}
 	info, err := root.Lstat(filepath.FromSlash(observation.Path))
-	if err != nil || !info.IsDir() {
-		return false
-	}
-	return directoryStampOf(info) == observation.Stamp
+	return err == nil && info.IsDir() && fspath.ObserveFile(info) == observation.Stamp
 }

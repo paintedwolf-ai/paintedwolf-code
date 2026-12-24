@@ -47,6 +47,20 @@ func (s *epochSequence) current(key string) Epoch {
 	return Epoch{BootID: epochBoot, Value: s.byDir[key]}
 }
 
+// trySnapshot reads key's generation without waiting on a publisher or
+// initializing the counter.
+func (s *epochSequence) trySnapshot(key string) (Epoch, bool) {
+	if key == "" || !s.mu.TryLock() {
+		return Epoch{}, false
+	}
+	defer s.mu.Unlock()
+	value := s.byDir[key]
+	if value == 0 {
+		return Epoch{}, false
+	}
+	return Epoch{BootID: epochBoot, Value: value}, true
+}
+
 // publicationAfter returns the completion channel of the publication carrying
 // the generation immediately after prior, or nil when none is in flight.
 func (s *epochSequence) publicationAfter(key string, prior Epoch) <-chan struct{} {
@@ -136,13 +150,14 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	if ev.ProjectDir == "" || ev.Kind == 0 {
 		return
 	}
-	dir := canonicalDir(ev.ProjectDir)
-	if dir == "" {
+	key := rootKey(ev.ProjectDir)
+	if key == "" {
 		return
 	}
+	dir := absClean(ev.ProjectDir)
 	ev.ProjectDir = dir
 	if ev.Kind == WorktreeChanged {
-		reported := normalizeWorktreeChanges(dir, ev.Paths, ev.Changes, ev.Source)
+		reported := normalizeWorktreeChanges(key, ev.Paths, ev.Changes, ev.Source)
 		if len(reported) > 0 {
 			ev.Source = ""
 		}
@@ -160,10 +175,9 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	pubStarted := time.Now()
 	pubSeq := publicationSeq.Add(1)
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
-		root := physicalDir(dir)
 		done := make(chan struct{})
-		epoch := b.epochs.begin(root, done)
-		defer b.epochs.finish(root, epoch, done)
+		epoch := b.epochs.begin(key, done)
+		defer b.epochs.finish(key, epoch, done)
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID

@@ -42,8 +42,15 @@ def pending_review(turn, call_id):
                 json_extract(payload_json,'$.approval_plan.presentation.location.secret_names'),
                 coalesce(json_extract(payload_json,'$.approval_plan.presentation.command'),
                          json_extract(args_json,'$.command')),
-                coalesce(json_extract(payload_json,'$.approval_plan.subject.targets[0].details.connect_ports'),
-                         json_extract(args_json,'$.capability_request.loopback_connect.ports'))
+                CASE WHEN json_extract(payload_json,'$.approval_plan.subject.kind')='local_port'
+                     AND json_array_length(payload_json,'$.approval_plan.subject.targets')=1
+                     AND json_extract(payload_json,'$.approval_plan.subject.targets[0].kind')='local_port'
+                     AND json_type(payload_json,'$.approval_plan.subject.targets[0].details.connect')='true'
+                     AND json_type(payload_json,'$.approval_plan.subject.targets[0].details.listen')='false'
+                     AND json_type(payload_json,'$.approval_plan.subject.targets[0].details.any_port') IS NULL
+                     AND json_type(payload_json,'$.approval_plan.subject.targets[0].details.port')='integer'
+                     THEN json_array(json_extract(payload_json,'$.approval_plan.subject.targets[0].details.port'))
+                END
             FROM checkpoints WHERE session_id=? AND status='pending' AND kind='tool_approval'
             LIMIT 2""", (turn.session_id,)).fetchall()
     if not found:
@@ -52,7 +59,14 @@ def pending_review(turn, call_id):
             not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", found[0][1]) or
             (call_id is not None and found[0][1] != call_id)):
         raise CaseFailed("pending checkpoint did not match the installed fixture operation")
-    return found[0]
+    row = found[0]
+    # Only a single connect-only LocalPort target represents this fixture's
+    # loopback request. Never infer the approved scope from the requested args.
+    if row[2] == "local_port" and row[6] is not None:
+        return (*row[:2], "loopback_connect", *row[3:])
+    if row[2] != "secret":
+        raise CaseFailed("pending checkpoint has an unexpected installed approval subject")
+    return row
 
 
 def choose_review(app, row, remote, command, decision):

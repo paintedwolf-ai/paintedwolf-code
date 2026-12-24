@@ -175,7 +175,7 @@ func (c *Catalog) buildRoot(
 ) (Snapshot, error) {
 	epoch := repochange.CurrentEpoch(root.Path)
 	ctx, release, err := admitMetadata(ctx, c.Trees.broker, backgroundwork.Request{
-		Key: projectID + ":" + root.ID + ":catalog", Epoch: epoch.Value, MaxWait: maxWait,
+		Key: rootWorkKey(projectID, root, "catalog"), Epoch: epoch.Value, MaxWait: maxWait,
 		// Each generation has one metadata lane.
 		Lane:     root.Path,
 		Priority: priority, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},

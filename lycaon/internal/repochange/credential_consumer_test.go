@@ -154,6 +154,7 @@ func newNonrecursiveTestWatcher(t *testing.T, reg *watcherRegistry, root string)
 	w := &worktreeWatcher{
 		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
 		root:        root,
+		key:         rootKey(root),
 		watcher:     fw,
 		budget:      reg.budget,
 		maxDirs:     reg.maxDirs,
@@ -172,7 +173,7 @@ func newNonrecursiveTestWatcher(t *testing.T, reg *watcherRegistry, root string)
 		w.setTruncated(1)
 	}
 	reg.mu.Lock()
-	reg.byDir[root] = w
+	reg.byDir[rootKey(root)] = w
 	reg.mu.Unlock()
 	t.Cleanup(func() { w.close() })
 	return w, fw
@@ -223,7 +224,7 @@ func TestCredentialConsumerSharedWatchSurvivesMarkerChangeAndReleasesOnUnregiste
 	var credMu sync.Mutex
 	var credPaths []string
 	stopCred := RegisterCredentialObserver(func(_ context.Context, ev Event) {
-		if canonicalDir(ev.ProjectDir) == canonicalDir(root) {
+		if rootKey(ev.ProjectDir) == rootKey(root) {
 			credMu.Lock()
 			credPaths = append(credPaths, ev.Paths...)
 			credMu.Unlock()
@@ -467,7 +468,7 @@ func TestCredentialConsumerRegistrationFenceIgnoresStaleUnregister(t *testing.T)
 	stale := w.cred.appliedGen + 1
 	w.mu.Unlock()
 	reg.mu.Lock()
-	reg.credRegGen[canonicalDir(root)] = stale + 1
+	reg.credRegGen[rootKey(root)] = stale + 1
 	reg.mu.Unlock()
 	w.applyCredentialRegistration(stale+1, true)
 	w.applyCredentialRegistration(stale, false)
@@ -807,7 +808,7 @@ func TestCredentialBoundaryEventStaysBoundToOwningDebouncerAcrossLifetimeReplace
 	root := t.TempDir()
 	envPath := filepath.Join(root, ".env")
 	testutil.FailErr(t, "write .env", os.WriteFile(envPath, []byte("TOKEN=old-lifetime-1111\n"), 0o600))
-	key := physicalDir(root)
+	key := rootKey(root)
 
 	// Use a test-local streamLifetimes so retiring lifetimes never affects the
 	// process-wide watcherLifetimes used by other repochange tests.

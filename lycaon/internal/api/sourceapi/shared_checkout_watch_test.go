@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -27,8 +26,9 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 		d.SourceInventory = inventory
 	})
 
-	sharedDir, err := filepath.EvalSymlinks(t.TempDir())
+	sharedDir, err := filepath.EvalSymlinks(fixtureTempDir(t, server))
 	testutil.FailErr(t, "resolve physical checkout path", err)
+	trackFixtureRoot(server, sharedDir)
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(sharedDir, "src"), 0o755))
 	testutil.FailErr(t, "write main.go", os.WriteFile(filepath.Join(sharedDir, "src/main.go"), []byte("package main\n"), 0o600))
 
@@ -148,7 +148,7 @@ func measureUnchangedSnapshotBaseline(t *testing.T, snapStore *sourcesnapshot.St
 		wantStatus = repochange.SettleQuiet
 		wantSurveys = 0
 	}
-	if gotStatus := repochange.SettleRootStatus(t.Context(), sharedDir, 5*time.Second); gotStatus != wantStatus {
+	if gotStatus := repochangetest.SettleRootStatus(t, sharedDir); gotStatus != wantStatus {
 		t.Fatalf("SettleRootStatus(sharedDir) = %v, want %v", gotStatus, wantStatus)
 	}
 	before := snapStore.Metrics()

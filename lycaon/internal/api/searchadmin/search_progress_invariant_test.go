@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -23,7 +26,9 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 		files[fmt.Sprintf("f%03d.go", i)] = "package p\nfunc Target() {}\n"
 	}
 	p := f.addProject(t, "bounded", "source", files)
-	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500})
+	// Keep the query on the resumable outlining path so background declaration
+	// index warming in the process catalog cannot race handler-owned progress.
+	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500, "include_dependencies": true})
 	server := httptest.NewServer(f.router)
 	defer server.Close()
 	first := requestSearchHTTP(t, server, body)
@@ -48,6 +53,25 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 	restarted := requestSearchHTTP(t, independent, body)
 	if len(restarted.Hits) >= len(files) || !hasSearchIssue(restarted, "symbol_pending") {
 		t.Fatalf("new handler inherited completed query state: hits=%d issues=%+v", len(restarted.Hits), restarted.Issues)
+	}
+
+	// Once the shared declaration inventory is warm, a query within its scope
+	// is complete in one request on a handler that holds no progress.
+	_, err := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
+		ProjectID: p.ID,
+		Root:      sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path},
+		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+	})
+	testutil.FailErr(t, "warm shared declaration inventory", err)
+	warmFresh := New(&httpio.Responder{}, Dependencies{Database: f.database, Projects: f.projects})
+	warmServer := httptest.NewServer(f.mount(warmFresh))
+	defer warmServer.Close()
+	narrow := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500})
+	warmResp := requestSearchHTTP(t, warmServer, narrow)
+	if len(warmResp.Hits) != len(files) || !warmResp.Exhaustive || hasSearchIssue(warmResp, "symbol_pending") {
+		t.Fatalf("warm fresh handler = hits=%d want=%d exhaustive=%v issues=%+v",
+			len(warmResp.Hits), len(files), warmResp.Exhaustive, warmResp.Issues)
 	}
 }
 
@@ -90,7 +114,7 @@ func TestSearchHTTPFederationStopsAtExplicitRetentionBound(t *testing.T) {
 	}
 	server := httptest.NewServer(f.router)
 	defer server.Close()
-	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": origin, "budget": "complete", "limit": 500})
+	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": origin, "budget": "complete", "limit": 500, "include_dependencies": true})
 	var result wire.SearchResponse
 	for attempt := range 16 {
 		result = requestSearchHTTP(t, server, body)
@@ -115,5 +139,13 @@ func TestSearchHTTPFederationStopsAtExplicitRetentionBound(t *testing.T) {
 	}
 	if terminal != 1 || result.Exhaustive {
 		t.Fatalf("overflow coverage=%+v exhaustive=%v", result.Issues, result.Exhaustive)
+	}
+}
+
+func TestSearchAdminFixturesStartUnwatched(t *testing.T) {
+	f := newSearchFixture(t)
+	p := f.addProject(t, "unwatched", "source", map[string]string{"f000.go": "package p\nfunc Target() {}\n"})
+	if cov := repochange.Coverage(p.Roots[0].Path); cov.Watching {
+		t.Fatalf("searchadmin fixture bound an unowned watcher: %+v", cov)
 	}
 }

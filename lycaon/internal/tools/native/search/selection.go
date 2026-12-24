@@ -45,6 +45,7 @@ type selection struct {
 }
 
 type rgGlob struct {
+	raw      string
 	exclude  bool
 	anchored bool
 	glob     *regexp.Regexp
@@ -88,8 +89,9 @@ func (s *selection) compileRg() error {
 	for _, glob := range s.inv.values("-g") {
 		g := rgGlob{exclude: strings.HasPrefix(glob, "!")}
 		glob = strings.TrimPrefix(glob, "!")
+		g.raw = strings.TrimPrefix(glob, "/")
 		g.anchored = strings.Contains(strings.TrimSuffix(glob, "/"), "/")
-		g.glob = s.compile(strings.TrimPrefix(glob, "/"), pattern.Filenames|pattern.GlobLeadingDot)
+		g.glob = s.compile(g.raw, pattern.Filenames|pattern.GlobLeadingDot)
 		s.globs = append(s.globs, g)
 	}
 	var err error

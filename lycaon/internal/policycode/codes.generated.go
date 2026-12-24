@@ -82,6 +82,9 @@ var (
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseStateUnverified              = Code{"COMMAND_DATABASE_STATE_UNVERIFIED", api.ToolResultUiVisibilityNormal}
+	CommandDatabaseStopped                      = Code{"COMMAND_DATABASE_STOPPED", api.ToolResultUiVisibilityBenign}
 	CommandDuplicateRunning                     = Code{"COMMAND_DUPLICATE_RUNNING", api.ToolResultUiVisibilityBenign}
 	CommandEffectNotAllowed                     = Code{"COMMAND_EFFECT_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
 	CommandExecDenied                           = Code{"COMMAND_EXEC_DENIED", api.ToolResultUiVisibilityBenign}
@@ -96,6 +99,7 @@ var (
 	CommandNotFound                             = Code{"COMMAND_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	CommandOperandInvalid                       = Code{"COMMAND_OPERAND_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandOperationNotAllowed                  = Code{"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
+	CommandOptionFileChanged                    = Code{"COMMAND_OPTION_FILE_CHANGED", api.ToolResultUiVisibilityBenign}
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
 	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
@@ -191,6 +195,18 @@ var (
 	FindInvalidType                             = Code{"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
+	FzfAuthorityRevoked                         = Code{"FZF_AUTHORITY_REVOKED", api.ToolResultUiVisibilityBenign}
+	FzfClipboardRefused                         = Code{"FZF_CLIPBOARD_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfEffectRefused                            = Code{"FZF_EFFECT_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfExecRefused                              = Code{"FZF_EXEC_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfFileBudgetExceeded                       = Code{"FZF_FILE_BUDGET_EXCEEDED", api.ToolResultUiVisibilityBenign}
+	FzfHistoryRefused                           = Code{"FZF_HISTORY_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfListenRefused                            = Code{"FZF_LISTEN_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfOptsFileRefused                          = Code{"FZF_OPTS_FILE_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfPopupRefused                             = Code{"FZF_POPUP_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfTerminalRequired                         = Code{"FZF_TERMINAL_REQUIRED", api.ToolResultUiVisibilityBenign}
+	FzfWalkerLimit                              = Code{"FZF_WALKER_LIMIT", api.ToolResultUiVisibilityBenign}
+	FzfWalkerRefused                            = Code{"FZF_WALKER_REFUSED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}
 	GitCommitBulkDenied                         = Code{"GIT_COMMIT_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	GitCommitNoSessionAuthorship                = Code{"GIT_COMMIT_NO_SESSION_AUTHORSHIP", api.ToolResultUiVisibilityBenign}

@@ -70,9 +70,17 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 	if p == nil || s.background == nil {
 		return
 	}
+	// Watch.Stop cancels the pass and Watch.Wait joins it, so it cannot open a
+	// root watch after the watch stops.
+	ctx, finish, err := s.watchWork.Begin(context.WithoutCancel(parent))
+	if err != nil {
+		return
+	}
 	inventory := s.SourceInventory
 	req := sourceInventoryRequest(p)
-	s.background.Go(parent, func(ctx context.Context) {
+	// The task group's own context outlives the watch, so the pass keeps ctx.
+	s.background.Go(ctx, func(context.Context) {
+		defer finish()
 		if !s.projectGenerationCurrent(ctx, p) {
 			return
 		}
