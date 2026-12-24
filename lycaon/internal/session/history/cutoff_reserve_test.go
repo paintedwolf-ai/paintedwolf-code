@@ -572,7 +572,7 @@ func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *t
 		}
 	}
 	viewTail := func(snap store.HistorySnapshot) ([]api.Message, bool, error) {
-		rows, advanced, _, err := projectViewTail(ctx, &svc.cutoffs, svc.cutoffKey(ctx, sess, cfg, snap.View), snap, cfg)
+		rows, advanced, _, err := projectViewTail(ctx, sess.ID, &svc.cutoffs, svc.cutoffKey(ctx, sess, cfg, snap.View), snap, cfg)
 		return rows, advanced, err
 	}
 	hasNotice := func(rows []api.Message) bool {
