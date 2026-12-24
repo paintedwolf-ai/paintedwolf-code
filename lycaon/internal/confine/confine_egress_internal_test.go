@@ -175,7 +175,7 @@ func TestActionLeaseBindsOnceAndDrainsOnClose(t *testing.T) {
 	if EgressBound(c) {
 		t.Fatal("closed lease remained live")
 	}
-	if again := lease.Close(t.Context()); len(again) != 1 {
+	if again := lease.Close(t.Context()); !slices.Equal(again, got) {
 		t.Fatalf("idempotent close lost observations: %+v", again)
 	}
 }
