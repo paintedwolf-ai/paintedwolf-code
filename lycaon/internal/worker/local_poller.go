@@ -169,9 +169,11 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	// Delivery has its own goroutine, so a slow one does not hold back claims.
 	var delivering sync.WaitGroup
 	defer delivering.Wait()
-	if source, ok := p.Queue.(OutcomeWakeSource); ok {
-		deliverCtx, committed := ctx, source.OutcomeWake()
-		delivering.Go(func() { p.Outcomes.deliverCommitted(deliverCtx, committed) })
+	var wakes QueueWakes
+	if source, ok := p.Queue.(WakeSource); ok {
+		wakes = source.Wakes()
+		deliverCtx := ctx
+		delivering.Go(func() { p.Outcomes.deliverCommitted(deliverCtx, wakes.Outcomes) })
 	}
 	p.claimAvailable(ctx)
 	interval := p.MaintenanceInterval
@@ -186,17 +188,13 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	// An idle round runs queue maintenance and one claim attempt: nine reads
 	// and the wait-lease expiry.
 	tick.DeclareStatements(9)
-	var runnable <-chan struct{}
-	if source, ok := p.Queue.(RunnableWakeSource); ok {
-		runnable = source.RunnableWake()
-	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			p.inflight.Wait()
 			return ctx.Err()
-		case <-runnable:
+		case <-wakes.Runnable:
 			p.claimAvailable(ctx)
 		case <-p.capacityWake:
 			p.claimAvailable(ctx)

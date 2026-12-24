@@ -133,6 +133,20 @@ func (c *Coordinator) ListInterruptedRecords(workerID string) ([]InterruptedWork
 	return listInterruptedRecords(c, workerID)
 }
 
+// InterruptedRecordOfView returns the record of the work moved out of one of a worker's views, or nil.
+func (c *Coordinator) InterruptedRecordOfView(workerID, viewID string) (*InterruptedWorkingRecord, error) {
+	records, err := listInterruptedRecords(c, workerID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range records {
+		if records[i].ViewID == viewID {
+			return &records[i], nil
+		}
+	}
+	return nil, nil
+}
+
 func listInterruptedRecords(c *Coordinator, workerID string) ([]InterruptedWorkingRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
