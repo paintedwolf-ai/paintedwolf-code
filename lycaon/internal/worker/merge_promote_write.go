@@ -198,7 +198,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	in.claim.stop()
 	commitCtx, cancel := promoteCleanupContext(ctx)
 	err := s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, PromotionCommit{
-		Plan: plan, Recorder: s.SourceLedger, Documents: in.facts.documentWriter(),
+		Plan: plan, Recorder: s.Sources.Ledger, Documents: in.facts.documentWriter(),
 		Records: in.facts.records, Changes: in.facts.changes, ChildStatuses: in.childStatuses,
 		Carried: in.carried,
 	})

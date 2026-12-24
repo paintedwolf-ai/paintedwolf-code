@@ -192,15 +192,15 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 
 	merge := &MergeService{
 		Queue: queue.reads, Branches: queue.Branches,
-		Store:        queueServices.Promotions,
-		Projects:     projects,
-		Workspace:    mgr,
-		Reject:       rejectFmt,
-		Names:        records,
-		Sessions:     queue.reads,
-		SourceLedger: ledger,
-		DataDir:      dataDir,
-		Lanes:        lanes,
+		Store:     queueServices.Promotions,
+		Projects:  projects,
+		Workspace: mgr,
+		Reject:    rejectFmt,
+		Names:     records,
+		Sessions:  queue.reads,
+		Sources:   PromotionSources{Ledger: ledger},
+		DataDir:   dataDir,
+		Lanes:     lanes,
 	}
 
 	msgStore := sessionstore.NewSQL(sqlDB)

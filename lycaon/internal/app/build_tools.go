@@ -277,7 +277,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
-		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
+		Sources: worker.PromotionSources{Ledger: b.storage.SourceLedger, History: b.storage.SourceLedger.Walk},
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
 		Reports: worker.ChangeReportDeps{
 			SourceRuns: b.sessions.Manager.Verification.WorkerSourceRuns,
