@@ -10,6 +10,7 @@ import sys
 import zipfile
 
 from ci_policy import github
+from verification_history import package_seconds
 from verification_results import GO_EXECUTED_ACTIONS
 
 ARTIFACT = "nightly-timings"
@@ -100,8 +101,9 @@ def vitest_durations(root):
     return files
 
 
-def package_timings(root, sharded):
-    """Keep planner weights separate from per-binary costs, including repeated runs of a package."""
+def package_timings(root, sharded, race):
+    """Keep planner weights separate from per-binary costs, including repeated runs of a package. Race shards
+    are cut by wall time, because a race stage does not divide its workers by package."""
     packages, costs = {}, []
     for events in sorted((root / "verification").glob("*/stage-*-events.jsonl")):
         for line in events.read_text().splitlines():
@@ -115,7 +117,7 @@ def package_timings(root, sharded):
             if not isinstance(name, str) or not valid_seconds(elapsed, allow_zero=True):
                 continue
             if sharded:
-                packages[name] = packages.get(name, 0) + elapsed
+                packages[name] = packages.get(name, 0) + (elapsed if race else package_seconds(event))
             if "cpu" in event:
                 costs.append({"package": name, "seconds": elapsed, **event["cpu"],
                               "filesystems": event.get("filesystems", {})})
@@ -124,7 +126,7 @@ def package_timings(root, sharded):
 
 def record(root, run):
     """Write lane, stage, package and test durations beside the job's receipts."""
-    packages, costs = package_timings(root, run["shard"])
+    packages, costs = package_timings(root, run["shard"], run["lane"] in race_lanes())
     job_start = run.get('job_started_at')
     complete = valid_seconds(job_start, allow_zero=True) and job_start <= run['started_at']
     start = job_start if complete else run['started_at']

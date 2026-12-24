@@ -5,7 +5,7 @@ import json
 import random
 import unittest
 
-from verification_history import record_package_durations
+from verification_history import package_seconds, record_package_durations
 from verification_lifecycle.package_workers import allocate, package_workers
 from verification_plan import execution_environment, expand, request, stage_key
 from verification_resources import bounded_environment, go_stage_environment
@@ -49,6 +49,18 @@ class PackageWorkerTests(unittest.TestCase):
                 self.assertGreater(overrides[p], grant // min(grant, count))
             self.assertGreaterEqual(slots, 2)
             self.assertGreaterEqual(width, 1)
+
+    def test_a_width_does_not_undo_itself_when_the_package_is_measured_with_it(self):
+        for grant in range(2, 25):
+            for count in (2, 6, 40, 140):
+                for longest in (10, 60, 300, 4000):
+                    with self.subTest(grant=grant, count=count, longest=longest):
+                        work = {str(i): longest if i == 0 else 20 for i in range(count)}
+                        slots, default, overrides = package_workers(grant, list(work), work)
+                        measured = {p: package_seconds({"elapsed": seconds / overrides.get(p, default),
+                                                        "cpu": {"user_seconds": seconds * .75, "system_seconds": seconds * .25}})
+                                    for p, seconds in work.items()}
+                        self.assertEqual(package_workers(grant, list(work), measured), (slots, default, overrides))
 
     def test_explicit_limits_and_race_stages_retain_their_existing_bounds(self):
         packages = ["a", "b", "c"]
