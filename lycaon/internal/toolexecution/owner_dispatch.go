@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -75,6 +76,7 @@ func (e *Executor) prepareOwnerDispatch(ctx context.Context, qualifiedName, prof
 	}
 	tc.Execution.ProcessReview = e.Process.processReviewer(qualifiedName, canonicalArgs, *tc)
 	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(qualifiedName, canonicalArgs, *tc)
+	ctx = sandbox.WithLeftOutFiles(ctx, e.Boundary.leftOutFiles(ctx, qualifiedName, canonicalArgs, *tc))
 	if e.Rejections.blockPlane != nil {
 		for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler} {
 			var err error

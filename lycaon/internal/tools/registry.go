@@ -486,6 +486,9 @@ type InvocationEffects struct {
 	RetainGitTransport func(context.Context, confine.GitTransportObservation) error
 	// GrepStops receives multi-file grep inputs stopped on a record budget.
 	GrepStops *GrepStops
+	// LeftOut receives the files that path rules kept out of searches and
+	// listings. A program's children share the program's.
+	LeftOut *LeftOutRecord
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter

@@ -71,32 +71,11 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		})
 	}
 	confReq := e.actionConfineRequest(ctx, tc)
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			NativeInputs:       tc.Invocation.NativeInputs,
-			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
-			Tool:               "command",
-			EntryTool:          tc.Invocation.EntryTool,
-			Args:               args,
-			Files:              []string{path},
-			ResolvedFiles:      []string{fspath.CanonicalPath(path)},
-			Places:             []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(path)}},
-			NativePathTargets:  []hitl.NativePathTarget{{Path: path}},
-			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
-			ActionID:           tc.EffectActionID(),
-		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			Folders:            tools.ProjectFolders(tc),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
-		},
-		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
-	}
+	action := callAction("command", args, tc, confReq)
+	action.Invocation.Files = []string{path}
+	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(path)}
+	action.Invocation.Places = []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(path)}}
+	action.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path}}
 	action.Presentation.Command = args["command"].(string)
 	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 	if err != nil {

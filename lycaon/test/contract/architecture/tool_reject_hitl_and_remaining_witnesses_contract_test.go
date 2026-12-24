@@ -24,6 +24,10 @@ type batch6StubApprovalGate struct {
 	result *hitl.ApprovalResult
 }
 
+func (batch6StubApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return nil
+}
+
 func (g batch6StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return g.result, nil
 }

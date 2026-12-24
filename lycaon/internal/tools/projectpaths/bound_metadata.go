@@ -146,8 +146,12 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 	return child, nil
 }
 
-// VisibleChild applies the namespace's recovery exclusions.
+// VisibleChild applies the namespace's recovery exclusions and leaves out what a
+// person's path rules hold.
 func (d *BoundDir) VisibleChild(name string) bool {
+	if d.dir.leftOut != nil && d.dir.leftOut.Leave(d.dir.Resolved.Abs+string(filepath.Separator)+name) {
+		return false
+	}
 	if strings.Contains(d.dir.Resolved.Abs, settingsoverlay.DirName()) || name == settingsoverlay.DirName() || name == settingsoverlay.RecoveryDirName {
 		child := d.dir.Resolved.Abs + string(filepath.Separator) + name
 		return !settingsoverlay.HasRecoverySegment(child) && !settingsoverlay.IsRecoveryOnlyDir(child)

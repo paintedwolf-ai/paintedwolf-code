@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -274,6 +275,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 	if source.prefix {
 		args = append(args, g.pathspec...)
 	}
+	leftOut := sandbox.LeftOutFilesFrom(g.ctx)
 	var files []grepFile
 	err := gitexec.RunRecords(g.ctx, g.root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(raw []byte) error {
 		meta, name, ok := strings.Cut(string(raw), "\t")
@@ -291,7 +293,7 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 		} else {
 			oid = fields[2]
 		}
-		if mode == "160000" {
+		if mode == "160000" || leftOut != nil && leftOut.Leave(filepath.Join(g.root, filepath.FromSlash(name))) {
 			return nil
 		}
 		files = append(files, grepFile{path: name, oid: oid})

@@ -255,6 +255,11 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	if op == sandbox.PathOpRead && settingsoverlay.IsRecoveryOnlyDir(abs) {
 		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
 	}
+	if op == sandbox.PathOpRead {
+		if err := leftOut(ctx, modelPath, abs); err != nil {
+			return Resolved{}, err
+		}
+	}
 	if b != nil {
 		switch op {
 		case sandbox.PathOpRead:
@@ -277,6 +282,20 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		ScopeRel:    scopeRel,
 		Root:        root,
 	}, nil
+}
+
+// leftOut reports a file that a path rule holds as absent. A file the call named
+// has its answer by now, so only one that a search reached is held.
+func leftOut(ctx context.Context, path, abs string) error {
+	files := sandbox.LeftOutFilesFrom(ctx)
+	if files == nil || !files.Holds(abs) {
+		return nil
+	}
+	// A tool also looks for files that may not be there; those are not left out.
+	if _, err := os.Lstat(abs); err == nil {
+		files.Leave(abs)
+	}
+	return &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
 }
 
 func actionRootPaths(tctx tools.ToolContext) []string {

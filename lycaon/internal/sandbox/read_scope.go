@@ -18,8 +18,14 @@ type ReadFilter func(relSlash string, isDir bool) bool
 // CompiledReadScope is one immutable authorization projection. Key identifies
 // its effective policy for caches that must not mix differently scoped views.
 type CompiledReadScope struct {
+	// Filter is what a search or listing asks. It leaves out what Held holds
+	// and records it for the call's result.
 	Filter ReadFilter
 	Key    string
+	// Profile is the profile's own scope, and Held the files a person's path
+	// rules hold; a stored listing keeps the two apart. Held is nil without rules.
+	Profile ReadFilter
+	Held    func(relSlash string) bool
 }
 
 // CompileReadFilter builds one root-scoped inventory predicate.
@@ -44,7 +50,7 @@ func (b *Boundary) CompileReadFilter(ctx context.Context, projectDir, profileID 
 // identity from the pinned effective profile and boundary configuration.
 func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID string) (CompiledReadScope, error) {
 	if b == nil {
-		return CompiledReadScope{Key: "unrestricted"}, nil
+		return CompiledReadScope{Key: "unrestricted"}.leaveOut(ctx, projectDir), nil
 	}
 	if strings.TrimSpace(projectDir) == "" && b.cfg.ProjectRootRequired {
 		return CompiledReadScope{}, fmt.Errorf("project root is required")
@@ -73,7 +79,7 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 		}
 		return isDir && directoryMayContainReadMatch(globs, relSlash)
 	}
-	return CompiledReadScope{Filter: filter, Key: readScopeKey(profileID, globs, b.cfg)}, nil
+	return CompiledReadScope{Filter: filter, Profile: filter, Key: readScopeKey(profileID, globs, b.cfg)}.leaveOut(ctx, projectDir), nil
 }
 
 func readScopeKey(profileID string, globs []string, cfg Config) string {

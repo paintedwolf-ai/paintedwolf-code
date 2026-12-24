@@ -73,6 +73,9 @@ func (r *ApprovalResult) Gate() api.ApprovalGate {
 // ApprovalGate evaluates whether an action requires human approval.
 type ApprovalGate interface {
 	Evaluate(ctx context.Context, action ProposedAction) (*ApprovalResult, error)
+	// ReadHolds tells a search or listing which files to leave out; nil leaves
+	// out none.
+	ReadHolds(ctx context.Context, action ProposedAction) *ReadHolds
 	// GrantOffers returns reusable choices for the gated action.
 	GrantOffers(action ProposedAction, result *ApprovalResult) []ApprovalGrantOffer
 	// AbsorbedGrantOffers omits the time rung already supplied by the card.
