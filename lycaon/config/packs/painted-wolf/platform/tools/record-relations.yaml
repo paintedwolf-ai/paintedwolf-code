@@ -424,6 +424,7 @@ relations:
       revision_scope: project
       revision_inputs:
         - { store: main, table: workflow_review_assignments, contract: transactional }
+        - { store: main, table: workflow_review_subjects, contract: transactional }
         - { store: main, table: workflow_runs, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
       keys:

@@ -3,10 +3,10 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -388,13 +388,19 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		}
 		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = mark.Epoch, mark.OldestRetainedSeq, mark.LatestSeq
 	}
+	args := watchArgs(req.Params)
 	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
 		after, owed := sub.OccurrencesToRead(snap.OccurrenceEpoch)
-		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence, after, owed)); err != nil {
+		owedJSON, err := json.Marshal(owed)
+		if err != nil {
 			return snap, err
 		}
+		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence)); err != nil {
+			return snap, err
+		}
+		args = append(args, after, string(owedJSON), int64(queryengine.OccurrencePageSize))
 	}
-	columns, rows, err := reader.query(prepared, watchArgs(req.Params)...)
+	columns, rows, err := reader.query(prepared, args...)
 	if err != nil {
 		return snap, err
 	}
@@ -418,19 +424,12 @@ func watchArgs(params []sqlshape.ParamValue) []any {
 }
 
 // occurrencePage limits an occurrence statement to its owed rows and the next
-// ones after a sequence number, in order.
-func occurrencePage(statement, sequence string, after int64, owed []int64) string {
+// ones after a sequence number, in order. The number, the owed ones as JSON and
+// the size of a page bind after the statement's own parameters.
+func occurrencePage(statement, sequence string) string {
 	column := quoteSQLIdent(sequence)
-	wanted := fmt.Sprintf("%s > %d", column, after)
-	if len(owed) > 0 {
-		numbers := make([]string, len(owed))
-		for i, seq := range owed {
-			numbers[i] = strconv.FormatInt(seq, 10)
-		}
-		wanted += " OR " + column + " IN (" + strings.Join(numbers, ", ") + ")"
-	}
-	statement = strings.TrimRight(statement, "; \t\r\n")
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) WHERE %s ORDER BY %s LIMIT %d", statement, wanted, column, queryengine.OccurrencePageSize)
+	return "SELECT * FROM (\n" + strings.TrimRight(statement, "; \t\r\n") + "\n) WHERE " + column +
+		" > ? OR " + column + " IN (SELECT value FROM json_each(?)) ORDER BY " + column + " LIMIT ?"
 }
 
 // watchRows types result rows. Provenance and persistence are facts of the

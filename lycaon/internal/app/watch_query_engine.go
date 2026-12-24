@@ -184,7 +184,7 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 		out.Role = sess.AgentType
 	}
 	if sess.WorkspaceRootID != "" {
-		out.WorkspaceID = sess.WorkspaceRootID
+		out.RootID = sess.WorkspaceRootID
 	}
 
 	// 2. Live project: roots + root incarnation (RootsGeneration).
@@ -232,7 +232,7 @@ func (b *serveBuilder) resolveLiveWatchRouteForBase(ctx context.Context, base qu
 		sess.OwnerPersonID,
 		out.OwnerID,
 		out.Role,
-		out.WorkspaceID,
+		out.RootID,
 		sess.WorkspacePath,
 		screenGen,
 		rootFingerprintParts,
@@ -328,7 +328,7 @@ func routeFromToolContext(tc tools.ToolContext) queryengine.RouteContext {
 		OwnerID:               ownerID,
 		Role:                  tc.ProfileID(),
 		VisibilityFingerprint: computeLiveVisibilityFingerprint(tc.Identity.ProjectID, tc.Identity.SessionID, "", ownerID, tc.ProfileID(), tc.Source.ActiveRootID, tc.ActiveRootPath(), "", rootParts, nil),
-		WorkspaceID:           tc.Source.ActiveRootID,
+		RootID:                tc.Source.ActiveRootID,
 	}
 }
 

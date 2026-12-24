@@ -23,6 +23,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -171,9 +172,11 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	exec(`INSERT INTO findings (session_id, agent, summary, ref, created_at) VALUES (?1, 'explorer', 'shared', 'a.go', ?2)`, sess.ID, at)
 
 	testdbseed.InsertSessionWorkflowRun(t, app.DB, "watched-run", sess.ID, "running")
-	exec(`INSERT INTO workflow_review_subjects (id, run_id, phase, revision, subject_json) VALUES ('watched-subject', 'watched-run', 'test-phase', 'revision', '{}')`)
+	workflow, phase := reviewedPhase(t)
+	exec(`UPDATE workflow_runs SET workflow_id = ?1, workflow_version = ?2, current_phase = ?3 WHERE id = 'watched-run'`, workflow.ID, workflow.Version, phase)
+	exec(`INSERT INTO workflow_review_subjects (id, run_id, phase, revision, subject_json) VALUES ('watched-subject', 'watched-run', ?1, 'revision', '{}')`, phase)
 	exec(`INSERT INTO workflow_review_assignments (id, run_id, subject_id, phase, work_id, agent, binding_json)
-		VALUES ('watched-assignment', 'watched-run', 'watched-subject', 'test-phase', 'review/skeptic', 'skeptic', '{"id":"watched-assignment","run_id":"watched-run","phase":"test-phase","work_id":"review/skeptic","agent":"skeptic"}')`)
+		VALUES ('watched-assignment', 'watched-run', 'watched-subject', ?1, 'review/skeptic', 'skeptic', json_object('id', 'watched-assignment', 'run_id', 'watched-run', 'phase', ?1, 'work_id', 'review/skeptic', 'agent', 'skeptic'))`, phase)
 
 	scans := scan.NewSQLStore(app.DB)
 	testutil.FailErr(t, "request scan", scans.Runs.Insert(t.Context(), wire.CodeScan{
@@ -187,4 +190,20 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 		Fingerprints: wire.SecurityFindingFingerprints{Primary: "finding-1"},
 	}}})
 	testutil.FailErr(t, "complete scan", err)
+}
+
+// reviewedPhase returns a shipped workflow and its first phase with a review.
+func reviewedPhase(t *testing.T) (workflowdef.Manifest, string) {
+	t.Helper()
+	registry, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load workflows", err)
+	for _, workflow := range registry.List() {
+		for _, phase := range workflow.PhaseDefs {
+			if phase.ReviewLoop != nil {
+				return workflow, phase.ID
+			}
+		}
+	}
+	t.Fatal("no shipped workflow reviews")
+	return workflowdef.Manifest{}, ""
 }

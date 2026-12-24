@@ -59,7 +59,7 @@ type PreviewResult struct {
 	FixedKinds        map[string][]string      `json:"fixed_kinds,omitempty"`
 	KnownKeys         map[string]bool          `json:"known_keys,omitempty"`
 	SinceOptions      []sqlshape.Since         `json:"since_options,omitempty"`
-	WorkspaceID       string                   `json:"workspace_id,omitempty"`
+	RootID            string                   `json:"root_id,omitempty"`
 	BaselineID        string                   `json:"baseline_id,omitempty"`
 	IncludedResults   []string                 `json:"included_results,omitempty"`
 	Inputs            []sqlshape.RevisionInput `json:"inputs,omitempty"`
@@ -285,7 +285,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		Complete:         snap.Complete,
 		IncompleteReason: snap.IncompleteReason,
 		FixedKinds:       analysis.FixedKinds,
-		WorkspaceID:      route.WorkspaceID,
+		RootID:           route.RootID,
 		BaselineID:       route.BaselineID,
 		IncludedResults:  route.IncludedResults,
 		Inputs:           analysis.RevisionInputs,
@@ -601,7 +601,7 @@ func (e *Engine) collectAgain(sessionID string) {
 // SignalHostAdvance signals one durable advance of a table in the host store.
 func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 	e.SignalAdvance(AdvanceEvent{
-		Kind:           AdvanceKind(row.AdvanceKind),
+		Kind:           AdvanceData,
 		Store:          StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
 		Revision:       row.Revision,
 		CausalWatchIDs: row.CausalWatchIDs,

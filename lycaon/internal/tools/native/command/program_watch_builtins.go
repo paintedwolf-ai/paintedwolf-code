@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -388,10 +390,23 @@ func analyzeReqFromParsed(parsed queryengine.ParsedBuiltin, dest string) sqlshap
 // one that cannot be watched, so it has a code of its own.
 func refusedQuery(cmd string, ref *sqlshape.Refusal) (toolcontract.ProducerResult, error) {
 	code := policycode.WatchQueryUnwatchable
-	if ref.Reason == sqlshape.RefusalBudget || ref.Reason == sqlshape.RefusalUnsettledInputs {
+	if slices.Contains([]sqlshape.RefusalReason{sqlshape.RefusalBudget, sqlshape.RefusalUnsettledInputs, sqlshape.RefusalRecordsUnavailable}, ref.Reason) {
 		code = policycode.WatchQueryEvaluationFailed
 	}
 	return refusedResult(code), watchRefusalRejection(code, cmd, ref)
+}
+
+// queryFailure refuses a query that the host failed to answer. Nothing is
+// watched then, and a program that failed without a word would not say so.
+func queryFailure(ctx context.Context, cmd string, err error) (toolcontract.ProducerResult, error) {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		return refusedResult(reject.Code), err
+	}
+	if ctx.Err() != nil {
+		return ownerFailure(err), err
+	}
+	slog.WarnContext(ctx, "watch query failed", "command", cmd, "error", err)
+	return refusedQuery(cmd, &sqlshape.Refusal{Reason: sqlshape.RefusalRecordsUnavailable})
 }
 
 func watchRefusalRejection(code policycode.Code, cmd string, ref *sqlshape.Refusal) error {
@@ -497,7 +512,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			if parsed.Preview {
 				prev, err := port.Preview(ctx, parsed)
 				if err != nil {
-					return ownerFailure(err), err
+					return queryFailure(ctx, "wait", err)
 				}
 				if !prev.Admitted && prev.Refusal != nil {
 					return refusedQuery("wait", prev.Refusal)
@@ -516,10 +531,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 				return refusedQuery("wait", wRef)
 			}
 			if err != nil {
-				if reject := toolrejection.AsToolReject(err); reject != nil {
-					return refusedResult(reject.Code), err
-				}
-				return ownerFailure(err), err
+				return queryFailure(ctx, "wait", err)
 			}
 			if res.Capped {
 				return waitCapped(streams)
@@ -641,7 +653,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 		if parsed.Preview {
 			prev, err := port.Preview(ctx, parsed)
 			if err != nil {
-				return ownerFailure(err), err
+				return queryFailure(ctx, "subscribe", err)
 			}
 			if !prev.Admitted && prev.Refusal != nil {
 				return refusedQuery("subscribe", prev.Refusal)
@@ -660,7 +672,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 			return refusedQuery("subscribe", sRef)
 		}
 		if err != nil {
-			return ownerFailure(err), err
+			return queryFailure(ctx, "subscribe", err)
 		}
 		if _, err := fmt.Fprintf(nonNilWriter(streams.Output), "%s\n%s\n", res.Handle, res.WaitCommand); err != nil {
 			return readFailure(err), err

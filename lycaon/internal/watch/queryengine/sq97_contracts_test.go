@@ -103,7 +103,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 		OwnerID:               "owner-1",
 		Role:                  "coordinator",
 		VisibilityFingerprint: "vis-1",
-		WorkspaceID:           "ws-alpha",
+		RootID:                "ws-alpha",
 		BaselineID:            "base-42",
 		IncludedResults:       []string{"scan-a", "scan-b"},
 		CatalogVersion:        7,
@@ -169,7 +169,7 @@ func TestSQ97RoundTripRouteStandingIncludedResultsAndCollisionFreeRecurringResta
 	if !sub2.Standing || !sub2.Request.Standing {
 		t.Fatalf("expected Standing=true on sub and Request, got sub=%v req=%v", sub2.Standing, sub2.Request.Standing)
 	}
-	if sub2.Route.WorkspaceID != "ws-alpha" || sub2.Route.BaselineID != "base-42" || len(sub2.Route.IncludedResults) != 2 || sub2.Route.IncludedResults[0] != "scan-a" || sub2.Route.IncludedResults[1] != "scan-b" {
+	if sub2.Route.RootID != "ws-alpha" || sub2.Route.BaselineID != "base-42" || len(sub2.Route.IncludedResults) != 2 || sub2.Route.IncludedResults[0] != "scan-a" || sub2.Route.IncludedResults[1] != "scan-b" {
 		t.Fatalf("route did not round-trip completely: %+v", sub2.Route)
 	}
 

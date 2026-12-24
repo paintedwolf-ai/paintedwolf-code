@@ -6967,7 +6967,6 @@ CREATE TABLE IF NOT EXISTS watch_wake_work (
     store TEXT NOT NULL CHECK (store != ''),
     table_name TEXT NOT NULL CHECK (table_name != ''),
     revision INTEGER NOT NULL CHECK (revision >= 1),
-    advance_kind TEXT NOT NULL DEFAULT 'data' CHECK (advance_kind IN ('data', 'visibility', 'catalog')),
     causal_watch_ids_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(causal_watch_ids_json)),
     created_at TEXT NOT NULL
 ) STRICT;
@@ -6983,24 +6982,33 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     owner_id TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
-    workspace_id TEXT NOT NULL DEFAULT '',
+    root_id TEXT NOT NULL DEFAULT '',
     baseline_id TEXT NOT NULL DEFAULT '',
     included_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(included_results_json)),
     catalog_version INTEGER NOT NULL DEFAULT 0 CHECK (catalog_version >= 0),
     sql_text TEXT NOT NULL CHECK (sql_text != ''),
     normalized_sql TEXT NOT NULL CHECK (normalized_sql != ''),
     database_operand TEXT NOT NULL DEFAULT '',
-    mode TEXT NOT NULL CHECK (mode IN ('satisfied', 'change', 'occurrence')),
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/sqlshape.Mode
+        'satisfied', 'change', 'occurrence'
+    )),
     params_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(params_json)),
     attached_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(attached_json)),
     on_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(on_json)),
     keys_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(keys_json)),
     since TEXT NOT NULL DEFAULT '',
     repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0, 1)),
-    delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN ('collect', 'wake')),
+    delivery_mode TEXT NOT NULL DEFAULT 'wake' CHECK (delivery_mode IN (
+        -- values:internal/watch/queryengine.DeliveryMode
+        'collect', 'wake'
+    )),
     expires_at TEXT NOT NULL DEFAULT '',
     standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
-    state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'terminal')),
+    state TEXT NOT NULL CHECK (state IN (
+        -- values:internal/watch/queryengine.SubscriptionState
+        'reconciling', 'waiting_for_completeness', 'armed', 'terminal'
+    )),
     paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
     -- Set when a turn was held back because the session has too much unread.
     held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),

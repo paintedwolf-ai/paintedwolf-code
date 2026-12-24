@@ -425,7 +425,7 @@ func querySubscriptions(ctx context.Context, q interface {
 }, where string, args ...any) ([]*Subscription, error) {
 	rows, err := q.QueryContext(ctx, `
 SELECT watch_id, handle, invocation_id,
-       project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, included_results_json, catalog_version,
+       project_id, session_id, owner_id, role, visibility_fingerprint, root_id, baseline_id, included_results_json, catalog_version,
        sql_text, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
        repeat, delivery_mode, expires_at, standing, state, terminal_reason,
        position_json, complete, armed, multiset_json, keyed_json, result_digest,
@@ -510,7 +510,7 @@ func insertSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subscription) er
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO watch_query_subscriptions (
     watch_id, handle, invocation_id,
-    project_id, session_id, owner_id, role, visibility_fingerprint, workspace_id, baseline_id, included_results_json, catalog_version,
+    project_id, session_id, owner_id, role, visibility_fingerprint, root_id, baseline_id, included_results_json, catalog_version,
     sql_text, normalized_sql, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
     repeat, delivery_mode, expires_at, standing, state, terminal_reason,
     position_json, complete, armed, multiset_json, keyed_json, result_digest,
@@ -526,7 +526,7 @@ INSERT INTO watch_query_subscriptions (
     ?38, ?39, ?40, ?41, ?42, ?43
 )`,
 		sub.WatchID, sub.Handle, sub.InvocationID,
-		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.WorkspaceID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion,
+		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion,
 		sub.Request.SQL, f.normalized, sub.Request.Database, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
 		boolToInt(sub.Repeat), deliveryMode, f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
@@ -546,7 +546,7 @@ func updateNonTerminalSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subsc
 	res, err := tx.ExecContext(ctx, `
 UPDATE watch_query_subscriptions SET
     visibility_fingerprint = ?1,
-    workspace_id = ?2,
+    root_id = ?2,
     baseline_id = ?3,
     included_results_json = ?4,
     catalog_version = ?5,
@@ -569,7 +569,7 @@ UPDATE watch_query_subscriptions SET
     last_boot_id = ?22,
     updated_at = ?23
 WHERE watch_id = ?24 AND state != 'terminal'`,
-		sub.Route.VisibilityFingerprint, sub.Route.WorkspaceID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion, string(sub.State), string(sub.Terminal),
+		sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, sub.CatalogVersion, string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.ResultDigest[:]),
 		sub.OccurrenceEpoch, sub.ExaminedThrough, sub.DeliveredThrough, f.pendingJSON,
 		sub.ConsecutiveSQLFailures, sub.ContentionRetryIdx, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,

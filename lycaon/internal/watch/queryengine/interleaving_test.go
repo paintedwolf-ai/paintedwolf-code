@@ -173,9 +173,9 @@ func (e steppedEvaluator) Read(context.Context) (PositionVector, OccurrenceWater
 
 func (steppedEvaluator) Close() error { return nil }
 
-func (e steppedEvaluator) Evaluate(_ context.Context, _ RouteContext, sub *Subscription) (EvalSnapshot, error) {
+func (e steppedEvaluator) Evaluate(_ context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error) {
 	e.j.at("read the revision")
-	snap := EvalSnapshot{Columns: []string{"id"}, Complete: !e.j.incomplete, Position: e.j.position(), WallClock: e.j.clock.Now()}
+	snap := EvalSnapshot{VisibilityFingerprint: route.VisibilityFingerprint, Columns: []string{"id"}, Complete: !e.j.incomplete, Position: e.j.position(), WallClock: e.j.clock.Now()}
 	after, owed := sub.OccurrencesToRead("epoch")
 	latest := int64(e.j.rows)
 	e.j.at("read the rows")
@@ -205,6 +205,9 @@ func (e steppedEvaluator) Evaluate(_ context.Context, _ RouteContext, sub *Subsc
 
 func (e steppedEvaluator) ValidateBasis(_ context.Context, _ RouteContext, snap EvalSnapshot) (bool, error) {
 	e.j.at("validate")
+	if snap.VisibilityFingerprint != e.j.route().VisibilityFingerprint {
+		return false, nil
+	}
 	return snap.OnlyLaterRows || snap.Position.AtLeast(e.j.position()), nil
 }
 

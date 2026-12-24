@@ -153,6 +153,9 @@ const (
 	// RefusalUnsettledInputs refuses a registration whose sources changed during
 	// every read of its first answer.
 	RefusalUnsettledInputs RefusalReason = "unsettled_inputs"
+	// RefusalRecordsUnavailable refuses a query whose records the host cannot
+	// read now.
+	RefusalRecordsUnavailable RefusalReason = "records_unavailable"
 )
 
 // refusalPrecedence orders overlapping refusals, first match wins.
@@ -186,6 +189,7 @@ var refusalPrecedence = []RefusalReason{
 	RefusalTransitionKey,
 	RefusalBudget,
 	RefusalUnsettledInputs,
+	RefusalRecordsUnavailable,
 }
 
 // RefusalRank returns the precedence rank of r (lower wins).

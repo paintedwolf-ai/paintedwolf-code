@@ -69,9 +69,13 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 		testutil.FailErr(t, program, err)
 		t.Logf("%s: %s", program, raw)
 		var result struct {
+			Status int    `json:"status"`
 			Stdout string `json:"stdout"`
 		}
 		testutil.FailErr(t, "decode "+raw, json.Unmarshal([]byte(raw), &result))
+		if result.Status != 0 {
+			t.Fatalf("%s ended with status %d", program, result.Status)
+		}
 		return strings.TrimSpace(result.Stdout)
 	}
 

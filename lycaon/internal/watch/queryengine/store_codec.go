@@ -202,7 +202,7 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	var expiresRaw, anchorRaw string
 	dest := []any{
 		&sub.WatchID, &sub.Handle, &sub.InvocationID,
-		&sub.Route.ProjectID, &sub.Route.SessionID, &sub.Route.OwnerID, &sub.Route.Role, &sub.Route.VisibilityFingerprint, &sub.Route.WorkspaceID, &sub.Route.BaselineID, &includedRaw, &sub.CatalogVersion,
+		&sub.Route.ProjectID, &sub.Route.SessionID, &sub.Route.OwnerID, &sub.Route.Role, &sub.Route.VisibilityFingerprint, &sub.Route.RootID, &sub.Route.BaselineID, &includedRaw, &sub.CatalogVersion,
 		&sub.Request.SQL, &sub.Request.Database, &modeStr, &paramsRaw, &attachedRaw, &onRaw, &keysRaw, &sinceStr,
 		&repeatInt, &sub.DeliveryMode, &expiresRaw, &standingInt, &stateStr, &termStr,
 		&posRaw, &completeInt, &armedInt, &msRaw, &keyedRaw, &digestHex,

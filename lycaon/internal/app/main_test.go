@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gittestsetup"
 	"github.com/lycaon/lycaon/internal/scan/scanworker"
 )
 
@@ -19,5 +20,6 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
+	gittestsetup.Enable()
 	os.Exit(m.Run())
 }

@@ -43,7 +43,6 @@ type WakeWorkRow struct {
 	Store          string
 	Table          string
 	Revision       int64
-	AdvanceKind    string
 	CausalWatchIDs []string
 	CreatedAt      string
 }
@@ -231,8 +230,8 @@ ON CONFLICT(table_name) DO UPDATE SET revision = revision + 1, updated_at = excl
 		_ = rows.Close()
 
 		_, err = c.inner.ExecContext(ctx, `
-INSERT INTO watch_wake_work (store, table_name, revision, advance_kind, causal_watch_ids_json, created_at)
-VALUES (?1, ?2, ?3, 'data', ?4, ?5)`,
+INSERT INTO watch_wake_work (store, table_name, revision, causal_watch_ids_json, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5)`,
 			[]driver.NamedValue{
 				{Ordinal: 1, Value: c.revTracker.storeName},
 				{Ordinal: 2, Value: tbl},
@@ -282,7 +281,7 @@ func DrainWakeWork(ctx context.Context, tx *sql.Tx, limit int) ([]WakeWorkRow, e
 		limit = 512
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, store, table_name, revision, advance_kind, causal_watch_ids_json, created_at
+SELECT id, store, table_name, revision, causal_watch_ids_json, created_at
 FROM watch_wake_work
 ORDER BY id ASC
 LIMIT ?`, limit)
@@ -296,7 +295,7 @@ LIMIT ?`, limit)
 	for rows.Next() {
 		var r WakeWorkRow
 		var causalRaw string
-		if err := rows.Scan(&r.ID, &r.Store, &r.Table, &r.Revision, &r.AdvanceKind, &causalRaw, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Store, &r.Table, &r.Revision, &causalRaw, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		if causalRaw != "" && causalRaw != "[]" {

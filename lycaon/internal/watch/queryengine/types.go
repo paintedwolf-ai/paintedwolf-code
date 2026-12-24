@@ -241,7 +241,7 @@ type RouteContext struct {
 	OwnerID               string
 	Role                  string
 	VisibilityFingerprint string
-	WorkspaceID           string
+	RootID                string
 	BaselineID            string
 	IncludedResults       []string
 	CatalogVersion        int64
