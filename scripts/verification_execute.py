@@ -12,7 +12,7 @@ import subprocess
 import time
 import threading
 
-from ci_policy.timings import valid_seconds
+from ci_policy.timings import measured_packages, valid_seconds
 
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
@@ -41,13 +41,6 @@ def measured_durations(environment=os.environ):
     """Package seconds the hosted plan measured; every shard of one run reads the same values."""
     path = environment.get("PW_GO_TIMINGS")
     return json.loads(Path(path).read_text()) if path else {}
-
-
-def measured_packages(packages, durations):
-    """Finite nonnegative numeric observations for selected packages; missing or invalid values are unmeasured."""
-    observations = durations if isinstance(durations, dict) else {}
-    return {package: observations[package] for package in packages
-            if package in observations and valid_seconds(observations[package], allow_zero=True)}
 
 
 def package_order(packages, durations, *, sharded=False):
@@ -404,6 +397,10 @@ class Executor:
                     if self._terminated_signal is not None or self.stopping.is_set():
                         cancelled = True
                     else:
+                        if "PW_TEST_PACKAGE_STARTS" in env or "PW_TEST_NESTED_PACKAGE_STARTS" in env:
+                            stage_origin = time.monotonic()
+                            env["PW_TEST_STAGE_STARTED_MONOTONIC"] = repr(stage_origin)
+                            reservation.entry["started_monotonic"] = stage_origin
                         child = subprocess.Popen(command, stdout=output, stderr=error_output,
                                                  cwd=cwd, env=env, **options)
                         reservation.entry["child_pid"] = child.pid
@@ -599,20 +596,25 @@ class Executor:
         raw = self.directory / (stage_id + "-go.json")
         events = self.directory / (stage_id + "-events.jsonl")
         go_stage = None
+        planned = None
+        measured_names = None
         if first["kind"] == "go":
             # This host's history takes precedence over hosted measurements.
             durations = measured_packages(packages, {**self.measured, **package_durations(self.queue, key)})
             flags = [*first["options"], *first["flags"]]
             go_stage = packages, durations, go_flags(os.environ, flags).race, flags
-            command = digest_command(first, package_order(packages, durations, sharded=bool(os.environ.get("PW_GO_SHARD"))))
+            planned = package_order(packages, durations, sharded=bool(os.environ.get("PW_GO_SHARD")))
+            measured_names = sorted(durations)
+            command = digest_command(first, planned)
         else:
             command = task_command(first)
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
                             "PW_TEST_STAGE_PROGRESS", "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
-                            "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
-                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
+                            "PW_TEST_PACKAGE_STARTS", "PW_TEST_STAGE_STARTED_MONOTONIC",
+                            "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
+                            "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None
@@ -669,6 +671,8 @@ class Executor:
                "needs": [(request, index, stage, needed) for request, stage, needed, index in peers]}
         if first["kind"] == "go":
             job["failures"] = {}
+            job["planned_packages"] = planned
+            job["measured_packages"] = measured_names
         if continuation_path is not None:
             job["continuation_path"] = continuation_path
         if prior is not None:
@@ -730,6 +734,8 @@ class Executor:
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
             result["workers"] = job["reservation"].entry["admitted_workers"]
+            if "started_monotonic" in job["reservation"].entry:
+                result["started_monotonic"] = job["reservation"].entry["started_monotonic"]
             if "cache_lock_wait" in job["reservation"].entry:
                 result["cache_lock_wait"] = job["reservation"].entry["cache_lock_wait"]
         for request, index, _, _ in job["needs"]:
@@ -799,6 +805,10 @@ class Executor:
                       f"{len(scans)} packages", flush=True)
             record_package_durations(self.queue, key, outcomes)
             result["packages"] = packages
+            if "planned_packages" in job:
+                result["planned_packages"] = job["planned_packages"]
+            if "measured_packages" in job:
+                result["measured_packages"] = job["measured_packages"]
             result["child_scan_seconds"] = round(sum(scans), 3)
         self.history = read_history(self.queue)
         self.stages.append(result)

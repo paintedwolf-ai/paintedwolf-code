@@ -161,6 +161,51 @@ class VerificationReportTests(unittest.TestCase):
             self.assertLess(text.index("`example/pkg12`"), text.index("`example/pkg11`"))
             self.assertLess(text.index("`example/pkg11`"), text.index("`example/pkg03`"))
 
+    def test_report_renders_package_launch_summary_and_unavailable_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "ci").mkdir(parents=True)
+            (root / "verification").mkdir(parents=True)
+            (root / "ci" / "run.json").write_text(json.dumps({
+                "lane": "behavior", "targets": ["test:full"],
+                "started_at": 100.0, "finished_at": 160.0, "status": "passed",
+            }))
+            (root / "ci" / "timings.json").write_text(json.dumps({
+                "launch": {
+                    "selected": 10, "measured": 7, "unmeasured": 3, "launched": 10,
+                    "largest": {
+                        "package": "example/slow", "seconds": 42.5, "measured": False,
+                        "planned_rank": 1, "observed_rank": 4, "start_offset": 2.125,
+                    },
+                },
+            }))
+            summary = root / "summary.md"
+            source = {"sha": "a" * 40, "tree": "b" * 40}
+            with patch.object(ci, "artifact_root", return_value=root), patch.object(ci, "source", return_value=source), \
+                    patch.dict(ci.os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+                ci.report("success")
+            text = summary.read_text()
+            self.assertIn("#### Package launch", text)
+            self.assertIn("10 selected, 7 measured, 3 unmeasured, 10 launched.", text)
+            self.assertIn("| `example/slow` | 1 | 4 | 2.125s | 42.500s |", text)
+            # Missing stream and offset render as unavailable, never 0 or 0.000s.
+            (root / "ci" / "timings.json").write_text(json.dumps({
+                "launch": {
+                    "selected": 10, "measured": 7, "unmeasured": 3, "launched": None,
+                    "largest": {
+                        "package": "example/slow", "seconds": 42.5, "measured": False,
+                        "planned_rank": 1, "observed_rank": None, "start_offset": None,
+                    },
+                },
+            }))
+            summary.unlink()
+            with patch.object(ci, "artifact_root", return_value=root), patch.object(ci, "source", return_value=source), \
+                    patch.dict(ci.os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+                ci.report("success")
+            text = summary.read_text()
+            self.assertIn("launch stream unavailable.", text)
+            self.assertIn("| `example/slow` | 1 | unavailable | unavailable | 42.500s |", text)
+
     def test_oversized_single_line_excerpt_is_bounded_with_balanced_fences(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
