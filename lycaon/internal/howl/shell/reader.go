@@ -25,6 +25,8 @@ type Reader struct {
 	s      *session
 	ctx    context.Context
 	active *Cursor
+	// unlisted holds the closed session's corrections.
+	unlisted []UnlistedValue
 }
 
 // MaxStatements bounds every invocation, including changes to attached peers.
@@ -87,6 +89,14 @@ func (r *Reader) Untrusted() bool {
 		return false
 	}
 	return r.s.result.Untrusted || r.s.copyState.Untrusted()
+}
+
+// UnlistedValues returns what Result.UnlistedValues reports, once the reader is
+// closed and no statement can add to it.
+func (r *Reader) UnlistedValues() []UnlistedValue {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unlisted
 }
 
 // StageHostRequest validates and stages a host-owned request in this
@@ -206,6 +216,7 @@ func (r *Reader) Close() error {
 		}
 		r.active = nil
 	}
+	r.unlisted = r.s.result.UnlistedValues
 	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
 	if err != nil {

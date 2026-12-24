@@ -30,6 +30,7 @@ type workspaceSession struct {
 	cursor                 *shell.Cursor
 	usage                  WorkspaceUsage
 	partialCursor          *shell.Cursor
+	unlisted               []shell.UnlistedValue
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
@@ -79,6 +80,7 @@ func (s *workspaceSession) closeReader() error {
 		return nil
 	}
 	err := s.reader.Close()
+	s.unlisted = append(s.unlisted, s.reader.UnlistedValues()...)
 	if err != nil {
 		s.failed = true
 	}

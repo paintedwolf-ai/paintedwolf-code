@@ -665,6 +665,12 @@ host_facts:
  - name: paintedwolf.database_relation
    type: string
    diagnostic: true
+ - name: paintedwolf.database_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_allowed_values
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_replay
    type: bool
    diagnostic: true

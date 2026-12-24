@@ -386,6 +386,15 @@ func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResul
 	gc.PutRejectData(policycode.CommandDatabaseLimitedFiles.String(), raised.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details)
 }
 
+// ObserveUnlistedValue publishes the closed column whose compared value left a
+// records query without rows to post-tool policy.
+func ObserveUnlistedValue(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.RecordsValueUnknown) {
+		return
+	}
+	gc.PutRejectData(policycode.RecordsValueUnknown.String(), raised.FeedbackFor(policycode.RecordsValueUnknown).Details)
+}
+
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and
 // its details to post-tool policy.
 func ObserveHTTPRequestWebPage(gc *oar.GuardContext, raised guidance.ToolResultFacts) {

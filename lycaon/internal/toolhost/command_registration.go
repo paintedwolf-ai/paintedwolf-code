@@ -168,6 +168,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	recordPythonOutsidePaths(tc.Effects.Out, resp, pythonUsableFolderVars(layout))
+	recordUnlistedValues(tc.Effects.Out, resp.UnlistedValues)
 	terminalReject, stopCode := resolvePythonTerminalReject(resp, tc, boundary)
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)
@@ -299,6 +300,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	recordPythonOutsidePaths(cmdReq.ToolCtx.Effects.Out, resp, pythonUsableFolderVars(layout))
+	recordUnlistedValues(cmdReq.ToolCtx.Effects.Out, resp.UnlistedValues)
 	out := command.PythonExecutionResponse{
 		ExitCode:  resp.ExitCode,
 		Stdout:    resp.Stdout,

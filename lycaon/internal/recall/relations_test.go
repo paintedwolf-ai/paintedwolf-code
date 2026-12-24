@@ -385,7 +385,7 @@ func TestMessagesMatchHistory(t *testing.T) {
 		t.Fatalf("messages %d, history %d, gaps %v", len(rows), len(index), gaps)
 	}
 	for i, row := range rows {
-		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || row.Role != index[i].Role || row.SourceSeq != index[i].Seq {
+		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || string(row.Role) != index[i].Role || row.SourceSeq != index[i].Seq {
 			t.Errorf("message %d = %+v, history %+v", i, row, index[i])
 		}
 		if text := history(recall.HistoryRequest{MessageID: row.MessageId}); len(text) != 1 || text[0].Content != row.Body {
