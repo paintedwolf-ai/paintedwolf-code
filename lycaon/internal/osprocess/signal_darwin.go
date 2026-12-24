@@ -4,34 +4,23 @@ package osprocess
 
 import "syscall"
 
-// Signal delivers sig to inc only if the kernel confirms that inc.PID still
-// has start timestamp inc.Start. macOS has no unprivileged pidfd equivalent,
-// so checking StartTime immediately before kill narrows the race window to a
-// single syscall pair and refuses delivery once the process has been reaped or
-// replaced.
+// Signal delivers sig to inc only if the kernel confirms that inc.PID still has
+// start timestamp inc.Start. It answers os.ErrProcessDone only when inc has
+// provably ended. macOS has no unprivileged pidfd equivalent, so the identity is
+// read immediately before kill, which narrows the race to one pair of calls.
 func Signal(inc Incarnation, sig syscall.Signal) error {
-	if inc.PID <= 0 || inc.Start <= 0 {
-		return syscall.ESRCH
+	if err := inc.refusal(inc.Phase()); err != nil {
+		return err
 	}
-	start, ok := StartTime(inc.PID)
-	if !ok || start != inc.Start {
-		return syscall.ESRCH
-	}
-	return syscall.Kill(inc.PID, sig)
+	return delivery(syscall.Kill(inc.PID, sig))
 }
 
-// SignalGroup delivers sig to the process group led by leader only if the
-// kernel confirms immediately before kill that leader.PID still has start
-// timestamp leader.Start. macOS has no unprivileged pidfd equivalent, so the
-// start-time check narrows the window to a single syscall pair and refuses
-// group delivery once the leader has been reaped or replaced.
+// SignalGroup delivers sig to the process group led by leader under the same
+// conditions as Signal. Once the leader is reaped or replaced, callers must
+// signal surviving members individually.
 func SignalGroup(leader Incarnation, sig syscall.Signal) error {
-	if leader.PID <= 0 || leader.Start <= 0 {
-		return syscall.ESRCH
+	if err := leader.refusal(leader.Phase()); err != nil {
+		return err
 	}
-	start, ok := StartTime(leader.PID)
-	if !ok || start != leader.Start {
-		return syscall.ESRCH
-	}
-	return syscall.Kill(-leader.PID, sig)
+	return delivery(syscall.Kill(-leader.PID, sig))
 }

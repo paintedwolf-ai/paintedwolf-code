@@ -451,13 +451,13 @@ func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 	signalProcess, signalGroup := g.ops.signalProcess, g.ops.signalGroup
 	g.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if !accept.Load() {
-			return syscall.ESRCH
+			return osprocess.ErrUnidentified
 		}
 		return signalProcess(inc, sig)
 	}
 	g.ops.signalGroup = func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if !accept.Load() {
-			return syscall.ESRCH
+			return osprocess.ErrUnidentified
 		}
 		return signalGroup(inc, sig)
 	}
@@ -470,7 +470,7 @@ func refusedTermination(_ *testing.T, s *ptySession, g *unixGuard) func() {
 
 // failedLookup refuses every signal and every incarnation lookup.
 func failedLookup(_ *testing.T, _ *ptySession, g *unixGuard) func() {
-	refuse := func(osprocess.Incarnation, syscall.Signal) error { return syscall.ESRCH }
+	refuse := func(osprocess.Incarnation, syscall.Signal) error { return osprocess.ErrUnidentified }
 	g.ops.signalProcess = refuse
 	g.ops.signalGroup = refuse
 	g.ops.incarnationOf = func(int) (osprocess.Incarnation, bool) { return osprocess.Incarnation{}, false }

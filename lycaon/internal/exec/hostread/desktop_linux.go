@@ -52,14 +52,7 @@ func read(ctx context.Context, program string) ([]byte, int, error) {
 	var identity osprocess.Incarnation
 	command.Cancel = func() error {
 		<-identityReady
-		if identity.PID == 0 {
-			return os.ErrProcessDone
-		}
-		err := osprocess.SignalGroup(identity, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
+		return osprocess.SignalGroup(identity, syscall.SIGKILL)
 	}
 	command.WaitDelay = 250 * time.Millisecond
 	output := &boundedOutput{}

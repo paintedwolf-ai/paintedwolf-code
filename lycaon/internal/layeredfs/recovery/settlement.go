@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/osprocess"
+	"os"
 	"slices"
 	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 const (
@@ -164,7 +165,7 @@ func (RecordedProcessController) SettleProcesses(ctx context.Context, workerID, 
 // killRecordedProcess signals only the recorded incarnation, so a reused PID is never killed.
 func killRecordedProcess(process adapter.ProcessIdentity) error {
 	err := osprocess.Signal(osprocess.Incarnation{PID: process.PID, Start: process.Started}, syscall.SIGKILL)
-	if errors.Is(err, syscall.ESRCH) {
+	if errors.Is(err, os.ErrProcessDone) {
 		return nil
 	}
 	return err
