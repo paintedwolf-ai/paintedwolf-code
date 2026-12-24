@@ -152,7 +152,7 @@ func TestTheApplicationAnswersForAFinishedWorker(t *testing.T) {
 	records := openAppRecords(t, readers, nil)
 	// The same query with a result it takes from promotion_order.
 	for _, from := range []string{
-		"result_preview('" + paths[0].OverlayId + "')", "result_preview('[\"" + paths[0].OverlayId + "\"]', 1)",
+		"result_preview('" + paths[0].OverlayId + "')", "result_preview(json_array('" + paths[0].OverlayId + "'), 1)",
 		"promotion_order AS o CROSS JOIN result_preview(o.overlay_id) AS p",
 	} {
 		got := queryRecords(t, records, "SELECT path, change_kind, status, lands FROM "+from)

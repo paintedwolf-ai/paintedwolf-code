@@ -110,7 +110,7 @@ func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeAppl
 				renewed, err := s.Store.RenewMergeApply(hbCtx, claim.jobID, claim.token)
 				if err != nil || !renewed {
 					slog.WarnContext(hbCtx, "merge apply lease renewal lost", "job_id", claim.jobID, "err", err)
-					claim.cancel(ErrMergeApplyLeaseLost)
+					claim.cancel(worker.ErrMergeApplyLeaseLost)
 					return
 				}
 			}
