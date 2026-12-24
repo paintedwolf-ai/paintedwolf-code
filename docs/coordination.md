@@ -6,7 +6,7 @@ A worker is a durable named collaborator whose rounds each settle an immutable r
 
 **See also:** [Worker result contract](worker-result-contract.md) · [Architecture](architecture.md) · [Session](session.md) · [Tools](tools.md) · [Grounding](grounding.md)
 
-**Machine truth:** `coordinator-flow.yaml` and `coordinator-surfaces.yaml` in `lycaon/config/packs/painted-wolf/platform/host/`, compiled by `lycaon/internal/coordinator/surface/` · tool schemas and rejection codes in the same pack · `lycaon/internal/worker`, `workerrecords`, `workerplan`, `spawn` and `sourceworkspace`
+**Machine truth:** `coordinator-flow.yaml` and `coordinator-surfaces.yaml` in `lycaon/config/packs/painted-wolf/platform/host/`, compiled by `lycaon/internal/coordinator/surface/` · tool schemas and rejection codes in the same pack · `lycaon/internal/worker`, `resultlanding`, `workerrecords`, `workerplan`, `spawn` and `sourceworkspace`
 
 ---
 
