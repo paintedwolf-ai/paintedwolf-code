@@ -217,7 +217,7 @@ func TestScanStatusHasNoCountsWithoutResults(t *testing.T) {
 		{"pass_id = 'pass-active'", "", true},
 		{"pass_id = 'pass-unstarted'", "", true},
 		{"pass_id = 'pass-failed'", "", false},
-		{"pass_id = 'pass-pruned'", "", false},
+		{"pass_id = 'pass-pruned'", "", true},
 		{"pass_id = 'pass-done'", "1", false},
 		{"latest_attempt = 1", "", true},
 	} {

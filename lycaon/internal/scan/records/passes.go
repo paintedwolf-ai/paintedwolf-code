@@ -188,6 +188,9 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: missing})
 		}
 		counts, known := openCounts(scans)
+		if req.Reads("open_count") {
+			gaps = append(gaps, scanGap(recordrelations.ReasonNotRetained, pass.PassID, scans, countsUnchecked)...)
+		}
 		for _, level := range closedSeverities {
 			sev := string(level)
 			row := recordrelations.ScanStatusRow{
