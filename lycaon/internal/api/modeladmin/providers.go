@@ -41,7 +41,19 @@ func New(service *llm.Service, projects project.Registry, events events.ReplayHu
 	return &Handler{service: service, projects: projects, events: events, responses: responses}
 }
 
+// followProviders answers the request itself while the providers file cannot be read.
+func (s *Handler) followProviders(w http.ResponseWriter, r *http.Request) bool {
+	if err := s.service.Registry.Follow(r.Context()); err != nil {
+		s.responses.InternalError(w, r, err)
+		return false
+	}
+	return true
+}
+
 func (s *Handler) ListProviders(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	providers := s.service.Registry.ListCached(r.Context())
 	if providers == nil {
 		providers = []wire.ProviderMeta{}
@@ -50,6 +62,9 @@ func (s *Handler) ListProviders(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Handler) ListModelRuleWarnings(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, wire.ModelRuleWarningListResponse{ModelRuleWarnings: s.service.Catalog.ModelRuleWarnings()})
 }
 
@@ -85,6 +100,9 @@ func (f providerFields) sent(key string) bool {
 
 // CreateProvider adds a provider instance under a client-chosen id.
 func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	var raw map[string]json.RawMessage
 	var req wire.CreateProviderRequest
 	if err := httpio.DecodeJSONWithRaw(w, r, &req, &raw); err != nil {
@@ -115,6 +133,9 @@ func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
 
 // UpdateProvider merges the sent fields into an existing provider instance.
 func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	id := chi.URLParam(r, "provider_id")
 	existing, ok := s.service.Catalog.Get(id)
 	if !ok {
@@ -304,6 +325,9 @@ func (s *Handler) providerSecretScreenTrust(entry llm.ProviderEntry, existing ll
 }
 
 func (s *Handler) DeleteProvider(w http.ResponseWriter, r *http.Request) {
+	if !s.followProviders(w, r) {
+		return
+	}
 	id := chi.URLParam(r, "provider_id")
 	projects, err := s.projects.List(r.Context())
 	if err != nil {

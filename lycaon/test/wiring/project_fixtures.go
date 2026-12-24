@@ -40,6 +40,6 @@ func PtrKind(k wire.CheckpointKind) *wire.CheckpointKind {
 
 type FixedVerifyConfig string
 
-func (config FixedVerifyConfig) VerifyTestCommand(string) string {
-	return string(config)
+func (config FixedVerifyConfig) VerifyTestCommand(string) (string, error) {
+	return string(config), nil
 }

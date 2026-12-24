@@ -294,11 +294,11 @@ func completedWriteToolResult(toolCallID, content string) wire.Message {
 // The live loop starts only after this fixture has prepared its workflow.
 type implementLifecycleLimits struct{ enabled atomic.Bool }
 
-func (l *implementLifecycleLimits) SessionLimits(string) settings.SessionLimits {
+func (l *implementLifecycleLimits) SessionLimits(string) (settings.SessionLimits, error) {
 	limits := settings.DefaultSessionLimits()
 	enabled := l.enabled.Load()
 	limits.CoordinatorLoop = &enabled
-	return limits
+	return limits, nil
 }
 
 // Two worker outcomes delivered through the drain each reach the coordinator

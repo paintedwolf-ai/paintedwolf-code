@@ -50,8 +50,8 @@ func (c *countingRevisionVerification) WorkflowGateState(context.Context, *api.S
 	return false, false, false, false
 }
 
-func (c *countingRevisionVerification) SourceVerifyCommand(context.Context, string) string {
-	return ""
+func (c *countingRevisionVerification) SourceVerifyCommand(context.Context, string) (string, error) {
+	return "", nil
 }
 
 func (c *countingRevisionVerification) Revision(context.Context, string) (string, string) {

@@ -409,7 +409,8 @@ func TestProjectOverlayLoadedFromDiskIsIndexedForProviderDeletion(t *testing.T) 
 	canonicalProjectDir, err := filepath.EvalSymlinks(projectDir)
 	testutil.FailErr(t, "canonicalize project path", err)
 	wantScope := "project " + canonicalProjectDir
-	scopes := store.ProviderReferenceScopes("project-provider")
+	scopes, err := store.ProviderReferenceScopes("project-provider", []string{projectDir})
+	testutil.FailErr(t, "read provider references", err)
 	if len(scopes) != 1 || scopes[0] != wantScope {
 		t.Fatalf("reference scopes = %v, want [%q]", scopes, wantScope)
 	}
@@ -446,7 +447,7 @@ func TestProjectPolicyReloadsDiskChanges(t *testing.T) {
 	if policyHasContent(mustPolicyOverlay(t, store, SettingsScopeProject, projectDir)) {
 		t.Fatal("removed project policy remained cached")
 	}
-	if scopes := store.ProviderReferenceScopes("second"); len(scopes) != 0 {
+	if scopes, err := store.ProviderReferenceScopes("second", []string{projectDir}); err != nil || len(scopes) != 0 {
 		t.Fatalf("removed project references = %v", scopes)
 	}
 }

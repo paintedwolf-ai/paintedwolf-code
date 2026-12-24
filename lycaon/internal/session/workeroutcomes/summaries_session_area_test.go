@@ -31,8 +31,8 @@ func (stubSummaryResources) DisposeRuntime(context.Context, string) error { retu
 type stubSummaryVerification struct{}
 
 func (stubSummaryVerification) Revision(context.Context, string) (string, string) { return "", "" }
-func (stubSummaryVerification) SourceVerifyCommand(context.Context, string) string {
-	return ""
+func (stubSummaryVerification) SourceVerifyCommand(context.Context, string) (string, error) {
+	return "", nil
 }
 func (stubSummaryVerification) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
 	return nil, nil

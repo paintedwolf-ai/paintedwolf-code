@@ -272,6 +272,9 @@ func (r *registryCore) IsConfigured(id string) bool {
 
 // Get returns a typed configuration error for an unavailable provider.
 func (r *Registry) Get(id string) (modelcall.Provider, error) {
+	if err := r.Follow(context.Background()); err != nil {
+		return nil, err
+	}
 	snapshot := r.snapshot.Load()
 	if snapshot == nil {
 		return nil, &failure.ProviderNotConfiguredError{ProviderID: id}

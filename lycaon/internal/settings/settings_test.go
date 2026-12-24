@@ -49,14 +49,14 @@ func TestApprovalStorePostureAndMerge(t *testing.T) {
 	if store.Posture() != gate.PostureStrict {
 		t.Fatalf("posture after PutGlobal = %q, want strict", store.Posture())
 	}
-	if store.EgressPosture() != confine.PostureAsk {
-		t.Fatalf("strict egress = %v, want ask", store.EgressPosture())
+	if settings.EgressPostureFor(store.Posture()) != confine.PostureAsk {
+		t.Fatalf("strict egress = %v, want ask", settings.EgressPostureFor(store.Posture()))
 	}
 	if err := store.UpdateGlobal(testutil.SetTo(settings.ApprovalConfig{Posture: gate.PostureLight})); err != nil {
 		testutil.FailErr(t, "store.PutGlobal light failed", err)
 	}
-	if store.EgressPosture() != confine.PostureObserve {
-		t.Fatalf("light egress = %v, want observe", store.EgressPosture())
+	if settings.EgressPostureFor(store.Posture()) != confine.PostureObserve {
+		t.Fatalf("light egress = %v, want observe", settings.EgressPostureFor(store.Posture()))
 	}
 
 	// Policy rules persist and layer under the posture.

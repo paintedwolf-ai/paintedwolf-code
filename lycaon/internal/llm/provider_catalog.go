@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -129,6 +128,8 @@ type catalogState struct {
 	entries           *catalogruntime.Catalog[CatalogEntry]
 	capacity          CapacityPolicy
 	rules             *providerprofile.CatalogRules
+	// version is the providers file these entries were resolved from.
+	version settingsfile.Version
 }
 
 // ProviderCatalog holds ship kind templates and local live instances.
@@ -136,6 +137,18 @@ type ProviderCatalog struct {
 	mutationMu sync.Mutex
 	localPath  string
 	state      atomic.Pointer[catalogState]
+	// basis is the providers file as this catalog last read or saved it; a save
+	// on any other content is refused.
+	basis settingsfile.Version
+}
+
+// Changed reports whether the providers file is no longer the one in use.
+func (c *ProviderCatalog) Changed() (bool, error) {
+	state := c.currentState()
+	if state == nil {
+		return false, nil
+	}
+	return c.localFile().Changed(state.version)
 }
 
 func (c *ProviderCatalog) currentState() *catalogState {
@@ -205,25 +218,16 @@ func (c *ProviderCatalog) Reload() error {
 	thinkingRules := ship.ModelThinking
 	cutoffRules := ship.ModelCutoff
 
-	localData, localErr := os.ReadFile(c.localPath)
-	if localErr != nil {
-		if !os.IsNotExist(localErr) {
-			return localErr
-		}
-		if err := c.seedEmptyLocal(); err != nil {
-			return err
-		}
-		localData, localErr = os.ReadFile(c.localPath)
-		if localErr != nil {
-			return localErr
-		}
+	present, err := c.localFile().Read()
+	if err == nil && !present.Exists() {
+		present, err = c.localFile().Save(settingsfile.Absent, &deviceProviders{ProviderConfig: ProviderConfig{Providers: []ProviderEntry{}}})
 	}
-
-	local, retired, err := decodeDeviceProviderConfig(localData)
 	if err != nil {
-		return fmt.Errorf("parse local providers: %w", err)
+		return err
 	}
-	for _, notice := range retired {
+	local := present.Value.ProviderConfig
+	unreadable := func(err error) error { return &settingsfile.UnreadableError{Path: c.localPath, Err: err} }
+	for _, notice := range present.Value.retired {
 		slog.Warn("local providers file carries a retired key; it has no effect",
 			"path", c.localPath,
 			"key", notice.Location,
@@ -234,21 +238,21 @@ func (c *ProviderCatalog) Reload() error {
 	var warnings []api.ModelRuleWarning
 	localThinking := supportedDeviceRules(&warnings, api.ModelRuleTableModelThinking, local.ModelThinking)
 	if err := modelinfo.ValidateThinkingRules(localThinking); err != nil {
-		return fmt.Errorf("local providers: %w", err)
+		return unreadable(err)
 	}
 	localCutoff := supportedDeviceRules(&warnings, api.ModelRuleTableModelCutoff, local.ModelCutoff)
 	if err := modelinfo.ValidateCutoffRules(localCutoff); err != nil {
-		return fmt.Errorf("local providers: %w", err)
+		return unreadable(err)
 	}
 	if len(local.PromptCacheProfiles) > 0 {
-		return fmt.Errorf("local providers: prompt_cache_profiles belong to the provider kind catalog")
+		return unreadable(errors.New("prompt_cache_profiles belong to the provider kind catalog"))
 	}
 	if len(local.ToolCallRejectionProfiles) > 0 {
-		return fmt.Errorf("local providers: tool_call_rejection_profiles belong to the provider kind catalog")
+		return unreadable(errors.New("tool_call_rejection_profiles belong to the provider kind catalog"))
 	}
 	localPromptCache := supportedDeviceRules(&warnings, api.ModelRuleTableModelPromptCache, local.ModelPromptCache)
 	if err := providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, localPromptCache); err != nil {
-		return fmt.Errorf("local providers: %w", err)
+		return unreadable(err)
 	}
 	promptCacheRules := append(append([]providerprofile.PromptCacheRule(nil), localPromptCache...), ship.ModelPromptCache...)
 
@@ -262,7 +266,7 @@ func (c *ProviderCatalog) Reload() error {
 		}
 		entry, err := resolveLocalEntry(p, shipByKind)
 		if err != nil {
-			return err
+			return unreadable(err)
 		}
 		items = append(items, catalogruntime.Item[CatalogEntry]{
 			ID: entry.ID, Spec: entry,
@@ -283,10 +287,10 @@ func (c *ProviderCatalog) Reload() error {
 		if !exists {
 			return incoming, nil
 		}
-		return existing, fmt.Errorf("local providers: duplicate id %q", incoming.ID)
+		return existing, fmt.Errorf("duplicate id %q", incoming.ID)
 	})
 	if err != nil {
-		return err
+		return unreadable(err)
 	}
 	thinkingRules = append(append([]modelinfo.ThinkingRule(nil), localThinking...), thinkingRules...)
 	cutoffRules = append(append([]modelinfo.CutoffRule(nil), localCutoff...), cutoffRules...)
@@ -297,7 +301,7 @@ func (c *ProviderCatalog) Reload() error {
 	}
 	capacity, err = local.Capacity.Over(capacity)
 	if err != nil {
-		return fmt.Errorf("local providers: %w", err)
+		return unreadable(err)
 	}
 
 	namespaces := kinds.ModelIDNamespaces()
@@ -308,7 +312,9 @@ func (c *ProviderCatalog) Reload() error {
 		entries:           entries,
 		capacity:          capacity,
 		rules:             rules,
+		version:           present.Version,
 	})
+	c.basis = present.Version
 	return nil
 }
 
@@ -474,14 +480,6 @@ func preferredProviderTemplates(templates *catalogruntime.Catalog[ProviderEntry]
 	return byKind
 }
 
-func (c *ProviderCatalog) seedEmptyLocal() error {
-	_, err := c.localFile().Save(settingsfile.Absent, &ProviderConfig{Providers: []ProviderEntry{}})
-	if errors.Is(err, settingsfile.ErrChanged) {
-		return nil // written meanwhile
-	}
-	return err
-}
-
 func catalogFromEntry(p ProviderEntry) CatalogEntry {
 	kind := p.Kind
 	if kind == "" {
@@ -641,23 +639,44 @@ func (c *ProviderCatalog) Remove(id string) (bool, error) {
 	c.mutationMu.Lock()
 	defer c.mutationMu.Unlock()
 	found := false
-	_, err := c.localFile().Update(func(present settingsfile.Content[ProviderConfig]) (*ProviderConfig, error) {
-		before := len(present.Value.Providers)
-		present.Value.Providers = slices.DeleteFunc(present.Value.Providers, func(p ProviderEntry) bool { return p.ID == id })
-		if found = len(present.Value.Providers) != before; !found && !present.Exists() {
-			return nil, nil
-		}
-		return &present.Value, nil
+	err := c.save(func(cfg *ProviderConfig) error {
+		before := len(cfg.Providers)
+		cfg.Providers = slices.DeleteFunc(cfg.Providers, func(p ProviderEntry) bool { return p.ID == id })
+		found = len(cfg.Providers) != before
+		return nil
 	})
 	return found, err
 }
 
-// localFile is the device's providers file.
-func (c *ProviderCatalog) localFile() settingsfile.File[ProviderConfig] {
-	return settingsfile.File[ProviderConfig]{Path: c.localPath, Decode: func(data []byte) (ProviderConfig, error) {
-		cfg, _, err := decodeDeviceProviderConfig(data)
-		return cfg, err
+// deviceProviders is the providers file with the retired keys it still carries.
+type deviceProviders struct {
+	ProviderConfig `yaml:",inline"`
+	retired        []RetiredKeyNotice
+}
+
+func (c *ProviderCatalog) localFile() settingsfile.File[deviceProviders] {
+	return settingsfile.File[deviceProviders]{Path: c.localPath, Decode: func(data []byte) (deviceProviders, error) {
+		cfg, retired, err := decodeDeviceProviderConfig(data)
+		return deviceProviders{ProviderConfig: cfg, retired: retired}, err
 	}}
+}
+
+// save changes the providers file the entries in use came from.
+func (c *ProviderCatalog) save(change func(*ProviderConfig) error) error {
+	saved, err := c.localFile().Update(func(present settingsfile.Content[deviceProviders]) (*deviceProviders, error) {
+		if present.Version != c.basis {
+			return nil, settingsfile.ErrChanged
+		}
+		if err := change(&present.Value.ProviderConfig); err != nil {
+			return nil, err
+		}
+		return &present.Value, nil
+	})
+	if err != nil {
+		return err
+	}
+	c.basis = saved.Version
+	return nil
 }
 
 // Put stores one complete live instance.
@@ -689,20 +708,18 @@ func (c *ProviderCatalog) Put(entry ProviderEntry) error {
 			return fmt.Errorf("provider %q: %w", entry.ID, err)
 		}
 	}
-	_, err := c.localFile().Update(func(present settingsfile.Content[ProviderConfig]) (*ProviderConfig, error) {
-		cfg := present.Value
+	return c.save(func(cfg *ProviderConfig) error {
 		at := slices.IndexFunc(cfg.Providers, func(p ProviderEntry) bool { return p.ID == entry.ID })
 		if at < 0 {
 			cfg.Providers = append(cfg.Providers, entry)
-			return &cfg, nil
+			return nil
 		}
 		if existing, incoming := providerEntryKind(cfg.Providers[at]), providerEntryKind(entry); existing != incoming {
-			return nil, fmt.Errorf("provider %q: kind is immutable (%q to %q)", entry.ID, existing, incoming)
+			return fmt.Errorf("provider %q: kind is immutable (%q to %q)", entry.ID, existing, incoming)
 		}
 		cfg.Providers[at] = entry
-		return &cfg, nil
+		return nil
 	})
-	return err
 }
 
 func providerEntryKind(entry ProviderEntry) string {

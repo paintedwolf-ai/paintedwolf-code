@@ -172,6 +172,9 @@ func (s *Service) PutProvider(ctx context.Context, entry ProviderEntry) error {
 // operation; a person's Settings choice passes none. It reports false when
 // the provider resolves elsewhere or is already trusted.
 func (s *Service) TrustProviderForSecrets(ctx context.Context, providerID, destination, operationID string) (bool, error) {
+	if err := s.Registry.Follow(ctx); err != nil {
+		return false, err
+	}
 	existing, err := s.providerForTrust(providerID, destination)
 	if err != nil || existing == nil || existing.SecretScreenTrust == destination {
 		return false, err
@@ -189,6 +192,9 @@ func (s *Service) TrustProviderForSecrets(ctx context.Context, providerID, desti
 // A non-empty operationID withdraws only trust that operation installed, so a
 // person's Settings choice survives an approval's rollback.
 func (s *Service) WithdrawProviderSecretTrust(ctx context.Context, providerID, destination, operationID string) (bool, error) {
+	if err := s.Registry.Follow(ctx); err != nil {
+		return false, err
+	}
 	existing, err := s.providerForTrust(providerID, destination)
 	if err != nil || existing == nil || existing.SecretScreenTrust == "" {
 		return false, err

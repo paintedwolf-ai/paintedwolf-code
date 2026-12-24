@@ -104,6 +104,18 @@ func (f File[T]) Read() (Content[T], error) {
 	return Content[T]{Value: value, Version: versionOf(data)}, nil
 }
 
+// Changed reports whether the file no longer has the version read.
+func (f File[T]) Changed(read Version) (bool, error) {
+	err := f.unchanged(read)
+	if errors.Is(err, ErrChanged) {
+		return true, nil
+	}
+	if err != nil {
+		err = &UnreadableError{Path: f.Path, Err: err}
+	}
+	return false, err
+}
+
 // Check reports whether the settings can be read.
 func (f File[T]) Check() error {
 	_, err := f.Read()

@@ -98,10 +98,11 @@ func TestSettingsRoundTripE2E(t *testing.T) {
 
 func testSettingsModelPolicy(t *testing.T, base string) {
 	t.Helper()
-	_ = OpenAPIGetJSON[wire.ModelPolicy](t, base, "/v1/settings/model-policy", nil, http.StatusOK)
+	stored := OpenAPIGetJSON[wire.ModelPolicy](t, base, "/v1/settings/model-policy", nil, http.StatusOK)
 
 	providerID, _ := SeedTestProvider(t, base, false)
-	newPolicy := wire.ModelPolicy{
+	newPolicy := wire.ModelPolicyPatch{
+		ListsVersion: stored.ListsVersion,
 		Coordinator: &wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
 		Lite:        &wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
 		AgentPool: wire.AgentPoolDTO{
@@ -123,6 +124,7 @@ func testSettingsModelPolicy(t *testing.T, base string) {
 	}
 
 	coordOnly, err := json.Marshal(map[string]any{
+		"lists_version": getAfter.ListsVersion,
 		"coordinator": wire.ModelRefDTO{ProviderID: providerID, Model: TestProviderModel},
 		"agent_pool": wire.AgentPoolDTO{
 			Selection: "round_robin",

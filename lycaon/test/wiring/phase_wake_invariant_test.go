@@ -56,11 +56,11 @@ func TestEveryAnnouncedPhaseTransitionWakesTheCoordinator(t *testing.T) {
 // transition under test can open a turn.
 type phaseWakeLimits struct{ enabled atomic.Bool }
 
-func (l *phaseWakeLimits) SessionLimits(string) settings.SessionLimits {
+func (l *phaseWakeLimits) SessionLimits(string) (settings.SessionLimits, error) {
 	limits := settings.DefaultSessionLimits()
 	enabled := l.enabled.Load()
 	limits.CoordinatorLoop = &enabled
-	return limits
+	return limits, nil
 }
 
 // armedPhaseGates reports the gates of one run's phase as met while armed.

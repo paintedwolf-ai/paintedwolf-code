@@ -20,7 +20,7 @@ func (f generationFunc) Generate(ctx context.Context, req GenerationRequest, emi
 
 type memoryEnablement struct{ enabled atomic.Bool }
 
-func (s *memoryEnablement) Enabled() bool               { return s.enabled.Load() }
+func (s *memoryEnablement) Enabled() (bool, error)      { return s.enabled.Load(), nil }
 func (s *memoryEnablement) PutEnabled(value bool) error { s.enabled.Store(value); return nil }
 
 func serviceTarget(path string) Target {
