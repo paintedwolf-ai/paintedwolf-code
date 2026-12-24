@@ -766,7 +766,7 @@ func observeStartupOverlapTrace(root string, files *credentialFiles) (stop func(
 		}
 		mu.Lock()
 		events = append(events, fmt.Sprintf("%s{kind=%v src=%v cause=%s boot=%s ep=%d..%d opening=%+v collapse=%v paths=%v changes=%+v}",
-			stream, ev.Kind, ev.Source, ev.ProducerCause, ev.EpochBootID, ev.FirstWorktreeEpoch, ev.WorktreeEpoch, ev.Opening, ev.DebounceCollapsed, ev.Paths, ev.Changes))
+			stream, ev.Kind, ev.Sources(), ev.ProducerCause, ev.EpochBootID, ev.FirstWorktreeEpoch, ev.WorktreeEpoch, ev.Opening, ev.DebounceCollapsed, ev.Paths, ev.Changes))
 		mu.Unlock()
 	}
 	stopShared := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) { record("shared", ev) })

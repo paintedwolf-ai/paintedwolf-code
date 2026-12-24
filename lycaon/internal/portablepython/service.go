@@ -654,7 +654,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Now:            s.clock.Now,
 	})
 
-	execCtx, cancel := context.WithCancel(ctx)
+	execCtx, end := context.WithCancelCause(ctx)
+	cancel := func() { end(context.Canceled) }
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
@@ -687,6 +688,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 			return resp, err
 		}
 	}
+
+	// limitRunTime enforces the time limit, so the runtime gets none.
+	execCtx = limitRunTime(execCtx, limits.Timeout, end)
+	limits.Timeout = 0
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()

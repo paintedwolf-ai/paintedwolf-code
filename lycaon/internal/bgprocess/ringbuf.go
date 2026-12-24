@@ -39,8 +39,9 @@ type RingBuffer struct {
 	session  bool
 	sequence *outputSequence
 	mono     func() time.Duration
-	activity OutputActivity
-	notices  []*writeNotice
+	// lastWrite is when the program last wrote, and nil before it has. Text the
+	// host adds is not the program's.
+	lastWrite *time.Duration
 	// partial holds the incomplete last character of each writer.
 	partial map[outputWriter]string
 }
@@ -79,15 +80,12 @@ func (b *RingBuffer) AppendWithOrigin(stream string, p []byte, hostOrigin bool) 
 	whole := len(text) - incompleteRune(text)
 	b.partial[writer] = text[whole:]
 	start := b.appendLocked(writer, text[:whole])
-	var due []*writeNotice
 	if !hostOrigin {
-		due = b.wroteLocked()
+		at := b.mono()
+		b.lastWrite = &at
 	}
 	b.mu.Unlock()
 	b.sequence.mu.Unlock()
-	for _, notice := range due {
-		notice.notify()
-	}
 	return start
 }
 

@@ -164,6 +164,10 @@ func (p seriesPlanner) arm(row *scanbase.SeriesRow, now time.Time, delay time.Du
 	if row.ConsecutiveFailures > 0 && !row.DueAt.IsZero() && due.Before(row.DueAt) {
 		due = row.DueAt
 	}
+	// A write settles before it is scanned; a requested pass does not wait for it.
+	if row.DesiredPassID != "" && !row.DueAt.IsZero() && due.After(row.DueAt) {
+		due = row.DueAt
+	}
 	row.DueAt = due
 }
 

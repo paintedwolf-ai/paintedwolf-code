@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -280,5 +281,14 @@ func (e *Approvals) ApproveRecordsKinds(
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return nil
 	}
-	return e.approvalRefusal(policycode.ApprovalDenied)
+	switch final.Status {
+	case hitl.DecisionStatusExpired:
+		return e.approvalRefusal(policycode.ApprovalExpired)
+	case hitl.DecisionStatusCanceled:
+		return e.approvalRefusal(policycode.ApprovalCanceled)
+	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
+		return errors.Join(recordrelations.ErrAskDenied, e.approvalRefusal(policycode.ApprovalDenied))
+	default:
+		return fmt.Errorf("approval decision unresolved: %s", final.Status)
+	}
 }

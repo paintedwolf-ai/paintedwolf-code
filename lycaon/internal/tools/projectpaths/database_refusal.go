@@ -28,6 +28,25 @@ const (
 	DatabaseLaunch   DatabaseAccess = "database_launch"
 )
 
+// publish names each fact where it is written, so an access without a
+// declared fact cannot reach the policy.
+func (a DatabaseAccess) publish(data map[string]any) {
+	switch a {
+	case DatabaseRawRead:
+		data[string(DatabaseRawRead)] = true
+	case DatabaseCopy:
+		data[string(DatabaseCopy)] = true
+	case DatabaseWrite:
+		data[string(DatabaseWrite)] = true
+	case DatabaseMetadata:
+		data[string(DatabaseMetadata)] = true
+	case DatabaseResolve:
+		data[string(DatabaseResolve)] = true
+	case DatabaseLaunch:
+		data[string(DatabaseLaunch)] = true
+	}
+}
+
 // DatabaseRefusal refuses an ordinary operand that addresses the database
 // namespace. The refusal is a PathError whose cause is the typed rejection,
 // so owners that convert path errors keep its code and facts.
@@ -62,7 +81,7 @@ func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *
 	}
 	data := map[string]any{"path": operand}
 	if code == policycode.CommandDatabaseOperandProtected {
-		data[string(access)] = true
+		access.publish(data)
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true, DatabaseRecovery: DatabaseRecovery(p.ToolContext(), p.boundary, entry, "")}
 }
@@ -90,7 +109,7 @@ func RefineDatabaseAccess(reject *toolrejection.ToolReject, command, family stri
 		return
 	}
 	delete(reject.Data, string(DatabaseRawRead))
-	reject.Data[string(access)] = true
+	access.publish(reject.Data)
 }
 
 // DatabasePrivate reports an operand, or a SQLite URI alias, inside the

@@ -90,6 +90,18 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			if denied.Scope != "" {
 				data["records_scope"] = denied.Scope
 			}
+			switch denied.Reason {
+			case recordrelations.ApprovalDenied:
+				data["records_approval_denied"] = true
+			case recordrelations.ApprovalUnanswered:
+				data["records_approval_unanswered"] = true
+			case recordrelations.ApprovalOtherKinds:
+				data["records_approval_other_kinds"] = true
+			case recordrelations.ApprovalInTransaction:
+				data["records_approval_in_transaction"] = true
+			case recordrelations.ApprovalRequired:
+				data["records_approval_required"] = true
+			}
 		}
 		code = policycode.CommandRecordsNotAvailable
 	case shell.RecordsCopyRefused:
