@@ -688,6 +688,10 @@ func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *test
 	}
 	rows = append(rows, ContextMessage{ID: "request", Ord: int64(rowCount + 1), Role: "user", Content: "Continue.", ContextPinned: true})
 	allAPI := ContextMessagesToAPI(rows, nil)
+	byID := make(map[string]api.Message, len(allAPI))
+	for _, msg := range allAPI {
+		byID[msg.ID] = msg
+	}
 	readRange := func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
 		var out []api.Message
 		for _, msg := range allAPI {
@@ -703,7 +707,11 @@ func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *test
 	}
 	info := SessionInfo{
 		LatestUserRequestID: "request",
-		ReadSourcesAfter:    readRange,
+		ReadSource: func(_ context.Context, messageID string) (api.Message, bool, error) {
+			row, ok := byID[messageID]
+			return row, ok, nil
+		},
+		ReadSourcesAfter: readRange,
 	}
 
 	makeCompactor := func(sum *sourceCoverageSummarizer) *SimpleCompactor {
@@ -712,22 +720,31 @@ func TestReductionCoveragePreservesEvidenceAndZeroReplayCallsAfterReload(t *test
 		return NewSimpleCompactor(cfg, sum)
 	}
 
-	// 1. Uninterrupted multi-pass enrichment baseline across two baseline
+	// 1. Uninterrupted multi-pass enrichment baseline across enough baseline
 	// reduction pages so total synthesis work exceeds ChunkMaxPerPass without
 	// changing call or source limits.
 	baseSum := &sourceCoverageSummarizer{}
 	baseC := makeCompactor(baseSum)
-	out1, report1, err := baseC.Baseline().Compact(t.Context(), info, rows, 1)
-	testutil.FailErr(t, "baseline compact page 1", err)
-	if !report1.SessionCompacted || report1.Continuation == nil {
-		t.Fatalf("expected baseline session compaction page 1, got %+v", report1)
+	wantThroughOrd := int64((defaults.ChunkMaxPerPass + 2) * rowsPerPage)
+	curRows := rows
+	var baseReport CompactionReport
+	var err error
+	for step := 0; step < 8; step++ {
+		stepInfo := info
+		stepInfo.PriorContinuation = baseReport.Continuation
+		var nextRows []ContextMessage
+		nextRows, baseReport, err = baseC.Baseline().Compact(t.Context(), stepInfo, curRows, 1)
+		testutil.FailErr(t, fmt.Sprintf("baseline compact page %d", step+1), err)
+		if !baseReport.SessionCompacted || baseReport.Continuation == nil {
+			t.Fatalf("expected baseline session compaction page %d, got %+v", step+1, baseReport)
+		}
+		curRows = nextRows
+		if baseReport.Continuation.ThroughOrd >= wantThroughOrd {
+			break
+		}
 	}
-	info2 := info
-	info2.PriorContinuation = report1.Continuation
-	_, baseReport, err := baseC.Baseline().Compact(t.Context(), info2, out1, 1)
-	testutil.FailErr(t, "baseline compact page 2", err)
-	if !baseReport.SessionCompacted || baseReport.Continuation == nil {
-		t.Fatalf("expected baseline session compaction page 2, got %+v", baseReport)
+	if baseReport.Continuation.ThroughOrd < wantThroughOrd {
+		t.Fatalf("baseline ThroughOrd = %d, want >= %d", baseReport.Continuation.ThroughOrd, wantThroughOrd)
 	}
 	if len(baseReport.Continuation.Sources) > defaults.MaxContinuationSources {
 		t.Fatalf("baseline sources = %d, exceeds limit %d", len(baseReport.Continuation.Sources), defaults.MaxContinuationSources)
