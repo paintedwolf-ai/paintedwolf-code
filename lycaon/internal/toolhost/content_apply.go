@@ -1,11 +1,8 @@
 package toolhost
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -76,9 +73,10 @@ func (s *ContentApplyService) ReviewsFileChanges(ctx context.Context, tool strin
 				continue
 			}
 			place := policy.placer.Deepest(end)
-			need := policy.need(tool, policy.placer.Of(end), place)
-			if !need.Required && change.Folder {
-				need, place = policy.needInFolder(ctx, tool, end, change)
+			places := policy.placer.OfChange(ctx, change, end)
+			need := policy.need(tool, places.Own, place)
+			if !need.Required && places.Within != nil && policy.namesFiles() {
+				need, place = policy.needWithin(tool, places, place)
 			}
 			if need.Required {
 				out = append(out, gate.ContentReview{Path: displayPlace(tctx, place), Workflow: need.Workflow, Unread: need.Unread})
@@ -154,45 +152,22 @@ func (p reviewPolicy) skipped(file projectroot.Place) bool {
 	return slices.ContainsFunc(p.skips, func(skip hitl.ContentReviewSkip) bool { return skip.Same(target, file.FoldsCase) })
 }
 
-// needInFolder looks for a file that asks among those a folder's change takes
-// from end or puts there. A folder that cannot be read through asks itself.
-func (p reviewPolicy) needInFolder(ctx context.Context, tool, end string, change tools.FileChange) (ReviewNeed, projectroot.Place) {
-	folder := p.placer.Deepest(end)
-	if p.rules.Empty() && len(p.workflowPaths) == 0 {
-		return ReviewNeed{}, folder
-	}
-	var need ReviewNeed
-	var found projectroot.Place
-	for _, dir := range slices.Compact([]string{end, cmp.Or(change.FromPath, end)}) {
-		err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) && file == dir {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if entry.IsDir() {
-				return ctx.Err()
-			}
-			rel, err := filepath.Rel(dir, file)
-			if err != nil {
-				return err
-			}
-			places := p.placer.Below(end, rel)
-			found = tools.InnermostPlace(places)
-			if need = p.need(tool, places, found); need.Required {
-				return filepath.SkipAll
-			}
-			return nil
-		})
-		if err != nil {
-			return ReviewNeed{Required: true}, folder
+// namesFiles reports whether anything asks about some files and not others.
+func (p reviewPolicy) namesFiles() bool { return !p.rules.Empty() || len(p.workflowPaths) > 0 }
+
+// needWithin looks for a file that asks among those inside a folder that a
+// change moves or removes. A folder that cannot be read through asks itself.
+func (p reviewPolicy) needWithin(tool string, folder projectroot.FilePlaces, place projectroot.Place) (ReviewNeed, projectroot.Place) {
+	for places := range folder.Within {
+		if len(places) == 0 {
+			return ReviewNeed{Required: true}, place
 		}
-		if need.Required {
-			return need, found
+		file := tools.InnermostPlace(places)
+		if need := p.need(tool, places, file); need.Required {
+			return need, file
 		}
 	}
-	return ReviewNeed{}, folder
+	return ReviewNeed{}, place
 }
 
 // reviewTarget names a file for the skips a person sets.

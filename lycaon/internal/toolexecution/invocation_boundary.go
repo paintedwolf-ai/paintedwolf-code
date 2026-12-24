@@ -304,16 +304,16 @@ func (e *Executor) applyPreInvokePolicy(
 			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
 			tc.Files.ApprovedFileAccess = fileAccess
 			confReq = e.approvedConfineRequest(ctx, *tc, confReq)
-			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			priorEval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
 			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
 			final = preApproved.final
 		}
 		if final != nil {
-			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			priorEval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
 		}
 	}
-	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	policyEval := e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
 	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
@@ -368,7 +368,7 @@ func (e *Executor) applyPreInvokePolicy(
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}
 		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
-		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+		policyEval = e.Boundary.preInvokePolicyContext(ctx, tool, profileID, args, *tc, confReq)
 		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
 		policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 		policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied

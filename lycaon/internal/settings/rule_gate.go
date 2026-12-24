@@ -2,7 +2,9 @@ package settings
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -357,12 +359,11 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryPath:
-		for _, f := range action.Invocation.Files {
-			if matchGlob(r.Pattern, f) || matchGlob(r.Pattern, filepath.Base(f)) {
-				return true
-			}
-		}
-		return false
+		rule := r.pathRule(action.Scope.Folders)
+		return slices.ContainsFunc(action.FilePlaces(), func(file projectroot.FilePlaces) bool {
+			_, covered := file.Find(rule.Covers)
+			return covered
+		})
 	case ApprovalCategoryHostResource:
 		for _, id := range append(append([]string(nil), action.Resources.HostResources...), action.Resources.HostResourceFamilies...) {
 			if matchGlob(r.Pattern, id) {
@@ -373,6 +374,15 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	default:
 		return false
 	}
+}
+
+// pathRule binds a path pattern to the folders it holds in.
+func (r ApprovalRule) pathRule(folders []projectroot.RootRef) PathRule {
+	at := slices.IndexFunc(folders, func(folder projectroot.RootRef) bool { return folder.ID == r.Source.Folder })
+	if r.Source.Folder == "" || at < 0 {
+		return PathRuleEverywhere(r.Pattern, folders)
+	}
+	return PathRuleIn(r.Pattern, folders[at])
 }
 
 func matchToolPattern(pattern, tool string) bool {

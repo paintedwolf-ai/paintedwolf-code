@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -80,6 +81,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Args:               args,
 			Files:              []string{path},
 			ResolvedFiles:      []string{fspath.CanonicalPath(path)},
+			Places:             []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(path)}},
 			NativePathTargets:  []hitl.NativePathTarget{{Path: path}},
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
@@ -87,6 +89,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		Scope: hitl.ActionScope{
 			ProjectID:          tc.Identity.ProjectID,
 			ProjectDir:         tc.ActiveRootPath(),
+			Folders:            tools.ProjectFolders(tc),
 			SessionID:          tc.Identity.SessionID,
 			RootSessionID:      tc.ChatSessionID(),
 			SessionScratchRoot: tc.Host.SessionScratchDir,

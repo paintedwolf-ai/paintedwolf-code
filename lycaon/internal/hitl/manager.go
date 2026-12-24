@@ -3,6 +3,8 @@ package hitl
 
 import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -57,6 +59,8 @@ type ActionInvocation struct {
 	Args          map[string]any
 	Files         []string
 	ResolvedFiles []string
+	// Places tells where each of Files lies, in the same order.
+	Places []projectroot.FilePlaces `json:"-"`
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
 	NativePathTargets []NativePathTarget
@@ -231,10 +235,30 @@ func (a ProposedAction) FileTargets() []NativePathTarget {
 	return targets
 }
 
+// UnplacedFile is the place of a file named by a path alone.
+func UnplacedFile(path string) projectroot.Place {
+	path = filepath.ToSlash(path)
+	return projectroot.Place{Rel: path, Abs: path}
+}
+
+// FilePlaces tells where the files the action names lie.
+func (a ProposedAction) FilePlaces() []projectroot.FilePlaces {
+	if len(a.Invocation.Places) == len(a.Invocation.Files) {
+		return a.Invocation.Places
+	}
+	places := make([]projectroot.FilePlaces, 0, len(a.Invocation.Files))
+	for _, file := range a.Invocation.Files {
+		places = append(places, projectroot.FilePlaces{Own: []projectroot.Place{UnplacedFile(file)}})
+	}
+	return places
+}
+
 // ActionScope binds an action to its project and session context.
 type ActionScope struct {
-	ProjectID          string
-	ProjectDir         string
+	ProjectID  string
+	ProjectDir string
+	// Folders are the project's attached folders.
+	Folders            []projectroot.RootRef `json:"-"`
 	SessionID          string
 	RootSessionID      string
 	SessionScratchRoot string

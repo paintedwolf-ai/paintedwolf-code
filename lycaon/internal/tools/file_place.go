@@ -1,8 +1,14 @@
 package tools
 
 import (
+	"cmp"
+	"context"
+	"errors"
+	"io/fs"
+	"iter"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -56,9 +62,54 @@ func (p FilePlacer) Of(path string) []projectroot.Place {
 	return places
 }
 
-// Below returns the places of the entry rel below the folder at dir.
-func (p FilePlacer) Below(dir, rel string) []projectroot.Place {
-	return p.at(filepath.Join(fspath.CanonicalPath(dir), rel))
+// Contents yields the places that files of the folders at from have, or get,
+// below the folder at end. It yields none for a folder it cannot read through;
+// a folder that is not there holds no file. The folders are read once, when the
+// first question is asked.
+func (p FilePlacer) Contents(ctx context.Context, end string, from ...string) iter.Seq[[]projectroot.Place] {
+	base := fspath.CanonicalPath(end)
+	contents := sync.OnceValue(func() [][]projectroot.Place {
+		var files [][]projectroot.Place
+		for _, dir := range slices.Compact(from) {
+			err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+				if errors.Is(err, fs.ErrNotExist) && file == dir {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if entry.IsDir() {
+					return ctx.Err()
+				}
+				rel, err := filepath.Rel(dir, file)
+				if err != nil {
+					return err
+				}
+				files = append(files, p.at(filepath.Join(base, rel)))
+				return nil
+			})
+			if err != nil {
+				files = append(files, nil)
+			}
+		}
+		return files
+	})
+	return func(yield func([]projectroot.Place) bool) {
+		for _, places := range contents() {
+			if !yield(places) {
+				return
+			}
+		}
+	}
+}
+
+// OfChange returns the places at one end of a prepared change.
+func (p FilePlacer) OfChange(ctx context.Context, change FileChange, end string) projectroot.FilePlaces {
+	places := projectroot.FilePlaces{Own: p.Of(end)}
+	if change.Folder && change.ChangesFiles() {
+		places.Within = p.Contents(ctx, end, end, cmp.Or(change.FromPath, end))
+	}
+	return places
 }
 
 // Deepest returns the place, after links, in the innermost folder that holds

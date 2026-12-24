@@ -162,7 +162,7 @@ func TestNonHTTPContractDirectAndExecutionSocketOfferScopes(t *testing.T) {
 			ActiveRootID: "root",
 		},
 	}
-	action, lease := toolexecution.DirectIPReview("command", map[string]any{"command": "client"}, tc, []string{"203.0.113.7"}, nil)
+	action, lease := toolexecution.DirectIPReview(t.Context(), "command", map[string]any{"command": "client"}, tc, []string{"203.0.113.7"}, nil)
 	offers := capabilitygrants.DirectIPExecutionGrantOffers(action, lease)
 	enabled := 0
 	for _, offer := range offers {

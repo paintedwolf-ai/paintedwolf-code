@@ -206,9 +206,9 @@ schema:
 		}
 		prev := session
 		session = toolschema.ConfigFromEntries(map[string]toolschema.Entry{})
-		action := proposedActionFromPolicy(b.preInvokePolicyContext(test.name, "", args, tc, confine.Request{}))
-		direct, _ := DirectIPReview(test.name, args, tc, nil, nil)
-		socket := socketCapabilityProposedAction(test.name, args, tc, tc.ChatSessionID(), nil, confine.Request{})
+		action := proposedActionFromPolicy(b.preInvokePolicyContext(t.Context(), test.name, "", args, tc, confine.Request{}))
+		direct, _ := DirectIPReview(t.Context(), test.name, args, tc, nil, nil)
+		socket := socketCapabilityProposedAction(t.Context(), test.name, args, tc, tc.ChatSessionID(), nil, confine.Request{})
 		var resolved []string
 		for _, file := range test.want {
 			resolved = append(resolved, fspath.CanonicalPath(filepath.Join(root, file)))
@@ -300,7 +300,7 @@ func TestBoundCatalogCommandsReviewTheirOwnerPathTargets(t *testing.T) {
 		} {
 			invocation := tc
 			invocation.Invocation.NativeOperation = call.native
-			action := proposedActionFromPolicy(b.preInvokePolicyContext(call.tool, "", args, invocation, confine.Request{}))
+			action := proposedActionFromPolicy(b.preInvokePolicyContext(t.Context(), call.tool, "", args, invocation, confine.Request{}))
 			if !slices.Equal(action.Invocation.NativePathTargets, call.want) {
 				t.Fatalf("%s bound=%t: targets %+v, want %+v", call.tool, call.native != nil, action.Invocation.NativePathTargets, call.want)
 			}

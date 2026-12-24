@@ -96,7 +96,7 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 
 func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) hitl.ProposedAction {
 	request := e.Boundary.actionConfineRequest(ctx, tc)
-	action := proposedActionFromPolicy(e.Boundary.preInvokePolicyContext(tool, tc.ProfileID(), args, tc, request))
+	action := proposedActionFromPolicy(e.Boundary.preInvokePolicyContext(ctx, tool, tc.ProfileID(), args, tc, request))
 	action.Execution.ExecutionBoundaryDigest = tools.ExecutionBoundaryDigest(request)
 	action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	return action
