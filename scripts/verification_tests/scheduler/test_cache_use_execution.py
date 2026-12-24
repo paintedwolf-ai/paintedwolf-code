@@ -77,9 +77,26 @@ class RunningOperationTests(support.GoFixture):
             self.assertTrue(operation.try_acquire())
             for content in ("{", json.dumps({"state": "running"})):
                 operation.path.write_text(content)
-                with self.subTest(content=content), self.assertRaises(ValueError):
-                    cache.trim(self.cache, EVERYTHING)
+                with self.subTest(content=content):
+                    with self.assertRaises(ValueError):
+                        cache.trim(self.cache, EVERYTHING)
+                    self.assertEqual([row["code"] for row in cache_advisories(os.environ)], ["go_cache_trim_failed"])
             self.assertTrue(unused.exists())
+        cache.trim(self.cache, cache.Budget())
+        self.assertEqual(list(cache_advisories(os.environ)), [])
+
+    def test_a_requested_trim_sees_its_queue_in_a_cache_no_run_has_named(self):
+        queue = support.execution.Queue(self.root / "unnamed", self.root / "unnamed-history")
+        with running(queue) as operation:
+            self.assertTrue(operation.try_acquire())
+            started = time.time() - 5 * HOUR
+            operation.path.write_text(json.dumps({**operation.entry, "started_at": started}))
+            held, unused = self.entry("1", started), self.entry("2", started - 2 * HOUR)
+            with patch.dict(os.environ, {"PW_TEST_EXECUTION_ROOT": str(queue.root)}), \
+                    patch.object(sys, "argv", ["verification_cache.py", str(self.cache), "--unused-hours", "0"]):
+                cache.main()
+            self.assertTrue(held.exists())
+            self.assertFalse(unused.exists())
 
     def test_a_removed_fixture_queue_is_forgotten(self):
         shutil.rmtree(self.other_queue("gone").root)

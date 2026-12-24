@@ -1,6 +1,7 @@
 """Maintain Go build cache budgets and abandoned Go temp between verification operations."""
 
 import argparse
+import contextlib
 from dataclasses import dataclass
 import hashlib
 import json
@@ -107,9 +108,14 @@ def trim(root, budget, *, now=None, unused_seconds=None):
             return {"cache": str(root), "skipped": "another eviction is running", "removed_entries": 0,
                     "reclaimed_bytes": 0}
         now = time.time() if now is None else now
-        result = evict(root, budget, now, unused_seconds, oldest_running(root))
-        write_json(root / STATE, {**result, "checked_at": now, "maximum_bytes": budget.maximum,
-                                  "target_bytes": budget.target})
+        checked = {"checked_at": now, "maximum_bytes": budget.maximum, "target_bytes": budget.target}
+        try:
+            result = evict(root, budget, now, unused_seconds, oldest_running(root))
+        except (OSError, ValueError) as error:
+            with contextlib.suppress(OSError):
+                write_json(root / STATE, {**checked, "failure": str(error)})
+            raise
+        write_json(root / STATE, {**result, **checked})
         return result
 
 
@@ -181,7 +187,7 @@ def report(result, budget):
                f"({result['removed_entries']} entries); budget {budget.maximum / GIB:g} GiB; {result['cache']}")
     if result["over_budget"]:
         since = time.strftime("%H:%M", time.localtime(result["kept_since"]))
-        message += f"; still over budget: running operations can hold everything used since {since}"
+        message += f"; still over budget: everything used since {since} is too recent to remove"
     print(message, file=sys.stderr, flush=True)
 
 
@@ -311,6 +317,8 @@ def main():
         report_temp(sweep_go_temp(args.abandoned_temp))
     if args.cache is not None:
         budget = Budget.environment(os.environ)
+        if queue := os.environ.get("PW_TEST_EXECUTION_ROOT"):
+            register_queue(args.cache, Path(queue))
         result = trim(args.cache, budget,
                       unused_seconds=None if args.unused_hours is None else args.unused_hours * 3600)
         report(result, budget)

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from verification_lifecycle.terminal import UNSETTLED
 from verification_state import read_state
@@ -104,11 +105,16 @@ def eviction_lock(root):
 def cache_advisories(environment):
     root = None if os.name == "nt" else cache_root(environment)
     state = {} if root is None else read_state(root / STATE)
+    if state.get("failure"):
+        yield {"code": "go_cache_trim_failed", "cache": str(root), "checked_at": state["checked_at"],
+               "summary": f"The last trim of the Go cache failed, so nothing is removed: {state['failure']}"}
     if state.get("over_budget"):
         gib = 1024 ** 3
+        started = state["oldest_operation_started_at"]
+        since = "" if started is None else (
+            f". The oldest running operation started at {time.strftime('%H:%M', time.localtime(started))}")
         yield {"code": "go_cache_over_limit", "cache": str(root), "bytes": state["after_bytes"],
                "maximum_bytes": state["maximum_bytes"], "kept_since": state["kept_since"],
-               "oldest_operation_started_at": state["oldest_operation_started_at"],
+               "oldest_operation_started_at": started,
                "summary": f"The Go cache holds {state['after_bytes'] / gib:.0f} GiB with a limit of "
-                          f"{state['maximum_bytes'] / gib:.0f} GiB. All of it was used recently enough to be held by "
-                          "running operations; it shrinks as they finish"}
+                          f"{state['maximum_bytes'] / gib:.0f} GiB. The rest was used too recently to remove{since}"}
