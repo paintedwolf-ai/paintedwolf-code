@@ -4,8 +4,10 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest.mock import patch
@@ -176,7 +178,8 @@ class AdmissionTests(unittest.TestCase):
     def test_package_memory_guard_attributes_own_process(self):
         monitor = resources.Monitor(123, 100)
         with patch.object(resources, 'proc_status_memory', return_value=(101, 105)):
-            self.assertEqual(monitor.sample(), {'kind': 'package_rss', 'measured_bytes': 101, 'limit_bytes': 100})
+            self.assertEqual(monitor.sample(), [123])
+        self.assertEqual(monitor.violation, {'kind': 'package_rss', 'measured_bytes': 101, 'limit_bytes': 100})
         self.assertEqual(monitor.peak, 101)
         self.assertEqual(monitor.hwm, 105)
         self.assertEqual(monitor.finalize(), {
@@ -184,13 +187,13 @@ class AdmissionTests(unittest.TestCase):
         })
         rss_only = resources.Monitor(123, 200)
         with patch.object(resources, 'proc_status_memory', return_value=(80, None)):
-            self.assertIsNone(rss_only.sample())
+            self.assertEqual(rss_only.sample(), [])
         self.assertEqual(rss_only.finalize(), {
             'peak_bytes': 80, 'limit_bytes': 200, 'ratio': 0.4, 'source': 'proc_vmrss', 'lower_bound': True,
         })
         missing = resources.Monitor(123, 200)
         with patch.object(resources, 'proc_status_memory', return_value=(None, None)):
-            self.assertIsNone(missing.sample())
+            self.assertEqual(missing.sample(), [])
         self.assertEqual(missing.finalize(), {
             'peak_bytes': None, 'limit_bytes': 200, 'ratio': None, 'source': 'unavailable', 'lower_bound': False,
         })
@@ -279,6 +282,40 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(emitted['memory']['peak_bytes'], 16 * 1024 * 1024)
 
     @unittest.skipUnless(sys.platform == 'linux', 'per-PID /proc/<pid>/status scope requires Linux')
+    def test_every_process_of_the_test_binary_is_held_to_the_ceiling(self):
+        wrapper_path = Path(__file__).resolve().parents[2] / 'go-test-exec.py'
+        spec = importlib.util.spec_from_file_location('go_test_exec_restarted', wrapper_path)
+        wrapper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wrapper)
+        limit = 96 * 1024 * 1024
+        grow = 'import signal; held = bytearray(b"x") * (160 << 20); signal.pause()'
+        with tempfile.TemporaryDirectory() as directory:
+            for name, launcher in (
+                    ('itself', f'#!{sys.executable}\nheld = bytearray(b"x") * (160 << 20)\nimport signal\nsignal.pause()\n'),
+                    ('restarted', f'#!{sys.executable}\nimport subprocess, sys\n'
+                                  f'sys.exit(3 if subprocess.run([sys.executable, "-c", {grow!r}], close_fds=False).returncode == -9 else 4)\n')):
+                binary = Path(directory) / name
+                binary.write_text(launcher)
+                binary.chmod(0o755)
+                with self.subTest(process=name), tempfile.NamedTemporaryFile(dir=directory) as owner:
+                    status, _, _, violation, _, memory = wrapper.execute(
+                        str(binary), [], {'PATH': os.environ['PATH']}, owner, False, lambda: {}, limit)
+                    self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL if name == 'itself' else 3)
+                    self.assertGreater(violation['measured_bytes'], limit)
+                    self.assertGreater(memory['peak_bytes'], limit)
+            tool = subprocess.Popen(['/bin/sh', '-c', f'"$0" -c \'{grow}\'; exit', sys.executable], start_new_session=True)
+            try:
+                deadline = time.monotonic() + 30
+                while not (tools := resources.child_processes(tool.pid)) or \
+                        (resources.proc_status_memory(tools[0])[0] or 0) <= limit:
+                    self.assertLess(time.monotonic(), deadline, 'the tool never grew')
+                    time.sleep(0.05)
+                self.assertEqual(resources.Monitor(tool.pid, limit).observe(), [])
+            finally:
+                os.killpg(tool.pid, signal.SIGKILL)
+                tool.wait()
+
+    @unittest.skipUnless(sys.platform == 'linux', 'per-PID /proc/<pid>/status scope requires Linux')
     def test_go_test_exec_excludes_reaped_descendant_rss_from_package_peak(self):
         wrapper_path = Path(__file__).resolve().parents[2] / 'go-test-exec.py'
         spec = importlib.util.spec_from_file_location('go_test_exec_descendant', wrapper_path)
@@ -286,7 +323,6 @@ class AdmissionTests(unittest.TestCase):
         spec.loader.exec_module(wrapper)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            started = root / 'started'
             report_path = root / 'report.json'
             release_fifo = root / 'release.fifo'
             os.mkfifo(release_fifo)
@@ -301,7 +337,6 @@ class AdmissionTests(unittest.TestCase):
                 '        if line.startswith("VmHWM:"):\n'
                 '            return int(line.split()[1]) * 1024\n'
                 '    raise RuntimeError("VmHWM missing")\n'
-                f'Path({str(started)!r}).touch()\n'
                 'read_fd, write_fd = os.pipe()\n'
                 'pid = os.fork()\n'
                 'if pid == 0:\n'
@@ -333,11 +368,11 @@ class AdmissionTests(unittest.TestCase):
             def synchronized_proc_status_memory(pid):
                 nonlocal released
                 # Before exec the PID still has the test runner's address space.
-                # The fixture signals before it forks its helper.
-                if not started.exists():
+                # The fixture reports once its helper is reaped.
+                if not report_path.exists():
                     return None, None
                 rss, hwm = orig_proc_status_memory(pid)
-                if not released and report_path.exists() and hwm is not None:
+                if not released and hwm is not None:
                     released = True
                     with open(release_fifo, 'w') as stream:
                         stream.write('go')
@@ -360,7 +395,10 @@ class AdmissionTests(unittest.TestCase):
 
             sampled_launchers = []
             def sample_package(pid):
-                command = Path(f'/proc/{pid}/cmdline').read_bytes()
+                try:
+                    command = Path(f'/proc/{pid}/cmdline').read_bytes()
+                except FileNotFoundError:
+                    command = b''
                 if command and os.fsencode(fixture) not in command.split(b'\0'):
                     sampled_launchers.append(command)
                 return synchronized_proc_status_memory(pid)
