@@ -600,13 +600,12 @@ func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
 // TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision verifies
 // that a transient live-state read failure at wake admission preserves the wake
 // obligation for retry (neither discarding it nor settling the parked wait on
-// unavailable state), and AUTOMATICALLY retries and delivers the wake once the
+// unavailable state), and delivers the wake once the
 // read recovers with an open decision — even when the coordinator is already
 // asleep and this is the final worker (no manual DrainPending, no second
 // completion, and no user message).
 func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *testing.T) {
 	f := newQueuedWaitFixture(t)
-	f.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
 	var mu sync.Mutex
 	var deliveries []WaitDelivery
 	woke := make(chan struct{}, 1)
@@ -651,8 +650,8 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "decision",
 		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
-	// 1. Transient decision-store read failure: wake is deferred/preserved and
-	// automatic retry is scheduled; wait is NOT settled on unavailable state.
+	// 1. Transient decision-store read failure: wake is deferred/preserved until the
+	// next pass; wait is NOT settled on unavailable state.
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-open-decision",
 		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{Subject: "job-open-decision"},
@@ -674,11 +673,12 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	}
 
 	// 2. Decision store recovers with an open decision: do NOT call DrainPending,
-	// do NOT inject a second completion or user message. The scheduled retry
-	// automatically wakes the asleep coordinator and settles the parked wait once.
+	// do NOT inject a second completion or user message. The next pass
+	// wakes the asleep coordinator and settles the parked wait once.
 	mu.Lock()
 	readErr = nil
 	mu.Unlock()
+	f.loop.Subscriptions.AskAgain(t.Context())
 
 	select {
 	case <-woke:

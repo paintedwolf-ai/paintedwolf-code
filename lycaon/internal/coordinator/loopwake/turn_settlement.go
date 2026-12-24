@@ -465,13 +465,16 @@ func (l *Waits) resolveIneligibleTurnComplete(
 			reason:  "host turn ineligible for idle settlement",
 		})
 	}
-	// Transient or persistent read failure: schedule bounded infrastructure
-	// recovery instead of fabricating idle or silently stalling.
+	// An unread state is neither idle nor busy: the settlement is held until the
+	// store answers, and reported if only a repair can make it readable.
 	if readErr != nil || !elig.Known || facts.ProgressReadUnknown {
+		if needsRepair(readErr) || elig.Unknown != nil && needsRepair(elig.Unknown) {
+			return UserTurnReadFailed
+		}
 		if l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID) {
 			return UserTurnSettleOnQuiescence
 		}
-		if l.Nudges != nil && (l.Nudges.Turns.loopDeps().RunPrompt != nil || l.Nudges.loopDeps().OnReadRecoveryExhausted != nil) {
+		if l.Nudges != nil && (l.Nudges.Turns.loopDeps().RunPrompt != nil || l.Nudges.loopDeps().OnStateNeedsRepair != nil) {
 			cause := readErr
 			if cause == nil && elig.Unknown != nil {
 				cause = elig.Unknown
@@ -480,10 +483,10 @@ func (l *Waits) resolveIneligibleTurnComplete(
 				cause = fmt.Errorf("settlement state read unknown")
 			}
 			if facts.ReportedBlocker {
-				return l.Nudges.RetrySettlementCheck(ctx, sessionID, cause)
+				return l.Nudges.RetrySettlementCheck(sessionID, cause)
 			}
 			pending := newSettlementWake(facts.RunID)
-			return l.Nudges.retrySettlementRead(ctx, sessionID, &pending, cause)
+			return l.Nudges.retrySettlementRead(sessionID, &pending, cause)
 		}
 		return UserTurnContinues
 	}
@@ -592,8 +595,8 @@ func idleVersionChanged(err error) bool {
 	return errors.Is(err, awaitstore.ErrGenerationMismatch) || errors.Is(err, awaitstore.ErrProgressVersionMismatch)
 }
 
-// retryIdleSettlementRead sends a failed idle settlement read to the bounded
-// read recovery every other unreadable settlement takes.
+// retryIdleSettlementRead holds an idle settlement whose state could not be
+// read, like every other unreadable settlement.
 func (l *Waits) retryIdleSettlementRead(ctx context.Context, sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
 	loopLogSleepDecision(sessionID, "idle_settlement_unreadable", sleepLogFields{
 		origin:  facts.Origin,
@@ -605,11 +608,11 @@ func (l *Waits) retryIdleSettlementRead(ctx context.Context, sessionID string, f
 }
 
 func (l *Waits) retrySettlement(ctx context.Context, sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
-	if l.Nudges == nil || (l.Nudges.Turns.loopDeps().RunPrompt == nil && l.Nudges.loopDeps().OnReadRecoveryExhausted == nil) {
+	if l.Nudges == nil || (l.Nudges.Turns.loopDeps().RunPrompt == nil && l.Nudges.loopDeps().OnStateNeedsRepair == nil) {
 		return UserTurnContinues
 	}
 	pending := newSettlementWake(facts.RunID)
-	return l.Nudges.retrySettlementRead(ctx, sessionID, &pending, cause)
+	return l.Nudges.retrySettlementRead(sessionID, &pending, cause)
 }
 
 func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts TurnSettlementFacts, elig workeroutcomes.EligibilityInputs, reason string) UserTurnContinuation {

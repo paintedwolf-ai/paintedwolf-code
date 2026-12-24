@@ -111,8 +111,8 @@ func settleAnswered(ctx context.Context, answered []answeredEnding, raised *wait
 	}
 }
 
-// RecordEndings records the endings the store has not taken yet.
-func (l *WaitSubscriptions) RecordEndings(ctx context.Context) {
+// recordEndings records the endings the store has not taken yet.
+func (l *WaitSubscriptions) recordEndings(ctx context.Context) {
 	// Whoever holds the lock is writing; the next pass asks again.
 	if !l.endings.mu.TryLock() {
 		return

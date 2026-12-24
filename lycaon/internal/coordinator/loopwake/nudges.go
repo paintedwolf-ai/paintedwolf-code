@@ -18,13 +18,13 @@ import (
 )
 
 type NudgesDeps struct {
-	BoardWillForceInject    func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool
-	CoordinatorFrame        inject.CoordinatorTurnFrameSource
-	GetSession              func(ctx context.Context, sessionID string) (*api.Session, error)
-	HasQueuedKick           func(sessionID, kickID string) bool
-	OnLoopQuiescent         func(ctx context.Context, sessionID string)
-	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)
-	QueueInform             func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
+	BoardWillForceInject func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool
+	CoordinatorFrame     inject.CoordinatorTurnFrameSource
+	GetSession           func(ctx context.Context, sessionID string) (*api.Session, error)
+	HasQueuedKick        func(sessionID, kickID string) bool
+	OnLoopQuiescent      func(ctx context.Context, sessionID string)
+	OnStateNeedsRepair   func(ctx context.Context, sessionID string, err error)
+	QueueInform          func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
 }
 type Nudges struct {
 	lifetimes     wakeLifetimes
@@ -34,18 +34,16 @@ type Nudges struct {
 	pendingDrain  sync.Map
 	pendingQueues sync.Map
 
-	retryBaseDelay       time.Duration
-	maxReadRetryAttempts int
-	nudgeSeq             atomic.Uint64
-	Admission            *Admission
-	Turns                *HostTurns
-	Policy               *HostWakePolicy
-	Observations         *PromptObservations
-	Facts                *SessionFacts
-	Deliveries           *WaitDeliveries
-	Subscriptions        *WaitSubscriptions
-	Waits                *Waits
-	Cycles               *WorkerCycles
+	nudgeSeq      atomic.Uint64
+	Admission     *Admission
+	Turns         *HostTurns
+	Policy        *HostWakePolicy
+	Observations  *PromptObservations
+	Facts         *SessionFacts
+	Deliveries    *WaitDeliveries
+	Subscriptions *WaitSubscriptions
+	Waits         *Waits
+	Cycles        *WorkerCycles
 }
 
 func (l *Nudges) setDeps(deps NudgesDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
@@ -177,10 +175,15 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	}
 	if pending.recoverOwedOnRetry {
 		if err := recoverOwedWorkerWakesForSession(ctx, l.Subscriptions, l.Subscriptions.durableWaitStore(), sessionID); err != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, err)
+			l.holdUnread(ctx, sessionID, pending, err)
 			return
 		}
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+		return
+	}
+	if pending.recoveredWait != nil {
+		pending.ticket.QueuedRetry()
+		l.Subscriptions.recheckRecoveredWait(ctx, sessionID, pending)
 		return
 	}
 	if pending.endsWaitOnly {
@@ -189,7 +192,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		return
 	}
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.deferForReadRetry(ctx, sessionID, pending, err)
+		l.holdUnread(ctx, sessionID, pending, err)
 		return
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
@@ -228,7 +231,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); readErr != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, readErr)
+			l.holdUnread(ctx, sessionID, pending, readErr)
 			return
 		} else if !admissible {
 			l.deferNudge(ctx, sessionID, pending)
@@ -239,7 +242,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
-			l.deferForReadRetry(ctx, sessionID, pending, readErr)
+			l.holdUnread(ctx, sessionID, pending, readErr)
 			return
 		} else if !admissible {
 			l.deferNudge(ctx, sessionID, pending)
@@ -257,7 +260,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if !busy && !blocked {
 		if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
 			if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(completingJobID) != "") {
-				l.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("host wake actionability lookup failed"))
+				l.holdUnread(ctx, sessionID, pending, l.actionabilityUnread(ctx, sessionID))
 				return
 			}
 			pending.recordPolicySkip(reason)
@@ -489,7 +492,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.releaseHeldIfClear(ctx, sessionID, q)
 	}
 	if _, pending := q.peek(); !pending {
-		if !q.hasDeferred() || q.retry.hasPending() || l.Waits.isExplicitlyStopped(sessionID) ||
+		if !q.hasDeferred() || q.unread.hasPending() || l.Waits.isExplicitlyStopped(sessionID) ||
 			l.Waits.hasActiveGenuineHold(ctx, sessionID) || !l.Cycles.workerCycleIdle(ctx, sessionID, "") {
 			l.notifyLoopQuiescent(ctx, sessionID)
 			return
@@ -515,7 +518,7 @@ func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	_, draining := l.pendingDrain.Load(sessionID)
-	return draining || q.hasPendingLocked() || q.retry.hasPending()
+	return draining || q.hasPendingLocked() || q.unread.hasPending()
 }
 func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDrain bool) {
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
@@ -634,7 +637,6 @@ func (l *Nudges) ResetSettlement(sessionID string) {
 		q.mu.Lock()
 		q.continuation = settlementContinuationState{}
 		q.mu.Unlock()
-		l.resetReadRetryAttempts(sessionID)
 	}
 }
 
@@ -656,7 +658,7 @@ func (l *Nudges) scheduleSettlementContinuation(
 	pending.queue = q
 	state, reason, err := l.Admission.decision(ctx, sessionID, planContinuation)
 	if reason == api.WakeReasonLookupFailed {
-		return l.retrySettlementRead(ctx, sessionID, &pending, err)
+		return l.retrySettlementRead(sessionID, &pending, err)
 	}
 	pending.raisedAt = l.Waits.nowUTC()
 	q.mu.Lock()
@@ -708,17 +710,6 @@ func (l *Nudges) scheduleSettlementContinuation(
 	q.mu.Unlock()
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
 	return UserTurnSettleOnQuiescence
-}
-
-func (l *Nudges) retrySettlementRead(ctx context.Context, sessionID string, pending *pendingLoopWake, err error) UserTurnContinuation {
-	switch l.scheduleReadRetry(ctx, sessionID, pending, err, nil) {
-	case readRetryScheduled:
-		return UserTurnSettleOnQuiescence
-	case readRetryExhausted:
-		return UserTurnReadFailed
-	default:
-		return UserTurnContinues
-	}
 }
 
 func newSettlementWake(runID string) pendingLoopWake {

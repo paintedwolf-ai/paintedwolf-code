@@ -183,7 +183,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			ScanCycleOpen: func(ctx context.Context, sessionID string) bool {
 				return m != nil && m.ScanInFlight != nil && m.ScanInFlight(ctx, sessionID)
 			},
-			OnReadRecoveryExhausted: m.onReadRecoveryExhausted,
+			OnStateNeedsRepair: m.onStateNeedsRepair,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
 			ProcessRunning: m.Processes.HandlesRunning,
@@ -206,11 +206,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		},
 	}
 }
-func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, cause error) {
-	slog.ErrorContext(ctx, "coordinator read recovery exhausted", "session_id", sessionID, "error", cause)
+
+func (m *Loop) onStateNeedsRepair(ctx context.Context, sessionID string, cause error) {
+	slog.ErrorContext(ctx, "coordinator state needs repair", "session_id", sessionID, "error", cause)
 	if m != nil && m.Settlement != nil {
 		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, turnsettlement.ReadFailureCode); err != nil {
-			slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
+			slog.ErrorContext(ctx, "settle a session whose state needs repair", "session_id", sessionID, "error", err)
 		}
 	}
 	if m != nil && m.Admission != nil {

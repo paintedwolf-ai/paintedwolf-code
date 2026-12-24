@@ -40,15 +40,14 @@ type WaitSubscriptions struct {
 	clockVal     commandprogram.Clock
 	cacheRefresh *cacherefresh.Manager
 	// parkedPrograms holds each session's parked command call.
-	parkedPrograms            sync.Map
-	endings                   waitEndings
-	lostProgramResult         func(ctx context.Context, sessionID, programID string) (string, error)
-	recoveredRecheckBaseDelay time.Duration
-	Nudges                    *Nudges
-	Facts                     *SessionFacts
-	Deliveries                *WaitDeliveries
-	Waits                     *Waits
-	Cycles                    *WorkerCycles
+	parkedPrograms    sync.Map
+	endings           waitEndings
+	lostProgramResult func(ctx context.Context, sessionID, programID string) (string, error)
+	Nudges            *Nudges
+	Facts             *SessionFacts
+	Deliveries        *WaitDeliveries
+	Waits             *Waits
+	Cycles            *WorkerCycles
 }
 
 func (l *WaitSubscriptions) setDeps(deps WaitSubscriptionsDeps) {
@@ -119,7 +118,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 ) (handled, preserveSleep bool) {
 	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
 	if owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+		l.Nudges.holdUnread(ctx, sessionID, pending, err)
 		return true, true
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
@@ -132,7 +131,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	for attempt := range maxGenerationCommitAttempts {
 		lease, active, err := store.ForSession(ctx, sessionID)
 		if err != nil {
-			l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+			l.Nudges.holdUnread(ctx, sessionID, pending, err)
 			return true, true
 		}
 		if !active {
@@ -179,7 +178,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		}
 		if !matched {
 			if readErr != nil && shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
-				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
+				l.Nudges.holdUnread(ctx, sessionID, pending, readErr)
 				return true, true
 			}
 			if _, parksProgram := lease.Program(); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
@@ -219,7 +218,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			pending.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
 		case answer.stale:
 			if attempt+1 == maxGenerationCommitAttempts {
-				l.Nudges.deferForReadRetry(ctx, sessionID, pending, awaitstore.ErrGenerationMismatch)
+				l.Nudges.holdUnread(ctx, sessionID, pending, awaitstore.ErrGenerationMismatch)
 				return true, true
 			}
 			continue
@@ -262,7 +261,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		return
 	}
 	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil {
-		l.Nudges.deferForReadRetry(ctx, sessionID, delivered, err)
+		l.Nudges.holdUnread(ctx, sessionID, delivered, err)
 		return
 	} else if !owed {
 		return
@@ -270,7 +269,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	for range maxGenerationCommitAttempts {
 		lease, active, err := store.ForSession(ctx, sessionID)
 		if err != nil {
-			l.Nudges.deferForReadRetry(ctx, sessionID, delivered, err)
+			l.Nudges.holdUnread(ctx, sessionID, delivered, err)
 			return
 		}
 		if !active || lease.WorkerJobID != "" {
@@ -305,7 +304,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 			return
 		}
 	}
-	l.Nudges.deferForReadRetry(ctx, sessionID, delivered, awaitstore.ErrGenerationMismatch)
+	l.Nudges.holdUnread(ctx, sessionID, delivered, awaitstore.ErrGenerationMismatch)
 }
 func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, sessionID string, condition awaitstore.Condition) (awaitstore.Condition, bool) {
 	deps := l.loopDeps()
@@ -489,7 +488,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 	if isOwedParentWorkerWake(wake, completingJobID) {
 		stale, err := l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID)
 		if err != nil {
-			l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+			l.Nudges.holdUnread(ctx, sessionID, pending, err)
 			return true
 		}
 		if stale && l.completionAdmittedNow(ctx, sessionID, wake, completingJobID) {
@@ -502,7 +501,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 		if shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
 			proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
 			if readErr != nil || !proj.Known {
-				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
+				l.Nudges.holdUnread(ctx, sessionID, pending, readErr)
 				return true
 			}
 			if !proj.Satisfied {

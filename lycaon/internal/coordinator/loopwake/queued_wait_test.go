@@ -323,13 +323,13 @@ func TestAnEventReachesItsWaitAfterTheStoreRefusedIt(t *testing.T) {
 	f.arm(t)
 	allow := f.refuse(t)
 	f.loop.Nudges.Nudge(t.Context(), "session", anchor.ProcessFinished, "", "target", anchor.Envelope{})
-	f.loop.Subscriptions.RecordEndings(t.Context())
+	f.loop.Subscriptions.AskAgain(t.Context())
 	if f.status(t) != "armed" || resumes.Load() != 0 {
 		t.Fatal("the chat resumed on a wait the store still holds open")
 	}
 	allow()
 	for range 2 {
-		f.loop.Subscriptions.RecordEndings(t.Context())
+		f.loop.Subscriptions.AskAgain(t.Context())
 		f.loop.Turns.WaitForAsyncTurns(t.Context())
 	}
 	if f.status(t) != "resolved" || resumes.Load() != 1 {
@@ -340,7 +340,6 @@ func TestAnEventReachesItsWaitAfterTheStoreRefusedIt(t *testing.T) {
 // A wait that cannot be read is not a wait that is not there.
 func TestAnEventReachesItsWaitAfterTheStoreCouldNotReadIt(t *testing.T) {
 	f := newQueuedWaitFixture(t)
-	f.loop.Nudges.retryBaseDelay = time.Millisecond
 	var resumes atomic.Int32
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		resumes.Add(1)
@@ -354,8 +353,9 @@ func TestAnEventReachesItsWaitAfterTheStoreCouldNotReadIt(t *testing.T) {
 	}
 	rename("wait_leases", "unreadable_waits")
 	f.loop.Nudges.Nudge(t.Context(), "session", anchor.ProcessFinished, "", "target", anchor.Envelope{})
+	f.loop.Subscriptions.AskAgain(t.Context())
 	rename("unreadable_waits", "wait_leases")
-	testutil.WaitFor(t, "the event to be judged again", func() bool { return resumes.Load() == 1 })
+	f.loop.Subscriptions.AskAgain(t.Context())
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
 	if f.status(t) != "resolved" || resumes.Load() != 1 || f.prompts.Load() != 0 {
 		t.Fatalf("the wait is %s after %d resumes and %d other turns", f.status(t), resumes.Load(), f.prompts.Load())
@@ -383,7 +383,7 @@ func TestATurnOvertakesAWaitTheStoreCannotClose(t *testing.T) {
 		t.Fatalf("%d turns ran, the overtaken wait holds the session: %v", f.prompts.Load(), held)
 	}
 	allow()
-	f.loop.Subscriptions.RecordEndings(t.Context())
+	f.loop.Subscriptions.AskAgain(t.Context())
 	if f.status(t) != "interrupted" || f.loop.Waits.IsSleeping("session") {
 		t.Fatalf("the overtaken wait is %s", f.status(t))
 	}
@@ -410,8 +410,8 @@ func TestAHeldEndingIsDroppedOnceTheWorkersMovedOn(t *testing.T) {
 				testutil.FailErr(t, "start another worker", err)
 			}
 			allow()
-			f.loop.Subscriptions.RecordEndings(t.Context())
-			f.loop.Subscriptions.RecordEndings(t.Context())
+			f.loop.Subscriptions.AskAgain(t.Context())
+			f.loop.Subscriptions.AskAgain(t.Context())
 			if len(answers) != 1 || answers[0].won == moved || answers[0].stale != moved || !answers[0].late {
 				t.Fatalf("answers = %+v", answers)
 			}

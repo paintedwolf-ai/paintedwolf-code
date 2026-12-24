@@ -68,9 +68,10 @@ type LoopWakeSignalDeps struct {
 	// read; the wake is kept for retry. Nil defaults to owed.
 	ObserveCompletion func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error)
 	ScanCycleOpen     func(ctx context.Context, sessionID string) bool
-	// OnReadRecoveryExhausted is called when bounded infrastructure recovery for
-	// an unknown worker-state read exhausts its retry budget.
-	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)
+	// OnStateNeedsRepair is called once when a session's state was read and
+	// cannot be used until it is repaired. A store that does not answer is
+	// asked again instead.
+	OnStateNeedsRepair func(ctx context.Context, sessionID string, err error)
 }
 
 type LoopProcessDeps struct {

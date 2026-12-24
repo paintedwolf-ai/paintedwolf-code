@@ -2,7 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -17,21 +16,6 @@ func HostTurnFacts() TurnSettlementFacts { return TurnSettlementFacts{Origin: Tu
 
 // UserTurnFacts constructs baseline settlement facts for a user-originated turn.
 func UserTurnFacts() TurnSettlementFacts { return TurnSettlementFacts{Origin: TurnOriginUser} }
-
-func (l *Nudges) readRetryArmed(sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
-	if !ok {
-		return false
-	}
-	st := &val.(*sessionNudgeQueue).retry
-	st.mu.Lock()
-	armed := st.armed
-	st.mu.Unlock()
-	return armed
-}
 
 // loopDepsForTest returns idle coordinator defaults.
 func loopDepsForTest() LoopDeps {

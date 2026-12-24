@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
@@ -36,7 +38,7 @@ type stubSettlementGate struct{}
 
 func (stubSettlementGate) InProgress(context.Context, string) bool { return false }
 
-func TestLoopBuildWiresProductionReadExhaustionSettlement(t *testing.T) {
+func TestLoopBuildSettlesASessionWhoseStateNeedsRepair(t *testing.T) {
 	noticeCfg, err := usernotice.LoadNoticeDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
 	testutil.FailErr(t, "load stock user notices", err)
 	notices := usernotice.NewCatalog(noticeCfg)
@@ -67,7 +69,7 @@ func TestLoopBuildWiresProductionReadExhaustionSettlement(t *testing.T) {
 		Settlement:      settlement,
 	}
 	deps := loop.Build()
-	deps.OnReadRecoveryExhausted(t.Context(), sess.ID, errors.New("sqlite unavailable"))
+	deps.OnStateNeedsRepair(t.Context(), sess.ID, errors.New("sqlite unavailable"))
 
 	updated, err := st.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "read settled session", err)
@@ -146,16 +148,16 @@ func TestSettleBlockedDoesNotResetActiveNewerTurnToIdle(t *testing.T) {
 				Settlement:      settlement,
 			}
 			deps := loop.Build()
-			deps.OnReadRecoveryExhausted(t.Context(), sess.ID, errors.New("stale read exhaustion"))
+			deps.OnStateNeedsRepair(t.Context(), sess.ID, errors.New("stale damage"))
 
 			updated, err := st.Sessions.Get(t.Context(), sess.ID)
 			testutil.FailErr(t, "read session", err)
 			if updated.Status != api.SessionStatusBusy {
-				t.Fatalf("guard=%s: late exhaustion reset active newer turn to %s, want busy", guardMode, updated.Status)
+				t.Fatalf("guard=%s: late report reset active newer turn to %s, want busy", guardMode, updated.Status)
 			}
 			select {
 			case env := <-sub:
-				t.Fatalf("guard=%s: late exhaustion published unexpected idle event: %+v", guardMode, env)
+				t.Fatalf("guard=%s: late report published unexpected idle event: %+v", guardMode, env)
 			default:
 			}
 		})
@@ -272,6 +274,10 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 	})
 
 	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	for range 4 {
+		fresh.Subscriptions.AskAgain(t.Context())
+		fresh.Turns.WaitForAsyncTurns(t.Context())
+	}
 	testutil.WaitFor(t, "recovered LatestTurnStatus wakes coordinator once", func() bool {
 		return prompts.Load() == 1
 	})
@@ -311,6 +317,10 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 	})
 
 	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	for range 4 {
+		fresh.Subscriptions.AskAgain(t.Context())
+		fresh.Turns.WaitForAsyncTurns(t.Context())
+	}
 	testutil.WaitFor(t, "retry re-reads closed batch", func() bool {
 		return wf.varsCall.Load() >= 3
 	})
@@ -320,7 +330,7 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 	}
 }
 
-func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t *testing.T) {
+func TestFreshLoopRecoverySettlesASessionWhoseTurnsNeedRepair(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -341,7 +351,7 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 	settlement.Clocks = turnclock.New(st.Sessions, st.Turns)
 	settlement.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
 
-	turnStore := &flakyTurnStatusStore{failCount: -1, err: errors.New("persistent turn db failure")}
+	turnStore := &flakyTurnStatusStore{failCount: -1, err: fmt.Errorf("read the last turn: %w", db.ErrDamaged)}
 	journal := execution.NewJournal(turnStore)
 	prodDeps := (&Loop{
 		SessionStore:    st.Sessions,
@@ -364,19 +374,19 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 			return &promptresult.Result{}, nil
 		},
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
-			HostTurnBlocked:         prodDeps.HostTurnBlocked,
-			HostTurnBlockedStatus:   prodDeps.HostTurnBlockedStatus,
-			OnReadRecoveryExhausted: prodDeps.OnReadRecoveryExhausted,
+			HostTurnBlocked:       prodDeps.HostTurnBlocked,
+			HostTurnBlockedStatus: prodDeps.HostTurnBlockedStatus,
+			OnStateNeedsRepair:    prodDeps.OnStateNeedsRepair,
 		},
 	})
 
 	testutil.FailErr(t, "RecoverWaitLeases", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
-	testutil.WaitFor(t, "persistent failure settles session idle via production OnReadRecoveryExhausted", func() bool {
+	testutil.WaitFor(t, "damage settles session idle via production OnStateNeedsRepair", func() bool {
 		updated, getErr := st.Sessions.Get(t.Context(), sess.ID)
 		return getErr == nil && updated.Status == api.SessionStatusIdle
 	})
 	if prompts.Load() != 0 {
-		t.Fatalf("prompts = %d on persistent LatestTurnStatus error, want 0", prompts.Load())
+		t.Fatalf("prompts = %d on a damaged LatestTurnStatus, want 0", prompts.Load())
 	}
 	var ev api.SessionEvent
 	select {
@@ -386,6 +396,6 @@ func TestFreshLoopRecoveryExhaustsPersistentLatestTurnStatusIntoSettleBlocked(t 
 			t.Fatalf("disposition = %q, want turn_error", ev.IdleDisposition)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("expected visible idle event from production OnReadRecoveryExhausted")
+		t.Fatal("expected visible idle event from production OnStateNeedsRepair")
 	}
 }

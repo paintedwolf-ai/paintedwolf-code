@@ -241,7 +241,7 @@ func (parkingExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error
 // askedWaitLoop notes how the queue's jobs stand each time it is asked for endings.
 type askedWaitLoop struct{ asked func() }
 
-func (l askedWaitLoop) RecordEndings(context.Context)        { l.asked() }
+func (l askedWaitLoop) AskAgain(context.Context)             { l.asked() }
 func (askedWaitLoop) StopCommands(context.Context, []string) {}
 func (askedWaitLoop) Resumed(context.Context, []string)      {}
 

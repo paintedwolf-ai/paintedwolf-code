@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -19,16 +17,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RecoveredWaitFailure describes a recoverable host failure surfaced when a
-// recovered whole-set wait exhausts bounded rechecks without a known reading.
+// RecoveredWaitFailure is a recovered wait on all workers whose worker state
+// needs repair before anything can judge it.
 type RecoveredWaitFailure struct {
 	SessionID string
 	ProjectID string
 	LeaseID   string
 	Condition awaitstore.Condition
 	Err       error
-	// Armed means the wait itself has not ended; only this reading of it failed.
-	Armed bool
 }
 
 // EndedWait is a wait's end that the session's next turn opens with.
@@ -37,14 +33,6 @@ type EndedWait struct {
 	// result.
 	MessageID string
 	Condition awaitstore.Condition
-}
-
-func (f RecoveredWaitFailure) endedWait() EndedWait {
-	if f.Armed {
-		// The wait's own end still comes and needs its ID.
-		return EndedWait{MessageID: uuid.NewString(), Condition: f.Condition}
-	}
-	return EndedWait{MessageID: f.LeaseID, Condition: f.Condition}
 }
 
 type WaitDeliveriesDeps struct {
@@ -305,10 +293,10 @@ func (l *WaitDeliveries) surfaceRecoveredWaitFailure(ctx context.Context, failur
 				"error", err)
 			return err
 		}
-		l.rememberEndedWait(failure.SessionID, failure.endedWait())
+		l.rememberEndedWait(failure.SessionID, EndedWait{MessageID: failure.LeaseID, Condition: failure.Condition})
 		return nil
 	}
-	l.rememberEndedWait(failure.SessionID, failure.endedWait())
+	l.rememberEndedWait(failure.SessionID, EndedWait{MessageID: failure.LeaseID, Condition: failure.Condition})
 	slog.ErrorContext(ctx, "recovered whole-set wait surfaced host failure",
 		"component", "coordinator_loop",
 		"session_id", failure.SessionID,

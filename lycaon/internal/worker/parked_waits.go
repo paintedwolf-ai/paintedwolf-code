@@ -13,8 +13,9 @@ import (
 
 // WaitLoop is what holds the endings of waits and the commands parked on them.
 type WaitLoop interface {
-	// RecordEndings records the endings the store has not taken yet.
-	RecordEndings(ctx context.Context)
+	// AskAgain asks the store for all it could not take or answer: the endings
+	// of waits, and the wakes whose state could not be read.
+	AskAgain(ctx context.Context)
 	// StopCommands begins to stop the commands these sessions wait for. How
 	// each one ended is recorded once it has stopped.
 	StopCommands(ctx context.Context, sessionIDs []string)
@@ -38,7 +39,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	loop := q.waitLoop
 	q.mu.Unlock()
 	if loop != nil {
-		loop.RecordEndings(ctx)
+		loop.AskAgain(ctx)
 	}
 	now := timelayout.Format(time.Now().UTC())
 	tx, err := q.db.BeginTx(ctx, nil)

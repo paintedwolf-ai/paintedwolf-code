@@ -67,7 +67,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	defer func() {
 		l.promptActive.Delete(sessionID)
 		if retryErr != nil {
-			l.Nudges.deferForReadRetry(ctx, sessionID, pending, retryErr)
+			l.Nudges.holdUnread(ctx, sessionID, pending, retryErr)
 		}
 		l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 	}()
@@ -127,7 +127,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	}
 	if reason, skip := l.Policy.hostWakeSkipReason(ctx, pending.actionableInput(sessionID)); skip {
 		if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(pending.completingJobID) != "") {
-			retryErr = fmt.Errorf("host wake actionability lookup failed")
+			retryErr = l.Nudges.actionabilityUnread(ctx, sessionID)
 			return false
 		}
 		pending.recordPolicySkip(reason)
@@ -149,7 +149,6 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		pending.ticket.Record(api.WakeStateDropped, reason, "", "")
 		return false
 	}
-	l.Nudges.resetReadRetryAttempts(sessionID)
 	loopLogRunPrompt(sessionID, wake)
 	deps := l.loopDeps()
 	if deps.RunPrompt != nil {

@@ -76,7 +76,7 @@ func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry *de
 			return loopwake.UserTurnReportDelivered
 		}
 		if err != nil {
-			return loop.Nudges.RetrySettlementCheck(ctx, sess.ID, err)
+			return loop.Nudges.RetrySettlementCheck(sess.ID, err)
 		}
 	}
 	// A wake can defer the fresh decision. Retire the stale report before requeueing.
