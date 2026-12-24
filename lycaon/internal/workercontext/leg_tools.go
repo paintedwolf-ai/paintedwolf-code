@@ -41,11 +41,7 @@ func resolveLegTools(
 	if agentType == "" || agents == nil || sess == nil || lister == nil {
 		return nil, nil
 	}
-	prof, err := agents.Get(agentType)
-	if err != nil {
-		return nil, nil
-	}
-	profileID := strings.TrimSpace(prof.ToolProfile)
+	profileID := legToolProfile(agents, agentType)
 	if profileID == "" {
 		return nil, nil
 	}
@@ -54,6 +50,16 @@ func resolveLegTools(
 		return nil, err
 	}
 	return sortedToolNames(names), nil
+}
+
+// legToolProfile returns "" for an agent the catalog does not have. The catalog
+// is in memory, so that is the only way the lookup fails.
+func legToolProfile(agents profiles.AgentProfileResolver, agentType string) string {
+	profile, err := agents.Get(agentType)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(profile.ToolProfile)
 }
 
 func playbookPhaseForWorker(agentType, phaseID string) string {

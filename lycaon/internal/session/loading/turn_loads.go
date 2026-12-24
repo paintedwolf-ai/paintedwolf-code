@@ -176,7 +176,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return turnload.Surface{}, nil, nil
+		return turnload.Surface{}, nil, err
 	}
 	for _, name := range plan.ImmediateNames() {
 		if _, permitted := byName[name]; !permitted {
@@ -211,8 +211,11 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
 ) (*Decision, error) {
-	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
+	if m == nil || m.Ledger == nil || sess == nil {
 		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	sessionID := sess.ID
 	rootCount := m.Workspace.RootCount(ctx, sess)
