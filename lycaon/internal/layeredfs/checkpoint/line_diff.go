@@ -7,9 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
-// lineEdit replaces the base lines from startIdx to endIdx. Next to equal lines
-// an insertion or a removal gives the same text from an earlier start too, and
-// earliest is the first of them.
+// lineEdit replaces the base lines from startIdx to endIdx. When lines before it
+// also stand in it, either ones can count as unchanged and the edit can start
+// earlier too. The first line it can start at is earliest.
 type lineEdit struct {
 	startIdx int
 	endIdx   int
@@ -91,23 +91,28 @@ func editedLines(base []string, edits []lineEdit, start, end int) []string {
 	return append(out, base[at:end]...)
 }
 
-// earliestStart moves an insertion or a removal back while the line before it
-// equals its last line, but not into the edit before it.
+// earliestStart looks for the unchanged lines before an edit among the lines that
+// it removes and among those that it adds, but not beyond the edit before it.
 func earliestStart(base []string, previousEnd int, edit lineEdit) int {
-	moved := edit.repl
-	if len(moved) == 0 {
-		moved = base[edit.startIdx:edit.endIdx]
-	} else if edit.startIdx < edit.endIdx {
-		return edit.startIdx
-	}
-	start := edit.startIdx
-	for ; start > previousEnd; start-- {
-		last := len(moved) - 1 - (edit.startIdx - start)
-		if last >= 0 && base[start-1] != moved[last] || last < 0 && base[start-1] != base[start-1+len(moved)] {
-			break
+	unchanged := base[previousEnd:edit.startIdx]
+	return edit.startIdx - max(linesFoundAgain(unchanged, base[edit.startIdx:edit.endIdx]), linesFoundAgain(unchanged, edit.repl))
+}
+
+// linesFoundAgain counts how many of the last unchanged lines stand in the same
+// order further on, in the text of the unchanged and then the changed lines.
+func linesFoundAgain(unchanged, changed []string) int {
+	next := len(unchanged) + len(changed)
+	for i := len(unchanged) - 1; i >= 0; i-- {
+		for next--; next > i; next-- {
+			if next >= len(unchanged) && changed[next-len(unchanged)] == unchanged[i] || next < len(unchanged) && unchanged[next] == unchanged[i] {
+				break
+			}
+		}
+		if next == i {
+			return len(unchanged) - 1 - i
 		}
 	}
-	return start
+	return len(unchanged)
 }
 
 // settleSharedEdits takes the place of an edit that both sides make as certain:
