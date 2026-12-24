@@ -7,11 +7,14 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
-// lineEdit replaces the base lines from startIdx to endIdx.
+// lineEdit replaces the base lines from startIdx to endIdx. Next to equal lines
+// an insertion or a removal gives the same text from an earlier start too, and
+// earliest is the first of them.
 type lineEdit struct {
 	startIdx int
 	endIdx   int
 	repl     []string
+	earliest int
 }
 
 // LineChange is one place where two texts differ. Lines keep their endings.
@@ -35,10 +38,13 @@ func LineChanges(before, after string) []LineChange {
 // or removal in the same place.
 func diffLines(base, mod []string) []lineEdit {
 	var edits []lineEdit
-	basePos, modPos := 0, 0
+	basePos, modPos, previousEnd := 0, 0, 0
 	editUpTo := func(baseEnd, modEnd int) {
 		if basePos < baseEnd || modPos < modEnd {
-			edits = append(edits, lineEdit{startIdx: basePos, endIdx: baseEnd, repl: mod[modPos:modEnd]})
+			edit := lineEdit{startIdx: basePos, endIdx: baseEnd, repl: mod[modPos:modEnd]}
+			edit.earliest = earliestStart(base, previousEnd, edit)
+			edits = append(edits, edit)
+			previousEnd = baseEnd
 		}
 		basePos, modPos = baseEnd+1, modEnd+1
 	}
@@ -85,12 +91,65 @@ func editedLines(base []string, edits []lineEdit, start, end int) []string {
 	return append(out, base[at:end]...)
 }
 
-func editsOverlap(a, b lineEdit) bool {
-	if a.startIdx == a.endIdx || b.startIdx == b.endIdx {
-		// An insertion touches a range at either end of it.
-		return a.startIdx <= b.endIdx && b.startIdx <= a.endIdx
+// earliestStart moves an insertion or a removal back while the line before it
+// equals its last line, but not into the edit before it.
+func earliestStart(base []string, previousEnd int, edit lineEdit) int {
+	moved := edit.repl
+	if len(moved) == 0 {
+		moved = base[edit.startIdx:edit.endIdx]
+	} else if edit.startIdx < edit.endIdx {
+		return edit.startIdx
 	}
-	return a.startIdx < b.endIdx && b.startIdx < a.endIdx
+	start := edit.startIdx
+	for ; start > previousEnd; start-- {
+		last := len(moved) - 1 - (edit.startIdx - start)
+		if last >= 0 && base[start-1] != moved[last] || last < 0 && base[start-1] != base[start-1+len(moved)] {
+			break
+		}
+	}
+	return start
+}
+
+// settleSharedEdits takes the place of an edit that both sides make as certain:
+// it lands once, and either place gives the same text.
+func settleSharedEdits(target, worker []lineEdit) {
+	for ti, wi := 0, 0; ti < len(target) && wi < len(worker); {
+		switch {
+		case target[ti].sameAs(worker[wi]):
+			target[ti].earliest, worker[wi].earliest = target[ti].startIdx, worker[wi].startIdx
+			ti++
+			wi++
+		case target[ti].startIdx < worker[wi].startIdx || target[ti].startIdx == worker[wi].startIdx && target[ti].endIdx < worker[wi].endIdx:
+			ti++
+		default:
+			wi++
+		}
+	}
+}
+
+func (e lineEdit) sameAs(other lineEdit) bool {
+	return e.startIdx == other.startIdx && e.endIdx == other.endIdx && slices.Equal(e.repl, other.repl)
+}
+
+func editsOverlap(a, b lineEdit) bool {
+	if a.earliest < a.startIdx || b.earliest < b.startIdx {
+		return a.earliest <= b.endIdx && b.earliest <= a.endIdx
+	}
+	if a.startIdx == b.startIdx && a.endIdx == b.endIdx {
+		return true
+	}
+	aEnd := a.endIdx
+	bEnd := b.endIdx
+	if a.startIdx == aEnd && b.startIdx == bEnd {
+		return a.startIdx == b.startIdx
+	}
+	if a.startIdx == aEnd {
+		return a.startIdx >= b.startIdx && a.startIdx <= bEnd
+	}
+	if b.startIdx == bEnd {
+		return b.startIdx >= a.startIdx && b.startIdx <= aEnd
+	}
+	return a.startIdx < bEnd && b.startIdx < aEnd
 }
 
 func splitLinesKeepTerm(s string) []string {

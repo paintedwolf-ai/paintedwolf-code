@@ -26,23 +26,26 @@ type LineGap struct {
 	AfterStart, AfterEnd   int
 }
 
-// AlignLines compares two versions of a text. It pairs the common ends and as
-// many lines between them as possible. When the middle is large and differs too
-// much for that, it is divided at lines that both versions hold once. Memory
-// grows with the lines, and time with the lines and the differences.
+// AlignLines compares two versions of a text. It pairs the common ends, then the
+// lines that both versions hold once, and then as many lines in each gap between
+// those as possible. A gap that is large and differs too much for that is divided
+// once more, at the lines that it holds once itself. Memory grows with the lines,
+// and time with the lines and the differences.
 func AlignLines(before, after []string) LineAlignment {
 	a := lineAligner{before: before, after: after}
 	a.out.Before = make([]int, len(after))
 	for i := range a.out.Before {
 		a.out.Before[i] = -1
 	}
-	middle := a.pairEnds(LineGap{BeforeEnd: len(before), AfterEnd: len(after)})
-	if a.pairMost(middle) {
-		return a.out
-	}
-	for _, gap := range a.pairLinesHeldOnce(middle) {
-		if gap = a.pairEnds(gap); !a.pairMost(gap) {
-			a.out.Unresolved = append(a.out.Unresolved, gap)
+	whole := LineGap{BeforeEnd: len(before), AfterEnd: len(after)}
+	for _, gap := range a.pairLinesHeldOnce(a.pairEnds(whole), whole) {
+		if gap = a.pairEnds(gap); a.pairMost(gap) {
+			continue
+		}
+		for _, part := range a.pairLinesHeldOnce(gap, gap) {
+			if part = a.pairEnds(part); !a.pairMost(part) {
+				a.out.Unresolved = append(a.out.Unresolved, part)
+			}
 		}
 	}
 	return a.out
@@ -76,26 +79,16 @@ func (a *lineAligner) pairEnds(gap LineGap) LineGap {
 }
 
 // pairLinesHeldOnce pairs the longest series of lines in a gap that both versions
-// hold exactly once and in the same order. It returns the gaps in between. Lines
-// outside the gap count too, or where the common ends stop would decide which
-// lines pair, and the same change could be placed differently in two versions.
-func (a *lineAligner) pairLinesHeldOnce(within LineGap) []LineGap {
+// hold exactly once in the counted range and in the same order. It returns the
+// gaps in between.
+func (a *lineAligner) pairLinesHeldOnce(within, counted LineGap) []LineGap {
 	type place struct{ inBefore, inAfter, before int }
-	beforeLines, _ := within.sizes()
-	places := make(map[string]place, beforeLines)
-	for i := within.BeforeStart; i < within.BeforeEnd; i++ {
+	places := make(map[string]place, counted.BeforeEnd-counted.BeforeStart)
+	for i := counted.BeforeStart; i < counted.BeforeEnd; i++ {
 		places[a.before[i]] = place{inBefore: places[a.before[i]].inBefore + 1, before: i}
 		a.out.Steps++
 	}
-	for _, end := range [][]string{a.before[:within.BeforeStart], a.before[within.BeforeEnd:]} {
-		for _, line := range end {
-			if _, ok := places[line]; ok {
-				places[line] = place{inBefore: 2}
-			}
-			a.out.Steps++
-		}
-	}
-	for j := within.AfterStart; j < within.AfterEnd; j++ {
+	for j := counted.AfterStart; j < counted.AfterEnd; j++ {
 		if held, ok := places[a.after[j]]; ok {
 			held.inAfter++
 			places[a.after[j]] = held

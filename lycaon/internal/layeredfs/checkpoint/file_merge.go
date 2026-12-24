@@ -161,6 +161,7 @@ func openLineMerge(base, target, worker FileVersion) (*lineMerge, ConflictKind) 
 		encoding: targetEncoding, limits: limits, base: baseLines, target: targetLines,
 		targetEdits: diffLines(baseLines, targetLines), worker: diffLines(baseLines, workerLines),
 	}
+	settleSharedEdits(merge.targetEdits, merge.worker)
 	merge.combine()
 	return merge, ""
 }
