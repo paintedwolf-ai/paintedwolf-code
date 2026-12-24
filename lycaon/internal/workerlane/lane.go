@@ -172,7 +172,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	viewID := workeridentity.LaneName(req.WorkerID, generation)
 	switch {
 	case !req.Facts.HasLane:
-		if req.Facts.LastChange == ChangeNone || req.Facts.LastChange == ChangeShelved {
+		if req.Facts.LastChange.IsUnsettled() {
 			// The new lane still holds the result, so its landing or rejection has to switch it.
 			source = ""
 		}
