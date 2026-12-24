@@ -5215,8 +5215,6 @@ type GitCommitRequest struct {
 	Message string `json:"message"`
 	// Files to commit; every change when omitted. Other staged work stays staged.
 	Paths []string `json:"paths,omitempty"`
-	// Commit the content staged in the checkout index instead of the files on disk, for the chosen paths or for every staged change.
-	StagedOnly bool `json:"staged_only,omitempty"`
 	// Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
 	Sign             bool   `json:"sign,omitempty"`
 	ExpectedHead     string `json:"expected_head,omitempty"`

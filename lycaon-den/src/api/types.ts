@@ -10009,8 +10009,6 @@ export interface components {
             message: string;
             /** @description Files to commit; every change when omitted. Other staged work stays staged. */
             paths?: string[];
-            /** @description Commit the content staged in the checkout index instead of the files on disk, for the chosen paths or for every staged change. */
-            staged_only?: boolean;
             /** @description Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned). */
             sign?: boolean;
             expected_head?: string;
