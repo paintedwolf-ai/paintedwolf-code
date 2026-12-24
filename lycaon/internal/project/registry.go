@@ -81,9 +81,6 @@ const (
 	PromotionRecoveryDestinationNotEmpty PromotionRecoveryCode = "destination_not_empty"
 	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
 	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
-	// PromotionRecoveryStoreFailed is reported and never stored: the store is what
-	// failed.
-	PromotionRecoveryStoreFailed PromotionRecoveryCode = "store_failed"
 )
 
 // PromotionWait is what a promotion waits for while its project is in use.
