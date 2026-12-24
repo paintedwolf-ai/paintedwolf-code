@@ -271,6 +271,38 @@ func TestEndedRunTakesNoWorkers(t *testing.T) {
 	})
 }
 
+// A worker that already did a round stays when its run ends, and starts no other.
+func TestEndedRunTakesNoFurtherRound(t *testing.T) {
+	eachEnd(t, func(t *testing.T, end func(*canceledRun)) {
+		f := newCanceledRun(t, 1)
+		unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+		testutil.FailErr(t, "dispatch", err)
+		testdbseed.InsertChildSession(t, f.sqlDB, "exploring", f.run.SessionID)
+		testutil.FailErr(t, "bind the child", f.sql.SetChildSessionID(t.Context(), unit.JobID, "exploring"))
+		claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim", err)
+		won, err := f.sql.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "usable"})
+		if err != nil || !won {
+			t.Fatalf("complete = %v, %v", won, err)
+		}
+		next, err := f.sql.Enqueue(t.Context(), api.WorkerTask{
+			ParentSessionID: f.run.SessionID, ProjectID: testdbseed.DefaultProjectID, AgentType: "path-explorer", Prompt: "Explore more", Brief: "more",
+			WorkflowRunID: f.run.ID, WorkflowPhase: f.run.CurrentPhase, WorkflowWorkID: "probe-0", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "enqueue the next round", err)
+		end(f)
+		actor := workerrecords.Actor{SessionID: f.run.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: f.run.SessionID}
+		target := string(api.ExecutionTargetLocal)
+		if _, err := f.records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit"}, f.units[0].WorkerID, workerrecords.RoundSpec{JobID: next, ExecutionTarget: target}); !isEnded(err) {
+			t.Errorf("a round of a canceled run = %v, want it refused as ended", err)
+		}
+		if _, err := f.records.StartRound(t.Context(), actor, workerrecords.Op{ID: "start"}, f.units[0].WorkerID, workerrecords.RoundStart{JobID: next, ExecutionTarget: target, Instruction: "Explore more"}); !isEnded(err) {
+			t.Errorf("an instruction for a canceled run = %v, want it refused as ended", err)
+		}
+		f.requireNothingLeft()
+	})
+}
+
 func isEnded(err error) bool {
 	ended, ok := runstate.IsNotRunnable(err)
 	return ok && ended.Status.IsTerminal()
