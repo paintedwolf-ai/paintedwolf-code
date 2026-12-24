@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -319,5 +320,32 @@ func TestMatchCoveringSeesEntriesUnderAProposedRoot(t *testing.T) {
 	// Descendants are handled by Match.
 	if _, ok := cat.MatchCovering(filepath.Join(h, ".cargo", "credentials.toml"), sensitivepath.ModeWrite); ok {
 		t.Error("MatchCovering must not re-report what Match already covers")
+	}
+}
+
+// A public file asks for nothing where its publisher keeps it, and only there.
+// Writing it stays a protected write.
+func TestPublicFilesAreReadableOnlyInTheirFolder(t *testing.T) {
+	catalog := bundled(t)
+	project := t.TempDir()
+	if len(catalog.PublicFiles()) == 0 {
+		t.Fatal("the catalog names no public file")
+	}
+	for _, public := range catalog.PublicFiles() {
+		folder, file := filepath.Split(public)
+		for path, open := range map[string]bool{
+			filepath.Join(project, "venv", public):          true,
+			filepath.Join(project, file):                    false,
+			filepath.Join(project, "not"+folder, file):      false,
+			filepath.Join(project, folder, "inner", file):   false,
+			filepath.Join(project, folder, "private-"+file): false,
+		} {
+			if match, _ := catalog.Match(path, sensitivepath.ModeRead); match.Protected == open {
+				t.Errorf("%s: protected = %v", path, match.Protected)
+			}
+		}
+		if !protectedpath.IsCredentialFile(filepath.ToSlash(filepath.Join("venv", public))) {
+			t.Errorf("writing %s is no protected write", public)
+		}
 	}
 }

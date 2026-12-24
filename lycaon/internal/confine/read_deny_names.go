@@ -3,6 +3,7 @@ package confine
 import (
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/protectedpath"
 )
@@ -13,16 +14,25 @@ type ReadDenyNames struct {
 	Below []string
 	// Names are basename globs.
 	Names []string
+	// Public are folder/name pairs the names cover but anyone may read.
+	Public []string
+}
+
+// EndsInPublicFile reports whether path is one of the folder/name pairs.
+func EndsInPublicFile(path string, public []string) bool {
+	return slices.ContainsFunc(public, func(pair string) bool { return strings.HasSuffix(path, "/"+pair) })
 }
 
 func (n ReadDenyNames) normalized() ReadDenyNames {
 	names := slices.Clone(n.Names)
 	slices.Sort(names)
-	return ReadDenyNames{Below: normalizePathList(n.Below), Names: slices.Compact(names)}
+	public := slices.Clone(n.Public)
+	slices.Sort(public)
+	return ReadDenyNames{Below: normalizePathList(n.Below), Names: slices.Compact(names), Public: slices.Compact(public)}
 }
 
 func (n ReadDenyNames) clone() ReadDenyNames {
-	return ReadDenyNames{Below: slices.Clone(n.Below), Names: slices.Clone(n.Names)}
+	return ReadDenyNames{Below: slices.Clone(n.Below), Names: slices.Clone(n.Names), Public: slices.Clone(n.Public)}
 }
 
 // addReadDenyNames follows every rule that reopens a folder for reading, since
@@ -36,7 +46,7 @@ func addReadDenyNames(rules *FilesystemRules, c Confinement) error {
 			return err
 		}
 		for _, root := range below {
-			denied = append(denied, fsMatch{subpath: root, regex: pattern, files: true, layer: FloorReadConfigured})
+			denied = append(denied, fsMatch{subpath: root, regex: pattern, files: true, public: c.ReadDenyNames.Public, layer: FloorReadConfigured})
 		}
 	}
 	if len(denied) == 0 {

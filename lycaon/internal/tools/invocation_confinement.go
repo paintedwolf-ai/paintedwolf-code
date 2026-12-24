@@ -40,7 +40,7 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 	var readDenyNames confine.ReadDenyNames
 	if tctx.Files.PackageExecution != nil {
 		readDenyPaths = append(readDenyPaths, tctx.Files.PackageExecution.SensitiveReads...)
-		readDenyNames = confine.ReadDenyNames{Below: projectFolders(tctx), Names: tctx.Files.PackageExecution.SensitiveNames}
+		readDenyNames = confine.ReadDenyNames{Below: projectFolders(tctx), Names: tctx.Files.PackageExecution.SensitiveNames, Public: tctx.Files.PackageExecution.PublicFiles}
 		// Package actions use only the read access explicitly requested for this invocation.
 		overlayReadPaths = tctx.Files.PackageExecution.ApprovedReadPaths
 	}

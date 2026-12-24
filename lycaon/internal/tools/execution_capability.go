@@ -243,6 +243,7 @@ func ExecutionBoundaryDigest(req confine.Request) string {
 	req.ReadDenyPaths = executionBoundarySet(req.ReadDenyPaths)
 	req.ReadDenyNames.Below = executionBoundarySet(req.ReadDenyNames.Below)
 	req.ReadDenyNames.Names = executionBoundarySet(req.ReadDenyNames.Names)
+	req.ReadDenyNames.Public = executionBoundarySet(req.ReadDenyNames.Public)
 	req.SocketGrants = executionBoundarySet(req.SocketGrants)
 	req.ProtectedWriteGrants = executionBoundarySet(req.ProtectedWriteGrants)
 	req.PolicyWriteGrants = executionBoundarySet(req.PolicyWriteGrants)

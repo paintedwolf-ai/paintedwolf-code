@@ -43,8 +43,10 @@ type Execution struct {
 	AllowedHosts []string  `json:"allowed_hosts,omitempty"`
 	// SensitiveReads are protected locations; SensitiveNames are protected
 	// basename globs, refused below every folder of the project.
-	SensitiveReads    []string `json:"-"`
-	SensitiveNames    []string `json:"-"`
+	SensitiveReads []string `json:"-"`
+	SensitiveNames []string `json:"-"`
+	// PublicFiles are folder/name pairs exempt from SensitiveNames.
+	PublicFiles       []string `json:"-"`
 	ApprovedReadPaths []string `json:"approved_read_paths,omitempty"`
 }
 

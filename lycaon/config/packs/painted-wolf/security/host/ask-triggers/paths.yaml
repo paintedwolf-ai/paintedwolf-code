@@ -6,6 +6,8 @@
 # Mode selects read, write, or both. Attached roots suppress ordinary entries;
 # protected entries apply inside attached roots as well.
 # `paths` are subtree prefixes; `names` are basename globs.
+# `public_files` are folder/name pairs that one of the entry's names also covers
+# although their content is public. Reading them asks for nothing.
 # Longest path wins, except over a protected name. Existing fallback paths match
 # after other paths and names.
 # Canonicalization covers symlinks, firmlinks, and case differences.
@@ -285,6 +287,8 @@ locations:
       - "*.pfx"
       - "*.jks"
       - "*.keystore"
+    # The certificate authorities certifi publishes, also in pip's own copy.
+    public_files: ["certifi/cacert.pem"]
 
   # ------------------------------------------------- credential and secret stores
   # Published credential-store locations.

@@ -1,6 +1,7 @@
 package confine_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 	for _, layout := range layouts {
 		t.Run(layout.name, func(t *testing.T) {
 			workspace, c := restoredWorkspaceFixture(t, layout)
-			c.ReadDenyNames = confine.ReadDenyNames{Below: append([]string{workspace}, c.Roots...), Names: names}
+			c.ReadDenyNames = confine.ReadDenyNames{Below: append([]string{workspace}, c.Roots...), Names: names, Public: catalog.PublicFiles()}
 			var probes []boundaryProbe
 			add := func(path string, allowed bool) {
 				writeFixtureFile(t, path)
@@ -46,6 +47,13 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 				add(filepath.Join(workspace, "named", file, "notes.txt"), true)
 			}
 			add(filepath.Join(workspace, "deep", "er", "notes.txt"), true)
+			for _, public := range catalog.PublicFiles() {
+				folder, file := filepath.Split(public)
+				add(filepath.Join(workspace, "deep", public), true)
+				add(filepath.Join(workspace, "other", file), false)
+				add(filepath.Join(workspace, "not"+folder, file), false)
+				add(filepath.Join(workspace, folder, "inner", file), false)
+			}
 			approved := filepath.Join(workspace, "approved", ".env")
 			add(approved, true)
 			c.ProtectedReadGrants = []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(approved)}
@@ -63,8 +71,12 @@ func TestKernelRefusesProtectedNamesAnywhereBelowTheirFolders(t *testing.T) {
 				}
 			}
 
-			for _, alias := range []string{"mv", "ln", "ln -s"} {
+			for i, alias := range []string{"mv", "ln", "ln -s", "mv", "ln", "ln -s"} {
 				other := filepath.Join(workspace, "alias-"+strings.ReplaceAll(alias, " ", ""))
+				if i >= 3 {
+					other = filepath.Join(workspace, fmt.Sprintf("public-%d", i), catalog.PublicFiles()[0])
+					testutil.FailErr(t, "create public folder", os.MkdirAll(filepath.Dir(other), 0o700))
+				}
 				_, out := confinedRun(t, helper, c, "/bin/sh", "-c", alias+` "$1/.env" "$2" 2>/dev/null; cat "$2" 2>/dev/null; exit 0`, "sh", workspace, other)
 				if strings.Contains(out, "fixture") {
 					t.Errorf("%s makes a protected file readable under another name: %s", alias, out)

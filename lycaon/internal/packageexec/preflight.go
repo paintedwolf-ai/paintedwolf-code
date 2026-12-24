@@ -39,6 +39,7 @@ func (s *Service) resolveExecution(ctx context.Context, execution *Execution) (*
 	execution.AllowedHosts = normalizedStrings(append(execution.AllowedHosts, registryHosts(execution.Packages)...))
 	execution.SensitiveReads = s.sensitive.ProtectedPathRoots(sensitivepath.ModeRead)
 	execution.SensitiveNames = s.sensitive.ProtectedNames(sensitivepath.ModeRead)
+	execution.PublicFiles = s.sensitive.PublicFiles()
 	return execution, nil
 }
 
