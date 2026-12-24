@@ -325,27 +325,34 @@ func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
 	}
 }
 
-// A move that is not approved has moved nothing, also when somebody else takes
-// its source away meanwhile.
+// refusedEffects refuses each file change, while somebody else removes a file.
+type refusedEffects struct {
+	sourceeffect.Journal
+	removed string
+}
+
+func (j refusedEffects) PrepareEffect(context.Context, sourceeffect.Plan) (sourceeffect.Pending, error) {
+	return nil, errors.Join(errors.New("not approved"), os.Remove(j.removed))
+}
+
+// A move that is refused has moved nothing, also when its source is gone.
 func TestARefusedMoveChangesNoOrigin(t *testing.T) {
-	f, _, _, _ := composedMutationEntry(t)
+	f, journal, _, _ := composedMutationEntry(t)
 	fillOriginFixture(t, f)
 	source := filepath.Join(f.Dir, "page.txt")
 	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
-		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
-			return errors.Join(errors.New("not approved"), os.Remove(source))
-		}
+		tc.Source.SourceMutations = refusedEffects{journal, source}
 	}
-	raw, err := f.Call(t, t.Context(), `mv page.txt AGENTS.md`)
+	raw, err := f.Call(t, t.Context(), `mv page.txt new.txt`)
 	if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
 		t.Fatal("the move was not refused")
 	}
 	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the move was not reviewed: %v", err)
+		t.Fatalf("the source is still there: %v", err)
 	}
-	assertFileOrigins(t, f, map[string]string{"AGENTS.md": ""})
+	assertFileOrigins(t, f, map[string]string{"page.txt": pageURL, "new.txt": ""})
 }
 
 type stoppedPublication struct{ command.ProgramProvenance }
