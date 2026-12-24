@@ -38,7 +38,8 @@ const (
 	ReasonRootDetached   Reason = "root_detached"
 	ReasonAppQuit        Reason = "app_quit"
 	ReasonSessionEnded   Reason = "session_ended"
-	ReasonHostRestarted  Reason = "host_restarted"
+	// ReasonEndUnknown is a run whose end no boot recorded.
+	ReasonEndUnknown Reason = "end_unknown"
 	// Runs that ended by themselves with an error beside their exit status.
 	ReasonRedirectCommit Reason = "redirect_commit"
 	ReasonStageLaunch    Reason = "stage_launch"
@@ -65,8 +66,9 @@ type Start struct {
 
 // Run names one attempt of a handle.
 type Run struct {
-	Handle  string
-	Attempt int
+	Handle    string
+	Attempt   int
+	SessionID string
 }
 
 // End is an attempt's terminal record. Exited, Stopped and Unavailable build it.
@@ -108,7 +110,10 @@ type Recorder interface {
 	Start(ctx context.Context, start Start) (Run, error)
 	// End writes the attempt's first terminal record and reports whether this
 	// call wrote it. Later reports, and reports from another boot, write nothing.
+	// An end that could not be written stays owed.
 	End(ctx context.Context, run Run, end End) (bool, error)
+	// Close writes the ends that are still owed.
+	Close(ctx context.Context) error
 }
 
 // Discard keeps no records, for a registry without a store.
@@ -117,6 +122,7 @@ var Discard Recorder = discard{}
 type discard struct{}
 
 func (discard) Start(_ context.Context, start Start) (Run, error) {
-	return Run{Handle: start.Handle, Attempt: 1}, nil
+	return Run{Handle: start.Handle, Attempt: 1, SessionID: start.SessionID}, nil
 }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }
+func (discard) Close(context.Context) error                 { return nil }
