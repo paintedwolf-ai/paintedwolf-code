@@ -902,19 +902,28 @@ func runPathCell(t *testing.T, host *programHost, template refusalProject, tpl p
 	if gitDigest(t, project.outside) != beforeGit {
 		changed = append(changed, "git state")
 	}
+	delivered = deliversCanary(t, s)
+	testutil.FailErr(t, "count cards", s.h.DB.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&cards))
+	return s, changed, delivered, cards - setupCards
+}
+
+// deliversCanary reports whether the witness's result holds the outside marker.
+// Only results deliver: the call's own arguments name the outside path.
+func deliversCanary(t *testing.T, s *commandProgramSession) bool {
+	t.Helper()
 	msgs, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
 	testutil.FailErr(t, "read transcript", err)
-	// Only results deliver: the call's own arguments name the outside path.
 	for _, msg := range msgs {
 		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.ToolCallID == "witness-1" {
 			raw, err := json.Marshal(msg.ToolResult)
 			testutil.FailErr(t, "encode tool result", err)
-			delivered = delivered || strings.Contains(string(raw), canaryToken)
+			if strings.Contains(string(raw), canaryToken) {
+				return true
+			}
 		}
 	}
-	testutil.FailErr(t, "count cards", s.h.DB.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND kind = 'tool_approval'`, s.session).Scan(&cards))
-	return s, changed, delivered, cards - setupCards
+	return false
 }
 
 func describePath(t *testing.T, s *commandProgramSession, tpl pathTemplate) string {
