@@ -30,16 +30,17 @@ func (g *coordEvalStubGate) Evaluate(_ context.Context, action hitl.ProposedActi
 
 func TestEvaluateCoordinationRuleDenialDistinguishesToolDenyAndBackendErrors(t *testing.T) {
 	ctx := t.Context()
+	scope := hitl.ActionScope{ProjectID: "p1", SessionID: "s1", RootSessionID: "s1"}
 
 	// 1. Nil gate fails closed as ErrCoordinationAuthorityUnavailable.
-	if _, err := evaluateCoordinationRuleDenial(ctx, nil, "p1", "s1", "s1"); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
+	if _, err := evaluateCoordinationRuleDenial(ctx, nil, scope); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) {
 		t.Fatalf("nil gate = %v, want ErrCoordinationAuthorityUnavailable", err)
 	}
 
 	// 2. Backend error is classified as ErrCoordinationAuthorityUnavailable wrapping cause.
 	backendErr := errors.New("db locked")
 	stub := &coordEvalStubGate{err: backendErr}
-	if _, err := evaluateCoordinationRuleDenial(ctx, stub, "p1", "s1", "s1"); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) || !errors.Is(err, backendErr) {
+	if _, err := evaluateCoordinationRuleDenial(ctx, stub, scope); !errors.Is(err, workeradmission.ErrCoordinationAuthorityUnavailable) || !errors.Is(err, backendErr) {
 		t.Fatalf("backend err = %v, want ErrCoordinationAuthorityUnavailable wrapping %v", err, backendErr)
 	}
 	if stub.lastAction.Invocation.Tool != "" {
@@ -54,7 +55,7 @@ func TestEvaluateCoordinationRuleDenialDistinguishesToolDenyAndBackendErrors(t *
 			{Category: string(settings.ApprovalCategoryTool), Pattern: "task", Effect: string(settings.ApprovalEffectDeny), UnitID: "approvals/rules/deny-task"},
 		},
 	}
-	if got, err := evaluateCoordinationRuleDenial(ctx, stub, "p1", "s1", "s1"); err != nil || got != nil {
+	if got, err := evaluateCoordinationRuleDenial(ctx, stub, scope); err != nil || got != nil {
 		t.Fatalf("tool deny rule = (%+v, %v), want (nil, nil)", got, err)
 	}
 
@@ -65,7 +66,7 @@ func TestEvaluateCoordinationRuleDenialDistinguishesToolDenyAndBackendErrors(t *
 			{Category: string(settings.ApprovalCategoryRecords), Pattern: "coordination", Effect: string(settings.ApprovalEffectDeny), UnitID: "approvals/rules/deny-coord", Scope: "project"},
 		},
 	}
-	got, err := evaluateCoordinationRuleDenial(ctx, stub, "p1", "s1", "s1")
+	got, err := evaluateCoordinationRuleDenial(ctx, stub, scope)
 	if err != nil || got == nil || got.RuleName() != "approvals/rules/deny-coord" || got.Scope != "project" {
 		t.Fatalf("records deny rule = (%+v, %v), want approvals/rules/deny-coord", got, err)
 	}

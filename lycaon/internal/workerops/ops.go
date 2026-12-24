@@ -204,9 +204,6 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if view.State == workerstate.Closed && (in.RoundCheck == RoundCheckExact || in.RoundCheck == RoundCheckAbsent) {
 		return Receipt{}, refusal(snap, workerstate.OpInstruct)
 	}
-	if err := s.validateObservedRound(ctx, snap, in); err != nil {
-		return Receipt{}, err
-	}
 	effectiveAgent := w.AgentType
 	if in.AgentType != "" {
 		effectiveAgent = in.AgentType
@@ -220,6 +217,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		Worker:        w.Name,
 		AgentType:     effectiveAgent,
 	}); err != nil {
+		return Receipt{}, err
+	}
+	if err := s.validateObservedRound(ctx, snap, in); err != nil {
 		return Receipt{}, err
 	}
 	if in.AskMode {
