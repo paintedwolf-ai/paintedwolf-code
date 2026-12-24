@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/llm/turnclass"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -190,6 +191,10 @@ func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
 		row, err := catalog.Surface(id)
 		testutil.FailErr(t, "read command surface", err)
 		if !contains(row.FloorTools(), "command") && !contains(row.LoadableTools(), "command") {
+			continue
+		}
+		// A command that reads only records starts nothing that keeps running.
+		if row.CommandScope == recordrelations.CommandScopeRecords {
 			continue
 		}
 		for _, name := range []string{"command_output", "command_stop"} {

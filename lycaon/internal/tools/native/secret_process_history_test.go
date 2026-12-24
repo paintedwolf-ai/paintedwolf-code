@@ -84,7 +84,7 @@ func TestTerminalOwnersRecordTargetAcceptance(t *testing.T) {
 				handler := terminal.OpenHandler(f.Background)
 				if tool == "command" {
 					args = map[string]any{"command": "/usr/bin/true " + ref, "terminal_capture": map[string]any{}}
-					handler = (&command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Background: f.Background}).Run
+					handler = (&command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Background: f.Background, Programs: f.Runtime}).Run
 				}
 				if tool == "terminal_send" {
 					handler = terminal.SendHandler(f.Background)

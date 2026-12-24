@@ -205,30 +205,35 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 		t.Fatalf("allowed root_relations scan_runs query withheld: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
 
-	// Refused forms: ordinary attached root bearing the "skills" label (including input redirect),
-	// non-skill operands (including sed -n -e and cat -n), script-driven reads/writes,
-	// redirects, forbidden commands, and root source tables outside root_relations.
-	for _, script := range []string{
-		`cat "$skills/demo/SKILL.md"`,
-		`cat < "$skills/demo/SKILL.md"`,
-		`sed -n -e 1p outside.txt`,
-		`cat -n outside.txt "` + installedSkillFile + `"`,
-		`sed -n 'r outside.txt' "` + installedSkillFile + `"`,
-		`sed -n 'w out.txt' "` + installedSkillFile + `"`,
-		`sed -i 's/line/LINE/' "` + installedSkillFile + `"`,
-		`sed '1p' "` + installedSkillFile + `"`,
-		`cat < outside.txt`,
-		`cat "` + installedSkillFile + `" > out.txt`,
-		`ls .`,
-		`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`,
-		`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`,
+	// The program stands where the databases are, so a bare name is the name of
+	// a database that does not exist. Everything else lies outside the records:
+	// a project root that calls itself "skills", other files, scripts that read
+	// or write files, redirects, other commands, and undeclared root tables.
+	unknown, outside := policycode.CommandDatabaseNameUnknown, policycode.CommandRecordsNotAvailable
+	for _, tc := range []struct {
+		script string
+		code   policycode.Code
+	}{
+		{`cat "$skills/demo/SKILL.md"`, outside},
+		{`cat < "$skills/demo/SKILL.md"`, outside},
+		{`sed -n -e 1p outside.txt`, unknown},
+		{`cat -n outside.txt "` + installedSkillFile + `"`, unknown},
+		{`sed -n 'r outside.txt' "` + installedSkillFile + `"`, outside},
+		{`sed -n 'w out.txt' "` + installedSkillFile + `"`, outside},
+		{`sed -i 's/line/LINE/' "` + installedSkillFile + `"`, outside},
+		{`sed '1p' "` + installedSkillFile + `"`, outside},
+		{`cat < outside.txt`, unknown},
+		{`cat "` + installedSkillFile + `" > out.txt`, outside},
+		{`ls .`, outside},
+		{`sqlite3 -readonly "$db/root.db" 'SELECT COUNT(*) FROM files'`, outside},
+		{`sqlite3 -readonly "$db/root.db" 'SELECT * FROM definitions'`, outside},
 	} {
-		got := callComposedProgram(t, f, script)
+		got := callComposedProgram(t, f, tc.script)
 		if got.Status == 0 || got.CompletedEffects != 0 || strings.Contains(got.Stdout, "secret-outside") || strings.Contains(got.Stdout, "fake-skill-secret") {
-			t.Fatalf("forbidden records-scope %q succeeded or leaked: status=%d effects=%d stdout=%q refusal=%+v", script, got.Status, got.CompletedEffects, got.Stdout, got.Refusal)
+			t.Errorf("%q succeeded or leaked: status=%d effects=%d stdout=%q refusal=%+v", tc.script, got.Status, got.CompletedEffects, got.Stdout, got.Refusal)
 		}
-		if got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
-			t.Fatalf("forbidden records-scope %q refusal = %+v, want COMMAND_RECORDS_NOT_AVAILABLE", script, got.Refusal)
+		if got.Refusal == nil || got.Refusal.Code != tc.code.String() {
+			t.Errorf("%q refusal = %+v, want %s", tc.script, got.Refusal, tc.code)
 		}
 	}
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE nope(x)'`); got.Status == 0 || got.CompletedEffects != 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandDatabaseStopped.String() || got.Refusal.Details["database_kind"] != string(shell.ReadOnly) {

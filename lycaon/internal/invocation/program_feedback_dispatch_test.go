@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -150,6 +151,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 		testutil.FailErr(t, "freeze surface", err)
 		tc := tools.ToolContext{Identity: tools.InvocationIdentity{Agent: profile, SessionID: f.session, ToolCallID: "actual-model-call"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: offered}}
 		parent := bound.Invocation()
+		tc.Source.Roots = []projectroot.RootRef{{ID: parent.Scope.RootID, Path: t.TempDir(), IsPrimary: true}}
 		parent.Identity.ExecutionID, parent.Identity.ParentExecutionID = f.root, ""
 		memory := feedbackMemory(t, 64<<20)
 		frame, err := toolexecution.FreezeProgramFrame(t.Context(), parent, tc, toolexecution.ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "${op} arg"}}, memory)

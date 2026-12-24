@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
@@ -30,8 +31,8 @@ func (p fixedEffectsPolicy) Evaluate(context.Context, platform.PolicyContext) (*
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
 
-func (p fixedEffectsPolicy) CommandEffects(context.Context, string) (toolcontract.CommandEffects, error) {
-	return p.effects, nil
+func (p fixedEffectsPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, sandbox.CommandAuthority, error) {
+	return ctx, sandbox.CommandAuthority{Effects: p.effects}, nil
 }
 
 func (p fixedEffectsPolicy) CommandOperationAllowed(_ context.Context, _, _, command string) (bool, error) {

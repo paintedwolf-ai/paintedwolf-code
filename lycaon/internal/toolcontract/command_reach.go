@@ -228,18 +228,14 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 	if !held["command"] {
 		return false
 	}
-	forms, ok := t.retired[name]
-	if !ok {
-		switch {
-		case t.commands[name]:
-			forms = []string{name}
-		case t.formTool[name] != "":
-			forms = []string{name}
-		case t.aliasForm[name] != "":
-			forms = []string{t.aliasForm[name]}
-		default:
-			return false
-		}
+	var forms []string
+	switch {
+	case t.commands[name], t.formTool[name] != "":
+		forms = []string{name}
+	case t.aliasForm[name] != "":
+		forms = []string{t.aliasForm[name]}
+	default:
+		forms = t.retired[name]
 	}
 	allowed := heldCommandEffects(held)
 	for _, form := range forms {

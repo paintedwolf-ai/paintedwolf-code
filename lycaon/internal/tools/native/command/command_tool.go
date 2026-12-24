@@ -32,7 +32,7 @@ type CommandTool struct {
 	Boundary        *sandbox.Boundary
 	Background      *bgprocess.Registry
 	FailureTracker  *CommandFailureTracker
-	// Programs is the v1 program entry every non-capture call runs through.
+	// Programs says what a call may reach and runs every call that is no capture.
 	Programs *ProgramRuntime
 }
 
