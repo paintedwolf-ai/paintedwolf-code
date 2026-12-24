@@ -81,7 +81,9 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 		}
 	}
 	if userPrompt != "" {
-		if m.clearWatchFence != nil && promptinput.VisibleIntent(userMsg) {
+		// A person's message lifts the stop, and so does the assignment that starts
+		// a stopped worker on another round.
+		if m.clearWatchFence != nil && (promptinput.VisibleIntent(userMsg) || in.WorkerAssignment) {
 			if err := m.clearWatchFence(ctx, id); err != nil {
 				return "", err
 			}
