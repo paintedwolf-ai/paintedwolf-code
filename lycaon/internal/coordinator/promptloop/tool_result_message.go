@@ -148,7 +148,9 @@ func (l *toolInvocations) designateCover(ctx context.Context, sess *api.Session,
 	picture := result.Visual
 	if (picture.Source == api.VisualArtifactSourceCapture || picture.Source == api.VisualArtifactSourceRender) &&
 		visual.IsRasterMime(picture.Mime) {
-		_ = l.Deps.DesignateProjectCover(ctx, sess.ProjectID, rootSessionID, picture.ID)
+		if err := l.Deps.DesignateProjectCover(ctx, sess.ProjectID, rootSessionID, picture.ID); err != nil {
+			visualLog.Warn("project cover was not set", "session_id", rootSessionID, "project_id", sess.ProjectID, "error", err)
+		}
 	}
 }
 
