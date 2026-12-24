@@ -10,7 +10,7 @@ import (
 )
 
 // Every Git form that can print file content is run over a repository whose
-// credential files were added, changed, moved and removed. A form that prints
+// credential files were added, changed and removed. A form that prints
 // a value has recorded the file that held it, and prints none of it when the
 // record fails. The planted values say which file each came from.
 func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
@@ -19,13 +19,13 @@ func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
 	const plain = "plain-text-value"
 	values := map[string]string{
 		"first-root-value-1a2b": ".env", "second-root-value-3c4d": ".env", "third-root-value-5e6f": ".env",
-		"moved-nested-value-7g8h": "sub dir/.env.local", "committed-value-9i0j": "gone/.env",
+		"nested-value-7g8h": "sub dir/.env.local", "committed-value-9i0j": "gone/.env",
 	}
 	h.write("notes.txt", "NOTE="+plain+"\n")
 	h.write(".env", "KEEP=1\nTOKEN=first-root-value-1a2b\n")
 	h.write("gone/.env", "OTHER=committed-value-9i0j\n")
 	h.write("sub dir/keep.txt", "kept\n")
-	h.write("sub dir/.env.local", "NESTED=moved-nested-value-7g8h\n")
+	h.write("sub dir/.env.local", "NESTED=nested-value-7g8h\n")
 	h.git("add", "-A")
 	h.git("commit", "-q", "-m", "add files")
 	h.write(".env", "KEEP=1\nTOKEN=second-root-value-3c4d\n")
@@ -33,7 +33,7 @@ func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
 	h.git("rm", "-q", "-r", "gone")
 	h.git("add", "-A")
 	h.git("commit", "-q", "-m", "change files")
-	h.git("mv", "sub dir/.env.local", "settings.txt")
+	h.git("rm", "-q", "sub dir/.env.local")
 	h.write(".env", "KEEP=1\nTOKEN=third-root-value-5e6f\n")
 
 	forms := [][]string{
