@@ -3,6 +3,7 @@ package repomap
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -45,8 +46,8 @@ func brokenBetween(name, definition *gotreesitter.Node) bool {
 }
 
 // signatureBroken looks from the name to the last parameter list before the
-// body. Without one, only an error directly after the name counts: the grammar
-// then took another word for the name.
+// body. Without one, only a skipped word directly after the name counts: that
+// word can be the name. Skipped punctuation stands behind a whole name.
 func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 	end := definition.EndByte()
 	if start, _, ok := findBodySpan(w, definition); ok {
@@ -66,11 +67,15 @@ func signatureBroken(definition, name *gotreesitter.Node, w *treeWalk) bool {
 		}
 	}
 	if last < 0 {
-		return len(header) > 0 && header[0].IsError()
+		return len(header) > 0 && header[0].IsError() && isWordByte(w.src[header[0].StartByte()])
 	}
 	return slices.ContainsFunc(header[:last+1], func(node *gotreesitter.Node) bool {
 		return unreadable(node) || isParameters(node, w) && holdsUnreadable(node, w)
 	})
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b|0x20 >= 'a' && b|0x20 <= 'z' || b >= utf8.RuneSelf
 }
 
 func isParameters(node *gotreesitter.Node, w *treeWalk) bool {

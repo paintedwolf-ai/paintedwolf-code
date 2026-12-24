@@ -46,6 +46,10 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 			"a.go", "package p\n\nfunc before() {}\n\nfunc open() {\n\trun(value, \n}\n\nfunc after() {}\n",
 			[]string{"before", "after"}, nil,
 		},
+		"SQL column option that the grammar does not know": {
+			"a.sql", "CREATE TABLE whole (\n  id INTEGER PRIMARY KEY AUTOINCREMENT\n);\n\nCREATE VIEW IF NOT EXISTS later AS SELECT 1;\n",
+			[]string{"whole"}, []string{"IF"},
+		},
 		"Rust signature without a body": {
 			"a.rs", "trait Whole {\n    fn broken(a: u8, ;\n    fn after();\n}\n",
 			[]string{"after"}, []string{"broken"},
