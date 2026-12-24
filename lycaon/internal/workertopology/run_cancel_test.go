@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -91,7 +90,7 @@ type canceledRun struct {
 	units   []orchestration.TopologyUnit
 }
 
-func newCanceledRun(t *testing.T, unitCount int) *canceledRun {
+func newCanceledRun(t *testing.T, unitCount int, configure ...func(*workflow.RunManager)) *canceledRun {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "topology.db")
 	projectDir := t.TempDir()
@@ -105,6 +104,9 @@ func newCanceledRun(t *testing.T, unitCount int) *canceledRun {
 	f.sql, f.tasks = services.Queue, services.Tasks
 	f.queue = &interceptQueue{WorkerQueue: f.sql}
 	f.manager(sessions, projectDir)
+	for _, set := range configure {
+		set(f.mgr)
+	}
 	f.run, err = f.mgr.Starts.StartHuman(t.Context(), sess.ID, api.StartWorkflowRunRequest{WorkflowID: "options", WorkflowVersion: "1.0.1"})
 	testutil.FailErr(t, "start the run", err)
 	f.gate = &runGate{policy: f.mgr.Policy}
@@ -391,22 +393,7 @@ func TestCancelOfARunKeepsWhatEndedBefore(t *testing.T) {
 // A worker that waits for a person's decision ends with its run, and the decision goes.
 func TestCancelOfARunEndsAWorkerThatWaitsForADecision(t *testing.T) {
 	f := newCanceledRun(t, 1)
-	unit, err := f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
-	testutil.FailErr(t, "dispatch", err)
-	testdbseed.InsertChildSession(t, f.sqlDB, "asking", f.run.SessionID)
-	testutil.FailErr(t, "bind the child", f.sql.SetChildSessionID(t.Context(), unit.JobID, "asking"))
-	testutil.FailErr(t, "ask", sessiondecisions.NewSQL(f.sqlDB).Put(t.Context(), api.WorkerDecisionRequest{
-		WorkerID: unit.JobID, ChildSessionID: "asking", Question: "Which one?", Options: []string{"one", "two"},
-	}))
-	claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
-	testutil.FailErr(t, "claim", err)
-	won, err := f.sql.Complete(t.Context(), claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "which one"})
-	if err != nil || !won {
-		t.Fatalf("suspend = %v, %v", won, err)
-	}
-	if waiting, err := f.rt.GetUnit(t.Context(), f.batch.ID, unit.ID); err != nil || waiting.Status.IsTerminal() {
-		t.Fatalf("unit that waits for a decision = %+v, %v; want it open", waiting, err)
-	}
+	f.askForADecision()
 	f.cancel()
 	f.requireNothingLeft()
 	var decisions int
