@@ -4,7 +4,7 @@ A tier's runs come from the catalog's CI lanes and from `./task` steps of the wo
 (and Qualification). A test is reached when one run builds its file (GOOS, GOARCH, tags), selects its
 package and name, and no skip site of the test or of a function it calls is certain to be taken under
 that run's -short mode and the environment the scheduler passes on. The same holds for each subtest a
-test starts with a function literal."""
+test starts with a function literal. A named test list declares exactly the packages that define its tests."""
 
 import re
 import sys
@@ -122,6 +122,23 @@ def unreached(index, runs, tags, named):
     return findings
 
 
+def misplaced_names(index, plan):
+    """Named test lists and the packages that define their tests agree in both directions."""
+    findings = []
+    for recipe, declared in plan.items():
+        for name, selection in declared.get("named_selectors", {}).items():
+            packages = {package.removeprefix("./") for package in selection["packages"]}
+            defined = {}
+            for file, function in index.tests():
+                if file.directory in packages and function.name in selection["tests"]:
+                    defined.setdefault(function.name, set()).add(file.directory)
+            findings += [f"{recipe}/{name}: no package of the list defines {test}"
+                         for test in selection["tests"] if test not in defined]
+            findings += [f"{recipe}/{name}: ./{package} defines none of its tests"
+                         for package in sorted(packages.difference(*defined.values()))]
+    return findings
+
+
 def missing_rust(named):
     findings = []
     for key in sorted(named):
@@ -146,5 +163,10 @@ def main():
     if findings:
         print(f"{len(findings)} tests run in no tier and are not declared not run "
               "(scripts/verification-plan.json not_run)", file=sys.stderr)
-        return 1
-    return 0
+    misplaced = misplaced_names(index, catalog()["go"])
+    for finding in misplaced:
+        print(finding, file=sys.stderr)
+    if misplaced:
+        print(f"{len(misplaced)} named test lists and packages disagree "
+              "(scripts/verification-plan.json named_selectors)", file=sys.stderr)
+    return 1 if findings or misplaced else 0
