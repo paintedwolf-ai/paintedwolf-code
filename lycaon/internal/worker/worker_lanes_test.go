@@ -774,11 +774,8 @@ func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) 
 	return done
 }
 
-func (f *retainedLaneFixture) restartEngine(t *testing.T, branchRoot string) {
+func (f *retainedLaneFixture) restartEngine(t *testing.T) {
 	t.Helper()
-	if branchRoot != "" {
-		f.manager.DropInMemoryViewState(branchRoot)
-	}
 	nextMgr := workspace.NewManager(filepath.Join(f.dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, err := nextMgr.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "recover worker views after restart", err)

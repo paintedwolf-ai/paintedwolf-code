@@ -505,7 +505,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 				testutil.FailErr(t, fmt.Sprintf("seed %d r%d evict", seed, r+1), f.manager.EvictWorkerBranch(t.Context(), task.WorkspaceRoot))
 			}
 		case i9BetweenRestart:
-			f.restartEngine(t, task.WorkspaceRoot)
+			f.restartEngine(t)
 		case i9BetweenLandAfterNextSeals:
 			if landEach && lastPending != nil && lastPending.MergeStatus == api.WorkerMergeStatusPending {
 				deferredLand = lastPending
