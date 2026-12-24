@@ -25,7 +25,7 @@ func ExecuteReadOnlyPip(manifest ImageManifest, args []string, managedRequestHel
 	}
 	if len(args) == 0 {
 		return PipResult{
-			Stderr:     "Usage: python -m pip <list|show|freeze> [options]\nRead-only inventory for the immutable Portable Python image.\n",
+			Stderr:     mustHelpText().guidance.Diagnostics.PipUsage.render(nil),
 			ExitStatus: 2,
 		}, nil
 	}
@@ -47,7 +47,7 @@ func ExecuteReadOnlyPip(manifest ImageManifest, args []string, managedRequestHel
 		}, nil
 	default:
 		return PipResult{
-			Stderr:     fmt.Sprintf("pip subcommand %q is unsupported in the read-only Portable Python image; supported read-only forms are: list, list --format=json, show NAME, freeze.\n", sub),
+			Stderr:     mustHelpText().guidance.Diagnostics.PipUnsupported.render(map[string]any{"requested": strconv.Quote(sub)}),
 			ExitStatus: 2,
 		}, nil
 	}
