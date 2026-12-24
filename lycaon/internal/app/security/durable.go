@@ -20,7 +20,7 @@ func (b *Runtime) BindTranscript(matcher *secretmatch.Matcher, service *transcri
 	if b.releaseMessageRedactor != nil {
 		b.releaseMessageRedactor()
 	}
-	b.releaseMessageRedactor = sessionstore.SetMessageRedactor(redact)
+	b.releaseMessageRedactor = sessionstore.SetMessageRedactor(redact, storedTextRedactor(matcher))
 	if service == nil {
 		b.transcript.Store(nil)
 		return
@@ -54,4 +54,8 @@ func (b *Runtime) sweepManagedSecretTrees(ctx context.Context, projectID string)
 			b.Harvest.Invalidate(row.ID)
 		}
 	}
+}
+
+func storedTextRedactor(matcher *secretmatch.Matcher) sessionstore.TextRedactor {
+	return func(ctx context.Context) func(string) string { return llm.StorageTextRedactor(ctx, matcher) }
 }
