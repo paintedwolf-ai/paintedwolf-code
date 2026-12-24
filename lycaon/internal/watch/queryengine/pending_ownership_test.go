@@ -88,6 +88,8 @@ func newIdempotentArbiter() *idempotentArbiter {
 	return &idempotentArbiter{seen: map[string]bool{}}
 }
 
+func (a *idempotentArbiter) OnRelease(func(string)) {}
+
 func (a *idempotentArbiter) TakeBack(string) bool { return true }
 
 func (a *idempotentArbiter) Present(_ context.Context, reservationID string, env DeliveryEnvelope) error {

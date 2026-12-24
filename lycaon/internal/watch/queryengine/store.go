@@ -24,9 +24,7 @@ func (e *endedError) Error() string { return ErrSubscriptionTerminal.Error() + "
 func (e *endedError) Unwrap() error { return ErrSubscriptionTerminal }
 
 // notLiveError says why a write that needs a live subscription changed no row.
-func notLiveError(ctx context.Context, q interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}, watchID string) error {
+func notLiveError(ctx context.Context, q rowReader, watchID string) error {
 	var reason string
 	err := q.QueryRowContext(ctx, `SELECT terminal_reason FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID).Scan(&reason)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -49,6 +47,13 @@ var ErrFireShown = errors.New("subscription fire was shown before it could be ta
 // ErrTooManySubscriptions is returned when a session holds MaxLiveSubscriptions.
 var ErrTooManySubscriptions = errors.New("session holds the most live subscriptions it may")
 
+// EvaluationSettles is what an evaluation closes besides its own state: the fires
+// it replaces, and a stop of collecting that it goes on after.
+type EvaluationSettles struct {
+	TakenBack []string
+	Held      bool
+}
+
 // DurableStore persists query subscription state and pending deliveries in
 // SQLite using single-transaction owner operations so a fresh Engine recovers
 // cleanly across restarts.
@@ -59,11 +64,16 @@ type DurableStore interface {
 	RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error
 	// CommitEvaluationAtomic persists the updated cursor, baseline and pending
 	// delivery envelopes in ONE transaction, guarded by WHERE state != 'terminal'.
-	// It deletes the takenBack fires with them, and returns ErrFireShown when a
+	// It deletes the taken-back fires with them, and returns ErrFireShown when a
 	// message has shown one of them meanwhile.
 	// Returns ErrSubscriptionTerminal if the row has ended, and
 	// ErrSubscriptionGone if it was deleted.
-	CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, takenBack []string) error
+	CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error
+	// Unread returns the bytes of the rows that no message of the session has
+	// shown, and whether they had stopped watchID from collecting.
+	Unread(ctx context.Context, sessionID, watchID string) (int64, bool, error)
+	// Hold records that watchID stopped collecting.
+	Hold(ctx context.Context, watchID string) error
 	// FiresUnderOtherVisibility loads the fires of watchID that no message has
 	// shown and that were captured under another visibility than fingerprint.
 	FiresUnderOtherVisibility(ctx context.Context, watchID, fingerprint string) ([]DeliveryEnvelope, error)
@@ -154,7 +164,7 @@ SELECT count(*) FROM watch_query_subscriptions WHERE session_id = ?1 AND state !
 	})
 }
 
-func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, takenBack []string) error {
+func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
@@ -162,7 +172,12 @@ func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription
 		if err := updateNonTerminalSubscriptionTx(ctx, tx, sub); err != nil {
 			return err
 		}
-		for _, id := range takenBack {
+		if settles.Held {
+			if _, err := tx.ExecContext(ctx, `UPDATE watch_query_subscriptions SET held = 0 WHERE watch_id = ?1`, sub.WatchID); err != nil {
+				return err
+			}
+		}
+		for _, id := range settles.TakenBack {
 			if err := dropFireRowsTx(ctx, tx, id); err != nil {
 				return err
 			}
@@ -180,7 +195,8 @@ func (s *SQLStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription
 	})
 }
 
-// saveWithFires commits what save writes together with the fires of sub.
+// saveWithFires commits what save writes together with the fires of sub. A fire
+// that brings the session's unread rows to MaxUnreadBytes says so.
 func (s *SQLStore) saveWithFires(ctx context.Context, sub *Subscription, fires []DeliveryEnvelope, save func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -190,7 +206,16 @@ func (s *SQLStore) saveWithFires(ctx context.Context, sub *Subscription, fires [
 	if err := save(tx); err != nil {
 		return err
 	}
-	for _, env := range fires {
+	unread, err := unreadBytes(ctx, tx, sub.Route.SessionID)
+	if err != nil {
+		return err
+	}
+	for i := range fires {
+		if fires[i].RowBytes > 0 {
+			unread += fires[i].RowBytes
+			fires[i].CollectingStopped = unread >= MaxUnreadBytes
+		}
+		env := fires[i]
 		kept, err := prepareEnvelopeForPersistence(ctx, tx, env, s.retained)
 		if err != nil {
 			return err
@@ -200,6 +225,35 @@ func (s *SQLStore) saveWithFires(ctx context.Context, sub *Subscription, fires [
 		}
 	}
 	return tx.Commit()
+}
+
+type rowReader interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func unreadBytes(ctx context.Context, q rowReader, sessionID string) (unread int64, err error) {
+	err = q.QueryRowContext(ctx, `
+SELECT coalesce(sum(row_bytes), 0) FROM watch_query_deliveries WHERE session_id = ?1 AND shown_at IS NULL`, sessionID).Scan(&unread)
+	return unread, err
+}
+
+func (s *SQLStore) Unread(ctx context.Context, sessionID, watchID string) (unread int64, held bool, err error) {
+	if s == nil || s.db == nil {
+		return 0, false, nil
+	}
+	if unread, err = unreadBytes(ctx, s.db, sessionID); err != nil {
+		return 0, false, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT held FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID).Scan(&held)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return unread, held, err
+}
+
+func (s *SQLStore) Hold(ctx context.Context, watchID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE watch_query_subscriptions SET held = 1 WHERE watch_id = ?1`, watchID)
+	return err
 }
 
 func (s *SQLStore) CommitPresentation(ctx context.Context, presentationID string) error {
@@ -333,7 +387,7 @@ func (s *SQLStore) ReplaceFireWithNotice(ctx context.Context, notice DeliveryEnv
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-UPDATE watch_query_deliveries SET envelope_json = ?1, visibility_fingerprint = ?2
+UPDATE watch_query_deliveries SET envelope_json = ?1, row_bytes = 0, visibility_fingerprint = ?2
 WHERE presentation_id = ?3 AND shown_at IS NULL`, string(envelope), notice.VisibilityFingerprint, notice.PresentationID); err != nil {
 		return err
 	}
@@ -394,7 +448,7 @@ func (s *SQLStore) LoadPendingDeliveries(ctx context.Context) ([]DeliveryEnvelop
 
 func (s *SQLStore) queryFires(ctx context.Context, where string, args ...any) ([]DeliveryEnvelope, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT presentation_id, envelope_json FROM watch_query_deliveries WHERE `+where+` ORDER BY id`, args...)
+SELECT presentation_id, envelope_json, row_bytes FROM watch_query_deliveries WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -402,13 +456,15 @@ SELECT presentation_id, envelope_json FROM watch_query_deliveries WHERE `+where+
 	var out []DeliveryEnvelope
 	for rows.Next() {
 		var id, stored string
-		if err := rows.Scan(&id, &stored); err != nil {
+		var size int64
+		if err := rows.Scan(&id, &stored, &size); err != nil {
 			return nil, err
 		}
 		var env DeliveryEnvelope
 		if err := json.Unmarshal([]byte(stored), &env); err != nil {
 			return nil, fmt.Errorf("malformed pending delivery envelope %s: %w", id, err)
 		}
+		env.RowBytes = size
 		out = append(out, env)
 	}
 	return out, rows.Err()
@@ -534,9 +590,9 @@ func insertPendingDeliveryTx(ctx context.Context, tx *sql.Tx, env DeliveryEnvelo
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO watch_query_deliveries (
-    presentation_id, watch_id, handle, session_id, owner_id, visibility_fingerprint, envelope_json, created_at
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+    presentation_id, watch_id, handle, session_id, owner_id, visibility_fingerprint, envelope_json, row_bytes, created_at
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 ON CONFLICT(presentation_id) DO NOTHING`,
-		env.PresentationID, env.WatchID, env.Handle, env.RecipientSessionID, env.RecipientOwnerID, env.VisibilityFingerprint, string(b), now)
+		env.PresentationID, env.WatchID, env.Handle, env.RecipientSessionID, env.RecipientOwnerID, env.VisibilityFingerprint, string(b), env.RowBytes, now)
 	return err
 }

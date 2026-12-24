@@ -2,8 +2,6 @@ package queryengine
 
 import (
 	"fmt"
-	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -391,98 +389,4 @@ func allJobIDs(args []string) bool {
 func looksLikeSQL(s string) bool {
 	upper := strings.ToUpper(strings.TrimSpace(s))
 	return strings.HasPrefix(upper, "SELECT") || strings.HasPrefix(upper, "WITH")
-}
-
-// ParkedReasonFacts carries strictly typed facts for Den/pack rendering of
-// completion.reason. Den-only UI text stays on the Den/pack surface.
-type ParkedReasonFacts struct {
-	Kind         BuiltinKind `json:"kind"`
-	DatabaseName string      `json:"database_name,omitempty"`
-	Relations    []string    `json:"relations,omitempty"`
-	Handle       string      `json:"handle,omitempty"`
-	SleepSeconds int64       `json:"sleep_seconds,omitempty"`
-	JobIDs       []string    `json:"job_ids,omitempty"`
-}
-
-// BuildParkedReasonFacts derives structured facts from typed command/analyzer
-// state only (never raw model text or SQL literals).
-func BuildParkedReasonFacts(kind BuiltinKind, database string, relations []string, handle string, sleep time.Duration, jobIDs []string) ParkedReasonFacts {
-	facts := ParkedReasonFacts{
-		Kind:      kind,
-		Relations: relations,
-		Handle:    handle,
-		JobIDs:    jobIDs,
-	}
-	if kind == BuiltinQueryWait {
-		dbName := filepath.Base(database)
-		if dbName == "" || dbName == "." {
-			dbName = "records.db"
-		}
-		facts.DatabaseName = dbName
-	}
-	if sleep > 0 {
-		facts.SleepSeconds = int64(sleep.Round(time.Second).Seconds())
-	}
-	return facts
-}
-
-// BuildResumeCommand renders the exact command to resume an interrupted parked
-// wait with its remaining timeout, typed parameters, and unexecuted remainder
-// (SD21 §1d). When screened is true, the SQL statement is omitted so sensitive
-// literals are never echoed.
-func BuildResumeCommand(p ParsedBuiltin, remainingTimeout time.Duration, remainder string, screened bool) string {
-	var parts []string
-	if remainingTimeout > 0 {
-		secs := int64(remainingTimeout.Seconds())
-		if secs < 1 {
-			secs = 1
-		}
-		parts = append(parts, "timeout", fmt.Sprintf("%ds", secs))
-	}
-	parts = append(parts, "wait")
-	switch p.Mode {
-	case sqlshape.ModeOccurrence:
-		parts = append(parts, "--new")
-		if p.Since != "" && p.Since != sqlshape.SinceStart {
-			parts = append(parts, "--since", string(p.Since))
-		}
-	case sqlshape.ModeChange:
-		parts = append(parts, "--change")
-		if len(p.On) > 0 {
-			vals := make([]string, len(p.On))
-			for i, t := range p.On {
-				vals[i] = string(t)
-			}
-			parts = append(parts, "--on", sqlshape.ShellQuote(strings.Join(vals, ",")))
-		}
-		if len(p.Keys) > 0 {
-			parts = append(parts, "--key", sqlshape.ShellQuote(strings.Join(p.Keys, ",")))
-		}
-	}
-	if !screened {
-		for _, pv := range p.Params {
-			parts = append(parts, "--param", sqlshape.FormatParamFlag(pv))
-		}
-	}
-	if len(p.Attached) > 0 {
-		aliases := make([]string, 0, len(p.Attached))
-		for alias := range p.Attached {
-			aliases = append(aliases, alias)
-		}
-		slices.Sort(aliases)
-		for _, alias := range aliases {
-			parts = append(parts, "--attach", sqlshape.ShellQuote(alias+"="+p.Attached[alias]))
-		}
-	}
-	if p.Database != "" {
-		parts = append(parts, sqlshape.ShellQuote(p.Database))
-	}
-	if !screened && p.SQL != "" {
-		parts = append(parts, sqlshape.ShellQuote(p.SQL))
-	}
-	line := strings.Join(parts, " ")
-	if rem := strings.TrimSpace(remainder); rem != "" {
-		line += " " + rem
-	}
-	return line
 }

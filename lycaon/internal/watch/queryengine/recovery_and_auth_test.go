@@ -56,8 +56,8 @@ func TestRegistrationRejectsTwoConsecutiveInvalidBasesWithoutPublishing(t *testi
 	if err != nil || ref != nil {
 		t.Fatalf("Register: ref=%+v err=%v", ref, err)
 	}
-	if res.Fire != nil || len(deliveries) != 0 {
-		t.Fatalf("unvalidated candidate was published: res.Fire=%+v deliveries=%+v", res.Fire, deliveries)
+	if len(res.Fires) != 0 || len(deliveries) != 0 {
+		t.Fatalf("unvalidated candidate was published: res.Fires=%+v deliveries=%+v", res.Fires, deliveries)
 	}
 	if res.State != StateReconciling {
 		t.Fatalf("state = %q, want reconciling", res.State)

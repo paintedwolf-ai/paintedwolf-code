@@ -35,7 +35,7 @@ type RegisterResult struct {
 	WatchID  string
 	Handle   string
 	State    SubscriptionState
-	Fire     *DeliveryEnvelope
+	Fires    []DeliveryEnvelope
 	Replayed bool
 	Analysis *sqlshape.Analysis
 	DueAt    *time.Time
@@ -88,6 +88,8 @@ type Subscription struct {
 	Terminal      TerminalReason
 	// Paused holds back evaluations and leaves the state as it was.
 	Paused bool
+	// Full holds back evaluations while the session has too much unread.
+	Full bool
 
 	// Committed evaluation state (SD21 §8).
 	Position             PositionVector
@@ -192,7 +194,7 @@ func NewEngine(cfg Config) *Engine {
 	if cfg.Store != nil {
 		retained = cfg.Store.Retained()
 	}
-	return &Engine{
+	e := &Engine{
 		bootID:            boot,
 		clock:             clk,
 		deadlines:         heap,
@@ -209,6 +211,10 @@ func NewEngine(cfg Config) *Engine {
 		subsByHandle:      map[string]*Subscription{},
 		byInvocation:      map[string]string{},
 	}
+	if cfg.Arbiter != nil {
+		cfg.Arbiter.OnRelease(e.collectAgain)
+	}
+	return e
 }
 
 // Preview runs admission and one evaluation without registering state or
@@ -422,7 +428,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	e.indexLocked(sub)
 	e.mu.Unlock()
 
-	fire, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
+	fires, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
 	if evalRefusal != nil || evalErr != nil {
 		e.forget(sub)
 		return RegisterResult{}, evalRefusal, evalErr
@@ -431,11 +437,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	// The subscription is first stored with its first answer, so whatever ends the
 	// registration before leaves nothing that a restart could bring back.
 	if e.store != nil {
-		var owed []DeliveryEnvelope
-		if fire != nil {
-			owed = []DeliveryEnvelope{*fire}
-		}
-		if err := e.store.RegisterAtomic(ctx, sub, owed); err != nil {
+		if err := e.store.RegisterAtomic(ctx, sub, fires); err != nil {
 			e.forget(sub)
 			return RegisterResult{}, nil, err
 		}
@@ -454,15 +456,13 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	e.mu.Unlock()
 	e.scheduled()
 
-	if fire != nil {
-		e.deliverOrRetry(ctx, sub, *fire)
-	}
+	e.deliverOrRetry(ctx, sub, fires...)
 
 	return RegisterResult{
 		WatchID:  sub.WatchID,
 		Handle:   sub.Handle,
 		State:    sub.State,
-		Fire:     fire,
+		Fires:    fires,
 		Analysis: analysis,
 		DueAt:    sub.DueAt,
 	}, nil, nil
@@ -578,7 +578,25 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
 	e.terminateLocked(sub, TerminalCanceled)
 	e.mu.Unlock()
+	e.collectAgain(sub.Route.SessionID)
 	return nil
+}
+
+// collectAgain gives the subscriptions of a session their turn after some of its
+// unread fires may have gone. One that is still full finds that out itself.
+func (e *Engine) collectAgain(sessionID string) {
+	e.mu.Lock()
+	any := false
+	for _, sub := range e.subsByID {
+		if sub.Full && sub.Route.SessionID == sessionID {
+			sub.Full = false
+			any = true
+		}
+	}
+	e.mu.Unlock()
+	if any {
+		e.scheduled()
+	}
 }
 
 // SignalHostAdvance signals one durable advance of a table in the host store.
@@ -769,7 +787,7 @@ func (e *Engine) pickPendingLocked(now time.Time) []string {
 
 // runnable reports work that waits only for its turn or its retry time.
 func (s *Subscription) runnable() bool {
-	return s.PendingEval && !s.Registering && s.State != StateTerminal && !s.Paused
+	return s.PendingEval && !s.Registering && s.State != StateTerminal && !s.Paused && !s.Full
 }
 
 // NextStep returns when the engine next has work, or false when only an advance
@@ -1029,11 +1047,6 @@ func (e *Engine) LiveHandles(sessionID string) []string {
 		}
 	}
 	return handles
-}
-
-// Arbiter returns the presentation arbiter wired into this engine.
-func (e *Engine) Arbiter() PresentationArbiter {
-	return e.arbiter
 }
 
 func opaquePositionToken(pos PositionVector, evalID int64) string {

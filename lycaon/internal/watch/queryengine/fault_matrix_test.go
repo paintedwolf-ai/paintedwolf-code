@@ -26,14 +26,14 @@ func (f *faultyStore) RegisterAtomic(ctx context.Context, sub *Subscription, owe
 	return f.inner.RegisterAtomic(ctx, sub, owed)
 }
 
-func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, takenBack []string) error {
+func (f *faultyStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error {
 	f.mu.Lock()
 	err := f.failCommitEval
 	f.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return f.inner.CommitEvaluationAtomic(ctx, sub, pending, takenBack)
+	return f.inner.CommitEvaluationAtomic(ctx, sub, pending, settles)
 }
 
 func (f *faultyStore) CommitPresentation(ctx context.Context, presentationID string) error {
@@ -68,6 +68,14 @@ func (f *faultyStore) CancelWithNoticeAtomic(ctx context.Context, watchID string
 
 func (f *faultyStore) EndSessionsTx(ctx context.Context, tx *sql.Tx, sessionIDs []string, reason TerminalReason, notice func(*Subscription) DeliveryEnvelope) error {
 	return f.inner.EndSessionsTx(ctx, tx, sessionIDs, reason, notice)
+}
+
+func (f *faultyStore) Unread(ctx context.Context, sessionID, watchID string) (int64, bool, error) {
+	return f.inner.Unread(ctx, sessionID, watchID)
+}
+
+func (f *faultyStore) Hold(ctx context.Context, watchID string) error {
+	return f.inner.Hold(ctx, watchID)
 }
 
 func (f *faultyStore) SetPaused(ctx context.Context, watchID string, paused bool) error {

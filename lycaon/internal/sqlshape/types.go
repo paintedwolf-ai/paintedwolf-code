@@ -5,7 +5,6 @@ package sqlshape
 
 import (
 	"fmt"
-	"slices"
 )
 
 // Mode is one of the three subscription evaluation modes.
@@ -184,9 +183,6 @@ var refusalPrecedence = []RefusalReason{
 	RefusalBudget,
 	RefusalUnsettledInputs,
 }
-
-// RefusalReasons lists every refusal in precedence order.
-func RefusalReasons() []RefusalReason { return slices.Clone(refusalPrecedence) }
 
 // RefusalRank returns the precedence rank of r (lower wins).
 func RefusalRank(r RefusalReason) int {

@@ -5,18 +5,25 @@ package queryengine
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
 const (
-	MaxEvaluationRows     = 10_000
+	MaxEvaluationRows = 10_000
+	// OccurrencePageSize is how many occurrences one evaluation reads.
 	OccurrencePageSize    = 1_000
 	MaxConcurrentAgentPer = 2
 	MaxConsecutiveSQLFail = 3
 	// MaxLiveSubscriptions is how many live subscriptions one session may hold.
 	MaxLiveSubscriptions = 8
+	// MaxFireBytes bounds the rows of one fire. A larger single row is told alone.
+	MaxFireBytes = 1 << 20
+	// MaxUnreadBytes is where the rows of a session's unread fires stop its
+	// subscriptions from collecting more until some are read.
+	MaxUnreadBytes = 8 << 20
 	// RetainedRowsLifetime is how long the rows of a fire are kept.
 	RetainedRowsLifetime = 7 * 24 * time.Hour
 )
@@ -177,6 +184,12 @@ type Row struct {
 	Enrichment      map[string]any        `json:"enrichment,omitempty"`
 }
 
+// size is what the values of the row take when they are stored or printed.
+func (r Row) size() int64 {
+	encoded, _ := json.Marshal(r.Values)
+	return int64(len(encoded))
+}
+
 // BranchResult holds one branch's rows and completeness for UNION/UNION ALL in satisfied mode.
 type BranchResult struct {
 	Complete bool
@@ -290,17 +303,6 @@ type OccurrenceKeyRef struct {
 	Seq   int64  `json:"seq"`
 }
 
-// OccurrenceSpan is an inclusive range of occurrences of one epoch.
-type OccurrenceSpan struct {
-	Epoch string `json:"epoch,omitempty"`
-	First int64  `json:"first"`
-	Last  int64  `json:"last"`
-}
-
-func (s OccurrenceSpan) holds(r Row) bool {
-	return r.OccurrenceEpoch == s.Epoch && r.OccurrenceSeq >= s.First && r.OccurrenceSeq <= s.Last
-}
-
 // Execer is the transaction that stores rows with the fire they belong to.
 type Execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -322,39 +324,46 @@ type PresentationArbiter interface {
 	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
 	// holds the fire.
 	TakeBack(reservationID string) bool
+	// OnRelease sets what runs when a wait of a session is done with a fire.
+	OnRelease(func(sessionID string))
 }
 
 // DeliveryEnvelope is the structured output of a subscription fire or notice (SD21 §13).
 type DeliveryEnvelope struct {
-	Handle           string             `json:"handle"`
-	WatchID          string             `json:"watch_id"`
-	StatementHash    string             `json:"statement_hash"`
-	Mode             sqlshape.Mode      `json:"mode"`
-	Reason           DeliveryReason     `json:"reason"`
-	VisibilityReason VisibilityReason   `json:"visibility_reason,omitempty"`
-	TerminalReason   TerminalReason     `json:"terminal_reason,omitempty"`
-	PositionToken    string             `json:"position_token"`
-	Complete         bool               `json:"complete"`
-	TotalCount       int                `json:"total_count"`
-	DeliveredCount   int                `json:"delivered_count"`
-	CompactedCount   int                `json:"compacted_count,omitempty"`
-	EvidenceExpired  bool               `json:"evidence_expired,omitempty"`
-	Change           *ChangeDescription `json:"change,omitempty"`
-	Overflow         *OverflowNotice    `json:"overflow,omitempty"`
-	Missed           *MissedInstants    `json:"missed,omitempty"`
-	Rows             []Row              `json:"rows,omitempty"`
-	OccurrenceKeys   []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
-	// Span names the occurrences a fire was made from.
-	Span                  *OccurrenceSpan `json:"span,omitempty"`
-	Untrusted             bool            `json:"untrusted,omitempty"`
-	RetainedBodyHandle    string          `json:"retained_body_handle,omitempty"`
-	VisibilityFingerprint string          `json:"visibility_fingerprint,omitempty"`
-	RecipientSessionID    string          `json:"recipient_session_id,omitempty"`
-	RecipientOwnerID      string          `json:"recipient_owner_id,omitempty"`
-	CapturedBootID        string          `json:"captured_boot_id,omitempty"`
-	PresentationID        string          `json:"presentation_id,omitempty"`
-	CausalWatchIDs        []string        `json:"causal_watch_ids,omitempty"`
-	DeliveredAt           time.Time       `json:"delivered_at"`
+	Handle           string           `json:"handle"`
+	WatchID          string           `json:"watch_id"`
+	StatementHash    string           `json:"statement_hash"`
+	Mode             sqlshape.Mode    `json:"mode"`
+	Reason           DeliveryReason   `json:"reason"`
+	VisibilityReason VisibilityReason `json:"visibility_reason,omitempty"`
+	TerminalReason   TerminalReason   `json:"terminal_reason,omitempty"`
+	PositionToken    string           `json:"position_token"`
+	Complete         bool             `json:"complete"`
+	TotalCount       int              `json:"total_count"`
+	DeliveredCount   int              `json:"delivered_count"`
+	CompactedCount   int              `json:"compacted_count,omitempty"`
+	// OmittedCount is how many rows did not fit into the fire.
+	OmittedCount int `json:"omitted_count,omitempty"`
+	// CollectingStopped says that the session's subscriptions collect nothing more
+	// until its unread fires are read.
+	CollectingStopped bool               `json:"collecting_stopped,omitempty"`
+	EvidenceExpired   bool               `json:"evidence_expired,omitempty"`
+	Change            *ChangeDescription `json:"change,omitempty"`
+	Overflow          *OverflowNotice    `json:"overflow,omitempty"`
+	Missed            *MissedInstants    `json:"missed,omitempty"`
+	Rows              []Row              `json:"rows,omitempty"`
+	// RowBytes is the size of the rows as they were made, also once they are gone.
+	RowBytes              int64              `json:"-"`
+	OccurrenceKeys        []OccurrenceKeyRef `json:"occurrence_keys,omitempty"`
+	Untrusted             bool               `json:"untrusted,omitempty"`
+	RetainedBodyHandle    string             `json:"retained_body_handle,omitempty"`
+	VisibilityFingerprint string             `json:"visibility_fingerprint,omitempty"`
+	RecipientSessionID    string             `json:"recipient_session_id,omitempty"`
+	RecipientOwnerID      string             `json:"recipient_owner_id,omitempty"`
+	CapturedBootID        string             `json:"captured_boot_id,omitempty"`
+	PresentationID        string             `json:"presentation_id,omitempty"`
+	CausalWatchIDs        []string           `json:"causal_watch_ids,omitempty"`
+	DeliveredAt           time.Time          `json:"delivered_at"`
 }
 
 // AdvanceEvent signals a source, visibility, or catalog change to the engine.

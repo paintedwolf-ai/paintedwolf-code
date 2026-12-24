@@ -62,8 +62,8 @@ func (e *Engine) readmit(ctx context.Context, route RouteContext, req sqlshape.A
 	}
 }
 
-// buildEnvelope describes one fire with every row it is about. The caller
-// commits it together with the evaluation that produced it.
+// buildEnvelope describes one fire with the rows it is about, as many as fit. The
+// caller commits it together with the evaluation that produced it.
 func (e *Engine) buildEnvelope(
 	sub *Subscription,
 	snap EvalSnapshot,
@@ -73,7 +73,12 @@ func (e *Engine) buildEnvelope(
 	overflow *OverflowNotice,
 	causalSet []string,
 ) DeliveryEnvelope {
+	told, size := fittingRows(rows)
+	total := len(rows)
+	rows = rows[:told]
 	return DeliveryEnvelope{
+		RowBytes:              size,
+		OmittedCount:          total - told,
 		Handle:                sub.Handle,
 		WatchID:               sub.WatchID,
 		StatementHash:         sub.StatementHash,
@@ -81,7 +86,7 @@ func (e *Engine) buildEnvelope(
 		Reason:                reason,
 		PositionToken:         opaquePositionToken(snap.Position, sub.LastEvalID),
 		Complete:              snap.Complete,
-		TotalCount:            len(rows),
+		TotalCount:            total,
 		DeliveredCount:        len(rows),
 		Change:                change,
 		Overflow:              overflow,
@@ -150,6 +155,7 @@ func (e *Engine) reconsider(sub *Subscription) bool {
 		sub.PendingEval = true
 		sub.HasExternalAdvance = true
 		sub.PendingVisReason = VisReadGrantChanged
+		sub.Full = false
 	}
 	e.mu.Unlock()
 	if live {
@@ -160,8 +166,8 @@ func (e *Engine) reconsider(sub *Subscription) bool {
 
 func basisChangedInPlace(env DeliveryEnvelope, route RouteContext) DeliveryEnvelope {
 	env.Reason, env.VisibilityReason = DeliveryBasisChanged, VisReadGrantChanged
-	env.Rows, env.RetainedBodyHandle, env.OccurrenceKeys, env.Span = nil, "", nil, nil
-	env.TotalCount, env.DeliveredCount, env.CompactedCount = 0, 0, 0
+	env.Rows, env.RetainedBodyHandle, env.OccurrenceKeys = nil, "", nil
+	env.TotalCount, env.DeliveredCount, env.CompactedCount, env.OmittedCount, env.RowBytes = 0, 0, 0, 0, 0
 	env.Change, env.Overflow, env.Missed = nil, nil, nil
 	env.VisibilityFingerprint = route.VisibilityFingerprint
 	return env
@@ -190,6 +196,7 @@ func (e *Engine) ReconsiderFires(ctx context.Context, reader RouteContext, handl
 			return err
 		}
 	}
+	e.collectAgain(reader.SessionID)
 	return nil
 }
 

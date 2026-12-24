@@ -6998,6 +6998,8 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     standing INTEGER NOT NULL DEFAULT 0 CHECK (standing IN (0, 1)),
     state TEXT NOT NULL CHECK (state IN ('reconciling', 'waiting_for_completeness', 'armed', 'terminal')),
     paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    -- Set when a turn was held back because the session has too much unread.
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
     terminal_reason TEXT NOT NULL DEFAULT '',
     position_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(position_json)),
     complete INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
@@ -7039,6 +7041,7 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
     owner_id TEXT NOT NULL DEFAULT '',
     visibility_fingerprint TEXT NOT NULL DEFAULT '',
     envelope_json TEXT NOT NULL CHECK (json_valid(envelope_json)),
+    row_bytes INTEGER NOT NULL DEFAULT 0 CHECK (row_bytes >= 0),
     created_at TEXT NOT NULL,
     -- Null until the engine offered it to its reader.
     offered_at TEXT,
@@ -7050,5 +7053,6 @@ CREATE TABLE IF NOT EXISTS watch_query_deliveries (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_open ON watch_query_deliveries(handle, id) WHERE shown_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_unread ON watch_query_deliveries(session_id) WHERE shown_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_watch ON watch_query_deliveries(watch_id);
 CREATE INDEX IF NOT EXISTS idx_watch_query_deliveries_shown_ref ON watch_query_deliveries(session_id, shown_ref) WHERE shown_ref IS NOT NULL;

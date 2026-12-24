@@ -21,6 +21,8 @@ type SQLDeliveryArbiter struct {
 	db       db.Handle
 	retained RetainedBodyStore
 	onEffect func(DeliveryEnvelope)
+	// released is told which session's wait is done with a fire.
+	released func(sessionID string)
 
 	mu        sync.Mutex
 	nextToken int64
@@ -95,6 +97,9 @@ WHERE presentation_id = ?5 AND offered_at IS NULL`,
 	a.wake(env.Handle)
 	return nil
 }
+
+// OnRelease sets what runs when a wait of a session is done with a fire.
+func (a *SQLDeliveryArbiter) OnRelease(released func(sessionID string)) { a.released = released }
 
 // TakeBack forgets the rows held in memory for a fire that is withdrawn. It
 // returns false while a wait holds the fire.
@@ -210,13 +215,13 @@ ORDER BY id`, handle, caller.SessionID, caller.OwnerID)
 			env = whole
 		}
 		a.reserved[id] = true
-		release := func() { a.release(context.WithoutCancel(ctx), id, handle) }
+		release := func() { a.release(context.WithoutCancel(ctx), id, handle, caller.SessionID) }
 		return Fire{ID: id, Envelope: env, Release: release}, true, false, nil
 	}
 	return Fire{}, false, withheld, rows.Err()
 }
 
-func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle string) {
+func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID string) {
 	a.mu.Lock()
 	held := a.reserved[id]
 	delete(a.reserved, id)
@@ -227,7 +232,11 @@ func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle string) {
 		}
 	}
 	a.mu.Unlock()
-	if held {
-		a.wake(handle)
+	if !held {
+		return
+	}
+	a.wake(handle)
+	if a.released != nil {
+		a.released(sessionID)
 	}
 }

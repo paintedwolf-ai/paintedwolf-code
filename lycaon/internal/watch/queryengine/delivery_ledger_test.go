@@ -37,6 +37,8 @@ func (f *fireFixture) Present(ctx context.Context, id string, env DeliveryEnvelo
 	return f.arbiter.Present(ctx, id, env)
 }
 
+func (f *fireFixture) OnRelease(released func(string)) { f.arbiter.OnRelease(released) }
+
 func (f *fireFixture) TakeBack(id string) bool { return f.arbiter.TakeBack(id) }
 
 func newFireFixture(t *testing.T) *fireFixture {

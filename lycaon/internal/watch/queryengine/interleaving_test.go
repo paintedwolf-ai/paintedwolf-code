@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,12 @@ type journey struct {
 	visibility string
 	incomplete bool
 	refuses    bool
+	// wide is the size of a second column.
+	wide int
+	// kept leaves the fires unread.
+	kept bool
+	// repeats makes a condition tell again each time it starts to hold.
+	repeats bool
 
 	step    int
 	names   []string
@@ -53,7 +60,7 @@ type journey struct {
 	// when it returned.
 	atStart, atReturn int
 	told              []int
-	fires             int
+	fires             []DeliveryEnvelope
 	reasons           []DeliveryReason
 }
 
@@ -75,12 +82,22 @@ func (j *journey) at(name string) {
 // write commits one row and then gives the host's hint.
 func (j *journey) write() {
 	j.rows++
+	j.advance()
+}
+
+func (j *journey) advance() {
 	j.counter++
 	kind, key := AdvanceData, StoreKey{Store: "main", Table: "source"}
 	if j.contract == sqlshape.ContractObserved {
 		kind, key = AdvanceObserved, StoreKey{Store: "source"}
 	}
 	j.engine.SignalAdvance(AdvanceEvent{Kind: kind, Store: key, Revision: j.counter})
+}
+
+// empty takes every row away.
+func (j *journey) empty() {
+	j.rows = 0
+	j.advance()
 }
 
 func (j *journey) input() sqlshape.RevisionInput {
@@ -153,13 +170,24 @@ func (e steppedEvaluator) Read(context.Context) (PositionVector, OccurrenceWater
 
 func (steppedEvaluator) Close() error { return nil }
 
-func (e steppedEvaluator) Evaluate(context.Context, RouteContext, *Subscription) (EvalSnapshot, error) {
+func (e steppedEvaluator) Evaluate(_ context.Context, _ RouteContext, sub *Subscription) (EvalSnapshot, error) {
 	e.j.at("read the revision")
 	snap := EvalSnapshot{Columns: []string{"id"}, Complete: !e.j.incomplete, Position: e.j.position(), WallClock: e.j.clock.Now()}
 	e.j.at("read the rows")
+	after, owed := sub.OccurrencesToRead("epoch")
 	for id := 1; id <= e.j.rows; id++ {
 		row := Row{Values: []sqlshape.ParamValue{sqlshape.IntParam(int64(id))}, Persistable: true}
+		if e.j.wide > 0 {
+			row.Values = append(row.Values, sqlshape.TextParam(strings.Repeat("x", e.j.wide)))
+		}
 		if e.j.mode == sqlshape.ModeOccurrence {
+			if seq := int64(id); seq <= after && !slices.Contains(owed, seq) {
+				continue
+			}
+			if len(snap.Rows) == OccurrencePageSize {
+				snap.HasMorePages = true
+				break
+			}
 			row.OccurrenceSeq, row.OccurrenceEpoch = int64(id), "epoch"
 		}
 		snap.Rows = append(snap.Rows, row)
@@ -191,14 +219,22 @@ func (s steppedStore) RegisterAtomic(ctx context.Context, sub *Subscription, owe
 	return err
 }
 
-func (s steppedStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, takenBack []string) error {
+func (s steppedStore) CommitEvaluationAtomic(ctx context.Context, sub *Subscription, pending []DeliveryEnvelope, settles EvaluationSettles) error {
 	s.j.at("save the evaluation")
-	err := s.SQLStore.CommitEvaluationAtomic(ctx, sub, pending, takenBack)
+	err := s.SQLStore.CommitEvaluationAtomic(ctx, sub, pending, settles)
 	s.j.at("publish the evaluation")
 	return err
 }
 
+func (s steppedStore) Unread(ctx context.Context, sessionID, watchID string) (int64, bool, error) {
+	unread, held, err := s.SQLStore.Unread(ctx, sessionID, watchID)
+	s.j.at("counted the unread rows")
+	return unread, held, err
+}
+
 type steppedArbiter struct{ j *journey }
+
+func (a steppedArbiter) OnRelease(released func(string)) { a.j.arbiter.OnRelease(released) }
 
 func (a steppedArbiter) TakeBack(id string) bool { return a.j.arbiter.TakeBack(id) }
 
@@ -225,7 +261,7 @@ func (j *journey) register() {
 		j.at("register")
 		j.atStart = j.rows
 		in := RegisterInput{
-			WatchID: journeyWatch, Handle: "w_journey", Route: j.route(), Repeat: j.mode != sqlshape.ModeSatisfied,
+			WatchID: journeyWatch, Handle: "w_journey", Route: j.route(), Repeat: j.repeats || j.mode != sqlshape.ModeSatisfied,
 			Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM source", Mode: j.mode},
 		}
 		switch j.mode {
@@ -249,31 +285,36 @@ func (j *journey) register() {
 // settle runs the engine until it waits for an advance, and takes its fires.
 func (j *journey) settle() {
 	runUntilIdle(j.t, j.engine, j.clock)
-	for {
-		j.at("take a fire")
-		fire, ok, err := j.arbiter.Reserve(j.t.Context(), "w_journey", j.route())
-		if errors.Is(err, ErrVisibilityChanged) {
-			testutil.FailErr(j.t, "reconsider", j.engine.ReconsiderFires(j.t.Context(), j.route(), "w_journey"))
-			runUntilIdle(j.t, j.engine, j.clock)
-			continue
-		}
-		testutil.FailErr(j.t, "reserve", err)
-		if !ok {
-			return
-		}
-		j.at("store the message")
-		tx, err := j.database.BeginTx(j.t.Context(), nil)
-		testutil.FailErr(j.t, "begin message", err)
-		testutil.FailErr(j.t, "close the fire", db.CloseShownFiresTx(j.t.Context(), tx, "s", "message", []string{fire.ID}, j.clock.Now()))
-		testutil.FailErr(j.t, "commit message", tx.Commit())
-		j.fires++
-		j.reasons = append(j.reasons, fire.Envelope.Reason)
-		for _, row := range fire.Envelope.Rows {
-			j.told = append(j.told, int(row.Values[0].Int64))
-		}
-		j.at("release the fire")
-		fire.Release()
+	for !j.kept && j.take() {
+		runUntilIdle(j.t, j.engine, j.clock)
 	}
+}
+
+// take shows the oldest fire in a message, and reports whether there may be more.
+func (j *journey) take() bool {
+	j.at("take a fire")
+	fire, ok, err := j.arbiter.Reserve(j.t.Context(), "w_journey", j.route())
+	if errors.Is(err, ErrVisibilityChanged) {
+		testutil.FailErr(j.t, "reconsider", j.engine.ReconsiderFires(j.t.Context(), j.route(), "w_journey"))
+		return true
+	}
+	testutil.FailErr(j.t, "reserve", err)
+	if !ok {
+		return false
+	}
+	j.at("store the message")
+	tx, err := j.database.BeginTx(j.t.Context(), nil)
+	testutil.FailErr(j.t, "begin message", err)
+	testutil.FailErr(j.t, "close the fire", db.CloseShownFiresTx(j.t.Context(), tx, "s", "message", []string{fire.ID}, j.clock.Now()))
+	testutil.FailErr(j.t, "commit message", tx.Commit())
+	j.reasons = append(j.reasons, fire.Envelope.Reason)
+	j.fires = append(j.fires, fire.Envelope)
+	for _, row := range fire.Envelope.Rows {
+		j.told = append(j.told, int(row.Values[0].Int64))
+	}
+	j.at("release the fire")
+	fire.Release()
+	return true
 }
 
 // run takes the whole journey and starts the host again when it stops. A host
@@ -315,8 +356,8 @@ func (j *journey) check() {
 	t := j.t
 	t.Helper()
 	if j.mode == sqlshape.ModeSatisfied {
-		if j.fires != 1 {
-			t.Errorf("a condition that holds was told %d times", j.fires)
+		if len(j.fires) != 1 {
+			t.Errorf("a condition that holds was told %d times", len(j.fires))
 		}
 		return
 	}

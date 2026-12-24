@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -490,21 +489,6 @@ func TestSQ97NonFiniteValuesAndResumeMetacharacters(t *testing.T) {
 		t.Fatalf("expected canonical NaN encoding to match across NaN payloads")
 	}
 
-	// Resume command must single-quote metacharacters so zero shell expansion occurs.
-	cmd := BuildResumeCommand(ParsedBuiltin{
-		Kind:     BuiltinQueryWait,
-		Mode:     sqlshape.ModeSatisfied,
-		Database: `$db/root-$(id).db`,
-		SQL:      `SELECT name FROM items WHERE val = '$HOME' AND tag = "$(rm -rf /)" AND tick = ` + "`uname`",
-		Attached: map[string]string{"b": `$db/other;touch /tmp/pwn.db`},
-		Params:   []sqlshape.ParamValue{sqlshape.TextParam(`$(whoami)`)},
-	}, 30*time.Second, "", false)
-	if strings.Contains(cmd, `"$db/`) || strings.Contains(cmd, `"SELECT`) {
-		t.Fatalf("resume command must not use double quotes that allow shell expansion: %s", cmd)
-	}
-	if !strings.Contains(cmd, `'$db/root-$(id).db'`) {
-		t.Fatalf("expected single-quoted database operand in resume command: %s", cmd)
-	}
 }
 
 func TestSQ97WaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {

@@ -1,6 +1,7 @@
 package queryengine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -22,7 +23,7 @@ func (e *Engine) watchKeyFor(ctx context.Context, watchID string) ([]byte, error
 	return DeriveWatchHMACKey(rootKey, watchID)
 }
 
-func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*DeliveryEnvelope, *sqlshape.Refusal, error) {
+func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) ([]DeliveryEnvelope, *sqlshape.Refusal, error) {
 	// Every candidate snapshot MUST validate before publication (never accept an unvalidated retry).
 	const maxRegValidationAttempts = 1 + len(retryDelays)
 	var snap EvalSnapshot
@@ -66,9 +67,12 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		return nil, nil, nil
 	}
 
+	unread, _, err := e.unread(ctx, sub)
+	if err != nil {
+		return nil, nil, err
+	}
 	var key []byte
 	if sub.Analysis.Mode == sqlshape.ModeChange {
-		var err error
 		if key, err = e.watchKeyFor(ctx, sub.WatchID); err != nil {
 			return nil, nil, err
 		}
@@ -105,10 +109,10 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		if !sub.Repeat {
 			sub.end(TerminalCompleted)
 		}
-		return &env, nil, nil
+		return []DeliveryEnvelope{env}, nil, nil
 
 	case sqlshape.ModeOccurrence:
-		return e.applyOccurrenceEval(sub, snap, nil), nil, nil
+		return e.applyOccurrenceEval(sub, snap, unread), nil, nil
 	}
 	return nil, nil, nil
 }
@@ -186,6 +190,31 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		if visReason != "" {
 			newRoute = &live
 		}
+	}
+
+	// Marked before the count is read, so a fire that is read meanwhile finds the
+	// mark and takes it away.
+	e.mu.Lock()
+	sub.Full = true
+	e.mu.Unlock()
+	unread, held, err := e.unread(ctx, sub)
+	if err == nil && unread >= MaxUnreadBytes && visReason == "" {
+		if err = e.store.Hold(ctx, sub.WatchID); err == nil {
+			// Reading a fire brings the turn back, with everything that is pending.
+			committed = true
+			e.mu.Lock()
+			if sub.State != StateTerminal {
+				restorePendingFactsLocked(sub, visReason, newRoute, catVer, dueReached, hasExternal, causalSet)
+			}
+			e.mu.Unlock()
+			return
+		}
+	}
+	e.mu.Lock()
+	sub.Full = false
+	e.mu.Unlock()
+	if err != nil {
+		return
 	}
 
 	// Stage an isolated candidate copy so live sub is NEVER mutated before
@@ -292,14 +321,23 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		return
 	}
 
-	var again []OccurrenceSpan
 	var takenBack []string
+	var freed int64
 	if isVisAdvance && e.store != nil {
 		stale, err := e.store.FiresUnderOtherVisibility(ctx, sub.WatchID, cand.Route.VisibilityFingerprint)
 		if err != nil {
 			return
 		}
-		again, takenBack = e.takeBackFires(cand, stale)
+		if takenBack, freed, err = e.takeBackFires(ctx, cand, stale); err != nil {
+			return
+		}
+	}
+	unread -= freed
+	goesOn := held && unread < MaxUnreadBytes
+	if goesOn && (dueReached || snap.Position.AnyAdvanced(cand.Position)) {
+		// What changed meanwhile was not looked at, so a condition that holds now
+		// is told.
+		cand.Armed = true
 	}
 	var key []byte
 	if cand.Analysis.Mode == sqlshape.ModeChange {
@@ -326,6 +364,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		snap.Complete != cand.Complete ||
 		cand.LastBootID != e.bootID ||
 		dueReached ||
+		goesOn ||
 		cand.State == StateReconciling ||
 		cand.State == StateWaitingForCompleteness ||
 		(cand.Analysis.Mode == sqlshape.ModeOccurrence && (snap.HasMorePages || len(cand.PendingOccRows) > 0 || snap.OccurrenceEpoch != cand.OccurrenceEpoch || snap.LatestOccurrenceSeq > cand.ExaminedThrough || hasUnexaminedOccRows(snap.Rows, cand.ExaminedThrough)))
@@ -371,9 +410,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			envelopes = append(envelopes, *env)
 		case sqlshape.ModeOccurrence:
 			envelopes = append(envelopes, notice)
-			if env := e.applyOccurrenceEval(cand, snap, again); env != nil {
+			for _, env := range e.applyOccurrenceEval(cand, snap, unread) {
 				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
-				envelopes = append(envelopes, *env)
+				envelopes = append(envelopes, env)
 			}
 			if snap.HasMorePages && cand.State != StateTerminal {
 				cand.PendingEval = true
@@ -409,9 +448,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 			}
 
 		case sqlshape.ModeOccurrence:
-			if env := e.applyOccurrenceEval(cand, snap, nil); env != nil {
+			for _, env := range e.applyOccurrenceEval(cand, snap, unread) {
 				env.CausalWatchIDs = appendSelfCausal(causalSet, cand.WatchID)
-				envelopes = append(envelopes, *env)
+				envelopes = append(envelopes, env)
 			}
 			if snap.HasMorePages && cand.State != StateTerminal {
 				cand.PendingEval = true
@@ -422,7 +461,7 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 
 	// Persist the isolated candidate and its pending fires BEFORE publishing!
 	if e.store != nil {
-		if err := e.store.CommitEvaluationAtomic(ctx, cand, envelopes, takenBack); err != nil {
+		if err := e.store.CommitEvaluationAtomic(ctx, cand, envelopes, EvaluationSettles{TakenBack: takenBack, Held: goesOn}); err != nil {
 			if errors.Is(err, ErrSubscriptionGone) {
 				committed = true
 				e.forget(sub)
@@ -437,6 +476,9 @@ func (e *Engine) evaluateByID(ctx context.Context, watchID string) {
 		}
 	}
 	committed = true
+	if freed > 0 {
+		e.collectAgain(sub.Route.SessionID)
+	}
 
 	// A subscription that ended meanwhile keeps its end; its fires are stored and
 	// still owed.
@@ -482,22 +524,30 @@ func (e *Engine) applySatisfiedEval(sub *Subscription, snap EvalSnapshot, causal
 }
 
 // takeBackFires undoes on cand what its unshown fires had settled under another
-// visibility. It returns the occurrences to report again and the fires to delete.
-// A fire that a wait holds is being shown and stays.
-func (e *Engine) takeBackFires(cand *Subscription, fires []DeliveryEnvelope) (again []OccurrenceSpan, takenBack []string) {
+// visibility. It returns the fires to delete and the bytes of their rows. A fire
+// that a wait holds is being shown and stays.
+func (e *Engine) takeBackFires(ctx context.Context, cand *Subscription, fires []DeliveryEnvelope) (takenBack []string, freed int64, err error) {
 	for _, env := range fires {
 		if env.Reason == DeliveryTerminal || env.Reason == DeliveryBasisChanged || e.arbiter != nil && !e.arbiter.TakeBack(env.PresentationID) {
 			continue
 		}
-		takenBack = append(takenBack, env.PresentationID)
-		switch {
-		case env.Reason == DeliverySatisfied:
+		switch env.Reason {
+		case DeliverySatisfied:
 			cand.Armed = true
-		case env.Span != nil:
-			again = append(again, *env.Span)
+		case DeliveryOccurrences:
+			if err := loadRetainedRows(ctx, e.retained, &env); err != nil {
+				return nil, 0, err
+			}
+			cand.PendingOccRows = append(cand.PendingOccRows, env.Rows...)
+			for _, key := range env.OccurrenceKeys {
+				cand.PendingOccRows = append(cand.PendingOccRows, Row{OccurrenceEpoch: key.Epoch, OccurrenceSeq: key.Seq})
+			}
+		case DeliveryChanged, DeliveryEpochReset, DeliveryOverflow, DeliveryEndOfOutput, DeliveryBasisChanged, DeliveryTerminal:
 		}
+		takenBack = append(takenBack, env.PresentationID)
+		freed += env.RowBytes
 	}
-	return again, takenBack
+	return takenBack, freed, nil
 }
 
 func (s *Subscription) takeBaseline(key []byte, snap EvalSnapshot) {
@@ -545,9 +595,51 @@ func (e *Engine) applyChangeEval(sub *Subscription, snap EvalSnapshot, key []byt
 	return &env
 }
 
-// applyOccurrenceEval reports the occurrences after the ones examined already,
-// and those that the taken-back fires in again had reported.
-func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, again []OccurrenceSpan) *DeliveryEnvelope {
+// unread returns the bytes of rows that sub's session has not read, and whether
+// they had stopped sub from collecting.
+func (e *Engine) unread(ctx context.Context, sub *Subscription) (int64, bool, error) {
+	if e.store == nil {
+		return 0, false, nil
+	}
+	return e.store.Unread(ctx, sub.Route.SessionID, sub.WatchID)
+}
+
+// OccurrencesToRead returns where the next page of an occurrence source in epoch
+// begins, and the earlier occurrences that are still owed.
+func (s *Subscription) OccurrencesToRead(epoch string) (after int64, owed []int64) {
+	if s.OccurrenceEpoch != "" && s.OccurrenceEpoch != epoch {
+		return 0, nil
+	}
+	for _, r := range s.PendingOccRows {
+		if r.OccurrenceSeq <= s.ExaminedThrough {
+			owed = append(owed, r.OccurrenceSeq)
+		}
+	}
+	return s.ExaminedThrough, owed
+}
+
+// fittingRows returns how many of the first rows one fire may hold, at least
+// one, and their bytes.
+func fittingRows(rows []Row) (n int, size int64) {
+	for i, r := range rows {
+		more := r.size()
+		if i > 0 && size+more > MaxFireBytes {
+			return i, size
+		}
+		size += more
+	}
+	return len(rows), size
+}
+
+// applyOccurrenceEval reports the occurrences after the ones examined already and
+// those still owed, which earlier evaluations left over or took back. Of an owed
+// one the subscription stores only the key, so its row comes from the snapshot.
+func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, unread int64) []DeliveryEnvelope {
+	owedKeys := make(map[OccurrenceKeyRef]bool, len(sub.PendingOccRows))
+	for _, r := range sub.PendingOccRows {
+		owedKeys[OccurrenceKeyRef{Epoch: r.OccurrenceEpoch, Seq: r.OccurrenceSeq}] = true
+	}
+	owed := func(r Row) bool { return owedKeys[OccurrenceKeyRef{Epoch: r.OccurrenceEpoch, Seq: r.OccurrenceSeq}] }
 	if snap.OccurrenceEpoch != "" && sub.OccurrenceEpoch != "" && snap.OccurrenceEpoch != sub.OccurrenceEpoch {
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
 		sub.ExaminedThrough = 0
@@ -557,7 +649,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, again
 			sub.PendingEval = true
 		}
 		env := e.buildEnvelope(sub, snap, DeliveryEpochReset, nil, nil, nil, nil)
-		return &env
+		return []DeliveryEnvelope{env}
 	}
 	if sub.OccurrenceEpoch == "" && snap.OccurrenceEpoch != "" {
 		sub.OccurrenceEpoch = snap.OccurrenceEpoch
@@ -577,13 +669,13 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, again
 			EligibleLost: "unknown",
 		}
 		env := e.buildEnvelope(sub, snap, DeliveryOverflow, nil, nil, overflow, nil)
-		return &env
+		return []DeliveryEnvelope{env}
 	}
 
 	var newRows []Row
 	maxExamined := sub.ExaminedThrough
 	for _, r := range snap.Rows {
-		if r.OccurrenceSeq > sub.ExaminedThrough || slices.ContainsFunc(again, func(s OccurrenceSpan) bool { return s.holds(r) }) {
+		if r.OccurrenceSeq > sub.ExaminedThrough || owed(r) {
 			newRows = append(newRows, r)
 		}
 		if r.OccurrenceSeq > maxExamined {
@@ -595,23 +687,23 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, again
 	}
 	sub.ExaminedThrough = maxExamined
 
-	if len(newRows) > 0 {
-		sub.PendingOccRows = append(sub.PendingOccRows, newRows...)
-	}
-
-	if len(sub.PendingOccRows) == 0 {
+	// What is owed beyond this page stays owed. The rest is told here, or gone.
+	sub.PendingOccRows = slices.DeleteFunc(slices.Clone(sub.PendingOccRows), func(r Row) bool {
+		return !snap.HasMorePages || r.OccurrenceSeq <= snap.Rows[len(snap.Rows)-1].OccurrenceSeq
+	})
+	if len(newRows) == 0 {
 		if snap.EndOfOutput {
 			env := e.buildEnvelope(sub, snap, DeliveryEndOfOutput, nil, nil, nil, nil)
 			if !sub.Repeat {
 				sub.end(TerminalCompleted)
 			}
-			return &env
+			return []DeliveryEnvelope{env}
 		}
 		return nil
 	}
 
 	var missed *MissedInstants
-	toDeliver := sub.PendingOccRows
+	toDeliver := newRows
 	if e.isCoalesceNewest(sub) && len(toDeliver) > 1 {
 		newest := toDeliver[len(toDeliver)-1]
 		distinct := map[int64]time.Time{}
@@ -643,18 +735,35 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, again
 		toDeliver = []Row{newest}
 	}
 
-	sub.PendingOccRows = nil
-	if last := toDeliver[len(toDeliver)-1]; last.OccurrenceSeq > sub.DeliveredThrough {
-		sub.DeliveredThrough = last.OccurrenceSeq
-	}
+	slices.SortStableFunc(toDeliver, func(a, b Row) int { return cmp.Compare(a.OccurrenceSeq, b.OccurrenceSeq) })
 
-	env := e.buildEnvelope(sub, snap, DeliveryOccurrences, toDeliver, nil, nil, nil)
-	env.Missed = missed
-	env.Span = &OccurrenceSpan{Epoch: sub.OccurrenceEpoch, First: toDeliver[0].OccurrenceSeq, Last: toDeliver[len(toDeliver)-1].OccurrenceSeq}
-	if !sub.Repeat && !snap.HasMorePages {
+	// Rows that do not fit into one fire come in the next, until the session holds
+	// as much unread as it may. What is left then is read again after that.
+	var fires []DeliveryEnvelope
+	for len(toDeliver) > 0 {
+		if sub.Repeat && unread >= MaxUnreadBytes {
+			sub.PendingOccRows = append(toDeliver, sub.PendingOccRows...)
+			sub.PendingEval = true
+			break
+		}
+		n, size := fittingRows(toDeliver)
+		unread += size
+		told := toDeliver[:n]
+		env := e.buildEnvelope(sub, snap, DeliveryOccurrences, told, nil, nil, nil)
+		env.Missed = missed
+		sub.DeliveredThrough = max(sub.DeliveredThrough, told[n-1].OccurrenceSeq)
+		toDeliver = toDeliver[n:]
+		fires = append(fires, env)
+		if !sub.Repeat {
+			fires[0].OmittedCount = len(toDeliver)
+			fires[0].TotalCount += len(toDeliver)
+			break
+		}
+	}
+	if !sub.Repeat {
 		sub.end(TerminalCompleted)
 	}
-	return &env
+	return fires
 }
 
 func (e *Engine) isCoalesceNewest(sub *Subscription) bool {

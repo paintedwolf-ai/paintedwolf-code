@@ -57,7 +57,7 @@ func TestAReaderWhoseVisibilityChangesMissesNothing(t *testing.T) {
 					case sqlshape.ModeSatisfied:
 						// A condition that was met under the old view has ended its watch.
 						ended := moment != "written"
-						if j.fires != 1 || (notices == 1) != ended || (len(j.told) == 0) != ended {
+						if len(j.fires) != 1 || (notices == 1) != ended || (len(j.told) == 0) != ended {
 							t.Fatalf("fires %v with rows %v", j.reasons, j.told)
 						}
 						return

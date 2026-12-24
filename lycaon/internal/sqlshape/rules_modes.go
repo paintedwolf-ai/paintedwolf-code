@@ -180,8 +180,8 @@ func checkOccurrenceAST(req AnalyzeRequest, ast *QueryAST, specs map[string]Rela
 		}
 	}
 	if spec.OccurrenceKey != "" && spec.EpochColumn != "" && !projectionHasStar(br) {
-		hasSeq := projectionHasColumn(br, spec.OccurrenceKey)
-		hasEpoch := projectionHasColumn(br, spec.EpochColumn)
+		hasSeq := projectsColumn(br, spec.OccurrenceKey)
+		hasEpoch := projectsColumn(br, spec.EpochColumn)
 		if !hasSeq || !hasEpoch {
 			var add []string
 			if !hasSeq {
@@ -897,18 +897,6 @@ func branchHasSubqueryOrAggregate(br *SelectBranch) bool {
 func projectionHasStar(br *SelectBranch) bool {
 	for _, item := range br.Columns {
 		if item.Star {
-			return true
-		}
-	}
-	return false
-}
-
-func projectionHasColumn(br *SelectBranch, name string) bool {
-	for _, item := range br.Columns {
-		if strings.EqualFold(item.Alias, name) {
-			return true
-		}
-		if col, ok := item.Expr.(ColumnRef); ok && strings.EqualFold(col.Column, name) {
 			return true
 		}
 	}

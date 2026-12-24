@@ -2,7 +2,6 @@ package queryengine
 
 import (
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -207,76 +206,4 @@ func defaultNonWatchableReason(r recordrelations.Relation) sqlshape.NonWatchable
 		return sqlshape.NonWatchableHistory
 	}
 	return sqlshape.NonWatchableUndeclared
-}
-
-// WatchRelationRow is one row of the watch_relations discovery view (SD21 §5b).
-type WatchRelationRow struct {
-	Relation          string `json:"relation"`
-	Watchable         bool   `json:"watchable"`
-	Kind              string `json:"kind,omitempty"`
-	RevisionScope     string `json:"revision_scope,omitempty"`
-	UnwatchableReason string `json:"unwatchable_reason,omitempty"`
-	SupportsSinceOpen bool   `json:"supports_since_open,omitempty"`
-	HasClockInput     bool   `json:"has_clock_input,omitempty"`
-}
-
-// WatchKeyRow is one row of the watch_keys discovery view (SD21 §5b).
-type WatchKeyRow struct {
-	Relation   string   `json:"relation"`
-	Columns    []string `json:"columns"`
-	Stability  string   `json:"stability"`
-	Disclosure string   `json:"disclosure"`
-}
-
-// WatchRefusalRow is one row of the watch_refusals discovery view (SD21 §5b).
-type WatchRefusalRow struct {
-	Reason string `json:"reason"`
-}
-
-// DiscoverySnapshot returns deterministic rows for watch_relations, watch_keys,
-// and watch_refusals from the catalog adapter.
-func (c *RecordRelationsCatalog) DiscoverySnapshot() ([]WatchRelationRow, []WatchKeyRow, []WatchRefusalRow) {
-	names := make([]string, 0, len(c.byName))
-	for name := range c.byName {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	var relRows []WatchRelationRow
-	var keyRows []WatchKeyRow
-	for _, name := range names {
-		spec := c.byName[name]
-		hasClock := len(spec.ClockColumns) > 0
-		if !hasClock {
-			for _, inp := range spec.RevisionInputs {
-				if inp.Contract == sqlshape.ContractClock {
-					hasClock = true
-					break
-				}
-			}
-		}
-		relRows = append(relRows, WatchRelationRow{
-			Relation:          spec.Name,
-			Watchable:         spec.Watchable,
-			Kind:              string(spec.Kind),
-			RevisionScope:     string(spec.RevisionScope),
-			UnwatchableReason: string(spec.NonWatchableReason),
-			SupportsSinceOpen: spec.SupportsSinceOpen,
-			HasClockInput:     hasClock,
-		})
-		for _, k := range spec.Keys {
-			keyRows = append(keyRows, WatchKeyRow{
-				Relation:   spec.Name,
-				Columns:    slices.Clone(k.Columns),
-				Stability:  string(k.Stability),
-				Disclosure: string(k.Disclosure),
-			})
-		}
-	}
-	reasons := sqlshape.RefusalReasons()
-	refusals := make([]WatchRefusalRow, len(reasons))
-	for i, reason := range reasons {
-		refusals[i] = WatchRefusalRow{Reason: string(reason)}
-	}
-	return relRows, keyRows, refusals
 }

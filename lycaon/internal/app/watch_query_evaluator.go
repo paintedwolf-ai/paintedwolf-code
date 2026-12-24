@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -333,6 +334,12 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		}
 		snap.OccurrenceEpoch, snap.OldestRetainedSeq, snap.LatestOccurrenceSeq = mark.Epoch, mark.OldestRetainedSeq, mark.LatestSeq
 	}
+	if sub.Analysis.Mode == sqlshape.ModeOccurrence {
+		after, owed := sub.OccurrencesToRead(snap.OccurrenceEpoch)
+		if prepared, err = reader.Prepare(occurrencePage(req.SQL, occurrence.sequence, after, owed)); err != nil {
+			return snap, err
+		}
+	}
 	args := make([]any, len(req.Params))
 	for i, param := range req.Params {
 		args[i] = param.Any()
@@ -342,6 +349,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		return snap, err
 	}
 	snap.Columns = columns
+	snap.HasMorePages = sub.Analysis.Mode == sqlshape.ModeOccurrence && len(rows) == queryengine.OccurrencePageSize
 	snap.Rows = watchRows(columns, rows, occurrence, reader.Untrusted(), !reader.CopyState().HasNonPersistable())
 	if snap.Complete = !reader.IncompleteEvidence(); !snap.Complete {
 		snap.IncompleteReason = "incomplete_evidence"
@@ -349,15 +357,31 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 	return snap, nil
 }
 
+// occurrencePage limits an occurrence statement to its owed rows and the next
+// ones after a sequence number, in order.
+func occurrencePage(statement, sequence string, after int64, owed []int64) string {
+	column := quoteSQLIdent(sequence)
+	wanted := fmt.Sprintf("%s > %d", column, after)
+	if len(owed) > 0 {
+		numbers := make([]string, len(owed))
+		for i, seq := range owed {
+			numbers[i] = strconv.FormatInt(seq, 10)
+		}
+		wanted += " OR " + column + " IN (" + strings.Join(numbers, ", ") + ")"
+	}
+	statement = strings.TrimRight(statement, "; \t\r\n")
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) WHERE %s ORDER BY %s LIMIT %d", statement, wanted, column, queryengine.OccurrencePageSize)
+}
+
 // watchRows types result rows. Provenance and persistence are facts of the
 // whole statement, because SQL does not say which input a value came from.
 func watchRows(columns []string, rows [][]any, occurrence occurrenceSource, untrusted, persistable bool) []queryengine.Row {
 	sequence, epoch := -1, -1
 	for i, column := range columns {
-		if occurrence.sequence != "" && strings.EqualFold(column, occurrence.sequence) {
+		if sequence < 0 && occurrence.sequence != "" && strings.EqualFold(column, occurrence.sequence) {
 			sequence = i
 		}
-		if occurrence.epoch != "" && strings.EqualFold(column, occurrence.epoch) {
+		if epoch < 0 && occurrence.epoch != "" && strings.EqualFold(column, occurrence.epoch) {
 			epoch = i
 		}
 	}
