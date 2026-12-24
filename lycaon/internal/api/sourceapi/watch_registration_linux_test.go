@@ -12,11 +12,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestSubfolderChangeIsReportedAfterAFailedFolderList(t *testing.T) {
+	repochangetest.Acquire(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
 	nested := filepath.Join(root, "a", "b")
