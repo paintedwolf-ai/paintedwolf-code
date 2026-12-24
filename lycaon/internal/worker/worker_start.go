@@ -265,10 +265,10 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 	}
 	task := p.Task
 	p.New = workerrecords.WorkerSpec{
-		ID: req.workerID, ResultsAhead: req.resultsAhead,
+		WorkerID: req.workerID, ResultsAhead: req.resultsAhead,
 		Name: name, AgentType: task.AgentType, ScopeMode: workerrecords.ScopeRead, Charter: brief,
-		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
 	}
+	p.New.WorkflowRunID, p.New.WorkflowPhase, p.New.WorkflowWorkID = task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID
 	if task.EffectiveScope().IsWrite() {
 		p.New.ScopeMode = workerrecords.ScopeWrite
 	}
