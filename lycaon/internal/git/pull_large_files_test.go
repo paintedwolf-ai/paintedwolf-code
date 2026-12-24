@@ -12,6 +12,10 @@ import (
 // Large files arrive before the checkout changes: one the remote cannot
 // deliver refuses the pull instead of stopping it halfway through the files.
 func TestPullFetchesLargeFilesBeforeItChangesTheCheckout(t *testing.T) {
+	// The person's own git-lfs, if any, is never the one that runs.
+	other := t.TempDir()
+	testutil.FailErr(t, "write another git-lfs", os.WriteFile(filepath.Join(other, "git-lfs"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	t.Setenv("PATH", other+string(filepath.ListSeparator)+os.Getenv("PATH"))
 	bare := filepath.Join(t.TempDir(), "origin.git")
 	gitx(t, "", "init", "-q", "--bare", "-b", "main", bare)
 	url := "file://" + bare
