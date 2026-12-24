@@ -138,6 +138,7 @@ func (b *Broker) DialAttributedTCP(ctx context.Context, peer Peer, ep Endpoint) 
 		return TCPDialResult{Disposition: TCPDialLeaseEnded, Stage: "lease"}, errCommandAuthorizationRevoked
 	}
 	decision := b.endpointDecision(ctx, peer.Lineage, ep)
+	ep.Attempt = decision.Attempt
 	if !decision.Allowed {
 		reason := decision.Reason
 		if reason == "" {
@@ -214,8 +215,10 @@ func (b *Broker) endpointDecision(ctx context.Context, lineage string, ep Endpoi
 	return EndpointDecision{Allowed: false, Reason: "endpoint_denied"}
 }
 
-func (b *Broker) allowedEndpoint(ctx context.Context, lineage string, ep Endpoint) bool {
-	return b.endpointDecision(ctx, lineage, ep).Allowed
+func (b *Broker) allowedEndpoint(ctx context.Context, lineage string, ep *Endpoint) bool {
+	decision := b.endpointDecision(ctx, lineage, *ep)
+	ep.Attempt = decision.Attempt
+	return decision.Allowed
 }
 
 func socksHandshake(conn net.Conn) error {

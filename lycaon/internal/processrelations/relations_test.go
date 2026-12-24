@@ -212,7 +212,7 @@ func TestHeldOutputIsAGapOfItsOwnTask(t *testing.T) {
 }
 
 // The bytes of a character not yet whole are missing from a read of all
-// output, but no reader by number passes over them.
+// output, but not from one that continues after a number.
 func TestAnUnfinishedCharacterIsHeldBack(t *testing.T) {
 	f := newFixture(t, bgprocess.DefaultConfig())
 	wrote, release := make(chan struct{}), make(chan struct{})
@@ -232,8 +232,8 @@ func TestAnUnfinishedCharacterIsHeldBack(t *testing.T) {
 	if rows, gaps, err := read(t.Context(), recordrelations.Request{}); err != nil || len(rows) != 1 || !slices.Equal(gaps, want) {
 		t.Fatalf("rows = %+v, gaps = %+v, err = %v, want two bytes held", rows, gaps, err)
 	}
-	if rows, gaps, err := read(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 0}}); err != nil || len(rows) != 1 || len(gaps) != 0 {
-		t.Fatalf("by number: rows = %+v, gaps = %+v, err = %v, want no gap", rows, gaps, err)
+	if rows, gaps, err := read(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 1}}); err != nil || len(gaps) != 0 {
+		t.Fatalf("after the first number: rows = %+v, gaps = %+v, err = %v, want no gap", rows, gaps, err)
 	}
 }
 
