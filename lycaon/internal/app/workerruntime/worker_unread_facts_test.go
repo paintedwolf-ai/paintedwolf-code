@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
@@ -80,6 +81,7 @@ func (w *laneWorker) roster() workerroster.Source {
 // The outcome of a stopped worker reaches its coordinator whatever its job cannot say, names that,
 // and then no longer waits.
 func TestTheOutcomeOfAStoppedDamagedWorkerIsDelivered(t *testing.T) {
+	guidancetestsetup.Install()
 	for column, c := range map[string]struct{ value, fact string }{
 		"scope_json":            {`{"mode":7}`, "scope"},
 		"workspace_relpath":     {"/elsewhere", "workspace"},
