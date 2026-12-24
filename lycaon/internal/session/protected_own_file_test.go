@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -16,6 +18,7 @@ import (
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A generator that writes a protected file and reads it back is refused once.
@@ -84,6 +87,9 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 			}
 			plan := f.checkpoints.requests[0].ApprovalPlan
 			t.Logf("question: %+v, subject %+v", plan.Presentation, plan.Subject)
+			if slices.Contains(plan.Reasons, api.GateOutsideRootsRead) || strings.Contains(plan.Subject.Title, "outside") {
+				t.Errorf("the question calls a file of the project outside it: %q, reasons %v", plan.Subject.Title, plan.Reasons)
+			}
 			if len(plan.PathSubjects) != 1 || plan.PathSubjects[0].Path != secret || plan.PathSubjects[0].Access != pathgrant.AccessRead || plan.PathSubjects[0].Folder {
 				t.Fatalf("the question is not about exactly %s: %+v", secret, plan.PathSubjects)
 			}

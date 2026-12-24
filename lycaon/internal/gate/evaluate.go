@@ -684,10 +684,14 @@ func fileFacts(t FileTarget) []Fact {
 	if t.ResolvedPath != "" {
 		path = t.ResolvedPath
 	}
+	state := fact("file.state", "named by the tool, nothing has happened yet", "tool_args")
+	if t.Refused {
+		state = fact("file.state", "tried by the command and refused", "boundary")
+	}
 	facts := []Fact{
 		fact("file.path", path, "boundary"),
 		fact("file.mode", string(t.Mode), "boundary"),
-		fact("file.state", "named by the tool, nothing has happened yet", "tool_args"),
+		state,
 	}
 	// Only a missing target is notable; an existing one cites no existence fact.
 	if t.Exists != nil && !*t.Exists {

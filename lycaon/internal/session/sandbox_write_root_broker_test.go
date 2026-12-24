@@ -503,20 +503,37 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 	}
 }
 
-func TestReadPathApprovalUsesProtectedCatalogEntries(t *testing.T) {
+// A protected file asks at every posture, inside the project and outside it, and
+// the card calls it outside only where it is.
+func TestProtectedReadAsksAtEveryPostureAndNamesItsPlace(t *testing.T) {
 	catalog, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load sensitive path catalog", err)
-	for _, name := range []string{"cacert.pem", "id_ed25519"} {
-		t.Run(name, func(t *testing.T) {
-			checkpoints := &cannedWriteRootCheckpoints{approve: true}
-			broker := &WriteRootCheckpointBroker{Checkpoints: checkpoints, ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(), Locations: catalog}
-			path := filepath.Join(t.TempDir(), name)
-			got, authorizeErr := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{SessionID: "sess", ProposedReadPath: path})
-			testutil.FailErr(t, "review catalogued read", authorizeErr)
-			if !got.Raised || !got.Authorized || checkpoints.requested == nil {
-				t.Fatalf("catalogued read=%+v", got)
+	project := t.TempDir()
+	for _, name := range []string{".env", "cacert.pem", "id_ed25519"} {
+		for _, posture := range []gate.Posture{gate.PostureLight, gate.PostureBalanced, gate.PostureStrict} {
+			for _, afterRefusal := range []bool{false, true} {
+				for _, dir := range []string{project, t.TempDir()} {
+					checkpoints := &cannedWriteRootCheckpoints{approve: true}
+					broker := &WriteRootCheckpointBroker{
+						Checkpoints: checkpoints, ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(), Locations: catalog,
+						Posture: func(string) gate.Posture { return posture },
+					}
+					path := filepath.Join(dir, name)
+					got, authorizeErr := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+						SessionID: "sess", ProjectDir: project, ProposedReadPath: path, AfterRefusal: afterRefusal,
+					})
+					testutil.FailErr(t, "review protected read", authorizeErr)
+					if !got.Raised || !got.Authorized || checkpoints.requested == nil {
+						t.Errorf("%s at %s, after refusal %v: %+v", path, posture, afterRefusal, got)
+						continue
+					}
+					outside := slices.Contains(checkpoints.requested.ApprovalPlan.Reasons, api.GateOutsideRootsRead)
+					if outside != (dir != project) {
+						t.Errorf("%s at %s: the card says outside the project = %v", path, posture, outside)
+					}
+				}
 			}
-		})
+		}
 	}
 }
 

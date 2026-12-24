@@ -200,7 +200,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	// The posture decides whether declared authority needs a prompt.
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeWrite,
-		OutsideRoots: !inRoots,
+		OutsideRoots: !inRoots, Refused: in.AfterRefusal,
 	}
 	// Protected subjects ask regardless of root or catalog coverage.
 	if pathSubject.Exact || subject.Kind != confine.WriteSubjectOrdinary {

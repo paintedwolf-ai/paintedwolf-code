@@ -96,7 +96,8 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	}
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeRead,
-		OutsideRoots: true, ProtectedSubject: true,
+		OutsideRoots:     !confine.PathWithinRoots(proposed, projectRoots(projectDir)),
+		ProtectedSubject: true, Refused: in.AfterRefusal,
 	}
 	if b.Locations != nil {
 		if m, ok := b.Locations.ClassifyResolved(proposed, sensitivepath.ModeRead); ok {
@@ -111,7 +112,9 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
 		File: target,
 	}
-	posture := b.posture(projectDir)
+	// The boundary closes this file at every posture, so opening it asks at
+	// every posture, inside the project too.
+	posture := gate.Stricter(b.posture(projectDir), gate.PostureBalanced)
 	if in.AfterRefusal {
 		posture = gate.PostureStrict
 	}
