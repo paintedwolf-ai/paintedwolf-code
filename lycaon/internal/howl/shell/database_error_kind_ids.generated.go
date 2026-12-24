@@ -25,6 +25,9 @@ const (
 	Stale    ErrorKind = "stale"
 	// ReviewRequired is a change that waits for a person's decision.
 	ReviewRequired ErrorKind = "review_required"
+	// ReviewsFull is a change without room for its review until a person decides
+	// an earlier one.
+	ReviewsFull ErrorKind = "reviews_full"
 	// ReviewDenied is a change this invocation may not make, with nothing for a
 	// person to decide.
 	ReviewDenied ErrorKind = "review_denied"
@@ -71,6 +74,7 @@ var allErrorKindValues = []ErrorKind{
 	Recovery,
 	Stale,
 	ReviewRequired,
+	ReviewsFull,
 	ReviewDenied,
 	Admission,
 	IncompleteSelection,
@@ -114,7 +118,7 @@ func ErrorKindRecoverySafeValues() []ErrorKind {
 // about the request or the caller, not about the state of the saved data.
 func (v ErrorKind) IsRequest() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewDenied, Admission, IncompleteSelection:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection:
 		return true
 	}
 	return false
@@ -122,7 +126,7 @@ func (v ErrorKind) IsRequest() bool {
 
 // ErrorKindRequestValues returns the request group in vocab order.
 func ErrorKindRequestValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewDenied, Admission, IncompleteSelection}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection}
 }
 
 // IsStateUnverified reports whether the value is in the state_unverified
@@ -146,7 +150,7 @@ func ErrorKindStateUnverifiedValues() []ErrorKind {
 // known.
 func (v ErrorKind) IsStopped() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, ReviewRequired, ReviewDenied, Admission, IncompleteSelection, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, ReviewRequired, ReviewsFull, ReviewDenied, Admission, IncompleteSelection, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded:
 		return true
 	}
 	return false
@@ -154,7 +158,7 @@ func (v ErrorKind) IsStopped() bool {
 
 // ErrorKindStoppedValues returns the stopped group in vocab order.
 func ErrorKindStoppedValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, ReviewRequired, ReviewDenied, Admission, IncompleteSelection, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, ReviewRequired, ReviewsFull, ReviewDenied, Admission, IncompleteSelection, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded}
 }
 
 // IsUndecided reports whether the value is in the undecided group: The host

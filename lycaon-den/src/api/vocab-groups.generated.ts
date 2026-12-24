@@ -1045,6 +1045,7 @@ export const DATABASE_REVIEW_REASON_GROUPS = {
   binding_changed: [],
   incomplete_recheck: ["undecided"],
   preview_too_large: [],
+  reviews_full: [],
   cannot_validate_source: [],
   destination_scope: ["undecided"],
   destination_read_only: ["undecided"],
