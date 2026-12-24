@@ -3,6 +3,7 @@
 package smoke_test
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,23 +20,33 @@ import (
 )
 
 const heldWorkerModel = `responses:
-  - pattern: "delegate the long check"
-    tool_calls:
-      - id: call_delegate
-        name: task
-        args:
-          agent_type: explorer
-          brief:
-            goal: Run the long check
-            done_when: ["The check has run."]
-    follow_up_text: Delegated.
   - pattern: "Run the long check"
     tool_calls:
       - id: call_long_check
         name: command
         args:
           command: sleep 600
-    follow_up_text: The check was interrupted; nothing else is left to do.
+    follow_up_text: &report '{"leg_status":"complete","brief":"Nothing is left to do.","objectives_met":["The check has run."],"remaining_risk":[],"suggested_next_task":""}'
+  - pattern: "Run the next check"
+    text: *report
+  - pattern: "delegate the long check"
+    tool_calls:
+      - id: call_delegate_long
+        name: task
+        args:
+          agent_type: implementer
+          brief: {goal: Run the long check, done_when: ["The check has run."]}
+          scope: {mode: write, paths: [long.txt]}
+    follow_up_text: Delegated.
+  - pattern: "delegate the next check"
+    tool_calls:
+      - id: call_delegate_next
+        name: task
+        args:
+          agent_type: implementer
+          brief: {goal: Run the next check, done_when: ["The check has run."]}
+          scope: {mode: write, paths: [next.txt]}
+    follow_up_text: Delegated.
   - pattern: ".*"
     text: done
 `
@@ -63,63 +74,105 @@ func TestAWorkerAtWorkGoesOnAfterTheEngineEnds(t *testing.T) {
 			files := engineFiles{work: work, configRoot: filepath.Join(work, "engine-root"), tmpDir: filepath.Join(work, "tmp"),
 				apiToken: "restart-" + uuid.NewString()}
 			project := filepath.Join(work, "project")
-			fixtures := filepath.Join(files.configRoot, config.ConfigDirName, "fixtures")
-			for _, dir := range []string{project, fixtures, files.tmpDir} {
+			for _, dir := range []string{project, files.tmpDir} {
 				testutil.FailErr(t, "create engine directory", os.MkdirAll(dir, 0o700))
 			}
-			testutil.FailErr(t, "write mock model", os.WriteFile(filepath.Join(fixtures, "mock_llm.yaml"), []byte(heldWorkerModel), 0o600))
+			writeOneWorkerConfig(t, filepath.Join(files.configRoot, config.ConfigDirName))
 
 			parent, _ := startStandInParent(t)
 			proc, done, baseURL := files.start(t, parent.Process.Pid)
 			projectID := createSmokeProject(t, baseURL, files.apiToken, project)
 			sessionID := createSmokeSession(t, baseURL, files.apiToken, projectID)
 			submitPrompt(t, baseURL, files.apiToken, sessionID, "delegate the long check")
-			before := awaitWorker(t, baseURL, files.apiToken, projectID, sessionID, "the worker runs its command", func(w api.WorkerTask) bool {
-				return w.Status == api.WorkerStatusRunning && calledTool(t, baseURL, files.apiToken, w.ChildSessionID, "call_long_check")
+			var before api.WorkerTask
+			testutil.WaitFor(t, "the worker runs its command", func() bool {
+				requireDelegated(t, baseURL, files.apiToken, sessionID, "call_delegate_long")
+				workers := smokeWorkers(t, baseURL, files.apiToken, projectID, sessionID)
+				if len(workers) == 0 || workers[0].ChildSessionID == "" {
+					return false
+				}
+				before = workers[0]
+				called, result := smokeToolCall(t, baseURL, files.apiToken, before.ChildSessionID, "call_long_check")
+				if before.Status.IsTerminal() || result != nil {
+					t.Fatalf("the worker is %s (error %q) and its command ended before the engine did: %+v", before.Status, before.Error, result)
+				}
+				return called && before.Status == api.WorkerStatusRunning
 			})
 			testutil.FailErr(t, "end the engine", end(proc.Process, parent.Process, done))
 			testutil.AwaitClosed(t, "the engine exits", done.done)
 
 			_, _, baseURL = files.start(t, os.Getpid())
-			after := awaitWorker(t, baseURL, files.apiToken, projectID, sessionID, "the worker ends", func(w api.WorkerTask) bool {
-				return w.Status.IsTerminal()
+			// The engine runs one worker at a time, oldest first, so a later one
+			// ends first only if the earlier one was not taken up again.
+			submitPrompt(t, baseURL, files.apiToken, sessionID, "delegate the next check")
+			var after api.WorkerTask
+			testutil.WaitFor(t, "the worker ends", func() bool {
+				requireDelegated(t, baseURL, files.apiToken, sessionID, "call_delegate_next")
+				laterEnded := false
+				for _, worker := range smokeWorkers(t, baseURL, files.apiToken, projectID, sessionID) {
+					if worker.ID == before.ID {
+						after = worker
+					} else {
+						laterEnded = laterEnded || worker.Status.IsTerminal()
+					}
+				}
+				if laterEnded && !after.Status.IsTerminal() {
+					t.Fatalf("a later worker ended while worker %s is still %q", before.ID, after.Status)
+				}
+				return after.Status.IsTerminal()
 			})
-			if after.ID != before.ID || after.ChildSessionID != before.ChildSessionID || after.Status != api.WorkerStatusComplete {
-				t.Fatalf("worker %s (chat %s) ended as %s (chat %s, error %q), want the same worker complete",
+			if after.ChildSessionID != before.ChildSessionID || after.Status != api.WorkerStatusComplete {
+				t.Fatalf("worker %s (chat %s) ended as %s (chat %s, error %q), want it complete in the same chat",
 					before.ID, before.ChildSessionID, after.Status, after.ChildSessionID, after.Error)
 			}
 		})
 	}
 }
 
-func awaitWorker(t *testing.T, baseURL, apiToken, projectID, sessionID, step string, holds func(api.WorkerTask) bool) api.WorkerTask {
+// writeOneWorkerConfig writes the shipped configuration with the mock model and one worker at a time.
+func writeOneWorkerConfig(t *testing.T, dir string) {
 	t.Helper()
-	var found api.WorkerTask
-	testutil.WaitFor(t, step, func() bool {
-		var list struct {
-			Workers []api.WorkerTask `json:"workers"`
-		}
-		smokeJSON(t, baseURL, apiToken, http.MethodGet, fmt.Sprintf("/v1/workers?project_id=%s&session_id=%s", projectID, sessionID), "", &list)
-		if len(list.Workers) == 0 {
-			return false
-		}
-		found = list.Workers[0]
-		return holds(found)
-	})
-	return found
+	testutil.FailErr(t, "copy the shipped configuration", os.CopyFS(dir, os.DirFS(filepath.Join(smokeModuleRoot, config.ConfigDirName))))
+	workers := filepath.Join(dir, filepath.FromSlash(config.Rel(config.Workers).String()))
+	shipped, err := os.ReadFile(workers)
+	testutil.FailErr(t, "read worker configuration", err)
+	limited := bytes.Replace(shipped, []byte("max_concurrency: 32"), []byte("max_concurrency: 1"), 1)
+	if bytes.Equal(limited, shipped) {
+		t.Fatal("the worker configuration no longer states the concurrency this test limits")
+	}
+	testutil.FailErr(t, "limit the engine to one worker", os.WriteFile(workers, limited, 0o600))
+	model := filepath.Join(dir, filepath.FromSlash(config.Rel(config.MockLLM).String()))
+	testutil.FailErr(t, "create model directory", os.MkdirAll(filepath.Dir(model), 0o700))
+	testutil.FailErr(t, "write mock model", os.WriteFile(model, []byte(heldWorkerModel), 0o600))
 }
 
-func calledTool(t *testing.T, baseURL, apiToken, sessionID, callID string) bool {
+func smokeWorkers(t *testing.T, baseURL, apiToken, projectID, sessionID string) []api.WorkerTask {
 	t.Helper()
-	if sessionID == "" {
-		return false
+	var list struct {
+		Workers []api.WorkerTask `json:"workers"`
 	}
+	smokeJSON(t, baseURL, apiToken, http.MethodGet, fmt.Sprintf("/v1/workers?project_id=%s&session_id=%s", projectID, sessionID), "", &list)
+	return list.Workers
+}
+
+// requireDelegated fails the test once the host has refused the delegation, since no worker follows then.
+func requireDelegated(t *testing.T, baseURL, apiToken, sessionID, callID string) {
+	t.Helper()
+	if _, result := smokeToolCall(t, baseURL, apiToken, sessionID, callID); result != nil && result.Outcome != api.ToolResultOutcomeCompleted {
+		t.Fatalf("delegation %s ended as %s %v: %s", callID, result.Outcome, result.Codes, result.Content)
+	}
+}
+
+// smokeToolCall reports whether the chat made the call, and its result once there is one.
+func smokeToolCall(t *testing.T, baseURL, apiToken, sessionID, callID string) (called bool, result *api.ToolResult) {
+	t.Helper()
 	for _, msg := range smokeListMessages(t, baseURL, apiToken, sessionID) {
 		for _, call := range msg.ToolCalls {
-			if call.ID == callID {
-				return true
-			}
+			called = called || call.ID == callID
+		}
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
+			result = msg.ToolResult
 		}
 	}
-	return false
+	return called, result
 }
