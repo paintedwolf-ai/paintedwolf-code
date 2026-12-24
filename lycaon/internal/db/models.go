@@ -2660,7 +2660,7 @@ type WatchQuerySubscriptions struct {
 	OwnerID                string `json:"owner_id"`
 	Role                   string `json:"role"`
 	VisibilityFingerprint  string `json:"visibility_fingerprint"`
-	WorkspaceID            string `json:"workspace_id"`
+	RootID                 string `json:"root_id"`
 	BaselineID             string `json:"baseline_id"`
 	IncludedResultsJson    string `json:"included_results_json"`
 	CatalogVersion         int64  `json:"catalog_version"`
@@ -2805,7 +2805,6 @@ type WatchWakeWork struct {
 	Store              string `json:"store"`
 	TableName          string `json:"table_name"`
 	Revision           int64  `json:"revision"`
-	AdvanceKind        string `json:"advance_kind"`
 	CausalWatchIdsJson string `json:"causal_watch_ids_json"`
 	CreatedAt          string `json:"created_at"`
 }

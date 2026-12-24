@@ -3721,7 +3721,7 @@
       "branch_instruction": "Do not assume that the query is being watched",
       "category": "recoverable",
       "emit": "guard:watch",
-      "summary": "Nothing was started, because the first answer of the query could not be read ({{ paintedwolf.rejection_reason }})."
+      "summary": "Nothing is being watched, because the answer of the query could not be read ({{ paintedwolf.rejection_reason }})."
     },
     "WATCH_QUERY_UNWATCHABLE": {
       "branch_instruction": "Do not retry the same refused query unchanged",
