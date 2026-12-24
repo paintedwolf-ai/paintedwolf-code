@@ -71,7 +71,7 @@ func (r *Registry) StartPipeline(ctx context.Context, spec PipelineSpec) (string
 			cancel:    cancel,
 		},
 		processIOState: processIOState{
-			buffer:     NewRingBuffer(r.ringBufferBytes),
+			buffer:     r.Output.newBuffer(sessionID),
 			originTool: strings.TrimSpace(spec.OriginTool),
 			toolCallID: strings.TrimSpace(spec.ToolCallID),
 		},
@@ -201,6 +201,7 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 		finalStages = hostcmd.StageResultsFromRun(res.Stages)
 	}
 
+	r.Output.finishOutput(ctx, proc)
 	// Publish exit fields atomically for readers.
 	finishedAt := time.Now().UTC()
 	r.jobs.mu.Lock()

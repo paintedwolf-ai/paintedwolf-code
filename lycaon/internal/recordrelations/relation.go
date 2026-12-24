@@ -79,6 +79,10 @@ type Request struct {
 	// Columns names what the statement reads, so a reader can report a missing
 	// fact only where it was asked for. Nil means the host does not know.
 	Columns map[string]bool
+	// Above holds a lower bound per integer column: the statement keeps only
+	// rows whose value is greater. SQLite still filters, so a reader uses it
+	// only to tell whether rows it lost were asked for.
+	Above map[string]int64
 }
 
 // Reads reports whether the statement may read column.

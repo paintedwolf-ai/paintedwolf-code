@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -29,8 +30,9 @@ const (
 	// overrunScript outlives the limit startRun gives it. Programs have no limit,
 	// and both pipeline modes share one, so only background jobs run it.
 	overrunScript = "exec sleep 61"
-	lastLines     = "first\nlast"
-	printScript   = "printf 'first\\nlast'"
+	lastSecret    = "private-last-line-value-4182"
+	lastLines     = "first\nprivate-last-line"
+	printScript   = "printf 'first\\nprivate-last-line'"
 )
 
 // runLedger records what a registry commits and what was visible at that moment.
@@ -42,6 +44,7 @@ type runLedger struct {
 	early     []string
 	completed []bool
 	refuse    error
+	refuseEnd error
 	onEnd     func(processruns.Start)
 	// onStart runs once, before the first start is recorded.
 	onStart func()
@@ -77,7 +80,7 @@ func (l *runLedger) End(_ context.Context, _ processruns.Run, end processruns.En
 		l.onEnd(l.starts[len(l.starts)-1])
 	}
 	l.ends = append(l.ends, end)
-	return true, nil
+	return l.refuseEnd == nil, l.refuseEnd
 }
 
 func (l *runLedger) complete(context.Context, bgprocess.Completion) {
@@ -154,7 +157,8 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 }
 
 // Every launch is recorded before its handle can be found, and every way it can
-// end is recorded once, before its completion is published.
+// end is recorded once, before its completion is published. An end the database
+// refuses stays known to the host.
 func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 	stop := func(reason bgprocess.TerminationReason) func(*testing.T, *bgprocess.Registry, string) {
 		return func(t *testing.T, registry *bgprocess.Registry, handle string) {
@@ -192,44 +196,57 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 			if ending.script == overrunScript && launch != string(bgprocess.JobModeBackground) {
 				continue
 			}
-			t.Run(launch+"/"+ending.name, func(t *testing.T) {
-				ledger, registry := newRunLedger(t)
-				handle, err := startRun(t, registry, launch, ending.script, nil)
-				testutil.FailErr(t, "start job", err)
-				ending.end(t, registry, handle)
-
-				ledger.mu.Lock()
-				defer ledger.mu.Unlock()
-				if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
-					t.Fatalf("starts = %+v, visible before their record = %v", ledger.starts, ledger.early)
-				}
-				if len(ledger.ends) != 1 {
-					t.Fatalf("terminal records = %+v, want one", ledger.ends)
-				}
-				got := ledger.ends[0]
-				if wantSignal := launch != "program" && got.ExitCode != nil && *got.ExitCode > 128; wantSignal != (got.Signal != "") {
-					t.Fatalf("terminal record = %+v, want a signal exactly for a process one ended", got)
-				}
-				if got.SubState != ending.want.SubState || got.Outcome != ending.want.Outcome || got.Reason != ending.want.Reason || got.At.IsZero() {
-					t.Fatalf("terminal record = %+v, want %+v", got, ending.want)
-				}
-				for _, recorded := range ledger.completed {
-					if !recorded {
-						t.Fatal("completion was published before the terminal record")
+			for _, written := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/written=%t", launch, ending.name, written), func(t *testing.T) {
+					ledger, registry := newRunLedger(t)
+					if !written {
+						ledger.refuseEnd = errors.New("database is full")
 					}
-				}
-			})
+					handle, err := startRun(t, registry, launch, ending.script, nil)
+					testutil.FailErr(t, "start job", err)
+					ending.end(t, registry, handle)
+
+					live, _ := registry.LiveRuns(runSession)
+					held := live[handle].End
+					ledger.mu.Lock()
+					defer ledger.mu.Unlock()
+					if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
+						t.Fatalf("starts = %+v, visible before their record = %v", ledger.starts, ledger.early)
+					}
+					if len(ledger.ends) != 1 {
+						t.Fatalf("terminal records = %+v, want one", ledger.ends)
+					}
+					got := ledger.ends[0]
+					if wantSignal := launch != "program" && got.ExitCode != nil && *got.ExitCode > 128; wantSignal != (got.Signal != "") {
+						t.Fatalf("terminal record = %+v, want a signal exactly for a process one ended", got)
+					}
+					if got.SubState != ending.want.SubState || got.Outcome != ending.want.Outcome || got.Reason != ending.want.Reason || got.At.IsZero() {
+						t.Fatalf("terminal record = %+v, want %+v", got, ending.want)
+					}
+					if !written && (held == nil || !reflect.DeepEqual(*held, got)) || written && held != nil {
+						t.Fatalf("the host holds the end %+v of a run recorded %t", held, written)
+					}
+					for _, recorded := range ledger.completed {
+						if !recorded {
+							t.Fatal("completion was published before the terminal record")
+						}
+					}
+				})
+			}
 		}
 	}
 }
 
-// A reader that finds a job ended has all of its output, and nothing announces
-// the end before a reader can find it.
+// A reader that finds a job ended has all of its output, even where it ends in
+// the start of a protected value, and nothing announces the end before a reader
+// can find it.
 func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
 		t.Run(launch, func(t *testing.T) {
 			ledger, registry := newRunLedger(t)
+			registry.Output.SetCaptureProjector(captureprojection.New(protecting(lastSecret), nil))
 			var output strings.Builder
+			var delivered int64
 			var early []string
 			ledger.onEnd = func(start processruns.Start) {
 				early = slices.Clone(ledger.notices)
@@ -239,6 +256,13 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 				}
 				for _, chunk := range read.Output.Chunks {
 					output.WriteString(chunk.Text)
+				}
+				rows, err := registry.Output.Rows(t.Context(), start.SessionID, start.Handle)
+				if err != nil || len(rows.Tasks) != 1 || !rows.Tasks[0].Ended {
+					t.Errorf("output rows at the end = %+v, %v", rows, err)
+				}
+				for _, row := range rows.Rows {
+					delivered = row.EndOffset
 				}
 			}
 			handle, err := startRun(t, registry, launch, printScript, nil)
@@ -250,8 +274,8 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 
 			ledger.mu.Lock()
 			defer ledger.mu.Unlock()
-			if output.String() != lastLines || len(early) != 0 || len(ledger.ends) != 1 {
-				t.Fatalf("at the end: output %q, announced by %v, %d terminal records", output.String(), early, len(ledger.ends))
+			if output.String() != lastLines || delivered != int64(len(lastLines)) || len(early) != 0 || len(ledger.ends) != 1 {
+				t.Fatalf("at the end: output %q, rows through %d, announced by %v, %d terminal records", output.String(), delivered, early, len(ledger.ends))
 			}
 			for _, source := range []string{"completion", "exit event", "project event", "output watch"} {
 				if !slices.Contains(ledger.notices, source) {
@@ -324,15 +348,20 @@ func TestAnOvertakenStartIsRecordedAsAlreadyRunning(t *testing.T) {
 	}
 }
 
-// A run that ends by itself records what its exit status leaves out: the stop
-// policy's code before the error's own kind, and the screened error text.
-func TestEndedRunsRecordWhatTheirExitStatusLeavesOut(t *testing.T) {
-	const secret = "private-failure-value-7315"
+func protecting(secret string) *secretmatch.Matcher {
 	matcher := &secretmatch.Matcher{}
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
 			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true}}
 	})
+	return matcher
+}
+
+// A run that ends by itself records what its exit status leaves out: the stop
+// policy's code before the error's own kind, and the screened error text.
+func TestEndedRunsRecordWhatTheirExitStatusLeavesOut(t *testing.T) {
+	const secret = "private-failure-value-7315"
+	matcher := protecting(secret)
 	for _, failure := range []struct {
 		err  error
 		want processruns.Reason
