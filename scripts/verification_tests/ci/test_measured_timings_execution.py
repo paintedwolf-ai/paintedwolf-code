@@ -61,8 +61,11 @@ class MeasuredTimingsTests(unittest.TestCase):
             (batch / "stages.json").write_text(json.dumps(stages))
             run = {"lane": BEHAVIOR, "shard": "1/2", "status": "failed", "exit_code": 1,
                    "started_at": 99, "finished_at": 115}
-            # The first binary needed 9.3 processor seconds in 4 s of wall time; race shards count wall time.
-            for lane, shard, weights in ((BEHAVIOR, "1/2", {"p": 13.3}), (RACE, "1/3", {"p": 8}), (BEHAVIOR, "", {})):
+            events(root, "b", [{"package": "p", "elapsed": 4, "cpu": costs[1], "filesystems": mounts}])
+            (root / "verification/b/stage-001.json").write_text(json.dumps({"test_seconds": {"p": 6}}))
+            costs.append(costs[1])
+            # In 4 s each: 9.3 processor seconds, a stage without a report, and 6 s of tests beside each other.
+            for lane, shard, weights in ((BEHAVIOR, "1/2", {"p": 19.3}), (RACE, "1/3", {"p": 19.3}), (BEHAVIOR, "", {})):
                 timings.record(root, {**run, "lane": lane, "shard": shard})
                 measured = json.loads((root / "ci/timings.json").read_text())
                 self.assertEqual(measured["packages"], weights)

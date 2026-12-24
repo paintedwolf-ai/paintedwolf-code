@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 from ci_policy import github
-from verification_history import package_seconds
+from verification_history import package_work
 from verification_results import GO_EXECUTED_ACTIONS
 
 ARTIFACT = "nightly-timings"
@@ -24,6 +24,11 @@ def package_lanes():
     """Lanes that run the Go packages a change affects, so they measure each package."""
     from verification_plan import catalog
     return {name for name, lane in catalog()["ci"].items() if lane.get("phases") == "affected-packages"}
+
+
+def package_measure(lane):
+    """The nightly package durations that weigh a lane's packages: those measured the way it runs them."""
+    return "race_packages" if "test:race" in lane["targets"] else "packages"
 
 
 def race_lanes():
@@ -101,11 +106,14 @@ def vitest_durations(root):
     return files
 
 
-def package_timings(root, sharded, race):
-    """Keep planner weights separate from per-binary costs, including repeated runs of a package. Race shards
-    are cut by wall time, because a race stage does not divide its workers by package."""
+def package_timings(root, sharded):
+    """Keep planner weights separate from per-binary costs, including repeated runs of a package."""
     packages, costs = {}, []
     for events in sorted((root / "verification").glob("*/stage-*-events.jsonl")):
+        try:
+            tests = json.loads(events.with_name(events.name.replace("-events.jsonl", ".json")).read_text())["test_seconds"]
+        except (OSError, ValueError, KeyError):
+            tests = {}
         for line in events.read_text().splitlines():
             try:
                 event = json.loads(line)
@@ -117,7 +125,7 @@ def package_timings(root, sharded, race):
             if not isinstance(name, str) or not valid_seconds(elapsed, allow_zero=True):
                 continue
             if sharded:
-                packages[name] = packages.get(name, 0) + (elapsed if race else package_seconds(event))
+                packages[name] = packages.get(name, 0) + package_work(event, tests.get(name))
             if "cpu" in event:
                 costs.append({"package": name, "seconds": elapsed, **event["cpu"],
                               "filesystems": event.get("filesystems", {})})
@@ -126,7 +134,7 @@ def package_timings(root, sharded, race):
 
 def record(root, run):
     """Write lane, stage, package and test durations beside the job's receipts."""
-    packages, costs = package_timings(root, run["shard"], run["lane"] in race_lanes())
+    packages, costs = package_timings(root, run["shard"])
     job_start = run.get('job_started_at')
     complete = valid_seconds(job_start, allow_zero=True) and job_start <= run['started_at']
     start = job_start if complete else run['started_at']

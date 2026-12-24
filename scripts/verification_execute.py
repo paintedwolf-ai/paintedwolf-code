@@ -783,7 +783,7 @@ class Executor:
             if scans:
                 print(f"test execution: {stage_id}: child process scans took {sum(scans):.1f} s over "
                       f"{len(scans)} packages", flush=True)
-            record_package_durations(self.queue, key, outcomes)
+            record_package_durations(self.queue, key, outcomes, report.get("test_seconds", {}))
             result["packages"] = packages
             result["child_scan_seconds"] = round(sum(scans), 3)
         self.history = read_history(self.queue)

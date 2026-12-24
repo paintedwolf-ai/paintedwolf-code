@@ -510,6 +510,19 @@ class PlanningTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertFalse(package_results(raw, 0, 0)["completed"])
 
+    def test_test_seconds_count_every_test_once(self):
+        def passed(test, seconds):
+            return {"Package": "a", "Test": test, "Action": "pass", "Elapsed": seconds}
+        raw = "\n".join(json.dumps(event) for event in [
+            # The serial subtest ran inside its parent's own five seconds; the paused ones ran after them.
+            {"Package": "a", "Test": "TestA/beside", "Action": "pause"}, passed("TestA/serial", 3),
+            {"Package": "a", "Test": "TestA/beside/inner", "Action": "pause"},
+            passed("TestA/beside/inner", 7), passed("TestA/beside", 11), passed("TestA", 5),
+            {"Package": "a", "Test": "TestB", "Action": "pause"}, passed("TestB", 13),
+            {"Package": "a", "Test": "TestC", "Action": "skip", "Elapsed": 2},
+            {"Package": "a", "Action": "pass", "Elapsed": 20}, {"Package": "b", "Action": "pass", "Elapsed": 1}])
+        self.assertEqual(package_results(raw, 0, 0)["test_seconds"], {"a": 38})
+
     def test_a_large_follower_does_not_expand_a_small_oldest_request_without_bound(self):
         stage = planning.expand(["test:digest"])[0]
         oldest = ({}, stage, ["a"])

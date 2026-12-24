@@ -225,14 +225,15 @@ class SelectionShardTests(unittest.TestCase):
     """A lane scoped to the change's own packages fans out with its selection."""
 
     SIZED = {"shard_seconds": 1000, "package_seconds": 100}
+    LANE = {**SIZED, "targets": ["test:race"]}
 
     def test_a_small_selection_is_one_shard_holding_every_package(self):
         packages = ["./internal/a", "./internal/b"]
-        self.assertEqual(hosted_schedule.selection_shards(self.SIZED, packages, None, 12), [packages])
+        self.assertEqual(hosted_schedule.selection_shards(self.LANE, packages, None, 12), [packages])
 
     def test_a_large_selection_fans_out_and_its_shards_partition_it_exactly(self):
         packages = [f"./internal/p{index:02d}" for index in range(45)]
-        shards = hosted_schedule.selection_shards(self.SIZED, packages, None, 12)
+        shards = hosted_schedule.selection_shards(self.LANE, packages, None, 12)
         # 45 packages of 100 s each fill five shards of 1000 s.
         self.assertEqual(len(shards), 5)
         self.assertTrue(all(shards))
@@ -244,16 +245,23 @@ class SelectionShardTests(unittest.TestCase):
         timings = {"race_packages": {f"{module_path()}/internal/slow": 900, f"{module_path()}/internal/a": 300,
                                      f"{module_path()}/internal/b": 300, f"{module_path()}/internal/c": 300}}
         packages = ["./internal/a", "./internal/b", "./internal/c", "./internal/slow"]
-        shards = hosted_schedule.selection_shards(self.SIZED, packages, timings, 12)
+        shards = hosted_schedule.selection_shards(self.LANE, packages, timings, 12)
         self.assertEqual(len(shards), 2)
         self.assertIn(["./internal/slow"], shards)
         # An unmeasured package counts as the median measured one.
-        self.assertEqual(len(hosted_schedule.selection_shards(self.SIZED, ["./internal/new"] * 1 + packages, timings, 12)), 3)
+        self.assertEqual(len(hosted_schedule.selection_shards(self.LANE, ["./internal/new"] * 1 + packages, timings, 12)), 3)
+
+    def test_every_lane_is_cut_by_packages_measured_the_way_it_runs_them(self):
+        for profile in ("fast", "integration", "nightly"):
+            for row in ci.matrix(profile)["include"]:
+                with self.subTest(profile=profile, lane=row["lane"], shard=row["shard"]):
+                    race = "test:race" in ci.lanes()[row["lane"]]["targets"]
+                    self.assertEqual(row["package_timings"], "race_packages" if race else "packages")
 
     def test_shards_never_exceed_the_profile_capacity_or_the_package_count(self):
         many = [f"./internal/p{index:03d}" for index in range(200)]
-        self.assertEqual(len(hosted_schedule.selection_shards(self.SIZED, many, None, 12)), 12)
-        self.assertEqual(len(hosted_schedule.selection_shards({**self.SIZED, "package_seconds": 5000}, ["./a", "./b"], None, 12)), 2)
+        self.assertEqual(len(hosted_schedule.selection_shards(self.LANE, many, None, 12)), 12)
+        self.assertEqual(len(hosted_schedule.selection_shards({**self.LANE, "package_seconds": 5000}, ["./a", "./b"], None, 12)), 2)
 
     def test_the_matrix_gives_each_row_its_share(self):
         sized = lane("test:race", profiles=("integration",), changes=["go-code"], phases="changed-packages",
