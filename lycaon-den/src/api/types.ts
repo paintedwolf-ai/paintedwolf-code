@@ -2953,6 +2953,37 @@ export interface paths {
         patch: operations["updateProjectSourcePin"];
         trace?: never;
     };
+    "/v1/projects/{id}/source/comparison/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore the start of a comparison as the working file
+         * @description Makes the before side of a file comparison current. The host reads its
+         *     exact bytes from the retained version or the repository, so encoding,
+         *     byte order mark, line endings, and binary content are unchanged. A
+         *     before side without a file moves the working file to Trash.
+         *
+         *     base is the state the person saw. A working file in any other state
+         *     returns 409. The state being replaced is retained first and returned as
+         *     previous_version_id. When either state's exact content is unavailable,
+         *     the answer is 422 and the working file is untouched.
+         *
+         *     comparison names a recorded or committed comparison. Text, chat,
+         *     current, and retained view selectors return 400.
+         */
+        post: operations["restoreProjectSourceComparison"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{id}/source/comparison": {
         parameters: {
             query?: never;
@@ -16923,9 +16954,9 @@ export interface components {
             version_id: string;
             /**
              * Format: uuid
-             * @description Exact pre-restore state for one-click Undo, when the logical file already had a primary-workspace head.
+             * @description The state the restore replaced. Restoring it undoes this restore exactly.
              */
-            previous_version_id?: string;
+            previous_version_id: string;
             /** Format: uuid */
             file_id: string;
             /** Format: uuid */
@@ -16972,9 +17003,9 @@ export interface components {
             commit: string;
             /**
              * Format: uuid
-             * @description The retained pre-restore state, the exact Undo target.
+             * @description The state the restore replaced. Restoring it undoes this restore exactly.
              */
-            previous_version_id?: string;
+            previous_version_id: string;
             /** Format: uuid */
             file_id: string;
             /** Format: uuid */
@@ -17299,11 +17330,220 @@ export interface components {
             head_commit?: string;
             head_ref?: string;
         };
+        /** @description A read-only, immutable snapshot of the current on-disk file. Frames and search remain bounded for files above the editing limit. */
+        CurrentComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "current";
+            /**
+             * Format: uuid
+             * @description The recorded outside file ID. Use without root_id or path.
+             */
+            file_id?: string;
+            /** Format: uuid */
+            root_id?: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            path?: string;
+            /** @enum {string} */
+            decode_as?: "utf-16le" | "utf-16be";
+        };
+        EffectComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "effect";
+            /** Format: uuid */
+            effect_id: string;
+        };
+        ScopeComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "scope";
+            /** Format: uuid */
+            file_id: string;
+            baseline: string;
+            mark_user_edits?: boolean;
+            /** Format: int64 */
+            presentation_after_ordinal?: number;
+        };
+        /**
+         * @description What one turn did to one file: the state the turn found through the
+         *     state it left. It starts where the turn baseline's scope comparison
+         *     starts and ends at the turn's own last state, so a later turn's work
+         *     never lands in an earlier turn's range.
+         */
+        TurnComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "turn";
+            /** Format: uuid */
+            file_id: string;
+            /** Format: uuid */
+            session_id: string;
+            turn: number;
+            mark_user_edits?: boolean;
+        };
+        ReviewedComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "reviewed";
+            /** Format: uuid */
+            file_id: string;
+            /** Format: int64 */
+            reviewed_through_ordinal: number;
+        };
         /**
          * @description Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged).
          * @enum {string}
          */
         CommitComparisonStage: "working" | "staged" | "unstaged";
+        CommitComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "commit";
+            /** Format: uuid */
+            root_id: string;
+            path: string;
+            before_path?: string;
+            before_blob_oid?: string;
+            expected_head?: string;
+            expected_after_sha256?: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            stage?: components["schemas"]["CommitComparisonStage"];
+        };
+        BlobComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "blob";
+            /** Format: uuid */
+            root_id: string;
+            blob_oid: string;
+            before_blob_oid?: string;
+            display_path?: string;
+        };
+        GitChangeComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "git_change";
+            /** Format: uuid */
+            change_id: string;
+            path: string;
+            movement?: boolean;
+            parent?: number;
+        };
+        /**
+         * @description One file across two commits of a root's repository, read from the
+         *     object store. An added or deleted file reads its absent side as absent.
+         */
+        GitRangeComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "git_range";
+            /** Format: uuid */
+            root_id: string;
+            /** @description Full commit id; empty compares with the empty tree. */
+            before_commit: string;
+            /** @description Full commit id. */
+            after_commit: string;
+            path: string;
+        };
+        ChatComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "chat";
+            first: components["schemas"]["FileEditReference"];
+            last: components["schemas"]["FileEditReference"];
+            expected_before_sha256?: string;
+            expected_after_sha256?: string;
+        };
+        TextComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+            path: string;
+            /** @description Null means the file is absent; an empty string is a present empty file. */
+            before: string | null;
+            /** @description Null means the file is absent; an empty string is a present empty file. */
+            after: string | null;
+        };
+        /** @enum {string} */
+        SourceRetainedComparison: "before" | "current";
+        RetainedComparisonSource: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "retained";
+            /** Format: uuid */
+            view_id: string;
+            comparison: components["schemas"]["SourceRetainedComparison"];
+            /**
+             * Format: uuid
+             * @description The recorded outside file ID. Use without root_id or path.
+             */
+            file_id?: string;
+            /** Format: uuid */
+            root_id?: string;
+            /** Format: uuid */
+            worktree_id?: string;
+            path?: string;
+        };
+        SourceComparisonSelector: components["schemas"]["CurrentComparisonSource"] | components["schemas"]["EffectComparisonSource"] | components["schemas"]["VersionComparisonSource"] | components["schemas"]["ScopeComparisonSource"] | components["schemas"]["TurnComparisonSource"] | components["schemas"]["ReviewedComparisonSource"] | components["schemas"]["CommitComparisonSource"] | components["schemas"]["BlobComparisonSource"] | components["schemas"]["GitChangeComparisonSource"] | components["schemas"]["GitRangeComparisonSource"] | components["schemas"]["ChatComparisonSource"] | components["schemas"]["TextComparisonSource"] | components["schemas"]["RetainedComparisonSource"];
+        SourceComparisonRestoreRequest: {
+            /**
+             * Format: uuid
+             * @description Idempotency key for this restore attempt.
+             */
+            operation_id: string;
+            /**
+             * Format: uuid
+             * @description Attached project root that contains the working-file target.
+             */
+            root_id: string;
+            /** @description Current root-relative working-file path. */
+            path: string;
+            comparison: components["schemas"]["SourceComparisonSelector"];
+            base: components["schemas"]["SourceTip"];
+        };
+        SourceComparisonRestoreResponse: {
+            /**
+             * Format: uuid
+             * @description The state the restore replaced. Restoring it undoes this restore exactly.
+             */
+            previous_version_id: string;
+            /** Format: uuid */
+            file_id: string;
+            /** Format: uuid */
+            root_id: string;
+            path: string;
+            state: components["schemas"]["SourceTipState"];
+            sha256?: string;
+            /** @description False when the start of the comparison already matched the working file. */
+            changed: boolean;
+        };
         /** @description Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes. */
         SourceAttributedText: {
             index: number;
@@ -19037,183 +19277,6 @@ export interface components {
             workspace_id: string;
             intent: components["schemas"]["SourceTreeIntent"];
         };
-        /** @description A read-only, immutable snapshot of the current on-disk file. Frames and search remain bounded for files above the editing limit. */
-        CurrentComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "current";
-            /**
-             * Format: uuid
-             * @description The recorded outside file ID. Use without root_id or path.
-             */
-            file_id?: string;
-            /** Format: uuid */
-            root_id?: string;
-            /** Format: uuid */
-            worktree_id?: string;
-            path?: string;
-            /** @enum {string} */
-            decode_as?: "utf-16le" | "utf-16be";
-        };
-        EffectComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "effect";
-            /** Format: uuid */
-            effect_id: string;
-        };
-        ScopeComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "scope";
-            /** Format: uuid */
-            file_id: string;
-            baseline: string;
-            mark_user_edits?: boolean;
-            /** Format: int64 */
-            presentation_after_ordinal?: number;
-        };
-        /**
-         * @description What one turn did to one file: the state the turn found through the
-         *     state it left. It starts where the turn baseline's scope comparison
-         *     starts and ends at the turn's own last state, so a later turn's work
-         *     never lands in an earlier turn's range.
-         */
-        TurnComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "turn";
-            /** Format: uuid */
-            file_id: string;
-            /** Format: uuid */
-            session_id: string;
-            turn: number;
-            mark_user_edits?: boolean;
-        };
-        ReviewedComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "reviewed";
-            /** Format: uuid */
-            file_id: string;
-            /** Format: int64 */
-            reviewed_through_ordinal: number;
-        };
-        CommitComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "commit";
-            /** Format: uuid */
-            root_id: string;
-            path: string;
-            before_path?: string;
-            before_blob_oid?: string;
-            expected_head?: string;
-            expected_after_sha256?: string;
-            /** Format: uuid */
-            worktree_id?: string;
-            stage?: components["schemas"]["CommitComparisonStage"];
-        };
-        BlobComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "blob";
-            /** Format: uuid */
-            root_id: string;
-            blob_oid: string;
-            before_blob_oid?: string;
-            display_path?: string;
-        };
-        GitChangeComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "git_change";
-            /** Format: uuid */
-            change_id: string;
-            path: string;
-            movement?: boolean;
-            parent?: number;
-        };
-        /**
-         * @description One file across two commits of a root's repository, read from the
-         *     object store. An added or deleted file reads its absent side as absent.
-         */
-        GitRangeComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "git_range";
-            /** Format: uuid */
-            root_id: string;
-            /** @description Full commit id; empty compares with the empty tree. */
-            before_commit: string;
-            /** @description Full commit id. */
-            after_commit: string;
-            path: string;
-        };
-        ChatComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "chat";
-            first: components["schemas"]["FileEditReference"];
-            last: components["schemas"]["FileEditReference"];
-            expected_before_sha256?: string;
-            expected_after_sha256?: string;
-        };
-        TextComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "text";
-            path: string;
-            /** @description Null means the file is absent; an empty string is a present empty file. */
-            before: string | null;
-            /** @description Null means the file is absent; an empty string is a present empty file. */
-            after: string | null;
-        };
-        /** @enum {string} */
-        SourceRetainedComparison: "before" | "current";
-        RetainedComparisonSource: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "retained";
-            /** Format: uuid */
-            view_id: string;
-            comparison: components["schemas"]["SourceRetainedComparison"];
-            /**
-             * Format: uuid
-             * @description The recorded outside file ID. Use without root_id or path.
-             */
-            file_id?: string;
-            /** Format: uuid */
-            root_id?: string;
-            /** Format: uuid */
-            worktree_id?: string;
-            path?: string;
-        };
-        SourceComparisonSelector: components["schemas"]["CurrentComparisonSource"] | components["schemas"]["EffectComparisonSource"] | components["schemas"]["VersionComparisonSource"] | components["schemas"]["ScopeComparisonSource"] | components["schemas"]["TurnComparisonSource"] | components["schemas"]["ReviewedComparisonSource"] | components["schemas"]["CommitComparisonSource"] | components["schemas"]["BlobComparisonSource"] | components["schemas"]["GitChangeComparisonSource"] | components["schemas"]["GitRangeComparisonSource"] | components["schemas"]["ChatComparisonSource"] | components["schemas"]["TextComparisonSource"] | components["schemas"]["RetainedComparisonSource"];
         /** @enum {string} */
         SourceComparisonDisplayMode: "changes" | "split" | "full" | "before" | "after";
         SourceComparisonFold: {
@@ -27845,6 +27908,88 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    restoreProjectSourceComparison: {
+        parameters: {
+            query?: {
+                /** @description Optional session whose bound checkout supplies the project roots */
+                session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceComparisonRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description The start of the comparison is now current */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceComparisonRestoreResponse"];
+                };
+            };
+            /** @description Malformed operation id, target, comparison, or base tip */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Project, effect, version, or baseline pin not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The working file or the comparison changed since it was loaded */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The exact native Trash item is no longer available for restoration */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            /** @description Exact content for the start of the comparison or for the working file is unavailable */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     getProjectSourceComparison: {
         parameters: {
             query?: {
@@ -35943,7 +36088,23 @@ export type FindingIgnoreEntry = components["schemas"]["FindingIgnoreEntry"];
 export type FindingExportFormat = components["schemas"]["FindingExportFormat"];
 export type FindingExportRequest = components["schemas"]["FindingExportRequest"];
 export type SourcePinGitHead = components["schemas"]["SourcePinGitHead"];
+export type CurrentComparisonSource = components["schemas"]["CurrentComparisonSource"];
+export type EffectComparisonSource = components["schemas"]["EffectComparisonSource"];
+export type ScopeComparisonSource = components["schemas"]["ScopeComparisonSource"];
+export type TurnComparisonSource = components["schemas"]["TurnComparisonSource"];
+export type ReviewedComparisonSource = components["schemas"]["ReviewedComparisonSource"];
 export type CommitComparisonStage = components["schemas"]["CommitComparisonStage"];
+export type CommitComparisonSource = components["schemas"]["CommitComparisonSource"];
+export type BlobComparisonSource = components["schemas"]["BlobComparisonSource"];
+export type GitChangeComparisonSource = components["schemas"]["GitChangeComparisonSource"];
+export type GitRangeComparisonSource = components["schemas"]["GitRangeComparisonSource"];
+export type ChatComparisonSource = components["schemas"]["ChatComparisonSource"];
+export type TextComparisonSource = components["schemas"]["TextComparisonSource"];
+export type SourceRetainedComparison = components["schemas"]["SourceRetainedComparison"];
+export type RetainedComparisonSource = components["schemas"]["RetainedComparisonSource"];
+export type SourceComparisonSelector = components["schemas"]["SourceComparisonSelector"];
+export type SourceComparisonRestoreRequest = components["schemas"]["SourceComparisonRestoreRequest"];
+export type SourceComparisonRestoreResponse = components["schemas"]["SourceComparisonRestoreResponse"];
 export type SourceAttributedText = components["schemas"]["SourceAttributedText"];
 export type SourceComparisonAttribution = components["schemas"]["SourceComparisonAttribution"];
 export type SourceComparisonSide = components["schemas"]["SourceComparisonSide"];
@@ -36148,20 +36309,6 @@ export type SourceTreeDisclosure = components["schemas"]["SourceTreeDisclosure"]
 export type SourceTreeReviewScope = components["schemas"]["SourceTreeReviewScope"];
 export type SourceTreeIntent = components["schemas"]["SourceTreeIntent"];
 export type SourceTreeViewCreate = components["schemas"]["SourceTreeViewCreate"];
-export type CurrentComparisonSource = components["schemas"]["CurrentComparisonSource"];
-export type EffectComparisonSource = components["schemas"]["EffectComparisonSource"];
-export type ScopeComparisonSource = components["schemas"]["ScopeComparisonSource"];
-export type TurnComparisonSource = components["schemas"]["TurnComparisonSource"];
-export type ReviewedComparisonSource = components["schemas"]["ReviewedComparisonSource"];
-export type CommitComparisonSource = components["schemas"]["CommitComparisonSource"];
-export type BlobComparisonSource = components["schemas"]["BlobComparisonSource"];
-export type GitChangeComparisonSource = components["schemas"]["GitChangeComparisonSource"];
-export type GitRangeComparisonSource = components["schemas"]["GitRangeComparisonSource"];
-export type ChatComparisonSource = components["schemas"]["ChatComparisonSource"];
-export type TextComparisonSource = components["schemas"]["TextComparisonSource"];
-export type SourceRetainedComparison = components["schemas"]["SourceRetainedComparison"];
-export type RetainedComparisonSource = components["schemas"]["RetainedComparisonSource"];
-export type SourceComparisonSelector = components["schemas"]["SourceComparisonSelector"];
 export type SourceComparisonDisplayMode = components["schemas"]["SourceComparisonDisplayMode"];
 export type SourceComparisonFold = components["schemas"]["SourceComparisonFold"];
 export type SourceComparisonIntent = components["schemas"]["SourceComparisonIntent"];

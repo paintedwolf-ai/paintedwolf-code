@@ -81,7 +81,7 @@ func (s *SourceVersions) Restore(
 
 	digest, err := sourceMutationDigest(struct {
 		ProjectID, VersionID, GitObject, FileID, RootID, Path, BaseState, BaseSHA256, SessionID string
-		Turn                                                                                 int
+		Turn                                                                                    int
 	}{
 		p.SourceID(), req.Version.ID, req.GitObject, req.FileID, req.RootID, req.Path,
 		string(req.Base.State), strings.ToLower(strings.TrimSpace(req.Base.Sha256)),

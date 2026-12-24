@@ -335,6 +335,7 @@ var (
 	operationResolveWorkflowSecret              = generatedOperation{ID: "resolveWorkflowSecret", Method: "POST", Path: "/v1/workflow-runs/{id}/feedback/{phase_id}/secret", Params: []string{"id", "phase_id"}, RecordsPersonAction: true}
 	operationRestoreBackup                      = generatedOperation{ID: "restoreBackup", Method: "POST", Path: "/v1/backup/restore", RecordsPersonAction: true}
 	operationRestoreProjectSourceCommitState    = generatedOperation{ID: "restoreProjectSourceCommitState", Method: "POST", Path: "/v1/projects/{id}/source/commits/{commit_sha}/restore", Params: []string{"id", "commit_sha"}, RecordsPersonAction: true}
+	operationRestoreProjectSourceComparison     = generatedOperation{ID: "restoreProjectSourceComparison", Method: "POST", Path: "/v1/projects/{id}/source/comparison/restore", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRestoreProjectSourceVersion        = generatedOperation{ID: "restoreProjectSourceVersion", Method: "POST", Path: "/v1/projects/{id}/source/versions/{version_id}/restore", Params: []string{"id", "version_id"}, RecordsPersonAction: true}
 	operationRestoreRecoverySnapshot            = generatedOperation{ID: "restoreRecoverySnapshot", Method: "POST", Path: "/v1/backup/restore/recovery-snapshot", RecordsPersonAction: true}
 	operationRestoreWorkerWorkspace             = generatedOperation{ID: "restoreWorkerWorkspace", Method: "POST", Path: "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore", Params: []string{"id", "workspace_key"}, RecordsPersonAction: true}
@@ -711,6 +712,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationResolveWorkflowSecret,
 	operationRestoreBackup,
 	operationRestoreProjectSourceCommitState,
+	operationRestoreProjectSourceComparison,
 	operationRestoreProjectSourceVersion,
 	operationRestoreRecoverySnapshot,
 	operationRestoreWorkerWorkspace,

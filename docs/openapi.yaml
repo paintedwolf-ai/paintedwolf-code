@@ -8082,6 +8082,85 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/projects/{id}/source/comparison/restore:
+    post:
+      tags:
+        - projects
+      operationId: restoreProjectSourceComparison
+      x-person-action: record
+      summary: Restore the start of a comparison as the working file
+      description: |
+        Makes the before side of a file comparison current. The host reads its
+        exact bytes from the retained version or the repository, so encoding,
+        byte order mark, line endings, and binary content are unchanged. A
+        before side without a file moves the working file to Trash.
+
+        base is the state the person saw. A working file in any other state
+        returns 409. The state being replaced is retained first and returned as
+        previous_version_id. When either state's exact content is unavailable,
+        the answer is 422 and the working file is untouched.
+
+        comparison names a recorded or committed comparison. Text, chat,
+        current, and retained view selectors return 400.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SourceComparisonRestoreRequest'
+      responses:
+        '200':
+          description: The start of the comparison is now current
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceComparisonRestoreResponse'
+        '400':
+          description: Malformed operation id, target, comparison, or base tip
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Project, effect, version, or baseline pin not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: The working file or the comparison changed since it was loaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: The exact native Trash item is no longer available for restoration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/ContentTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: Exact content for the start of the comparison or for the working file is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/comparison:
     get:
       tags:
@@ -42501,6 +42580,7 @@ components:
       type: object
       required:
         - version_id
+        - previous_version_id
         - file_id
         - root_id
         - path
@@ -42515,7 +42595,7 @@ components:
         previous_version_id:
           type: string
           format: uuid
-          description: Exact pre-restore state for one-click Undo, when the logical file already had a primary-workspace head.
+          description: The state the restore replaced. Restoring it undoes this restore exactly.
         file_id:
           type: string
           format: uuid
@@ -42581,6 +42661,7 @@ components:
       type: object
       required:
         - commit
+        - previous_version_id
         - file_id
         - root_id
         - path
@@ -42594,7 +42675,7 @@ components:
         previous_version_id:
           type: string
           format: uuid
-          description: The retained pre-restore state, the exact Undo target.
+          description: The state the restore replaced. Restoring it undoes this restore exactly.
         file_id:
           type: string
           format: uuid
@@ -43335,6 +43416,129 @@ components:
           pattern: ^[0-9a-f]{7,64}$
         head_ref:
           type: string
+    CurrentComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: A read-only, immutable snapshot of the current on-disk file. Frames and search remain bounded for files above the editing limit.
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum:
+            - current
+        file_id:
+          type: string
+          format: uuid
+          description: The recorded outside file ID. Use without root_id or path.
+        root_id:
+          type: string
+          format: uuid
+        worktree_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        decode_as:
+          type: string
+          enum:
+            - utf-16le
+            - utf-16be
+    EffectComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - effect_id
+      properties:
+        kind:
+          type: string
+          enum:
+            - effect
+        effect_id:
+          type: string
+          format: uuid
+    ScopeComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - file_id
+        - baseline
+      properties:
+        kind:
+          type: string
+          enum:
+            - scope
+        file_id:
+          type: string
+          format: uuid
+        baseline:
+          type: string
+        mark_user_edits:
+          type: boolean
+          x-go-pointer: true
+        presentation_after_ordinal:
+          type: integer
+          minimum: 0
+          format: int64
+          x-go-pointer: true
+    TurnComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: |
+        What one turn did to one file: the state the turn found through the
+        state it left. It starts where the turn baseline's scope comparison
+        starts and ends at the turn's own last state, so a later turn's work
+        never lands in an earlier turn's range.
+      required:
+        - kind
+        - file_id
+        - session_id
+        - turn
+      properties:
+        kind:
+          type: string
+          enum:
+            - turn
+        file_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        turn:
+          type: integer
+          minimum: 1
+        mark_user_edits:
+          type: boolean
+          x-go-pointer: true
+    ReviewedComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - file_id
+        - reviewed_through_ordinal
+      properties:
+        kind:
+          type: string
+          enum:
+            - reviewed
+        file_id:
+          type: string
+          format: uuid
+        reviewed_through_ordinal:
+          type: integer
+          minimum: 1
+          format: int64
     CommitComparisonStage:
       type: string
       description: Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged).
@@ -43342,6 +43546,304 @@ components:
         - working
         - staged
         - unstaged
+    CommitComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - root_id
+        - path
+      properties:
+        kind:
+          type: string
+          enum:
+            - commit
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        before_path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        before_blob_oid:
+          x-go-name: BeforeBlobOID
+          type: string
+        expected_head:
+          type: string
+          x-go-pointer: true
+        expected_after_sha256:
+          type: string
+          x-go-pointer: true
+        worktree_id:
+          type: string
+          format: uuid
+        stage:
+          $ref: '#/components/schemas/CommitComparisonStage'
+    BlobComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - root_id
+        - blob_oid
+      properties:
+        kind:
+          type: string
+          enum:
+            - blob
+        root_id:
+          type: string
+          format: uuid
+        blob_oid:
+          type: string
+        before_blob_oid:
+          type: string
+        display_path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+    GitChangeComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - change_id
+        - path
+      properties:
+        kind:
+          type: string
+          enum:
+            - git_change
+        change_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        movement:
+          type: boolean
+          x-go-pointer: true
+        parent:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          x-go-pointer: true
+    GitRangeComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: |
+        One file across two commits of a root's repository, read from the
+        object store. An added or deleted file reads its absent side as absent.
+      required:
+        - kind
+        - root_id
+        - before_commit
+        - after_commit
+        - path
+      properties:
+        kind:
+          type: string
+          enum:
+            - git_range
+        root_id:
+          type: string
+          format: uuid
+        before_commit:
+          type: string
+          description: Full commit id; empty compares with the empty tree.
+        after_commit:
+          type: string
+          description: Full commit id.
+        path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+    ChatComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - first
+        - last
+      properties:
+        kind:
+          type: string
+          enum:
+            - chat
+        first:
+          $ref: '#/components/schemas/FileEditReference'
+        last:
+          $ref: '#/components/schemas/FileEditReference'
+        expected_before_sha256:
+          type: string
+        expected_after_sha256:
+          type: string
+    TextComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - path
+        - before
+        - after
+      properties:
+        kind:
+          type: string
+          enum:
+            - text
+        path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        before:
+          type:
+            - string
+            - 'null'
+          description: Null means the file is absent; an empty string is a present empty file.
+          maxLength: 4194304
+        after:
+          type:
+            - string
+            - 'null'
+          description: Null means the file is absent; an empty string is a present empty file.
+          maxLength: 4194304
+    SourceRetainedComparison:
+      type: string
+      enum:
+        - before
+        - current
+    RetainedComparisonSource:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - view_id
+        - comparison
+      properties:
+        kind:
+          type: string
+          enum:
+            - retained
+        view_id:
+          type: string
+          format: uuid
+        comparison:
+          $ref: '#/components/schemas/SourceRetainedComparison'
+        file_id:
+          type: string
+          format: uuid
+          description: The recorded outside file ID. Use without root_id or path.
+        root_id:
+          type: string
+          format: uuid
+        worktree_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+          minLength: 1
+          maxLength: 65536
+    SourceComparisonSelector:
+      oneOf:
+        - $ref: '#/components/schemas/CurrentComparisonSource'
+        - $ref: '#/components/schemas/EffectComparisonSource'
+        - $ref: '#/components/schemas/VersionComparisonSource'
+        - $ref: '#/components/schemas/ScopeComparisonSource'
+        - $ref: '#/components/schemas/TurnComparisonSource'
+        - $ref: '#/components/schemas/ReviewedComparisonSource'
+        - $ref: '#/components/schemas/CommitComparisonSource'
+        - $ref: '#/components/schemas/BlobComparisonSource'
+        - $ref: '#/components/schemas/GitChangeComparisonSource'
+        - $ref: '#/components/schemas/GitRangeComparisonSource'
+        - $ref: '#/components/schemas/ChatComparisonSource'
+        - $ref: '#/components/schemas/TextComparisonSource'
+        - $ref: '#/components/schemas/RetainedComparisonSource'
+      discriminator:
+        propertyName: kind
+        mapping:
+          current: '#/components/schemas/CurrentComparisonSource'
+          effect: '#/components/schemas/EffectComparisonSource'
+          version: '#/components/schemas/VersionComparisonSource'
+          scope: '#/components/schemas/ScopeComparisonSource'
+          turn: '#/components/schemas/TurnComparisonSource'
+          reviewed: '#/components/schemas/ReviewedComparisonSource'
+          commit: '#/components/schemas/CommitComparisonSource'
+          blob: '#/components/schemas/BlobComparisonSource'
+          git_change: '#/components/schemas/GitChangeComparisonSource'
+          git_range: '#/components/schemas/GitRangeComparisonSource'
+          chat: '#/components/schemas/ChatComparisonSource'
+          text: '#/components/schemas/TextComparisonSource'
+          retained: '#/components/schemas/RetainedComparisonSource'
+    SourceComparisonRestoreRequest:
+      x-go-generate: true
+      type: object
+      required:
+        - operation_id
+        - root_id
+        - path
+        - comparison
+        - base
+      additionalProperties: false
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+          description: Idempotency key for this restore attempt.
+        root_id:
+          type: string
+          format: uuid
+          description: Attached project root that contains the working-file target.
+        path:
+          type: string
+          description: Current root-relative working-file path.
+        comparison:
+          $ref: '#/components/schemas/SourceComparisonSelector'
+        base:
+          $ref: '#/components/schemas/SourceTip'
+    SourceComparisonRestoreResponse:
+      x-go-generate: true
+      type: object
+      required:
+        - previous_version_id
+        - file_id
+        - root_id
+        - path
+        - state
+        - changed
+      additionalProperties: false
+      properties:
+        previous_version_id:
+          type: string
+          format: uuid
+          description: The state the restore replaced. Restoring it undoes this restore exactly.
+        file_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+        state:
+          $ref: '#/components/schemas/SourceTipState'
+        sha256:
+          x-go-name: Sha256
+          type: string
+        changed:
+          type: boolean
+          description: False when the start of the comparison already matched the working file.
     SourceAttributedText:
       x-go-generate: true
       type: object
@@ -47600,369 +48102,6 @@ components:
           minLength: 1
         intent:
           $ref: '#/components/schemas/SourceTreeIntent'
-    CurrentComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: A read-only, immutable snapshot of the current on-disk file. Frames and search remain bounded for files above the editing limit.
-      required:
-        - kind
-      properties:
-        kind:
-          type: string
-          enum:
-            - current
-        file_id:
-          type: string
-          format: uuid
-          description: The recorded outside file ID. Use without root_id or path.
-        root_id:
-          type: string
-          format: uuid
-        worktree_id:
-          type: string
-          format: uuid
-        path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-        decode_as:
-          type: string
-          enum:
-            - utf-16le
-            - utf-16be
-    EffectComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - effect_id
-      properties:
-        kind:
-          type: string
-          enum:
-            - effect
-        effect_id:
-          type: string
-          format: uuid
-    ScopeComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - file_id
-        - baseline
-      properties:
-        kind:
-          type: string
-          enum:
-            - scope
-        file_id:
-          type: string
-          format: uuid
-        baseline:
-          type: string
-        mark_user_edits:
-          type: boolean
-          x-go-pointer: true
-        presentation_after_ordinal:
-          type: integer
-          minimum: 0
-          format: int64
-          x-go-pointer: true
-    TurnComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: |
-        What one turn did to one file: the state the turn found through the
-        state it left. It starts where the turn baseline's scope comparison
-        starts and ends at the turn's own last state, so a later turn's work
-        never lands in an earlier turn's range.
-      required:
-        - kind
-        - file_id
-        - session_id
-        - turn
-      properties:
-        kind:
-          type: string
-          enum:
-            - turn
-        file_id:
-          type: string
-          format: uuid
-        session_id:
-          type: string
-          format: uuid
-        turn:
-          type: integer
-          minimum: 1
-        mark_user_edits:
-          type: boolean
-          x-go-pointer: true
-    ReviewedComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - file_id
-        - reviewed_through_ordinal
-      properties:
-        kind:
-          type: string
-          enum:
-            - reviewed
-        file_id:
-          type: string
-          format: uuid
-        reviewed_through_ordinal:
-          type: integer
-          minimum: 1
-          format: int64
-    CommitComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - root_id
-        - path
-      properties:
-        kind:
-          type: string
-          enum:
-            - commit
-        root_id:
-          type: string
-          format: uuid
-        path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-        before_path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-        before_blob_oid:
-          x-go-name: BeforeBlobOID
-          type: string
-        expected_head:
-          type: string
-          x-go-pointer: true
-        expected_after_sha256:
-          type: string
-          x-go-pointer: true
-        worktree_id:
-          type: string
-          format: uuid
-        stage:
-          $ref: '#/components/schemas/CommitComparisonStage'
-    BlobComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - root_id
-        - blob_oid
-      properties:
-        kind:
-          type: string
-          enum:
-            - blob
-        root_id:
-          type: string
-          format: uuid
-        blob_oid:
-          type: string
-        before_blob_oid:
-          type: string
-        display_path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-    GitChangeComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - change_id
-        - path
-      properties:
-        kind:
-          type: string
-          enum:
-            - git_change
-        change_id:
-          type: string
-          format: uuid
-        path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-        movement:
-          type: boolean
-          x-go-pointer: true
-        parent:
-          type: integer
-          minimum: 1
-          maximum: 1000
-          x-go-pointer: true
-    GitRangeComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: |
-        One file across two commits of a root's repository, read from the
-        object store. An added or deleted file reads its absent side as absent.
-      required:
-        - kind
-        - root_id
-        - before_commit
-        - after_commit
-        - path
-      properties:
-        kind:
-          type: string
-          enum:
-            - git_range
-        root_id:
-          type: string
-          format: uuid
-        before_commit:
-          type: string
-          description: Full commit id; empty compares with the empty tree.
-        after_commit:
-          type: string
-          description: Full commit id.
-        path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-    ChatComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - first
-        - last
-      properties:
-        kind:
-          type: string
-          enum:
-            - chat
-        first:
-          $ref: '#/components/schemas/FileEditReference'
-        last:
-          $ref: '#/components/schemas/FileEditReference'
-        expected_before_sha256:
-          type: string
-        expected_after_sha256:
-          type: string
-    TextComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - path
-        - before
-        - after
-      properties:
-        kind:
-          type: string
-          enum:
-            - text
-        path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-        before:
-          type:
-            - string
-            - 'null'
-          description: Null means the file is absent; an empty string is a present empty file.
-          maxLength: 4194304
-        after:
-          type:
-            - string
-            - 'null'
-          description: Null means the file is absent; an empty string is a present empty file.
-          maxLength: 4194304
-    SourceRetainedComparison:
-      type: string
-      enum:
-        - before
-        - current
-    RetainedComparisonSource:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - view_id
-        - comparison
-      properties:
-        kind:
-          type: string
-          enum:
-            - retained
-        view_id:
-          type: string
-          format: uuid
-        comparison:
-          $ref: '#/components/schemas/SourceRetainedComparison'
-        file_id:
-          type: string
-          format: uuid
-          description: The recorded outside file ID. Use without root_id or path.
-        root_id:
-          type: string
-          format: uuid
-        worktree_id:
-          type: string
-          format: uuid
-        path:
-          type: string
-          minLength: 1
-          maxLength: 65536
-    SourceComparisonSelector:
-      oneOf:
-        - $ref: '#/components/schemas/CurrentComparisonSource'
-        - $ref: '#/components/schemas/EffectComparisonSource'
-        - $ref: '#/components/schemas/VersionComparisonSource'
-        - $ref: '#/components/schemas/ScopeComparisonSource'
-        - $ref: '#/components/schemas/TurnComparisonSource'
-        - $ref: '#/components/schemas/ReviewedComparisonSource'
-        - $ref: '#/components/schemas/CommitComparisonSource'
-        - $ref: '#/components/schemas/BlobComparisonSource'
-        - $ref: '#/components/schemas/GitChangeComparisonSource'
-        - $ref: '#/components/schemas/GitRangeComparisonSource'
-        - $ref: '#/components/schemas/ChatComparisonSource'
-        - $ref: '#/components/schemas/TextComparisonSource'
-        - $ref: '#/components/schemas/RetainedComparisonSource'
-      discriminator:
-        propertyName: kind
-        mapping:
-          current: '#/components/schemas/CurrentComparisonSource'
-          effect: '#/components/schemas/EffectComparisonSource'
-          version: '#/components/schemas/VersionComparisonSource'
-          scope: '#/components/schemas/ScopeComparisonSource'
-          turn: '#/components/schemas/TurnComparisonSource'
-          reviewed: '#/components/schemas/ReviewedComparisonSource'
-          commit: '#/components/schemas/CommitComparisonSource'
-          blob: '#/components/schemas/BlobComparisonSource'
-          git_change: '#/components/schemas/GitChangeComparisonSource'
-          git_range: '#/components/schemas/GitRangeComparisonSource'
-          chat: '#/components/schemas/ChatComparisonSource'
-          text: '#/components/schemas/TextComparisonSource'
-          retained: '#/components/schemas/RetainedComparisonSource'
     SourceComparisonDisplayMode:
       type: string
       enum:

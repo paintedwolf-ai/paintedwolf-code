@@ -10014,8 +10014,8 @@ type SourceCommitRestoreRequest struct {
 // SourceCommitRestoreResponse
 type SourceCommitRestoreResponse struct {
 	Commit string `json:"commit"`
-	// The retained pre-restore state, the exact Undo target.
-	PreviousVersionID string         `json:"previous_version_id,omitempty"`
+	// The state the restore replaced. Restoring it undoes this restore exactly.
+	PreviousVersionID string         `json:"previous_version_id"`
 	FileID            string         `json:"file_id"`
 	RootID            string         `json:"root_id"`
 	Path              string         `json:"path"`
@@ -10186,6 +10186,31 @@ type SourceComparisonLocation struct {
 	Index              int64                  `json:"index"`
 	Visible            bool                   `json:"visible"`
 	Anchor             SourceComparisonAnchor `json:"anchor"`
+}
+
+// SourceComparisonRestoreRequest
+type SourceComparisonRestoreRequest struct {
+	// Idempotency key for this restore attempt.
+	OperationID string `json:"operation_id"`
+	// Attached project root that contains the working-file target.
+	RootID string `json:"root_id"`
+	// Current root-relative working-file path.
+	Path       string                   `json:"path"`
+	Comparison SourceComparisonSelector `json:"comparison"`
+	Base       SourceTip                `json:"base"`
+}
+
+// SourceComparisonRestoreResponse
+type SourceComparisonRestoreResponse struct {
+	// The state the restore replaced. Restoring it undoes this restore exactly.
+	PreviousVersionID string         `json:"previous_version_id"`
+	FileID            string         `json:"file_id"`
+	RootID            string         `json:"root_id"`
+	Path              string         `json:"path"`
+	State             SourceTipState `json:"state"`
+	Sha256            string         `json:"sha256,omitempty"`
+	// False when the start of the comparison already matched the working file.
+	Changed bool `json:"changed"`
 }
 
 // SourceComparisonSearchPage
@@ -11470,8 +11495,8 @@ type SourceVersionRestoreRequest struct {
 type SourceVersionRestoreResponse struct {
 	// Immutable retained version selected by the user.
 	VersionID string `json:"version_id"`
-	// Exact pre-restore state for one-click Undo, when the logical file already had a primary-workspace head.
-	PreviousVersionID string         `json:"previous_version_id,omitempty"`
+	// The state the restore replaced. Restoring it undoes this restore exactly.
+	PreviousVersionID string         `json:"previous_version_id"`
 	FileID            string         `json:"file_id"`
 	RootID            string         `json:"root_id"`
 	Path              string         `json:"path"`

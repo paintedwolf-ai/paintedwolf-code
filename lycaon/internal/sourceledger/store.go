@@ -157,13 +157,13 @@ type TrackInput struct {
 	// FileID names a logical file that has no state on this branch yet.
 	FileID string
 	// Absent tracks a path that holds no file.
-	Absent                  bool
-	BranchID                sourcebranch.ID
-	EntryKind               string
-	SHA256                  string
-	Content                 []byte
-	Size                    int64
-	TS                      time.Time
+	Absent    bool
+	BranchID  sourcebranch.ID
+	EntryKind string
+	SHA256    string
+	Content   []byte
+	Size      int64
+	TS        time.Time
 }
 
 type TrackedFile struct {

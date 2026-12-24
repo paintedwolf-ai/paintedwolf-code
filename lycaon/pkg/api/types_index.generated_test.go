@@ -684,6 +684,8 @@ var generatedDTOs = map[string]any{
 	"SourceComparisonFrame":                 api.SourceComparisonFrame{},
 	"SourceComparisonIntent":                api.SourceComparisonIntent{},
 	"SourceComparisonLocation":              api.SourceComparisonLocation{},
+	"SourceComparisonRestoreRequest":        api.SourceComparisonRestoreRequest{},
+	"SourceComparisonRestoreResponse":       api.SourceComparisonRestoreResponse{},
 	"SourceComparisonSearchPage":            api.SourceComparisonSearchPage{},
 	"SourceComparisonSide":                  api.SourceComparisonSide{},
 	"SourceComparisonSummary":               api.SourceComparisonSummary{},

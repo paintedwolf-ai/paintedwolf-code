@@ -24,13 +24,13 @@ import (
 
 // fileContents holds the forms of content a file can have; nil is no file.
 var fileContents = map[string][]byte{
-	"no file":               nil,
-	"an empty file":         {},
-	"text":                  []byte("one\ntwo\n"),
-	"no final line end":     []byte("one\ntwo"),
-	"mixed line ends":       []byte("one\r\ntwo\nthree\r\n"),
-	"a byte order mark":     []byte("\xef\xbb\xbfone\r\n"),
-	"UTF-16":                {0xff, 0xfe, 'o', 0, 'n', 0, 'e', 0, '\r', 0, '\n', 0},
+	"no file":           nil,
+	"an empty file":     {},
+	"text":              []byte("one\ntwo\n"),
+	"no final line end": []byte("one\ntwo"),
+	"mixed line ends":   []byte("one\r\ntwo\nthree\r\n"),
+	"a byte order mark": []byte("\xef\xbb\xbfone\r\n"),
+	"UTF-16":            {0xff, 0xfe, 'o', 0, 'n', 0, 'e', 0, '\r', 0, '\n', 0},
 	"bytes, not text":   {0x00, 0xff, 0x81, 0x7f, 0x00},
 }
 
