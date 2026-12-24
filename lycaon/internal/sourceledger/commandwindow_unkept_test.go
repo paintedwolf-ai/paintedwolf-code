@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -38,23 +39,24 @@ func TestAResultNamesExactlyTheChangesThatCannotBeUndone(t *testing.T) {
 		closeAndSettle(t, ctx, window)
 
 		var want []string
-		for _, effect := range sessionWalk(t, store, ctx).Effects {
-			compared, err := store.Comparisons.CompareEffect(ctx, "p1", effect.ID)
-			testutil.FailErr(t, "compare a change", err)
-			if compared.Before.VersionID == "" || compared.Before.SHA256 == compared.After.SHA256 {
-				continue
-			}
-			_, err = store.History.ReadRestorableVersion(ctx, "p1", compared.Before.VersionID)
-			if errors.Is(err, ErrVersionUnavailable) {
-				folder := root
-				path := filepath.Join(folder, effect.Path)
-				if effect.RootID == outsideID {
-					path = string(filepath.Separator) + filepath.FromSlash(effect.Path)
+		for _, file := range sessionWalk(t, store, ctx).Files {
+			for _, effect := range file.Effects {
+				compared, err := store.Comparisons.CompareEffect(ctx, "p1", effect.ID)
+				testutil.FailErr(t, "compare a change", err)
+				if effect.BeforeVersionID == "" || compared.Before.SHA256 == compared.After.SHA256 {
+					continue
 				}
-				want = append(want, path)
-				continue
+				_, err = store.History.ReadRestorableVersion(ctx, "p1", effect.BeforeVersionID)
+				if errors.Is(err, ErrVersionUnavailable) {
+					path := filepath.Join(root, effect.Path)
+					if effect.RootID == outsideID {
+						path = projectroot.OutsideAbs(effect.Path)
+					}
+					want = append(want, path)
+					continue
+				}
+				testutil.FailErr(t, "restore a change", err)
 			}
-			testutil.FailErr(t, "restore a change", err)
 		}
 		var got []string
 		if fact := window.UnkeptContent(); fact != nil {
