@@ -7,8 +7,6 @@ package filefacts
 type File struct {
 	Path, Lang string
 	Size       int64
-	// Stated is set when the name or the first line of the file states Lang.
-	Stated bool
 	// Problem says why nothing was read. The other fields are then empty.
 	Problem     string
 	Nodes       int

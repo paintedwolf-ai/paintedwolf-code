@@ -15,19 +15,16 @@ func Language(ctx context.Context, name string, head []byte) string {
 	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head, Mode: filekind.DepthDeep})
 }
 
-// Facts is what a file says by itself. It is nil for a file without a known
-// language and when reading stopped before it ended.
+// Facts is what a file says by itself. It is nil when neither the file's name
+// nor its first line states a supported language, and when reading stopped
+// before it ended.
 func (p *Parser) Facts(ctx context.Context, name string, src []byte) *filefacts.File {
 	head := src[:min(len(src), filekind.HeadBytes)]
-	f := graph.File{Path: name, Lang: Language(ctx, name, head), Size: int64(len(src))}
+	f := graph.File{Path: name, Lang: filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head}), Size: int64(len(src))}
 	if f.Lang == "" {
 		return nil
 	}
-	facts := p.readFacts(ctx, f, src)
-	if facts != nil {
-		facts.Stated, _ = filekind.StatesLanguage(ctx, name, func() ([]byte, error) { return head, nil })
-	}
-	return facts
+	return p.readFacts(ctx, f, src)
 }
 
 // readFacts is nil when reading stopped before it ended.

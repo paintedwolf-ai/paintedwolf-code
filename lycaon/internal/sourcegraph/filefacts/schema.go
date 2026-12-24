@@ -52,7 +52,6 @@ const (
 	fileDirect
 	fileLostImports
 	fileDirectImports
-	fileStated
 )
 
 const (

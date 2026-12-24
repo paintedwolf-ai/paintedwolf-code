@@ -156,7 +156,7 @@ func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File
 		switch head := stored[f.Path]; {
 		case f.Path == "go.mod":
 			continue
-		case head != nil && head.Stated:
+		case head != nil:
 			file.Lang, file.Size = head.Lang, head.Size
 		case head == nil && f.State == declindex.DeclarationStateError:
 			file.Lang = filekind.LanguageForPath(f.Path)

@@ -62,7 +62,7 @@ func scanFile(row interface{ Scan(...any) error }) (Head, error) {
 	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}); err != nil {
 		return f, err
 	}
-	f.DirectImports, f.Stated = flags&fileDirectImports != 0, flags&fileStated != 0
+	f.DirectImports = flags&fileDirectImports != 0
 	f.Broken, f.HasText, f.DirectProof, f.LostImports = flags&fileBroken != 0, flags&fileText != 0, flags&fileDirect != 0, flags&fileLostImports != 0
 	return f, nil
 }

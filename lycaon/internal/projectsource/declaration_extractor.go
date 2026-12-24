@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
@@ -40,6 +41,11 @@ func (e fileOutlineDeclarationExtractor) ParserVersion() string {
 }
 
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+	// Trying grammars on a file that states none is for a file read by name.
+	head := content[:min(len(content), filekind.HeadBytes)]
+	if filekind.Detect(ctx, filekind.DetectReq{Filename: relPath, HeadSample: head}).Grammar == nil {
+		return declindex.DeclarationExtraction{Err: ctx.Err()}
+	}
 	// The outline and the facts share one parse.
 	ctx = e.parser.Scope(ctx)
 	out := e.declarations(ctx, relPath, content)
