@@ -42,7 +42,7 @@ var recordRows = map[string]recordRow{
 	"plan.insert":                    {sql: "INSERT INTO plan(label) VALUES ('check the notes')", changes: countsPlan},
 	"plan.update":                    {sql: "UPDATE plan SET state = 'done' WHERE id = 1", changes: countsPlan},
 	"plan_checks.insert":             {sql: "INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"},
-	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(task_id) SELECT id FROM tasks WHERE result_ref IS NOT NULL", changes: countsAccounts},
+	"result_acknowledgements.insert": {sql: "INSERT INTO result_acknowledgements(task_id) SELECT id FROM tasks WHERE state = 'done' AND accounted = 0", changes: countsAccounts},
 }
 
 // toolCalls are the calls that the rows stand for.
