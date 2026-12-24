@@ -26,6 +26,7 @@ var databaseTopologies = [][]databaseAxis{
 	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, true, false}},
 	{{"reassigned", "db", "reassigned~291294a6.db", `"$db/reassigned~291294a6.db"`, true, false}},
 	{{strings.Repeat("long", 22), "db", strings.Repeat("long", 22) + ".db", `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
+	{{"-draft", "db", "-draft.db", `"$db/-draft.db"`, true, false}, {"--", "db", "--.db", `"$db/--.db"`, true, false}},
 	{{"$x%", "db_2", "$x%25.db", `"$db_2/\$x%25.db"`, false, false}},
 	{{"名", "db_27", "%E5%90%8D.db", `"$db_27/%E5%90%8D.db"`, true, false}},
 }

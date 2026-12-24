@@ -65,6 +65,8 @@ type Binding struct {
 	Tier     BindingTier
 	// Parts is how the rendered inform divides into instruction and data.
 	Parts kick.PartLayout
+	// CurrentRoots renders the inform with the folder rows current at delivery.
+	CurrentRoots bool
 	// Invariants define template guarantees.
 	Invariants BindingInvariants
 
@@ -198,8 +200,9 @@ func (b *Binding) IsInform() bool {
 	return b != nil && strings.EqualFold(strings.TrimSpace(b.Effect), "inform")
 }
 
-// setLayout checks the binding's inform shape and records its part layout.
-func (b *Binding) setLayout(parts string) error {
+// setTemplate checks the binding's inform shape and records what its template
+// declares.
+func (b *Binding) setTemplate(parts string, currentRoots bool) error {
 	if b.IsInform() && b.Render == "" {
 		return errors.New("inform requires render")
 	}
@@ -213,6 +216,9 @@ func (b *Binding) setLayout(parts string) error {
 	if layout != kick.PartsInstruction && (!b.IsInform() || b.HintCode != "") {
 		return errors.New("parts requires a template inform")
 	}
-	b.Parts = layout
+	if currentRoots && (!b.IsInform() || b.HintCode != "") {
+		return errors.New("current_roots requires a template inform")
+	}
+	b.Parts, b.CurrentRoots = layout, currentRoots
 	return nil
 }

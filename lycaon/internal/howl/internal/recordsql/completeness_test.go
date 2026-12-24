@@ -38,7 +38,7 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 	testedRelations := 0
 
 	for _, rel := range catalogRelations(t) {
-		if rel.Name == recordrelations.Coverage || rel.Name == recordrelations.Diagnostics {
+		if rel.Name == recordrelations.Coverage {
 			continue
 		}
 		reason, ok := ruleReason[rel.Completeness]
@@ -151,18 +151,18 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 	}
 }
 
-func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
+func TestCoverageOfEmptySessionsAndReaderErrors(t *testing.T) {
 	ctx := t.Context()
-	diagErr := errors.New("diagnostics reader failed")
+	pricingErr := errors.New("pricing reader failed")
 	commitsErr := errors.New("commits reader failed")
-	failDiag := false
+	failPricing := false
 
 	readers := &recordrelations.Readers{
-		Diagnostics: func(context.Context, recordrelations.Request) ([]recordrelations.DiagnosticsRow, []recordrelations.Incomplete, error) {
-			if failDiag {
-				return nil, nil, diagErr
+		CostPricing: func(context.Context, recordrelations.Request) ([]recordrelations.CostPricingRow, []recordrelations.Incomplete, error) {
+			if failPricing {
+				return nil, nil, pricingErr
 			}
-			return []recordrelations.DiagnosticsRow{{Reason: "ok"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: "diag", Count: 1}}, nil
+			return []recordrelations.CostPricingRow{{Source: "ok"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: "pricing", Count: 1}}, nil
 		},
 		GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 			return nil, nil, commitsErr
@@ -199,23 +199,23 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 	}
 	m.End()
 
-	// Bound Diagnostics reader returns rows and records session coverage.
+	// A bound reader returns rows and records session coverage.
 	m.Begin(ctx)
-	row, err := firstRow(ctx, c, "SELECT reason FROM diagnostics", 1)
-	testutil.FailErr(t, "diagnostics", err)
+	row, err := firstRow(ctx, c, "SELECT source FROM cost_pricing", 1)
+	testutil.FailErr(t, "pricing", err)
 	if row[0] != "ok" {
-		t.Fatalf("diagnostics row = %v", row)
+		t.Fatalf("pricing row = %v", row)
 	}
 	m.End()
-	if got := m.SessionCoverage(); len(got) != 1 || got[0].Entry.Relation != recordrelations.Diagnostics || got[0].Entry.Reason != recordrelations.ReasonBudget {
-		t.Fatalf("SessionCoverage after diagnostics = %+v", got)
+	if got := m.SessionCoverage(); len(got) != 1 || got[0].Entry.Relation != recordrelations.CostPricing || got[0].Entry.Reason != recordrelations.ReasonBudget {
+		t.Fatalf("SessionCoverage after pricing = %+v", got)
 	}
 
-	// Diagnostics reader error surfaces via Failure().
-	failDiag = true
+	// A reader error surfaces via Failure().
+	failPricing = true
 	m.Begin(ctx)
-	if _, err := drain(ctx, c, "SELECT reason FROM diagnostics"); err == nil || !errors.Is(m.Failure(), diagErr) {
-		t.Fatalf("diagnostics error: err=%v failure=%v", err, m.Failure())
+	if _, err := drain(ctx, c, "SELECT source FROM cost_pricing"); err == nil || !errors.Is(m.Failure(), pricingErr) {
+		t.Fatalf("pricing error: err=%v failure=%v", err, m.Failure())
 	}
 	m.End()
 
@@ -230,9 +230,9 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 	// exposes it through coverage with originating root/snapshot provenance.
 	m.SetOrigin("main", "root-trunc", "records:root-trunc:g3")
 	m.BeginStatement(ctx, 9)
-	failDiag = false
-	_, err = drain(ctx, c, "SELECT reason FROM diagnostics")
-	testutil.FailErr(t, "diagnostics before truncation", err)
+	failPricing = false
+	_, err = drain(ctx, c, "SELECT source FROM cost_pricing")
+	testutil.FailErr(t, "pricing before truncation", err)
 	added := m.RecordDeliveryTruncation("output_truncated")
 	if len(added) != 1 || added[0].Statement != 9 || added[0].RootID != "root-trunc" || added[0].Snapshot != "records:root-trunc:g3" || added[0].Entry.Reason != recordrelations.ReasonBudget {
 		t.Fatalf("RecordDeliveryTruncation = %+v", added)
@@ -244,15 +244,15 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 
 	// Saved view + grouped aggregate composition across records relations
 	// (requires SQLITE_VTAB_INNOCUOUS under trusted_schema=OFF).
-	_, err = c.ExecContext(ctx, "CREATE VIEW v_diag_counts AS SELECT reason, count(*) AS n FROM diagnostics GROUP BY reason")
+	_, err = c.ExecContext(ctx, "CREATE VIEW v_pricing_counts AS SELECT source, count(*) AS n FROM cost_pricing GROUP BY source")
 	testutil.FailErr(t, "create saved view", err)
 	m.BeginStatement(ctx, 10)
-	row, err = firstRow(ctx, c, "SELECT reason, n FROM v_diag_counts", 2)
+	row, err = firstRow(ctx, c, "SELECT source, n FROM v_pricing_counts", 2)
 	testutil.FailErr(t, "query saved view", err)
 	if row[0] != "ok" || row[1] != int64(1) {
 		t.Fatalf("saved view row = %v", row)
 	}
-	if cov := m.StatementCoverage(); len(cov) != 1 || cov[0].Entry.Relation != recordrelations.Diagnostics || cov[0].Entry.Reason != recordrelations.ReasonBudget {
+	if cov := m.StatementCoverage(); len(cov) != 1 || cov[0].Entry.Relation != recordrelations.CostPricing || cov[0].Entry.Reason != recordrelations.ReasonBudget {
 		t.Fatalf("saved view coverage = %+v", cov)
 	}
 	m.End()

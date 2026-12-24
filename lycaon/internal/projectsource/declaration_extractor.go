@@ -9,31 +9,16 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
-// DeclarationParserVersion identifies the current fileoutline + projectsource
-// declaration projection schema. Bumping this invalidates and rebuilds persisted
-// declaration rows cleanly.
-const DeclarationParserVersion = "fileoutline-v1"
-
-type fileOutlineDeclarationExtractor struct {
-	version string
-}
+type fileOutlineDeclarationExtractor struct{}
 
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
 // by fileoutline.AnalyzeText and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return NewDeclarationExtractor(DeclarationParserVersion)
-}
-
-// NewDeclarationExtractor returns a DeclarationExtractor stamped with version.
-func NewDeclarationExtractor(version string) declindex.DeclarationExtractor {
-	if strings.TrimSpace(version) == "" {
-		version = DeclarationParserVersion
-	}
-	return fileOutlineDeclarationExtractor{version: version}
+	return fileOutlineDeclarationExtractor{}
 }
 
 func (e fileOutlineDeclarationExtractor) ParserVersion() string {
-	return e.version
+	return fileoutline.AnalysisVersion()
 }
 
 // ConcurrentSafe reports that fileOutlineDeclarationExtractor holds no mutable

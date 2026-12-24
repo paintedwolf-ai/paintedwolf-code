@@ -32,11 +32,10 @@ func (d *document) directScope() bool {
 			}
 		case "function":
 			count++
-			name := d.unit.declarationName(b.index)
-			if name <= 0 || d.unit.raw(name) != b.name || !identifier(b.name) {
+			if b.at.node == 0 || !identifier(b.name) {
 				return false
 			}
-			names[name] = true
+			names[b.at.node] = true
 			if has("java c_sharp apex groovy", d.unit.file.Lang) && !d.static(b) {
 				return false
 			}

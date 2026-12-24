@@ -33,18 +33,6 @@ type AccessBoundary interface {
 	AssertReadScope(ctx context.Context, projectDir, relPath, profileID string) error
 }
 
-// VersionBranchVisibilityReader is the source-owner lineage seam implemented by *sourceledger.History.
-type VersionBranchVisibilityReader interface {
-	IsVersionVisibleOnBranch(
-		ctx context.Context,
-		projectID string,
-		branch sourcebranch.ID,
-		rootID, relPath, versionID string,
-		baselinePath, branchRoot string,
-		roots []projectroot.RootRef,
-	) (bool, error)
-}
-
 // VersionAuthority carries the positive SD04 authority required to materialize a
 // version file. A zero/nil Reach or nil AssertReadScope fails closed and withholds bytes.
 type VersionAuthority struct {
@@ -144,13 +132,16 @@ func MaterializeVersionFile(
 			},
 		}
 	}
-	if allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true); !allowed || auth.Reach.NeedsApproval(recordrelations.RootKind) {
+	allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true)
+	needsApproval := auth.Reach.NeedsApproval(recordrelations.RootKind)
+	if !allowed || needsApproval {
 		return "", VersionMeta{}, &toolrejection.ToolReject{
 			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
-				"path":           ref.Display,
-				"records_kind":   string(recordrelations.RootKind),
-				"records_reader": auth.Reach.ReaderRole(),
+				"path":                      ref.Display,
+				"records_kind":              string(recordrelations.RootKind),
+				"records_reader":            auth.Reach.ReaderRole(),
+				"records_approval_required": allowed && needsApproval,
 			},
 		}
 	}
@@ -252,12 +243,7 @@ func checkBranchLineage(
 	if ver.RootID != rootID || ver.Path != relPath {
 		return false, nil
 	}
-	lineage, ok := files.(VersionBranchVisibilityReader)
-	if !ok {
-		// Fail closed when the source owner cannot prove branch lineage.
-		return ver.BranchID == branch, nil
-	}
-	return lineage.IsVersionVisibleOnBranch(ctx, projectID, branch, rootID, relPath, ver.ID, baselinePath, branchRoot, roots)
+	return files.IsVersionVisibleOnBranch(ctx, projectID, branch, rootID, relPath, ver.ID, baselinePath, branchRoot, roots)
 }
 
 // checkConfinedReadOnlyVersion verifies that outputRel inside cleanOutput is a

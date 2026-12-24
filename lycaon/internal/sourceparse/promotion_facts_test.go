@@ -41,7 +41,7 @@ func TestDraftPromotionKeepsGraphFactsAndRetiresTheDraftName(t *testing.T) {
 	}
 	draft, draftBroker := capture()
 	before := factQueries(t, c, draftBroker, "/db/"+draft.Name, factQueryText)
-	parses := c.p.ParseCount()
+	parses := c.parses.Load()
 	inv.Roots[0].Label, inv.Roots[0].Authority = "SOC Tools", "moved"
 	inv.Generation++
 	promoted, promotedBroker := capture()
@@ -49,16 +49,16 @@ func TestDraftPromotionKeepsGraphFactsAndRetiresTheDraftName(t *testing.T) {
 		t.Fatalf("promotion %v -> %v after %d parses", draft, promoted, parses)
 	}
 	after := factQueries(t, c, promotedBroker, "/db/"+promoted.Name, factQueryText)
-	if !slices.Equal(before, after) || c.p.ParseCount() != parses {
-		t.Fatalf("promotion changed facts (equal %t) or reparsed: %d -> %d", slices.Equal(before, after), parses, c.p.ParseCount())
+	if !slices.Equal(before, after) || c.parses.Load() != parses {
+		t.Fatalf("promotion changed facts (equal %t) or reparsed: %d -> %d", slices.Equal(before, after), parses, c.parses.Load())
 	}
 	for _, b := range []shell.Broker{draftBroker, promotedBroker} {
-		r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{"/db/" + draft.Name, "SELECT count(*) FROM definitions"}, Stdout: io.Discard, Stderr: io.Discard, Broker: b, Budget: c})
+		r, err := shell.Run(c.context(t), shell.Invocation{Args: []string{"/db/" + draft.Name, "SELECT count(*) FROM definitions"}, Stdout: io.Discard, Stderr: io.Discard, Broker: b, Budget: c})
 		if err == nil && r.Status == 0 {
 			t.Fatal("retired draft name resolved")
 		}
 	}
-	if c.p.ParseCount() != parses {
+	if c.parses.Load() != parses {
 		t.Fatal("a refused name parsed source")
 	}
 	c.cache.Revoke(draft.Key)

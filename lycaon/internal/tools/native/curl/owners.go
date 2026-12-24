@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Owners holds the shared operations behind curl. One value serves many
@@ -97,16 +96,10 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	opts, err := parseOptions(bound)
-	if err != nil {
+	if _, err := parseOptions(bound); err != nil {
 		return "", false
 	}
-	return transferMode(opts), true
-}
-
-// A response can update a managed jar even when the body goes to stdout.
-func transferMode(opts options) string {
-	return commandmode.CurlTransferMode(opts.managedCookies != "", len(opts.captures) > 0, opts.output, opts.dumpHeader, opts.cookieJar)
+	return commandmode.SelectMode(o.spec, bound)
 }
 
 // Prepare binds argv through the catalog grammar and validates every form
@@ -135,9 +128,9 @@ func (o *Owners) Prepare(program mutation.Program, request commandprogram.Operat
 		return Prepared{}, err
 	}
 	opts.unixSocket = socketOperand(program.Paths.Cwd().Abs, opts.unixSocket)
-	mode := transferMode(opts)
+	mode, _ := commandmode.SelectMode(o.spec, bound)
 	review := bound.Review(o.operation)
-	review.PathTargets = curlPathTargets(bound)
+	review.PathTargets = opts.pathTargets()
 	review.Record, review.Represented = requestRecord(opts)
 	var ports []uint16
 	if opts.unixSocket == "" {
@@ -157,66 +150,6 @@ func socketOperand(cwd, operand string) string {
 		return operand
 	}
 	return filepath.Join(cwd, operand)
-}
-
-func curlPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarget {
-	targets := []commandprogram.PathTarget{}
-	add := func(field commandprogram.Field, write bool) {
-		if field.Value != "/dev/null" || projectpaths.MissingDatabaseNamespace(field) {
-			projectpaths.AddFileTarget(&targets, field, write)
-		}
-	}
-	// Like the transfer owner, singleton options use their last value.
-	for _, key := range []string{"-o", "-D", "-c", "-T", "--cacert", "--capath", "-E", "--key"} {
-		if option, ok := bound.Last(key); ok && len(option.Values) != 0 {
-			field := option.Values[0]
-			if key == "-E" {
-				field.Value, _ = splitCertPassword(field.Value)
-			}
-			add(field, key == "-o" || key == "-D" || key == "-c")
-		}
-	}
-	for _, item := range bound.Items {
-		if item.Option == nil || len(item.Option.Values) == 0 {
-			continue
-		}
-		field := item.Option.Values[0]
-		switch item.Option.Key {
-		case "-b":
-			if !strings.Contains(field.Value, "=") {
-				add(field, false)
-			}
-		case "--data-urlencode":
-			if path := urlencodedFile(field.Value); path != "" {
-				add(field.SliceFrom(len(field.Value)-len(path)), false)
-			}
-		case "-d", "--data-binary", "--json":
-			if strings.HasPrefix(field.Value, "@") {
-				add(field.SliceFrom(1), false)
-			}
-		case "-F":
-			_, value, ok := strings.Cut(field.Value, "=")
-			if ok && (strings.HasPrefix(value, "@") || strings.HasPrefix(value, "<")) {
-				path := field.SliceFrom(len(field.Value) - len(value) + 1)
-				if value[0] == '@' {
-					path.Value, _, _ = strings.Cut(path.Value, ";")
-				}
-				add(path, false)
-			}
-		}
-	}
-	return targets
-}
-
-// urlencodedFile is the file a --data-urlencode value reads: @file or
-// name@file, where @ comes before any =.
-func urlencodedFile(value string) string {
-	eq := strings.IndexByte(value, '=')
-	at := strings.IndexByte(value, '@')
-	if at >= 0 && (eq < 0 || at < eq) {
-		return value[at+1:]
-	}
-	return ""
 }
 
 func loopbackPorts(raw string, dial []outboundhttp.ResolveMapping) []uint16 {

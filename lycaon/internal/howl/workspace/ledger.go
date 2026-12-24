@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
@@ -244,7 +245,7 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 	return "", shell.ErrQuota
 }
 
-var validNamespace = regexp.MustCompile("^db(_([2-9]|[1-9][0-9]{1,8}))?$")
+var validNamespace = regexp.MustCompile("^(?:" + enginepaths.DatabaseVariablePattern + ")$")
 
 // ReadNamespace restores only a verified session reservation before mutation admission.
 func ReadNamespace(ctx context.Context, db *sql.DB, project, session string) (string, error) {

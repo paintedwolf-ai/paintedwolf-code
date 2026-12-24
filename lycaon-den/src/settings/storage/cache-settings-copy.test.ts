@@ -15,13 +15,20 @@ describe("cache-settings-copy", () => {
   });
 
   it("builds confirms that keep durable messaging", () => {
-    expect(cacheClearBucketConfirm("fetch_cache")).toContain(
+    expect(cacheClearBucketConfirm({ id: "fetch_cache", rebuildable: true })).toContain(
       CACHE_SETTINGS_COPY.durableKeepNote,
     );
-    const all = cacheClearAllConfirm(["A", "B"]);
-    expect(all).toContain("• A");
-    expect(all).toContain("• B");
-    expect(all).toContain(CACHE_SETTINGS_COPY.durableKeepNote);
+  });
+
+  it("reads what a clear loses from the host, never from the group", () => {
+    for (const id of ["fetch_cache", "investigations"] as const) {
+      expect(cacheClearBucketConfirm({ id, rebuildable: true })).not.toBe(cacheClearBucketConfirm({ id, rebuildable: false }));
+    }
+    const listed = (rebuildable: boolean) => cacheClearAllConfirm([
+      { id: "fetch_cache", rebuildable }, { id: "investigations", rebuildable: !rebuildable },
+    ]);
+    const label = cacheBucketCopy("fetch_cache").label;
+    expect(listed(true).indexOf(label)).toBeLessThan(listed(false).indexOf(label));
   });
 
   it("presence label prefers size when present", () => {

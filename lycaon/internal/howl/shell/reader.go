@@ -163,9 +163,12 @@ func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
 			return
 		}
 		start := len(s.result.Evidence)
-		err := sqlconn.MeterWithClock(r.ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
-			return s.executePlan(ctx, p.plan)
-		})
+		err := s.askPlan(r.ctx, p.plan)
+		if err == nil {
+			err = sqlconn.Meter(r.ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+				return s.executePlan(ctx, p.plan)
+			})
+		}
 		if err == nil {
 			err = s.advancePrefix("sql", p.text, s.result.Evidence[start:])
 		}
