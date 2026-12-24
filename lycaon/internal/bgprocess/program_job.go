@@ -121,19 +121,10 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		if finishedAt.IsZero() {
 			finishedAt = time.Now().UTC()
 		}
-		r.jobs.mu.Lock()
-		proc.onStop = nil
-		if settled.Observation != nil {
-			obs := *settled.Observation
-			proc.settledObservation = &obs
-			if !proc.boundary.Applied && obs.Applied {
-				proc.boundary.Applied = true
-			}
-		}
-		r.jobs.mu.Unlock()
 		settleCtx := context.WithoutCancel(ctx)
 		r.Output.settle(settleCtx, proc, jobExit{
 			code: exitCode, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
+			observation: settled.Observation,
 			publish: func() {
 				proc.activityState = settled.ActivityState
 				if settled.ExitAlreadyObserved {
