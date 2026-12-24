@@ -13,19 +13,13 @@ import tempfile
 from artifact_paths import artifact_root, bin_dir
 from verification_lifecycle.completion import digest as receipt_digest, sealed_receipt
 from verification_lifecycle.provenance import (
-    actual_tools,
-    authoritative_tool_spec,
+    collect_comparison_facts,
     git_output,
-    pinned_tools,
-    platform_identity,
-    resolve_revision_and_base,
     safe_environment_summary,
-    stage_identities,
-    staged_worktree_identities,
 )
-from verification_lifecycle.worktree_inputs import required_worktree_inputs, verify_worktree_inputs
+from verification_lifecycle.worktree_inputs import verify_worktree_inputs
 from verification_plan import catalog, execution_environment, request as plan_request, validate_selection
-from verification_resources import capacity, worker_budget
+from verification_resources import worker_budget
 
 BATCH_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 TICKET_RE = re.compile(r"^[0-9]{20}-[0-9a-f]{32}$")
@@ -222,6 +216,18 @@ def load_verified_receipt(root, reference):
         fail("prior receipt had invalid comparison base: " + str(prov["comparison_base_error"]))
     if prov.get("actual_tools") is None or prov.get("staged_worktree_inputs") is None:
         fail("prior receipt is missing tool or staged worktree input identities")
+    prov_stages = prov.get("stages")
+    if not isinstance(prov_stages, list) or len(prov_stages) != len(evidence):
+        fail("prior receipt provenance stages do not match recorded evidence")
+    for stage, item, prov_stage in zip(stages, evidence, prov_stages):
+        if not isinstance(prov_stage, dict) or prov_stage.get("name") != stage.get("name"):
+            fail(f"prior receipt provenance disagrees with stage {stage.get('name')}")
+        if stage.get("kind") == "go":
+            resolved = prov_stage.get("resolved_packages")
+            if (not isinstance(resolved, list) or not resolved
+                    or set(resolved) != set(item.get("packages") or [])
+                    or set(resolved) != set(item.get("results") or {})):
+                fail(f"prior receipt resolved package membership disagrees with outcomes for {stage.get('name')}")
 
     return receipt
 
@@ -315,26 +321,16 @@ def compare_receipt(root, cli_args, environment=None, binary=None):
 
     try:
         verify_worktree_inputs(root_path, targets, selection, data=data)
-        revision = resolve_revision_and_base(root_path, environment, strict=True)
-        needed, _ = required_worktree_inputs(plan["names"], selection, data=data)
-        tool_names, python_suites = authoritative_tool_spec(plan["stages"], data, needed)
-        current_prov = {
-            "names": list(plan["names"]),
-            "selection": list(selection),
-            "keep_going": bool(plan["keep_going"]),
-            "workers": worker_budget(environment),
-            "capacity": capacity(),
-            "platform": platform_identity(),
-            "tool_names": tool_names,
-            "pinned_tools": pinned_tools(root_path, tool_names),
-            "actual_tools": actual_tools(
-                root_path, _resolve_task_binary(root_path, binary, environment), environment, tool_names, python_suites
-            ),
-            "environment": current_env_summary,
-            "staged_worktree_inputs": staged_worktree_identities(root_path, plan["names"], selection, data=data),
-            "stages": stage_identities(plan["stages"], data, effective_env),
-            **revision,
-        }
+        current_prov = collect_comparison_facts(
+            root_path,
+            _resolve_task_binary(root_path, binary, environment),
+            plan,
+            selection,
+            current_env_input,
+            data=data,
+            strict=True,
+            include_staged=True,
+        )
     except (OSError, ValueError) as error:
         unverified(f"input cannot be represented safely: {error}", current_tree=current_tree,
                    current_commit=current_commit)

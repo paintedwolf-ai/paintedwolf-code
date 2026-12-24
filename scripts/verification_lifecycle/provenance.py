@@ -26,8 +26,6 @@ from verification_plan import (
 )
 from verification_resources import capacity, profile, worker_budget
 
-# Resource lock families whose host tools are authoritatively resolvable for local comparison.
-AUTHORITATIVE_LOCKS = frozenset({"go", "frontend", "rust", "runner", "lint"})
 HASH_CHUNK_BYTES = 65536
 
 
@@ -109,16 +107,15 @@ def platform_identity():
 
 
 def safe_environment_summary(environment, declaration=None):
-    """Digest catalog-eligible nonsecret variables; unknowns default to unsupported without storing or hashing."""
+    """Digest exact catalog-eligible nonsecret variables; any other declared variable (even empty) is unsupported."""
     declaration = declaration if declaration is not None else catalog()["environment"]
     declared = execution_environment(environment, declaration)
     safe = {}
     unsupported = []
     for key in sorted(declared):
-        value = declared[key]
         if comparable_variable(key, declaration):
-            safe[key] = value
-        elif value:
+            safe[key] = declared[key]
+        else:
             unsupported.append(key)
     return {
         "keys": sorted(safe),
@@ -148,34 +145,39 @@ def _resolved_file_sha256(path):
     return str(target), file_sha256(target)
 
 
-def authoritative_tool_spec(stages, data, needed_inputs):
-    """Derive host tool families from stage resource locks and worktree input declarations."""
-    locks = set()
-    for stage in stages:
-        stage_locks = set(profile(stage, data).get("locks") or ())
-        unsupported = sorted(stage_locks - AUTHORITATIVE_LOCKS)
-        if unsupported:
-            raise ValueError(
-                f"stage {stage['name']} depends on external runtime lock(s): {', '.join(unsupported)}"
-            )
-        locks |= stage_locks
+def _python_suite_names(root):
+    if not (Path(root) / "scripts" / "coverage-policy.json").is_file():
+        return {}
+    import coverage_policy
+    return coverage_policy.python_suites()
+
+
+def authoritative_tool_spec(stages, root):
+    """Authoritatively resolve tools for supported comparison stages; decline all others."""
+    suites = _python_suite_names(root)
     tools = ["git"]
-    if "go" in locks or "lint" in locks or not locks or any(s.get("kind") == "go" for s in stages):
-        tools.append("go")
-    if "frontend" in locks or "node_modules" in needed_inputs:
-        tools.extend(["bun", "node"])
-    if "rust" in locks or "shell_resources" in needed_inputs:
-        tools.extend(["cargo", "rustc"])
-    python_suites = [s["name"] for s in stages if "runner" in (profile(s, data).get("locks") or ())]
-    return sorted(dict.fromkeys(tools)), sorted(set(python_suites))
+    python_suites = []
+    for stage in stages:
+        kind = stage.get("kind")
+        name = stage.get("name")
+        if kind == "go":
+            if stage.get("bundled"):
+                raise ValueError(f"bundled Go stage {name} uses external scanners unsupported for comparison")
+            if "go" not in tools:
+                tools.append("go")
+        elif kind == "task" and name in suites:
+            if name not in python_suites:
+                python_suites.append(name)
+        else:
+            raise ValueError(f"stage {name} has no authoritative tool declaration for comparison")
+    return sorted(tools), sorted(python_suites)
 
 
 def _prepared_python_suites(root, suite_names):
     if not suite_names:
         return {}
-    import coverage_policy
     from toolchain import python_tools
-    suites = coverage_policy.python_suites()
+    suites = _python_suite_names(root)
     resolved = {}
     for name in suite_names:
         suite = suites.get(name)
@@ -217,15 +219,15 @@ def actual_tools(root, binary, environment, tool_names, python_suites=()):
     tools = {
         "python": {"path": str(Path(sys.executable).resolve(strict=True)), "version": sys.version},
     }
-    if binary:
-        task_path, task_sha = _resolved_file_sha256(binary)
-        tools["task"] = {"path": task_path, "sha256": task_sha}
+    if not binary:
+        raise ValueError("task binary path is unavailable")
+    task_path, task_sha = _resolved_file_sha256(binary)
+    tools["task"] = {"path": task_path, "sha256": task_sha}
     search_path = environment.get("PATH", "")
     for name in tool_names:
         found = shutil.which(name, path=search_path)
         if not found:
-            tools[name] = None
-            continue
+            raise ValueError(f"required tool {name} is missing from PATH")
         try:
             tool_path, tool_sha = _resolved_file_sha256(found)
         except OSError as error:
@@ -353,35 +355,46 @@ def stage_identities(stages, data, environment, resolved_packages=None):
     return out
 
 
+def collect_comparison_facts(root, binary, plan, selection, environment, data=None, *, strict=False,
+                             include_staged=False):
+    """Single fact collector shared by submission and comparison."""
+    data = data if data is not None else catalog()
+    root_path = Path(root).resolve()
+    tool_names, python_suites = authoritative_tool_spec(plan["stages"], root_path)
+    revision = resolve_revision_and_base(root_path, environment, strict=strict)
+    effective_env = execution_environment(environment, data["environment"])
+    facts = {
+        "version": 1,
+        "host": socket.gethostname(),
+        "source_root": str(root_path),
+        "artifact_root": str(artifact_root(root_path).resolve()),
+        "names": list(plan["names"]),
+        "selection": list(selection),
+        "keep_going": bool(plan.get("keep_going", False)),
+        "workers": worker_budget(environment),
+        "capacity": capacity(),
+        "platform": platform_identity(),
+        "tool_names": tool_names,
+        "actual_tools": actual_tools(root_path, binary, environment, tool_names, python_suites),
+        "environment": safe_environment_summary(environment, data["environment"]),
+        "stages": stage_identities(plan["stages"], data, effective_env),
+        **revision,
+    }
+    if include_staged:
+        facts["pinned_tools"] = pinned_tools(root_path, tool_names)
+        facts["staged_worktree_inputs"] = staged_worktree_identities(root_path, plan["names"], selection, data=data)
+    if os.name != "nt":
+        facts["uid"] = os.getuid()
+    return facts
+
+
 def capture_submission_provenance(root, binary, arguments, plan, environment, data=None):
     """Capture host-side comparison provenance without ever failing ordinary verification."""
     try:
-        data = data if data is not None else catalog()
-        root_path = Path(root).resolve()
-        cli = request_selection(arguments)
-        needed, _ = required_worktree_inputs(plan["names"], cli, data=data)
-        tool_names, python_suites = authoritative_tool_spec(plan["stages"], data, needed)
-        revision = resolve_revision_and_base(root_path, environment, strict=False)
-        prov = {
-            "version": 1,
-            "host": socket.gethostname(),
-            "source_root": str(root_path),
-            "artifact_root": str(artifact_root(root_path).resolve()),
-            "names": list(plan["names"]),
-            "selection": cli,
-            "keep_going": bool(plan.get("keep_going", False)),
-            "workers": worker_budget(environment),
-            "capacity": capacity(),
-            "platform": platform_identity(),
-            "tool_names": tool_names,
-            "actual_tools": actual_tools(root_path, binary, environment, tool_names, python_suites),
-            "environment": safe_environment_summary(environment, data["environment"]),
-            "stages": stage_identities(plan["stages"], data, environment),
-            **revision,
-        }
-        if os.name != "nt":
-            prov["uid"] = os.getuid()
-        return prov
+        return collect_comparison_facts(
+            root, binary, plan, request_selection(arguments), environment, data=data, strict=False,
+            include_staged=False,
+        )
     except Exception as error:
         return {"version": 1, "unavailable": str(error)}
 
@@ -401,8 +414,7 @@ def receipt_metadata(request, data, source_commit, source_tree, selections, snap
         prov = dict(base)
         prov["source_commit"] = source_commit
         prov["source_tree"] = source_tree
-        needed, _ = required_worktree_inputs(request["plan"]["names"], selection, data=data)
-        tool_names, _ = authoritative_tool_spec(request["plan"]["stages"], data, needed)
+        tool_names, _ = authoritative_tool_spec(request["plan"]["stages"], snapshot_root)
         prov["tool_names"] = tool_names
         prov["pinned_tools"] = pinned_tools(snapshot_root, tool_names)
         prov["staged_worktree_inputs"] = staged_worktree_identities(

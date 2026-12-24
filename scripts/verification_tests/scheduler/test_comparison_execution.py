@@ -10,22 +10,27 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from verification_lifecycle import comparison
+from verification_lifecycle import comparison, provenance
 from verification_tests import support
 
 
 class ComparisonExecutionTests(support.BatchFixture):
     def setUp(self):
         super().setUp()
-        self.catalog["environment"]["comparable_names"] = [
-            "PATH", "HOME", "TMPDIR", "USER", "LANG",
-            "GOCACHE", "GOMODCACHE", "GOTMPDIR", "GOFLAGS", "GOTOOLCHAIN",
-            "PW_TEST_WORKERS", "PW_TEST_CAPACITY", "PW_CHANGE_BASE",
-            "PW_ARTIFACT_ROOT", "PW_TEST_ARTIFACT_ROOT", "PW_LOCK_ROOT",
-            "PW_HOST_TMPDIR", "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
-            "FIXTURE_CALLS", "FIXTURE_HOLD", "FIXTURE_RELEASE",
-        ]
-        self.catalog["environment"]["comparable_prefixes"] = ["LC_", "XDG_"]
+        self.catalog["environment"] = {
+            "names": [],
+            "prefixes": ["LC_", "GO", "PW_", "FIXTURE_", "XDG_"],
+            "comparable_names": [
+                "PATH", "HOME", "TMPDIR", "USER", "LANG", "LC_CTYPE",
+                "GOCACHE", "GOMODCACHE", "GOTMPDIR", "GOFLAGS", "GOTOOLCHAIN",
+                "PW_TEST_WORKERS", "PW_TEST_CAPACITY", "PW_CHANGE_BASE",
+                "PW_ARTIFACT_ROOT", "PW_TEST_ARTIFACT_ROOT", "PW_LOCK_ROOT",
+                "PW_HOST_TMPDIR", "PW_TEST_SNAPSHOT_ROOT", "PW_TEST_HOST_PYTHON",
+                "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+                "XDG_RUNTIME_DIR", "XDG_SESSION_CLASS", "XDG_SESSION_ID", "XDG_SESSION_TYPE",
+                "FIXTURE_CALLS", "FIXTURE_HOLD", "FIXTURE_RELEASE",
+            ],
+        }
         self.save_catalog()
         self.git("branch", "-M", "main")
         (self.repo / "scripts" / "extra_tool.py").write_text("VALUE = 1\n")
@@ -172,7 +177,7 @@ class ComparisonExecutionTests(support.BatchFixture):
 
         # 9. Platform change invalidates reuse (verified directly on the sealed provenance).
         fake_platform = {"platform": "other-os", "system": "OtherOS", "architecture": "riscv64", "glibc": None}
-        with patch.object(comparison, "platform_identity", return_value=fake_platform):
+        with patch.object(provenance, "platform_identity", return_value=fake_platform):
             code, payload = comparison.compare_receipt(
                 self.repo, ["--compare", ref, "test:digest", "--", "./good"],
                 environment=self.env, binary=str(self.repo / "task"),
@@ -181,16 +186,16 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.assertIn("platform", payload["differences"])
 
         # 10. Staged worktree input change invalidates reuse when declared required by the catalog.
-        self.catalog["worktree_inputs"] = {"gitengine": {"targets": {"build": []}}}
+        self.catalog["worktree_inputs"] = {"gitengine": {"go_recipes": True}}
         self.save_catalog()
         support.stage_fixture_gitengine(self.repo, git_version="9.9.9")
         (self.repo / ".gitignore").write_text(".task/\n.bin/\nlycaon-den/src-tauri/engine-root/gitengine/\n")
         self.git("add", ".gitignore", "scripts/verification-plan.json", "lycaon/config/gitengine/pin.yaml")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Stage gitengine fixture")
-        staged_receipt, staged_ref, _, _ = self.complete_receipt("build")
+        staged_receipt, staged_ref, _, _ = self.complete_receipt("test:digest", "--", "./good")
         (self.repo / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine" / "bin" / "extra").write_text("changed\n")
-        code, payload, _ = self.run_compare(staged_ref, "build")
+        code, payload, _ = self.run_compare(staged_ref, "test:digest", "--", "./good")
         self.assertEqual(code, 1, payload)
         self.assertIn("staged_worktree_inputs", payload["differences"])
         self.assertEqual(payload["prior_tree"], staged_receipt["source_tree"])
@@ -221,14 +226,14 @@ class ComparisonExecutionTests(support.BatchFixture):
         self.release.unlink(missing_ok=True)
 
         # Completed pass, then tamper with receipt -> unverified.
-        receipt, ref, _, _ = self.complete_receipt("build")
+        receipt, ref, _, _ = self.complete_receipt("test:digest", "--", "./good")
         batch_dir = self.artifacts / "verification" / receipt["batch_id"]
         receipt_path = batch_dir / f"{receipt['request']}.json"
         original_text = receipt_path.read_text()
         tampered = json.loads(original_text)
         tampered["reason"] = "tampered"
         receipt_path.write_text(json.dumps(tampered))
-        code, payload, _ = self.run_compare(ref, "build")
+        code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good")
         self.assertEqual(code, 2, payload)
         self.assertIn("witness", payload["reason"])
         receipt_path.write_text(original_text)
@@ -237,7 +242,7 @@ class ComparisonExecutionTests(support.BatchFixture):
         imported_id = "a" * 32
         imported_dir = self.artifacts / "verification" / imported_id
         shutil.copytree(batch_dir, imported_dir)
-        code, payload, _ = self.run_compare(f"{imported_id}/{receipt['request']}", "build")
+        code, payload, _ = self.run_compare(f"{imported_id}/{receipt['request']}", "test:digest", "--", "./good")
         self.assertEqual(code, 2, payload)
         self.assertEqual(payload["verdict"], "unverified")
 
@@ -245,44 +250,62 @@ class ComparisonExecutionTests(support.BatchFixture):
         for bad_ref in (f"../{receipt['batch_id']}/{receipt['request']}", "/etc/passwd",
                         "not-a-batch/not-a-ticket", "$(touch pwned)/" + receipt["request"]):
             with self.subTest(bad_ref=bad_ref):
-                code, payload, _ = self.run_compare(bad_ref, "build")
+                code, payload, _ = self.run_compare(bad_ref, "test:digest", "--", "./good")
                 self.assertEqual(code, 2, payload)
                 self.assertEqual(payload["verdict"], "unverified")
         self.assertFalse((self.repo / "pwned").exists())
 
         link_id = "b" * 32
         (self.artifacts / "verification" / link_id).symlink_to(batch_dir)
-        code, payload, _ = self.run_compare(f"{link_id}/{receipt['request']}", "build")
+        code, payload, _ = self.run_compare(f"{link_id}/{receipt['request']}", "test:digest", "--", "./good")
         self.assertEqual(code, 2, payload)
         self.assertIn("symlink", payload["reason"])
 
-    def test_unsupported_external_inputs_and_capture_race_return_unverified(self):
+    def test_unsupported_targets_missing_tools_empty_env_and_capture_race_return_unverified(self):
         self.catalog["environment"]["prefixes"].extend(["UPDATE_", "LYCAON_", "GITHUB_"])
         self.save_catalog()
         self.git("add", "scripts/verification-plan.json")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "Declare additional catalog env prefixes")
-        receipt, ref, _, _ = self.complete_receipt("build")
+        receipt, ref, _, _ = self.complete_receipt("test:digest", "--", "./good")
         # Sealed receipt never stores raw environment values.
         receipt_text = (self.artifacts / "verification" / receipt["batch_id"] / f"{receipt['request']}.json").read_text()
         self.assertNotIn(self.env["PATH"], receipt_text)
 
-        # Unsupported or secret declared environment inputs return 2 (unverified) without hashing secrets.
+        # Unsupported target without authoritative tool declaration runs normally but declines comparison.
+        build_receipt, build_ref, _, _ = self.complete_receipt("build")
+        self.assertEqual(build_receipt["status"], "passed")
+        code, payload, _ = self.run_compare(build_ref, "build")
+        self.assertEqual(code, 2, payload)
+        self.assertIn("unavailable", payload["reason"])
+
+        # Unsupported or secret declared environment inputs (including empty string "") return 2 (unverified).
         for env_key, env_val in (("UPDATE_REPORT_GOLDEN", "1"), ("PW_TEST_REPLAY_MANIFEST", "/tmp/replay.json"),
-                                 ("LYCAON_BROWSER_BIN", "/usr/bin/chromium"), ("GITHUB_TOKEN", "super-secret-value")):
-            with self.subTest(env_key=env_key):
-                code, payload, _ = self.run_compare(ref, "build", env={**self.env, env_key: env_val})
+                                 ("LYCAON_BROWSER_BIN", "/usr/bin/chromium"), ("GITHUB_TOKEN", "super-secret-value"),
+                                 ("GITHUB_TOKEN", ""), ("PW_UNKNOWN_FLAG", "")):
+            with self.subTest(env_key=env_key, env_val=env_val):
+                code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good",
+                                                    env={**self.env, env_key: env_val})
                 self.assertEqual(code, 2, payload)
                 self.assertIn("unsupported environment inputs", payload["reason"])
                 self.assertIn(env_key, payload["reason"])
-                self.assertNotIn(env_val, json.dumps(payload))
+                if env_val:
+                    self.assertNotIn(env_val, json.dumps(payload))
+
+        # Missing required tool returns 2 (unverified) rather than matching None == None.
+        with patch.object(provenance.shutil, "which", return_value=None):
+            with self.assertRaises(comparison.ComparisonUnverified):
+                comparison.compare_receipt(
+                    self.repo, ["--compare", ref, "test:digest", "--", "./good"],
+                    environment=self.env, binary=str(self.repo / "task"),
+                )
 
         # Ordinary verification survives unavailable comparison metadata and comparison returns unverified.
         surviving, surviving_ref, _, _ = self.complete_receipt(
-            "build", env={**self.env, "PW_CHANGE_BASE": "not-a-valid-commit-oid"}
+            "test:digest", "--", "./good", env={**self.env, "PW_CHANGE_BASE": "not-a-valid-commit-oid"}
         )
         self.assertEqual(surviving["status"], "passed")
-        code, payload, _ = self.run_compare(surviving_ref, "build")
+        code, payload, _ = self.run_compare(surviving_ref, "test:digest", "--", "./good")
         self.assertEqual(code, 2, payload)
         self.assertIn("comparison base", payload["reason"])
 
@@ -292,7 +315,7 @@ class ComparisonExecutionTests(support.BatchFixture):
         racy_snapshot.write_text("#!/usr/bin/env bash\necho 'source did not settle' >&2\nexit 1\n")
         racy_snapshot.chmod(0o755)
         try:
-            code, payload, _ = self.run_compare(ref, "build")
+            code, payload, _ = self.run_compare(ref, "test:digest", "--", "./good")
             self.assertEqual(code, 2, payload)
             self.assertIn("source capture failed", payload["reason"])
         finally:
