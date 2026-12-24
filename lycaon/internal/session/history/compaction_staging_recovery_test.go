@@ -316,17 +316,16 @@ func (f *failOnceStageCompaction) StagePendingCompactionEnrichment(ctx context.C
 	return f.Compaction.StagePendingCompactionEnrichment(ctx, sessionID, candidate)
 }
 
-// TestCompactionStagingRecoveryAcrossInterruptsAndReopen verifies the full
-// staged-progress lifecycle across interrupts before staging, after durable
-// staging (with unchanged inputs, new canonical rows, and competing
-// publication), and after adoption, comparing recovered public outcomes,
-// model calls, and persisted generations against an uninterrupted baseline.
-func TestCompactionStagingRecoveryAcrossInterruptsAndReopen(t *testing.T) {
-	// Keep call and source limits unchanged from bundled defaults.
-	cfg := compaction.DefaultCompactionConfig()
-	const pairCount = 100
+type stagingRecoveryFixture struct {
+	cfg             compaction.CompactionConfig
+	pairCount       int
+	maxPasses       int
+	baselineCalls   int
+	baselineOutcome stagingPublicOutcome
+}
 
-	// 1. Uninterrupted baseline run on real temporary SQLite storage.
+func runUninterruptedBaseline(t *testing.T, cfg compaction.CompactionConfig, pairCount int) stagingRecoveryFixture {
+	t.Helper()
 	baseDir := t.TempDir()
 	baseH := openDurableHistoryHarness(t, baseDir, filepath.Join(baseDir, "baseline.db"), t.TempDir(), cfg, true)
 	baseSess, _ := seedMultiPassCompactionSession(t, baseH, pairCount)
@@ -335,7 +334,8 @@ func TestCompactionStagingRecoveryAcrossInterruptsAndReopen(t *testing.T) {
 	baseH.svc.Wait()
 	testutil.FailErr(t, "baseline wait initial synthesis", baseH.svc.Runner.WaitContext(t.Context()))
 
-	for pass := 0; pass < 16; pass++ {
+	maxPasses := 1 + (pairCount*2)/max(1, cfg.ChunkMaxPerPass)
+	for pass := 0; pass < maxPasses; pass++ {
 		_, cont, _ := effectiveViewContinuation(t, baseH.store, baseSess.ID)
 		if cont.Reason == messageview.ContinuationReasonSummarized {
 			break
@@ -353,264 +353,247 @@ func TestCompactionStagingRecoveryAcrossInterruptsAndReopen(t *testing.T) {
 		t.Fatalf("baseline did not settle cleanly: %+v", baselineOutcome)
 	}
 	baseH.close(t)
+	return stagingRecoveryFixture{
+		cfg:             cfg,
+		pairCount:       pairCount,
+		maxPasses:       maxPasses,
+		baselineCalls:   baselineCalls,
+		baselineOutcome: baselineOutcome,
+	}
+}
 
-	// Helper to prepare a session right after baseline ForceCompact (gen 1)
-	// with active prefix held and discretionary budget spent, ready to stage.
-	prepareHeldBaseline := func(t *testing.T) (*durableHistoryHarness, string, int, int64) {
-		t.Helper()
-		dir := t.TempDir()
-		h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "store.db"), t.TempDir(), cfg, true)
-		sess, _ := seedMultiPassCompactionSession(t, h, pairCount)
-		// Run baseline ForceCompact to establish gen 1 + Pass 1 enrichment.
-		_, err := h.svc.ForceCompact(t.Context(), sess.ID)
-		testutil.FailErr(t, "force compact", err)
-		h.svc.Wait()
-		testutil.FailErr(t, "wait initial synthesis", h.svc.Runner.WaitContext(t.Context()))
-		callsAfterInitial := h.summarizer.synthCalls()
-		if callsAfterInitial == 0 || callsAfterInitial > cfg.ChunkMaxPerPass {
-			t.Fatalf("initial synthesis calls = %d, want in [1..%d]", callsAfterInitial, cfg.ChunkMaxPerPass)
-		}
-		// Establish active rendered prefix and spend discretionary adoption so
-		// the next synthesis pass stages durably without promoting.
-		reloadedSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
-		testutil.FailErr(t, "reload session", err)
-		_, err = h.svc.Load(t.Context(), reloadedSess)
-		testutil.FailErr(t, "load to hold active prefix", err)
-		_ = h.svc.enrichment.claimDiscretionary(sess.ID, "held-prefix-episode")
-		view, cont, _ := effectiveViewContinuation(t, h.store, sess.ID)
-		if cont.Reason == messageview.ContinuationReasonSummarized {
-			t.Fatalf("fixture settled on first pass; need remaining work for staging tests")
-		}
-		return h, sess.ID, callsAfterInitial, view.Continuation.SummaryThroughOrd
+func (f stagingRecoveryFixture) prepareHeldBaseline(t *testing.T) (*durableHistoryHarness, string, int, int64) {
+	t.Helper()
+	dir := t.TempDir()
+	h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "store.db"), t.TempDir(), f.cfg, true)
+	sess, _ := seedMultiPassCompactionSession(t, h, f.pairCount)
+	_, err := h.svc.ForceCompact(t.Context(), sess.ID)
+	testutil.FailErr(t, "force compact", err)
+	h.svc.Wait()
+	testutil.FailErr(t, "wait initial synthesis", h.svc.Runner.WaitContext(t.Context()))
+	callsAfterInitial := h.summarizer.synthCalls()
+	if callsAfterInitial == 0 || callsAfterInitial > f.cfg.ChunkMaxPerPass {
+		t.Fatalf("initial synthesis calls = %d, want in [1..%d]", callsAfterInitial, f.cfg.ChunkMaxPerPass)
+	}
+	reloadedSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload session", err)
+	_, err = h.svc.Load(t.Context(), reloadedSess)
+	testutil.FailErr(t, "load to hold active prefix", err)
+	_ = h.svc.enrichment.claimDiscretionary(sess.ID, "held-prefix-episode")
+	view, cont, _ := effectiveViewContinuation(t, h.store, sess.ID)
+	if cont.Reason == messageview.ContinuationReasonSummarized {
+		t.Fatalf("fixture settled on first pass; need remaining work for staging tests")
+	}
+	return h, sess.ID, callsAfterInitial, view.Continuation.SummaryThroughOrd
+}
+
+func (f stagingRecoveryFixture) testInterruptBeforeStaging(t *testing.T) {
+	h, sessID, callsBefore, summaryBefore := f.prepareHeldBaseline(t)
+	viewBefore, _, _ := effectiveViewContinuation(t, h.store, sessID)
+
+	faulty := &failOnceStageCompaction{
+		Compaction: h.store.Compaction,
+		failErr:    errors.New("simulated crash before staging commit"),
+	}
+	faulty.failRemaining.Store(1)
+	h.svc.compactionStore = faulty
+
+	runPassAndWait(t, h.svc, sessID)
+	uncommittedCalls := h.summarizer.synthCalls() - callsBefore
+	if uncommittedCalls == 0 {
+		t.Fatal("expected interrupted pass to execute model work before staging failed")
+	}
+	if _, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sessID); err != nil || staged {
+		t.Fatalf("interrupted uncommitted pass left pending stage: staged=%v err=%v", staged, err)
+	}
+	viewAfterFail, _, _ := effectiveViewContinuation(t, h.store, sessID)
+	if viewAfterFail.Generation != viewBefore.Generation || viewAfterFail.Continuation.SummaryThroughOrd != summaryBefore {
+		t.Fatalf("uncommitted pass mutated active view: gen %d->%d summary %d->%d",
+			viewBefore.Generation, viewAfterFail.Generation, summaryBefore, viewAfterFail.Continuation.SummaryThroughOrd)
 	}
 
-	t.Run("interrupt_before_staging_retries_after_reopen", func(t *testing.T) {
-		h, sessID, callsBefore, summaryBefore := prepareHeldBaseline(t)
-		viewBefore, _, _ := effectiveViewContinuation(t, h.store, sessID)
-
-		// Inject a failure at the store boundary before durable staging commits.
-		faulty := &failOnceStageCompaction{
-			Compaction: h.store.Compaction,
-			failErr:    errors.New("simulated crash before staging commit"),
+	h = h.reopen(t)
+	defer h.close(t)
+	for pass := 0; pass < f.maxPasses; pass++ {
+		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+		if cont.Reason == messageview.ContinuationReasonSummarized {
+			break
 		}
-		faulty.failRemaining.Store(1)
-		h.svc.compactionStore = faulty
-
 		runPassAndWait(t, h.svc, sessID)
-		uncommittedCalls := h.summarizer.synthCalls() - callsBefore
-		if uncommittedCalls == 0 {
-			t.Fatal("expected interrupted pass to execute model work before staging failed")
-		}
-		if _, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sessID); err != nil || staged {
-			t.Fatalf("interrupted uncommitted pass left pending stage: staged=%v err=%v", staged, err)
-		}
-		viewAfterFail, _, _ := effectiveViewContinuation(t, h.store, sessID)
-		if viewAfterFail.Generation != viewBefore.Generation || viewAfterFail.Continuation.SummaryThroughOrd != summaryBefore {
-			t.Fatalf("uncommitted pass mutated active view: gen %d->%d summary %d->%d",
-				viewBefore.Generation, viewAfterFail.Generation, summaryBefore, viewAfterFail.Continuation.SummaryThroughOrd)
-		}
+	}
+	recoveredCalls := h.summarizer.synthCalls()
+	if want := f.baselineCalls - callsBefore; recoveredCalls != want {
+		t.Fatalf("recovered calls after uncommitted interrupt = %d, want %d (total incl. uncommitted = %d)",
+			recoveredCalls, want, callsBefore+uncommittedCalls+recoveredCalls)
+	}
+	assertEquivalentPublicOutcome(t, "interrupt_before_staging", capturePublicOutcome(t, h, sessID, f.cfg), f.baselineOutcome)
+}
 
-		// Reopen from temporary SQLite storage and retry to completion.
-		h = h.reopen(t)
-		defer h.close(t)
-		for pass := 0; pass < 16; pass++ {
-			_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
-			if cont.Reason == messageview.ContinuationReasonSummarized {
-				break
-			}
-			runPassAndWait(t, h.svc, sessID)
-		}
-		recoveredCalls := h.summarizer.synthCalls()
-		wantRecoveredCalls := baselineCalls - callsBefore
-		if recoveredCalls != wantRecoveredCalls {
-			t.Fatalf("recovered calls after uncommitted interrupt = %d, want %d (total incl. uncommitted = %d)",
-				recoveredCalls, wantRecoveredCalls, callsBefore+uncommittedCalls+recoveredCalls)
-		}
-		got := capturePublicOutcome(t, h, sessID, cfg)
-		assertEquivalentPublicOutcome(t, "interrupt_before_staging", got, baselineOutcome)
-	})
+func (f stagingRecoveryFixture) testInterruptAfterStagingUnchanged(t *testing.T) {
+	h, sessID, callsBefore, summaryBefore := f.prepareHeldBaseline(t)
+	viewBefore, _, _ := effectiveViewContinuation(t, h.store, sessID)
 
-	t.Run("interrupt_after_durable_staging_reopen_unchanged", func(t *testing.T) {
-		h, sessID, callsBefore, summaryBefore := prepareHeldBaseline(t)
-		viewBefore, _, _ := effectiveViewContinuation(t, h.store, sessID)
+	runPassAndWait(t, h.svc, sessID)
+	callsAfterStage := h.summarizer.synthCalls()
+	if passCalls := callsAfterStage - callsBefore; passCalls == 0 || passCalls > f.cfg.ChunkMaxPerPass {
+		t.Fatalf("staged pass calls = %d, want in [1..%d]", passCalls, f.cfg.ChunkMaxPerPass)
+	}
+	activeView, stagedCont, pending := effectiveViewContinuation(t, h.store, sessID)
+	if activeView.Generation != viewBefore.Generation || pending == nil || pending.Corrupt ||
+		pending.SourceGeneration != activeView.Generation || stagedCont.SummaryThroughOrd <= summaryBefore {
+		t.Fatalf("unexpected staged state before reopen: gen=%d pending=%+v summary=%d->%d",
+			activeView.Generation, pending, summaryBefore, stagedCont.SummaryThroughOrd)
+	}
 
-		// Run one bounded pass behind the held prefix: must stage durably without advancing active generation.
+	h = h.reopen(t)
+	defer h.close(t)
+	for pass := 0; pass < f.maxPasses; pass++ {
+		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+		if cont.Reason == messageview.ContinuationReasonSummarized {
+			break
+		}
 		runPassAndWait(t, h.svc, sessID)
-		callsAfterStage := h.summarizer.synthCalls()
-		passCalls := callsAfterStage - callsBefore
-		if passCalls == 0 || passCalls > cfg.ChunkMaxPerPass {
-			t.Fatalf("staged pass calls = %d, want in [1..%d]", passCalls, cfg.ChunkMaxPerPass)
-		}
-		activeView, stagedCont, pending := effectiveViewContinuation(t, h.store, sessID)
-		if activeView.Generation != viewBefore.Generation {
-			t.Fatalf("active generation churned while prefix held: got %d, want %d", activeView.Generation, viewBefore.Generation)
-		}
-		if pending == nil || pending.Corrupt || pending.SourceGeneration != activeView.Generation {
-			t.Fatalf("expected valid durable pending stage on gen %d, got %+v", activeView.Generation, pending)
-		}
-		if stagedCont.SummaryThroughOrd <= summaryBefore {
-			t.Fatalf("staged pass did not advance proven coverage: %d -> %d", summaryBefore, stagedCont.SummaryThroughOrd)
-		}
+	}
+	recoveredCalls := h.summarizer.synthCalls()
+	if want := f.baselineCalls - callsAfterStage; recoveredCalls != want {
+		t.Fatalf("recovered calls after durable staging = %d, want %d (already staged spent %d, baseline %d)",
+			recoveredCalls, want, callsAfterStage, f.baselineCalls)
+	}
+	runPassAndWait(t, h.svc, sessID)
+	if gotCalls := h.summarizer.synthCalls(); gotCalls != recoveredCalls {
+		t.Fatalf("quiet same-generation replay spent %d extra calls, want 0", gotCalls-recoveredCalls)
+	}
+	assertEquivalentPublicOutcome(t, "interrupt_after_durable_staging_unchanged", capturePublicOutcome(t, h, sessID, f.cfg), f.baselineOutcome)
+}
 
-		// Simulate crash/reopen against the same temporary SQLite database.
-		h = h.reopen(t)
-		defer h.close(t)
+func (f stagingRecoveryFixture) testInterruptAfterStagingNewCanonicalRows(t *testing.T) {
+	h, sessID, _, summaryBefore := f.prepareHeldBaseline(t)
+	runPassAndWait(t, h.svc, sessID)
+	callsAfterStage := h.summarizer.synthCalls()
+	_, stagedCont, pending := effectiveViewContinuation(t, h.store, sessID)
+	if pending == nil || stagedCont.SummaryThroughOrd <= summaryBefore {
+		t.Fatalf("expected durable staged progress before reopen, got pending=%+v", pending)
+	}
+	stagedOrd := stagedCont.SummaryThroughOrd
 
-		// Same-generation replay must resume from proven staged coverage without
-		// spending additional model calls on already-staged rows.
-		for pass := 0; pass < 16; pass++ {
-			_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
-			if cont.Reason == messageview.ContinuationReasonSummarized {
-				break
-			}
-			runPassAndWait(t, h.svc, sessID)
-		}
-		recoveredCalls := h.summarizer.synthCalls()
-		wantRecoveredCalls := baselineCalls - callsAfterStage
-		if recoveredCalls != wantRecoveredCalls {
-			t.Fatalf("recovered calls after durable staging = %d, want %d (already staged spent %d, baseline %d)",
-				recoveredCalls, wantRecoveredCalls, callsAfterStage, baselineCalls)
-		}
-
-		// A quiet same-generation replay after settlement spends 0 additional calls.
-		runPassAndWait(t, h.svc, sessID)
-		if gotCalls := h.summarizer.synthCalls(); gotCalls != recoveredCalls {
-			t.Fatalf("quiet same-generation replay spent %d extra calls, want 0", gotCalls-recoveredCalls)
-		}
-
-		got := capturePublicOutcome(t, h, sessID, cfg)
-		assertEquivalentPublicOutcome(t, "interrupt_after_durable_staging_unchanged", got, baselineOutcome)
-	})
-
-	t.Run("interrupt_after_durable_staging_reopen_new_canonical_rows", func(t *testing.T) {
-		h, sessID, _, summaryBefore := prepareHeldBaseline(t)
-		runPassAndWait(t, h.svc, sessID)
-		callsAfterStage := h.summarizer.synthCalls()
-		_, stagedCont, pending := effectiveViewContinuation(t, h.store, sessID)
-		if pending == nil || stagedCont.SummaryThroughOrd <= summaryBefore {
-			t.Fatalf("expected durable staged progress before reopen, got pending=%+v", pending)
-		}
-		stagedOrd := stagedCont.SummaryThroughOrd
-
-		// Reopen with new canonical rows appended (including an oversized row so
-		// background compaction publishes a new generation directly).
-		h = h.reopen(t)
-		defer h.close(t)
-		var newRows []api.Message
+	h = h.reopen(t)
+	defer h.close(t)
+	newRows := []api.Message{{
+		ID:      "vf06-post-reopen-oversized",
+		Role:    api.MessageRoleAssistant,
+		Content: "Post-reopen analysis: " + strings.Repeat("new canonical evidence ", 420),
+	}}
+	for i := range 18 {
 		newRows = append(newRows, api.Message{
-			ID:      "vf06-post-reopen-oversized",
+			ID:      fmt.Sprintf("vf06-post-reopen-tail-%02d", i),
 			Role:    api.MessageRoleAssistant,
-			Content: "Post-reopen analysis: " + strings.Repeat("new canonical evidence ", 420),
+			Content: fmt.Sprintf("post-reopen tail note %02d", i),
 		})
-		for i := range 18 {
-			newRows = append(newRows, api.Message{
-				ID:      fmt.Sprintf("vf06-post-reopen-tail-%02d", i),
-				Role:    api.MessageRoleAssistant,
-				Content: fmt.Sprintf("post-reopen tail note %02d", i),
-			})
-		}
-		testutil.FailErr(t, "append new canonical rows after reopen", h.store.Transcript.AppendMessages(t.Context(), sessID, newRows...))
+	}
+	testutil.FailErr(t, "append new canonical rows after reopen", h.store.Transcript.AppendMessages(t.Context(), sessID, newRows...))
 
-		// Run background compaction without cold-open Load first: compaction.go
-		// must preserve proven staged coverage across the new generation.
-		for pass := 0; pass < 16; pass++ {
-			runPassAndWait(t, h.svc, sessID)
-			_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
-			if cont.SummaryThroughOrd < stagedOrd {
-				t.Fatalf("pass %d regressed below proven staged coverage %d: got %d", pass, stagedOrd, cont.SummaryThroughOrd)
-			}
-			if cont.Reason == messageview.ContinuationReasonSummarized {
-				break
-			}
-		}
-		recoveredSynthCalls := h.summarizer.synthCalls()
-		wantRemaining := baselineCalls - callsAfterStage
-		if recoveredSynthCalls > wantRemaining {
-			t.Fatalf("reopen with new canonical rows re-summarized staged coverage: got %d synth calls, want <= %d",
-				recoveredSynthCalls, wantRemaining)
-		}
-		got := capturePublicOutcome(t, h, sessID, cfg)
-		if got.reason != messageview.ContinuationReasonSummarized || got.summaryThroughOrd != got.throughOrd || got.unsummarizedGap != 0 {
-			t.Fatalf("reopen with new canonical rows did not settle cleanly: %+v", got)
-		}
-		if !slices.Contains(got.tailMessageIDs, "vf06-post-reopen-tail-17") {
-			t.Fatalf("new canonical tail row missing from public outcome: %v", got.tailMessageIDs)
-		}
-	})
-
-	t.Run("interrupt_after_durable_staging_reopen_competing_publication", func(t *testing.T) {
-		h, sessID, _, _ := prepareHeldBaseline(t)
+	for pass := 0; pass < f.maxPasses; pass++ {
 		runPassAndWait(t, h.svc, sessID)
-		activeBefore, _, pending := effectiveViewContinuation(t, h.store, sessID)
-		if pending == nil || pending.SourceGeneration != activeBefore.Generation {
-			t.Fatalf("expected durable pending stage before competing publication, got %+v", pending)
+		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+		if cont.SummaryThroughOrd < stagedOrd {
+			t.Fatalf("pass %d regressed below proven staged coverage %d: got %d", pass, stagedOrd, cont.SummaryThroughOrd)
 		}
+		if cont.Reason == messageview.ContinuationReasonSummarized {
+			break
+		}
+	}
+	if got, want := h.summarizer.synthCalls(), f.baselineCalls-callsAfterStage; got > want {
+		t.Fatalf("reopen with new canonical rows re-summarized staged coverage: got %d synth calls, want <= %d", got, want)
+	}
+	got := capturePublicOutcome(t, h, sessID, f.cfg)
+	if got.reason != messageview.ContinuationReasonSummarized || got.summaryThroughOrd != got.throughOrd ||
+		got.unsummarizedGap != 0 || !slices.Contains(got.tailMessageIDs, "vf06-post-reopen-tail-17") {
+		t.Fatalf("reopen with new canonical rows did not settle cleanly: %+v", got)
+	}
+}
 
-		// Reopen and publish a competing newer generation.
-		h = h.reopen(t)
-		defer h.close(t)
-		competingGen := activeBefore.Generation + 1
-		competingCont := messageview.CloneContinuation(activeBefore.Continuation)
-		competingCont.SummaryThroughOrd = activeBefore.Continuation.ThroughOrd
-		competingCont.UnsummarizedGapOrd = 0
-		competingCont.Reason = messageview.ContinuationReasonSummarized
-		competingCont.Summary.Facts = []messageview.ContinuationSummaryItem{{
-			Text:     "Competing publication settled fact",
-			PageID:   99,
-			StartOrd: 1,
-			EndOrd:   activeBefore.Continuation.ThroughOrd,
-		}}
-		competingView := *activeBefore
-		competingView.Generation = competingGen
-		competingView.Continuation = competingCont
-		testutil.FailErr(t, "publish competing generation", h.store.Compaction.PutCompactionView(t.Context(), sessID, competingView))
+func (f stagingRecoveryFixture) testInterruptAfterStagingCompetingPublication(t *testing.T) {
+	h, sessID, _, _ := f.prepareHeldBaseline(t)
+	runPassAndWait(t, h.svc, sessID)
+	activeBefore, _, pending := effectiveViewContinuation(t, h.store, sessID)
+	if pending == nil || pending.SourceGeneration != activeBefore.Generation {
+		t.Fatalf("expected durable pending stage before competing publication, got %+v", pending)
+	}
 
-		if _, stillStaged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sessID); err != nil || stillStaged {
-			t.Fatalf("competing publication left stale pending stage: staged=%v err=%v", stillStaged, err)
+	h = h.reopen(t)
+	defer h.close(t)
+	competingGen := activeBefore.Generation + 1
+	competingCont := messageview.CloneContinuation(activeBefore.Continuation)
+	competingCont.SummaryThroughOrd = activeBefore.Continuation.ThroughOrd
+	competingCont.UnsummarizedGapOrd = 0
+	competingCont.Reason = messageview.ContinuationReasonSummarized
+	competingCont.Summary.Facts = []messageview.ContinuationSummaryItem{{
+		Text:     "Competing publication settled fact",
+		PageID:   99,
+		StartOrd: 1,
+		EndOrd:   activeBefore.Continuation.ThroughOrd,
+	}}
+	competingView := *activeBefore
+	competingView.Generation = competingGen
+	competingView.Continuation = competingCont
+	testutil.FailErr(t, "publish competing generation", h.store.Compaction.PutCompactionView(t.Context(), sessID, competingView))
+
+	if _, stillStaged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sessID); err != nil || stillStaged {
+		t.Fatalf("competing publication left stale pending stage: staged=%v err=%v", stillStaged, err)
+	}
+	runPassAndWait(t, h.svc, sessID)
+	if gotCalls := h.summarizer.synthCalls(); gotCalls != 0 {
+		t.Fatalf("competing settled view spent %d unexpected synthesis calls", gotCalls)
+	}
+	got := capturePublicOutcome(t, h, sessID, f.cfg)
+	if got.generation != competingGen || got.reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("stale staging replaced competing generation: got gen=%d reason=%q, want gen=%d",
+			got.generation, got.reason, competingGen)
+	}
+}
+
+func (f stagingRecoveryFixture) testInterruptAfterAdoption(t *testing.T) {
+	h, sessID, _, _ := f.prepareHeldBaseline(t)
+	for pass := 0; pass < f.maxPasses; pass++ {
+		_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
+		if cont.Reason == messageview.ContinuationReasonSummarized {
+			break
 		}
 		runPassAndWait(t, h.svc, sessID)
-		if gotCalls := h.summarizer.synthCalls(); gotCalls != 0 {
-			t.Fatalf("competing settled view spent %d unexpected synthesis calls", gotCalls)
-		}
-		got := capturePublicOutcome(t, h, sessID, cfg)
-		if got.generation != competingGen || got.reason != messageview.ContinuationReasonSummarized {
-			t.Fatalf("stale staging replaced competing generation: got gen=%d reason=%q, want gen=%d",
-				got.generation, got.reason, competingGen)
-		}
-	})
+	}
+	h = h.reopen(t)
+	sessAfterAdopt, err := h.store.Sessions.Get(t.Context(), sessID)
+	testutil.FailErr(t, "get session for adoption", err)
+	_, err = h.svc.Load(t.Context(), sessAfterAdopt)
+	testutil.FailErr(t, "cold open adopt", err)
+	adoptedGen := sessAfterAdopt.CompactionGeneration
+	if _, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sessID); err != nil || staged {
+		t.Fatalf("pending stage remained after adoption: staged=%v err=%v", staged, err)
+	}
 
-	t.Run("interrupt_after_adoption", func(t *testing.T) {
-		h, sessID, _, _ := prepareHeldBaseline(t)
-		// Run until all remaining synthesis is staged/settled.
-		for pass := 0; pass < 16; pass++ {
-			_, cont, _ := effectiveViewContinuation(t, h.store, sessID)
-			if cont.Reason == messageview.ContinuationReasonSummarized {
-				break
-			}
-			runPassAndWait(t, h.svc, sessID)
-		}
-		// Adopt via cold-open on a fresh Service, then close and reopen again.
-		h = h.reopen(t)
-		sessAfterAdopt, err := h.store.Sessions.Get(t.Context(), sessID)
-		testutil.FailErr(t, "get session for adoption", err)
-		_, err = h.svc.Load(t.Context(), sessAfterAdopt)
-		testutil.FailErr(t, "cold open adopt", err)
-		adoptedGen := sessAfterAdopt.CompactionGeneration
-		if _, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sessID); err != nil || staged {
-			t.Fatalf("pending stage remained after adoption: staged=%v err=%v", staged, err)
-		}
+	h = h.reopen(t)
+	defer h.close(t)
+	runPassAndWait(t, h.svc, sessID)
+	if gotCalls := h.summarizer.synthCalls(); gotCalls != 0 {
+		t.Fatalf("reopen after adoption spent %d extra synthesis calls, want 0", gotCalls)
+	}
+	got := capturePublicOutcome(t, h, sessID, f.cfg)
+	if got.generation != adoptedGen {
+		t.Fatalf("reopen after adoption changed generation from %d to %d", adoptedGen, got.generation)
+	}
+	assertEquivalentPublicOutcome(t, "interrupt_after_adoption", got, f.baselineOutcome)
+}
 
-		// Interrupt after adoption: close and reopen again.
-		h = h.reopen(t)
-		defer h.close(t)
-		runPassAndWait(t, h.svc, sessID)
-		if gotCalls := h.summarizer.synthCalls(); gotCalls != 0 {
-			t.Fatalf("reopen after adoption spent %d extra synthesis calls, want 0", gotCalls)
-		}
-		got := capturePublicOutcome(t, h, sessID, cfg)
-		if got.generation != adoptedGen {
-			t.Fatalf("reopen after adoption changed generation from %d to %d", adoptedGen, got.generation)
-		}
-		assertEquivalentPublicOutcome(t, "interrupt_after_adoption", got, baselineOutcome)
-	})
+// TestCompactionStagingRecoveryAcrossInterruptsAndReopen verifies the full
+// staged-progress lifecycle across interrupts before staging, after durable
+// staging (with unchanged inputs, new canonical rows, and competing
+// publication), and after adoption, comparing recovered public outcomes,
+// model calls, and persisted generations against an uninterrupted baseline.
+func TestCompactionStagingRecoveryAcrossInterruptsAndReopen(t *testing.T) {
+	fixture := runUninterruptedBaseline(t, compaction.DefaultCompactionConfig(), 100)
+	t.Run("interrupt_before_staging_retries_after_reopen", fixture.testInterruptBeforeStaging)
+	t.Run("interrupt_after_durable_staging_reopen_unchanged", fixture.testInterruptAfterStagingUnchanged)
+	t.Run("interrupt_after_durable_staging_reopen_new_canonical_rows", fixture.testInterruptAfterStagingNewCanonicalRows)
+	t.Run("interrupt_after_durable_staging_reopen_competing_publication", fixture.testInterruptAfterStagingCompetingPublication)
+	t.Run("interrupt_after_adoption", fixture.testInterruptAfterAdoption)
 }

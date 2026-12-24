@@ -112,69 +112,59 @@ func seedHeldBaselineView(t *testing.T, h *durableHistoryHarness, rows int, labe
 	return sess, canonical, view
 }
 
-// TestCompactionCompetingWritersAtStoreBoundaryBothOrders delays a writer at
-// the existing store boundary while a second writer advances the generation,
-// releasing in both valid orders under race detection.
-func TestCompactionCompetingWritersAtStoreBoundaryBothOrders(t *testing.T) {
-	cfg := compaction.DefaultCompactionConfig()
+func seedRaceSession(t *testing.T, cfg compaction.CompactionConfig) (*durableHistoryHarness, *api.Session, []api.Message, *store.CompactionView) {
+	t.Helper()
+	dir := t.TempDir()
+	h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "race.db"), t.TempDir(), cfg, true)
+	t.Cleanup(func() { h.close(t) })
+	sess, canonical, view := seedHeldBaselineView(t, h, 6, "competing writer observation", cfg, true)
+	return h, sess, canonical, view
+}
 
-	seedRaceSession := func(t *testing.T) (*durableHistoryHarness, *api.Session, []api.Message, *store.CompactionView) {
-		t.Helper()
-		dir := t.TempDir()
-		h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "race.db"), t.TempDir(), cfg, true)
-		t.Cleanup(func() { h.close(t) })
-		sess, canonical, view := seedHeldBaselineView(t, h, 6, "competing writer observation", cfg, true)
-		return h, sess, canonical, view
+func makeCompetingGen2(view1 *store.CompactionView, label string) store.CompactionView {
+	cont := messageview.CloneContinuation(view1.Continuation)
+	cont.SummaryThroughOrd = view1.Continuation.ThroughOrd
+	cont.Reason = messageview.ContinuationReasonSummarized
+	cont.Summary.Facts = []messageview.ContinuationSummaryItem{{
+		Text:     label,
+		PageID:   42,
+		StartOrd: 1,
+		EndOrd:   view1.Continuation.ThroughOrd,
+	}}
+	v := *view1
+	v.Generation = view1.Generation + 1
+	v.Continuation = cont
+	return v
+}
+
+func runStageBoundaryCompetingOrder(t *testing.T, cfg compaction.CompactionConfig, secondWriterFirst bool) {
+	h, sess, canonical, view1 := seedRaceSession(t, cfg)
+	barrier := &barrierCompactionStore{
+		Compaction:   h.store.Compaction,
+		stageEntered: make(chan struct{}),
+		stageRelease: make(chan struct{}),
+	}
+	h.svc.compactionStore = barrier
+
+	token, err := h.svc.Gate.Capture(t.Context(), sess.ID)
+	testutil.FailErr(t, "capture turn token", err)
+	sc := compaction.NewSimpleCompactor(cfg, newCountingFixtureSummarizer("Delayed writer A fact"))
+	doneA := make(chan struct{})
+	go func() {
+		defer close(doneA)
+		h.svc.continuationEnricher().run(t.Context(), token, sc, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
+	}()
+	select {
+	case <-barrier.stageEntered:
+	case <-doneA:
+		t.Fatal("writer A exited before reaching StagePendingCompactionEnrichment boundary")
 	}
 
-	makeCompetingGen2 := func(view1 *store.CompactionView, label string) store.CompactionView {
-		cont := messageview.CloneContinuation(view1.Continuation)
-		cont.SummaryThroughOrd = view1.Continuation.ThroughOrd
-		cont.Reason = messageview.ContinuationReasonSummarized
-		cont.Summary.Facts = []messageview.ContinuationSummaryItem{{
-			Text:     label,
-			PageID:   42,
-			StartOrd: 1,
-			EndOrd:   view1.Continuation.ThroughOrd,
-		}}
-		v := *view1
-		v.Generation = view1.Generation + 1
-		v.Continuation = cont
-		return v
-	}
-
-	t.Run("stage_boundary_second_writer_wins_first", func(t *testing.T) {
-		h, sess, canonical, view1 := seedRaceSession(t)
-		barrier := &barrierCompactionStore{
-			Compaction:   h.store.Compaction,
-			stageEntered: make(chan struct{}),
-			stageRelease: make(chan struct{}),
-		}
-		h.svc.compactionStore = barrier
-
-		token, err := h.svc.Gate.Capture(t.Context(), sess.ID)
-		testutil.FailErr(t, "capture turn token", err)
-		sc := compaction.NewSimpleCompactor(cfg, newCountingFixtureSummarizer("Delayed writer A fact"))
-		doneA := make(chan struct{})
-		go func() {
-			defer close(doneA)
-			h.svc.continuationEnricher().run(t.Context(), token, sc, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
-		}()
-
-		select {
-		case <-barrier.stageEntered:
-		case <-doneA:
-			t.Fatal("writer A exited before reaching StagePendingCompactionEnrichment boundary")
-		}
-
-		// Second writer advances generation to gen 2 while Writer A is paused at the store boundary.
+	if secondWriterFirst {
 		competing := makeCompetingGen2(view1, "Competing writer B gen 2 fact")
 		testutil.FailErr(t, "writer B advance generation", h.store.Compaction.PutCompactionView(t.Context(), sess.ID, competing))
-
-		// Release delayed Writer A.
 		close(barrier.stageRelease)
 		<-doneA
-
 		if barrier.stageResult.Load() != -1 {
 			t.Fatalf("delayed stale writer A should have been rejected at store boundary, result=%d", barrier.stageResult.Load())
 		}
@@ -187,132 +177,114 @@ func TestCompactionCompetingWritersAtStoreBoundaryBothOrders(t *testing.T) {
 		if _, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || staged {
 			t.Fatalf("stale pending stage remained after gen 2: staged=%v err=%v", staged, err)
 		}
-	})
+		return
+	}
 
-	t.Run("stage_boundary_delayed_writer_commits_first", func(t *testing.T) {
-		h, sess, canonical, view1 := seedRaceSession(t)
-		barrier := &barrierCompactionStore{
-			Compaction:   h.store.Compaction,
-			stageEntered: make(chan struct{}),
-			stageRelease: make(chan struct{}),
-		}
-		h.svc.compactionStore = barrier
+	close(barrier.stageRelease)
+	<-doneA
+	if barrier.stageResult.Load() != 1 {
+		t.Fatalf("writer A should have staged on gen 1, result=%d", barrier.stageResult.Load())
+	}
+	if pending, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || !staged || pending.SourceGeneration != 1 {
+		t.Fatalf("expected gen 1 pending stage after writer A, got staged=%v pending=%+v err=%v", staged, pending, err)
+	}
+	competing := makeCompetingGen2(view1, "Writer B subsequent gen 2 fact")
+	testutil.FailErr(t, "writer B advance generation after stage", h.store.Compaction.PutCompactionView(t.Context(), sess.ID, competing))
+	if _, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || staged {
+		t.Fatalf("writer B gen 2 did not clear superseded gen 1 stage: staged=%v err=%v", staged, err)
+	}
+	finalView, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read final view", err)
+	if !ok || finalView.Generation != 2 || finalView.Continuation.Summary.Facts[0].Text != "Writer B subsequent gen 2 fact" {
+		t.Fatalf("unexpected final view after ordered release: %+v", finalView)
+	}
+}
 
-		token, err := h.svc.Gate.Capture(t.Context(), sess.ID)
-		testutil.FailErr(t, "capture turn token", err)
-		sc := compaction.NewSimpleCompactor(cfg, newCountingFixtureSummarizer("Delayed writer A fact"))
-		doneA := make(chan struct{})
-		go func() {
-			defer close(doneA)
-			h.svc.continuationEnricher().run(t.Context(), token, sc, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
-		}()
+func runPromoteBoundaryCompetingOrder(t *testing.T, cfg compaction.CompactionConfig, secondWriterFirst bool) {
+	h, sess, canonical, view1 := seedRaceSession(t, cfg)
+	enriched := messageview.CloneContinuation(view1.Continuation)
+	enriched.SummaryThroughOrd = canonical[len(canonical)-1].Ord
+	enriched.Reason = messageview.ContinuationReasonSummarized
+	enriched.Summary.Facts = []messageview.ContinuationSummaryItem{{
+		Text:     "Staged promoter fact",
+		PageID:   7,
+		StartOrd: canonical[0].Ord,
+		EndOrd:   enriched.SummaryThroughOrd,
+	}}
+	testutil.FailErr(t, "stage candidate", publishTestSynthesis(t.Context(), h.svc, compaction.SessionInfo{ID: sess.ID}, *view1, enriched))
 
-		select {
-		case <-barrier.stageEntered:
-		case <-doneA:
-			t.Fatal("writer A exited before reaching StagePendingCompactionEnrichment boundary")
-		}
+	barrier := &barrierCompactionStore{
+		Compaction:     h.store.Compaction,
+		promoteEntered: make(chan struct{}),
+		promoteRelease: make(chan struct{}),
+	}
+	adopter := &Service{
+		sessionStore:    h.store.Sessions,
+		transcriptStore: h.store.Transcript,
+		compactionStore: barrier,
+		recallAvailable: func(context.Context, *api.Session) bool { return true },
+	}
+	adopterSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
+	testutil.FailErr(t, "get adopter session", err)
 
-		// Release Writer A first so it commits its durable stage on gen 1.
-		close(barrier.stageRelease)
-		<-doneA
-		if barrier.stageResult.Load() != 1 {
-			t.Fatalf("writer A should have staged on gen 1, result=%d", barrier.stageResult.Load())
-		}
-		if pending, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || !staged || pending.SourceGeneration != 1 {
-			t.Fatalf("expected gen 1 pending stage after writer A, got staged=%v pending=%+v err=%v", staged, pending, err)
-		}
+	adoptErr := make(chan error, 1)
+	go func() {
+		_, lerr := adopter.Load(t.Context(), adopterSess)
+		adoptErr <- lerr
+	}()
+	select {
+	case <-barrier.promoteEntered:
+	case lerr := <-adoptErr:
+		t.Fatalf("adopter exited before promote boundary: err=%v", lerr)
+	}
 
-		// Now Writer B advances generation to gen 2, cleanly superseding gen 1's stage.
-		competing := makeCompetingGen2(view1, "Writer B subsequent gen 2 fact")
-		testutil.FailErr(t, "writer B advance generation after stage", h.store.Compaction.PutCompactionView(t.Context(), sess.ID, competing))
-		if _, staged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || staged {
-			t.Fatalf("writer B gen 2 did not clear superseded gen 1 stage: staged=%v err=%v", staged, err)
+	competing := makeCompetingGen2(view1, "Competing put gen 2 fact")
+	if secondWriterFirst {
+		testutil.FailErr(t, "competing gen 2 before promote", h.store.Compaction.PutCompactionView(t.Context(), sess.ID, competing))
+		close(barrier.promoteRelease)
+		testutil.FailErr(t, "adopter load after competing gen 2", <-adoptErr)
+		if barrier.promoteResult.Load() != -1 {
+			t.Fatalf("stale promote succeeded after competing gen 2")
 		}
 		finalView, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
 		testutil.FailErr(t, "read final view", err)
-		if !ok || finalView.Generation != 2 || finalView.Continuation.Summary.Facts[0].Text != "Writer B subsequent gen 2 fact" {
-			t.Fatalf("unexpected final view after ordered release: %+v", finalView)
+		if !ok || finalView.Generation != 2 || finalView.Continuation.Summary.Facts[0].Text != "Competing put gen 2 fact" {
+			t.Fatalf("stale promote overwrote competing gen 2: %+v", finalView)
 		}
+		return
+	}
+
+	close(barrier.promoteRelease)
+	testutil.FailErr(t, "adopter load promote first", <-adoptErr)
+	if barrier.promoteResult.Load() != 1 {
+		t.Fatalf("expected adopter promote to succeed first")
+	}
+	if putErr := h.store.Compaction.PutCompactionView(t.Context(), sess.ID, competing); putErr == nil {
+		t.Fatal("stale competing PutCompactionView for gen 2 succeeded after promote already published gen 2")
+	}
+	finalView, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read final view", err)
+	if !ok || finalView.Generation != 2 || finalView.Continuation.Summary.Facts[0].Text != "Staged promoter fact" {
+		t.Fatalf("stale competing put overwrote promoted gen 2: %+v", finalView)
+	}
+}
+
+// TestCompactionCompetingWritersAtStoreBoundaryBothOrders delays a writer at
+// the existing store boundary while a second writer advances the generation,
+// releasing in both valid orders under race detection.
+func TestCompactionCompetingWritersAtStoreBoundaryBothOrders(t *testing.T) {
+	cfg := compaction.DefaultCompactionConfig()
+	t.Run("stage_boundary_second_writer_wins_first", func(t *testing.T) {
+		runStageBoundaryCompetingOrder(t, cfg, true)
 	})
-
-	t.Run("promote_boundary_both_orders", func(t *testing.T) {
-		for _, secondWriterFirst := range []bool{true, false} {
-			name := "promote_first"
-			if secondWriterFirst {
-				name = "competing_put_first"
-			}
-			t.Run(name, func(t *testing.T) {
-				h, sess, canonical, view1 := seedRaceSession(t)
-				// Stage a valid enrichment on gen 1 first.
-				enriched := messageview.CloneContinuation(view1.Continuation)
-				enriched.SummaryThroughOrd = canonical[len(canonical)-1].Ord
-				enriched.Reason = messageview.ContinuationReasonSummarized
-				enriched.Summary.Facts = []messageview.ContinuationSummaryItem{{
-					Text:     "Staged promoter fact",
-					PageID:   7,
-					StartOrd: canonical[0].Ord,
-					EndOrd:   enriched.SummaryThroughOrd,
-				}}
-				testutil.FailErr(t, "stage candidate", publishTestSynthesis(t.Context(), h.svc, compaction.SessionInfo{ID: sess.ID}, *view1, enriched))
-
-				// Fresh cold-open Service will adopt via PromotePendingCompactionEnrichment.
-				barrier := &barrierCompactionStore{
-					Compaction:     h.store.Compaction,
-					promoteEntered: make(chan struct{}),
-					promoteRelease: make(chan struct{}),
-				}
-				adopter := &Service{
-					sessionStore:    h.store.Sessions,
-					transcriptStore: h.store.Transcript,
-					compactionStore: barrier,
-					recallAvailable: func(context.Context, *api.Session) bool { return true },
-				}
-				adopterSess, err := h.store.Sessions.Get(t.Context(), sess.ID)
-				testutil.FailErr(t, "get adopter session", err)
-
-				adoptErr := make(chan error, 1)
-				go func() {
-					_, lerr := adopter.Load(t.Context(), adopterSess)
-					adoptErr <- lerr
-				}()
-
-				select {
-				case <-barrier.promoteEntered:
-				case lerr := <-adoptErr:
-					t.Fatalf("adopter exited before promote boundary: err=%v", lerr)
-				}
-
-				competing := makeCompetingGen2(view1, "Competing put gen 2 fact")
-				if secondWriterFirst {
-					testutil.FailErr(t, "competing gen 2 before promote", h.store.Compaction.PutCompactionView(t.Context(), sess.ID, competing))
-					close(barrier.promoteRelease)
-					testutil.FailErr(t, "adopter load after competing gen 2", <-adoptErr)
-					if barrier.promoteResult.Load() != -1 {
-						t.Fatalf("stale promote succeeded after competing gen 2")
-					}
-					finalView, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
-					testutil.FailErr(t, "read final view", err)
-					if !ok || finalView.Generation != 2 || finalView.Continuation.Summary.Facts[0].Text != "Competing put gen 2 fact" {
-						t.Fatalf("stale promote overwrote competing gen 2: %+v", finalView)
-					}
-				} else {
-					close(barrier.promoteRelease)
-					testutil.FailErr(t, "adopter load promote first", <-adoptErr)
-					if barrier.promoteResult.Load() != 1 {
-						t.Fatalf("expected adopter promote to succeed first")
-					}
-					if putErr := h.store.Compaction.PutCompactionView(t.Context(), sess.ID, competing); putErr == nil {
-						t.Fatal("stale competing PutCompactionView for gen 2 succeeded after promote already published gen 2")
-					}
-					finalView, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
-					testutil.FailErr(t, "read final view", err)
-					if !ok || finalView.Generation != 2 || finalView.Continuation.Summary.Facts[0].Text != "Staged promoter fact" {
-						t.Fatalf("stale competing put overwrote promoted gen 2: %+v", finalView)
-					}
-				}
-			})
-		}
+	t.Run("stage_boundary_delayed_writer_commits_first", func(t *testing.T) {
+		runStageBoundaryCompetingOrder(t, cfg, false)
+	})
+	t.Run("promote_boundary_competing_put_first", func(t *testing.T) {
+		runPromoteBoundaryCompetingOrder(t, cfg, true)
+	})
+	t.Run("promote_boundary_promote_first", func(t *testing.T) {
+		runPromoteBoundaryCompetingOrder(t, cfg, false)
 	})
 }
 
@@ -398,56 +370,12 @@ func TestCompactionInvalidPendingDataCannotReplaceOrBlockRecovery(t *testing.T) 
 	}
 }
 
-// TestCompactionPendingReadErrorAndMismatchedSummarySafety verifies that:
-//  1. A storage error reading pending enrichment never falls back to the stale
-//     active continuation or triggers duplicate synthesis.
-//  2. A pending row without a matching summary message cannot be adopted into
-//     a mismatched view.
-//  3. A newer continuation produced by compaction cannot be overwritten by an
-//     older staged pending enrichment.
-func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
-	cfg := compaction.DefaultCompactionConfig()
-	dir := t.TempDir()
-	h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "safety.db"), t.TempDir(), cfg, true)
-	defer h.close(t)
-
-	sess, canonical, baseView := seedHeldBaselineView(t, h, 4, "safety observation", cfg, false)
+func assertPendingReadErrorsAbortWithoutDuplicateSynthesis(t *testing.T, h *durableHistoryHarness, sess *api.Session, canonical []api.Message, baseView *store.CompactionView) {
+	t.Helper()
 	last := canonical[len(canonical)-1]
-
-	// Stage a valid pending enrichment on gen 1.
-	stagedCont := messageview.CloneContinuation(baseView.Continuation)
-	stagedCont.SummaryThroughOrd = canonical[1].Ord
-	stagedCont.Summary.Facts = []messageview.ContinuationSummaryItem{{
-		Text:     "Staged summary fact",
-		PageID:   1,
-		StartOrd: canonical[0].Ord,
-		EndOrd:   canonical[1].Ord,
-	}}
-	stagedSummaryText := "STAGED_RENDERED_SUMMARY"
-	staged, err := h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
-		SourceGeneration:  1,
-		EpisodeID:         compactionEpisodeID(1, last.Ord, last.ID, last.Seq),
-		ChunkRevision:     1,
-		CoveredThroughOrd: last.Ord,
-		CoveredThroughID:  last.ID,
-		SourceSeq:         last.Seq,
-		Continuation:      stagedCont,
-		Messages: []api.Message{{
-			ID:           "summary",
-			Role:         api.MessageRoleAssistant,
-			Content:      stagedSummaryText,
-			ContentParts: []api.MessageContentPart{{Content: stagedSummaryText, Source: api.ContentSourceCompactionSummary}},
-		}},
-	})
-	testutil.FailErr(t, "stage valid pending", err)
-	if !staged {
-		t.Fatal("expected valid pending to stage")
-	}
-
-	// 1. Pending read error must abort background compaction, ForceCompact, and
-	// writeCompactionView without silently falling back to duplicate synthesis.
 	pendingReadErr := errors.New("injected pending enrichment read failure")
 	h.svc.compactionStore = &failingGetPendingCompaction{Compaction: h.store.Compaction, getErr: pendingReadErr}
+	defer func() { h.svc.compactionStore = h.store.Compaction }()
 	h.summarizer.resetCounts()
 	runPassAndWait(t, h.svc, sess.ID)
 	if h.summarizer.synthCalls() != 0 {
@@ -459,25 +387,20 @@ func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
 	if werr := h.svc.writeCompactionView(t.Context(), sess, canonical, compaction.ContextMessagesFromAPI(baseView.Messages), compaction.CompactionReport{}, last.Ord, last.ID, last.Seq); !errors.Is(werr, pendingReadErr) {
 		t.Fatalf("writeCompactionView error = %v, want %v", werr, pendingReadErr)
 	}
-	// Staged row must still be intact.
 	if _, stillStaged, err := h.store.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || !stillStaged {
 		t.Fatalf("pending read error cleared staged row: staged=%v err=%v", stillStaged, err)
 	}
-	h.svc.compactionStore = h.store.Compaction
+}
 
-	// 2. A pending row lacking a compaction_summary message must not be adopted
-	// into a mismatched continuation/message pair.
-	noSummaryPending := store.PendingCompactionEnrichment{
-		SourceGeneration:  1,
-		EpisodeID:         compactionEpisodeID(1, last.Ord, last.ID, last.Seq),
-		ChunkRevision:     2,
-		CoveredThroughOrd: last.Ord,
-		CoveredThroughID:  last.ID,
-		SourceSeq:         last.Seq,
-		Continuation:      stagedCont,
-		Messages:          []api.Message{{ID: "plain", Role: api.MessageRoleAssistant, Content: "not a summary part"}},
-	}
-	staged, err = h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, noSummaryPending)
+func assertNilReportCarryGuards(t *testing.T, h *durableHistoryHarness, sess *api.Session, canonical []api.Message, baseView *store.CompactionView, stagedCont *messageview.Continuation, stagedSummaryText string) {
+	t.Helper()
+	last := canonical[len(canonical)-1]
+	// Missing summary part must not match for adoption.
+	staged, err := h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
+		SourceGeneration: 1, EpisodeID: compactionEpisodeID(1, last.Ord, last.ID, last.Seq), ChunkRevision: 2,
+		CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq, Continuation: stagedCont,
+		Messages: []api.Message{{ID: "plain", Role: api.MessageRoleAssistant, Content: "not a summary part"}},
+	})
 	testutil.FailErr(t, "stage pending without summary part", err)
 	if !staged {
 		t.Fatal("expected pending without summary part to stage")
@@ -486,24 +409,13 @@ func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
 		t.Fatalf("pending without summary part must not match for adoption: matched=%v err=%v", matched, err)
 	}
 
-	// 2b. A larger pending summary that would grow the projection must be
-	// rejected by the non-growth budget in writeCompactionView's nil-report
-	// fallback, preserving the prior summary and continuation.
+	// Oversized pending summary must be rejected by ProjectionDoesNotGrow.
 	oversizedSummary := strings.Repeat("Oversized pending summary growth. ", 160)
 	staged, err = h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
-		SourceGeneration:  1,
-		EpisodeID:         compactionEpisodeID(1, last.Ord, last.ID, last.Seq),
-		ChunkRevision:     3,
-		CoveredThroughOrd: last.Ord,
-		CoveredThroughID:  last.ID,
-		SourceSeq:         last.Seq,
-		Continuation:      stagedCont,
-		Messages: []api.Message{{
-			ID:           "summary",
-			Role:         api.MessageRoleAssistant,
-			Content:      oversizedSummary,
-			ContentParts: []api.MessageContentPart{{Content: oversizedSummary, Source: api.ContentSourceCompactionSummary}},
-		}},
+		SourceGeneration: 1, EpisodeID: compactionEpisodeID(1, last.Ord, last.ID, last.Seq), ChunkRevision: 3,
+		CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq, Continuation: stagedCont,
+		Messages: []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: oversizedSummary,
+			ContentParts: []api.MessageContentPart{{Content: oversizedSummary, Source: api.ContentSourceCompactionSummary}}}},
 	})
 	testutil.FailErr(t, "stage oversized pending", err)
 	if !staged {
@@ -521,32 +433,17 @@ func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
 		t.Fatalf("oversized pending bypassed growth budget: %+v", afterOversized)
 	}
 
-	// 2c. A changed summary occupying the destination slot must not be
-	// overwritten by a carried pending summary in the nil-report fallback.
+	// Changed destination summary slot must be protected from replacement.
 	sess, err = h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload gen 2 session", err)
 	stagedGen2 := messageview.CloneContinuation(afterOversized.Continuation)
 	stagedGen2.SummaryThroughOrd = canonical[1].Ord
-	stagedGen2.Summary.Facts = []messageview.ContinuationSummaryItem{{
-		Text:     "Gen 2 staged fact",
-		PageID:   2,
-		StartOrd: canonical[0].Ord,
-		EndOrd:   canonical[1].Ord,
-	}}
+	stagedGen2.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "Gen 2 staged fact", PageID: 2, StartOrd: canonical[0].Ord, EndOrd: canonical[1].Ord}}
 	staged, err = h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
-		SourceGeneration:  2,
-		EpisodeID:         compactionEpisodeID(2, last.Ord, last.ID, last.Seq),
-		ChunkRevision:     4,
-		CoveredThroughOrd: last.Ord,
-		CoveredThroughID:  last.ID,
-		SourceSeq:         last.Seq,
-		Continuation:      stagedGen2,
-		Messages: []api.Message{{
-			ID:           "summary",
-			Role:         api.MessageRoleAssistant,
-			Content:      stagedSummaryText,
-			ContentParts: []api.MessageContentPart{{Content: stagedSummaryText, Source: api.ContentSourceCompactionSummary}},
-		}},
+		SourceGeneration: 2, EpisodeID: compactionEpisodeID(2, last.Ord, last.ID, last.Seq), ChunkRevision: 4,
+		CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq, Continuation: stagedGen2,
+		Messages: []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: stagedSummaryText,
+			ContentParts: []api.MessageContentPart{{Content: stagedSummaryText, Source: api.ContentSourceCompactionSummary}}}},
 	})
 	testutil.FailErr(t, "stage gen 2 pending", err)
 	if !staged {
@@ -554,14 +451,11 @@ func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
 	}
 	changedSummaryText := "CHANGED_DESTINATION_SUMMARY"
 	changedMsgs := []compaction.ContextMessage{{
-		ID:           "summary",
-		Role:         string(api.MessageRoleAssistant),
-		Content:      changedSummaryText,
+		ID: "summary", Role: string(api.MessageRoleAssistant), Content: changedSummaryText,
 		ContentParts: []api.MessageContentPart{{Content: changedSummaryText, Source: api.ContentSourceCompactionSummary}},
 	}}
 	testutil.FailErr(t, "write nil-report view with changed summary slot", h.svc.writeCompactionView(
-		t.Context(), sess, canonical, changedMsgs, compaction.CompactionReport{},
-		last.Ord, last.ID, last.Seq,
+		t.Context(), sess, canonical, changedMsgs, compaction.CompactionReport{}, last.Ord, last.ID, last.Seq,
 	))
 	afterChanged, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "read view after changed summary slot", err)
@@ -569,25 +463,49 @@ func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
 		afterChanged.Continuation.SummaryThroughOrd != afterOversized.Continuation.SummaryThroughOrd {
 		t.Fatalf("pending summary overwrote changed destination summary slot: %+v", afterChanged)
 	}
+}
 
-	// 3. A newer continuation produced by writeCompactionView must never be
-	// overwritten by an older staged pending enrichment.
+// TestCompactionPendingReadErrorAndMismatchedSummarySafety verifies pending
+// read error propagation, nil-report carry guards, and newer-content protection.
+func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
+	cfg := compaction.DefaultCompactionConfig()
+	dir := t.TempDir()
+	h := openDurableHistoryHarness(t, dir, filepath.Join(dir, "safety.db"), t.TempDir(), cfg, true)
+	defer h.close(t)
+
+	sess, canonical, baseView := seedHeldBaselineView(t, h, 4, "safety observation", cfg, false)
+	last := canonical[len(canonical)-1]
+
+	stagedCont := messageview.CloneContinuation(baseView.Continuation)
+	stagedCont.SummaryThroughOrd = canonical[1].Ord
+	stagedCont.Summary.Facts = []messageview.ContinuationSummaryItem{{
+		Text: "Staged summary fact", PageID: 1, StartOrd: canonical[0].Ord, EndOrd: canonical[1].Ord,
+	}}
+	stagedSummaryText := "STAGED_RENDERED_SUMMARY"
+	staged, err := h.store.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
+		SourceGeneration: 1, EpisodeID: compactionEpisodeID(1, last.Ord, last.ID, last.Seq), ChunkRevision: 1,
+		CoveredThroughOrd: last.Ord, CoveredThroughID: last.ID, SourceSeq: last.Seq, Continuation: stagedCont,
+		Messages: []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: stagedSummaryText,
+			ContentParts: []api.MessageContentPart{{Content: stagedSummaryText, Source: api.ContentSourceCompactionSummary}}}},
+	})
+	testutil.FailErr(t, "stage valid pending", err)
+	if !staged {
+		t.Fatal("expected valid pending to stage")
+	}
+
+	assertPendingReadErrorsAbortWithoutDuplicateSynthesis(t, h, sess, canonical, baseView)
+	assertNilReportCarryGuards(t, h, sess, canonical, baseView, stagedCont, stagedSummaryText)
+
+	// Newer continuation produced by writeCompactionView must never be overwritten.
 	sess, err = h.store.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload gen 3 session", err)
 	newerCont := messageview.CloneContinuation(baseView.Continuation)
 	newerCont.SummaryThroughOrd = last.Ord
 	newerCont.Reason = messageview.ContinuationReasonSummarized
-	newerCont.Summary.Facts = []messageview.ContinuationSummaryItem{{
-		Text:     "Newer compaction fact",
-		PageID:   9,
-		StartOrd: canonical[0].Ord,
-		EndOrd:   last.Ord,
-	}}
+	newerCont.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "Newer compaction fact", PageID: 9, StartOrd: canonical[0].Ord, EndOrd: last.Ord}}
 	newerSummaryText := "NEWER_COMPACTION_SUMMARY"
 	newerMsgs := []compaction.ContextMessage{{
-		ID:           "summary",
-		Role:         string(api.MessageRoleAssistant),
-		Content:      newerSummaryText,
+		ID: "summary", Role: string(api.MessageRoleAssistant), Content: newerSummaryText,
 		ContentParts: []api.MessageContentPart{{Content: newerSummaryText, Source: api.ContentSourceCompactionSummary}},
 	}}
 	testutil.FailErr(t, "write newer continuation view", h.svc.writeCompactionView(
@@ -598,8 +516,7 @@ func TestCompactionPendingReadErrorAndMismatchedSummarySafety(t *testing.T) {
 	published, ok, err := h.store.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "read published newer view", err)
 	if !ok || published.Generation != 4 || published.Continuation == nil ||
-		published.Continuation.SummaryThroughOrd != last.Ord ||
-		published.Messages[0].Content != newerSummaryText {
+		published.Continuation.SummaryThroughOrd != last.Ord || published.Messages[0].Content != newerSummaryText {
 		t.Fatalf("staged pending overwrote newer compaction content: %+v", published)
 	}
 }
