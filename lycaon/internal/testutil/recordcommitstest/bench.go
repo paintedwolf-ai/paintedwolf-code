@@ -39,8 +39,8 @@ type Bench struct {
 	// Missing names services the host does not have.
 	Missing map[string]bool
 	// Owed sees what each validation is told that earlier commits still owe.
-	Owed func(service string, owed recordcommits.Owed)
-	Store   *recordcommits.Store
+	Owed  func(service string, owed recordcommits.Owed)
+	Store *recordcommits.Store
 
 	t      testing.TB
 	path   string

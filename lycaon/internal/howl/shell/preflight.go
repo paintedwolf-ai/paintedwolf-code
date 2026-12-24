@@ -25,25 +25,25 @@ type askGroup struct {
 
 func (d *askDemand) add(records *recordsql.Module, p *admit.Plan) {
 	for obj := range p.Reads {
-		d.read(records, obj.DB, recordrelations.Name(obj.Name))
+		if rel, ok := boundRecord(records, obj); ok {
+			d.read(records, obj.DB, rel)
+		}
 	}
 	// A written reference reads the row it names.
 	for obj, cols := range p.RequestWriteCols {
 		for col := range cols {
 			if ref := records.Reference(obj.DB, obj.Name, col); ref != nil {
-				d.read(records, obj.DB, ref.Relation)
+				if rel, ok := recordrelations.Lookup(string(ref.Relation)); ok {
+					d.read(records, obj.DB, rel)
+				}
 			}
 		}
 	}
 }
 
-func (d *askDemand) read(records *recordsql.Module, db string, name recordrelations.Name) {
+func (d *askDemand) read(records *recordsql.Module, db string, rel recordrelations.Relation) {
 	reach := records.Reach(strings.ToLower(db))
-	if reach == nil {
-		return
-	}
-	meta, ok := recordrelations.Lookup(string(name))
-	if !ok || !reach.NeedsApproval(meta.Kind) {
+	if reach == nil || !reach.NeedsApproval(rel.Kind) {
 		return
 	}
 	g := d.groups[reach]
@@ -55,8 +55,8 @@ func (d *askDemand) read(records *recordsql.Module, db string, name recordrelati
 		d.groups[reach] = g
 		d.order = append(d.order, reach)
 	}
-	g.kinds = append(g.kinds, meta.Kind)
-	g.rels = append(g.rels, meta.Name)
+	g.kinds = append(g.kinds, rel.Kind)
+	g.rels = append(g.rels, rel.Name)
 }
 
 // request asks for every approval. The caller holds no transaction and spends no

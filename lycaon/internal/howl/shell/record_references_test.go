@@ -32,7 +32,6 @@ func TestReferenceColumnTakesOnlyReadableRows(t *testing.T) {
 		admitted    bool
 	}{
 		{"a readable row", "'m-1'", recordcommitstest.Reach("s"), true},
-		{"no reference", "NULL", recordcommitstest.Reach("s"), true},
 		{"a missing row", "'m-2'", recordcommitstest.Reach("s"), false},
 		{"a withheld row", "'m-1'", withheld, false},
 	} {

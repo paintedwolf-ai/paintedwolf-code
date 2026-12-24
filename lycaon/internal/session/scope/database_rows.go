@@ -42,15 +42,21 @@ func (a databaseAssignment) settledJob() string {
 	return ""
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool) {
+// rootAuthority resolves the chat that owns the session's database folder.
+func (m *Service) rootAuthority(ctx context.Context, sessionID string) (store.RootAuthority, bool) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
 	if !ok {
-		return databaseAssignment{}, false
+		return store.RootAuthority{}, false
 	}
-	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
-	if err != nil {
+	root, err := resolver.ResolveEffectiveMode(ctx, sessionID)
+	return root, err == nil && root.RootSessionID != ""
+}
+
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, bool) {
+	root, ok := m.rootAuthority(ctx, sess.ID)
+	if !ok {
 		return databaseAssignment{}, false
 	}
 	mode, err := root.WithModeIntent(nil)

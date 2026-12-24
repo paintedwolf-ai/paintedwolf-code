@@ -53,11 +53,9 @@ type Actor struct {
 	PrincipalID string
 }
 
-// Op identifies one mutation. Hook runs inside the transaction after the
-// state change, so its writes commit or roll back with it.
+// Op identifies one mutation.
 type Op struct {
-	ID   string
-	Hook func(ctx context.Context, tx *sql.Tx, receipt any) error
+	ID string
 }
 
 var (
@@ -151,7 +149,7 @@ func (a Actor) check() error {
 }
 
 // run executes fn once per operation identity. A replay with the same kind
-// and request returns the stored receipt without running fn or the hook.
+// and request returns the stored receipt without running fn.
 func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, request any, fn func(q *db.Queries, tx *sql.Tx) (R, error)) (R, error) {
 	var zero R
 	if err := actor.check(); err != nil {
@@ -177,16 +175,10 @@ func run[R any](ctx context.Context, s *Store, actor Actor, op Op, kind string, 
 		if err != nil {
 			return err
 		}
-		if err := q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
+		return q.InsertWorkerOperation(ctx, db.InsertWorkerOperationParams{
 			OperationID: op.ID, SessionID: actor.SessionID, Kind: kind, RequestDigest: digest,
 			ReceiptJson: string(raw), CreatedAt: s.stamp(),
-		}); err != nil {
-			return err
-		}
-		if op.Hook != nil {
-			return op.Hook(ctx, tx, receipt)
-		}
-		return nil
+		})
 	})
 	if err != nil {
 		return zero, err

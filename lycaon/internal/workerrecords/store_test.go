@@ -2,7 +2,6 @@ package workerrecords_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -98,36 +97,6 @@ func TestOperationReplayAndMismatch(t *testing.T) {
 	wantErr(t, "another session", err, workerrecords.ErrOperationConflict)
 	_, err = f.store.CreateWorker(t.Context(), f.coord, op(" "), spec)
 	wantErr(t, "missing identity", err, workerrecords.ErrOperationRequired)
-}
-
-// The hook commits with the state: a failing hook leaves nothing behind, and
-// the same operation can then run.
-func TestHookCommitsWithStateOrNothing(t *testing.T) {
-	f := newFixture(t)
-	failing := workerrecords.Op{ID: "op-hook", Hook: func(context.Context, *sql.Tx, any) error { return errors.New("outbox unavailable") }}
-	spec := workerrecords.WorkerSpec{Name: "w", AgentType: "implementer", ScopeMode: "write"}
-	_, err := f.store.CreateWorker(t.Context(), f.coord, failing, spec)
-	if err == nil {
-		t.Fatal("hook failure ignored")
-	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM workers`); n != 0 {
-		t.Fatalf("workers after failed hook = %d", n)
-	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM worker_operations`); n != 0 {
-		t.Fatalf("receipts after failed hook = %d", n)
-	}
-	calls := 0
-	ok := workerrecords.Op{ID: "op-hook", Hook: func(ctx context.Context, tx *sql.Tx, receipt any) error {
-		calls++
-		return outboxHook("worker.created")(ctx, tx, receipt)
-	}}
-	_, err = f.store.CreateWorker(t.Context(), f.coord, ok, spec)
-	testutil.FailErr(t, "create after failure", err)
-	_, err = f.store.CreateWorker(t.Context(), f.coord, ok, spec)
-	testutil.FailErr(t, "replay", err)
-	if calls != 1 || countRows(t, f.db, `SELECT COUNT(*) FROM event_outbox WHERE topic = 'worker.created'`) != 1 {
-		t.Fatalf("hook calls = %d; a replay must not emit again", calls)
-	}
 }
 
 func TestCrossSessionDenial(t *testing.T) {
