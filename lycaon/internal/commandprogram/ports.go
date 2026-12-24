@@ -349,6 +349,8 @@ type StagedOutput interface {
 type OutputPublished struct {
 	AcceptedRevision  string
 	PublishedRevision string
+	// Appended says that the file keeps its earlier content before the output.
+	Appended bool
 }
 
 // CapturedSource is an execution input, not model-observation evidence.

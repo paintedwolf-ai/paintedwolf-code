@@ -2,14 +2,12 @@ package gitcmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -171,9 +169,8 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		if len(ops) == 3 {
 			baseRef = ops[2]
 		}
-		_, statErr := os.Lstat(bound.Resolved.Abs)
 		addErr := p.owners.Git.AddWorktree(ctx, repo.Root, bound.Resolved.Abs, branch, baseRef)
-		if addErr == nil || errors.Is(statErr, fs.ErrNotExist) {
+		if fseffect.OutcomeOf(addErr) != fseffect.NotMade {
 			reportPlacedTree(ctx, bound.Resolved.Abs)
 		}
 		failed = addErr != nil

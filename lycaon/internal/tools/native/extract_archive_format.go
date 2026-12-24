@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -103,22 +102,22 @@ func (b *extractBudget) checkEntry() error {
 // makeFolder creates a folder and its missing parents. The topmost new one
 // stands for everything that is extracted into it.
 func (b *extractBudget) makeFolder(ctx context.Context, tctx tools.ToolContext, target mutationTarget) error {
-	top := ""
-	for dir := target.Abs; ; dir = filepath.Dir(dir) {
-		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
-			break
-		}
-		top = dir
-	}
 	created, err := mkdirAgentPath(ctx, tctx, target, 0o755)
-	if created > 0 && top != "" && !b.inNewFolder(top) {
+	if err != nil || created == 0 {
+		return err // An extraction that stops here has put nothing in the folder.
+	}
+	top := target.Abs
+	for range created - 1 {
+		top = filepath.Dir(top)
+	}
+	if !b.inNewFolder(top) {
 		if b.newFolders == nil {
 			b.newFolders = map[string]bool{}
 		}
 		b.newFolders[top] = true
 		b.made = append(b.made, evidence.FileChange{Path: top, Folder: true})
 	}
-	return err
+	return nil
 }
 
 func (b *extractBudget) inNewFolder(path string) bool {

@@ -2,9 +2,6 @@ package command
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -101,15 +98,7 @@ func (r *programRun) recordFileChange(change evidence.FileChange, stored evidenc
 	case evidence.FileMoved:
 		origins.move(r.normalizeProvenancePath("", change.From[0]), path, change.Folder, stored)
 	case evidence.FileRemoved:
-		if gone(change.Path) {
-			origins.replace(path, nil, change.Folder)
-			return
-		}
-		for _, inside := range origins.within(path, stored) {
-			if gone(filepath.Join(change.Path, filepath.FromSlash(inside.Path))) {
-				origins.replace(path+"/"+inside.Path, nil, inside.Folder)
-			}
-		}
+		origins.replace(path, nil, change.Folder)
 	}
 }
 
@@ -122,9 +111,4 @@ func (r *programRun) originsOfContent(paths []string, stored evidence.RecordedOr
 		}
 	}
 	return urls
-}
-
-func gone(path string) bool {
-	_, err := os.Lstat(path)
-	return errors.Is(err, fs.ErrNotExist)
 }

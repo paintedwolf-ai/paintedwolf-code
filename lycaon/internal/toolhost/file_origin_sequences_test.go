@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package toolhost
 
 import (
@@ -7,54 +9,94 @@ import (
 	"math/rand/v2"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/programtest"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // After any sequence of operations each file has the origins of everything that
 // went into it, and no other. The same sequence runs with one operation in a
-// command, with three, and with all.
+// command, with three, with all, and with operations that report a failure after
+// their change is made. Operations that are refused change nothing.
 func TestEveryFileHasTheOriginsOfItsContent(t *testing.T) {
 	const sequences, length = 24, 12
 	for seed := range uint64(sequences) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			model := newOriginModel(rand.New(rand.NewPCG(seed, 0)))
-			var steps []string
+			var steps []originStep
 			var expected []map[string]string
 			for range length {
 				steps = append(steps, model.next())
 				expected = append(expected, model.origins())
 			}
-			for _, together := range []int{1, 3, length} {
-				f := originFixture(t)
-				runOriginCommand(t, f, `git init -q; git add local.txt sub/page.txt; git commit -q -m start; git worktree add -q "$scratch/copy"`)
-				for start := 0; start < length; start += together {
-					end := min(start+together, length)
-					runOriginCommand(t, f, strings.Join(steps[start:end], "; "))
-					want := expected[end-1]
-					if there, planned := originFiles(t, f), slices.Sorted(maps.Keys(want)); !slices.Equal(there, planned) {
-						t.Fatalf("the files are\n%v, want\n%v", there, planned)
+			for name, run := range map[string]struct {
+				together int
+				late     bool
+			}{"one": {together: 1}, "three": {together: 3}, "all": {together: length}, "late failures": {together: 1, late: true}} {
+				t.Run(name, func(t *testing.T) {
+					f, failLate := sequenceFixture(t, run.late)
+					runOriginCommand(t, f, `git init -q; git add local.txt sub/page.txt; git commit -q -m start; git worktree add -q "$scratch/copy"`, false)
+					var done []string
+					for some := range slices.Chunk(steps, run.together) {
+						var commands []string
+						for _, step := range some {
+							commands = append(commands, step.command)
+						}
+						done = append(done, commands...)
+						fails := run.late && some[0].canFailLate
+						failLate(fails)
+						runOriginCommand(t, f, strings.Join(commands, "; "), fails)
+						want := expected[len(done)-1]
+						if there, planned := originFiles(t, f), slices.Sorted(maps.Keys(want)); !slices.Equal(there, planned) {
+							t.Fatalf("the files are\n%v, want\n%v, after:\n%s", there, planned, strings.Join(done, "\n"))
+						}
+						assertFileOrigins(t, f, want)
+						if t.Failed() {
+							t.Fatalf("after:\n%s", strings.Join(done, "\n"))
+						}
 					}
-					assertFileOrigins(t, f, want)
-					if t.Failed() {
-						t.Fatalf("%d in a command, after:\n%s", together, strings.Join(steps[:end], "\n"))
-					}
-				}
+				})
 			}
 		})
 	}
 }
 
-func runOriginCommand(t *testing.T, f *programtest.Fixture, source string) {
+// sequenceFixture is originFixture. One that records changes can also be told to
+// fail after each change it makes.
+func sequenceFixture(t *testing.T, records bool) (*programtest.Fixture, func(bool)) {
+	t.Helper()
+	if !records {
+		return originFixture(t), func(bool) {}
+	}
+	gittestsetup.Enable()
+	f, journal, _, _ := composedMutationEntry(t)
+	fillOriginFixture(t, f)
+	late := false
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		scratch := tc.Host.SessionScratchDir
+		configure(tc)
+		tc.Host.SessionScratchDir = scratch
+		if late {
+			tc.Source.SourceMutations = unsettledEffects{journal}
+		}
+	}
+	return f, func(fail bool) { late = fail }
+}
+
+func runOriginCommand(t *testing.T, f *programtest.Fixture, source string, fails bool) {
 	t.Helper()
 	raw, err := f.Call(t, t.Context(), source)
+	if fails && err != nil {
+		return
+	}
 	testutil.FailErr(t, "run "+source, err)
-	if out := decodeProgramOutcome(t, raw); out.Status != 0 {
+	if out := settledProgramOutcome(t, f, raw); (out.Status != 0) != fails {
 		t.Fatalf("%s: status %d, stderr %q", source, out.Status, out.Stderr)
 	}
 }
@@ -132,37 +174,53 @@ func (m *originModel) origins() map[string]string {
 	return named
 }
 
-// next makes one change that is possible now, and returns its command.
-func (m *originModel) next() string {
+// originStep is a command. One that can fail late makes a single change, and in
+// the project, where changes are recorded.
+type originStep struct {
+	command     string
+	canFailLate bool
+}
+
+// next makes one change that is possible now, or one that is refused, and
+// returns its command.
+func (m *originModel) next() originStep {
 	if unpack := m.unpack; unpack != nil {
 		m.unpack = nil
-		return unpack()
+		return originStep{command: unpack()}
 	}
 	for {
-		var command string
-		switch m.rng.IntN(12) {
+		var step originStep
+		switch m.rng.IntN(14) {
 		case 0, 1, 2:
-			command = m.write()
+			step = m.write()
 		case 3, 4:
-			command = m.copyOrMoveFile()
+			step = m.copyOrMoveFile()
 		case 5:
-			command = m.remove()
+			step.command = m.remove()
 		case 6, 7:
-			command = m.copyOrMoveFolder()
+			step = m.copyOrMoveFolder()
 		case 8:
-			command = m.add()
-		case 9, 10:
-			command = m.pack()
+			step.command = m.add()
+		case 9:
+			step.command = m.restore()
+		case 10:
+			step.command = m.refill()
+		case 11, 12:
+			step = m.pack()
 		default:
-			command = m.restore()
+			step.command = m.refuse()
 		}
-		if command != "" {
-			return command
+		if step.command != "" {
+			return step
 		}
 	}
 }
 
-func (m *originModel) write() string {
+func inProject(places ...string) bool {
+	return !slices.ContainsFunc(places, func(place string) bool { return strings.HasPrefix(place, "@scratch") })
+}
+
+func (m *originModel) write() originStep {
 	target, there := m.target()
 	command := "echo local"
 	var sources []string
@@ -175,7 +233,7 @@ func (m *originModel) write() string {
 		command = "{ cat " + originWord(sources[0]) + "; cat " + originWord(sources[1]) + "; }"
 	}
 	if slices.Contains(sources, target) {
-		return ""
+		return originStep{}
 	}
 	var from contentOrigins
 	for _, source := range sources {
@@ -189,10 +247,10 @@ func (m *originModel) write() string {
 		}
 	}
 	m.files[target] = from
-	return command + redirect + originWord(target)
+	return originStep{command + redirect + originWord(target), inProject(target)}
 }
 
-func (m *originModel) copyOrMoveFile() string {
+func (m *originModel) copyOrMoveFile() originStep {
 	source := m.pickFile()
 	target, _ := m.target()
 	place := target
@@ -201,29 +259,27 @@ func (m *originModel) copyOrMoveFile() string {
 		target = path.Join(place, path.Base(source))
 	}
 	if source == target || m.folders[target] {
-		return ""
+		return originStep{}
 	}
 	m.files[target] = m.files[source]
+	command := "cp "
 	if m.rng.IntN(2) == 0 {
-		return "cp " + originWord(source) + " " + originWord(place)
+		command = "mv "
+		delete(m.files, source)
 	}
-	delete(m.files, source)
-	return "mv " + originWord(source) + " " + originWord(place)
+	return originStep{command + originWord(source) + " " + originWord(place), inProject(source, target)}
 }
 
 // remove leaves some files to go on with.
 func (m *originModel) remove() string {
-	const enough = 4
-	if folder := m.pickInnerFolder(); folder != "" && m.rng.IntN(2) == 0 {
-		left := maps.Clone(m.files)
-		maps.DeleteFunc(left, func(file string, _ contentOrigins) bool { return strings.HasPrefix(file, folder+"/") })
-		if len(left) < enough {
+	if m.rng.IntN(2) == 0 {
+		folder := m.pickInnerFolder()
+		if !m.takeAway(folder) {
 			return ""
 		}
-		m.transfer(folder, "", true)
 		return "rm -r " + originWord(folder)
 	}
-	if len(m.files) <= enough {
+	if len(m.files) <= enoughFiles {
 		return ""
 	}
 	file := m.pickFile()
@@ -231,15 +287,64 @@ func (m *originModel) remove() string {
 	return "rm " + originWord(file)
 }
 
-func (m *originModel) copyOrMoveFolder() string {
+const enoughFiles = 4
+
+// takeAway removes a folder with everything in it, unless too few files would be left.
+func (m *originModel) takeAway(folder string) bool {
+	left := maps.Clone(m.files)
+	maps.DeleteFunc(left, func(file string, _ contentOrigins) bool { return strings.HasPrefix(file, folder+"/") })
+	if folder == "" || len(left) < enoughFiles {
+		return false
+	}
+	m.transfer(folder, "", true)
+	return true
+}
+
+// refill removes a folder and makes it again with another file in it.
+func (m *originModel) refill() string {
+	folder := m.pickInnerFolder()
+	if !m.takeAway(folder) {
+		return ""
+	}
+	source := m.pickFile()
+	m.folders[folder] = true
+	m.files[path.Join(folder, path.Base(source))] = m.files[source]
+	word := originWord(folder)
+	return "rm -r " + word + "; mkdir " + word + "; cp " + originWord(source) + " " + word
+}
+
+// refuse asks for what cannot be done.
+func (m *originModel) refuse() string {
+	file, folder := originWord(m.pickFile()), m.pickInnerFolder()
+	target, _ := m.target()
+	switch m.rng.IntN(6) {
+	case 0:
+		return "! cp absent " + originWord(target)
+	case 1:
+		return "! mv absent " + originWord(target)
+	case 2:
+		return "! mv " + originWord(m.pickFile()) + " " + file + "/inside"
+	case 3:
+		return "! rm absent"
+	}
+	if folder == "" {
+		return ""
+	}
+	if m.rng.IntN(2) == 0 {
+		return "! rm " + originWord(folder)
+	}
+	return "! mv " + originWord(folder) + " " + originWord(path.Join(folder, m.name()))
+}
+
+func (m *originModel) copyOrMoveFolder() originStep {
 	folder, place := m.pickInnerFolder(), m.pick(m.folders)
 	if folder == "" {
 		place = path.Join(place, m.name())
 		m.folders[place] = true
-		return "mkdir " + originWord(place)
+		return originStep{"mkdir " + originWord(place), inProject(place)}
 	}
 	if place == folder || strings.HasPrefix(place, folder+"/") {
-		return ""
+		return originStep{}
 	}
 	target := path.Join(place, path.Base(folder))
 	if _, file := m.files[target]; file || m.folders[target] || m.rng.IntN(2) == 0 {
@@ -249,9 +354,9 @@ func (m *originModel) copyOrMoveFolder() string {
 	moved := m.rng.IntN(3) > 0
 	m.transfer(folder, target, moved)
 	if moved {
-		return "mv " + originWord(folder) + " " + originWord(place)
+		return originStep{"mv " + originWord(folder) + " " + originWord(place), inProject(folder, target)}
 	}
-	return "cp -r " + originWord(folder) + " " + originWord(place)
+	return originStep{command: "cp -r " + originWord(folder) + " " + originWord(place)}
 }
 
 // transfer brings a folder to another place, or nowhere.
@@ -280,15 +385,15 @@ func (m *originModel) transfer(from, to string, leave bool) {
 
 // pack leaves an archive for the next change to unpack. An archive does not say
 // which of its files came from where.
-func (m *originModel) pack() string {
+func (m *originModel) pack() originStep {
 	files := slices.DeleteFunc(slices.Sorted(maps.Keys(m.files)), func(file string) bool { return strings.HasPrefix(file, "@") })
 	if len(files) == 0 {
-		return ""
+		return originStep{}
 	}
 	first, second := files[m.rng.IntN(len(files))], files[m.rng.IntN(len(files))]
 	kind := m.rng.IntN(3)
 	if kind == 0 {
-		return m.compress(first)
+		return originStep{command: m.compress(first)}
 	}
 	members := slices.Compact([]string{first, second})
 	create, extract, into, suffix := "tar cf ", "tar xf ", " -C ", ".tar"
@@ -304,7 +409,7 @@ func (m *originModel) pack() string {
 		}
 		return extract + originWord(archive) + into + originWord(place)
 	}
-	return create + originWord(archive) + " " + strings.Join(members, " ")
+	return originStep{create + originWord(archive) + " " + strings.Join(members, " "), inProject(archive)}
 }
 
 func (m *originModel) compress(file string) string {

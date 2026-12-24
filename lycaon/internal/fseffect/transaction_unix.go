@@ -485,10 +485,10 @@ func relocateEntry(source, destination Location, replace bool, expected string) 
 		return err
 	}
 	if err := fsyncFD(from.fd); err != nil {
-		return err
+		return WithOutcome(Made, err)
 	}
 	if from.fd != to.fd {
-		return fsyncFD(to.fd)
+		return WithOutcome(Made, fsyncFD(to.fd))
 	}
 	return nil
 }

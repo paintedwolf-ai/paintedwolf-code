@@ -23,7 +23,7 @@ const (
 	FileWritten FileChangeKind = iota // Path holds the content of From alone
 	FileJoined                        // Path holds, or may hold, the content of From beside its own
 	FileMoved                         // From is at Path now, with everything in it
-	FileRemoved                       // Path was removed, perhaps only in part
+	FileRemoved                       // Path was removed, with everything in it
 )
 
 type fileChangeObserverKey struct{}

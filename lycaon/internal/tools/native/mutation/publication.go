@@ -310,6 +310,7 @@ func (s *fileStage) Publish(ctx context.Context) (commandprogram.OutputPublished
 		if result.AcceptedRevision > 0 {
 			published.AcceptedRevision = strconv.FormatInt(result.AcceptedRevision, 10)
 		}
+		published.Appended = appendBytes && (err == nil || published != commandprogram.OutputPublished{})
 		return published, err
 	})
 	return published, redirectError(s.operator, s.field, err)

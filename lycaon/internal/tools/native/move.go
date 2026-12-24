@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -178,28 +179,25 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
-		moved := evidence.FileChange{Kind: evidence.FileMoved, Path: dstResolved.Abs, From: []string{srcResolved.Abs}, Folder: srcInfo.IsDir()}
-		err = renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy)
+		done, err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy)
+		change := evidence.FileChange{Path: dstResolved.Abs, From: []string{srcResolved.Abs}, Folder: srcInfo.IsDir()}
+		switch {
+		case done.moved == fseffect.Made:
+			change.Kind = evidence.FileMoved
+			recordOrigins(change)
+		case done.moved == fseffect.PerhapsMade:
+			change.Kind = evidence.FileJoined
+			recordOrigins(change)
+		case done.displaced == fseffect.Made:
+			recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: dstResolved.Abs, Folder: srcInfo.IsDir()})
+		}
 		if err != nil {
-			// What stood at the destination may be gone although nothing took its place.
-			if !movedAway(srcResolved.Abs, dstResolved.Abs) {
-				moved = evidence.FileChange{Kind: evidence.FileRemoved, Path: dstResolved.Abs, Folder: true}
-			}
-			recordOrigins(moved)
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
-		recordOrigins(moved)
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}
 	return result, nil
-}
-
-// movedAway reports whether a rename that failed later had put the entry in place.
-func movedAway(from, to string) bool {
-	_, fromErr := os.Lstat(from)
-	_, toErr := os.Lstat(to)
-	return os.IsNotExist(fromErr) && toErr == nil
 }
 
 // moveSource resolves a file source, or with directories a directory entry

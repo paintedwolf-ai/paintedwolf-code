@@ -135,7 +135,11 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 		}
 		return fmt.Errorf("delete %s: %w", path, err)
 	}
-	defer recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: resolved.Abs, Folder: info.IsDir()})
+	recordRemoval := func(err error) {
+		if fseffect.OutcomeOf(err) == fseffect.Made {
+			recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: resolved.Abs, Folder: info.IsDir()})
+		}
+	}
 	if info.IsDir() {
 		if in.FilesOnly {
 			return &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
@@ -160,7 +164,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 			} else if resolved.ScopeRel != "" {
 				displayPath = filepath.ToSlash(resolved.ScopeRel)
 			}
-			if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
+			err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
 				if len(summary.policyTargets) == 0 {
 					return nil, nil
 				}
@@ -173,7 +177,9 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 					reviewed = append(reviewed, item)
 				}
 				return reviewed, nil
-			}); err != nil {
+			})
+			recordRemoval(err)
+			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
 			}
 			result.Deleted = append(result.Deleted, summary.deleted...)
@@ -183,7 +189,9 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, tctx tools.
 		}
 	}
 	removed := removedText(ctx, tctx, resolved, info)
-	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory); err != nil {
+	err = removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory)
+	recordRemoval(err)
+	if err != nil {
 		return fmt.Errorf("delete %s: %w", relSlash, err)
 	}
 	if removed != nil {

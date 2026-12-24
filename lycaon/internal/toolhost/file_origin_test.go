@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package toolhost
 
 import (
@@ -34,6 +36,13 @@ func originFixture(t *testing.T) *programtest.Fixture {
 	t.Helper()
 	gittestsetup.Enable()
 	f := newComposedProgramFixture(t)
+	attachDurableRoot(t, f)
+	fillOriginFixture(t, f)
+	return f
+}
+
+func fillOriginFixture(t *testing.T, f *programtest.Fixture) {
+	t.Helper()
 	for _, dir := range []string{"sub", "shelf", "repo"} {
 		testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(f.Dir, dir), 0o700))
 	}
@@ -43,7 +52,6 @@ func originFixture(t *testing.T) *programtest.Fixture {
 	recordOrigin(t, f, "page.txt", pageURL, false)
 	recordOrigin(t, f, "other.txt", otherURL, false)
 	recordOrigin(t, f, "repo", repoURL, true)
-	return f
 }
 
 // recordOrigin leaves what an earlier download, or for a folder a clone, recorded.
@@ -152,35 +160,21 @@ func TestAMoveThatOnlyCopiedLeavesBothOrigins(t *testing.T) {
 	assertFileOrigins(t, f, map[string]string{"locked/page.txt": pageURL, "@scratch/moved.txt": pageURL})
 }
 
-// What stays when an operation stops half-way keeps its origin, and only what
-// is gone or arrived changes.
-func TestAFolderOperationThatStopsLeavesTheRightOrigins(t *testing.T) {
-	const local = ""
-	for source, want := range map[string]map[string]string{
-		`rm -r repo`:      {"repo/keep/page.txt": pageURL, "repo/keep/new.txt": repoURL},
-		`cp -r repo twin`: {"repo/code.txt": repoURL, "repo/keep/page.txt": pageURL, "twin/code.txt": repoURL, "twin/local.txt": local},
-	} {
-		t.Run(source, func(t *testing.T) {
-			f := originFixture(t)
-			raw, err := f.Call(t, t.Context(), `mkdir repo/keep; cp page.txt repo/keep; cp local.txt repo`)
-			testutil.FailErr(t, "fill the folder", err)
-			if out := decodeProgramOutcome(t, raw); out.Status != 0 {
-				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
-			}
-			keep := filepath.Join(f.Dir, "repo", "keep")
-			unreadable := filepath.Join(f.Dir, "repo", "z.txt")
-			testutil.FailErr(t, "write an unreadable file", os.WriteFile(unreadable, nil, 0))
-			testutil.FailErr(t, "lock the folder", os.Chmod(keep, 0o500))
-			t.Cleanup(func() { _ = os.Chmod(keep, 0o700) })
-			raw, err = f.Call(t, t.Context(), source)
-			if err == nil && decodeProgramOutcome(t, raw).Status == 0 {
-				t.Fatal("the operation did not stop")
-			}
-			_, err = os.Stat(filepath.Join(keep, "page.txt"))
-			testutil.FailErr(t, "find the file that stays", err)
-			assertFileOrigins(t, f, want)
-		})
+// What a copy brought before it stopped has its origin, and what it did not
+// touch keeps one.
+func TestACopyThatStopsLeavesTheRightOrigins(t *testing.T) {
+	f := originFixture(t)
+	runOriginCommand(t, f, `mkdir repo/keep; cp page.txt repo/keep; cp local.txt repo`, false)
+	testutil.FailErr(t, "write an unreadable file", os.WriteFile(filepath.Join(f.Dir, "repo", "closed.txt"), nil, 0))
+	runOriginCommand(t, f, `cp -r repo twin`, true)
+	want := map[string]string{"repo/code.txt": repoURL, "repo/local.txt": "", "repo/keep/page.txt": pageURL}
+	for path, origin := range maps.Clone(want) {
+		copied := "twin" + strings.TrimPrefix(path, "repo")
+		if _, err := os.Stat(filepath.Join(f.Dir, copied)); err == nil {
+			want[copied] = origin
+		}
 	}
+	assertFileOrigins(t, f, want)
 }
 
 // A move reads nothing of what a folder holds, so neither its size nor a part
@@ -301,7 +295,7 @@ func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
 				testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("words of "+name+"\n"), 0o600))
 			}
 			recordOrigin(t, f, "page.txt", pageURL, false)
-			raw, err := f.Call(t, t.Context(), `cp page.txt old.txt; tar cf old.tar old.txt; zip -q old.zip old.txt; rm old.txt`)
+			raw, err := f.Call(t, t.Context(), `cp page.txt old.txt; tar cf old.tar old.txt; zip -q old.zip old.txt; rm old.txt; mkdir out`)
 			testutil.FailErr(t, "make the archives", err)
 			if out := settledProgramOutcome(t, f, raw); out.Status != 0 {
 				t.Fatalf("status %d, stderr %q", out.Status, out.Stderr)
@@ -318,6 +312,29 @@ func TestAFileThatIsThereHasItsOriginWhenTheOperationFails(t *testing.T) {
 			assertFileOrigins(t, f, want)
 		})
 	}
+}
+
+// A move that is not approved has moved nothing, also when somebody else takes
+// its source away meanwhile.
+func TestARefusedMoveChangesNoOrigin(t *testing.T) {
+	f, _, _, _ := composedMutationEntry(t)
+	fillOriginFixture(t, f)
+	source := filepath.Join(f.Dir, "page.txt")
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
+			return errors.Join(errors.New("not approved"), os.Remove(source))
+		}
+	}
+	raw, err := f.Call(t, t.Context(), `mv page.txt local.txt`)
+	if err == nil && settledProgramOutcome(t, f, raw).Status == 0 {
+		t.Fatal("the move was not refused")
+	}
+	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the move was not reviewed: %v", err)
+	}
+	assertFileOrigins(t, f, map[string]string{"local.txt": ""})
 }
 
 type stoppedPublication struct{ command.ProgramProvenance }

@@ -482,9 +482,9 @@ func Remove(req RemoveRequest) error {
 		return err
 	}
 	if err := windows.CloseHandle(handle); err != nil {
-		return err
+		return WithOutcome(PerhapsMade, err)
 	}
-	return windows.FlushFileBuffers(parent.handle)
+	return WithOutcome(Made, windows.FlushFileBuffers(parent.handle))
 }
 
 // Rename moves a target through held source and destination parent handles.
@@ -549,9 +549,9 @@ func relocateEntry(source, destination Location, replace bool, expected string) 
 		return err
 	}
 	if err := windows.FlushFileBuffers(from.handle); err != nil {
-		return err
+		return WithOutcome(Made, err)
 	}
-	return windows.FlushFileBuffers(to.handle)
+	return WithOutcome(Made, windows.FlushFileBuffers(to.handle))
 }
 
 // UpdateMode applies a guarded permission transition without reparse traversal.
