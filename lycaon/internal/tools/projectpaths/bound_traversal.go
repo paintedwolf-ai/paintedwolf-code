@@ -36,7 +36,9 @@ func bindOpenDirectory(p BoundPath, root *fseffect.ReadRoot, ownsRoot bool, file
 	if !info.IsDir() {
 		return fail(&fs.PathError{Op: "readdir", Path: p.Resolved.DisplayPath, Err: errors.New("not a directory")})
 	}
-	p.reads.Listing(actual)
+	if err := p.reads.Listing(actual); err != nil {
+		return fail(err)
+	}
 	return &BoundDir{dir: p, root: root, ownsRoot: ownsRoot, file: file, physical: actual}, nil
 }
 

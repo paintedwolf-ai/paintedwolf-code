@@ -41,7 +41,9 @@ func (p BoundPath) OpenWithRoot(shared *fseffect.ReadRoot) (*os.File, error) {
 	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
 		return nil, PathOperationError(p.Resolved.DisplayPath, &os.PathError{Op: "open", Path: p.Resolved.DisplayPath, Err: os.ErrNotExist})
 	}
-	p.reads.Entry(p.Resolved.Abs)
+	if err := p.reads.Entry(p.Resolved.Abs); err != nil {
+		return nil, PathOperationError(p.Resolved.DisplayPath, err)
+	}
 	root := shared
 	ownsRoot := false
 	if root != nil {
@@ -81,7 +83,10 @@ func (p BoundPath) OpenWithRoot(shared *fseffect.ReadRoot) (*os.File, error) {
 	if p.reads != nil {
 		// The reader of an opened folder can list it.
 		if info, err := file.Stat(); err != nil || info.IsDir() {
-			p.reads.Listing(p.Resolved.Abs)
+			if err := p.reads.Listing(p.Resolved.Abs); err != nil {
+				_ = file.Close()
+				return nil, PathOperationError(p.Resolved.DisplayPath, err)
+			}
 		}
 	}
 	return file, nil

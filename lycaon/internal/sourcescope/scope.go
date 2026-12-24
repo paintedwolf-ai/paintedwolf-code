@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -39,6 +40,8 @@ type Scope struct {
 	boundaries   []string
 	identity     string
 	reads        pathreads.Observer
+	// refused is what the observer said of an ignore file; it needs mu.
+	refused error
 	omitted      map[string]struct{}
 	rootBoundary string
 	// controlPlane is set when the root meets the engine's own state.
@@ -122,7 +125,9 @@ func (s *Scope) Err() error {
 	if s == nil {
 		return nil
 	}
-	return s.unavailable
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return errors.Join(s.unavailable, s.refused)
 }
 
 // Identity covers admission options; ignore-file changes are tracked by the source watcher.
@@ -265,7 +270,11 @@ func (s *Scope) ownLocked(relDir string) []gitignore.Pattern {
 	if patterns, ok := s.own.Load(relDir); ok {
 		return patterns
 	}
-	patterns := directoryPatterns(s.root, relDir, s.reads)
+	patterns, err := directoryPatterns(s.root, relDir, s.reads)
+	if err != nil {
+		s.refused = err
+		return nil
+	}
 	s.own.Store(relDir, patterns)
 	return patterns
 }

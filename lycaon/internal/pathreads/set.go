@@ -29,8 +29,8 @@ type Set struct {
 	unknown bool
 }
 
-// Add records one read. It is an observer.
-func (s *Set) Add(kind Kind, path string) {
+// Add records one read. It is an observer that refuses nothing.
+func (s *Set) Add(kind Kind, path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.entries == nil {
@@ -38,7 +38,7 @@ func (s *Set) Add(kind Kind, path string) {
 	}
 	if kind == Unknown || !filepath.IsAbs(path) {
 		s.unknown = true
-		return
+		return nil
 	}
 	path = filepath.Clean(path)
 	if kind == Listing {
@@ -48,11 +48,11 @@ func (s *Set) Add(kind Kind, path string) {
 	}
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		if _, known := s.above[dir]; known {
-			return
+			return nil
 		}
 		s.above[dir] = struct{}{}
 		if dir == filepath.Dir(dir) {
-			return
+			return nil
 		}
 	}
 }

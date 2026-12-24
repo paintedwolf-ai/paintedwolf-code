@@ -16,10 +16,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 )
@@ -95,16 +95,12 @@ func (w *walk) gap(count int64) []recordrelations.Incomplete {
 }
 
 // follow announces rel and reports whether it exists.
-func (w *walk) follow(rel string) (bool, error) {
-	err := recordrelations.Follow(w.ctx, filepath.Join(w.cfg.RootDir, filepath.FromSlash(rel)))
-	if missing(err) {
+func (w *walk) follow(kind pathreads.Kind, rel string) (bool, error) {
+	err := pathreads.From(w.ctx).Exact(kind, filepath.Join(w.cfg.RootDir, filepath.FromSlash(rel)))
+	if pathreads.Missing(err) {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-func missing(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // named reads one path. The folders above it are followed too, because moving
@@ -121,7 +117,7 @@ func (w *walk) named(rel string) error {
 			end = len(rel)
 		}
 		part := rel[:end]
-		exists, err := w.follow(part)
+		exists, err := w.follow(pathreads.Entry, part)
 		if err != nil {
 			return err
 		}
@@ -132,10 +128,10 @@ func (w *walk) named(rel string) error {
 			}
 		}
 		// Only the folder tells about a new name and about a replaced link.
-		if _, err := w.follow(path.Dir(part)); err != nil {
+		if _, err := w.follow(pathreads.Listing, path.Dir(part)); err != nil {
 			return err
 		}
-		if exists, err = w.follow(part); err != nil {
+		if exists, err = w.follow(pathreads.Entry, part); err != nil {
 			return err
 		}
 		if !exists {
@@ -143,7 +139,7 @@ func (w *walk) named(rel string) error {
 		}
 	}
 	st, err := w.root.Stat(filepath.FromSlash(rel), false, nil)
-	if missing(err) {
+	if pathreads.Missing(err) {
 		return nil
 	}
 	if err != nil {
@@ -160,11 +156,11 @@ func (w *walk) folder(rel string) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	if exists, err := w.follow(rel); err != nil || !exists {
+	if exists, err := w.follow(pathreads.Listing, rel); err != nil || !exists {
 		return err
 	}
 	entries, err := w.list(rel)
-	if missing(err) {
+	if pathreads.Missing(err) {
 		return nil
 	}
 	if errors.Is(err, ErrWorkBudget) {
@@ -242,12 +238,12 @@ func (w *walk) add(rel string, mode fs.FileMode) error {
 		return nil
 	}
 	if mode&fs.ModeSymlink == 0 {
-		if exists, err := w.follow(rel); err != nil || !exists {
+		if exists, err := w.follow(pathreads.Entry, rel); err != nil || !exists {
 			return err
 		}
 	}
 	st, err := w.root.Stat(filepath.FromSlash(rel), false, nil)
-	if missing(err) {
+	if pathreads.Missing(err) {
 		return nil
 	}
 	if err != nil {

@@ -149,7 +149,8 @@ var agentDoors = []invariants.Invariant{{
 				}
 			}, rawFilesystemTargets...)
 		}
-	},}, {
+	},
+}, {
 	// A run of a read-only command is repeated when something it read changes.
 	// Paths bound by ProgramPaths report their reads; a direct open does not.
 	Name:    "read-only-commands-read-through-bound-paths",

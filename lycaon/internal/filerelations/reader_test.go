@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filerelations"
+	"github.com/lycaon/lycaon/internal/pathreads"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -134,7 +135,7 @@ func TestReadsAnnouncePathsFirst(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, test.before, "x")
 		var followed []string
-		ctx := recordrelations.WithFollower(t.Context(), func(path string) error {
+		ctx := pathreads.WithObserver(t.Context(), func(_ pathreads.Kind, path string) error {
 			if _, err := os.Stat(path); err != nil {
 				return err
 			}
@@ -165,7 +166,7 @@ func TestFollowerRefusalEndsTheRead(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.txt", "x")
 	refused := errors.New("too many")
-	ctx := recordrelations.WithFollower(t.Context(), func(string) error { return refused })
+	ctx := pathreads.WithObserver(t.Context(), func(pathreads.Kind, string) error { return refused })
 	for _, req := range []recordrelations.Request{{}, {Equal: map[string]any{"path": "a.txt"}}} {
 		if _, _, err := bind(dir, everything).ObservedFiles(ctx, req); !errors.Is(err, refused) {
 			t.Errorf("read went on without following: %v", err)

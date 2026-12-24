@@ -2,20 +2,23 @@ package pathreads
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
+// Observer sees each path before it is read. An error other than a missing
+// path refuses the read. Nil sees nothing. Several goroutines may call one.
+type Observer func(Kind, string) error
+
 type observerKey struct{}
 
-// WithObserver lets observe see each path before a program reads it. Several
-// goroutines may call it at once.
-func WithObserver(ctx context.Context, observe func(Kind, string)) context.Context {
-	return context.WithValue(ctx, observerKey{}, Observer(observe))
+// WithObserver lets observe see every path read under ctx.
+func WithObserver(ctx context.Context, observe Observer) context.Context {
+	return context.WithValue(ctx, observerKey{}, observe)
 }
-
-// Observer sees the paths a program reads. Nil sees nothing.
-type Observer func(Kind, string)
 
 // From returns the observer of ctx, or nil.
 func From(ctx context.Context) Observer {
@@ -23,29 +26,53 @@ func From(ctx context.Context) Observer {
 	return observe
 }
 
-// Entry reports the file or folder an absolute path names, whether or not it
-// exists, and every link that leads to it.
-func (o Observer) Entry(path string) { o.report(Entry, path) }
-
-// Listing reports the names in the folder an absolute path names, and every
-// link that leads to it.
-func (o Observer) Listing(path string) { o.report(Listing, path) }
-
-// Child reports one entry of a folder by the folder's physical address.
-func (o Observer) Child(path string) {
-	if o != nil {
-		o(Entry, path)
+// Exact reports a path without looking for links on the way to it. What the
+// observer says of a missing path is returned too, so that a reader can tell
+// whether the path is followed.
+func (o Observer) Exact(kind Kind, path string) error {
+	if o == nil {
+		return nil
 	}
+	return o(kind, path)
 }
 
-func (o Observer) report(kind Kind, path string) {
+// Entry reports the file or folder an absolute path names, whether or not it
+// exists, and every link that leads to it. It returns only a refusal.
+func (o Observer) Entry(path string) error { return o.report(Entry, path) }
+
+// Listing reports the names in the folder an absolute path names, and every
+// link that leads to it. It returns only a refusal.
+func (o Observer) Listing(path string) error { return o.report(Listing, path) }
+
+// Child reports one entry of a folder by the folder's physical address. It
+// returns only a refusal.
+func (o Observer) Child(path string) error { return refusal(o.Exact(Entry, path)) }
+
+func (o Observer) report(kind Kind, path string) error {
 	if o == nil {
-		return
+		return nil
 	}
-	target, err := fspath.FollowLinks(path, func(link string) { o(Entry, link) })
+	var refused error
+	target, err := fspath.FollowLinks(path, func(link string) {
+		refused = errors.Join(refused, refusal(o(Entry, link)))
+	})
+	if refused != nil {
+		return refused
+	}
 	if err != nil {
-		o(Unknown, path)
-		return
+		return refusal(o(Unknown, path))
 	}
-	o(kind, target)
+	return refusal(o(kind, target))
+}
+
+// Missing reports whether err says only that a path does not exist.
+func Missing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+func refusal(err error) error {
+	if Missing(err) {
+		return nil
+	}
+	return err
 }

@@ -262,7 +262,9 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	}
 	if err != nil {
 		// The refusal is part of the result, and another file there can lift it.
-		pathreads.From(ctx).Entry(modelPath)
+		if refused := pathreads.From(ctx).Entry(modelPath); refused != nil {
+			return BoundPath{}, refused
+		}
 		if inCommand {
 			err = markCommandAddressReject(err)
 		}
@@ -301,7 +303,9 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 	}
 	bound := BoundPath{Resolved: resolved, rootIdentity: identity, rootInfo: rootInfo, exactRelative: relative}
 	if !write {
-		pathreads.From(ctx).Entry(resolved.Abs)
+		if err := pathreads.From(ctx).Entry(resolved.Abs); err != nil {
+			return BoundPath{}, err
+		}
 	}
 	return p.bindAuthority(ctx, bound, write), nil
 }

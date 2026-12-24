@@ -175,8 +175,10 @@ func (s *selection) admit(e entry) (bool, error) {
 	if !s.rg {
 		return true, nil
 	}
-	if s.unrestricted == 0 && !s.noIgnore && !s.ignores.admit(e) {
-		return false, nil
+	if s.unrestricted == 0 && !s.noIgnore {
+		if admitted, err := s.ignores.admit(e); err != nil || !admitted {
+			return false, err
+		}
 	}
 	return s.rgGlobsAdmit(e), nil
 }
@@ -234,17 +236,17 @@ func newIgnoreScopes(ctx context.Context) ignoreScopes {
 	return ignoreScopes{reads: pathreads.From(ctx), byRoot: map[string]*sourcescope.Scope{}}
 }
 
-func (s ignoreScopes) admit(e entry) bool {
+func (s ignoreScopes) admit(e entry) (bool, error) {
 	root := e.bound.Resolved.Root.Path
 	if root == "" || e.bound.Resolved.External {
-		return true
+		return true, nil
 	}
 	scope, ok := s.byRoot[root]
 	if !ok {
 		scope = sourcescope.New(root, sourcescope.Options{Plane: sourcescope.Plane{IgnoreFiles: true}, Reads: s.reads})
 		s.byRoot[root] = scope
 	}
-	return scope.AdmitPath(e.bound.Resolved.ScopeRel, e.dir())
+	return scope.AdmitPath(e.bound.Resolved.ScopeRel, e.dir()), scope.Err()
 }
 
 func trailingNames(operand string) []string {

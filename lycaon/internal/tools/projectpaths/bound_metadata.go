@@ -130,7 +130,9 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 	}
 	child := d.dir.Child(name)
 	// A search may skip an entry for what an index says it holds.
-	d.dir.reads.Child(d.physical + string(filepath.Separator) + name)
+	if err := d.dir.reads.Child(d.physical + string(filepath.Separator) + name); err != nil {
+		return child, PathOperationError(child.Resolved.DisplayPath, err)
+	}
 	if !d.VisibleChild(name) {
 		return child, PathOperationError(child.Resolved.DisplayPath, fs.ErrNotExist)
 	}
@@ -189,7 +191,9 @@ func (d *BoundDir) BindChild(name string) (BoundPath, error) {
 	}
 	child := d.dir.Child(name)
 	// A search may skip an entry for what an index says it holds.
-	d.dir.reads.Child(d.physical + string(filepath.Separator) + name)
+	if err := d.dir.reads.Child(d.physical + string(filepath.Separator) + name); err != nil {
+		return child, PathOperationError(child.Resolved.DisplayPath, err)
+	}
 	if !d.VisibleChild(name) {
 		return child, PathOperationError(child.Resolved.DisplayPath, fs.ErrNotExist)
 	}
@@ -207,7 +211,9 @@ func (d *BoundDir) StatBoundChild(child BoundPath, name string) (fseffect.EntryS
 
 // StatChildFollowed resolves a symlink child's target through the held root.
 func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error) {
-	child.reads.Entry(child.Resolved.Abs)
+	if err := child.reads.Entry(child.Resolved.Abs); err != nil {
+		return fseffect.EntryStat{}, PathOperationError(child.Resolved.DisplayPath, err)
+	}
 	st, err := d.root.Stat(child.exactRelative, true, child.admitRead)
 	if err != nil {
 		return fseffect.EntryStat{}, PathOperationError(child.Resolved.DisplayPath, err)

@@ -1,12 +1,16 @@
 package pathreads
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
 
 func TestSetRecognizesWhatCanChangeAResult(t *testing.T) {
 	var s Set
-	s.Add(Entry, "/p/src/a.go")
-	s.Add(Entry, "/p/missing/config")
-	s.Add(Listing, "/p/docs")
+	for path, kind := range map[string]Kind{"/p/src/a.go": Entry, "/p/missing/config": Entry, "/p/docs": Listing} {
+		testutil.FailErr(t, "record "+path, s.Add(kind, path))
+	}
 	for path, want := range map[string]struct{ written, replaced bool }{
 		"/p/src/a.go":        {true, true},
 		"/p/src/b.go":        {false, false},
@@ -25,7 +29,7 @@ func TestSetRecognizesWhatCanChangeAResult(t *testing.T) {
 	if !s.Complete() {
 		t.Error("a set of known paths is not complete")
 	}
-	s.Add(Unknown, "")
+	testutil.FailErr(t, "record an unknown read", s.Add(Unknown, ""))
 	if s.Complete() {
 		t.Error("a set with an unknown read is complete")
 	}

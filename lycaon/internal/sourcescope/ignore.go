@@ -95,10 +95,10 @@ func parseIgnore(data []byte, domain []string) []gitignore.Pattern {
 	return out
 }
 
-func directoryPatterns(rootAbs, relDir string, reads pathreads.Observer) []gitignore.Pattern {
+func directoryPatterns(rootAbs, relDir string, reads pathreads.Observer) ([]gitignore.Pattern, error) {
 	root, err := os.OpenRoot(rootAbs)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer func() { _ = root.Close() }()
 	baseRel := ""
@@ -113,10 +113,12 @@ func directoryPatterns(rootAbs, relDir string, reads pathreads.Observer) []gitig
 		files = append([]string{repoLocalExclude}, files...)
 	}
 	for _, file := range files {
-		reads.Entry(filepath.Join(rootAbs, file))
+		if err := reads.Entry(filepath.Join(rootAbs, file)); err != nil {
+			return nil, err
+		}
 		out = append(out, ignorePatternsFromRoot(root, file, domain)...)
 	}
-	return out
+	return out, nil
 }
 
 // Deeper files and later patterns take precedence.
