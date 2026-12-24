@@ -91,8 +91,7 @@ type Facets struct {
 	Exhaustive bool `json:"exhaustive"`
 }
 
-// Receipt is the survey receipt the prompt loop reads to track fruitless
-// searching.
+// Receipt says what this lookup covered, for worker completion evidence.
 type Receipt struct {
 	Tool          string `json:"tool"`
 	PathsTouched  int    `json:"paths_touched"`

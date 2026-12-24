@@ -348,7 +348,7 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 }
 
 // TestOARCountersProducerToEvaluator exercises both host ledger CountersFacts
-// (4 distinct same-typed int siblings + string sibling) and live CounterStore
+// (3 distinct same-typed int siblings + string sibling) and live CounterStore
 // progression across consecutive occurrences through compiled OAR rules.
 func TestOARCountersProducerToEvaluator(t *testing.T) {
 	t.Parallel()
@@ -360,11 +360,10 @@ func TestOARCountersProducerToEvaluator(t *testing.T) {
 		rule := compileJSONRule(
 			t, loader, "HOST_COUNTERS_SIBLINGS",
 			oar.AnchorToolRejected,
-			`paintedwolf.repeated_rejection_code == "TOOL_LOOP" && paintedwolf.repeat_count == 2 && paintedwolf.fruitless_search_run == 3 && paintedwolf.code_reject_responses == 5 && paintedwolf.deferred_unactivated == 7`,
+			`paintedwolf.repeated_rejection_code == "TOOL_LOOP" && paintedwolf.repeat_count == 2 && paintedwolf.code_reject_responses == 5 && paintedwolf.deferred_unactivated == 7`,
 			[]string{
 				"paintedwolf.repeated_rejection_code",
 				"paintedwolf.repeat_count",
-				"paintedwolf.fruitless_search_run",
 				"paintedwolf.code_reject_responses",
 				"paintedwolf.deferred_unactivated",
 			},
@@ -375,7 +374,6 @@ func TestOARCountersProducerToEvaluator(t *testing.T) {
 		gc := oar.NewGuardContext()
 		gc.Counters.RepeatedRejectCode = "TOOL_LOOP"
 		gc.Counters.RepeatCount = 2
-		gc.Counters.FruitlessSearchRun = 3
 		gc.Counters.CodeRejectResponses = 5
 		gc.Counters.DeferredUnactivated = 7
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
@@ -384,12 +382,11 @@ func TestOARCountersProducerToEvaluator(t *testing.T) {
 			t.Fatalf("expected host counters rule to fire, got %+v", res.Decision)
 		}
 
-		// Swapping repeat_count <-> fruitless_search_run must not fire.
+		// Swapping repeat_count <-> code_reject_responses must not fire.
 		gcSwap := oar.NewGuardContext()
 		gcSwap.Counters.RepeatedRejectCode = "TOOL_LOOP"
-		gcSwap.Counters.RepeatCount = 3
-		gcSwap.Counters.FruitlessSearchRun = 2
-		gcSwap.Counters.CodeRejectResponses = 5
+		gcSwap.Counters.RepeatCount = 5
+		gcSwap.Counters.CodeRejectResponses = 2
 		gcSwap.Counters.DeferredUnactivated = 7
 		resSwap, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gcSwap)
 		contractcheck.FailErr(t, "evaluate swapped host counters", err)

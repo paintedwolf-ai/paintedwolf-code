@@ -111,7 +111,6 @@ func counterActivation(gc *GuardContext) map[string]any {
 		"same_call_run":         gc.Counters.SameCallRun,
 		"credential_decisions":  gc.Counters.CredentialDecisions,
 		"repeat_count":          gc.Counters.RepeatCount,
-		"fruitless_search_run":  gc.Counters.FruitlessSearchRun,
 		"code_reject_responses": gc.Counters.CodeRejectResponses,
 		"deferred_unactivated":  gc.Counters.DeferredUnactivated,
 	}

@@ -29,6 +29,7 @@ retired_codes:
   DELEGATE_DISPATCH_LEG_NOT_PENDING: {ui_visibility: benign, successors: [INSTRUCT_WORKER_CLOSED, INSTRUCT_WORKER_ASKING]}
   DELEGATE_DISPATCH_LEG_REQUIRED: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   DIFF_FILE_TOO_LARGE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.diff_file_too_large, version: 1}}
+  DOOM_LOOP_FRUITLESS_SEARCH: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.fruitless_search_run, version: 1}}
   EDIT_ARGS_CONFLICT: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   EDIT_TARGET_CHANGED_BY_OTHERS: {ui_visibility: benign, successors: [EDIT_OLD_STRING_NOT_FOUND]}
   FETCH_URL_DEST_DENIED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.fetch_url_dest_denied, version: 1}}

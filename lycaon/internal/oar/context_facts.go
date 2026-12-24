@@ -322,7 +322,6 @@ type CountersFacts struct {
 	// repeating, or empty.
 	RepeatedRejectCode  string
 	RepeatCount         int64
-	FruitlessSearchRun  int64
 	CodeRejectResponses int64
 	DeferredUnactivated int64
 }

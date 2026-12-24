@@ -14,11 +14,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// DoomLoopGuard tracks repetition and structured survey outcomes.
+// DoomLoopGuard tracks repetition.
 type DoomLoopGuard interface {
 	Check(ctx context.Context, sessionID, responseID, tool string, args map[string]any, offered bool, reads *tools.AgentReadBases) (allowed bool, count int, repeatedCode string, err error)
 	RecordAttempt(ctx context.Context, sessionID, responseID, tool string, args map[string]any, failure *api.InvocationFailure, mutated bool) error
-	RecordSearchOutcome(ctx context.Context, sessionID, tool string, args map[string]any, foundMaterial bool) (int, error)
 }
 
 func rootModelRequestSessionID(sess *api.Session, sessionID string) string {

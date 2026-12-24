@@ -43,22 +43,22 @@ func TestJudgeBatchByCompletedCallContracts(t *testing.T) {
 		toolRow("a5", "request_tools", api.ToolResultOutcomeCompleted),
 		toolRow("a5", "git_diff", api.ToolResultOutcomeCompleted),
 	}
-	if verdict, names, _ := judgeBatch(reg, history, "a1"); verdict != batchReadOnly || len(names) != 2 {
+	if verdict, names := judgeBatch(reg, history, "a1"); verdict != batchReadOnly || len(names) != 2 {
 		t.Fatalf("a1 = %v %v", verdict, names)
 	}
-	if verdict, _, _ := judgeBatch(reg, history, "a2"); verdict != batchActed {
+	if verdict, _ := judgeBatch(reg, history, "a2"); verdict != batchActed {
 		t.Fatal("an edit batch acted")
 	}
-	if verdict, _, _ := judgeBatch(reg, history, "a3"); verdict != batchActed {
+	if verdict, _ := judgeBatch(reg, history, "a3"); verdict != batchActed {
 		t.Fatal("a tool the registry cannot describe acted")
 	}
-	if verdict, _, _ := judgeBatch(reg, history, "a4"); verdict != batchNeutral {
+	if verdict, _ := judgeBatch(reg, history, "a4"); verdict != batchNeutral {
 		t.Fatal("bookkeeping alone is neutral")
 	}
-	if verdict, names, _ := judgeBatch(reg, history, "a5"); verdict != batchReadOnly || len(names) != 1 || names[0] != "git_diff" {
+	if verdict, names := judgeBatch(reg, history, "a5"); verdict != batchReadOnly || len(names) != 1 || names[0] != "git_diff" {
 		t.Fatalf("bookkeeping beside a read is a read: %v %v", verdict, names)
 	}
-	if verdict, _, _ := judgeBatch(reg, history, "a9"); verdict != batchNeutral {
+	if verdict, _ := judgeBatch(reg, history, "a9"); verdict != batchNeutral {
 		t.Fatal("a batch with no completed call is neutral")
 	}
 }
@@ -66,12 +66,12 @@ func TestJudgeBatchByCompletedCallContracts(t *testing.T) {
 func TestSurveyStreakFiresAtEachCapAndResetsOnAction(t *testing.T) {
 	st := &promptLoopTurnState{}
 	for i := 1; i < SurveyStreakBatches; i++ {
-		st.noteBatchLifecycle(batchReadOnly, []string{"git_diff"}, statusCursorInfo{})
+		st.noteBatchLifecycle(batchReadOnly, []string{"git_diff"})
 		if st.surveyStreakFires() {
 			t.Fatalf("fired after %d read-only batches", i)
 		}
 	}
-	st.noteBatchLifecycle(batchReadOnly, []string{"read"}, statusCursorInfo{})
+	st.noteBatchLifecycle(batchReadOnly, []string{"read"})
 	if !st.surveyStreakFires() {
 		t.Fatalf("did not fire at %d batches", SurveyStreakBatches)
 	}
@@ -83,60 +83,17 @@ func TestSurveyStreakFiresAtEachCapAndResetsOnAction(t *testing.T) {
 		t.Fatal("an announced length must not fire again")
 	}
 	for i := 0; i < SurveyStreakBatches; i++ {
-		st.noteBatchLifecycle(batchReadOnly, nil, statusCursorInfo{})
+		st.noteBatchLifecycle(batchReadOnly, nil)
 	}
 	if !st.surveyStreakFires() {
 		t.Fatalf("did not fire again at %d batches", st.readOnlyBatches)
 	}
-	st.noteBatchLifecycle(batchNeutral, nil, statusCursorInfo{})
+	st.noteBatchLifecycle(batchNeutral, nil)
 	if st.readOnlyBatches != 2*SurveyStreakBatches || !st.surveyStreakFires() {
 		t.Fatal("a neutral batch must leave the streak where it was")
 	}
-	st.noteBatchLifecycle(batchActed, nil, statusCursorInfo{})
+	st.noteBatchLifecycle(batchActed, nil)
 	if st.readOnlyBatches != 0 || st.surveyStreakFires() || st.readOnlyStreakTools != nil {
 		t.Fatalf("an acting batch must end the streak: %+v", st)
-	}
-}
-
-func TestStatusCursorProgressionExemptsReadStreak(t *testing.T) {
-	st := &promptLoopTurnState{}
-	next80 := 80
-	next160 := 160
-	st.noteBatchLifecycle(batchReadOnly, []string{"git_status"}, statusCursorInfo{
-		valid:      true,
-		offset:     0,
-		nextOffset: &next80,
-		paths:      []string{"dir/"},
-		groupDepth: 2,
-	})
-	if st.readOnlyBatches != 1 {
-		t.Fatalf("expected 1 read-only batch, got %d", st.readOnlyBatches)
-	}
-
-	st.noteBatchLifecycle(batchReadOnly, []string{"git_status"}, statusCursorInfo{
-		valid:      true,
-		offset:     80,
-		nextOffset: &next160,
-		paths:      []string{"dir/"},
-		groupDepth: 2,
-	})
-	if st.readOnlyBatches != 1 {
-		t.Fatalf("cursor continuation must not increment readOnlyBatches, got %d", st.readOnlyBatches)
-	}
-
-	st.noteBatchLifecycle(batchReadOnly, []string{"git_status"}, statusCursorInfo{
-		valid:      true,
-		offset:     160,
-		nextOffset: nil,
-		paths:      []string{"dir/"},
-		groupDepth: 2,
-	})
-	if st.readOnlyBatches != 1 {
-		t.Fatalf("exhausted cursor continuation must not increment readOnlyBatches, got %d", st.readOnlyBatches)
-	}
-
-	st.noteBatchLifecycle(batchReadOnly, []string{"git_diff"}, statusCursorInfo{})
-	if st.readOnlyBatches != 2 {
-		t.Fatalf("git_diff read must increment readOnlyBatches, got %d", st.readOnlyBatches)
 	}
 }

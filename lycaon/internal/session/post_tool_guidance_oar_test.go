@@ -138,32 +138,6 @@ func TestDoomLoopBlockForCommandOutputRoutesToProcessWait(t *testing.T) {
 	}
 }
 
-// TestFruitlessSearchBannerFiresOnOARPath verifies that the third fruitless
-// search for one question carries guidance even when the arguments differ.
-func TestFruitlessSearchBannerFiresOnOARPath(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	guard := loopguard.NewMemoryDoomLoopGuard()
-	mgr.SetDoomLoopGuard(guard)
-	sess := &api.Session{ID: "sess-1"}
-	ctx := context.Background()
-
-	rewordings := []map[string]any{
-		{"pattern": "hardenSpawn|reapProcessGroup", "path": "lycaon", "path_glob": "*.go"},
-		{"pattern": "hardenSpawn|reapProcessGroup", "path": "lycaon"},
-		{"pattern": "hardenSpawn|reapProcessGroup", "path": "lycaon", "include_hidden": true},
-	}
-	var out string
-	for _, args := range rewordings {
-		if _, err := guard.RecordSearchOutcome(ctx, sess.ID, "grep", args, false); err != nil {
-			testutil.FailErr(t, "record fruitless", err)
-		}
-		out, _ = mgr.ToolPolicy.AfterTool(ctx, sess, "grep", args, `{"matches":[]}`, 1, guidance.ToolResultFacts{})
-	}
-	if !strings.Contains(out, "DOOM_LOOP_FRUITLESS_SEARCH") {
-		t.Fatalf("third fruitless rewording carried no banner: %q", out)
-	}
-}
-
 // TestDoomLoopWarnBannerQuietBelowThreshold keeps the warn from firing on the
 // first call of a pair — a single repeat is normal tool use, not a loop.
 func TestDoomLoopWarnBannerQuietBelowThreshold(t *testing.T) {

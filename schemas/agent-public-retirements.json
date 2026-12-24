@@ -437,6 +437,10 @@
     "paintedwolf.turn_tools": {
       "version": 1,
       "summary": "Host-cycle closeout checks apply through shared assignment report eligibility gating regardless of whether tools ran in the turn."
+    },
+    "paintedwolf.fruitless_search_run": {
+      "version": 1,
+      "summary": "The count of empty searches for one pattern across scopes is retired with the search tools that carried a pattern argument; each search states in its own result what it covered."
     }
   },
   "vocabularies": {
@@ -867,6 +871,10 @@
       },
       "paintedwolf.turn_tools": {
         "content_contract": "paintedwolf.turn_tools",
+        "version": 1
+      },
+      "paintedwolf.fruitless_search_run": {
+        "content_contract": "paintedwolf.fruitless_search_run",
         "version": 1
       }
     },

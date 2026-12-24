@@ -458,8 +458,6 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	}
 	// Lifecycle hooks contribute facts to Effects.Out.Facts; the deferred exit
 	// hook merges them once into result.facts before enrichment.
-	// Record search outcomes before enrichment changes structured output.
-	l.Nudges.recordSearchOutcome(ctx, run.sessionID, run.call.Name, run.call.Args, run.output)
 	return toolInvocation{
 		content:  toolContent,
 		facts:    guidance.ToolResultFacts{},

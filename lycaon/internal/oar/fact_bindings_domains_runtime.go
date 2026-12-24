@@ -243,8 +243,6 @@ func hostCounterDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Counters.RepeatedRejectCode }),
 		bindScalar(KeyRepeatCount, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Counters.RepeatCount }),
-		bindScalar(KeyFruitlessSearchRun, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) int64 { return gc.Counters.FruitlessSearchRun }),
 		bindScalar(KeyCodeRejectResponses, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Counters.CodeRejectResponses }),
 		bindScalar(KeyDeferredUnactivated, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

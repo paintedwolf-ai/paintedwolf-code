@@ -384,8 +384,6 @@ host_facts:
    type: bool
  - name: paintedwolf.repeat_count
    type: int
- - name: paintedwolf.fruitless_search_run
-   type: int
  - name: paintedwolf.code_reject_responses
    type: int
  - name: paintedwolf.deferred_unactivated
