@@ -59,6 +59,10 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 	if !strings.Contains(open, "records.db") {
 		t.Fatal("a coordinator who may read every record is not shown their database")
 	}
+	const skill = "query-session-records"
+	if !strings.Contains(open, skill) {
+		t.Fatal("a coordinator who may read every record is not offered the skill about them")
+	}
 	states := [][]recordrelations.Kind{recordrelations.Kinds()}
 	for _, kind := range []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind, recordrelations.ReviewKind, recordrelations.SandboxKind} {
 		states = append(states, []recordrelations.Kind{kind})
@@ -74,6 +78,9 @@ func TestReusedSessionPromptFollowsRecordRules(t *testing.T) {
 		}
 		if len(denied) == len(recordrelations.Kinds()) && strings.Contains(after, "records.db") {
 			t.Error("a coordinator who may read no record is still shown their database")
+		}
+		if len(denied) == len(recordrelations.Kinds()) && strings.Contains(after, skill) {
+			t.Error("a coordinator who may read no record is still offered the skill about them")
 		}
 		deny()
 		if standing(reused) != open {
