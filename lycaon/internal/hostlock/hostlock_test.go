@@ -122,6 +122,52 @@ func TestStoreInstanceLockIsPerStore(t *testing.T) {
 	claimB.Release()
 }
 
+// One store has one engine, whichever of its paths each engine was started with.
+func TestOneStoreHasOneEngineByEveryPathToIt(t *testing.T) {
+	const name = "store.db"
+	for alias, second := range map[string]func(t *testing.T, base, dir string) string{
+		"linked directory": func(t *testing.T, base, dir string) string {
+			link := filepath.Join(base, "linked")
+			testutil.FailErr(t, "link the directory", os.Symlink(dir, link))
+			return filepath.Join(link, name)
+		},
+		"linked store file": func(t *testing.T, base, dir string) string {
+			link := filepath.Join(base, "elsewhere.db")
+			testutil.FailErr(t, "link the store", os.Symlink(filepath.Join(dir, name), link))
+			return link
+		},
+		"other letter case": func(_ *testing.T, base, _ string) string {
+			return filepath.Join(base, "DATA", name)
+		},
+	} {
+		t.Run(alias, func(t *testing.T) {
+			base := t.TempDir()
+			dir := filepath.Join(base, "data")
+			testutil.FailErr(t, "create the directory", os.Mkdir(dir, 0o700))
+			first := filepath.Join(dir, name)
+			testutil.FailErr(t, "create the store", os.WriteFile(first, nil, 0o600))
+			firstInfo, err := os.Stat(first)
+			testutil.FailErr(t, "inspect the store", err)
+			other := second(t, base, dir)
+			// Where letter case tells files apart, the other spelling names no store.
+			if info, err := os.Stat(other); err != nil || !os.SameFile(firstInfo, info) {
+				return
+			}
+			held, err := AcquireStore(first)
+			testutil.FailErr(t, "claim the store", err)
+			defer held.Release()
+			again, err := AcquireStore(other)
+			if err == nil {
+				again.Release()
+				t.Fatalf("%s and %s name one store, and two engines hold it", first, other)
+			}
+			if !errors.Is(err, ErrStoreInstanceLocked) {
+				t.Fatalf("claim by the other path: %v", err)
+			}
+		})
+	}
+}
+
 func TestStoreInstanceLockPathStaysOutOfTheStoreDir(t *testing.T) {
 	dir := t.TempDir()
 	path, err := storeLockPath(filepath.Join(dir, "store.db"))
