@@ -353,6 +353,29 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 	return result.RowsAffected()
 }
 
+const fenceIdleWorkerJob = `-- name: FenceIdleWorkerJob :execrows
+UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
+WHERE id = ?2 AND status IN (
+    -- codegen:WorkerStatus.unleased:start
+    'pending', 'waiting', 'held'
+    -- codegen:WorkerStatus.unleased:end
+)
+`
+
+type FenceIdleWorkerJobParams struct {
+	RequestedAt sql.NullString `json:"requested_at"`
+	ID          string         `json:"id"`
+}
+
+// A stopped job that no executor holds has no turn left to close out.
+func (q *Queries) FenceIdleWorkerJob(ctx context.Context, arg FenceIdleWorkerJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, fenceIdleWorkerJob, arg.RequestedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getFollowingUnfinishedRoundJob = `-- name: GetFollowingUnfinishedRoundJob :one
 WITH RECURSIVE following(worker_id, next_round) AS (
     SELECT origin.worker_id, origin.next_round FROM worker_rounds origin WHERE origin.job_id = ?1

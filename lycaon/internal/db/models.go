@@ -3045,6 +3045,7 @@ type Workers struct {
 	StopRequestedAt      sql.NullString `json:"stop_requested_at"`
 	StopRequestedSeq     sql.NullInt64  `json:"stop_requested_seq"`
 	StoppedByCoordinator int64          `json:"stopped_by_coordinator"`
+	StopReason           string         `json:"stop_reason"`
 }
 
 type WorkflowCommands struct {

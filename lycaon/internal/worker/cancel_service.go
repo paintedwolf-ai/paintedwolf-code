@@ -27,11 +27,7 @@ const (
 )
 
 // CancelService cancels coordinator-spawned workers and returns a change report.
-type CancelRegistration interface {
-	Register(string, string, string) error
-}
 type CancelService struct {
-	Graceful      CancelRegistration
 	Cancellations WorkerCancellationProjection
 	Queue         WorkerQueue
 	Tasks         WorkerTasks
@@ -57,7 +53,8 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	return s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate)
 }
 
-// CancelForSession cancels jobID when it belongs to sessionID (coordinator worker_cancel tool).
+// CancelForSession cancels jobID when it belongs to sessionID. A running worker
+// closes out itself for the stop its records hold; any other is canceled here.
 func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, reason string) (api.WorkerCancelResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
@@ -171,25 +168,11 @@ func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, se
 		})
 	}
 
-	if task.Status == api.WorkerStatusRunning && mode == CancelGraceful && strings.TrimSpace(task.ChildSessionID) != "" && s.Graceful != nil {
-		return s.cancelRunningGraceful(ctx, task, sessionID, reason)
+	if task.Status == api.WorkerStatusRunning && mode == CancelGraceful && strings.TrimSpace(task.ChildSessionID) != "" {
+		// The poller finalizes cancellation after the worker closeout.
+		return api.WorkerCancelResult{JobID: task.ID, Status: task.Status, AgentType: task.AgentType}, nil
 	}
 	return s.cancelImmediate(ctx, task, sessionID, reason)
-}
-
-func (s *CancelService) cancelRunningGraceful(ctx context.Context, task *api.WorkerTask, sessionID, reason string) (api.WorkerCancelResult, error) {
-	childSessionID := strings.TrimSpace(task.ChildSessionID)
-	if err := s.Graceful.Register(childSessionID, task.ID, reason); err != nil {
-		return s.cancelImmediate(ctx, task, sessionID, reason)
-	}
-	// The poller finalizes cancellation after the worker closeout.
-	return api.WorkerCancelResult{
-		JobID:     task.ID,
-		Status:    task.Status,
-		AgentType: task.AgentType,
-		Report:    api.WorkerChangeReport{},
-		Result:    api.WorkerResult{},
-	}, nil
 }
 
 func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTask, sessionID, reason string) (api.WorkerCancelResult, error) {
