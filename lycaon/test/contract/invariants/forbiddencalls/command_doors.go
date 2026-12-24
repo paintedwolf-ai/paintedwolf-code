@@ -31,6 +31,35 @@ var commandReadCreditTargets = []invariants.Identity{
 }
 
 var commandDoors = []invariants.Invariant{{
+	Name:    "command-session-database-proof-owner",
+	Anchors: []invariants.Anchor{invariants.Func("internal/toolcontract", "BoundDatabaseBatch"), invariants.Func("internal/toolhost", "databaseOperation")},
+	Check: func(r *invariants.Run) {
+		const owner = "github.com/lycaon/lycaon/internal/toolcontract"
+		references := 0
+		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
+			if !f.Imports(owner) {
+				continue
+			}
+			if f.DotImports(owner) {
+				r.Report("%s dot imports the command evidence owner", f.Rel)
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if fn := f.EnclosingFunc(ref.Pos); f.Dir == "internal/toolhost" && fn != nil && invariants.FuncName(fn) == "databaseOperation" {
+					references++
+					return
+				}
+				r.ReportAt(ref.Pos, "a session database batch requires the authorized database owner")
+			}, invariants.Identity{Pkg: owner, Name: "BoundDatabaseBatch"})
+		}
+		r.Expect(references, "session database evidence inside databaseOperation")
+	},
+}, {
+	Name:    "command-managed-operand-routing",
+	Anchors: []invariants.Anchor{invariants.Decl("internal/commandprogram", "OperandRouting.DeviceOperand"), invariants.Func("internal/commandprogram", "frame.dispatch")},
+	Check: func(r *invariants.Run) {
+		requireCommandMethodBoundary(r, "internal/commandprogram", "OperandRouting", "DeviceOperand", "internal/commandprogram", "frame.dispatch")
+	},
+}, {
 	// BB10 I11: external process starts in internal/tools/native/command route
 	// exclusively through ExternalStages.Launch so launch-input verification,
 	// confinement, and policy gates cannot be bypassed by a second dispatch path.

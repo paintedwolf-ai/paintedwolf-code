@@ -16,7 +16,7 @@ Run the project's own package manager in `command` and declare its id in `capabi
 3. **Upgrade one package, or one tightly coupled group, at a time** to an explicit version. A blanket update buries the change that breaks the build.
 4. **Know whether you are moving the lock or the requirement.** An update inside the allowed range moves the lock; a new major changes the manifest constraint. Prefer fixing the source of a transitive version over forcing or pinning over it.
 5. **Let the tool write the lockfile, then review its diff.** New transitive packages, changed registries, install hooks, and very fresh or maintainer-changed releases are supply-chain signals to report before going further.
-6. **Read release notes between versions** and state breaking changes first.
+6. **Read release notes between versions** and state breaking changes first.{% if can_run.sqlite3 %} When the package is another project under Workspace folders, [find the calls that reach its exports](references/links_between_projects.md).{% endif %}
 7. **Verify each move with the project's build and test gate** before the next one. Red means fix or revert this move. Confirm an advisory fix with the ecosystem's audit tool when it is already installed; do not install tools to get one.
 8. **Report** each package with from and to versions, the reason, breaking changes, the lockfile diff summary, gate results, and any advisory still open.
 

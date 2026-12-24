@@ -24,7 +24,8 @@ with vulnerable and safe examples for every rule in the
 
 `Grammar` is the `lang` value for `grep` and `code_rewrite`; `—` means no
 security rules are selected. JSP is also scanned as an embedded format.
-`filekind.LanguageForPath` decides which file gets which grammar.
+`filekind.Detect` decides which file gets which grammar: by its name, else by
+its first line, and for a single file also by its text.
 
 | Language | Grammar | OpenGrep scan path |
 |----------|---------|---------------|
@@ -82,7 +83,7 @@ Rule selection and grammar detection may disagree: the Perl rules also scan
 
 | Language | Why |
 |----------|-----|
-| TSX (`.tsx`) | Its `tsx` grammar is not in the list, so only highlighting applies; plain `.ts` is supported. |
+| TSX (`.tsx`) | Its `tsx` grammar is not in the list. It gets highlighting, outlines, structural search, and call reach with JavaScript and TypeScript, but no mutation syntax verdict, SQL source relations or security rules; plain `.ts` has them all. |
 | Visual Basic | No security policy or editor grammar is selected. |
 
 ## Security rule scope
@@ -106,6 +107,63 @@ a supported grammar stay writable without a verdict. Timeouts live in
 [`source-parsing.yaml`](../lycaon/config/packs/painted-wolf/platform/host/source-parsing.yaml).
 An explicit `syntax_override_reason` skips final validation for one invocation
 and records why; prompts and recovery advice never suggest it.
+
+## What counts as a call
+
+Call notes and the call relations of the workspace database share one rule per
+language, and a test compares them over every supported language. A special
+form, quoted data or the head of a definition is not a call. Creating an object
+is a call; the database names its type but never resolves it to a function of
+that name, except in JavaScript, TypeScript and Vue, where classes and functions
+share their names. Two languages differ on purpose: notes show the calls in HTML
+scripts and the database does not, and the database lists PromQL functions while
+notes do not, since PromQL cannot declare one.
+
+## What an import refers to
+
+The workspace database binds a call in one file to a declaration in another
+through the import between them. Each language has one rule for that, in
+[`sourcegraph/graph`](../lycaon/internal/sourcegraph/graph). The rule reads the
+files that the language's own tools read, and never guesses from the name of a
+folder. A manifest that cannot be read is reported in `coverage`, and the
+imports that it decides stay open.
+
+| Languages | What decides the module | What is not followed |
+|-----------|-------------------------|----------------------|
+| Go | `go.mod`, `go.work`, local `replace`, `vendor`, `internal`, and the package clause | Build tags; packages outside the project |
+| JavaScript, TypeScript, Vue | The relative path; `package.json` with `exports`, `imports` and workspaces; `tsconfig.json` and `jsconfig.json`; `require` and `module.exports` | Installed packages; aliases in the configuration of a bundler |
+| Rust, Cairo | The crate and its module path; `Cargo.toml` or `Scarb.toml` with path and workspace dependencies; `pub use` | Names that a private `use a::*` brings in; `#[path]`; the crate path of a `#[macro_export]` macro |
+| Python | The package layout with `__init__.py`, relative imports, and names that a module imports itself | `sys.path`, import roots set in `pyproject.toml`, `import *` |
+| Dart | The relative path; `pubspec.yaml` with path dependencies and workspaces; `export` | An import without `show` or `as`; `export … hide` |
+| Swift | The target directory of a Swift package | Targets with a `path` of their own; Xcode projects |
+| Java, Kotlin, Groovy, Scala, C#, C++, PHP, Hack, Perl, Julia, Elixir, Clojure, Common Lisp, Scheme, Move | The package, namespace or module that the source declares | Whether the build of the calling project includes the declaring one. Two declarations of one name stay open |
+| Solidity | The relative path | Remappings |
+| Bash, C, Circom, Jsonnet, Lua, OCaml, PowerShell, QL, R, Ruby | Nothing: files are not linked through their imports | Every import; calls bind within a file only |
+
+`capabilities` in the database names the import forms that bind no names, per
+language. `packages` and `exports` have rows for the first three lines of the
+table.
+
+## Which files the workspace database reads
+
+A listing takes the files that are neither hidden nor ignored and whose name or
+first line states a supported language, so a script such as `bin/deploy` belongs
+to it. Its history takes the same files.
+
+A query that spells out a path reaches further. It reads a hidden or ignored
+file, and it recognizes a language from the text as an outline does. Spelling
+out a hidden or ignored directory reads the files in it. When a spelled path has
+no supported language, is a symbolic link or may not be read, the answer is
+marked incomplete.
+
+## Scripts inside HTML and Vue files
+
+One reader lists the scripts, styles and Vue event handlers of a file, and
+outlines, call notes and the workspace database all use that list. The database
+has the functions and calls of every Vue script and handler. It has none for
+HTML, whose relations describe the document itself; notes still show the calls
+in an HTML script. A script that is malformed or in an unsupported language is
+reported as a gap and leaves the rest of the file readable.
 
 ## Highlighting
 

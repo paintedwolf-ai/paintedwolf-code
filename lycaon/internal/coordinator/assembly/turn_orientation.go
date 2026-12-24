@@ -102,6 +102,7 @@ func (e *turnContextAssembler) workerBoard(
 	var reader prompts.Reader
 	if e.surface != nil {
 		reader, _ = e.surface.workerTurnReader(ctx, sess, frame, turn)
+		reader = e.surface.withWorkspaceRoots(ctx, sess, reader, turn)
 	}
 	block, ok := e.deps.Board.WorkerBoard(ctx, sess, reader)
 	if !ok {

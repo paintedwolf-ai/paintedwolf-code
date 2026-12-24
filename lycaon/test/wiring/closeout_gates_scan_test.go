@@ -88,7 +88,7 @@ func TestCloseoutGatesPassedAnchoredSecurityEvidence(t *testing.T) {
 	})
 	testutil.FailErr(t, "SetChange landed", err)
 	planDeps := plantest.Deps(records)
-	planDeps.Jobs = worker.NewSQLServices(sqlDB, 1).Queue
+	planDeps.Jobs = worker.NewSQLServices(sqlDB, 1).Tasks
 	planSvc := plantest.New(t, planDeps)
 
 	verifyRec := evidence.Record{
