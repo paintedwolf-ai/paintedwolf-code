@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 var (
@@ -57,10 +58,6 @@ type Registry interface {
 	WithInventory(context.Context, func(Inventory) error) error
 }
 
-// RecordsName is the reserved entry that holds session records. It is not a
-// root: it has no backing storage and every frame includes it.
-const RecordsName = shell.RecordsName
-
 // PreviewPrefix is the reserved filename prefix for preview databases.
 const PreviewPrefix = "preview-"
 
@@ -68,7 +65,7 @@ const PreviewPrefix = "preview-"
 // the reserved records entry or preview-* namespace.
 func ReservedOperand(name string) bool {
 	lower := strings.ToLower(name)
-	if lower == RecordsName {
+	if lower == recordrelations.RecordsName {
 		return true
 	}
 	return strings.HasPrefix(lower, PreviewPrefix) && strings.HasSuffix(lower, ".db")
@@ -295,7 +292,7 @@ func safeRootBase(encoded string) (stem string, forcedSuffix bool) {
 		}
 	}
 	lower := strings.ToLower(raw)
-	if lower == strings.TrimSuffix(RecordsName, ".db") {
+	if lower == strings.TrimSuffix(recordrelations.RecordsName, ".db") {
 		return raw, true
 	}
 	if strings.HasPrefix(lower, PreviewPrefix) {

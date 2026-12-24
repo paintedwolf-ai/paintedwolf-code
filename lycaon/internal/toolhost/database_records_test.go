@@ -47,21 +47,21 @@ import (
 // by mount identity, keeps only TEMP objects and never touches session storage.
 func TestRecordsEntryInEveryFrame(t *testing.T) {
 	relation, key := keyedSourceRelation(t)
-	records := `"$db/` + workspace.RecordsName + `"`
+	records := `"$db/` + recordrelations.RecordsName + `"`
 	for _, session := range []struct {
 		name   string
 		labels []string
 	}{
 		{"no root", nil},
 		{"one root", []string{"root"}},
-		{"root labeled like the entry", []string{strings.TrimSuffix(workspace.RecordsName, ".db")}},
-		{"root labeled like the entry in another case", []string{strings.ToUpper(strings.TrimSuffix(workspace.RecordsName, ".db"))}},
-		{"root labeled with .db suffix", []string{workspace.RecordsName}},
+		{"root labeled like the entry", []string{strings.TrimSuffix(recordrelations.RecordsName, ".db")}},
+		{"root labeled like the entry in another case", []string{strings.ToUpper(strings.TrimSuffix(recordrelations.RecordsName, ".db"))}},
+		{"root labeled with .db suffix", []string{recordrelations.RecordsName}},
 		{"root labeled in preview namespace", []string{"preview-1"}},
 	} {
 		t.Run(session.name, func(t *testing.T) {
 			f, private, frame, launches := recordsFixture(t, session.labels)
-			names := []string{workspace.RecordsName}
+			names := []string{recordrelations.RecordsName}
 			for _, e := range frame.Entries() {
 				if workspace.ReservedOperand(e.Name) {
 					t.Fatalf("root %q took reserved operand %q", e.Label, e.Name)
@@ -69,7 +69,7 @@ func TestRecordsEntryInEveryFrame(t *testing.T) {
 				names = append(names, e.Name)
 			}
 			slices.Sort(names)
-			entry, err := frame.Lookup(workspace.RecordsName)
+			entry, err := frame.Lookup(recordrelations.RecordsName)
 			if err != nil || !entry.Records() || entry.RootID() != "" {
 				t.Fatalf("records lookup %+v %v", entry, err)
 			}
@@ -77,8 +77,8 @@ func TestRecordsEntryInEveryFrame(t *testing.T) {
 				{`ls "$db"`, strings.Join(names, "\n") + "\n"},
 				{`stat -c '%s' ` + records, "0\n"},
 				{`sqlite3 ` + records + ` 'CREATE TEMP TABLE t(x); INSERT INTO t VALUES(7); SELECT x FROM t'`, "7\n"},
-				{`cd "$db" && sqlite3 ` + workspace.RecordsName + ` 'SELECT 19'`, "19\n"},
-				{`mkdir -p nested/sub && cd nested/sub && sqlite3 "$db/` + workspace.RecordsName + `" 'SELECT 23'`, "23\n"},
+				{`cd "$db" && sqlite3 ` + recordrelations.RecordsName + ` 'SELECT 19'`, "19\n"},
+				{`mkdir -p nested/sub && cd nested/sub && sqlite3 "$db/` + recordrelations.RecordsName + `" 'SELECT 23'`, "23\n"},
 			} {
 				got := callComposedProgram(t, f, probe.script)
 				if got.Status != 0 || got.Stdout != probe.want {
@@ -98,7 +98,7 @@ func TestRecordsEntryInEveryFrame(t *testing.T) {
 				root := `"$db/` + e.Name + `"`
 				direct := callComposedProgram(t, f, `sqlite3 -readonly `+root+` 'SELECT count(*) FROM `+relation+`'`)
 				for _, script := range []string{
-					`sqlite3 -readonly ` + root + ` "ATTACH '$db/` + workspace.RecordsName + `' AS records; SELECT count(*) FROM ` + relation + `"`,
+					`sqlite3 -readonly ` + root + ` "ATTACH '$db/` + recordrelations.RecordsName + `' AS records; SELECT count(*) FROM ` + relation + `"`,
 					`sqlite3 ` + records + ` "ATTACH '$db/` + e.Name + `' AS peer; SELECT count(*) FROM peer.` + relation + `"`,
 					`sqlite3 ` + records + ` "ATTACH '$db/` + e.Name + `' AS peer; CREATE TEMP TABLE seen AS SELECT ` + key + ` FROM peer.` + relation + `; SELECT count(*) FROM seen JOIN peer.` + relation + ` r ON r.` + key + ` = seen.` + key + `"`,
 				} {
@@ -131,9 +131,9 @@ func TestRecordsEntryCountsTowardAttachments(t *testing.T) {
 		}
 		return b.String()
 	}
-	for _, main := range []string{roots[0], workspace.RecordsName} {
-		peers := []string{workspace.RecordsName, roots[1], roots[2], roots[3], roots[4]}
-		if main == workspace.RecordsName {
+	for _, main := range []string{roots[0], recordrelations.RecordsName} {
+		peers := []string{recordrelations.RecordsName, roots[1], roots[2], roots[3], roots[4]}
+		if main == recordrelations.RecordsName {
 			peers = roots[:5]
 		}
 		base := `sqlite3 -readonly "$db/` + main + `" "`
@@ -203,7 +203,7 @@ func keyedSourceRelation(t *testing.T) (string, string) {
 // alternate spelling and never a device sqlite3.
 func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atomic.Int32) {
 	t.Helper()
-	name := workspace.RecordsName
+	name := recordrelations.RecordsName
 	for _, group := range []struct {
 		code    string
 		scripts []string
@@ -341,7 +341,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
 
-	records := `"$db/` + workspace.RecordsName + `"`
+	records := `"$db/` + recordrelations.RecordsName + `"`
 
 	// Command route: root.db is genuinely writable while records.db stays read-only.
 	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != "peer.db\nrecords.db\nroot.db\n" {
@@ -387,7 +387,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	}
 	allDBs, err := allProvider(ctx, "all-boundary-check")
 	testutil.FailErr(t, "all-roots host boundary", err)
-	if !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
+	if !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", recordrelations.RecordsName}) {
 		t.Fatalf("all-roots host boundary order: %+v", allDBs.Order)
 	}
 
@@ -477,7 +477,7 @@ func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *prog
 	}
 	narrowDBs, err := narrowProvider(ctx, "narrow-boundary-check")
 	testutil.FailErr(t, "narrowed host boundary", err)
-	if !slices.Equal(narrowDBs.Order, []string{"root.db", workspace.RecordsName}) || narrowDBs.Roots["peer.db"] != "" {
+	if !slices.Equal(narrowDBs.Order, []string{"root.db", recordrelations.RecordsName}) || narrowDBs.Roots["peer.db"] != "" {
 		t.Fatalf("narrowed host boundary order/roots: %+v %+v", narrowDBs.Order, narrowDBs.Roots)
 	}
 	narrowCode := `import os, sqlite3
@@ -557,10 +557,10 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
 
-	records := `"$db/` + workspace.RecordsName + `"`
+	records := `"$db/` + recordrelations.RecordsName + `"`
 
 	// Command surface in truly rootless session (default cwd resolves to virtual /$db).
-	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != workspace.RecordsName+"\n" {
+	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != recordrelations.RecordsName+"\n" {
 		t.Fatalf("rootless command ls: %+v", got)
 	}
 	if got := callComposedProgram(t, f, `sqlite3 `+records+` 'CREATE TEMP TABLE t(x); INSERT INTO t VALUES(7); SELECT x FROM t'`); got.Status != 0 || got.Stdout != "7\n" {
@@ -593,7 +593,7 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	}
 	rootlessDBs, err := req.Databases.Open(ctx, "rootless-boundary-check")
 	testutil.FailErr(t, "rootless host boundary", err)
-	if !slices.Equal(rootlessDBs.Order, []string{workspace.RecordsName}) {
+	if !slices.Equal(rootlessDBs.Order, []string{recordrelations.RecordsName}) {
 		t.Fatalf("rootless host boundary order: %+v", rootlessDBs.Order)
 	}
 	helpRootless := runRecordsGuest(t, ctx, f, runner, map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
@@ -640,10 +640,10 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 		}
 	}
 
-	records := `"$db/` + workspace.RecordsName + `"`
+	records := `"$db/` + recordrelations.RecordsName + `"`
 
 	// 1. Default cwd (empty -> @scratch): execution and live OAR recovery both succeed.
-	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != workspace.RecordsName+"\n" {
+	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != recordrelations.RecordsName+"\n" {
 		t.Fatalf("rootless+resolver default scratch ls: %+v", got)
 	}
 	if got := callComposedProgram(t, f, `sqlite3 `+records+` 'SELECT 19'`); got.Status != 0 || got.Stdout != "19\n" {
@@ -657,7 +657,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 	requireRecordsReadOnly(t, "rootless+resolver scratch live recovery", scratchDDLOut, *observed)
 
 	// 2. Explicit database cwd ("$db"): execution and live OAR recovery both succeed.
-	rawDBExec, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + workspace.RecordsName + ` 'SELECT 29'`, "cwd": "$db"})
+	rawDBExec, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + recordrelations.RecordsName + ` 'SELECT 29'`, "cwd": "$db"})
 	testutil.FailErr(t, "rootless+resolver explicit $db cwd sqlite3", err)
 	var dbExecOut command.ProgramOutcome
 	testutil.FailErr(t, "decode explicit $db cwd sqlite3", json.Unmarshal([]byte(rawDBExec), &dbExecOut))
@@ -665,7 +665,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 		t.Fatalf("rootless+resolver explicit $db cwd sqlite3: %+v", dbExecOut)
 	}
 	*observed = nil
-	rawDBDDL, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + workspace.RecordsName + ` 'CREATE TABLE forbidden(x)'`, "cwd": "$db"})
+	rawDBDDL, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + recordrelations.RecordsName + ` 'CREATE TABLE forbidden(x)'`, "cwd": "$db"})
 	testutil.FailErr(t, "rootless+resolver explicit $db cwd DDL", err)
 	var dbDDLOut command.ProgramOutcome
 	testutil.FailErr(t, "decode explicit $db cwd DDL", json.Unmarshal([]byte(rawDBDDL), &dbDDLOut))
@@ -753,7 +753,7 @@ func TestCommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 	})
 	f.Runtime.Projector = captureprojection.New(matcher, nil)
 
-	records := `"$db/` + workspace.RecordsName + `"`
+	records := `"$db/` + recordrelations.RecordsName + `"`
 	cases := []struct {
 		name          string
 		script        string

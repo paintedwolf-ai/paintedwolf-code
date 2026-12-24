@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -524,6 +525,7 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			Reason:       "aggregated",
 			RecordID:     "scan-1/fingerprint-1",
 			Database:     `"$db/root-a.db"`,
+			Query:        schema.CitedRecordRead("scan_findings", "scan-1/fingerprint-1"),
 			RootID:       "root-a",
 			ProgramID:    "prog-root-a",
 			Turn:         0,

@@ -2,21 +2,9 @@ package workspace
 
 import (
 	"context"
-	"strings"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
-
-// LiteralOperand identifies a virtual database in Python without shell quoting.
-// The caller supplies the current frame namespace and an authorized entry name.
-func LiteralOperand(namespace, basename string) string {
-	return "$" + namespace + "/" + basename
-}
-
-// QuotedOperand is the command word for a database: the namespace variable
-// expands and the filename stays literal.
-func QuotedOperand(namespace, basename string) string {
-	suffix := strings.NewReplacer("\\", "\\\\", "$", "\\$", "\x60", "\\\x60", "\"", "\\\"").Replace(basename)
-	return "\"" + LiteralOperand(namespace, suffix) + "\""
-}
 
 // QuotedNamespace is the command word for the namespace folder itself.
 func QuotedNamespace(namespace string) string { return "\"$" + namespace + "\"" }
@@ -31,7 +19,7 @@ func (f *Frame) Operand(rootID, label string) (shell, basename string, readOnly 
 		if e.root.ID != rootID || e.Label != label || e.root.Frozen {
 			continue
 		}
-		return QuotedOperand(f.namespace, e.Name), e.Name, e.root.ReadOnly
+		return recordrelations.QuotedOperand(f.namespace, e.Name), e.Name, e.root.ReadOnly
 	}
 	return "", "", false
 }
@@ -41,7 +29,7 @@ func (f *Frame) RecordsOperand() string {
 	if f == nil {
 		return ""
 	}
-	return QuotedOperand(f.namespace, RecordsName)
+	return recordrelations.QuotedOperand(f.namespace, recordrelations.RecordsName)
 }
 
 func (e Entry) RootID() string { return e.root.ID }

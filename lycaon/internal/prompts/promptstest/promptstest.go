@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -64,7 +63,7 @@ func StockToolReach(t testing.TB, names ...string) toolreach.Request {
 // labelled db addresses them.
 func DatabasePrograms(reach recordrelations.Reach, programs map[string]bool, modes map[string]map[string]bool) *toolreach.ProgramTable {
 	return toolreach.NewProgramTable(programs, modes).
-		WithRecordsDatabase(workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)).
+		WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
 		WithRecordRelations(func(relation, _ string) bool { return reach.CanRead(recordrelations.Name(relation)) }).
 		WithDatabaseCommands(func(ctx context.Context, words []string) bool { return shell.CanRun(ctx, words, reach) })
 }
