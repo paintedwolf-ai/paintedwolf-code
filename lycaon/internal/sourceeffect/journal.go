@@ -111,6 +111,8 @@ func (e *AppliedError) Error() string {
 
 func (e *AppliedError) Unwrap() error { return e.Cause }
 
+func (e *AppliedError) Outcome() fseffect.Outcome { return fseffect.Made }
+
 // Completion describes an actual publication attempt. An unattempted entry or
 // PublicationNotCommitted cannot establish an effect by comparing destination bytes.
 type Completion struct {

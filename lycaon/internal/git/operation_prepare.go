@@ -507,7 +507,7 @@ func observeFiles(root string, files []RestoreFile) ([]ChangedFile, error) {
 			}
 		}
 		if err != nil || !sameContent(actual, file.Before) {
-			changed = append(changed, ChangedFile{Path: file.Path, Reviewed: reviewed})
+			changed = append(changed, ChangedFile{Path: file.Path, Reviewed: reviewed, Removed: err == nil && !actual.Exists})
 		}
 	}
 	return changed, differs

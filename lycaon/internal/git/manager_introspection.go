@@ -174,7 +174,7 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	}
 	args = append(args, "--")
 	args = append(args, opts.Paths...)
-	result.Attempted = true
+	result.Attempted, result.Paths = true, opts.Paths
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
 	notifyRepoChange(context.WithoutCancel(ctx), dir, repochange.WorktreeChanged)
 	result.Changed, _ = observeFiles(dir, reviewed) // A file without the reviewed content says so itself.

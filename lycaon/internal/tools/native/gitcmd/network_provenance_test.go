@@ -59,7 +59,7 @@ func TestGitCommandsReportWhatTheyMoveBetweenStoreAndFiles(t *testing.T) {
 	base = evidence.WithFileChangeObserver(base, func() (func(...evidence.FileChange), error) {
 		return func(made ...evidence.FileChange) { changes = append(changes, made...) }, unreadable
 	})
-	result := git.OperationResult{Attempted: true, Changed: []git.ChangedFile{{Path: "done.go", Reviewed: true}, {Path: "partial.go"}, {Path: "gone.go", Reviewed: true}}}
+	result := git.OperationResult{Attempted: true, Changed: []git.ChangedFile{{Path: "done.go", Reviewed: true}, {Path: "partial.go"}, {Path: "gone.go", Reviewed: true, Removed: true}}}
 	for command, want := range map[string]struct {
 		finished evidence.FileChangeKind
 		stores   bool

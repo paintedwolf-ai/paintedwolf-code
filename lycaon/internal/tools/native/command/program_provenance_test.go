@@ -300,12 +300,12 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 
 type publishedOutput struct {
 	commandprogram.StagedOutput
-	revision string
-	err      error
+	published commandprogram.OutputPublished
+	err       error
 }
 
 func (o publishedOutput) Publish(context.Context) (commandprogram.OutputPublished, error) {
-	return commandprogram.OutputPublished{PublishedRevision: o.revision}, o.err
+	return o.published, o.err
 }
 
 // A redirect gives its file the origin of all that was written into it, also
@@ -332,7 +332,7 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			run := &programRun{}
 			run.provenance.origins.replace("out.txt", []string{before}, false)
-			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{revision: tc.revision, err: tc.err}, run: run, path: "out.txt", appends: tc.appends}
+			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{published: commandprogram.OutputPublished{PublishedRevision: tc.revision, Appended: tc.appends}, err: tc.err}, run: run, path: "out.txt"}
 			for _, urls := range tc.writes {
 				tracker := run.beginOpTracker()
 				tracker.addNetworkRead(urls)

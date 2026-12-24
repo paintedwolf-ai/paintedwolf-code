@@ -86,10 +86,11 @@ type OperationResult struct {
 }
 
 // ChangedFile is a work-tree file after an operation. Reviewed says that it holds
-// exactly the content the operation was reviewed with.
+// exactly the content the operation was reviewed with, and Removed that there is
+// no file.
 type ChangedFile struct {
-	Path     string
-	Reviewed bool
+	Path              string
+	Reviewed, Removed bool
 }
 
 // OperationError is a structured precondition, not a classification of Git stderr.

@@ -152,9 +152,8 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	// its summary names them.
 	var files []string
 	for _, file := range res.Changed {
-		path := filepath.Join(repo.Root, filepath.FromSlash(file.Path))
-		if _, err := os.Lstat(path); err == nil {
-			files = append(files, path)
+		if !file.Removed {
+			files = append(files, filepath.Join(repo.Root, filepath.FromSlash(file.Path)))
 		}
 	}
 	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: files})

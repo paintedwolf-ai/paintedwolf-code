@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -23,11 +22,10 @@ type outputStreamClass struct {
 // redirect. The file keeps its own until the redirect is published.
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
-	run     *programRun
-	path    string
-	appends bool // to a file that is there
-	mu      sync.Mutex
-	urls    []string
+	run  *programRun
+	path string
+	mu   sync.Mutex
+	urls []string
 }
 
 func (o *trackedStagedOutput) addOrigin(urls []string) {
@@ -42,7 +40,7 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	defer o.mu.Unlock()
 	switch {
 	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
-	case o.appends:
+	case published.Appended:
 		o.run.provenance.origins.add(o.path, o.urls, false)
 	default:
 		o.run.provenance.origins.replace(o.path, o.urls, false)
@@ -71,21 +69,18 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	if err != nil || staged == nil {
 		return staged, err
 	}
-	rawPath, appends := destination.Target.Value, strings.HasSuffix(destination.Redirect.Operator, ">>")
+	rawPath := destination.Target.Value
 	if p.paths != nil && rawPath != "" {
 		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Null {
 			rawPath = "" // Nothing is kept there.
 		} else if bindErr == nil && bound.Resolved.DisplayPath != "" {
 			rawPath = bound.Resolved.DisplayPath
-			// The staged file takes this place when it is committed.
-			appends = appends && !gone(bound.Resolved.Abs)
 		}
 	}
 	return &trackedStagedOutput{
 		StagedOutput: staged,
 		run:          p.run,
 		path:         p.run.normalizeProvenancePath("", rawPath),
-		appends:      appends,
 	}, nil
 }
 

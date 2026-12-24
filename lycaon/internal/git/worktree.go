@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
@@ -44,7 +45,8 @@ func (e *MergeConflictError) Error() string {
 // Code returns the structured reject code for tool/API mapping.
 func (e *MergeConflictError) Code() policycode.Code { return policycode.GitMergeConflict }
 
-// AddWorktree creates a linked worktree checkout.
+// AddWorktree creates a linked worktree checkout. An error says with
+// fseffect.OutcomeOf whether a part of it can be there.
 func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, branch, baseRef string) error {
 	dir, err := absProjectDir(toplevel)
 	if err != nil {
@@ -65,11 +67,11 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 		return fmt.Errorf("worktree path: %w", err)
 	}
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
-	if err != nil {
-		return err
+	if err == nil && code != 0 {
+		err = fmt.Errorf("git worktree add failed: %s", strings.TrimSpace(string(out)))
 	}
-	if code != 0 {
-		return fmt.Errorf("git worktree add failed: %s", strings.TrimSpace(string(out)))
+	if err != nil {
+		return fseffect.WithOutcome(fseffect.PerhapsMade, err)
 	}
 	notifyRepoChange(ctx, dir, repochange.HeadMoved)
 	return nil

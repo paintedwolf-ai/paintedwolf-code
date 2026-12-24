@@ -2,10 +2,7 @@ package gitcmd
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -126,7 +123,7 @@ func reportPlacedFiles(ctx context.Context, res git.OperationResult) {
 	}
 	for _, file := range res.Changed {
 		change := evidence.FileChange{Kind: flow.filled, Path: filepath.Join(flow.root, filepath.FromSlash(file.Path)), From: []string{flow.store}}
-		if _, err := os.Lstat(change.Path); errors.Is(err, fs.ErrNotExist) {
+		if file.Removed {
 			change = evidence.FileChange{Kind: evidence.FileRemoved, Path: change.Path}
 		} else if !file.Reviewed {
 			change.Kind = evidence.FileJoined
