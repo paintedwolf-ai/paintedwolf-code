@@ -53,6 +53,7 @@ type grepFile struct {
 
 type gitGrep struct {
 	ctx      context.Context
+	tc       tools.ToolContext
 	p        Prepared
 	root     string
 	prefix   string
@@ -84,7 +85,7 @@ func (p Prepared) grep(ctx context.Context, tc tools.ToolContext, streams comman
 	if out.w == nil {
 		out.w = io.Discard
 	}
-	g := &gitGrep{ctx: ctx, p: p, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
+	g := &gitGrep{ctx: ctx, tc: tc, p: p, root: repo.Root, out: out, stderr: stderr, limit: p.owners.limit("stream_bytes"), nul: ':',
 		numbers: has(p.Argv, "-n"), names: !has(p.Argv, "-h"), invert: has(p.Argv, "-v")}
 	if has(p.Argv, "-z") {
 		g.nul = 0
@@ -346,6 +347,12 @@ func (g *gitGrep) match(source grepSource, rel string, content []byte) error {
 	name := source.label + g.display(source, rel)
 	binary := bytes.IndexByte(content[:min(len(content), 8000)], 0) >= 0
 	count := 0
+	// A credential file's lines wait until the chat is recorded as reading them.
+	var held bytes.Buffer
+	out, shown := io.Writer(g.out), credentialFile(g.tc, g.sourcePath(source, rel))
+	if shown != nil {
+		out = &held
+	}
 	_, err := textsearch.ScanReader(g.ctx, bytes.NewReader(content), int64(len(content)), nil, g.matcher, textsearch.ScanOptions{Invert: g.invert, MaxSelected: -1}, func(line textsearch.Line) error {
 		if line.Kind != textsearch.SelectedLine {
 			return nil
@@ -365,10 +372,20 @@ func (g *gitGrep) match(source grepSource, rel string, content []byte) error {
 		}
 		record.Write(line.Text)
 		record.WriteByte('\n')
-		_, err := g.out.Write(record.Bytes())
+		if shown != nil {
+			shown.content.Write(line.Text)
+			shown.content.WriteByte('\n')
+		}
+		_, err := out.Write(record.Bytes())
 		return err
 	})
 	if err != nil || count == 0 {
+		return err
+	}
+	if err := recordShown(g.ctx, g.tc, shown); err != nil {
+		return err
+	}
+	if _, err := held.WriteTo(g.out); err != nil {
 		return err
 	}
 	g.matched = true
@@ -387,6 +404,16 @@ func (g *gitGrep) match(source grepSource, rel string, content []byte) error {
 		_, err = fmt.Fprintf(g.out, "Binary file %s matches\n", name)
 	}
 	return err
+}
+
+// sourcePath is where a searched file lies in the working tree, whether or not
+// it is still there. A tree named with REV:PATH lists paths below PATH.
+func (g *gitGrep) sourcePath(source grepSource, rel string) string {
+	base := ""
+	if !source.prefix {
+		base, _ = objectPath(strings.TrimSuffix(source.label, ":"))
+	}
+	return filepath.Join(g.root, filepath.FromSlash(base), filepath.FromSlash(rel))
 }
 
 // display shows commit paths relative to the command directory; a tree

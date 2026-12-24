@@ -36,7 +36,7 @@ func (r *CredentialReads) Delivered(_ context.Context, read tools.CredentialFile
 	if r.files == nil {
 		r.files = map[string]string{}
 	}
-	r.files[read.Container] = read.Content
+	r.files[read.Container] += read.Content
 	return nil
 }
 
@@ -47,7 +47,7 @@ func (r *CredentialReads) Files() []string {
 	return slices.Sorted(maps.Keys(r.files))
 }
 
-// Content is the text recorded for one file.
+// Content is all text recorded for one file.
 func (r *CredentialReads) Content(file string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

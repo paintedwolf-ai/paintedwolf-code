@@ -2,7 +2,6 @@ package gitcmd
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +24,7 @@ func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
 	h.write("notes.txt", "NOTE="+plain+"\n")
 	h.write(".env", "KEEP=1\nTOKEN=first-root-value-1a2b\n")
 	h.write("gone/.env", "OTHER=committed-value-9i0j\n")
+	h.write("sub dir/keep.txt", "kept\n")
 	h.write("sub dir/.env.local", "NESTED=moved-nested-value-7g8h\n")
 	h.git("add", "-A")
 	h.git("commit", "-q", "-m", "add files")
@@ -64,7 +64,7 @@ func TestGitOutputRecordsTheCredentialFilesItShows(t *testing.T) {
 				t.Errorf("%s printed a value of %s; recorded files = %v, content %q", label, file, reads.Files(), reads.Content(file))
 			}
 		}
-		if len(want) == 0 && !slices.Contains(words, "-l") && len(reads.Files()) > 0 {
+		if len(want) == 0 && len(reads.Files()) > 0 {
 			t.Errorf("%s printed no credential value but recorded %v", label, reads.Files())
 		}
 

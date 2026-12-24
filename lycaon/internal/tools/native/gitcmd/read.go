@@ -304,9 +304,14 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 	if out.w == nil {
 		out.w = io.Discard
 	}
+	recorded := p.recordCredentialOutput(ctx, tc, repo.Root, dir, out.w)
+	out.w = recorded
 	diagnostics, status, err := (git.CommandReader{}).ReadCommand(ctx, dir, p.command.args, p.command.config, out)
 	if out.err != nil {
 		return 0, out.err
+	}
+	if err := recorded.finish(); err != nil {
+		return 0, err
 	}
 	if err != nil {
 		var coded interface{ Code() policycode.Code }
