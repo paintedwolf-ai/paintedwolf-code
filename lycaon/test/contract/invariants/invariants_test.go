@@ -71,6 +71,7 @@ func TestInvariants(t *testing.T) {
 		"provider-boundary":  true,
 		"rendered-surface":   true,
 		"spec-sync":          true,
+		"stored-records":     true,
 		"sql-schema":         true,
 		"untyped-boundary":   true,
 		"vocab-sets":         true,
