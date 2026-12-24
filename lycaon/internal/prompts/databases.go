@@ -95,10 +95,15 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 		out[i] = row
 		c, ok := row["database_candidate"].(DatabaseCandidate)
 		folder, _ := row["python_folder_candidate"].(FolderBinding)
+		unread := row[databasesUnread] == true
 		ClearDatabaseClaims(row)
 		if python && folder.Matches(row, reader.ProfileID(), standing) {
 			row["python_folder"] = strconv.Quote(folder.Variable)
 			python = false
+		}
+		if unread && visible && first && row["requires_exact_approval"] != true {
+			row[databasesUnread], first = true, false
+			continue
 		}
 		if !visible || !ok || !c.Matches(row, reader.ProfileID(), standing) ||
 			c.RootGeneration != src["database_root_generation"] || c.Operand == "" {
@@ -166,9 +171,21 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	}
 }
 
+// databasesUnread marks rows whose databases the host failed to read. One
+// projected row carries it, since the failure concerns all of them.
+const databasesUnread = "databases_unread"
+
+// MarkDatabasesUnread records that a failed read, and not an answer, left the
+// rows without their databases.
+func MarkDatabasesUnread(rows []map[string]any) {
+	for _, row := range rows {
+		row[databasesUnread] = true
+	}
+}
+
 // databaseRowKeys are the workspace row keys that carry database inputs or
 // rendered claims. Each is recomputed for its recipient at delivery.
-var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"}
+var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database", databasesUnread}
 
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.
