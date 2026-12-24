@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -40,7 +41,7 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 			return len(result.Created), err
 		}},
 	}
-	if chownSupported() {
+	if (hostos.Host{}).Capabilities().NumericOwnership {
 		cases = append(cases, struct {
 			name, code string
 			run        func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
