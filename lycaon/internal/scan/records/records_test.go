@@ -1,11 +1,9 @@
 package records_test
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
-	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -17,8 +15,8 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -200,72 +198,12 @@ func allPaths(context.Context) (func(string) bool, error) {
 	return func(string) bool { return true }, nil
 }
 
-type stubGraphSource struct{}
-
-func (stubGraphSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{}, nil
-}
-
-type stubBudget struct{}
-
-func (stubBudget) Reserve(context.Context, string, int64) (func(), error) {
-	return func() {}, nil
-}
-
-type stubBroker struct {
-	readers     *recordrelations.Readers
-	recordsOnly bool
-}
-
-func (b stubBroker) Guard(_ context.Context, _ []string, publish func() error) error {
-	return publish()
-}
-
-func (b stubBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
-	var src relation.Source
-	if !b.recordsOnly {
-		src = stubGraphSource{}
-	}
-	return &shell.Lease{
-		Acquire:       func(context.Context) (func(), error) { return func() {}, nil },
-		Publish:       func(context.Context, int64, func() error) error { return nil },
-		Initialized:   func(context.Context) error { return nil },
-		New:           true,
-		Memory:        true,
-		ReadOnly:      true,
-		Records:       b.recordsOnly,
-		RootID:        operand,
-		Source:        src,
-		RecordReaders: b.readers,
-		Authorize:     func(context.Context, string) error { return nil },
-		Validate:      func(context.Context) error { return nil },
-		Close:         func() error { return nil },
-	}, nil
-}
-
-func runSQLResult(ctx context.Context, readers *recordrelations.Readers, recordsOnly bool, sqlText string) (string, shell.Result, error) {
-	var out bytes.Buffer
-	operand := "root-a.db"
-	if recordsOnly {
-		operand = "records.db"
-	}
-	res, err := shell.Run(ctx, shell.Invocation{
-		Args:   []string{"-readonly", operand, sqlText},
-		Stdin:  strings.NewReader(""),
-		Stdout: &out,
-		Stderr: io.Discard,
-		Broker: stubBroker{readers: readers, recordsOnly: recordsOnly},
-		Budget: stubBudget{},
-	})
-	return strings.TrimSpace(out.String()), res, err
-}
-
 func sessionScope(scope scanrecords.SessionSummaryScope) func(context.Context) (scanrecords.SessionSummaryScope, error) {
 	return func(context.Context) (scanrecords.SessionSummaryScope, error) { return scope, nil }
 }
 
 func runSQL(ctx context.Context, readers *recordrelations.Readers, recordsOnly bool, sqlText string) (string, error) {
-	out, _, err := runSQLResult(ctx, readers, recordsOnly, sqlText)
+	out, _, err := recordtest.Query(ctx, readers, recordsOnly, sqlText)
 	return out, err
 }
 

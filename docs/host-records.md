@@ -26,7 +26,7 @@ An empty answer means that there is nothing. When an answer lacks something, the
 
 The distinction is between a gap and a refusal. A gap accompanies the rows that could be read: a command is still running, a file has no recorded history, detail is no longer kept, rows are hidden from the reader, or the work limit was reached. A refusal has no rows, because any answer would be about something else: an unknown version of a file is never replaced by another version, and a scan that has not finished is not answered with an empty list of findings when the statement names it.
 
-A hidden row is reported as withheld, never as which row or how many. An unfinished or failed scan reached through a join only adds no findings. Its state is in the scans themselves, so the status of a statement does not depend on the order in which SQLite reads its tables.
+A hidden row is reported as withheld, never as which row or how many. A scan that a statement reaches through a join was not named: a running one is a gap, and a failed one adds no findings, which its own row in the scans states.
 
 A NULL is a statement too. An unknown author is NULL and not a guess. A removed line has no author, because the version compared does not contain it. A last line that only gained or lost its newline appears as removed and added with the same text.
 
