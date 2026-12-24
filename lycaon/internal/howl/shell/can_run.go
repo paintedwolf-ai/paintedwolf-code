@@ -11,9 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// RecordsName is the reserved database that holds session records.
-const RecordsName = "records.db"
-
 // CanRun reports whether sqlite3 words prepare on an empty copy of the schema
 // their database serves, under reach. It opens no session database and calls no
 // reader. A statement over tables an agent saved does not prepare here.
@@ -51,7 +48,7 @@ type schemaBroker struct{ reach recordrelations.Reach }
 func (b schemaBroker) Open(_ context.Context, name string, _ bool) (*Lease, error) {
 	lease := &Lease{
 		RootID: schema.Digest(), New: true, Memory: true, ReadOnly: true,
-		Records: name == RecordsName, Reach: &b.reach,
+		Records: name == recordrelations.RecordsName, Reach: &b.reach,
 		Validate:  func(context.Context) error { return nil },
 		Authorize: func(context.Context, string) error { return nil },
 		Close:     func() error { return nil },

@@ -13,10 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -712,7 +712,7 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 
 // recordsOperand is how a turn without a renamed namespace addresses the
 // session records.
-var recordsOperand = workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)
+var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.

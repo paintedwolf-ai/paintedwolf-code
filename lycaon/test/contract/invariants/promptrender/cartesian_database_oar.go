@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -195,7 +194,7 @@ type databaseStopCase struct {
 // database is the word of the database that serves the case's relation.
 func (c databaseStopCase) database() string {
 	if rel, ok := recordrelations.Lookup(c.relation); ok && rel.Database == recordrelations.RecordsDatabase {
-		return workspace.QuotedOperand("db", workspace.RecordsName)
+		return recordrelations.QuotedOperand("db", recordrelations.RecordsName)
 	}
 	return visibleDatabase
 }
@@ -220,7 +219,7 @@ func databaseStops() ([]databaseStopCase, error) {
 		if i == 0 {
 			capped[i] = visibleDatabase
 		} else {
-			capped[i] = workspace.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
+			capped[i] = recordrelations.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
 		}
 	}
 	cases = append(cases,
@@ -269,7 +268,7 @@ func recordsStops() ([]databaseStopCase, error) {
 // must see exactly one read-only invocation with literal words and no redirects.
 // visibleDatabase is the database word the standing prompt teaches, from its
 // single owner.
-var visibleDatabase = workspace.QuotedOperand("db", "visible.db")
+var visibleDatabase = recordrelations.QuotedOperand("db", "visible.db")
 
 // databaseDiscovery reports whether raw is one read-only inspection of the
 // database, spelled with the standing prompt's operand.

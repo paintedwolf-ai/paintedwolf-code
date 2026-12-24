@@ -12,11 +12,11 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -293,10 +293,7 @@ func buildReaderDomains(vocab prompts.ReaderFactVocabulary) []readerDomainEntry 
 }
 
 func databaseTableNames() []string {
-	tables, err := schema.Tables()
-	if err != nil {
-		return nil
-	}
+	tables := recordrelations.QueryTables()
 	names := make([]string, len(tables))
 	for i, t := range tables {
 		names[i] = t.Name

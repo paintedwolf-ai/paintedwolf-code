@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -34,7 +33,7 @@ import (
 
 // recordsOperand is how a turn without a renamed namespace addresses the
 // session records.
-var recordsOperand = workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName)
+var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 
 func currentCommandReach(auth ActorAuthority, held map[string]bool) toolreach.Request {
 	if !held[toolreach.ProgramTool] {

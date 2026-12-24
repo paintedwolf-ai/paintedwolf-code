@@ -11,8 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/commandmode"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/skills"
@@ -246,7 +246,7 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 			skill.Name, tool))
 	}
 	for _, name := range skill.AnyOfRelations() {
-		if _, known := schema.LookupTable(name); !known {
+		if !recordrelations.IsQueryTable(name) {
 			problems = append(problems, fmt.Sprintf(
 				"skill %q lists %q in any_of_relations, which names no table of one database", skill.Name, name))
 		}

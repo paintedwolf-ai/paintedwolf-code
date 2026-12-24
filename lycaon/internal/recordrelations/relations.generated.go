@@ -58,6 +58,8 @@ const (
 	Workflows             Name = "workflows"
 )
 
+var queryTables = []QueryTable{}
+
 var compiled = []Relation{
 	{Name: CommandResults, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "command_execution", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Subject: "commands", Requires: nil, Disambiguates: nil, Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil},
 	{Name: CostPricing, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "costs", Requires: nil, Disambiguates: nil, Columns: []string{"source", "priced_at"}, Arguments: nil},

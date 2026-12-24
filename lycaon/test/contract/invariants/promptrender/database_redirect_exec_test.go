@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -271,7 +272,7 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 			return fmt.Errorf("command %q exited %d (stop=%s): stderr=%q raw=%s", exec.Command, out.Status, out.StopCode, out.Stderr, raw)
 		}
 		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount+1 {
-			return fmt.Errorf("ls listed %q, want %s and %d visible databases", out.Stdout, workspace.RecordsName, exec.VisibleCount)
+			return fmt.Errorf("ls listed %q, want %s and %d visible databases", out.Stdout, recordrelations.RecordsName, exec.VisibleCount)
 		}
 	case "python":
 		var resp portablepython.ToolResponse

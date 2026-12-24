@@ -2,9 +2,10 @@ package oarproducers
 
 import (
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // uncreditedHandle is the command receipt a report cites after a query whose
@@ -17,7 +18,8 @@ func citedRecordFacts(sessionID string, cell AuthCell) map[string]any {
 	const program = "program-1"
 	evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
 		Relation: "messages", Reason: "cut", RecordID: "m1", Turn: 1, ProgramID: program,
-		Database: workspace.QuotedOperand(workspace.DefaultNamespace, workspace.RecordsName),
+		Database: recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName),
+		Query:    schema.CitedRecordRead("messages", "m1"),
 	})
 	defer evidence.ClearUncreditedRecords(sessionID)
 	evidence.BindUncreditedCommandHandle(sessionID, program, uncreditedHandle)
