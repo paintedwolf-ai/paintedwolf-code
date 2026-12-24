@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hostzone"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -39,7 +40,7 @@ func openRecordSnapshot(ctx context.Context, database recordsReadTxDB) (recordSn
 
 // newQuestionReadersBinder returns the binder that adds the question, detail and
 // time relations to an invocation's readers, as its reach allows.
-func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Reach, *recordrelations.Readers) {
+func newQuestionReadersBinder(database recordsReadTxDB, commands func(sessionID string) map[string]processruns.Live) func(recordrelations.Reach, *recordrelations.Readers) {
 	zone := hostzone.Name()
 	guards := questionrelations.GuardFacts{
 		WorkerCycleIsIdle:   workeroutcomes.TxWorkerCycleIsIdle,
@@ -55,6 +56,7 @@ func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Rea
 				Tx:          snapshot.tx,
 				Reach:       reach,
 				Guards:      guards,
+				Commands:    commands,
 				Now:         func() time.Time { return snapshot.now },
 				DefaultZone: zone,
 				Release:     release,

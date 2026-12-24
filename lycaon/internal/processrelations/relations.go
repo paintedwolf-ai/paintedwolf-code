@@ -21,8 +21,9 @@ import (
 type Source struct {
 	SessionID string
 	Jobs      *bgprocess.Registry
-	// Snapshot runs a read in one transaction of the main database.
-	Snapshot func(context.Context, func(*sql.Tx) error) error
+	// Statement runs a read in the transaction every relation of the statement
+	// shares, and Latest in one that begins now.
+	Statement, Latest func(context.Context, func(*sql.Tx) error) error
 }
 
 // Bind attaches the relations this source reads.
@@ -37,7 +38,7 @@ func Bind(readers *recordrelations.Readers, s Source) {
 func (s Source) processDetails(ctx context.Context, _ recordrelations.Request) ([]recordrelations.ProcessDetailsRow, error) {
 	var details []processruns.Details
 	live, now := s.Jobs.LiveRuns(s.SessionID)
-	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
+	err := s.Statement(ctx, func(tx *sql.Tx) (err error) {
 		details, err = processruns.ReadDetails(ctx, tx, s.SessionID, live, now)
 		return err
 	})
@@ -97,8 +98,8 @@ func (s Source) output(ctx context.Context, req recordrelations.Request) ([]reco
 func (s Source) notRetained(ctx context.Context, req recordrelations.Request, retained []string) ([]recordrelations.Incomplete, error) {
 	var tasks []processruns.Task
 	live, _ := s.Jobs.LiveRuns(s.SessionID)
-	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
-		tasks, err = processruns.Tasks(ctx, tx, s.SessionID, live)
+	err := s.Latest(ctx, func(tx *sql.Tx) (err error) {
+		tasks, err = processruns.Tasks(ctx, tx, s.SessionID, "", live)
 		return err
 	})
 	wanted := pinned(req, "task_id")

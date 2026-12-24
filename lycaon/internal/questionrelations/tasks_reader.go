@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -48,6 +49,13 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 	}
 	if (kindFilter == "" || kindFilter == "scan") && rc.canReadKind(recordrelations.SessionKind) {
 		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	if (kindFilter == "" || kindFilter == questionledgers.TaskKindProcess) && rc.canReadKind(recordrelations.SessionKind) {
+		rows, err := readProcessTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
 			return nil, err
 		}
@@ -185,6 +193,41 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 		})
 	}
 	return out, rows.Err()
+}
+
+// readProcessTasks reads the commands the session started. They have no result
+// of their own and no accounting source.
+func readProcessTasks(ctx context.Context, rc ReaderContext, sessionID, handleFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
+	if rc.Commands == nil {
+		return nil, fmt.Errorf("%w: running commands", ErrGuardUnavailable)
+	}
+	tasks, err := processruns.Tasks(ctx, rc.Tx, sessionID, handleFilter, rc.Commands(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	now := rc.nowUTC()
+	out := make([]recordrelations.TasksRow, 0, len(tasks))
+	for _, task := range tasks {
+		startedSeq, settledSeq, err := readTaskBounds(ctx, rc, task.ID, activeEpoch, permScope, task.State)
+		if err != nil {
+			return nil, err
+		}
+		row := recordrelations.TasksRow{
+			Id:             task.ID,
+			Kind:           questionledgers.TaskKindProcess,
+			State:          string(task.State),
+			SubState:       optString(string(task.SubState)),
+			Outcome:        optString(string(task.Outcome)),
+			CurrentAttempt: new(int64(task.CurrentAttempt)),
+			StartedSeq:     startedSeq,
+			SettledSeq:     settledSeq,
+		}
+		if task.State == questionledgers.TaskRunning {
+			row.RunningMs = new(max(int64(0), now.Sub(task.StartedAt).Milliseconds()))
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 // ReadWorkerDetails computes worker_details rows inside rc.Tx.

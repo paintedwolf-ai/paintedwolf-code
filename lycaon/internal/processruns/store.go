@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
@@ -34,11 +35,17 @@ func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 	if start.Running {
 		phase = PhaseRunning
 	}
-	_, err := s.database.ExecContext(ctx, `
-		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, phase)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, run.Handle, run.Attempt, start.SessionID, s.incarnation, start.Mode, start.Backgrounded,
-		s.screen(ctx, start), timelayout.Format(start.StartedAt), phase)
+	command := s.screen(ctx, start)
+	err := db.InTx(ctx, s.database, db.New(s.database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, phase)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, run.Handle, run.Attempt, start.SessionID, s.incarnation, start.Mode, start.Backgrounded,
+			command, timelayout.Format(start.StartedAt), phase); err != nil {
+			return err
+		}
+		return questionledgers.RecordTaskStartedTx(ctx, tx, questionledgers.TaskKindProcess, run.Handle)
+	})
 	if err != nil {
 		return Run{}, fmt.Errorf("record process start: %w", err)
 	}
@@ -126,6 +133,9 @@ func (s *Store) end(ctx context.Context, run Run, end End, thisBoot bool) (bool,
 			return err
 		}
 		wrote = true
+		if err := questionledgers.RecordTaskSettledTx(ctx, tx, questionledgers.TaskKindProcess, run.Handle); err != nil {
+			return err
+		}
 		return openOwed(ctx, tx, to, run, end)
 	})
 	if err != nil {

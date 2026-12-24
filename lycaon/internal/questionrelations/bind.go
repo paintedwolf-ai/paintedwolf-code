@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -38,7 +39,10 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
-	Now    func() time.Time
+	// Commands reports what the host running the session's commands knows about
+	// them. Required for process tasks.
+	Commands func(sessionID string) map[string]processruns.Live
+	Now      func() time.Time
 	// ElapsedSince, when non-zero, is the subscription's stored registration
 	// or last-fire instant for elapsed.ms. Zero means a one-shot read (ms = 0).
 	ElapsedSince time.Time

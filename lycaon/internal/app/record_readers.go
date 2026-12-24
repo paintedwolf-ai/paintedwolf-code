@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/processrelations"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -60,8 +61,18 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
 	if b.storage.Database != nil {
-		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database))
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database, readers.liveCommands))
 	}
+}
+
+// liveCommands is what this host knows of the commands the session started.
+func (r recordReaders) liveCommands(sessionID string) map[string]processruns.Live {
+	processes := r.sessions.Manager.Processes
+	if processes == nil || processes.Background == nil {
+		return nil
+	}
+	live, _ := processes.Background.LiveRuns(sessionID)
+	return live
 }
 
 // bindProcesses attaches the commands this session started.
@@ -73,7 +84,15 @@ func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, 
 	processrelations.Bind(readers, processrelations.Source{
 		SessionID: tctx.Identity.SessionID,
 		Jobs:      processes.Background,
-		Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
+		Statement: func(ctx context.Context, read func(*sql.Tx) error) error {
+			snapshot, release, err := openRecordSnapshot(ctx, r.database)
+			if err != nil {
+				return err
+			}
+			defer release()
+			return read(snapshot.tx)
+		},
+		Latest: func(ctx context.Context, read func(*sql.Tx) error) error {
 			tx, err := r.database.BeginReadTx(ctx)
 			if err != nil {
 				return err

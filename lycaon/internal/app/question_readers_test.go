@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -14,7 +15,8 @@ import (
 
 func questionReaders(store *db.Store, reach recordrelations.Reach) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	newQuestionReadersBinder(store)(reach, readers)
+	noCommands := func(string) map[string]processruns.Live { return nil }
+	newQuestionReadersBinder(store, noCommands)(reach, readers)
 	return readers
 }
 

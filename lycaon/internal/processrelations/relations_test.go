@@ -42,14 +42,15 @@ func newFixture(t *testing.T, config bgprocess.Config) fixture {
 
 func (f fixture) readers(session string) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	Bind(readers, Source{SessionID: session, Jobs: f.jobs, Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
+	inTx := func(ctx context.Context, read func(*sql.Tx) error) error {
 		tx, err := f.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
 		return read(tx)
-	}})
+	}
+	Bind(readers, Source{SessionID: session, Jobs: f.jobs, Statement: inTx, Latest: inTx})
 	return readers
 }
 

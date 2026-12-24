@@ -18,6 +18,7 @@ type Task struct {
 	Outcome        Outcome
 	Reason         Reason
 	CurrentAttempt int
+	StartedAt      time.Time
 }
 
 // Live is what only the running host knows about a job.
@@ -50,18 +51,18 @@ type Details struct {
 
 const currentAttempts = `
 	FROM process_runs AS run
-	WHERE run.session_id = ? AND NOT EXISTS (
+	WHERE run.session_id = ? AND (? = '' OR run.handle = ?) AND NOT EXISTS (
 		SELECT 1 FROM process_runs AS newer
 		WHERE newer.handle = run.handle AND newer.attempt > run.attempt
 	)
 	ORDER BY run.started_at, run.handle`
 
-// Tasks reads the session's handles in start order. live is what the host
-// running the jobs knows.
-func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live) ([]Task, error) {
+// Tasks reads the session's handles in start order, or only the one handle
+// names. live is what the host running the jobs knows.
+func Tasks(ctx context.Context, tx *sql.Tx, sessionID, handle string, live map[string]Live) ([]Task, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT handle, attempt, phase = 'ended', COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, '')`+
-		currentAttempts, sessionID)
+		SELECT handle, attempt, phase = 'ended', COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, ''), started_at`+
+		currentAttempts, sessionID, handle, handle)
 	if err != nil {
 		return nil, fmt.Errorf("read process tasks: %w", err)
 	}
@@ -69,9 +70,15 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Li
 	var tasks []Task
 	for rows.Next() {
 		task := Task{State: questionledgers.TaskRunning}
-		var ended bool
-		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &ended, &task.SubState, &task.Outcome, &task.Reason); err != nil {
+		var (
+			ended     bool
+			startedAt string
+		)
+		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &ended, &task.SubState, &task.Outcome, &task.Reason, &startedAt); err != nil {
 			return nil, fmt.Errorf("read process task: %w", err)
+		}
+		if task.StartedAt, err = db.ParseTime(startedAt); err != nil {
+			return nil, fmt.Errorf("read start of %s: %w", task.ID, err)
 		}
 		if end := live[task.ID].End; end != nil && !ended {
 			ended, task.SubState, task.Outcome, task.Reason = true, end.SubState, end.Outcome, end.Reason
@@ -90,7 +97,7 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 	rows, err := tx.QueryContext(ctx, `
 		SELECT handle, incarnation, mode, command, exit_code, COALESCE(signal, ''), refusals,
 			COALESCE(reason, ''), COALESCE(failure, ''), started_at, ended_at, COALESCE(sub_state, '')`+
-		currentAttempts, sessionID)
+		currentAttempts, sessionID, "", "")
 	if err != nil {
 		return nil, fmt.Errorf("read process details: %w", err)
 	}

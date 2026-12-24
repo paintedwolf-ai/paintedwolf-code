@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 						Handle: handle, SessionID: "session", Mode: mode, Command: "make " + handle, StartedAt: started, Running: true,
 					})
 					testutil.FailErr(t, "record start", err)
-					task := processruns.Task{ID: handle, State: questionledgers.TaskRunning, CurrentAttempt: 1}
+					task := processruns.Task{ID: handle, State: questionledgers.TaskRunning, CurrentAttempt: 1, StartedAt: started}
 					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
 					if tracked {
 						known := processruns.Live{Refusals: 5}
@@ -94,10 +95,18 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	check := func(label string) {
 		t.Helper()
 		tasks := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
-			return processruns.Tasks(t.Context(), tx, "session", live)
+			return processruns.Tasks(t.Context(), tx, "session", "", live)
 		})
 		if !reflect.DeepEqual(tasks, wantTasks) {
 			t.Fatalf("%s: tasks = %+v\nwant %+v", label, tasks, wantTasks)
+		}
+		for _, want := range append(slices.Clone(wantTasks), processruns.Task{ID: "elsewhere"}) {
+			one := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
+				return processruns.Tasks(t.Context(), tx, "session", want.ID, live)
+			})
+			if mine := want.State != ""; mine && !reflect.DeepEqual(one, []processruns.Task{want}) || !mine && len(one) != 0 {
+				t.Fatalf("%s: task %s alone = %+v, want %+v", label, want.ID, one, want)
+			}
 		}
 		details := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Details, error) {
 			return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
@@ -118,7 +127,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at, phase)
 		SELECT handle, 2, session_id, 'boot-2', mode, command, started_at, 'running' FROM process_runs WHERE handle = 'run-05'`)
 	testutil.FailErr(t, "record second attempt", err)
-	wantTasks[4] = processruns.Task{ID: "run-05", State: questionledgers.TaskRunning, CurrentAttempt: 2}
+	wantTasks[4] = processruns.Task{ID: "run-05", State: questionledgers.TaskRunning, CurrentAttempt: 2, StartedAt: wantTasks[4].StartedAt}
 	wantDetails[4] = processruns.Details{ID: "run-05", Incarnation: "boot-2", Mode: "background", Command: "make run-05", StartedAt: wantDetails[4].StartedAt}
 	check("second attempt")
 
@@ -126,7 +135,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	// recorded is lost, never running, and a lost run's silence is unknown.
 	testutil.FailErr(t, "recover", processruns.New(database, "boot-3", plainCommand).RecoverLost(t.Context()))
 	for i, task := range inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
-		return processruns.Tasks(t.Context(), tx, "session", nil)
+		return processruns.Tasks(t.Context(), tx, "session", "", nil)
 	}) {
 		unrecorded := wantTasks[i].State == questionledgers.TaskRunning || live[task.ID].End != nil
 		if task.State != questionledgers.TaskDone || unrecorded != (task.Outcome == processruns.OutcomeLost) {

@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// TaskKindProcess is a command the session started, named by its handle.
+const TaskKindProcess = "process"
+
 // RecordTaskStartedTx captures each visible session's current high-water mark
 // at actual task start inside the owning transaction. It is idempotent per
 // (task_id, session_id, ledger_epoch) so calling it again on late child
@@ -263,6 +266,13 @@ func resolveTaskAudienceTx(ctx context.Context, tx *sql.Tx, taskKind, taskID str
 		return resolveWorkerJobAudienceTx(ctx, tx, taskID, true)
 	case "scan":
 		return resolveScanAudienceTx(ctx, tx, taskID)
+	case TaskKindProcess:
+		var sessionID string
+		err := tx.QueryRowContext(ctx, `SELECT session_id FROM process_runs WHERE handle = ? LIMIT 1`, taskID).Scan(&sessionID)
+		if err != nil {
+			return nil, fmt.Errorf("read the session of command %s: %w", taskID, err)
+		}
+		return []string{sessionID}, nil
 	default:
 		return nil, fmt.Errorf("questionledgers: unknown task kind %q", taskKind)
 	}
