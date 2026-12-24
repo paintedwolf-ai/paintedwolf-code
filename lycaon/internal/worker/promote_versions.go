@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -94,10 +93,6 @@ func workspaceVersions(ctx context.Context, work promoteWork, path string) (base
 	if base, err = baselineVersion(ctx, baseline, projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)); err != nil {
 		return base, left, err
 	}
-	left.Body, err = readPromoteFile(identity.Branch)
-	left.Exists = err == nil
-	if errors.Is(err, os.ErrNotExist) {
-		err = nil
-	}
+	left.Body, left.Exists, err = readWorkerFile(identity.Branch)
 	return base, left, err
 }
