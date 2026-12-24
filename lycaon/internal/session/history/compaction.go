@@ -229,34 +229,36 @@ func (m *Service) matchingPendingEnrichment(ctx context.Context, sessionID strin
 	return pending, true, nil
 }
 
-func hasCompactionSummaryMessage(msgs []api.Message) bool {
+func compactionSummaryIndex(msgs []api.Message) int {
 	for i := range msgs {
 		if messageview.IsCompactionSummary(msgs[i].ContentParts) {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
-func replaceCompactionSummaryMessage(dst, src []api.Message) bool {
-	var replacement *api.Message
-	for i := range src {
-		if messageview.IsCompactionSummary(src[i].ContentParts) {
-			replacement = &src[i]
-			break
-		}
+func hasCompactionSummaryMessage(msgs []api.Message) bool {
+	return compactionSummaryIndex(msgs) >= 0
+}
+
+// replaceCarriedCompactionSummary replaces the destination summary slot with
+// pending's rendered summary only when that slot still holds prior's exact
+// carried summary message, returning a detached message slice.
+func replaceCarriedCompactionSummary(dst, prior, pending []api.Message) ([]api.Message, bool) {
+	dstIdx := compactionSummaryIndex(dst)
+	priorIdx := compactionSummaryIndex(prior)
+	pendingIdx := compactionSummaryIndex(pending)
+	if dstIdx < 0 || priorIdx < 0 || pendingIdx < 0 {
+		return nil, false
 	}
-	if replacement == nil {
-		return false
+	if dst[dstIdx].ID != prior[priorIdx].ID || dst[dstIdx].Content != prior[priorIdx].Content {
+		return nil, false
 	}
-	for i := range dst {
-		if messageview.IsCompactionSummary(dst[i].ContentParts) {
-			dst[i].Content = replacement.Content
-			dst[i].ContentParts = append([]api.MessageContentPart(nil), replacement.ContentParts...)
-			return true
-		}
-	}
-	return false
+	out := append([]api.Message(nil), dst...)
+	out[dstIdx].Content = pending[pendingIdx].Content
+	out[dstIdx].ContentParts = append([]api.MessageContentPart(nil), pending[pendingIdx].ContentParts...)
+	return out, true
 }
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
@@ -409,9 +411,18 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 		}
 		if ok {
 			view.Continuation = prior.Continuation
-			if pending != nil && replaceCompactionSummaryMessage(view.Messages, pending.Messages) {
-				view.Continuation = pending.Continuation
-				view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(view.Messages))
+			if pending != nil {
+				if candidate, replaced := replaceCarriedCompactionSummary(view.Messages, prior.Messages, pending.Messages); replaced {
+					fits, fitErr := compaction.ProjectionDoesNotGrow(m.sessionInfo(ctx, sess, originals), view.Messages, candidate)
+					if fitErr != nil {
+						return fitErr
+					}
+					if fits {
+						view.Messages = candidate
+						view.Continuation = pending.Continuation
+						view.TokensAfter = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(candidate))
+					}
+				}
 			}
 		}
 	}
@@ -502,9 +513,6 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		})
 		info.SessionAreas = areasFor(sess.ID)
 		info.AreasForSession = areasFor
-	}
-	if prior, pending, ok, err := m.currentCompactionView(ctx, sess); err == nil && ok {
-		info.PriorContinuation = effectivePriorContinuation(prior, pending)
 	}
 	if boundary := api.UserIntentBoundary(originals); boundary > 0 {
 		request := originals[boundary-1] //nolint:gosec // UserIntentBoundary returns an index within originals.
