@@ -18,7 +18,7 @@ import (
 
 type TranscriptStore interface {
 	GetMessages(context.Context, string) ([]api.Message, error)
-	UpdateMessage(context.Context, string, string, api.Message) (api.Message, error)
+	ChangeMessage(context.Context, string, string, func(*api.Message) (bool, error)) (api.Message, bool, error)
 }
 
 type Service struct {

@@ -88,7 +88,7 @@ func TestSQLPatchLiveProjectionPersistsContentAndToolCalls(t *testing.T) {
 		t.Fatalf("outbox rows after PatchLiveProjection = %d want 0", outboxRows)
 	}
 
-	_, err = st.Transcript.UpdateMessage(ctx, sess.ID, msg.ID, api.Message{
+	_, err = replaceMessage(ctx, st.Transcript, sess.ID, msg.ID, api.Message{
 		ID:      msg.ID,
 		Role:    api.MessageRoleAssistant,
 		Content: "settled body",

@@ -31,7 +31,7 @@ func TestPreparedReductionPublicationRequiresItsCapturedState(t *testing.T) {
 			switch changed {
 			case "source":
 				source.Content = "corrected observation"
-				_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, source.ID, source)
+				_, err = storetest.ReplaceMessage(t.Context(), sessionStore.Transcript, sess.ID, source.ID, source)
 			case "projection":
 				newer := snapshot
 				newer.Generation = 1

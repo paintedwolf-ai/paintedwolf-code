@@ -86,13 +86,13 @@ func (m *Service) retargetBlueprintTranscriptPath(ctx context.Context, sessionID
 	if !ok || existing.Blueprint == nil {
 		return nil
 	}
-	patch := existing
-	meta := *existing.Blueprint
-	meta.BlueprintPath = to
-	patch.Blueprint = &meta
-	if _, err := m.TranscriptStore.UpdateMessage(ctx, sessionID, existing.ID, patch); err != nil {
-		return err
-	}
-	m.Transcript.PublishPatch(ctx, sessionID, patch)
-	return nil
+	return m.changeProposal(ctx, sessionID, existing.ID, func(msg *api.Message) (bool, error) {
+		if msg.Blueprint == nil || strings.TrimSpace(msg.Blueprint.BlueprintPath) != strings.TrimSpace(from) {
+			return false, nil
+		}
+		meta := *msg.Blueprint
+		meta.BlueprintPath = to
+		msg.Blueprint = &meta
+		return true, nil
+	})
 }

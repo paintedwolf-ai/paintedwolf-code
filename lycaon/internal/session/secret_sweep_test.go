@@ -141,11 +141,11 @@ type failingUpdateStore struct {
 	messageID string
 }
 
-func (s *failingUpdateStore) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+func (s *failingUpdateStore) RescreenMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error) {
 	if messageID == s.messageID {
-		return api.Message{}, errors.New("row is locked")
+		return api.Message{}, false, errors.New("row is locked")
 	}
-	return s.TranscriptRepository.ReplaceScreenedMessage(ctx, sessionID, messageID, msg)
+	return s.TranscriptRepository.RescreenMessage(ctx, sessionID, messageID, change)
 }
 
 func TestSweepContinuesPastARowTheStoreRefuses(t *testing.T) {

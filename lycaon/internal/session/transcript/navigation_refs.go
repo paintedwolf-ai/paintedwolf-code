@@ -88,6 +88,27 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 	}
 }
 
+// referencesOutdated reports whether a change leaves a message whose stored
+// references no longer cover what a reader sees.
+func referencesOutdated(stored, changed api.Message) bool {
+	return stored.Content != changed.Content ||
+		(stored.Visibility != api.MessageVisibilityTranscript && changed.Visibility == api.MessageVisibilityTranscript)
+}
+
+// changedReferences resolves the references of a message's changed text. It reads
+// projects and folders, so it runs before the write transaction, and it resolves
+// a hidden message as well, because another change may show it first.
+func (m *Service) changedReferences(ctx context.Context, sessionID string, stored, changed api.Message) []api.NavigationReference {
+	if !referencesOutdated(stored, changed) && stored.NavigationRefs != nil {
+		return stored.NavigationRefs
+	}
+	changed.Visibility = api.MessageVisibilityTranscript
+	changed.NavigationRefs = nil
+	rows := []api.Message{changed}
+	m.NavigationRefs(ctx, sessionID, rows)
+	return rows[0].NavigationRefs
+}
+
 func navigationRootAliases(refs []projectroot.RootRef) []project.Root {
 	roots := make([]project.Root, 0, len(refs))
 	for _, ref := range refs {

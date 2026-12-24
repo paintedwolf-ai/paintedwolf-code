@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -189,7 +190,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	}
 	first := canonical[0]
 	first.Content = "edited canonical row"
-	_, err = st.Transcript.UpdateMessage(t.Context(), sess.ID, first.ID, first)
+	_, err = storetest.ReplaceMessage(t.Context(), st.Transcript, sess.ID, first.ID, first)
 	testutil.FailErr(t, "edit canonical row for stale check", err)
 	if err := publishTestSynthesis(t.Context(), svc, compaction.SessionInfo{ID: sess.ID}, *view3, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected synthesisStale for changed canonical source, got %v", err)

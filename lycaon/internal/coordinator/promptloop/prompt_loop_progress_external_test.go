@@ -28,7 +28,7 @@ func TestStreamProgressBuffersContentUntilSettle(t *testing.T) {
 	}}
 	deps.Projection.UpdateMessage = func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
 		updates++
-		_, err := st.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+		_, err := storetest.ReplaceMessage(ctx, st.Transcript, sessionID, messageID, msg)
 		return err
 	}
 	deps.Model.LLM = tokenStreamingLLM{tokens: []string{"Hel", "lo", " ", "world"}}

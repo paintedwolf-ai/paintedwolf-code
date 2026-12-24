@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -365,7 +366,7 @@ func TestWakeTurnPresentsEachClaimedResultOnItsLease(t *testing.T) {
 						SettleModelOutput: repos.Turns.SettleModelOutput,
 						AppendMessages:    repos.Transcript.AppendMessages,
 						UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-							_, err := repos.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+							_, err := storetest.ReplaceMessage(ctx, repos.Transcript, sessionID, messageID, msg)
 							return err
 						},
 					},

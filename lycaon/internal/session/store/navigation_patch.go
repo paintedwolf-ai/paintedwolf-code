@@ -26,7 +26,13 @@ func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, m
 	core := s.core
 	unlock := core.lockMutation(sessionID)
 	defer unlock()
-	msg, err := s.GetMessage(ctx, sessionID, messageID)
+	tx, err := core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return api.Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := core.queries.WithTx(tx)
+	msg, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
 	if err != nil {
 		return api.Message{}, err
 	}
@@ -37,22 +43,12 @@ func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, m
 		return msg, nil
 	}
 	msg.NavigationRefs = refs
-	projectForScreen, err := core.queries.GetSessionProjectID(ctx, sessionID)
-	if err != nil {
-		return api.Message{}, err
-	}
-	msg = screenMessageForStore(messageScreenContext(ctx, projectForScreen, sessionID), msg)
-	encoded, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
-	if err != nil {
-		return api.Message{}, err
-	}
-	tx, err := core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return api.Message{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := core.queries.WithTx(tx)
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
+	encoded, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
 	if err != nil {
 		return api.Message{}, err
 	}

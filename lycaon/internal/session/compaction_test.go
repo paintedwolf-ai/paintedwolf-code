@@ -255,7 +255,7 @@ func TestPromptHistorySeeksAfterCompactionWatermark(t *testing.T) {
 		t.Fatalf("assembled history = %+v, want summary plus new-user", assembled)
 	}
 	covered[0].Content = "edited old request"
-	_, err = sessionStore.Transcript.UpdateMessage(ctx, sess.ID, covered[0].ID, covered[0])
+	_, err = storetest.ReplaceMessage(ctx, sessionStore.Transcript, sess.ID, covered[0].ID, covered[0])
 	testutil.FailErr(t, "edit covered message", err)
 	canonical, err := mgr.Runner.History.Load(ctx, sess)
 	testutil.FailErr(t, "load after covered edit", err)

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -70,7 +71,7 @@ func TestManagedSecretsAreScreenedBeforeTranscriptPersistenceAndPublication(t *t
 			if strings.Contains(content, raw) {
 				t.Fatal("raw managed value was persisted")
 			}
-			updated, err := store.Transcript.UpdateMessage(t.Context(), "root-1", msg.ID, msg)
+			updated, err := storetest.ReplaceMessage(t.Context(), store.Transcript, "root-1", msg.ID, msg)
 			testutil.FailErr(t, "replace raw message", err)
 			assertManagedMessageScreened(t, updated, raw)
 		})

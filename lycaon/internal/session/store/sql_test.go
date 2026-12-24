@@ -99,7 +99,7 @@ func TestSQLStoreArtifactIDsRoundTrip(t *testing.T) {
 
 	msgs[0].Content = "patched"
 	msgs[0].ArtifactIDs = []string{wantID, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"}
-	_, err = store.Transcript.UpdateMessage(context.Background(), sess.ID, "msg-art", msgs[0])
+	_, err = replaceMessage(context.Background(), store.Transcript, sess.ID, "msg-art", msgs[0])
 	testutil.FailErr(t, "UpdateMessage", err)
 	msgs, err = store.Transcript.GetMessages(context.Background(), sess.ID)
 	testutil.FailErr(t, "GetMessages after update", err)
@@ -468,4 +468,13 @@ func TestSQLEvidenceHandlesSurviveTranscriptReload(t *testing.T) {
 	if len(messages) != 1 || len(messages[0].EvidenceHandles) != 1 || messages[0].EvidenceHandles[0] != "read#1" {
 		t.Fatalf("evidence handles = %+v", messages)
 	}
+}
+
+// replaceMessage stores msg as the new contents of a message.
+func replaceMessage(ctx context.Context, transcript TranscriptRepository, sessionID, messageID string, msg api.Message) (api.Message, error) {
+	stored, _, err := transcript.ChangeMessage(ctx, sessionID, messageID, func(current *api.Message) (bool, error) {
+		*current = msg
+		return true, nil
+	})
+	return stored, err
 }

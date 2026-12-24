@@ -194,7 +194,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 	t.Run("covered row mutation via UpdateMessage invalidates view and fails closed", func(t *testing.T) {
 		edited := covered
 		edited.Content = "a1 covered MUTATED"
-		_, err := st.Transcript.UpdateMessage(ctx, sess.ID, covered.ID, edited)
+		_, err := storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, covered.ID, edited)
 		testutil.FailErr(t, "update covered row", err)
 
 		snapAfter := readStoreSnapshot(t, st, sess.ID)
@@ -380,11 +380,11 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 		// Mutate ONLY ordinals 3 and 8 in the real store.
 		r3 := rows[2]
 		r3.Content = "u2-v2-edited"
-		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, r3.ID, r3)
+		_, err = storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, r3.ID, r3)
 		testutil.FailErr(t, "edit ord 3", err)
 		r8 := rows[7]
 		r8.Content = "a4-v2-edited"
-		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, r8.ID, r8)
+		_, err = storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, r8.ID, r8)
 		testutil.FailErr(t, "edit ord 8", err)
 
 		// Turn 2: clean next send carries disjoint [3..3] and [8..8] receipts and passes break ledger.
@@ -575,7 +575,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 			// Mutate covered row u1 so any active view covering 1..3 is invalidated atomically.
 			u1 := seeded[0]
 			u1.Content = fmt.Sprintf("initial intent rev %d", iter)
-			if _, err := st.Transcript.UpdateMessage(ctx, sess.ID, u1.ID, u1); err != nil {
+			if _, err := storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, u1.ID, u1); err != nil {
 				errCh <- fmt.Errorf("writer1 update covered: %w", err)
 				return
 			}
@@ -589,7 +589,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		for iter := 1; iter <= 10; iter++ {
 			a2 := seeded[4]
 			a2.Content = fmt.Sprintf("working on latest request rev %d", iter)
-			if _, err := st.Transcript.UpdateMessage(ctx, sess.ID, a2.ID, a2); err != nil {
+			if _, err := storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, a2.ID, a2); err != nil {
 				errCh <- fmt.Errorf("writer2 update retained: %w", err)
 				return
 			}
@@ -884,7 +884,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		// Mutate ord 3 in the store, then cancel ctx immediately after ReadHistorySnapshot so render fails after evaluate.
 		r3 := rows[2]
 		r3.Content = "retained reply 1 EDITED"
-		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, r3.ID, r3)
+		_, err = storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, r3.ID, r3)
 		testutil.FailErr(t, "mutate ord 3", err)
 
 		renderCtx, cancelRender := context.WithCancel(ctx)
@@ -979,13 +979,13 @@ func TestAfterSnapshotEditCannotSpliceOutOfTailIntentOrViewSurvivor(t *testing.T
 		afterRead: func() {
 			editedIntent := all[0]
 			editedIntent.Content = "MUTATED INTENT AFTER SNAPSHOT"
-			_, uErr := st.Transcript.UpdateMessage(ctx, sess.ID, editedIntent.ID, editedIntent)
+			_, uErr := storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, editedIntent.ID, editedIntent)
 			testutil.FailErr(t, "mutate intent after snapshot", uErr)
 
 			editedSurvivor := all[1]
 			editedSurvivor.Content = "MUTATED SURVIVOR AFTER SNAPSHOT"
 			editedSurvivor.ModelReasoning = &api.ModelReasoning{ProviderID: "p", Model: "m", Text: "mutated reasoning"}
-			_, uErr = st.Transcript.UpdateMessage(ctx, sess.ID, editedSurvivor.ID, editedSurvivor)
+			_, uErr = storetest.ReplaceMessage(ctx, st.Transcript, sess.ID, editedSurvivor.ID, editedSurvivor)
 			testutil.FailErr(t, "mutate survivor after snapshot", uErr)
 		},
 	}

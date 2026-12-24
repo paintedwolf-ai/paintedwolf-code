@@ -71,23 +71,22 @@ func TestPrefixRevisionCompactionContinuityOnUnchangedRescreenAndChangedRedactio
 		t.Fatalf("unchanged rescreen must not mark transcript content mutated: got %+v", afterStamp)
 	}
 
-	// Case B: Changed redaction (ReplaceScreenedMessage) MUST invalidate BOTH the
+	// Case B: Changed redaction (RescreenMessage) MUST invalidate BOTH the
 	// affected origin prefix (OriginMutated == true) AND the stale compaction view.
-	_, err = st.Transcript.ReplaceScreenedMessage(ctx, sess.ID, "m1", api.Message{
-		ID:      "m1",
-		Role:    api.MessageRoleUser,
-		Content: "[REDACTED]",
+	_, _, err = st.Transcript.RescreenMessage(ctx, sess.ID, "m1", func(msg *api.Message) (bool, error) {
+		msg.Content = "[REDACTED]"
+		return true, nil
 	})
-	testutil.FailErr(t, "changed redaction via ReplaceScreenedMessage", err)
+	testutil.FailErr(t, "changed redaction via RescreenMessage", err)
 	afterRedactCurrent, err := st.Compaction.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
 	testutil.FailErr(t, "check compaction continuity after changed redaction", err)
 	if afterRedactCurrent {
-		t.Fatal("changed redaction via ReplaceScreenedMessage must invalidate stale compaction view")
+		t.Fatal("changed redaction via RescreenMessage must invalidate stale compaction view")
 	}
 	afterRedactProof, err := st.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
 	testutil.FailErr(t, "verify prefix revision after changed redaction", err)
 	if !afterRedactProof.OriginMutated {
-		t.Fatalf("changed redaction via ReplaceScreenedMessage must set OriginMutated=true, got %+v", afterRedactProof)
+		t.Fatalf("changed redaction via RescreenMessage must set OriginMutated=true, got %+v", afterRedactProof)
 	}
 }
 

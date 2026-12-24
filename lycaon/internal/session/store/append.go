@@ -155,23 +155,21 @@ func (s *sqlTranscript) PatchLiveProjection(ctx context.Context, sessionID, mess
 	return tx.Commit()
 }
 
-// carryCheckpointDecision preserves a settled decision across stale row writes.
-func carryCheckpointDecision(msg *api.Message, storedToolResultJSON string) {
-	if msg == nil || msg.ToolResult == nil || msg.ToolResult.CheckpointDecision != nil {
+func checkpointDecision(msg api.Message) *api.CheckpointDecisionMeta {
+	if msg.ToolResult == nil {
+		return nil
+	}
+	return msg.ToolResult.CheckpointDecision
+}
+
+// carryCheckpointDecision keeps a settled decision that a new tool result omits.
+func carryCheckpointDecision(msg *api.Message, settled *api.CheckpointDecisionMeta) {
+	if msg.ToolResult == nil || msg.ToolResult.CheckpointDecision != nil || settled == nil {
 		return
 	}
-	if strings.TrimSpace(storedToolResultJSON) == "" {
-		return
-	}
-	var stored api.ToolResult
-	if err := json.Unmarshal([]byte(storedToolResultJSON), &stored); err != nil {
-		return
-	}
-	if stored.CheckpointDecision == nil {
-		return
-	}
-	decision := *stored.CheckpointDecision
-	msg.ToolResult.CheckpointDecision = &decision
+	result := *msg.ToolResult
+	result.CheckpointDecision = settled
+	msg.ToolResult = &result
 }
 
 func applyCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, sessionID string, msg *api.Message) (bool, error) {

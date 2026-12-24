@@ -2,11 +2,13 @@
 package storetest
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // New opens a store with one attached root for each requested project.
@@ -17,4 +19,13 @@ func New(t *testing.T, projectIDs ...string) *store.Repositories {
 		testdbseed.InsertProjectRoot(t, database, id, t.TempDir())
 	}
 	return store.NewSQL(database)
+}
+
+// ReplaceMessage stores msg as the new contents of a message.
+func ReplaceMessage(ctx context.Context, transcript store.TranscriptRepository, sessionID, messageID string, msg api.Message) (api.Message, error) {
+	stored, _, err := transcript.ChangeMessage(ctx, sessionID, messageID, func(current *api.Message) (bool, error) {
+		*current = msg
+		return true, nil
+	})
+	return stored, err
 }

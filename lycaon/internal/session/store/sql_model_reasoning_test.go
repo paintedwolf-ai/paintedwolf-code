@@ -78,7 +78,7 @@ func TestModelReasoningFollowsThePatchedRow(t *testing.T) {
 	settled := got[0]
 	settled.Content = "done"
 	settled.ModelReasoning = &api.ModelReasoning{ProviderID: "p", Model: "m", Text: "trace"}
-	_, err = s.Transcript.UpdateMessage(ctx, sessionID, settled.ID, settled)
+	_, err = replaceMessage(ctx, s.Transcript, sessionID, settled.ID, settled)
 	testutil.FailErr(t, "settle row", err)
 	got, err = s.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "get settled messages", err)
@@ -88,7 +88,7 @@ func TestModelReasoningFollowsThePatchedRow(t *testing.T) {
 
 	cleared := got[0]
 	cleared.ModelReasoning = nil
-	_, err = s.Transcript.UpdateMessage(ctx, sessionID, cleared.ID, cleared)
+	_, err = replaceMessage(ctx, s.Transcript, sessionID, cleared.ID, cleared)
 	testutil.FailErr(t, "clear trace", err)
 	got, err = s.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "get cleared messages", err)

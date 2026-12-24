@@ -53,6 +53,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -745,7 +746,7 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		s.Model = "claude-sonnet-4-6"
 	}))
 	assertScopeInvalidationSubcase(t, clk, fg, svc, sess.ID, "L-tx-edit", req, &refreshSends, "transcript edit while parked", func() {
-		_, uErr := st.Transcript.UpdateMessage(t.Context(), sess.ID, "msg-1", wire.Message{
+		_, uErr := storetest.ReplaceMessage(t.Context(), st.Transcript, sess.ID, "msg-1", wire.Message{
 			ID: "msg-1", Role: wire.MessageRoleUser, Content: "EDITED prompt while parked",
 		})
 		testutil.FailErr(t, "edit transcript message", uErr)

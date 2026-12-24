@@ -86,12 +86,14 @@ func (m *Service) applyHeldProgramEffects(ctx context.Context, sessionID string,
 }
 
 func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID string, late tools.ProgramEffects) error {
-	message, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
-	if err != nil {
-		return err
-	}
+	return m.change(ctx, sessionID, messageID, func(msg *api.Message) (bool, error) {
+		return addProgramEffects(msg, late), nil
+	}, nil)
+}
+
+func addProgramEffects(message *api.Message, late tools.ProgramEffects) bool {
 	if message.ToolResult == nil {
-		return nil
+		return false
 	}
 	result := *message.ToolResult
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
@@ -120,5 +122,5 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 		}
 		message.SourceContext = merged
 	}
-	return m.Update(ctx, sessionID, messageID, message)
+	return true
 }

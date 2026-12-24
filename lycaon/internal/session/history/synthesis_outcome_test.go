@@ -174,7 +174,7 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 		switch state {
 		case "stale after first call":
 			first.Content = "Corrected first observation"
-			_, err := mem.Transcript.UpdateMessage(t.Context(), sessionID, first.ID, first)
+			_, err := storetest.ReplaceMessage(t.Context(), mem.Transcript, sessionID, first.ID, first)
 			testutil.FailErr(t, "make source stale between pages", err)
 		case "provider error":
 			return "", errors.New("fixture provider error")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -108,9 +109,13 @@ type askAnswerRows struct {
 func (s *askAnswerRows) GetMessages(context.Context, string) ([]api.Message, error) {
 	return s.rows, nil
 }
-func (s *askAnswerRows) UpdateMessage(_ context.Context, _ string, _ string, msg api.Message) (api.Message, error) {
-	s.updated = append(s.updated, msg)
-	return msg, nil
+func (s *askAnswerRows) ChangeMessage(_ context.Context, _, messageID string, change func(*api.Message) (bool, error)) (api.Message, bool, error) {
+	msg := s.rows[slices.IndexFunc(s.rows, func(row api.Message) bool { return row.ID == messageID })]
+	changed, err := change(&msg)
+	if changed {
+		s.updated = append(s.updated, msg)
+	}
+	return msg, changed, err
 }
 func TestAnswerProjectionUpdatesOnlyTheMatchingAskToolRow(t *testing.T) {
 	rows := &askAnswerRows{rows: []api.Message{
