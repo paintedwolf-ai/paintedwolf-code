@@ -144,12 +144,7 @@ func (f fileSettlement) makeChange(ctx context.Context, execID string, position 
 	change.OperationID = pythondocuments.OperationIdentity(execID, change.Operation, change.Target, change.Source)
 	change, landing := expected.Begin(ctx, change)
 	ledger := &stepLedger{store: f.settlements, executionID: execID, position: position, step: step, landing: landing}
-	recorded, keepsParts := f.documents.(interface {
-		SetOperationLedger(pythondocuments.OperationLedger)
-	})
-	if keepsParts {
-		recorded.SetOperationLedger(ledger)
-	}
+	f.documents.SetOperationLedger(ledger)
 	made, committed, err := pythondocuments.PublishStagedMutation(context.WithoutCancel(ctx), f.documents, f.overlay, change)
 	report.Published = append(report.Published, made.Published...)
 	report.Conflicts = append(report.Conflicts, made.Conflicts...)
@@ -168,9 +163,6 @@ func (f fileSettlement) makeChange(ctx context.Context, execID string, position 
 	}
 	if err := f.step(ctx, "overlay_mutation_before_save:"+name); err != nil {
 		return err
-	}
-	if !keepsParts {
-		next.expect(landing.Folders(ctx))
 	}
 	next.expect(landing.Target(committed))
 	next.finished = true
