@@ -1,13 +1,19 @@
 package commandmode_test
 
 import (
+	"cmp"
+	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestFzfClassifierStaticAndFilterModes(t *testing.T) {
@@ -16,7 +22,7 @@ func TestFzfClassifierStaticAndFilterModes(t *testing.T) {
 		{"fzf", "-f", "alpha"},
 		{"fzf", "--help"},
 		{"fzf", "--version"},
-		{"fzf", "--man"},
+		{"fzf", "-f", "alpha", "--history", "/dev/null"},
 		{"fzf", "--bash"},
 		{"fzf", "--zsh"},
 		{"fzf", "--fish"},
@@ -102,6 +108,51 @@ func TestFzfClassifierUncertaintyPrecedenceAndEffects(t *testing.T) {
 				t.Fatalf("%s: got (%v, %q), want (true, effect)", tc.name, got.Known, got.Mode)
 			}
 		})
+	}
+}
+
+// Every option the pinned fzf knows is one the catalog declares, or is refused
+// by name from the arguments, FZF_DEFAULT_OPTS and the option file alike.
+func TestFzfOptionsAreDeclaredOrRefusedByName(t *testing.T) {
+	pinned, err := programtest.LoadFzfInventory()
+	testutil.FailErr(t, "load the options of the pinned fzf", err)
+	spec, err := toolcontract.CatalogCommand("fzf")
+	testutil.FailErr(t, "load the fzf declaration", err)
+	declared := toolcontract.CommandSpellings(spec)
+	values := map[string]string{"--bench": "1s"}
+	refused := map[string]bool{}
+	for _, flag := range pinned.Flags {
+		for _, option := range flag.Spellings {
+			if slices.Contains(declared, option) {
+				continue
+			}
+			refused[option] = true
+			words := []string{"-f", "a", option}
+			if flag.ArgKind != "none" {
+				words = append(words, cmp.Or(values[option], "value"))
+			}
+			line := strings.Join(words, " ")
+			for source, classify := range map[string]func() (commandmode.FzfClassification, error){
+				"arguments": func() (commandmode.FzfClassification, error) {
+					return commandmode.ClassifyFzfInvocation(append([]string{"fzf"}, words...), map[string]string{}, nil, true)
+				},
+				"FZF_DEFAULT_OPTS": func() (commandmode.FzfClassification, error) {
+					return commandmode.ClassifyFzfInvocation([]string{"fzf"}, map[string]string{"FZF_DEFAULT_OPTS": line}, nil, true)
+				},
+				"option file": func() (commandmode.FzfClassification, error) {
+					return commandmode.ClassifyFzfInvocation([]string{"fzf"}, map[string]string{"FZF_DEFAULT_OPTS_FILE": "opts"}, []byte(line), true)
+				},
+			} {
+				_, err := classify()
+				var argvErr *commandprogram.ArgvError
+				if !errors.As(err, &argvErr) || argvErr.Code != policycode.CommandOptionUnsupported || argvErr.Word != option {
+					t.Errorf("%s from the %s: %v, want a refusal naming it", option, source, err)
+				}
+			}
+		}
+	}
+	if !refused["--bench"] || !refused["--profile-cpu"] || !refused["--man"] {
+		t.Fatalf("refused %v", refused)
 	}
 }
 

@@ -154,7 +154,7 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, argvRejection(err, spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	mode := queryMode(spec, bound)
 	review := bound.Review(o.ops[command])
@@ -199,16 +199,4 @@ func (o *Owners) Invoke(ctx context.Context, tc tools.ToolContext, program Progr
 		return result, err
 	}
 	return prepared.InvokeOwner(ctx, tc, streams)
-}
-
-// argvRejection maps a binder error to its catalog rejection.
-func argvRejection(err error, spec toolcontract.CommandSpecification) error {
-	var argvErr *commandprogram.ArgvError
-	if !errors.As(err, &argvErr) {
-		return err
-	}
-	return errors.Join(err, &toolrejection.ToolReject{Code: argvErr.Code, Data: map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}})
 }

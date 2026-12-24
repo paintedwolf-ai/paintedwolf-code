@@ -1,5 +1,7 @@
 package fspath
 
+import "strings"
+
 // NameGrammar is the platform's grammar for native path operands.
 type NameGrammar uint8
 
@@ -19,6 +21,12 @@ type OperandNames struct {
 	// NullDevice is the platform's own name for the null device beside the
 	// portable /dev/null, matched without regard to case; empty when none.
 	NullDevice string
+}
+
+// Null reports whether operand names the null device, which reads as empty and
+// keeps nothing written to it.
+func (n OperandNames) Null(operand string) bool {
+	return operand == "/dev/null" || (n.NullDevice != "" && strings.EqualFold(operand, n.NullDevice))
 }
 
 // LinuxOperandNames are Linux's declared operand facts: exact bytes.

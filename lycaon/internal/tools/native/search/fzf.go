@@ -81,6 +81,11 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 
 	classified, err := commandmode.ClassifyFzfInvocation(rawArgs, env, optFileBytes, optionFileKnown)
 	if err != nil {
+		var refused *commandprogram.ArgvError
+		if errors.As(err, &refused) {
+			refused.Span = request.Argv[0].Span
+			return nil, "", refused
+		}
 		// The words bound on their own, so the refusal is about the defaults
 		// they were read with.
 		return nil, "", &commandprogram.ArgvError{
@@ -92,7 +97,7 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 		}
 	}
 
-	if classified.Options != nil && classified.Options.HistoryPath != "" {
+	if commandmode.FzfKeepsHistory(classified.Options) {
 		review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: classified.Options.HistoryPath, Write: true})
 	}
 
@@ -132,7 +137,7 @@ func runFzf(inv *invocation) error {
 
 	opts := plan.classified.Options
 	if opts.Help {
-		_, err := inv.out.WriteString(fzf.HostUsageText())
+		_, err := inv.out.WriteString(inv.spec.Help() + "\n")
 		return err
 	}
 	if opts.Version {
@@ -153,10 +158,6 @@ func runFzf(inv *invocation) error {
 	}
 	if opts.Nushell {
 		_, err := inv.out.WriteString(fzfassets.NushellScript())
-		return err
-	}
-	if opts.Man {
-		_, err := inv.out.Write(fzfassets.ManPage())
 		return err
 	}
 

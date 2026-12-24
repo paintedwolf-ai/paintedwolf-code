@@ -212,8 +212,13 @@ func (c CommandSpecification) Help() string {
 	out.WriteString(c.Name + "\n" + c.Argv + "\n")
 	for _, form := range c.Forms {
 		out.WriteString(strings.Join(form.Spellings, " | "))
-		if form.Arity != 0 {
+		switch {
+		case form.Arity > 0:
 			out.WriteString(" " + form.ValueRole)
+		case form.Arity == -1:
+			out.WriteString(" [" + form.ValueRole + "]")
+		case form.Arity == -2:
+			out.WriteString(" " + form.ValueRole + "...")
 		}
 		out.WriteByte('\n')
 	}
