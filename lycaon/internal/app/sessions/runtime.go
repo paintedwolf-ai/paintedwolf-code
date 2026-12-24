@@ -24,6 +24,7 @@ type Runtime struct {
 	PromptEngine     *prompts.FileTemplateEngine
 	Invocations      invocation.Recorder
 	Checkpoints      hitl.CheckpointManager
+	ReviewSkips      *hitl.ContentReviewSkips
 	ApprovalGate     hitl.ApprovalGate
 	Decisions        sessiondecisions.Store
 	GateRepeat       *approvalstate.GateRepeatLedger

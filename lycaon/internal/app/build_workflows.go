@@ -173,6 +173,7 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 		contentApply := &toolhost.ContentApplyService{
 			Mgr:    b.sessions.Checkpoints,
 			Review: b.settings.Service.Review,
+			Skips:  b.sessions.ReviewSkips,
 			PhaseSrc: &workflow.PhaseContentReviewSource{
 				Runs: b.workflows.Manager.Policy,
 			},

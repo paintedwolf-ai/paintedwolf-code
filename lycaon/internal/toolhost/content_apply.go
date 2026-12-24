@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -28,30 +32,72 @@ type SessionContentReviewSource interface {
 	PhaseContentReview(ctx context.Context, sessionID string) (*PhaseContentReview, error)
 }
 
+// ContentReviewSkipSource lists the files a person left out of the review settings.
+type ContentReviewSkipSource interface {
+	List(ctx context.Context, projectID string, now time.Time) ([]hitl.ContentReviewSkip, error)
+}
+
 // ContentApplyService gates filesystem writes behind content_apply checkpoints.
 type ContentApplyService struct {
 	Mgr      hitl.CheckpointManager
 	Review   *settings.ReviewStore
 	PhaseSrc SessionContentReviewSource
+	Skips    ContentReviewSkipSource
 }
 
-// RequiresReview reports whether tool/path needs content_apply under merged policy.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) bool {
+// RequiresReview reports whether this edit pauses for a person. A review the
+// workflow phase asks for always does; one the settings ask for does unless a
+// person left this file out. Policy that cannot be read asks.
+func (s *ContentApplyService) RequiresReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) bool {
 	if s == nil || s.Mgr == nil || s.Review == nil {
 		return false
 	}
-	cfg := s.Review.Get(llm.SettingsScopeProject, projectDir)
-	if toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) {
-		return true
-	}
+	path := resolved.DisplayPath
 	if s.PhaseSrc != nil {
-		if phase, err := s.PhaseSrc.PhaseContentReview(ctx, sessionID); err == nil && phase != nil {
-			if phaseRequiresReview(phase, tool, path) {
-				return true
-			}
+		phase, err := s.PhaseSrc.PhaseContentReview(ctx, tctx.Identity.SessionID)
+		if err != nil || phaseRequiresReview(phase, tool, path) {
+			return true
 		}
 	}
-	return false
+	cfg := s.Review.Get(llm.SettingsScopeProject, tctx.ActiveRootPath())
+	return toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) && !s.skipped(ctx, resolved, tctx)
+}
+
+func (s *ContentApplyService) skipped(ctx context.Context, resolved projectpaths.Resolved, tctx tools.ToolContext) bool {
+	if s.Skips == nil {
+		return false
+	}
+	skips, err := s.Skips.List(ctx, tctx.Identity.ProjectID, time.Now())
+	if err != nil || len(skips) == 0 {
+		return false
+	}
+	target, folds := reviewTarget(tctx, resolved), confine.FoldsCase(resolved.Abs)
+	return slices.ContainsFunc(skips, func(skip hitl.ContentReviewSkip) bool { return skip.Same(target, folds) })
+}
+
+// reviewTarget names the file an edit lands in, after links, by its place in
+// the caller's copy of an attached folder.
+func reviewTarget(tctx tools.ToolContext, resolved projectpaths.Resolved) hitl.ContentReviewTarget {
+	abs := fspath.CanonicalPath(resolved.Abs)
+	if abs == "" {
+		return hitl.ContentReviewTarget{}
+	}
+	target := hitl.ContentReviewTarget{Path: filepath.ToSlash(abs)}
+	deepest := ""
+	for _, root := range tctx.Source.Roots {
+		dir, err := tools.CallerRootDir(tctx, root)
+		if err != nil {
+			continue
+		}
+		dir = fspath.CanonicalPath(dir)
+		rel, err := filepath.Rel(dir, abs)
+		if err != nil || !filepath.IsLocal(rel) || len(dir) < len(deepest) {
+			continue
+		}
+		deepest = dir
+		target = hitl.ContentReviewTarget{RootID: root.ID, Path: filepath.ToSlash(rel)}
+	}
+	return target
 }
 
 func stringOrEmpty(s *string) string {
@@ -103,17 +149,13 @@ func reviewGlobMatch(pattern, path string) bool {
 
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
-func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error) {
-	if !s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path) {
+func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
+	if !s.RequiresReview(ctx, tool, resolved, tctx) {
 		return after, nil
 	}
+	path := resolved.DisplayPath
 	// The invocation's content decisions key on the resolved destination.
-	reviewedPath := ""
-	if resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, path); err == nil {
-		reviewedPath = resolved.Abs
-	} else if tctx.Files.FileChangeReview != nil {
-		return "", err
-	}
+	reviewedPath := resolved.Abs
 	// The person reviews the change with managed values echoed as their
 	// references; that same text keys the decision and the gate coverage.
 	maskedAfter := tctx.Effects.Secrets.ReferenceEchoes(after)
@@ -134,6 +176,7 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 		Path:       path,
 		Before:     maskedBefore,
 		After:      maskedAfter,
+		Target:     reviewTarget(tctx, resolved),
 	}
 	resp, err := s.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,

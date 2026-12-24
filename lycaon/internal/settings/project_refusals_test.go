@@ -140,7 +140,7 @@ func TestProjectReviewFailsClosedWhileItsFileIsUnreadable(t *testing.T) {
 	requireRefused(t, store, projectDir, settingsoverlay.BasenameReview, path, body, func() error {
 		return store.PutProject(projectDir, ReviewConfig{})
 	})
-	if got := ReviewToDTO("project", cfg, nil, store.ProjectRejected(projectDir)); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
+	if got := ReviewToDTO("project", store.Layers(llm.SettingsScopeProject, projectDir), nil, store.ProjectRejected(projectDir), nil); len(got.Rejected) != 1 || got.Rejected[0].Code != wire.ProjectSettingsRejectProjectUnreadable {
 		t.Fatalf("review response rejected = %+v", got.Rejected)
 	}
 	healthy := t.TempDir()

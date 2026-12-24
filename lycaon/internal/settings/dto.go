@@ -91,23 +91,28 @@ func SecurityScannersToDTO(cfg SecurityScannersConfig, mergedFrom []string) wire
 	}
 }
 
-// ReviewToDTO converts internal review config to API response.
-func ReviewToDTO(scope wire.SettingsScope, cfg ReviewConfig, mergedFrom []string, rejected []ProjectRejection) wire.ReviewSettingsResponse {
-	rules := make([]wire.ContentReviewRule, 0, len(cfg.ReviewPaths))
-	for _, r := range cfg.ReviewPaths {
-		rules = append(rules, wire.ContentReviewRule{
-			Tool:            r.Tool,
-			Path:            r.Path,
-			Reason:          r.Reason,
-			DisabledUntilAt: r.DisabledUntil,
-		})
+// ReviewToDTO converts the review rules of one scope to its API response.
+func ReviewToDTO(scope wire.SettingsScope, layers ReviewLayers, mergedFrom []string, rejected []ProjectRejection, skips []wire.ContentReviewSkip) wire.ReviewSettingsResponse {
+	own := make([]wire.ContentReviewRule, 0, len(layers.Own.ReviewPaths))
+	for _, rule := range layers.Own.ReviewPaths {
+		own = append(own, reviewRuleToDTO(rule))
+	}
+	inherited := make([]wire.InheritedContentReviewRule, 0, len(layers.Inherited))
+	for _, rule := range layers.Inherited {
+		inherited = append(inherited, wire.InheritedContentReviewRule{Rule: reviewRuleToDTO(rule.Rule), Origin: string(rule.Origin), File: rule.File})
 	}
 	return wire.ReviewSettingsResponse{
-		Scope:       scope,
-		ReviewPaths: rules,
-		MergedFrom:  mergedFrom,
-		Rejected:    RejectedRows(rejected),
+		Scope:                scope,
+		ReviewPaths:          own,
+		InheritedReviewPaths: inherited,
+		Skips:                append([]wire.ContentReviewSkip{}, skips...),
+		MergedFrom:           mergedFrom,
+		Rejected:             RejectedRows(rejected),
 	}
+}
+
+func reviewRuleToDTO(r ContentReviewRule) wire.ContentReviewRule {
+	return wire.ContentReviewRule{Tool: r.Tool, Path: r.Path, Reason: r.Reason, DisabledUntilAt: r.DisabledUntil}
 }
 
 // ReviewFromDTO converts API request to internal review config.

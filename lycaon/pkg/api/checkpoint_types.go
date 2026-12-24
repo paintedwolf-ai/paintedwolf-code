@@ -9,6 +9,14 @@ const (
 	ContentApplyApprovePartial ContentApplyDecision = "approve_partial"
 )
 
+// ContentReviewSkipDuration says how long a reviewed file is left out of review.
+type ContentReviewSkipDuration string
+
+const (
+	ContentReviewSkipDay    ContentReviewSkipDuration = "day"
+	ContentReviewSkipAlways ContentReviewSkipDuration = "always"
+)
+
 // SocketCapabilityAuthority is the effective authority for an AF_UNIX grant.
 type SocketCapabilityAuthority string
 
@@ -147,6 +155,8 @@ type ResolveCheckpointRequest struct {
 	Decision string `json:"decision,omitempty"`
 	// ApprovedHunks selects host-authored hunk IDs.
 	ApprovedHunks []string `json:"approved_hunks,omitempty"`
+	// SkipReview leaves the reviewed file out of later reviews.
+	SkipReview ContentReviewSkipDuration `json:"skip_review,omitempty"`
 }
 
 // ApprovalDecisionAction is the tool-approval resolution action.

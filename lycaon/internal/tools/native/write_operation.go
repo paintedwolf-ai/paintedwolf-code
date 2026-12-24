@@ -225,7 +225,7 @@ func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resol
 	reportTextIntent(tctx, resolved, st, before != nil, proposed)
 	if t.ContentApply != nil {
 		var err error
-		finalContent, err = t.ContentApply.GateApply(ctx, input.operation(), path, before, proposed, tctx)
+		finalContent, err = t.ContentApply.GateApply(ctx, input.operation(), resolved, before, proposed, tctx)
 		if err != nil {
 			return WriteResult{}, err
 		}

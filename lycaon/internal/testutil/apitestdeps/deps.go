@@ -116,6 +116,7 @@ type Deps struct {
 	EventPublisher *events.Publisher
 	HostIdentity   hostidentity.Identity
 	Checkpoints    hitl.CheckpointManager
+	ReviewSkips    *hitl.ContentReviewSkips
 	ProgressStore  progress.Store
 	VisualStore    visual.Store
 	HistoryStorage *historyretention.Service
@@ -271,6 +272,9 @@ func fillHost(t *testing.T, d *Deps) {
 	}
 	if d.Checkpoints == nil {
 		d.Checkpoints = hitl.NewCheckpoints(hitl.NewSQLStore(d.Database), d.EventPublisher, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(d.Database)}})
+	}
+	if d.ReviewSkips == nil {
+		d.ReviewSkips = hitl.NewContentReviewSkips(d.Database)
 	}
 	if d.ProgressStore == nil {
 		database, ok := d.Database.(db.ReadHandle)

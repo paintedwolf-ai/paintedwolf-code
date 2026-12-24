@@ -28,7 +28,7 @@ type WriteTool struct {
 
 // ContentApplyGate holds a proposed write for review when policy requires it and returns the content to write.
 type ContentApplyGate interface {
-	GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error)
+	GateApply(ctx context.Context, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error)
 }
 
 func (t *WriteTool) Name() string { return "write" }

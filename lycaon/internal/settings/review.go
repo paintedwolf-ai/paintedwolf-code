@@ -79,7 +79,7 @@ func (s *ReviewStore) reloadBundled() error {
 		}
 		return err
 	}
-	s.bundled = cfg
+	s.bundled = normalizeReviewConfig(cfg)
 	return nil
 }
 
@@ -109,28 +109,72 @@ func normalizeReviewConfig(cfg ReviewConfig) ReviewConfig {
 	return cfg
 }
 
+// ReviewOrigin names the settings layer that holds a rule.
+type ReviewOrigin string
+
+const (
+	ReviewOriginBundled ReviewOrigin = "bundled"
+	ReviewOriginGlobal  ReviewOrigin = "global"
+)
+
+// InheritedReviewRule is a rule of a layer below the one being read.
+type InheritedReviewRule struct {
+	Rule   ContentReviewRule
+	Origin ReviewOrigin
+	// File holds a global rule; bundled rules have none.
+	File string
+}
+
+// ReviewLayers separates the rules a scope holds itself from those it inherits.
+type ReviewLayers struct {
+	Own       ReviewConfig
+	Inherited []InheritedReviewRule
+}
+
+func (l ReviewLayers) effective() ReviewConfig {
+	rules := make([]ContentReviewRule, 0, len(l.Inherited)+len(l.Own.ReviewPaths))
+	for _, inherited := range l.Inherited {
+		rules = append(rules, inherited.Rule)
+	}
+	return ReviewConfig{ReviewPaths: append(rules, l.Own.ReviewPaths...)}
+}
+
 // Get returns effective review config for scope.
 func (s *ReviewStore) Get(scope llm.SettingsScope, projectDir string) ReviewConfig {
+	return s.Layers(scope, projectDir).effective()
+}
+
+// Layers returns the rules of scope, split by where they are held.
+func (s *ReviewStore) Layers(scope llm.SettingsScope, projectDir string) ReviewLayers {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	cfg := s.bundled
-	if s.global != nil {
-		cfg = mergeReviewConfig(cfg, *s.global)
+	var layers ReviewLayers
+	for _, rule := range s.bundled.ReviewPaths {
+		layers.Inherited = append(layers.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginBundled})
 	}
-	if scope == llm.SettingsScopeProject && projectDir != "" {
-		if cached, ok := s.projectCache[projectDir]; ok {
-			cfg = mergeReviewConfig(cfg, cached)
-		} else {
-			proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
-			switch {
-			case ok:
-				cfg = mergeReviewConfig(cfg, proj)
-			case rejected != nil:
-				cfg = mergeReviewConfig(cfg, ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}})
-			}
+	if scope != llm.SettingsScopeProject || projectDir == "" {
+		if s.global != nil {
+			layers.Own = *s.global
+		}
+		return layers
+	}
+	if s.global != nil {
+		for _, rule := range s.global.ReviewPaths {
+			layers.Inherited = append(layers.Inherited, InheritedReviewRule{Rule: rule, Origin: ReviewOriginGlobal, File: s.globalPath})
 		}
 	}
-	return cfg
+	if cached, ok := s.projectCache[projectDir]; ok {
+		layers.Own = cached
+		return layers
+	}
+	proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
+	switch {
+	case ok:
+		layers.Own = proj
+	case rejected != nil:
+		layers.Own = ReviewConfig{ReviewPaths: []ContentReviewRule{reviewEverythingRule(*rejected)}}
+	}
+	return layers
 }
 
 // reviewEverythingRule stands in for a project review.yaml the host could not
@@ -149,14 +193,6 @@ func (s *ReviewStore) ProjectRejected(projectDir string) []ProjectRejection {
 	}
 	_, _, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
 	return rejections(rejected)
-}
-
-func mergeReviewConfig(base, overlay ReviewConfig) ReviewConfig {
-	out := base
-	if len(overlay.ReviewPaths) > 0 {
-		out.ReviewPaths = append(append([]ContentReviewRule(nil), out.ReviewPaths...), overlay.ReviewPaths...)
-	}
-	return normalizeReviewConfig(out)
 }
 
 // MergedFrom reports which layers contributed.
