@@ -203,3 +203,5 @@ func (d programDispatch) InvokeEvaluator(ctx context.Context, request commandpro
 	}
 	return body(ctx, streams)
 }
+
+func (noGlobs) ReservedFolder(string) bool { return false }

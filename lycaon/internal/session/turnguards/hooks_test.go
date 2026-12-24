@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -296,6 +297,9 @@ func (w stubWorkspace) ActivePath(context.Context, *api.Session) (string, error)
 func (w stubWorkspace) SettingsPath(context.Context, *api.Session) string        { return w.path }
 func (w stubWorkspace) RootCount(context.Context, *api.Session) int              { return 1 }
 func (w stubWorkspace) SettingsRoots(context.Context, *api.Session) []string     { return []string{w.path} }
+func (w stubWorkspace) DatabaseFrame(context.Context, *api.Session, string) *workspace.Frame {
+	return nil
+}
 
 func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())

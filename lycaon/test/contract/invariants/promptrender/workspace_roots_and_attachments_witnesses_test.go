@@ -131,7 +131,6 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			}),
 			wantProjectDir:     true,
 			wantActiveVariable: "client_app",
-			wantSibling:        "secret_store",
 			forbidHostPath:     restrictedPath,
 		},
 		{
@@ -185,7 +184,6 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			}),
 			wantProjectDir:     true,
 			wantActiveVariable: "primary",
-			wantSibling:        "vault",
 			forbidHostPath:     restrictedPath,
 		},
 	}

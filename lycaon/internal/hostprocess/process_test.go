@@ -6,11 +6,10 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // startSleep starts a real child; a non-nil lineage makes it that lineage's
@@ -33,35 +32,16 @@ func startSleep(t *testing.T, line *lineage.Lineage) (*exec.Cmd, chan struct{}) 
 	return child, done
 }
 
-func TestProcessReferenceAndSignal(t *testing.T) {
-	service, err := New()
-	if err != nil {
-		t.Fatalf("create service: %v", err)
-	}
+// Only the session that started a process signals it, and only while the
+// observed instance is the one running.
+func TestSignalReachesOnlyTheSessionsOwnInstance(t *testing.T) {
+	service := New()
 	line, err := lineage.Open("command:call_1", "task")
-	if err != nil {
-		t.Fatalf("open lineage: %v", err)
-	}
+	testutil.FailErr(t, "open lineage", err)
 	t.Cleanup(func() { _ = line.Close() })
 	child, done := startSleep(t, line)
-	snapshot, err := service.List(t.Context(), "task", child.Process.Pid, 0, 10)
-	if err != nil || snapshot.Unavailable != 0 || len(snapshot.Processes) != 1 || !snapshot.Processes[0].Owned || snapshot.Processes[0].Reference == "" {
-		t.Fatalf("snapshot child: rows=%v unavailable=%d err=%v", snapshot.Processes, snapshot.Unavailable, err)
-	}
-	target := snapshot.Processes[0]
-	if _, err := service.Resolve("other-task", target.Reference); !errors.Is(err, ErrStale) {
-		t.Fatalf("cross-task reference: %v", err)
-	}
-	if _, err := service.Resolve("task", target.Reference+"x"); !errors.Is(err, ErrStale) {
-		t.Fatalf("tampered reference: %v", err)
-	}
-	restarted, err := New()
-	if err != nil {
-		t.Fatalf("restart service: %v", err)
-	}
-	if _, err := restarted.Resolve("task", target.Reference); !errors.Is(err, ErrStale) {
-		t.Fatalf("restart reference: %v", err)
-	}
+	target, err := Observe(child.Process.Pid)
+	testutil.FailErr(t, "observe child", err)
 	forged := target
 	forged.Instance += "0"
 	if err := service.Signal(t.Context(), "task", forged, "TERM"); !errors.Is(err, ErrStale) {
@@ -70,74 +50,33 @@ func TestProcessReferenceAndSignal(t *testing.T) {
 	if err := service.Signal(t.Context(), "other-task", target, "TERM"); !errors.Is(err, ErrNotOwned) {
 		t.Fatalf("another session signaled this session's process: %v", err)
 	}
-	if err := service.Signal(t.Context(), "task", target, "TERM"); err != nil {
-		t.Fatalf("signal owned child: %v", err)
-	}
+	testutil.FailErr(t, "signal owned child", service.Signal(t.Context(), "task", target, "TERM"))
 	select {
 	case <-done:
 	case <-t.Context().Done():
 		t.Fatal("owned child did not exit")
 	}
-	if _, err := service.Resolve("task", target.Reference); err == nil {
-		t.Fatal("exited reference still resolves")
+	if err := service.Signal(t.Context(), "task", target, "TERM"); err == nil {
+		t.Fatal("an exited process was signaled")
 	}
 }
 
-func TestProcessListingIncludesHost(t *testing.T) {
-	service, err := New()
-	if err != nil {
-		t.Fatalf("create service: %v", err)
-	}
-	snapshot, err := service.List(t.Context(), "task", os.Getpid(), 0, 1)
-	if err != nil || len(snapshot.Processes) != 1 || snapshot.Processes[0].PID != os.Getpid() || snapshot.Processes[0].Instance == "" {
-		t.Fatalf("inspect host: rows=%v err=%v", snapshot.Processes, err)
-	}
-	if host := snapshot.Processes[0]; host.Owned || host.Reference != "" {
-		t.Fatalf("the engine's own process was offered to a session: %+v", host)
-	}
-}
-
-// A process no launch of the session started is never the session's to
-// signal: even a validly issued reference and an approved review are refused
-// at resolution and again at delivery, and the process keeps running.
-func TestProcessSignalRefusesAProcessTheSessionDidNotStart(t *testing.T) {
-	service, err := New()
-	if err != nil {
-		t.Fatalf("create service: %v", err)
-	}
+// A process no launch of the session started is never the session's to signal,
+// and it keeps running.
+func TestSignalRefusesAProcessTheSessionDidNotStart(t *testing.T) {
 	other, err := lineage.Open("command:call_2", "other-session")
-	if err != nil {
-		t.Fatalf("open lineage: %v", err)
-	}
+	testutil.FailErr(t, "open lineage", err)
 	t.Cleanup(func() { _ = other.Close() })
 	for name, line := range map[string]*lineage.Lineage{"host": nil, "other session": other} {
 		t.Run(name, func(t *testing.T) {
-			child, done := startSleep(t, line)
-			snapshot, err := service.List(t.Context(), "task", child.Process.Pid, 0, 1)
-			if err != nil || len(snapshot.Processes) != 1 {
-				t.Fatalf("inspect unowned child: rows=%v err=%v", snapshot.Processes, err)
-			}
-			listed := snapshot.Processes[0]
-			if listed.Owned || listed.Reference != "" {
-				t.Fatalf("unowned process carries a signal reference: %+v", listed)
-			}
-			issued, err := service.encode("task", listed)
-			if err != nil {
-				t.Fatalf("encode reference: %v", err)
-			}
-			if _, err := service.Resolve("task", issued); !errors.Is(err, ErrNotOwned) {
-				t.Fatalf("unowned reference resolved: %v", err)
-			}
-			if err := service.Signal(t.Context(), "task", listed, "KILL"); !errors.Is(err, ErrNotOwned) {
+			child, _ := startSleep(t, line)
+			observed, err := Observe(child.Process.Pid)
+			testutil.FailErr(t, "observe child", err)
+			if err := New().Signal(t.Context(), "task", observed, "KILL"); !errors.Is(err, ErrNotOwned) {
 				t.Fatalf("unowned process signaled: %v", err)
 			}
-			select {
-			case <-done:
-				t.Fatal("refused signal reached the process")
-			case <-time.After(100 * time.Millisecond):
-			}
-			if err := child.Process.Signal(syscall.Signal(0)); err != nil {
-				t.Fatalf("unowned process is gone: %v", err)
+			if !IsCurrent(observed) {
+				t.Fatal("the refused signal reached the process")
 			}
 		})
 	}
@@ -165,7 +104,7 @@ func TestVisibleProcessesAndProcessExists(t *testing.T) {
 		t.Fatalf("expected child process %d to exist", childPID)
 	}
 
-	procs, err := VisibleProcesses(t.Context())
+	procs, err := VisibleProcesses(t.Context(), "")
 	if err != nil {
 		t.Fatalf("VisibleProcesses: %v", err)
 	}

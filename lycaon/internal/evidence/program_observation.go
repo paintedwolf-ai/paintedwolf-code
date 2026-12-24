@@ -196,6 +196,8 @@ type ProgramHTTPProvenance struct {
 	CustodyPaths     []string
 	CustodyTrees     []string
 	ClearedPaths     []string
+	// Origin is the result that placed the custody, when no program did.
+	Origin Origin `json:",omitzero"`
 }
 
 // BuildProgramHTTPRecord constructs an http_response ledger record for a command

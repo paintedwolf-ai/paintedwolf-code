@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/skills"
@@ -169,11 +170,12 @@ func (c *Catalog) profileReader(profileID string) (prompts.Reader, error) {
 		prof.CommandEffects = toolcontract.AllCommandEffects()
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  []sandbox.ToolProfile{prof},
-		Schemas:   c.schemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:       []sandbox.ToolProfile{prof},
+		Schemas:        c.schemas,
+		RootCount:      1,
+		FolderDatabase: true,
+		HasGit:         true,
+		WebSearch:      true,
 	}, prompts.TurnProjection{ProfileID: prof.ID, Offered: visible, Declared: true})
 }
 
@@ -242,6 +244,12 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 			"skill %q lists %q in any_of_tools, which resolves to no registered tool — "+
 				"the disjunction can never be satisfied",
 			skill.Name, tool))
+	}
+	for _, name := range skill.AnyOfRelations() {
+		if !recordrelations.IsQueryTable(name) {
+			problems = append(problems, fmt.Sprintf(
+				"skill %q lists %q in any_of_relations, which names no table of one database", skill.Name, name))
+		}
 	}
 	return problems
 }
@@ -450,7 +458,8 @@ var fallbackStockCatalog = sync.OnceValue(func() *Catalog {
 })
 
 // SkillToolsOfferedForReader reports whether reader's offered tools and
-// projected schemas cover sk's rendered body, host_resources, and any_of_tools.
+// projected schemas cover sk's rendered body, host_resources, any_of_tools
+// and any_of_relations.
 func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 	return skillToolsOfferedForReaderWith(sk, reader, nil)
 }
@@ -466,6 +475,9 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	}
 	fp := reader.Fingerprint()
 	in := SkillAdmissionOf(sk)
+	if len(in.AnyOfRelations) > 0 && !slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable) {
+		return false
+	}
 	var memoKey string
 	if fp != "" {
 		memoKey = fp + "\x00" + in.Key()

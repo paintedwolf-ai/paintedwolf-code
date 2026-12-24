@@ -105,7 +105,7 @@ func ObservedURLsSorted(ev Ledger) []string {
 // touchPath records a path token the tool result observed, resolved to its
 // durable (root, scope-relative) identity. The first observed path becomes
 // the record's primary Path/RootID; paths rooted elsewhere are recorded in
-// rooted.owners so assembly can key them independently of the primary.
+// paths.owners so assembly can key them independently of the primary.
 func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if rec == nil {
 		return
@@ -128,22 +128,22 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	} else {
 		rec.Fidelity = mergePathFidelity(rec.Fidelity, tier)
 	}
-	if rec.pathTiers == nil {
-		rec.pathTiers = make(map[string]string)
+	if rec.paths.tiers == nil {
+		rec.paths.tiers = make(map[string]string)
 	}
-	rec.pathTiers[id.ScopeRel] = mergePathFidelity(rec.pathTiers[id.ScopeRel], tier)
+	rec.paths.tiers[id.ScopeRel] = mergePathFidelity(rec.paths.tiers[id.ScopeRel], tier)
 	if id.RootID != rec.RootID {
-		if rec.rooted.owners == nil {
-			rec.rooted.owners = make(map[string]string)
+		if rec.paths.owners == nil {
+			rec.paths.owners = make(map[string]string)
 		}
-		rec.rooted.owners[id.ScopeRel] = id.RootID
+		rec.paths.owners[id.ScopeRel] = id.RootID
 	}
-	for _, existing := range rec.pathsTouched {
+	for _, existing := range rec.paths.touched {
 		if existing == id.ScopeRel {
 			return
 		}
 	}
-	rec.pathsTouched = append(rec.pathsTouched, id.ScopeRel)
+	rec.paths.touched = append(rec.paths.touched, id.ScopeRel)
 }
 
 // touchURL records a URL the tool result named: the first becomes the primary (the
@@ -275,8 +275,8 @@ func GrepMatchStats(rec Record) (lines, paths int) {
 
 func pathTrustOnRecord(rec Record, path string) string {
 	path = NormalizeLedgerPath(path)
-	if rec.pathTiers != nil {
-		if t, ok := rec.pathTiers[path]; ok && t != "" {
+	if rec.paths.tiers != nil {
+		if t, ok := rec.paths.tiers[path]; ok && t != "" {
 			return t
 		}
 	}
@@ -300,7 +300,7 @@ func IndexedPathsForRecord(rec Record) []string {
 		out = append(out, p)
 	}
 	add(rec.Path)
-	for _, p := range rec.pathsTouched {
+	for _, p := range rec.paths.touched {
 		add(p)
 	}
 	for p := range rec.grepLines {
@@ -343,28 +343,38 @@ func ContentPathsForRecord(rec Record) []string {
 	}
 }
 
-// ExternalCustodyURLs returns external URLs recorded on the latest external-custody
-// record for any of paths, unless replaced by a later whole-file local write or delete.
+// ExternalContent is content from outside the workspace that a file or a stream
+// holds. A record row can hold it without naming an address.
+type ExternalContent struct {
+	Held bool
+	URLs []string
+}
+
+// ExternalContentFrom is the content urls delivered.
+func ExternalContentFrom(urls ...string) ExternalContent {
+	return ExternalContent{Held: len(urls) > 0, URLs: urls}
+}
+
+// Add joins other's content into c.
+func (c *ExternalContent) Add(other ExternalContent) {
+	c.Held = c.Held || other.Held
+	for _, u := range other.URLs {
+		if u = strings.TrimSpace(u); u != "" && !slices.Contains(c.URLs, u) {
+			c.URLs = append(c.URLs, u)
+		}
+	}
+}
+
+// ExternalCustody returns the external content the latest external-custody
+// record places in any of paths, unless replaced by a later whole-file local write or delete.
 // Partial local mutations (edit, replace_lines, jq_edit, code_rewrite) preserve
 // existing external custody on the remaining file content, while a whole-file
 // replacement (write, restore_version, delete, or a newer external download)
 // supersedes older custody for that path.
-func ExternalCustodyURLs(ev Ledger, paths []string) []string {
+func ExternalCustody(ev Ledger, paths []string) ExternalContent {
+	var out ExternalContent
 	if len(paths) == 0 || len(ev.ByPath) == 0 {
-		return nil
-	}
-	seen := map[string]struct{}{}
-	var out []string
-	addURL := func(raw string) {
-		u := strings.TrimSpace(raw)
-		if u == "" || isSyntacticLoopbackURL(u) {
-			return
-		}
-		if _, ok := seen[u]; ok {
-			return
-		}
-		seen[u] = struct{}{}
-		out = append(out, u)
+		return out
 	}
 	for _, rawPath := range paths {
 		p := NormalizeLedgerPath(rawPath)
@@ -379,9 +389,7 @@ func ExternalCustodyURLs(ev Ledger, paths []string) []string {
 			}
 		}
 		if found && decisive.Custody.External {
-			for _, u := range ObservedURLsForRecord(decisive) {
-				addURL(u)
-			}
+			out.Add(ExternalContent{Held: true, URLs: slices.DeleteFunc(slices.Clone(ObservedURLsForRecord(decisive)), isSyntacticLoopbackURL)})
 		}
 	}
 	return out
@@ -420,13 +428,13 @@ func ReplacesWholeFileCustody(rec Record) bool {
 
 // ApplyExternalCustody marks rec as having ingested content from external-custody files
 // and attaches the originating external URLs.
-func ApplyExternalCustody(rec *Record, urls []string) {
-	if rec == nil || len(urls) == 0 {
+func ApplyExternalCustody(rec *Record, content ExternalContent) {
+	if rec == nil || !content.Held {
 		return
 	}
 	rec.UntrustedContent = true
 	rec.Custody.External = true
-	for _, u := range urls {
+	for _, u := range content.URLs {
 		rec.touchURL(u)
 	}
 }

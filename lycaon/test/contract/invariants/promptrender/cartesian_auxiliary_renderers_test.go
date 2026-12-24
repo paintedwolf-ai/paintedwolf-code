@@ -17,8 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/turnnudges"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -195,7 +198,8 @@ func TestSpendNudgesCartesianWitness(t *testing.T) {
 	}
 }
 
-// GAP-29: compaction.RenderContinuation across levels/recall and toolfeedback.ProgramPolicyBlock.RenderSettled.
+// GAP-29: compaction.RenderContinuation across levels, with and without
+// readable records, and toolfeedback.ProgramPolicyBlock.RenderSettled.
 func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 	t.Parallel()
 
@@ -214,7 +218,11 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 		},
 	}
 
-	for _, recall := range []bool{false, true} {
+	for _, records := range []bool{false, true} {
+		ctx := t.Context()
+		if records {
+			ctx = toolreach.WithRequest(ctx, promptstest.RecordsReach(t, recordrelations.Reach{}, "command"))
+		}
 		for _, tc := range []struct {
 			name        string
 			window      int
@@ -240,16 +248,16 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 				Sources:     baseSources,
 				RemovedRows: len(baseSources),
 			}
-			out, err := compaction.RenderContinuation(t.Context(), rec, recall, tc.tokens)
+			out, err := compaction.RenderContinuation(ctx, rec, tc.tokens)
 			contractcheck.FailErr(t, "RenderContinuation "+tc.name, err)
 			if strings.TrimSpace(out) == "" {
-				t.Errorf("%s (recall=%t): rendered empty continuation", tc.name, recall)
+				t.Errorf("%s (records=%t): rendered empty continuation", tc.name, records)
 			}
 			if !slices.Contains(tc.wantLevels, rec.Level) {
-				t.Errorf("%s (recall=%t): level=%q, want one of %v", tc.name, recall, rec.Level, tc.wantLevels)
+				t.Errorf("%s (records=%t): level=%q, want one of %v", tc.name, records, rec.Level, tc.wantLevels)
 			}
 			if tc.wantContain != "" && !strings.Contains(out, tc.wantContain) {
-				t.Errorf("%s (recall=%t): missing %q:\n%s", tc.name, recall, tc.wantContain, out)
+				t.Errorf("%s (records=%t): missing %q:\n%s", tc.name, records, tc.wantContain, out)
 			}
 		}
 	}

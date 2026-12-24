@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -79,6 +80,12 @@ func runCoordinatorPromptAndProcedureMatrix(
 				unitCat: uc,
 			}
 			bundles[bKey] = bundle
+		}
+		if err := checkDatabaseCartesian(ctx, bundle.engine, st.ID, bKey, st.SessionMode, auth, cache, sum); err != nil {
+			return err
+		}
+		if err := observeTemporaryStorage(ctx, bundle.engine, "coordinator:"+st.ID, auth, sum); err != nil {
+			return err
 		}
 		resolveNamed := resolver.forCoordinatorState(st)
 		stSkills, sErr := overlaySkills(s, st.Overlay)
@@ -527,15 +534,10 @@ func runCoordinatorStandingBoundaryVariants(
 		}
 		vars["host_unconfined"] = tr.ExecutionModeEntered == "orchestrate"
 		vars["agent_host_resources_omitted"] = 2
-		boundaryRoots := []map[string]any{
+		prompts.SetWorkspaceRootRows(vars, []map[string]any{
 			{"variable": "checkout", "label": "checkout", "is_active": true},
 			{"variable": "config", "label": "Config", "requires_exact_approval": true},
-		}
-		vars["workspace_roots"] = boundaryRoots
-		vars["workspace_roots_omitted_count"] = 1
-		if sibling := prompts.SiblingRootVariable(boundaryRoots); sibling != "" {
-			vars["sibling_root_variable"] = sibling
-		}
+		}, 1)
 		if tr.ExecutionModeEntered == "orchestrate" {
 			vars["full_skill_catalog"] = false
 			vars["surface_card_label"] = "orchestrate"
@@ -617,6 +619,26 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	return nil
 }
 
+// The records are withheld, and said to be, when their rules cannot be read.
+func renderUnreadableRecordRules(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
+		DeniedRecordKinds: recordrelations.AllKinds(), RecordRulesUnreadable: true,
+	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
+	if err != nil {
+		return err
+	}
+	vars, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
+		return err
+	}
+	sum.markCase("record rules that cannot be read")
+	return nil
+}
+
 func runWorkerPersonaAndInjectMatrix(
 	ctx context.Context,
 	s *Stock,
@@ -624,6 +646,9 @@ func runWorkerPersonaAndInjectMatrix(
 	sum *CartesianSummary,
 ) error {
 	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
+		return err
+	}
+	if err := renderUnreadableRecordRules(ctx, s, sum); err != nil {
 		return err
 	}
 	engine := s.Engine()
@@ -646,6 +671,12 @@ func runWorkerPersonaAndInjectMatrix(
 			wRev = ws.Overlay.Catalog.Revision
 		}
 		if !mutInAsk {
+			if err := checkDatabaseCartesian(ctx, wEngine, ws.ID, wRev, ws.ParentSessionMode, auth, cache, sum); err != nil {
+				return err
+			}
+			if err := observeTemporaryStorage(ctx, wEngine, "worker:"+ws.ID, auth, sum); err != nil {
+				return err
+			}
 			wSkills, sErr := overlaySkills(s, ws.Overlay)
 			if sErr != nil {
 				return sErr

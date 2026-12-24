@@ -344,7 +344,7 @@ func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, complete
 		t := completedAt
 		env.CompletedAt = &t
 	}
-	// The kick names the leg so a recall for omitted detail can address it.
+	// The kick names the leg so a query for omitted detail can address it.
 	if id := strings.TrimSpace(legID); id != "" {
 		env.Vars = map[string]any{"leg_id": id}
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -77,6 +78,7 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 	if !slices.Contains(reader.Offered(), "skills_read") {
 		clearSkillRosterWithoutSkillsRead(out)
 	}
+	projectDatabaseClaims(reader, out)
 	if err := publishAgentSkillMembershipVars(reader.bindings, reader.role, out); err != nil {
 		return nil, err
 	}
@@ -240,6 +242,9 @@ func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member 
 		return v.Skills[member]
 	case "command_programs":
 		return toolcontract.IsDeclaredCommandProgram(member)
+	case "database_tables":
+		known := recordrelations.IsQueryTable(member)
+		return known
 	default:
 		return false
 	}
