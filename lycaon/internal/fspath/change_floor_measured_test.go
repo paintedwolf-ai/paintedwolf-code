@@ -15,14 +15,10 @@ import (
 // Only the table of measured file systems may allow a floor: a file that has
 // one loses it when the table is empty.
 func TestChangeFloorNeedsAMeasuredFileSystem(t *testing.T) {
-	parent := t.TempDir()
 	if runtime.GOOS == "linux" {
-		var err error
-		parent, err = os.MkdirTemp("/dev/shm", "change-floor")
-		testutil.FailErr(t, "create folder", err)
-		t.Cleanup(func() { testutil.FailErr(t, "remove folder", os.RemoveAll(parent)) })
+		t.Setenv("GOTMPDIR", "/dev/shm")
 	}
-	path := filepath.Join(parent, "file")
+	path := filepath.Join(t.TempDir(), "file")
 	testutil.FailErr(t, "write", os.WriteFile(path, nil, 0o600))
 	file, err := os.Open(path)
 	testutil.FailErr(t, "open file", err)

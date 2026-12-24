@@ -23,13 +23,10 @@ func TestMain(m *testing.M) {
 func TestStoredRowsFollowEveryWayOfChangingAFile(t *testing.T) {
 	for _, parent := range storedRowsTestDirs {
 		t.Run(filepath.Base(parent), func(t *testing.T) {
-			dir := t.TempDir()
 			if parent != "" {
-				var err error
-				dir, err = os.MkdirTemp(parent, "stored-rows")
-				testutil.FailErr(t, "create directory", err)
-				t.Cleanup(func() { _ = os.RemoveAll(dir) })
+				t.Setenv("GOTMPDIR", parent)
 			}
+			dir := t.TempDir()
 			mgr := newTestManager(t)
 			ext := &testVersionedExtractor{version: "v1"}
 			clock := filepath.Join(dir, "clock")
