@@ -452,8 +452,9 @@ func (q unreadDatabaseAttempt) DatabaseAssignment(context.Context, string, strin
 	return "", 0, "", q.err
 }
 
-// A worker whose assignment was not read still has its investigation. Every
-// reader must report the failure instead of answering that there is none.
+// A worker whose assignment was not read still has its investigation. The tool
+// context, which command and Python answer from, an operand and the list report
+// the failure instead of answering that there is none.
 func TestUnreadDatabaseAssignmentIsNotAnAbsentDatabase(t *testing.T) {
 	e, root, _, id := activeInvestigation(t)
 	ctx := workercontext.WithJob(t.Context(), id)
