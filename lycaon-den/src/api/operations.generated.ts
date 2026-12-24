@@ -643,6 +643,7 @@ export const API_OPERATIONS = {
   pruneHistory: { method: "POST", path: "/v1/history-storage/prune" },
   publishEditorDocumentPresence: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/presence" },
   pullGit: { method: "POST", path: "/v1/projects/{id}/git/repos/{repo_id}/pull", query: [
+    {"name":"join","type":"string","enum":["merge","rebase"]},
     {"name":"ref","type":"string"},
     {"name":"remote","type":"string"},
     {"name":"session_id","type":"string"},

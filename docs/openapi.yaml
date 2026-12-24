@@ -13342,7 +13342,9 @@ paths:
         - git
       operationId: pullGit
       x-person-action: record
-      summary: Fast-forward the current branch from its upstream
+      summary: Pull the upstream into the current branch
+      description: |
+        Fetches, then takes the one commit the fetch marked for merging. When both sides have commits, branch.<name>.rebase, pull.rebase and pull.ff decide how to join them, as in Git's own pull; without one, the result is diverged. A conflicting join is taken back.
       parameters:
         - name: id
           in: path
@@ -13371,7 +13373,7 @@ paths:
           schema:
             type: string
             format: uuid
-          description: Explicit checkout incarnation to fast-forward.
+          description: Explicit checkout incarnation to pull into.
         - name: remote
           in: query
           required: false
@@ -13384,13 +13386,22 @@ paths:
           schema:
             type: string
           description: Optional remote branch when overriding default upstream.
+        - name: join
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - merge
+              - rebase
+          description: How to join the two sides for this pull, whatever the settings say.
       responses:
         '200':
-          description: Fresh git status after pull
+          description: The checkout after the pull, or why the two sides were not joined
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GitMutationResult'
+                $ref: '#/components/schemas/GitPullResult'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -26093,6 +26104,68 @@ components:
             $ref: '#/components/schemas/GitFileEntry'
         next_cursor:
           type: string
+    GitPullResult:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - repo_id
+        - revision
+        - refreshing
+      description: |
+        A pull and the checkout after it. With diverged or conflicts, the checkout is as it was before the pull.
+      properties:
+        repo_id:
+          type: string
+          pattern: ^[a-zA-Z0-9_-]+$
+        worktree_id:
+          type: string
+          format: uuid
+        head_sha:
+          x-go-name: HeadSHA
+          type: string
+        revision:
+          x-go-type: uint64
+          type: integer
+          format: uint64
+        refreshing:
+          type: boolean
+        diverged:
+          $ref: '#/components/schemas/GitPullDiverged'
+        conflicts:
+          type: array
+          description: Repo-toplevel-relative paths that conflicted.
+          items:
+            type: string
+    GitPullDiverged:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - branch
+        - remote
+        - remote_branch
+        - ahead
+        - behind
+      description: |
+        Both sides have commits of their own, and neither the request nor a Git setting says how to join them. Repeat the pull with join.
+      properties:
+        branch:
+          type: string
+          description: The current branch; empty when none is checked out.
+        remote:
+          type: string
+        remote_branch:
+          type: string
+        ahead:
+          type: integer
+          description: Commits only the current branch has.
+        behind:
+          type: integer
+          description: Commits only the remote branch has.
+        setting:
+          type: string
+          description: The Git setting, as key=value, that asks for a join a pull cannot do here.
     GitMutationResult:
       x-go-generate: true
       type: object

@@ -201,6 +201,7 @@ var (
 	GitNoRepositoryOnWriteLeg                   = Code{"GIT_NO_REPOSITORY_ON_WRITE_LEG", api.ToolResultUiVisibilityBenign}
 	GitOperationPrecondition                    = Code{"GIT_OPERATION_PRECONDITION", api.ToolResultUiVisibilityBenign}
 	GitPathDenied                               = Code{"GIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
+	GitPullDiverged                             = Code{"GIT_PULL_DIVERGED", api.ToolResultUiVisibilityBenign}
 	GitPullNothingTaken                         = Code{"GIT_PULL_NOTHING_TAKEN", api.ToolResultUiVisibilityBenign}
 	GitRemoteChanged                            = Code{"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign}
 	GitRemoteHostDenied                         = Code{"GIT_REMOTE_HOST_DENIED", api.ToolResultUiVisibilityBenign}
