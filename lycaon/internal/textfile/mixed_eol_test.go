@@ -239,7 +239,7 @@ func TestSerializePreservingMixedEOLKeepsTheEndingOfEveryLineHeldOnce(t *testing
 		}
 		got, _, err := SerializePreservingMixedEOL(before, draft, "lf")
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("before %q draft %q: %v", before, draft, err)
 		}
 		for _, line := range endings {
 			if !strings.Contains(got, "\n"+line) {
