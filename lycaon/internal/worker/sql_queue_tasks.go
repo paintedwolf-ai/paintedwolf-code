@@ -106,7 +106,11 @@ func (q *SQLQueue) Get(jobID string) (*api.WorkerTask, bool) {
 func (q *SQLQueue) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
-	return q.store.readTask(ctx, jobID)
+	task, ok, err := q.store.readTask(ctx, jobID)
+	if ok {
+		q.Branches.decorateTask(task)
+	}
+	return task, ok, err
 }
 
 // Lookup returns a task under the caller's context.

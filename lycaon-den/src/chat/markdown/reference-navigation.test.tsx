@@ -102,6 +102,15 @@ describe("reference navigation", () => {
     expect(sink).not.toHaveBeenCalled();
   });
 
+  it("ends a running lookup when the person chooses among candidates of another link", async () => {
+    const cancel = vi.fn();
+    const actions = controller(async () => resolved, { ...resolved, status: "ambiguous", candidates: [target] }, cancel);
+    cancel.mockClear();
+    await actions.activate(anchor, "ref", "open");
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(actions.displayedChooser()?.reference?.candidates).toEqual([target]);
+  });
+
   it("keeps unavailable results in the chooser without fabricating a destination", async () => {
     const actions = controller(async () => ({ ...resolved, status: "missing" }));
     await actions.activate(anchor, "ref", "reveal");

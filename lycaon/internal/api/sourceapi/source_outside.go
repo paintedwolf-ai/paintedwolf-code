@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -84,16 +85,20 @@ func (s *Trees) chatLocations(ctx context.Context, scope pagedview.Scope, p *pro
 		if s.Views.Workspace.isProgramTempPath(dto.Path) {
 			continue
 		}
-		scratch, err := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
-		if err != nil {
-			return chatLocationProjection{}, err
+		// A location whose owner cannot be read keeps its folder name and hides
+		// its program temp; the other locations do not depend on it.
+		scratch, unread := s.Views.Workspace.labelScratch(ctx, chatID, &dto)
+		if unread != nil {
+			slog.WarnContext(ctx, "Scratch location was not named", "path", dto.Path, "error", unread)
 		}
-		if !scratch && s.LocationAccess != nil && dto.Available {
+		if !scratch && unread == nil && s.LocationAccess != nil && dto.Available {
 			dto.Access = s.LocationAccess(chatID, p.ID, dto.Path, location.Kind == sourceledger.ChatLocationFile)
 		}
 		root := chatLocationRoot(dto, location.AnchorIdentity)
-		if scratch {
+		if scratch || unread != nil {
 			root.Hide = enginepaths.ProgramTempDirName
+		}
+		if scratch {
 			out.details = slices.Insert(out.details, scratchCount, dto)
 			out.roots = slices.Insert(out.roots, scratchCount, root)
 			scratchCount++

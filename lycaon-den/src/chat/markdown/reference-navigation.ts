@@ -72,7 +72,7 @@ export function createReferenceNavigation(props: {
       const reference = props.navigation()?.references.get(referenceId);
       const state = { action, anchor, referenceId, reference, busy: false };
       if (reference?.status === NAVIGATION_STATUS.AMBIGUOUS) {
-        selection.cancel();
+        dismiss();
         beginSourceNavigation();
         setChooser(state);
         return;

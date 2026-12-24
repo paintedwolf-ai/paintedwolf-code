@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -301,7 +302,11 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		}
 		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
 		for _, jobID := range jobIDs {
-			if task, ok := s.workers.Get(jobID); ok && task != nil {
+			task, ok, readErr := s.workers.ReadTask(ctx, jobID)
+			if readErr != nil {
+				return nil, fmt.Errorf("read worker %s: %w", jobID, readErr)
+			}
+			if ok {
 				tasks = append(tasks, *task)
 			}
 		}

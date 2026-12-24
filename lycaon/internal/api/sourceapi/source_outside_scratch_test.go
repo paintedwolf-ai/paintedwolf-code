@@ -3,6 +3,7 @@
 package sourceapi
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,5 +125,17 @@ func TestOpenedOutsideFileStaysOutOfEngineState(t *testing.T) {
 	testutil.FailErr(t, "project chat locations", err)
 	if len(proj.details) != 0 || len(proj.roots) != 0 {
 		t.Fatalf("program temp surfaced in chat locations: %+v", proj)
+	}
+	// A location whose session cannot be read stays among the others.
+	folders.BindNames(unreadSessionRecords{err: errors.New("session names unread")})
+	unnamed, err := server.Trees.chatLocations(ctx, pagedview.Scope{Person: parent.OwnerPersonID, Project: p.ID}, p, chat)
+	testutil.FailErr(t, "project unnamed chat locations", err)
+	if len(unnamed.details) != 2 {
+		t.Fatalf("locations = %+v", unnamed.details)
+	}
+	for i, detail := range unnamed.details {
+		if detail.Label != filepath.Base(detail.Path) || detail.Access != nil || unnamed.roots[i].Hide != enginepaths.ProgramTempDirName {
+			t.Errorf("unnamed location = %+v, root = %+v", detail, unnamed.roots[i])
+		}
 	}
 }

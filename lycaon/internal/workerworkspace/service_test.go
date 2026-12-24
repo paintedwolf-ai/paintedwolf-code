@@ -957,3 +957,46 @@ func TestUnreadWorkerRecordIsNotAMissingWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// failsAfterOneRead answers for a job once and then cannot read it.
+type failsAfterOneRead struct {
+	worker.WorkerQueue
+	read *bool
+	err  error
+}
+
+func (f failsAfterOneRead) ReadTask(ctx context.Context, jobID string) (*wire.WorkerTask, bool, error) {
+	if *f.read {
+		return nil, false, f.err
+	}
+	*f.read = true
+	return f.WorkerQueue.ReadTask(ctx, jobID)
+}
+
+// The worker is read again among the chat's workers, and that read can fail too.
+func TestWorkerUnreadAmongItsFamilyIsNotAMissingWorkspace(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	branch := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branch, p, true)
+	job, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType: "implementer", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	workertest.BindBranch(t, database, job, branch)
+	owner, unread := people.Person{ID: sess.OwnerPersonID}, errors.New("worker record unread")
+	describe := func(workers worker.WorkerQueue) error {
+		svc := workerworkspace.New(workerworkspace.Dependencies{
+			Database: database, Sessions: repos.Sessions, Workers: workers, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+		})
+		defer svc.Close()
+		_, err := svc.DescriptorForJob(t.Context(), owner, p.ID, sess.ID, job)
+		return err
+	}
+	testutil.FailErr(t, "describe a readable worker", describe(q))
+	err = describe(failsAfterOneRead{WorkerQueue: q, read: new(bool), err: unread})
+	var fault *workerworkspace.Fault
+	if !errors.Is(err, unread) || !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+		t.Fatalf("%v, want an unavailable workspace that names the failed read", err)
+	}
+}
