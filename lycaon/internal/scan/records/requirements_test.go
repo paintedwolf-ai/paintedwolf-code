@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
@@ -33,19 +34,19 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	for path, text := range scanned {
 		write(path, text)
 	}
-	finding := func(id, path, ecosystem, name, version string) api.SecurityFinding {
+	finding := func(id, path, system, name, version string) api.SecurityFinding {
 		f := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 			DriverID: "osv", ToolName: "osv", RuleID: "osv:" + id, Level: api.FindingLevelHigh, Message: id, Kind: api.FindingKindSCA,
 			Locations: []api.SecurityFindingLocation{{URI: path}},
-			Advisory:  &api.AdvisoryRef{OSVID: id, Package: &api.AdvisoryPackageRef{Ecosystem: ecosystem, Name: name, Version: version}},
+			Advisory:  &api.AdvisoryRef{OSVID: id, Package: &api.AdvisoryPackageRef{Ecosystem: system, Name: name, Version: version}},
 		})
 		f.Fingerprints.Primary = id
 		return f
 	}
 	scan := api.CodeScan{ID: "scan-1", AssessmentID: "pass-1", CanonicalPath: root, ScannerID: "osv", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snap-1", Findings: []api.SecurityFinding{
-		finding("go", "go.mod", "go", "example.org/lib", "1.2.3"),
-		finding("locked", "package-lock.json", "npm", "shared", "1.0.0"),
-		finding("unread", "old/package-lock.json", "npm", "shared", "1.0.0"),
+		finding("go", "go.mod", ecosystem.Go, "example.org/lib", "1.2.3"),
+		finding("locked", "package-lock.json", ecosystem.NPM, "shared", "1.0.0"),
+		finding("unread", "old/package-lock.json", ecosystem.NPM, "shared", "1.0.0"),
 	}}
 	provider := &scanrecords.Provider{
 		Coordinator: &stubCoordinator{scans: map[string]api.CodeScan{"scan-1": scan}},

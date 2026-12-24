@@ -1,0 +1,39 @@
+# Where a dependency finding reaches the code
+
+{% if can_run.sqlite3 %}A dependency finding names a package. The project's requirement leads to the imports of that package, and the imports lead to the calls. Run this with `sqlite3 -readonly` on the folder's database under Workspace folders:
+
+```sql
+SELECT DISTINCT f.rule_id, f.package_name, f.package_version, f.path AS found_in, r.path AS manifest, r.name AS requirement,
+  i.path, i.line AS import_line, i.module, c.line AS call_line, c.spelling, c.qualifier, d.qualified_name AS used_in, k.caller AS called_from
+FROM main.scan_findings f
+LEFT JOIN main.finding_requirements q ON q.scan_id = f.scan_id AND q.fingerprint = f.fingerprint
+JOIN main.packages r ON r.role = 'requires' AND r.ecosystem = f.ecosystem AND r.name = coalesce(q.requirement, f.package_name)
+JOIN main.imports i ON i.package_id = r.id
+LEFT JOIN main.unresolved_calls c ON c.path = i.path AND (c.import_id = i.id OR (i.local_name IS NULL AND c.qualifier IS NOT NULL))
+LEFT JOIN main.definitions d ON d.id = c.caller_id
+LEFT JOIN main.calls k ON k.callee_id = d.id
+WHERE f.scan_id = '<scan_id>' AND f.artifact_current = 1
+ORDER BY 1, 5, 7, 8, 10, 14;
+```
+
+- **Pulled in by another package.** When `requirement` differs from `package_name`, the project does not import the vulnerable package itself. The rows show where it uses the requirement that brings it in. They do not show that the vulnerable code is called.
+- **Calls that are candidates.** A row with a `qualifier` is a Go call whose package is not settled. In the manifest's folder, `GOPROXY=off go list -json=Name <module>` prints the package's real name from the module cache or the `vendor` folder. Keep the calls whose `qualifier` is that name. If it prints none, the import is the answer and the calls stay candidates.
+- **Imports without a call** prove the import only. Read the file to see how it uses the package.
+
+Compare `found_in` with `manifest`: in a folder with several projects, a finding in one project's lock file says nothing about another project's manifest. Keep every relation in one database for the same reason.
+
+## No rows
+
+No rows does not prove that the package is unused. Look for the step that ended:
+
+```sql
+SELECT f.rule_id, f.path, f.package_name, f.artifact_current, q.requirement
+FROM main.scan_findings f
+LEFT JOIN main.finding_requirements q ON q.scan_id = f.scan_id AND q.fingerprint = f.fingerprint
+WHERE f.scan_id = '<scan_id>' AND f.package_name IS NOT NULL;
+```
+
+- `artifact_current` is 0: the file changed after the scan. Report the finding as historical until a new scan. NULL: the scanned or the current file could not be read.
+- `requirement` is NULL: the file does not say what brings the package in. If the project does not require the package itself, ask its package manager, for example `go mod why -m <module>`.
+- The project requires the package and has no import for it: `SELECT DISTINCT path, module FROM main.imports WHERE package_id IS NULL` lists the imports that no requirement explains. Python distributions and Maven artifacts can have another name than their import. An installed copy lists it: a `*.dist-info` folder in `top_level.txt` or `RECORD`, a jar in its folders. If nothing shows it, report the reach as open.
+{% else %}This reader cannot query the folder's database. Take the package from the finding, search the source for its imports, and report the reach as unconfirmed when you cannot.{% endif %}
