@@ -10,10 +10,11 @@ const (
 	darwinProcZombie  = 5 // SZOMB
 )
 
-// StateOf reports the kernel scheduling state of inc on macOS.
+// StateOf reports the kernel scheduling state of inc on macOS. StateExited needs
+// evidence: no process at the PID, a later one there, or a zombie.
 func StateOf(inc Incarnation) ProcessState {
 	if inc.PID <= 0 || inc.Start <= 0 {
-		return StateExited
+		return StateUnknown
 	}
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", inc.PID)
 	if err != nil || info == nil || int(info.Proc.P_pid) != inc.PID {

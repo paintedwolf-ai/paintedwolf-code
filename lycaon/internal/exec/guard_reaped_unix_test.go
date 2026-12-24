@@ -186,32 +186,37 @@ func (f *fakeProcessTable) ops() guardOps {
 				defer f.mu.Unlock()
 				return f.signal(inc, sig)
 			},
-		},
-		incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			if p := f.live(inc.PID); p != nil && p.unreadable {
-				return osprocess.StateUnknown
-			} else if p != nil && p.inc == inc {
-				return p.state
-			}
-			return osprocess.StateExited
-		},
-		now: func() time.Time {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			return f.now
-		},
-		stopPoll: func(d time.Duration) {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.now = f.now.Add(d)
-			for _, p := range slices.Clone(f.procs) {
-				if p.stopping {
-					p.stopAfter--
-					p.settleStop()
+			signalSupervisor: func(inc osprocess.Incarnation, _ bool) bool {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return f.signal(inc, syscall.SIGKILL) == nil
+			},
+			incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if p := f.live(inc.PID); p != nil && p.unreadable {
+					return osprocess.StateUnknown
+				} else if p != nil && p.inc == inc {
+					return p.state
 				}
-			}
+				return osprocess.StateExited
+			},
+			now: func() time.Time {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				return f.now
+			},
+			stopPoll: func(d time.Duration) {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.now = f.now.Add(d)
+				for _, p := range slices.Clone(f.procs) {
+					if p.stopping {
+						p.stopAfter--
+						p.settleStop()
+					}
+				}
+			},
 		},
 	}
 }
@@ -219,10 +224,7 @@ func (f *fakeProcessTable) ops() guardOps {
 // reaperOps is the same host as the companion sees it, with marked processes.
 func (f *fakeProcessTable) reaperOps(marked ...osprocess.Incarnation) reaperOps {
 	ops := f.ops()
-	return reaperOps{
-		processTable: ops.processTable, stopPoll: ops.stopPoll,
-		markedProcesses: func(string) ([]osprocess.Incarnation, error) { return marked, nil },
-	}
+	return reaperOps{processTable: ops.processTable, markedProcesses: func(string) ([]osprocess.Incarnation, error) { return marked, nil }}
 }
 
 const (
@@ -469,6 +471,7 @@ func TestReaperKeepsDirectoriesUntilEveryProcessHasEnded(t *testing.T) {
 		"group leader":   {fmt.Sprintf("+g%d:%d\n", fakeSession, fakeSession), fakeSession},
 		"group member":   {fmt.Sprintf("+g%d:%d\n+m%d:101:101\n", fakeSession, fakeSession, fakeSession), 101},
 		"process":        {"+p101:101\n", 101},
+		"supervisor":     {"+s101:101\n", 101},
 		"marked process": {"+b/nowhere/mark\n", 101},
 	}
 	faults := map[string]func(*fakeProcess){

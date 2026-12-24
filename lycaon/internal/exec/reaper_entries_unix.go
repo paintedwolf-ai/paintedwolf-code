@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
@@ -18,11 +17,10 @@ import (
 type reaperOps struct {
 	processTable
 	markedProcesses func(string) ([]osprocess.Incarnation, error)
-	stopPoll        func(time.Duration)
 }
 
 func defaultReaperOps() reaperOps {
-	return reaperOps{processTable: hostProcessTable(), markedProcesses: sandboxmark.Processes, stopPoll: time.Sleep}
+	return reaperOps{processTable: hostProcessTable(), markedProcesses: sandboxmark.Processes}
 }
 
 type reaperEntry struct {
@@ -35,7 +33,7 @@ type reaperEntry struct {
 
 // readReaperEntriesWithOps replays the engine's registrations until in closes
 // and returns what is still tracked. A group whose leader exited while
-// transferred members remain alive stays tracked until those members are gone.
+// transferred members have not ended stays tracked until they have.
 func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEntry {
 	entries := map[string]*reaperEntry{}
 	scanner := bufio.NewScanner(in)
@@ -69,7 +67,7 @@ func readReaperEntriesWithOps(in io.Reader, ops reaperOps) map[string]*reaperEnt
 			if entry := entries[key]; entry != nil {
 				entry.count--
 				if entry.count <= 0 {
-					entry.members = retainAliveIncarnations(entry.members, ops.incarnationAlive)
+					entry.members = ops.withoutEnded(entry.members)
 					if len(entry.members) == 0 {
 						delete(entries, key)
 					} else {
@@ -152,14 +150,4 @@ func parseReaperEntry(kind byte, payload string, ops reaperOps) (string, *reaper
 		return fmt.Sprintf("%c%d", kind, id), &reaperEntry{kind: kind, leader: inc}
 	}
 	return "", nil
-}
-
-func retainAliveIncarnations(members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) []osprocess.Incarnation {
-	var kept []osprocess.Incarnation
-	for _, member := range members {
-		if alive(member) {
-			kept = append(kept, member)
-		}
-	}
-	return kept
 }

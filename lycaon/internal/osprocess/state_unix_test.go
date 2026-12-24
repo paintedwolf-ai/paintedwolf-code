@@ -44,8 +44,8 @@ func TestStateOfObservesRunningStoppedAndExited(t *testing.T) {
 	if got := osprocess.StateOf(osprocess.Incarnation{PID: inc.PID, Start: inc.Start - 1}); got != osprocess.StateExited {
 		t.Fatalf("mismatched incarnation state = %v, want StateExited", got)
 	}
-	if got := osprocess.StateOf(osprocess.Incarnation{}); got != osprocess.StateExited {
-		t.Fatalf("zero incarnation state = %v, want StateExited", got)
+	if got := osprocess.StateOf(osprocess.Incarnation{PID: inc.PID}); got != osprocess.StateUnknown {
+		t.Fatalf("state without a start time = %v, want StateUnknown", got)
 	}
 }
 

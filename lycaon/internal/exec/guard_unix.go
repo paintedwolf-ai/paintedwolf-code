@@ -20,58 +20,25 @@ const DefaultBelowNormalNice = 5
 // keeps a supervisor that never reports from blocking a caller without a WaitDelay.
 const supervisorLaunchGrace = 10 * time.Second
 
-// processTable is the host's processes as cleanup sees and signals them.
-type processTable struct {
-	sessionMembers       func(int) ([]int, osprocess.SessionListingStatus)
-	incarnationOf        func(int) (osprocess.Incarnation, bool)
-	incarnationAlive     func(osprocess.Incarnation) bool
-	inspectSessionMember func(int, int) (osprocess.Incarnation, osprocess.SessionInspection)
-	signalProcess        func(osprocess.Incarnation, syscall.Signal) error
-	signalSessionMember  func(osprocess.Incarnation, int, syscall.Signal) error
-	signalGroup          func(osprocess.Incarnation, syscall.Signal) error
-}
-
-func hostProcessTable() processTable {
-	return processTable{
-		sessionMembers:       osprocess.SessionMembers,
-		incarnationOf:        osprocess.IncarnationOf,
-		incarnationAlive:     osprocess.Incarnation.Alive,
-		inspectSessionMember: osprocess.InspectSessionMember,
-		signalProcess:        osprocess.Signal,
-		signalSessionMember:  osprocess.SignalSessionMember,
-		signalGroup:          osprocess.SignalGroup,
-	}
-}
-
 type guardOps struct {
 	processTable
-	incarnationState func(osprocess.Incarnation) osprocess.ProcessState
-	signalSupervisor func(osprocess.Incarnation, bool) bool
 	// awaitExit reports whether it observed the leader's exit.
 	awaitExit func(int) bool
 	// exited reports, without blocking, whether the leader has exited.
 	exited func(int) bool
 	// afterFunc schedules a callback after d and returns its stop function.
 	afterFunc func(time.Duration, func()) func() bool
-	stopPoll  func(time.Duration)
-	now       func() time.Time
 }
 
 func defaultGuardOps() guardOps {
 	return guardOps{
-		processTable:     hostProcessTable(),
-		incarnationState: osprocess.StateOf,
-		signalSupervisor: func(inc osprocess.Incarnation, hard bool) bool {
-			return signalSupervisor(inc.PID, inc.Start, hard)
-		},
-		awaitExit: awaitLeaderExit,
-		exited:    leaderExited,
+		processTable: hostProcessTable(),
+		awaitExit:    awaitLeaderExit,
+		exited:       leaderExited,
 		afterFunc: func(d time.Duration, fn func()) func() bool {
 			timer := time.AfterFunc(d, fn)
 			return timer.Stop
 		},
-		stopPoll: time.Sleep,
-		now:      time.Now,
 	}
 }
 
@@ -116,9 +83,8 @@ type unixGuard struct {
 	// terminated marks a tree that was asked to exit; release then sweeps
 	// whatever outlived the leader.
 	terminated bool
-	// unresolved records that a post-reap kill sweep hit a delivery error,
-	// stop-observation timeout, listing failure, or pass exhaustion; release
-	// keeps reaper tracking active instead of untracking.
+	// unresolved records that a listing before the reap stayed incomplete or that
+	// a sweep did not finish; release then leaves the session to the reaper.
 	unresolved bool
 	// sweeping is non-nil while a post-reap kill sweep is in flight outside mu
 	// and is closed once its snapshot and unresolved state are published.
@@ -461,7 +427,7 @@ func (g *unixGuard) confirmEnding(cmd *exec.Cmd, waitDone <-chan struct{}) bool 
 // proof that the leader itself accepted the signal. Before the leader is reaped,
 // the group and session are reserved and signalled through verified incarnations.
 // After the leader is reaped, only snapshotted member incarnations (plus any new
-// session members discovered while a snapshot member stays alive across the scan)
+// session members discovered while a snapshot member stays in the session)
 // are signalled.
 func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelivery {
 	if g.supervised {
@@ -509,7 +475,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 		}
 		return signalDelivery{any: anyOK, leader: leaderOK}
 	}
-	if witness, ok := g.aliveSnapshotMemberLocked(); ok {
+	if witness, standing := sessionWitness(g.leader.PID, g.snapshot, g.ops.processTable); standing == osprocess.SessionMemberVerified {
 		discovered := g.scanSessionLocked(witness)
 		if len(discovered) > 0 {
 			trackReaperMembers(g.leader.PID, discovered)
@@ -530,15 +496,6 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 func (g *unixGuard) scanSessionLocked(witness osprocess.Incarnation) []osprocess.Incarnation {
 	members, _ := scanSession(g.leader.PID, witness, g.ops.processTable)
 	return members
-}
-
-func (g *unixGuard) aliveSnapshotMemberLocked() (osprocess.Incarnation, bool) {
-	for _, inc := range g.snapshot {
-		if g.ops.incarnationAlive(inc) {
-			return inc, true
-		}
-	}
-	return osprocess.Incarnation{}, false
 }
 
 // release runs after the leader is reaped. A terminated tree gets one final
@@ -568,12 +525,8 @@ func (g *unixGuard) release() {
 		g.signalLocked(nil, syscall.SIGKILL)
 	}
 	untrack := g.untrack
-	if g.unresolved {
+	if g.unresolved || (!g.terminated && !g.ops.allEnded(g.snapshot)) {
 		untrack = nil
-	} else if !g.terminated {
-		if _, alive := g.aliveSnapshotMemberLocked(); alive {
-			untrack = nil
-		}
 	}
 	g.notifyStateLocked()
 	if untrack != nil {

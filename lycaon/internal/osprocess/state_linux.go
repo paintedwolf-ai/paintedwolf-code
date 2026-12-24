@@ -3,19 +3,20 @@
 package osprocess
 
 import (
-	"errors"
 	"os"
 	"strconv"
 )
 
-// StateOf reports the kernel scheduling state of inc on Linux.
+// StateOf reports the kernel scheduling state of inc on Linux. StateExited needs
+// evidence: no process at the PID, a later one there, or a zombie.
 func StateOf(inc Incarnation) ProcessState {
 	if inc.PID <= 0 || inc.Start <= 0 {
-		return StateExited
+		return StateUnknown
 	}
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(inc.PID) + "/stat")
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || !Alive(inc.PID) {
+		// A hidden record is missing too, so its absence alone proves nothing.
+		if !Alive(inc.PID) {
 			return StateExited
 		}
 		return StateUnknown
