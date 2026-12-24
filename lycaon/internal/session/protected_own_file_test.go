@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -25,6 +26,7 @@ func TestApprovingAGeneratedProtectedFileLetsTheGeneratorFinish(t *testing.T) {
 		t.Skip("applied confinement is slow to set up")
 	}
 	testutil.RequireConfinement(t, confine.Available())
+	admissiontest.Enable(t)
 	confinefixture.RequireRefusalReports(t)
 	self, err := os.Executable()
 	testutil.FailErr(t, "os.Executable", err)
