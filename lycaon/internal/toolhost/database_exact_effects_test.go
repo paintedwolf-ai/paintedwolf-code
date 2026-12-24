@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -19,18 +18,10 @@ import (
 
 // refusalToken is the guest's form of a delivered command refusal.
 func refusalToken(refusal *command.ProgramRefusal) string {
-	var flags []string
-	for key, value := range refusal.Details {
-		// Lost state belongs to the script, not to the refused address.
-		if value == true && strings.HasPrefix(key, "database_") && !strings.HasPrefix(key, "database_lost_") {
-			flags = append(flags, key)
-		}
+	if reason, ok := refusal.Details["database_reason"].(string); ok {
+		return refusal.Code + ": " + reason
 	}
-	if len(flags) == 0 {
-		return refusal.Code
-	}
-	slices.Sort(flags)
-	return refusal.Code + ": " + strings.Join(flags, " ")
+	return refusal.Code
 }
 
 // refused runs a script that must stop with one delivered refusal.
