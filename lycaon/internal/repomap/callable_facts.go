@@ -445,11 +445,9 @@ func nextNamedSiblingOfKind(lang *gotreesitter.Language, node *gotreesitter.Node
 
 // findBodySpan locates the unambiguous callable body byte range within node.
 func findBodySpan(langName string, lang *gotreesitter.Language, node *gotreesitter.Node) (int, int, bool) {
-	// 1. Standard tree-sitter field names.
-	for _, field := range []string{"body", "consequence"} {
-		if body := node.ChildByFieldName(field, lang); body != nil {
-			return int(body.StartByte()), int(body.EndByte()), true
-		}
+	// 1. The standard tree-sitter field name.
+	if body := node.ChildByFieldName("body", lang); body != nil {
+		return int(body.StartByte()), int(body.EndByte()), true
 	}
 
 	// 2. Language-specific grammar shapes.
@@ -505,12 +503,14 @@ func findBodySpan(langName string, lang *gotreesitter.Language, node *gotreesitt
 			return int(first.StartByte()), int(last.EndByte()), true
 		}
 	case "jsonnet":
-		// (bind (id) (params) <body_expr>)
-		for i := 0; i < int(node.NamedChildCount()); i++ {
-			if node.NamedChild(i).Type(lang) == "params" && i+1 < int(node.NamedChildCount()) {
-				body := node.NamedChild(i + 1)
-				return int(body.StartByte()), int(body.EndByte()), true
+		// (bind (id) (params) <body_expr>) and (field (fieldname) (params) <body_expr>)
+		for i, params := 0, false; i < int(node.NamedChildCount()); i++ {
+			child := node.NamedChild(i)
+			// Comments and what recovery skipped are extra.
+			if params && !child.IsExtra() {
+				return int(child.StartByte()), int(child.EndByte()), true
 			}
+			params = params || child.Type(lang) == "params"
 		}
 	case "julia":
 		// Short-form assignment definitions bind the body as the final child.

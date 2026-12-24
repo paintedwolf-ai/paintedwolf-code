@@ -33,6 +33,19 @@ func TestBrokenFileKeepsWhatWasRecognized(t *testing.T) {
 			"a.py", "def before():\n    pass\n\ndef broken(a, = b):\n    pass\n\ndef after():\n    pass\n",
 			[]string{"before", "after"}, []string{"broken"},
 		},
+		"JavaScript with a brace missing": {
+			"a.js", "function before() {}\n\nfunction open() {\n  move();\n\nfunction after() {}\n",
+			[]string{"before", "after"}, nil,
+		},
+		"TypeScript with a block just opened": {
+			// Inside the open method, two() followed by a block is a call.
+			"a.ts", "class Whole {\n  one() {\n    if (x) {\n  }\n  two() { return 2; }\n}\nfunction after() {}\n",
+			[]string{"Whole", "one", "after"}, nil,
+		},
+		"Go with an argument list just opened": {
+			"a.go", "package p\n\nfunc before() {}\n\nfunc open() {\n\trun(value, \n}\n\nfunc after() {}\n",
+			[]string{"before", "after"}, nil,
+		},
 		"Rust body": {
 			"a.rs", "fn before() {}\n\nfn broken() { let = ; }\n\nfn after() {}\n",
 			[]string{"before", "broken", "after"}, nil,
