@@ -119,7 +119,8 @@ func DamageOf(node *gotreesitter.Node, lang *gotreesitter.Language) callform.Dam
 	if name == nil {
 		name = node
 	}
-	if (node.ChildByFieldName("body", lang) != nil || parameters(node, lang) != nil) && headerBroken(node, name, lang) {
+	_, _, hasBody := findBodySpan(lang.Name, lang, node)
+	if (hasBody || parameters(node, lang) != nil) && headerBroken(node, name, lang) {
 		damage |= callform.Header
 	}
 	return damage
@@ -138,13 +139,13 @@ func parameters(node *gotreesitter.Node, lang *gotreesitter.Language) *gotreesit
 	return nil
 }
 
-// headerBroken looks from the definition's start to its body. Where the grammar
-// marks no body, the header ends with the parameters or the name.
+// headerBroken looks from the definition's start to its body. Where no body is
+// known, the header ends with the parameters or the name.
 func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Language) bool {
-	body := definition.ChildByFieldName("body", lang)
 	end := name.EndByte()
-	if body != nil {
-		end = body.StartByte()
+	start, _, hasBody := findBodySpan(lang.Name, lang, definition)
+	if hasBody {
+		end = uint32(start)
 	} else if list := parameters(definition, lang); list != nil {
 		end = max(end, list.EndByte())
 	}
@@ -152,7 +153,7 @@ func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Langua
 	broken = func(node *gotreesitter.Node) bool {
 		for i := range node.ChildCount() {
 			child := node.Child(i)
-			if child == nil || child == body {
+			if child == nil {
 				continue
 			}
 			if child.StartByte() > end {
@@ -160,8 +161,8 @@ func headerBroken(definition, name *gotreesitter.Node, lang *gotreesitter.Langua
 			}
 			// A missing token has no width, so one directly before the body
 			// or at the end of the parameters starts where the header ends.
-			before := child.StartByte() < end || child.IsMissing() && (body != nil || node != definition)
-			if fault(child) && before || broken(child) {
+			before := child.StartByte() < end || child.IsMissing() && (hasBody || node != definition)
+			if before && (fault(child) || broken(child)) {
 				return true
 			}
 		}
