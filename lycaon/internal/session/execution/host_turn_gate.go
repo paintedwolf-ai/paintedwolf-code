@@ -33,9 +33,9 @@ func (m *Journal) HostTurnBlockedStatus(ctx context.Context, sessionID string) (
 		return true, nil
 	case store.TurnStatusInterrupted:
 		return last.Origin == store.TurnOriginUser || last.StoppedBy != store.TurnStopAppExit, nil
-	default:
-		return false, nil
+	case store.TurnStatusRunning, store.TurnStatusRecovering, store.TurnStatusComplete:
 	}
+	return false, nil
 }
 
 // RetryStoppedAt returns when the session head explicitly stopped automatic provider recovery.

@@ -124,7 +124,7 @@ func turnStop(source api.TurnCancellationSource) store.TurnStop {
 		return store.TurnStopPerson
 	case api.TurnCancellationSourceShutdown:
 		return store.TurnStopAppExit
-	default:
-		return ""
+	case api.TurnCancellationSourceHost:
 	}
+	return ""
 }
