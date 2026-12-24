@@ -34,11 +34,11 @@ type workerFlow struct {
 	call    tools.ToolContext
 }
 
-func newWorkerFlow(t *testing.T, name string) *workerFlow {
+func newWorkerFlow(t *testing.T, name string, opts ...wiring.Option) *workerFlow {
 	t.Helper()
 	var h *wiring.Harness
 	scripts := wiring.NewQueuedWorkerScripts()
-	h = wiring.BuildForTest(t, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())
+	h = wiring.BuildForTest(t, append(opts, wiring.WithLLMClient(scripts.Mock(&h)), wiring.WithoutCoordinatorLoop())...)
 	off := false
 	testutil.FailErr(t, "disable scanners", h.Boards.Snapshot.SecurityScanners.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &off}))
 	ctx := h.OwnerCtx(t, t.Context())

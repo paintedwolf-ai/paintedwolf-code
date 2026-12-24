@@ -60,6 +60,8 @@ type ProgramEffects struct {
 	OmittedEdits  fileedit.Omitted
 	Observation   *api.ActionFact
 	SourceContext *api.SourceContext
+	// WorkerReport is the result that the program delivered when it ended.
+	WorkerReport *api.WorkerReportAcceptance
 }
 
 // ProgramEffectSink applies deferred facts to the original call's result.

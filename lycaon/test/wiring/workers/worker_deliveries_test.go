@@ -7,12 +7,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func deliveryInsert(status, summary string) string {
@@ -150,6 +154,45 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 				t.Errorf("the round made %d calls, the last with %s", len(results), results[len(results)-1].Content)
 			}
 		})
+	}
+}
+
+// A command that waits longer than its call delivers when it ends. The worker
+// gets no further turn, and the report belongs to the call that made it.
+func TestAParkedCommandDeliversWhenItEnds(t *testing.T) {
+	clock := programtest.NewManualClock()
+	f := newWorkerFlow(t, "parked-delivery", wiring.WithProgramClock(clock))
+	f.seed("main.go", "package main\n")
+	wait := toolcontract.ProgramParkThreshold + time.Second
+	program := fmt.Sprintf(`sqlite3 "$db/records.db" "%s"; sleep %d`, deliveryInsert("complete", "Edited main"), int(wait.Seconds()))
+	f.scripts.Push("implementer", append(workFor("implementer", "complete"), commandCall(uuid.NewString(), program), delivers("partial", "Too late"))...)
+	f.start("parked", "implementer", "Edit main")
+	f.drain()
+	status := func() api.WorkerStatus {
+		task, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, f.worker("parked").Rounds[0].JobID)
+		testutil.FailErr(t, "read the job", err)
+		if !found {
+			t.Fatal("the worker has no job")
+		}
+		return task.Status
+	}
+	if got := status(); got != api.WorkerStatusWaiting {
+		t.Fatalf("the job is %s while its command sleeps", got)
+	}
+	testutil.WaitFor(t, "sleep timer", func() bool { return slices.Contains(clock.TimersDue(), wait) })
+	clock.Advance(wait)
+	testutil.WaitFor(t, "job resumed", func() bool { return status() != api.WorkerStatusWaiting })
+	f.drain()
+
+	if got := f.settledReport("parked"); got.CompletionReport == nil || got.CompletionReport.Brief != "Edited main" {
+		t.Errorf("the round delivered %+v", got.CompletionReport)
+	}
+	if revision, root := f.deliveredSource("parked"); revision == "" || root == "" {
+		t.Errorf("delivered unnamed source %q in %q", revision, root)
+	}
+	results := f.toolResults("parked")
+	if len(results) != 2 || results[1].WorkerReport == nil {
+		t.Errorf("the round made %d calls, the last with report %+v", len(results), results[len(results)-1].WorkerReport)
 	}
 }
 

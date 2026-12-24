@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -21,10 +22,15 @@ func (b *serveBuilder) bindRecordWrites(rows *worker.WorkerRows) error {
 		Store: b.sessions.Records, Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Settled: func(ctx context.Context, tc tools.ToolContext, records []recordcommits.Record) error {
 			report, err := deliveries.Settled(ctx, records)
-			if report != nil && tc.Effects.Out != nil {
+			if err != nil || report == nil {
+				return err
+			}
+			if tc.Effects.Out != nil {
 				tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.WorkerReport = report })
 			}
-			return err
+			// The call may have returned before its command ended.
+			revision, rootDigest := sourceledger.SettledVerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
+			return deliveries.Seal(ctx, report.WorkerID, revision, rootDigest)
 		},
 	}
 	check := checkCompleteLeg(b)

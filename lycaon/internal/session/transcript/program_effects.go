@@ -20,10 +20,10 @@ type pendingProgramEffects struct {
 	held map[string]map[string]tools.ProgramEffects
 }
 
-// AppendProgramEffects adds a detached program's later file edits to the
+// AppendProgramEffects adds a detached program's later effects to the
 // stored result of the call that started it, and publishes the changed row.
 func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallID string, late tools.ProgramEffects) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil) {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil && late.WorkerReport == nil) {
 		return
 	}
 	// The lookup and the hold are one step, so a row stored meanwhile finds the hold.
@@ -111,6 +111,9 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 			return fact.Kind == api.ActionFactSourceObservation
 		})
 		result.CardFacts = append(result.CardFacts, *late.Observation)
+	}
+	if late.WorkerReport != nil {
+		result.WorkerReport = late.WorkerReport
 	}
 	message.ToolResult = &result
 	if late.SourceContext != nil {

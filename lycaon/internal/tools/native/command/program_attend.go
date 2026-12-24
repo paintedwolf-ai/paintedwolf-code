@@ -342,7 +342,7 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	}
 	effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
 		FileEdits: late.FileEdits, Omitted: late.FileEditsOmitted, OmittedEdits: late.OmittedFileEdits(),
-		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()),
+		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()), WorkerReport: late.WorkerReport,
 	})
 }
 
