@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -50,6 +51,26 @@ type rowHarness struct {
 	rows     []api.Message
 	// sourceRuns counts the verification runs put on record.
 	sourceRuns int
+	// files gives each retained result a session file; published lists them.
+	files     bool
+	published []outputviews.View
+}
+
+// Publish answers for the session's output folder.
+func (h *rowHarness) Publish(_ context.Context, req outputviews.PublishRequest) (outputviews.View, error) {
+	if !h.files {
+		return outputviews.View{}, outputviews.ErrOutputViewUnavailable
+	}
+	name := "body.txt"
+	if req.Representation == outputviews.RepresentationJSON && req.Complete {
+		name = "body.json"
+	}
+	view := outputviews.View{
+		OutputPath: "@output/results/result-1/" + name, BlobRelPath: req.BlobRelPath,
+		Representation: req.Representation, Complete: req.Complete, RetainedBytes: req.RetainedBytes, OriginalBytes: req.OriginalBytes,
+	}
+	h.published = append(h.published, view)
+	return view, nil
 }
 
 func newRowHarness(t *testing.T, maxBytes int, adjust ...func(*PromptLoopDeps)) *rowHarness {
@@ -68,7 +89,7 @@ func newRowHarness(t *testing.T, maxBytes int, adjust ...func(*PromptLoopDeps)) 
 		}},
 		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
 		Tools: ToolsDeps{
-			PolicyCode: stockPolicyCode, DataDir: dataDir, Invocations: h.ledger,
+			PolicyCode: stockPolicyCode, DataDir: dataDir, Invocations: h.ledger, OutputViews: h,
 			CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, tool string, _ map[string]any, content, _ string) (string, string, error) {
 				h.observed = append(h.observed, content)
 				return tool + "#1", content, nil
@@ -116,7 +137,7 @@ func (h *rowHarness) outcome(t *testing.T, tool, content string, origin api.Mess
 	msg := h.loop.Tools.composeToolResultMessage(t.Context(), h.sess.ID, call, "assistant-1", origin, &run)
 	run, err := h.loop.Tools.planSettlement(run, api.InvocationStatusCompleted, "attempt", msg.ID, "")
 	testutil.FailErr(t, "plan the settlement", err)
-	out := toolCallOutcome{toolName: tool, toolArgs: call.Args, toolMsg: msg, toolCtx: &tools.ToolContext{}, observed: true, handleEligible: true}
+	out := toolCallOutcome{toolName: tool, toolArgs: call.Args, toolMsg: msg, toolCtx: &tools.ToolContext{Host: tools.InvocationHost{SessionOutputDir: h.hostDir}}, observed: true, handleEligible: true}
 	return out.withReceipt(run)
 }
 
@@ -141,7 +162,7 @@ func (h *rowHarness) commit(t *testing.T, out *toolCallOutcome, parallel bool) (
 }
 
 func (h *rowHarness) reset() {
-	h.observed, h.rows, h.ledger.recorded, h.sourceRuns = nil, nil, nil, 0
+	h.observed, h.rows, h.ledger.recorded, h.sourceRuns, h.published = nil, nil, nil, 0, nil
 }
 
 // resultText is count bytes of line-addressable text.

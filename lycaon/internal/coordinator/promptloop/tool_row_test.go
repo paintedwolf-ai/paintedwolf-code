@@ -50,8 +50,13 @@ func TestEveryToolResultIsOneRow(t *testing.T) {
 		"page":     resultPage,
 		"external": func(_ *testing.T, count int) string { return resultText(count) },
 	}
-	for _, limit := range []int{settings.MinToolResultBytes, 4 * settings.MinToolResultBytes} {
+	for _, session := range []struct {
+		limit int
+		files bool
+	}{{settings.MinToolResultBytes, false}, {settings.MinToolResultBytes, true}, {4 * settings.MinToolResultBytes, true}} {
+		limit := session.limit
 		harness := newRowHarness(t, limit)
+		harness.files = session.files
 		for _, tool := range ids {
 			effective := limit
 			if tooloutput.IsOverlayPromoteTool(tool) {
@@ -81,7 +86,7 @@ func TestEveryToolResultIsOneRow(t *testing.T) {
 							out := harness.outcome(t, tool, content, origin, captures)
 							composed := out.toolMsg
 							shown, err := harness.commit(t, &out, parallel)
-							name := fmt.Sprintf("%s %s limit=%d size=%d secret=%v parallel=%v", tool, shape, limit, size, secret, parallel)
+							name := fmt.Sprintf("%s %s limit=%d files=%v size=%d secret=%v parallel=%v", tool, shape, limit, session.files, size, secret, parallel)
 							if err != nil {
 								t.Errorf("%s: the result ended the turn: %v", name, err)
 								continue
@@ -165,7 +170,16 @@ func rowProblem(t *testing.T, h *rowHarness, composed, shown api.Message, tool s
 		return "the refusal, its row and its receipt disagree"
 	}
 	retained := []policycode.Code{policycode.ToolOutputTruncated, policycode.OverlayPromoteSpill}
-	if hasAnyCode(row.ToolResult, retained) && (!retains(t, h.hostDir, kept) || !strings.Contains(row.Content, tooloutput.ToolOutputSpillDir+"/")) {
+	address := tooloutput.ToolOutputSpillDir + "/"
+	if len(h.published) == 1 {
+		address = h.published[0].OutputPath
+		stored, err := json.Marshal(row)
+		testutil.FailErr(t, "encode the row", err)
+		if strings.Contains(string(stored), h.published[0].BlobRelPath) {
+			return "the row names the stored text beside its session file"
+		}
+	}
+	if hasAnyCode(row.ToolResult, retained) && (!retains(t, h.hostDir, kept) || !strings.Contains(row.Content, address)) {
 		return "the whole output is not retained where the row says"
 	}
 	return ""

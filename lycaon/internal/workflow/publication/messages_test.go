@@ -73,6 +73,14 @@ func TestWorkflowStampPreservesExplicitRunAndBoundaryMessages(t *testing.T) {
 	if len(sessions.rows) != 3 || sessions.rows[0].WorkflowRunID != "active" || sessions.rows[1].WorkflowRunID != "previous" || sessions.rows[2].WorkflowRunID != "" {
 		t.Fatalf("stamped messages=%+v", sessions.rows)
 	}
+	settled := false
+	err = publisher.StampAndAppendSettledResult(t.Context(), "session", []api.Message{{ID: "result"}}, func(*sql.Tx) error {
+		settled = true
+		return nil
+	})
+	if err != nil || !settled || len(sessions.rows) != 4 || sessions.rows[3].WorkflowRunID != "active" {
+		t.Fatalf("settled result: settled=%v rows=%+v err=%v", settled, sessions.rows, err)
+	}
 	if err := publisher.Append(t.Context(), "session", api.Message{ID: "appended"}); err != nil {
 		t.Fatalf("append failed: %v", err)
 	}
@@ -130,11 +138,18 @@ func TestWorkflowAdmissionFailuresDoNotPublishUnboundRows(t *testing.T) {
 	if _, err := pub.StampAndAppendWorkerNotice(ctx, "parent", msg, ref); !errors.Is(err, lookup) {
 		t.Fatalf("notice lookup: %v", err)
 	}
+	if err := pub.StampAndAppendSettledResult(ctx, "parent", []api.Message{msg}, func(*sql.Tx) error { return nil }); !errors.Is(err, lookup) {
+		t.Fatalf("result lookup: %v", err)
+	}
 	if len(store.rows) != 0 || store.sessionID != "" {
 		t.Fatalf("failed lookup reached transcript: %+v", store)
 	}
 
 	pub.Runs = publicationRuns{}
+	refusal := errors.New("the ledger refuses")
+	if err := pub.StampAndAppendSettledResult(ctx, "parent", []api.Message{msg}, func(*sql.Tx) error { return refusal }); !errors.Is(err, refusal) || len(store.rows) != 0 {
+		t.Fatalf("refused settlement stored %+v: %v", store.rows, err)
+	}
 	store.reject = errors.New("notice no longer pending")
 	saved, err := pub.StampAndAppendWorkerNotice(ctx, "parent", msg, ref)
 	if !errors.Is(err, store.reject) || saved.ID != "" || len(store.rows) != 0 || store.notice != ref {

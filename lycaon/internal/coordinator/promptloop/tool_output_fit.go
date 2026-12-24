@@ -97,8 +97,10 @@ func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *
 	}
 	if !fitted {
 		data := tooloutput.TooLargeRejectData(spill.OriginalBytes, maxBytes, "projected_wire_exceeds_cap")
-		if spill.SpillPath != "" {
-			data["spill_path"] = spill.SpillPath
+		if view != nil {
+			data["retained_path"] = view.OutputPath
+		} else if spill.SpillPath != "" {
+			data["retained_path"] = spill.SpillPath
 		}
 		return outputFit{reject: &toolrejection.ToolReject{Code: policycode.ToolResultTooLarge, Data: data}}
 	}

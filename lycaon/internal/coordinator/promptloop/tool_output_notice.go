@@ -114,7 +114,9 @@ type structuredBody struct {
 }
 
 // structuredBodies lists the forms of a JSON result to try: with the facts of
-// its output view, then naming only the retained copy.
+// its output view, then naming only the retained copy. The copy has one
+// address, the session file when there is one: a message that also names the
+// stored text keeps it from making room for newer results.
 func structuredBodies(body string, spill tooloutput.WireSpillOutcome, view *outputviews.View, overlay bool) []structuredBody {
 	if overlay {
 		return []structuredBody{{render: func() string {
@@ -125,11 +127,13 @@ func structuredBodies(body string, spill tooloutput.WireSpillOutcome, view *outp
 		}}}
 	}
 	located := sync.OnceValue(func() string { return tooloutput.InjectWireSpillPath(body, spill.SpillPath) })
-	retained := structuredBody{render: located, key: "wire_spill_path", locator: spill.SpillPath}
 	if view == nil {
-		return []structuredBody{retained}
+		return []structuredBody{{render: located, key: "wire_spill_path", locator: spill.SpillPath}}
 	}
-	return []structuredBody{{render: func() string {
+	named := func(render func() string) structuredBody {
+		return structuredBody{render: render, key: "output_path", locator: view.OutputPath}
+	}
+	return []structuredBody{named(func() string {
 		return tooloutput.InjectOutputView(located(), tooloutput.OutputViewMetadata{
 			OutputPath:     view.OutputPath,
 			Representation: string(view.Representation),
@@ -137,7 +141,7 @@ func structuredBodies(body string, spill tooloutput.WireSpillOutcome, view *outp
 			RetainedBytes:  view.RetainedBytes,
 			OriginalBytes:  view.OriginalBytes,
 		})
-	}, key: "output_path", locator: view.OutputPath}, retained}
+	}), named(func() string { return tooloutput.InjectOutputPath(located(), view.OutputPath) })}
 }
 
 // declaresLocator reports whether text's top-level object names the retained
