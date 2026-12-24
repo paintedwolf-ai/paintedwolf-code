@@ -121,6 +121,40 @@ func TestOperationsDifferOnlyInTheirActor(t *testing.T) {
 	}
 }
 
+// swappedTree holds an ignored file where a branch tracks a folder, and an
+// ignored folder where it tracks a file.
+func swappedTree(t *testing.T, dir string) {
+	gittest.Run(t, dir, "checkout", "-b", "swapped")
+	writeActorFile(t, dir, "one/tracked.txt", "tracked\n")
+	writeActorFile(t, dir, "two", "tracked\n")
+	gittest.CommitAll(t, dir, "Swapped")
+	gittest.Run(t, dir, "checkout", "main")
+	writeActorFile(t, dir, ".git/info/exclude", "one\ntwo\n")
+	testutil.FailErr(t, "remove the empty folder", os.RemoveAll(filepath.Join(dir, "one")))
+	writeActorFile(t, dir, "one", "file\n")
+	writeActorFile(t, dir, "two/private.txt", "folder\n")
+}
+
+// Git replaces both without asking. A person's switch keeps their text; the
+// agent's has no review for such a trade and is refused.
+func TestIgnoredFilesGiveWayToAnotherKindOfPath(t *testing.T) {
+	t.Parallel()
+	sample := actorSample{prepare: swappedTree, request: OperationRequest{Kind: "checkout", Branch: "swapped"},
+		lost: map[string]string{"one": "file\n", "two/private.txt": "folder\n"}}
+	operateAs(t, sample, sourceledger.Contributor{Origin: api.SourceChangeOriginUser})
+
+	dir := actorRepository(t)
+	swappedTree(t, dir)
+	before := actorFiles(t, dir)
+	sample.request.Review = func(context.Context, []RestoreFile) error { return nil }
+	if _, err := NewManager().Operate(t.Context(), dir, sample.request); err == nil {
+		t.Error("the agent's switch was not refused")
+	}
+	if after := actorFiles(t, dir); !maps.Equal(before, after) {
+		t.Errorf("a refused switch changed %v to %v", before, after)
+	}
+}
+
 // actorOutcome is what a change did and what history holds of it, apart from
 // who asked.
 type actorOutcome struct {

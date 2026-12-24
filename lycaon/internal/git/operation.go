@@ -237,6 +237,7 @@ func (p *preparedOperation) execute(ctx context.Context, repo gitrepo.Repo) (res
 	if err != nil {
 		return result, err
 	}
+	result.Paths = uniquePaths(append(result.Paths, unsaved...))
 	finish, err := gitstate.BeginMutation(ctx, gitstate.Mutation{Dir: repo.Root, Paths: result.Paths, Unsaved: unsaved})
 	if err != nil {
 		return result, err

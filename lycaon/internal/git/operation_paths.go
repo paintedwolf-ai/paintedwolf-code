@@ -151,19 +151,37 @@ func (p *preparedOperation) replacedIgnoredFiles(ctx context.Context, dir string
 			if !changed[path] {
 				return nil
 			}
-			_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
-			if err == nil {
-				replaced = append(replaced, path)
-			} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-				return err
-			}
-			return nil
+			files, err := filesInTheWay(dir, path)
+			replaced = append(replaced, files...)
+			return err
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
 	return replaced, nil
+}
+
+// filesInTheWay are the files that give way when path is written: the file
+// there, those in a folder there, or a file where path needs a folder.
+func filesInTheWay(dir, path string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(filepath.Join(dir, filepath.FromSlash(path)), func(full string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, full)
+		files = append(files, filepath.ToSlash(rel))
+		return err
+	})
+	switch parent := filepath.ToSlash(filepath.Dir(filepath.FromSlash(path))); {
+	case errors.Is(err, fs.ErrNotExist):
+		return files, nil
+	case errors.Is(err, syscall.ENOTDIR) && parent != ".":
+		return filesInTheWay(dir, parent)
+	default:
+		return files, err
+	}
 }
 
 // targets are the commits the operation goes to from the current one.
