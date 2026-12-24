@@ -124,7 +124,9 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 	})
 	testutil.FailErr(t, "start program", err)
 	lease := &stageLease{refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel}}
-	settle := f.jobs.AttachProgramStage(t.Context(), "session", handle, bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: lease})
+	settle := f.jobs.AttachProgramStage(t.Context(), "session", handle, bgprocess.ProgramStage{
+		Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Lease: lease,
+	})
 	end = sync.OnceFunc(func() {
 		hosts := []confine.EgressHost{{Host: "last.example", Port: 443, Attempts: 1}}
 		refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Omitted: 1, Refusals: []confine.SandboxRefusal{{Operation: "file-write-create", Target: "/last", Count: 1}}}
