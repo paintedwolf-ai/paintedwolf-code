@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -214,6 +215,16 @@ func TestAMovedFolderKeepsOriginsWithoutBeingRead(t *testing.T) {
 	})
 }
 
+// The project itself can be the folder that a clone filled.
+func TestAProjectFilledFromOutsideGivesItsFilesTheirOrigin(t *testing.T) {
+	f := originFixture(t)
+	recordOrigin(t, f, ".", repoURL, true)
+	runOriginCommand(t, f, `cp sub/page.txt "$scratch"; echo own > sub/own.txt; echo own > "$scratch/own.txt"`, false)
+	assertFileOrigins(t, f, map[string]string{
+		"local.txt": repoURL, "sub/page.txt": repoURL, "@scratch/page.txt": repoURL, "sub/own.txt": "", "@scratch/own.txt": "",
+	})
+}
+
 // The object store has the origins of every file whose content was put in it,
 // and what Git takes from it has these. That holds for each work tree of the
 // repository, and in a later command.
@@ -401,7 +412,8 @@ func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evide
 	return nil, errOriginsUnreadable
 }
 
-// Without the origin of the source, no file appears or changes.
+// Without the origin of the source, no file appears or changes, and the agent
+// reads why.
 func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
 	for _, source := range []string{
 		`cp page.txt copy.txt`, `mv page.txt copy.txt`, `tar -cf other.txt page.txt`, `zip -q new.zip page.txt`, `gzip page.txt`,
@@ -416,8 +428,10 @@ func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
 			}
 			before := projectFiles(t, f.Dir)
 			f.Runtime.Provenance = unreadableOrigins{f.Runtime.Provenance}
-			if raw, err := f.Call(t, t.Context(), source); err == nil && decodeProgramOutcome(t, raw).Status == 0 {
-				t.Error("the command went on")
+			raw, err = f.Call(t, t.Context(), source)
+			testutil.FailErr(t, "run the command", err)
+			if refusal := decodeProgramOutcome(t, raw).Refusal; refusal == nil || refusal.Code != policycode.FileOriginUnreadable.String() {
+				t.Errorf("not refused for the unreadable origin: %+v", refusal)
 			}
 			if after := projectFiles(t, f.Dir); !maps.Equal(after, before) {
 				t.Errorf("the project changed from %q to %q", before, after)
