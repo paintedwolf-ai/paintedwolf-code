@@ -3,6 +3,7 @@ package sourcecontracts
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -195,6 +196,45 @@ func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, t
 	contractfixture.DrainBackground(t, f.srv)
 }
 
+// workerLands moves the entry and records it as the landing of a worker's result
+// does: each file as a deletion and a creation that keeps the file's identity.
+func (f *movedDocuments) workerLands(t *testing.T, from, to string, creationFirst bool) {
+	t.Helper()
+	files := map[string]string{}
+	testutil.FailErr(t, "list the moved files", filepath.WalkDir(f.abs(0, from), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		below, err := filepath.Rel(f.abs(0, from), path)
+		files[filepath.ToSlash(filepath.Join(from, below))] = filepath.ToSlash(filepath.Join(to, below))
+		return err
+	}))
+	testutil.FailErr(t, "create destination folder", os.MkdirAll(filepath.Dir(f.abs(0, to)), 0o755))
+	testutil.FailErr(t, "land the files", os.Rename(f.abs(0, from), f.abs(0, to)))
+	var records []sourceledger.RecordInput
+	for old, landed := range files {
+		head, err := db.New(f.database).GetTrunkSourceHeadByPath(t.Context(), db.GetTrunkSourceHeadByPathParams{ProjectID: f.project.ID, RootID: f.project.Roots[0].ID, Path: old})
+		testutil.FailErr(t, "read the file's identity", err)
+		content, err := os.ReadFile(f.abs(0, landed))
+		testutil.FailErr(t, "read the landed file", err)
+		record := func(path string, op wire.SourceChangeOp) sourceledger.RecordInput {
+			return sourceledger.RecordInput{
+				RecordLocation: sourceledger.RecordLocation{RootID: f.project.Roots[0].ID, Path: path, EntryKind: sourceledger.EntryKindFile},
+				ProjectID:      f.project.ID, FileID: head.FileID, Op: op, Origin: wire.SourceChangeOriginAgent, Cause: sourceledger.CauseOverlayPromote,
+			}
+		}
+		deletion, creation := record(old, wire.SourceChangeOpDelete), record(landed, wire.SourceChangeOpCreate)
+		deletion.Before, deletion.BeforeSHA256, deletion.BeforeSize = content, head.ContentSha256, int64(len(content))
+		creation.After, creation.AfterSHA256, creation.AfterSize = content, head.ContentSha256, int64(len(content))
+		if creationFirst {
+			records = append(records, creation, deletion)
+		} else {
+			records = append(records, deletion, creation)
+		}
+	}
+	testutil.FailErr(t, "record the landing", f.ledger.RecordBatch(t.Context(), records))
+}
+
 func (f *movedDocuments) documentAtOrBelow(t *testing.T, root int, path string) bool {
 	t.Helper()
 	var found bool
@@ -226,6 +266,10 @@ func TestOpenDocumentFollowsItsFileWhoeverMovesIt(t *testing.T) {
 		}},
 		"agent to the other folder": {otherRoot: true, move: func(t *testing.T, f *movedDocuments, from, to string) {
 			testutil.FailErr(t, "agent move", f.agentMoves(t, 0, from, 1, to))
+		}},
+		"worker landing": {move: func(t *testing.T, f *movedDocuments, from, to string) { f.workerLands(t, from, to, false) }},
+		"worker landing, creation first": {move: func(t *testing.T, f *movedDocuments, from, to string) {
+			f.workerLands(t, from, to, true)
 		}},
 		"program": {move: func(t *testing.T, f *movedDocuments, from, to string) { f.programMoves(t, 0, from, 0, to, os.Rename) }},
 		"git mv": {move: func(t *testing.T, f *movedDocuments, from, to string) {
