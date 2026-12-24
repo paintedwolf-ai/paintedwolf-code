@@ -55,6 +55,7 @@ const maxSockaddr = 128
 // closes, which happens when the last sandboxed process exits.
 func (s *supervisor) serveNotifications(listener int) {
 	defer func() { _ = unix.Close(listener) }()
+	order := newCallOrder(func(job func()) { go job() })
 	for {
 		var n seccompNotif
 		if err := ioctlPtr(listener, unix.SECCOMP_IOCTL_NOTIF_RECV, unsafe.Pointer(&n)); err != nil {
@@ -67,11 +68,10 @@ func (s *supervisor) serveNotifications(listener int) {
 			}
 			return
 		}
-		// The performer decides one name-creating call at a time, so answering
-		// those here costs no concurrency and saves waking another thread;
-		// socket calls, which can wait on the network, run beside the loop.
+		// The performer gets one thread's calls in the order they were made.
+		// Socket calls can wait on the network and run beside them.
 		if isPathCall(n.Nr) || metadatacall.Observes(uint32(n.Nr)) {
-			s.answer(listener, n)
+			order.run(int(n.PID), func() { s.answer(listener, n) })
 			continue
 		}
 		go s.answer(listener, n)

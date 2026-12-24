@@ -23,23 +23,6 @@ type fifoOpen struct {
 	dev, ino uint64
 }
 
-// openOrWait opens path, or returns what to wait for.
-func openOrWait(dirfd int, path string, how *unix.OpenHow) (int, *fifoOpen, error) {
-	if mayWait(how.Flags) {
-		pin := unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC | how.Flags&(unix.O_NOFOLLOW|unix.O_DIRECTORY), Resolve: how.Resolve}
-		if handle, err := unix.Openat2(dirfd, path, &pin); err == nil {
-			var st unix.Stat_t
-			if unix.Fstat(handle, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFIFO {
-				flags := int(how.Flags &^ (unix.O_CREAT | unix.O_TRUNC | unix.O_NOFOLLOW))
-				return -1, &fifoOpen{handle: handle, flags: flags, dev: uint64(st.Dev), ino: st.Ino}, nil
-			}
-			_ = unix.Close(handle)
-		}
-	}
-	fd, err := unix.Openat2(dirfd, path, how)
-	return fd, nil, err
-}
-
 // mayWait reports whether an open with these flags waits when it meets a FIFO.
 func mayWait(flags uint64) bool {
 	const exclusive = unix.O_CREAT | unix.O_EXCL

@@ -4,13 +4,13 @@ package fseffect
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"unsafe"
 
+	"github.com/lycaon/lycaon/internal/fsname"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/windows"
 )
@@ -115,7 +115,7 @@ func stageWindowsHardLink(srcHandle windows.Handle, dstParent *windowsParent) (s
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", stagingHold{}, err
 		}
-		name := "." + dstParent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
+		name := fsname.StagingName(dstParent.name, nonce)
 		held := holdStaging(directory, name)
 		err := linkWindowsHandle(srcHandle, dstParent.handle, name)
 		if err != nil {

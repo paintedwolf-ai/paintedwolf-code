@@ -196,7 +196,7 @@ func (f creationFloors) bindSessionSocket(call pathCall, dirs []int) pathResult 
 	if len(dirs) != 2 || call.NewPath == "" {
 		return errnoResult(unix.EINVAL)
 	}
-	p, err := resolveParent(unix.AT_FDCWD, call.Path, unix.RESOLVE_NO_SYMLINKS)
+	p, err := resolveParent(unix.AT_FDCWD, call.Path, unix.RESOLVE_NO_SYMLINKS, call.by())
 	if err != nil {
 		return errnoResult(err)
 	}

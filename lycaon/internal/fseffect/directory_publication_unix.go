@@ -4,13 +4,13 @@ package fseffect
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fsname"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
 )
@@ -195,7 +195,7 @@ func stageHardLinkAt(srcParent *openedParent, srcStat *unix.Stat_t, dstParent *o
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", stagingHold{}, fmt.Errorf("randomize hard link: %w", err)
 		}
-		name := "." + dstParent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
+		name := fsname.StagingName(dstParent.name, nonce)
 		held := holdStaging(directory, name)
 		err := unix.Linkat(srcParent.fd, srcParent.name, dstParent.fd, name, 0)
 		if err != nil {

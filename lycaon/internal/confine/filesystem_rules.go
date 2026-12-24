@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fsname"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -161,7 +163,38 @@ func (r *FilesystemRules) add(rule fsRule) {
 	if !rule.everywhere && len(rule.matches) == 0 {
 		return
 	}
+	if !rule.allow && (rule.op == opRead || rule.op == opWrite) {
+		rule.matches = append(slices.Clip(rule.matches), stagedMatches(rule.matches)...)
+	}
 	r.rules = append(r.rules, rule)
+}
+
+// stagedMatches match what the app is about to put at the locations: it
+// prepares a file beside its target and then moves it there.
+func stagedMatches(matches []fsMatch) []fsMatch {
+	type place struct {
+		folder string
+		layer  FloorLayer
+	}
+	names, order := map[place][]string{}, []place{}
+	for _, m := range matches {
+		path := m.literal + m.subpath
+		if m.regex != "" || !filepath.IsAbs(path) || filepath.Clean(path) == "/" {
+			continue
+		}
+		at := place{strings.TrimSuffix(filepath.Dir(path), "/"), m.layer}
+		if names[at] == nil {
+			order = append(order, at)
+		}
+		names[at] = append(names[at], filepath.Base(path))
+	}
+	var out []fsMatch
+	for _, at := range order {
+		for _, pattern := range fsname.StagingPatterns(at.folder, names[at], maxSBPLStringBytes) {
+			out = append(out, fsMatch{regex: pattern, layer: at.layer})
+		}
+	}
+	return out
 }
 
 func subpathMatches(paths []string, layer FloorLayer) []fsMatch {

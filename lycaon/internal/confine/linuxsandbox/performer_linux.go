@@ -22,14 +22,13 @@ import (
 	"github.com/lycaon/lycaon/internal/helperprocess"
 )
 
-// The performer creates, links, and moves names for the sandbox. The inner
+// The performer opens, creates, links, and moves names for the sandbox. The inner
 // helper starts it after the Landlock ruleset applies and before the seccomp
 // filter does, so it holds the sandbox's mount namespace, credentials, and
 // Landlock domain without passing its own calls back to the supervisor. The
-// supervisor sends it each name-creating call it was notified of, with its own
-// copy of every path and the caller's directories, and it resolves the parent,
-// decides the name against the floors, and performs the call on the parent it
-// resolved. Nothing the caller changes afterwards reaches the kernel.
+// supervisor sends it each call it was notified of, with its own copy of every
+// path and the caller's directories, and it resolves the name, decides it
+// against the floors, and performs the call on the object or parent it resolved. Nothing the caller changes afterwards reaches the kernel.
 
 // PerformerFlag, as a binary's first argument, starts it as the sandbox's
 // performer; the binary that carries the confinement helper dispatches it.
@@ -136,13 +135,13 @@ var performerPID int
 
 // startPerformer runs the performer on the restricted thread, gives it the
 // floors, and hands its socket to the supervisor.
-func startPerformer(fs Filesystem) error {
+func startPerformer(fs Filesystem, files launchFiles) error {
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("performer socket: %w", err)
 	}
 	defer func() { _ = unix.Close(pair[0]) }()
-	floors, err := json.Marshal(fs)
+	floors, err := json.Marshal(performerPlan{fs, files})
 	if err != nil {
 		_ = unix.Close(pair[1])
 		return err
@@ -179,10 +178,6 @@ func ServePerformer() error {
 	runtime.LockOSThread()
 	// The terminal signals the whole foreground group; only the target handles it.
 	signal.Ignore(syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU)
-	// The caller's umask applies to each call; this thread keeps its own.
-	if err := unix.Unshare(unix.CLONE_FS); err != nil {
-		return fmt.Errorf("performer umask: %w", err)
-	}
 	if err := dropCapabilities(); err != nil {
 		return err
 	}
@@ -237,29 +232,19 @@ func servePathCalls(fd int) error {
 	if err != nil {
 		return fmt.Errorf("performer floors: %w", err)
 	}
-	var fs Filesystem
-	if err := json.Unmarshal(raw, &fs); err != nil {
+	var plan performerPlan
+	if err := json.Unmarshal(raw, &plan); err != nil {
 		return fmt.Errorf("performer floors: %w", err)
 	}
-	floors := newCreationFloors(fs)
-	listener := -1
-	// reply answers a call and acknowledges it to the supervisor. It reports
-	// false when the call ended meanwhile, which its caller restarts.
-	reply := func(call pathCall, result pathResult, opened int) bool {
-		delivered := true
-		result.Caller, result.Notification = call.Caller, call.Notification
-		if call.Notification != 0 && listener >= 0 && result.Refusal == nil {
-			delivered = answerKernel(listener, call, result, opened)
-			opened = -1
-		}
-		raw, err := json.Marshal(result)
-		if err != nil || !sendPathReply(fd, raw, opened) {
-			_ = unix.Shutdown(fd, unix.SHUT_RDWR)
-		}
-		return delivered
-	}
-	waits := newFIFOWaits(reply)
-	defer waits.close()
+	p := &performer{fd: fd, floors: newCreationFloors(plan.Filesystem), listener: -1}
+	p.floors.hidden.atLaunch, p.floors.held.atLaunch = plan.Hidden, plan.Protected
+	p.waits = newFIFOWaits(p.reply)
+	threads := newCallThreads(func() { _ = unix.Shutdown(fd, unix.SHUT_RDWR) })
+	order := newCallOrder(threads.start)
+	defer func() {
+		p.waits.close()
+		threads.close()
+	}()
 	oob := make([]byte, unix.CmsgSpace(4*3))
 	for {
 		n, oobn, ok := recvPathCall(fd, buf, oob)
@@ -267,42 +252,65 @@ func servePathCalls(fd int) error {
 			return nil
 		}
 		dirs := receivedFDs(oob[:oobn])
-		call, decodeErr := decodePathCall(buf[:n])
-		decoded := decodeErr == nil
-		if decoded && call.Op == callListener && len(dirs) == 1 && listener < 0 {
-			listener = dirs[0]
+		call, err := decodePathCall(buf[:n])
+		if err == nil && call.Op == callListener && len(dirs) == 1 && p.listener < 0 {
+			// It precedes every call that names a notification.
+			p.listener = dirs[0]
 			continue
 		}
-		caller := -1
-		if decoded && call.Watched {
-			if decoded = len(dirs) == call.Dirs+1; decoded {
-				caller, dirs = dirs[call.Dirs], dirs[:call.Dirs]
-			}
-		}
-		result, opened := pathResult{Errno: int(unix.EINVAL)}, -1
-		if decoded && call.Dirs == len(dirs) {
-			if slots, ok := call.slots(dirs); ok {
-				result, opened = floors.perform(call, slots)
-			}
-		}
-		for _, dir := range dirs {
-			_ = unix.Close(dir)
-		}
-		waits.supersede(call, result.wait)
-		if result.wait != nil {
-			waits.begin(call, result.wait, caller)
-			continue
-		}
-		if caller >= 0 {
-			_ = unix.Close(caller)
-		}
-		if !reply(call, result, opened) {
-			undoInterruptedCreate(call, opened)
-		}
-		if opened >= 0 {
-			_ = unix.Close(opened)
+		order.run(call.Thread, func() { p.serve(call, err == nil, dirs) })
+	}
+}
+
+// performer answers the calls of one sandbox.
+type performer struct {
+	fd       int
+	floors   creationFloors
+	waits    *fifoWaits
+	listener int
+}
+
+// serve decides and performs one call and closes the directories it came with.
+func (p *performer) serve(call pathCall, decoded bool, dirs []int) {
+	watched := -1
+	if decoded && call.Watched && len(dirs) == call.Dirs+1 {
+		watched, dirs = dirs[call.Dirs], dirs[:call.Dirs]
+	}
+	result, opened := pathResult{Errno: int(unix.EINVAL)}, -1
+	if decoded && call.Dirs == len(dirs) {
+		if slots, ok := call.slots(dirs); ok {
+			result, opened = p.floors.perform(call, slots)
 		}
 	}
+	for _, dir := range dirs {
+		_ = unix.Close(dir)
+	}
+	p.waits.supersede(call, result.wait)
+	if result.wait != nil {
+		p.waits.begin(call, result.wait, watched)
+		return
+	}
+	closeHandle(watched)
+	if !p.reply(call, result, opened) {
+		undoInterruptedCreate(call, opened)
+	}
+	closeHandle(opened)
+}
+
+// reply answers a call and acknowledges it to the supervisor. It reports
+// false when the call ended meanwhile, which its caller restarts.
+func (p *performer) reply(call pathCall, result pathResult, opened int) bool {
+	delivered := true
+	result.Caller, result.Notification = call.Caller, call.Notification
+	if call.Notification != 0 && p.listener >= 0 && result.Refusal == nil {
+		delivered = answerKernel(p.listener, call, result, opened)
+		opened = -1
+	}
+	raw, err := json.Marshal(result)
+	if err != nil || !sendPathReply(p.fd, raw, opened) {
+		_ = unix.Shutdown(p.fd, unix.SHUT_RDWR)
+	}
+	return delivered
 }
 
 func recvPathCall(fd int, buf, oob []byte) (int, int, bool) {

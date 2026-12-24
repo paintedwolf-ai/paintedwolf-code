@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fsname"
 	"github.com/lycaon/lycaon/internal/fspath"
 
 	"golang.org/x/sys/unix"
@@ -322,7 +323,7 @@ func createTempAt(parent *openedParent, mode os.FileMode) (string, int, stagingH
 		} else if _, err := rand.Read(nonce[:]); err != nil {
 			return "", -1, stagingHold{}, fmt.Errorf("randomize replacement: %w", err)
 		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
+		name := fsname.StagingName(parent.name, nonce)
 		held := holdStaging(directory, name)
 		fd, err := unix.Openat(parent.fd, name,
 			unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, uint32(mode.Perm()))

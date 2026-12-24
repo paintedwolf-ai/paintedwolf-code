@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/lycaon/lycaon/internal/fsname"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
 
@@ -361,7 +362,7 @@ func createWindowsTemp(parent *windowsParent) (string, *os.File, stagingHold, er
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", nil, stagingHold{}, err
 		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".tmp"
+		name := fsname.StagingName(parent.name, nonce)
 		held := holdStaging(directory, name)
 		handle, err := ntOpenRelative(parent.handle, name,
 			windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE,

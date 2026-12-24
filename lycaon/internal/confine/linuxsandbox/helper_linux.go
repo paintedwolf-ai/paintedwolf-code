@@ -41,6 +41,7 @@ func Enter(plan Plan) error {
 			return err
 		}
 	}
+	files := filesAtLaunch(plan.Filesystem)
 	if err := applyFilesystem(plan.Filesystem); err != nil {
 		return err
 	}
@@ -76,10 +77,10 @@ func Enter(plan Plan) error {
 	if plan.Attest.Omit != OmitSeccomp {
 		// The performer starts restricted and unfiltered, before the filter
 		// would hand its own calls back to the supervisor.
-		if err := startPerformer(plan.Filesystem); err != nil {
+		if err := startPerformer(plan.Filesystem, files); err != nil {
 			return err
 		}
-		listener, err := applySeccomp(len(plan.Filesystem.readsDecidedAtOpen()) > 0)
+		listener, err := applySeccomp(len(plan.Filesystem.Hidden) > 0)
 		if err != nil {
 			return err
 		}
