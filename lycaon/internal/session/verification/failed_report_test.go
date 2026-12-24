@@ -31,6 +31,7 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 			RootSessionID:        "sess-1",
 			TurnID:               "turn-1",
 			ObjectiveID:          objID,
+			CheckID:              checkOf(objID),
 			ToolCallID:           "call-" + objID,
 			ChildReceiptID:       rcptID,
 			RunDisposition:       "exact",

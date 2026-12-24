@@ -22,6 +22,7 @@ import (
 // ResolvedObjective is a host-validated progress verification objective bound
 // to the current session and user intent.
 type ResolvedObjective struct {
+	CheckID       uint64
 	Objective     progress.VerificationObjective
 	DeclaredAt    time.Time
 	RootSessionID string
@@ -57,6 +58,7 @@ func BindAdmission(
 		ToolName:       tool,
 		RunDisposition: ClassifyRunDisposition(resolved.Objective, source),
 		DisplayName:    ScreenDisplayText(ctx, source),
+		CheckID:        resolved.CheckID,
 		Objective:      resolved.Objective,
 		DeclaredAt:     resolved.DeclaredAt,
 		AdmittedAt:     time.Now().UTC(),
@@ -134,15 +136,14 @@ func Resolve(
 	if err != nil {
 		return ResolvedObjective{}, err
 	}
-	var objective progress.VerificationObjective
-	var declared time.Time
+	var check progress.VerificationRecord
 	for _, r := range snap.Rows {
 		if r.ID == id && r.Verification != nil {
-			objective = r.Verification.Objective
-			declared = r.Verification.DeclaredAt
+			check = *r.Verification
 			break
 		}
 	}
+	objective := check.Objective
 	if objective.ItemID == "" || objective.TurnID != tc.Turn.UserIntentID || objective.SessionID != root {
 		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,
@@ -158,8 +159,9 @@ func Resolve(
 		})
 	}
 	return ResolvedObjective{
+		CheckID:       check.CheckID,
 		Objective:     objective,
-		DeclaredAt:    declared,
+		DeclaredAt:    check.DeclaredAt,
 		RootSessionID: root,
 	}, nil
 }
@@ -169,7 +171,7 @@ func Resolve(
 // objective. Any variant, subset, or wrapper is "related" and can never certify
 // the objective.
 func ClassifyRunDisposition(o progress.VerificationObjective, source string) api.VerificationRunDisposition {
-	if o.Artifact.Kind == "source_tree" && o.Predicate.Checker != "" && textfile.StringSHA256(source) == o.Predicate.Checker {
+	if o.Artifact.Kind == progress.VerificationArtifactSourceTree && o.Predicate.Checker != "" && textfile.StringSHA256(source) == o.Predicate.Checker {
 		return api.VerificationRunDispositionExact
 	}
 	return api.VerificationRunDispositionRelated

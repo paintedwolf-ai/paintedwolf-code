@@ -5,33 +5,75 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: overlay_id}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.state, paintedwolf.worker]
+requires_facts: [paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:promote_overlay
-message: The worker that holds these changes does not admit this now.
-what: The worker that holds these changes is {{ paintedwolf.state }}, which does not admit this now.
-cause: Changes are resolved only while their worker is between rounds and they are still open.
-why: A worker's changes move only between its rounds, while they are still open; landed and rejected changes are final.
+message: This result does not admit this operation now.
+what: 'The named result ({{ paintedwolf.result_change }}) of worker {{ paintedwolf.worker }} ({{ paintedwolf.state }}) does not admit {{ paintedwolf.operation }} now.'
+cause: '{% if paintedwolf.promotion_in_flight %}A promotion is already in flight on this result''s lineage.{% else %}{% if paintedwolf.later_round_unsettled %}An unsettled later round uses the worker''s workspace, so rejecting or shelving requires stopping the worker first; landed, rejected, or empty results admit no change operations, and an already-shelved result cannot be shelved again.{% else %}Preview and landing apply to open or shelved results; rejecting applies to open or shelved results; shelving applies to open results; landed, rejected, or empty results admit no change operations.{% endif %}{% endif %}'
+why: 'Each result''s admitted operations follow that result''s own change state and whether a later round or promotion is in flight.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code RESULT_CHANGES_NOT_ADMITTED; do not retry until the worker's state changes
+instead: 'Branch on Code RESULT_CHANGES_NOT_ADMITTED; follow the route for this operation and result change state.'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       session_role: coordinator
       worker: parser-fix
-      tool: promote_overlay
+      tool: reject_overlay
+      operation: reject_overlay
       state: working
-  - id: asking
-    vars:
-      session_role: coordinator
-      worker: parser-fix
-      tool: promote_overlay
-      state: asking
-  - id: delivered
+      result_change: open
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: asking_reject_open
     vars:
       session_role: coordinator
       worker: parser-fix
       tool: reject_overlay
+      operation: reject_overlay
+      state: asking
+      result_change: open
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: working_preview_landed
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: preview_overlay
+      operation: preview_overlay
+      state: working
+      result_change: landed
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: promote_in_flight
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: promote_overlay
+      operation: promote_overlay
+      state: working
+      result_change: open
+      later_round_unsettled: true
+      promotion_in_flight: true
+  - id: shelve_already_shelved
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: shelve_overlay
+      operation: shelve_overlay
+      state: working
+      result_change: shelved
+      later_round_unsettled: true
+      promotion_in_flight: false
+  - id: delivered_none
+    vars:
+      session_role: coordinator
+      worker: parser-fix
+      tool: promote_overlay
+      operation: promote_overlay
       state: delivered
+      result_change: none
+      later_round_unsettled: false
+      promotion_in_flight: false

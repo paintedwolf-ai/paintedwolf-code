@@ -69,7 +69,11 @@ type MutationResult struct {
 	ClosedItemIDs        []string             `json:"closed_item_ids"`
 	CompletedItemIDs     []string             `json:"-"`
 	RemovedItemIDs       []string             `json:"removed_item_ids"`
+	StoppedWithWorkLeft  []string             `json:"workers_stopped_with_work_left,omitempty"`
 	Snapshot             Snapshot             `json:"snapshot"`
+	// ObservedCheck is the check that ApplyOptions.Observation names, with the
+	// observation recorded.
+	ObservedCheck Check `json:"-"`
 }
 
 // ReconciliationStatus says whether a mutation acknowledged worker results.

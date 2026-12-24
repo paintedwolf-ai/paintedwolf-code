@@ -28,13 +28,14 @@ class ProbeFakeApp(FakeApp):
         self.process = Mock(poll=lambda: 0 if self.closed else None)
         with closing(sqlite3.connect(ledger_path(self.directory))) as db, db:
             db.execute('CREATE TABLE session_progress (session_id TEXT PRIMARY KEY, document_version INTEGER)')
-            db.execute('CREATE TABLE session_progress_items (session_id TEXT, item_id TEXT, ord INTEGER, state TEXT, label TEXT, verification_json TEXT)')
+            db.execute('CREATE TABLE session_progress_items (session_id TEXT, item_id TEXT, ord INTEGER, state TEXT, label TEXT)')
+            db.execute('CREATE TABLE event_log (global_seq INTEGER PRIMARY KEY, session_id TEXT, kind TEXT, payload_json TEXT)')
             db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_state TEXT DEFAULT 'unchanged'")
             db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_ref TEXT DEFAULT ''")
             if defect == 'bad-header':
                 db.execute('INSERT INTO session_progress VALUES (?, 0)', (self.session_id,))
             if defect == 'orphan':
-                db.execute("INSERT INTO session_progress_items VALUES (?, 'p1', 0, 'pending', 'Prior', '')", (self.session_id,))
+                db.execute("INSERT INTO session_progress_items VALUES (?, 'p1', 0, 'pending', 'Prior')", (self.session_id,))
             if defect == 'unchanged':
                 db.execute('INSERT INTO session_progress VALUES (?, 7)', (self.session_id,))
 
@@ -83,7 +84,7 @@ class ProbeFakeApp(FakeApp):
                     self.has_rows = True
                     if self.defect != 'missing':
                         db.execute("INSERT OR REPLACE INTO session_progress VALUES (?, 7)", (self.session_id,))
-                        db.executemany("INSERT INTO session_progress_items VALUES (?,?,?,?,?,'')", [
+                        db.executemany("INSERT INTO session_progress_items VALUES (?,?,?,?,?)", [
                             (self.session_id, f'p{i+1}', i, r.get('state', 'pending'), r['label']) for i, r in enumerate(rows)
                         ])
                     if self.defect in ('unrelated', 'sibling'):

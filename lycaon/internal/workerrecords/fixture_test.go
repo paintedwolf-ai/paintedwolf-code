@@ -1,8 +1,6 @@
 package workerrecords_test
 
 import (
-	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -111,14 +109,6 @@ func (f *fixture) workerWithRound(t *testing.T, name, child, jobID string) (work
 	_, err := f.store.AdmitRound(t.Context(), f.coord, op("admit-"+jobID), w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round", err)
 	return w, childActor
-}
-
-func outboxHook(topic string) func(context.Context, *sql.Tx, any) error {
-	return func(ctx context.Context, tx *sql.Tx, _ any) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO event_outbox (event_id, topic, project_id, data_json, created_at) VALUES (?, ?, ?, '{}', ?)`,
-			topic+"-"+stamp(), topic, testdbseed.DefaultProjectID, stamp())
-		return err
-	}
 }
 
 func countRows(t *testing.T, sqlDB *db.Store, query string, args ...any) int {

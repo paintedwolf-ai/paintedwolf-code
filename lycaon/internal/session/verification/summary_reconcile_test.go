@@ -37,7 +37,7 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 	// Seed an unrelated earlier failed decision on the objective to verify
 	// reconciliation NEVER copies an unrelated attempt's objective_decision.
 	priorFail := progress.VerificationObservation{
-		ReceiptID: "unrelated-earlier-child", Objective: obj, Method: "child_exit",
+		ReceiptID: "unrelated-earlier-child", CheckID: 1, Objective: obj, Method: "child_exit",
 		Selector: "pkg", Observed: "1", Executed: true,
 	}
 	_, err = store.Apply(t.Context(), "sess-1", progress.Mutation{}, progress.ApplyOptions{
@@ -78,17 +78,17 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 	testutil.FailErr(t, "record binding for crashed program", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-crash", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-crash", ToolName: "command", RunDisposition: "exact",
-		DisplayName: "go test -json ./...", Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(time.Second),
+		DisplayName: "go test -json ./...", CheckID: 1, Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(time.Second),
 	}))
 	testutil.FailErr(t, "record binding for exit-0 program", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-zero", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-zero", ToolName: "command", RunDisposition: "exact",
-		DisplayName: "go test -json ./...", Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(2 * time.Second),
+		DisplayName: "go test -json ./...", CheckID: 1, Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(2 * time.Second),
 	}))
 	testutil.FailErr(t, "record binding for rejected program", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-rej", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-rej", ToolName: "command", RunDisposition: "exact",
-		DisplayName: "go test -json ./...", Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(3 * time.Second),
+		DisplayName: "go test -json ./...", CheckID: 1, Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(3 * time.Second),
 	}))
 
 	// Actually CLOSE the SQLite DB handle and open a brand-new handle on the same file.

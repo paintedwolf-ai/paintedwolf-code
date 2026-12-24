@@ -78,6 +78,9 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.PartialWorkers > 0 {
 		data["partial_workers"] = live.PartialWorkers
 	}
+	if len(live.PartialWorkerNames) > 0 {
+		data["partial_worker_names"] = append([]string(nil), live.PartialWorkerNames...)
+	}
 	if len(meta.promotedPaths) > 0 {
 		data["promoted_paths"] = append([]string(nil), meta.promotedPaths...)
 	}
@@ -175,6 +178,7 @@ func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickI
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, live.Reader); err != nil {
 		return "", fmt.Errorf("kick policy vars: %w", err)
 	}
+	k.refreshRootRows(ctx, sessionID, strings.TrimSpace(kickID), live.Reader, data)
 	return cfg.engine.RenderKick(ctx, live.Reader, strings.TrimSpace(kickID), data)
 }
 

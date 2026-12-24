@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -82,6 +83,8 @@ type outputSample struct {
 	total      int64
 	lines      int
 	last       byte
+	messages   messageRows
+	memory     *toolcontract.ProgramMemory
 }
 
 type deliveredOutputPart struct {
@@ -148,6 +151,9 @@ func (s outputSample) shrink(budget int) outputSample {
 		total:  s.total,
 		lines:  s.lines,
 		last:   s.last,
+
+		messages: s.messages,
+		memory:   s.memory,
 	}
 }
 
@@ -159,7 +165,7 @@ func (s outputSample) window(ctx context.Context, reach toolreach.Request, strea
 		}
 		// The capture ended before the stream did: deliver the prefix with the
 		// incomplete notice instead of presenting it as the full stream.
-		notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(0), formatOmittedSize(0), path, s.lines+1, s.lines+1, s.lines, s.total, complete)
+		notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(0), formatOmittedSize(0), path, s.lines+1, s.lines+1, s.lines, s.total, complete, "")
 		if err != nil {
 			return "", window, nil, err
 		}
@@ -171,9 +177,14 @@ func (s outputSample) window(ctx context.Context, reach toolreach.Request, strea
 	head, tail := s.head[:headEnd], s.tail[tailStart:]
 	start := s.total - int64(len(tail))
 	omittedLines := s.lines - countLines(head) - countLines(tail)
+	parts := []deliveredOutputPart{{0, head}, {start, tail}}
 	nextLine := countLines(head) + 1
 	endLine := min(nextLine+149, nextLine+omittedLines-1)
-	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-int64(headEnd)), path, nextLine, max(nextLine, endLine), s.lines, s.total, complete)
+	readCommand, err := s.messages.readCommand(ctx, s.memory, parts)
+	if err != nil {
+		return "", window, nil, err
+	}
+	notice, err := guidance.RenderCommandOutputOmitted(ctx, reach, formatDecimalCommas(omittedLines), formatOmittedSize(start-int64(headEnd)), path, nextLine, max(nextLine, endLine), s.lines, s.total, complete, readCommand)
 	if err != nil {
 		return "", window, nil, err
 	}
@@ -181,5 +192,5 @@ func (s outputSample) window(ctx context.Context, reach toolreach.Request, strea
 	window.HeadEndByte, window.HeadEndLine = int64(headEnd), countLines(head)
 	window.TailStartByte, window.TailStartLine = start, s.lines-countLines(tail)+1
 	window.OmittedBytes, window.OmittedLines = start-int64(headEnd), omittedLines
-	return string(head) + notice + "\n" + string(tail), window, []deliveredOutputPart{{0, head}, {start, tail}}, nil
+	return string(head) + notice + "\n" + string(tail), window, parts, nil
 }

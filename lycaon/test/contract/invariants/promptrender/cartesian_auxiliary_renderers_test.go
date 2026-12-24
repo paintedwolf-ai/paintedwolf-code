@@ -106,7 +106,7 @@ func TestGuidanceCatalogAndHostMarkersCartesianWitness(t *testing.T) {
 	auth := stockAgentCoordinatorAuth(t)
 
 	for _, complete := range []bool{false, true} {
-		out, err := guidance.RenderCommandOutputOmitted(t.Context(), auth.Reach, "120", "48 KB", ".paintedwolf/out/cmd-1.log", 81, 200, 200, 64000, complete)
+		out, err := guidance.RenderCommandOutputOmitted(t.Context(), auth.Reach, "120", "48 KB", ".paintedwolf/out/cmd-1.log", 81, 200, 200, 64000, complete, "")
 		contractcheck.FailErr(t, "RenderCommandOutputOmitted", err)
 		if strings.TrimSpace(out) == "" || !strings.Contains(out, ".paintedwolf/out/cmd-1.log") {
 			t.Errorf("RenderCommandOutputOmitted(complete=%t) missing path or empty:\n%s", complete, out)

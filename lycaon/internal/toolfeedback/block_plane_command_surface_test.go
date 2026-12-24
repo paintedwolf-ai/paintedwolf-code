@@ -70,7 +70,7 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 		},
 		{
 			tool: "wait", reject: &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
-				"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": "watch-1 is a watch handle",
+				"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": "watch_handle=watch-1",
 				"replacement_args_json": `{"until_complete":true,"conditions":[{"kind":"watch_match","handles":["watch-1"]}]}`,
 			}},
 			want: []string{"watch_match", "watch-1", "until_complete"},

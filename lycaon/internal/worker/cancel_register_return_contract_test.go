@@ -3,10 +3,8 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 
@@ -63,52 +61,20 @@ func (h *recordingHub) terminalCount() int {
 	return n
 }
 
-// mockGracefulCancelSession records registrations without running closeout.
-type mockGracefulCancelSession struct {
-	mu         sync.Mutex
-	registered map[string]mockGracefulRegistration
-}
+type discardedCancellations struct{}
 
-type mockGracefulRegistration struct {
-	jobID  string
-	reason string
-}
-
-func newMockGracefulCancelSession() *mockGracefulCancelSession {
-	return &mockGracefulCancelSession{registered: map[string]mockGracefulRegistration{}}
-}
-
-func (m *mockGracefulCancelSession) Register(childSessionID, jobID, reason string) error {
-	childSessionID = strings.TrimSpace(childSessionID)
-	jobID = strings.TrimSpace(jobID)
-	if childSessionID == "" || jobID == "" {
-		return fmt.Errorf("child session and job id required")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.registered[childSessionID] = mockGracefulRegistration{jobID: jobID, reason: reason}
+func (discardedCancellations) Append(context.Context, string, workeroutcomes.CancellationInput) error {
 	return nil
 }
 
-func (m *mockGracefulCancelSession) Append(context.Context, string, workeroutcomes.CancellationInput) error {
-	return nil
-}
-
-func (m *mockGracefulCancelSession) Terminal(context.Context, string, string) {}
-
-func (m *mockGracefulCancelSession) pending(childSessionID string) (mockGracefulRegistration, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	r, ok := m.registered[childSessionID]
-	return r, ok
-}
+func (discardedCancellations) Terminal(context.Context, string, string) {}
 
 // setupRunningWorker creates a running task with a child session.
 func setupRunningWorker(t *testing.T, queue *SQLQueue, childSessionID string) string {
 	t.Helper()
 	ctx := context.Background()
-	testdbseed.InsertSession(t, queue.db, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, queue.db, childSessionID, testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, queue.store.db, "parent-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, queue.store.db, childSessionID, testdbseed.DefaultProjectID)
 	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -131,8 +97,7 @@ func setupRunningWorker(t *testing.T, queue *SQLQueue, childSessionID string) st
 func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
 	hub := recordWorkerEvents(t, queue)
-	mock := newMockGracefulCancelSession()
-	svc := &CancelService{Queue: queue, Events: mock, Cancellations: mock, Graceful: mock}
+	svc := &CancelService{Queue: queue, Tasks: queue.reads, Events: discardedCancellations{}, Cancellations: discardedCancellations{}}
 
 	const child = "child-outlives"
 	jobID := setupRunningWorker(t, queue, child)
@@ -141,31 +106,22 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 	out, err := svc.CancelForSession(reqCtx, "parent-1", jobID, "coordinator stop")
 	testutil.FailErr(t, "CancelForSession", err)
 	if out.Status != api.WorkerStatusRunning {
-		t.Fatalf("interim status = %q want running (register-and-return)", out.Status)
+		t.Fatalf("interim status = %q want running", out.Status)
 	}
-	// The request only registers cancellation.
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusRunning {
+	// The worker closes out itself; the request does not wait for it.
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusRunning {
 		t.Fatalf("handler finalized the task; want still running, got %v", task)
 	}
 	if n := hub.terminalCount(); n != 0 {
 		t.Fatalf("terminal SSE = %d before poller finalize; handler must not finalize", n)
 	}
 
-	// Registration outlives the request context.
 	reqCancel()
-	reg, ok := mock.pending(child)
-	if !ok {
-		t.Fatal("registration cleared by request cancellation; cancel must outlive the request")
-	}
-	if reg.jobID != jobID || reg.reason != "coordinator stop" {
-		t.Fatalf("registration = %+v", reg)
-	}
-
 	// Simulate poller finalization.
 	result := api.WorkerResult{Status: "canceled", Response: "canceled", Summary: "canceled"}
 	testutil.FailErr(t, "FinishCanceled (poller)", queue.FinishCanceled(context.Background(), jobID, &result))
 	waitWorkerEvents(t, queue)
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("task status = %v want canceled", task)
 	}
 	if n := hub.terminalCount(); n != 1 {
@@ -176,42 +132,6 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 	waitWorkerEvents(t, queue)
 	if n := hub.terminalCount(); n != 1 {
 		t.Fatalf("terminal SSE = %d after repeat finalize; idempotency guard must prevent double SSE", n)
-	}
-}
-
-// A person's stop fences a running worker at once: no closeout turn is
-// registered for it.
-func TestPersonStopRunsNoCloseout(t *testing.T) {
-	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	mock := newMockGracefulCancelSession()
-	svc := &CancelService{Queue: queue, Events: mock, Cancellations: mock, Graceful: mock}
-	const child = "child-person"
-	jobID := setupRunningWorker(t, queue, child)
-	_, err := svc.CancelJob(t.Context(), jobID, "person stopped")
-	testutil.FailErr(t, "CancelJob", err)
-	if _, ok := mock.pending(child); ok {
-		t.Fatal("a person's stop registered a closeout turn")
-	}
-}
-
-func TestCancelRunningGracefulNonBlockingUnderSlowCloseout(t *testing.T) {
-	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	mock := newMockGracefulCancelSession()
-	svc := &CancelService{Queue: queue, Events: mock, Cancellations: mock, Graceful: mock}
-
-	const child = "child-slow"
-	jobID := setupRunningWorker(t, queue, child)
-
-	out, err := svc.CancelForSession(t.Context(), "parent-1", jobID, "slow-closeout")
-	testutil.FailErr(t, "CancelForSession", err)
-	if out.Status != api.WorkerStatusRunning {
-		t.Fatalf("interim status = %q want running", out.Status)
-	}
-	if _, ok := mock.pending(child); !ok {
-		t.Fatal("expected registration pending")
-	}
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusRunning {
-		t.Fatalf("task status = %v want still running (no finalize during request)", task)
 	}
 }
 
@@ -229,7 +149,8 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 
 	svc := &CancelService{
 		Queue:  queue,
-		Events: mgr.Coordinator.Workers, Graceful: mgr.Workers.Cancel,
+		Tasks:  queue.reads,
+		Events: mgr.Coordinator.Workers,
 		Reports: ChangeReportDeps{
 			Messages: func(context.Context, string) ([]api.Message, error) { return nil, nil },
 		},
@@ -254,7 +175,7 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 		if out.Status != api.WorkerStatusCanceled {
 			t.Fatalf("status=%s: cancel status %q want canceled", status, out.Status)
 		}
-		if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
+		if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 			t.Fatalf("status=%s: task not canceled", status)
 		}
 		waitWorkerEvents(t, queue)
@@ -267,7 +188,7 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 func recordWorkerEvents(t *testing.T, queue *SQLQueue) *recordingHub {
 	t.Helper()
 	hub := &recordingHub{}
-	outbox := eventoutbox.New(queue.db, hub)
+	outbox := eventoutbox.New(queue.store.db, hub)
 	queue.SetEventOutbox(outbox)
 	outbox.Start(t.Context())
 	t.Cleanup(func() { testutil.FailErr(t, "close worker event delivery", outbox.Close()) })
@@ -278,7 +199,7 @@ func waitWorkerEvents(t *testing.T, queue *SQLQueue) {
 	t.Helper()
 	testutil.WaitFor(t, "committed worker events reach the hub", func() bool {
 		var pending int
-		testutil.FailErr(t, "count queued events", queue.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM event_outbox").Scan(&pending))
+		testutil.FailErr(t, "count queued events", queue.store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM event_outbox").Scan(&pending))
 		return pending == 0
 	})
 }
