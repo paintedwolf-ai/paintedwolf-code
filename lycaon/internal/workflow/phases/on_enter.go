@@ -74,7 +74,7 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 		vars = runstate.StampReviewIfSpawnable(vars, def.ID, roster)
 	}
 	vars = stampTerminalOrchestrationComplete(def, vars)
-	return runstate.ApplyPhaseContentReviewVars(vars, def), nil
+	return vars, nil
 }
 
 func applyIntakeOnEnter(def workflowdef.PhaseDef, enter workflowdef.PhaseOnEnter, phaseID string, vars map[string]any) (workflowdef.PhaseOnEnter, map[string]any, error) {
@@ -159,8 +159,6 @@ func stampTerminalOrchestrationComplete(def workflowdef.PhaseDef, vars map[strin
 	vars[vocabulary.OrchestrationComplete] = true
 	return vars
 }
-
-// runstate.ApplyPhaseContentReviewVars stamps content_review policy into scaffold vars for a phase.
 
 // runstate.CloneAskVars deep-copies user_feedback / user_decision buckets so pending
 // writers cannot mutate a shared nested map returned by the scaffold store.

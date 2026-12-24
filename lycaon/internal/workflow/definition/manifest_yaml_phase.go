@@ -104,12 +104,11 @@ func parsePhaseYAML(p phaseYAML) (PhaseDef, error) {
 		def.LoopExit = exit
 	}
 	if p.Controls != nil {
-		if p.Controls.ContentReview != nil {
-			def.ContentReview = &PhaseContentReview{
-				Tools: append([]string(nil), p.Controls.ContentReview.Tools...),
-				Paths: append([]string(nil), p.Controls.ContentReview.Paths...),
-			}
+		review, err := parseContentReviewYAML(p.Controls.ContentReview)
+		if err != nil {
+			return PhaseDef{}, fmt.Errorf("phase %q: %w", id, err)
 		}
+		def.ContentReview = review
 		if c := strings.TrimSpace(p.Controls.Closeout); c != "" {
 			if CloseoutPolicy(c) != CloseoutGated {
 				return PhaseDef{}, fmt.Errorf("phase %q: invalid controls.closeout %q (want gated)", id, c)

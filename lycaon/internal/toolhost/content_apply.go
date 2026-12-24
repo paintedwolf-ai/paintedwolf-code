@@ -14,45 +14,51 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PhaseContentReview describes active workflow phase edit-review policy.
-type PhaseContentReview struct {
-	Tools []string
-	Paths []string
-}
-
-// SessionContentReviewSource returns phase-scoped content review when a workflow run is active.
-type SessionContentReviewSource interface {
-	PhaseContentReview(ctx context.Context, sessionID string) (*PhaseContentReview, error)
+// WorkflowReviewSource returns the review a session's workflow has in force and
+// the name of that workflow, or nil when no workflow states one.
+type WorkflowReviewSource interface {
+	ContentReview(ctx context.Context, sessionID string) (string, *workflowdef.PhaseContentReview, error)
 }
 
 // ContentApplyService gates filesystem writes behind content_apply checkpoints.
 type ContentApplyService struct {
 	Mgr      hitl.CheckpointManager
 	Review   *settings.ReviewStore
-	PhaseSrc SessionContentReviewSource
+	Workflow WorkflowReviewSource
+}
+
+// ReviewNeed reports whether a person reviews a change. Workflow names the
+// workflow that asks; it is empty when a review rule does.
+type ReviewNeed struct {
+	Required bool
+	Workflow string
 }
 
 // RequiresReview reports whether tool/path needs content_apply under merged
 // policy. An error means the policy is unknown, so the change must not land.
-func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) (bool, error) {
+func (s *ContentApplyService) RequiresReview(ctx context.Context, sessionID, projectDir, tool, path string) (ReviewNeed, error) {
 	if s == nil || s.Mgr == nil || s.Review == nil {
-		return false, nil
+		return ReviewNeed{}, nil
 	}
 	cfg := s.Review.Get(llm.SettingsScopeProject, projectDir)
 	if toolcontract.MutatesContent(tool) && cfg.MatchesReviewPath(tool, path) {
-		return true, nil
+		return ReviewNeed{Required: true}, nil
 	}
-	if s.PhaseSrc == nil {
-		return false, nil
+	if s.Workflow == nil {
+		return ReviewNeed{}, nil
 	}
-	phase, err := s.PhaseSrc.PhaseContentReview(ctx, sessionID)
+	name, review, err := s.Workflow.ContentReview(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("read the workflow phase's review policy: %w", err)
+		return ReviewNeed{}, fmt.Errorf("read the workflow's review policy: %w", err)
 	}
-	return phaseRequiresReview(phase, tool, path), nil
+	if !workflowRequiresReview(review, tool, path) {
+		return ReviewNeed{}, nil
+	}
+	return ReviewNeed{Required: true, Workflow: name}, nil
 }
 
 func stringOrEmpty(s *string) string {
@@ -62,13 +68,13 @@ func stringOrEmpty(s *string) string {
 	return *s
 }
 
-func phaseRequiresReview(phase *PhaseContentReview, tool, path string) bool {
-	if phase == nil {
+func workflowRequiresReview(review *workflowdef.PhaseContentReview, tool, path string) bool {
+	if review == nil || review.None {
 		return false
 	}
-	if len(phase.Tools) > 0 {
+	if len(review.Tools) > 0 {
 		match := false
-		for _, t := range phase.Tools {
+		for _, t := range review.Tools {
 			if t == tool {
 				match = true
 				break
@@ -78,8 +84,8 @@ func phaseRequiresReview(phase *PhaseContentReview, tool, path string) bool {
 			return false
 		}
 	}
-	if len(phase.Paths) > 0 {
-		for _, p := range phase.Paths {
+	if len(review.Paths) > 0 {
+		for _, p := range review.Paths {
 			if reviewGlobMatch(p, path) {
 				return true
 			}
@@ -105,11 +111,11 @@ func reviewGlobMatch(pattern, path string) bool {
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, before *string, after string, tctx tools.ToolContext) (string, error) {
-	review, err := s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path)
+	need, err := s.RequiresReview(ctx, tctx.Identity.SessionID, tctx.ActiveRootPath(), tool, path)
 	if err != nil {
 		return "", err
 	}
-	if !review {
+	if !need.Required {
 		return after, nil
 	}
 	// The invocation's content decisions key on the resolved destination.
@@ -139,6 +145,7 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 		Path:       path,
 		Before:     maskedBefore,
 		After:      maskedAfter,
+		Workflow:   need.Workflow,
 	}
 	resp, err := s.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,

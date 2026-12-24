@@ -82,6 +82,8 @@ export function ContentApplyBody(props: ApprovalCardProps) {
         <ShellHeader
           state={copy.state.editReview}
           action={copy.action.applyChanges}
+          reasonChip={payload()?.workflow && copy.requiredBy(payload()!.workflow!)}
+          reasonChipTestid="content-apply-workflow"
           chip={payload()?.tool}
           path={payload()?.path}
         />
