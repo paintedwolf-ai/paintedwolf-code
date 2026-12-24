@@ -214,7 +214,7 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		{"implement", "verify", true},
 		{"explore_readonly", "verify", false},
 		{"editor_file", "verify", false},
-		{"web_research", "command", false},
+		{"web_research", "verify", false},
 	} {
 		_, err := executor.Invoke(t.Context(), tc.tool, map[string]any{"command": "true"}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "sess", Agent: tc.profile},
