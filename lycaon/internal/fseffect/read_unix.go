@@ -129,9 +129,10 @@ func (r *ReadRoot) Open(rel string) (*os.File, error) {
 		return nil, err
 	}
 	if clean.Rel == "." {
-		fd, err := unix.FcntlInt(uintptr(r.root.fd), unix.F_DUPFD_CLOEXEC, 0)
+		// A duplicate would share one listing position between all its readers.
+		fd, err := unix.Openat(r.root.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		if err != nil {
-			return nil, fmt.Errorf("duplicate effect root: %w", err)
+			return nil, fmt.Errorf("open effect root: %w", err)
 		}
 		r.root.readOpens.Add(1)
 		return os.NewFile(uintptr(fd), r.root.path), nil
