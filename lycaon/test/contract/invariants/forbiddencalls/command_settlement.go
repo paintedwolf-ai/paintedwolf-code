@@ -40,11 +40,17 @@ var commandSettlement = []invariants.Invariant{{
 }}
 
 func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, methodName, scopeDir, boundary string) {
+	requireMethodBoundary(r, declaringDir, typeName, methodName, scopeDir, boundary, scopeDir)
+}
+
+// requireMethodBoundary lets only boundary, a function of boundaryDir, reach a
+// method from the packages under scopeDirs.
+func requireMethodBoundary(r *invariants.Run, declaringDir, typeName, methodName, boundaryDir, boundary string, scopeDirs ...string) {
 	declaring := r.TypedPackage(declaringDir)
 	receiver := declaring.Types.Scope().Lookup(typeName).Type()
 	method, _, _ := types.LookupFieldOrMethod(receiver, true, nil, methodName)
 	refs := 0
-	for _, pkg := range r.TypedPackages(scopeDir) {
+	for _, pkg := range r.TypedPackages(scopeDirs...) {
 		for _, f := range pkg.Files {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
@@ -56,7 +62,7 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 				if selection == nil || selection.Kind() == types.FieldVal || !types.Identical(selection.Obj().Type(), method.Type()) {
 					return true
 				}
-				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == scopeDir && fn != nil && invariants.FuncName(fn) == boundary {
+				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == boundaryDir && fn != nil && invariants.FuncName(fn) == boundary {
 					refs++
 				} else {
 					r.ReportAt(sel.Pos(), "%s.%s must be reached through %s", typeName, methodName, boundary)
