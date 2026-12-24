@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -252,5 +254,27 @@ func TestAnUnsolvedConflictLandsNothing(t *testing.T) {
 		for _, file := range files {
 			checkLanded(t, source, file, file.project)
 		}
+	}
+}
+
+// A part that gives only its first line is that one line. One that gives no
+// usable line reaches the merge, which refuses it, and is not left out unsaid.
+func TestEveryGivenPartOfASolutionIsRead(t *testing.T) {
+	got := parsePromoteHunkResolutions([]any{
+		map[string]any{"start_line": float64(3), "content": "one line"},
+		map[string]any{"start_line": float64(5), "end_line": float64(7), "content": "three lines"},
+		map[string]any{"content": "nowhere"},
+	})
+	want := []api.WorkerPromoteHunkResolution{
+		{StartLine: 3, EndLine: 3, Content: "one line"},
+		{StartLine: 5, EndLine: 7, Content: "three lines"},
+		{Content: "nowhere"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("read %+v, want %+v", got, want)
+	}
+	file := checkpoint.FileVersion{Exists: true, Body: []byte("a\nb\n")}
+	if body, err := checkpoint.ResolveFile(file, file, file, []checkpoint.LineReplacement{{Content: "nowhere"}}); err == nil {
+		t.Fatalf("a part without a line was placed: %q", body)
 	}
 }
