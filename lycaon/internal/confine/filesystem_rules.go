@@ -291,7 +291,8 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 
 // renderCreations writes the denials of what may take a name. Seatbelt does not
 // tell a new folder from one that is moved, exchanged or cloned to the name, so
-// a name refuses both or neither.
+// a name refuses both or neither. Only the rule for folders carries the folder
+// marker: the report's reader takes it as "a folder was to be created here".
 func (r FilesystemRules) renderCreations(b *strings.Builder, deny, denyDir string) {
 	write := func(m fsMatch, kind, modifier string) {
 		b.WriteString("(deny " + opCreate.sbpl() + "\n  (require-all\n    " + kind + "\n")
