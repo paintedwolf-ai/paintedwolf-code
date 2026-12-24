@@ -11118,11 +11118,6 @@ export interface components {
          * @enum {string}
          */
         WorkerPromoteResolutionAction: "drop" | "keep_theirs" | "keep_ours" | "keep_both";
-        WorkerPromoteHunkResolution: {
-            start_line: number;
-            end_line: number;
-            content: string;
-        };
         WorkerReadyResolution: {
             path: string;
             status: components["schemas"]["WorkerPromotePathOutcome"];
@@ -35398,7 +35393,6 @@ export type WorkerPromotePathOutcome = components["schemas"]["WorkerPromotePathO
 export type WorkerPromoteOrderKind = components["schemas"]["WorkerPromoteOrderKind"];
 export type WorkerPromoteConflictTier = components["schemas"]["WorkerPromoteConflictTier"];
 export type WorkerPromoteResolutionAction = components["schemas"]["WorkerPromoteResolutionAction"];
-export type WorkerPromoteHunkResolution = components["schemas"]["WorkerPromoteHunkResolution"];
 export type WorkerReadyResolution = components["schemas"]["WorkerReadyResolution"];
 export type WorkerMergeHunk = components["schemas"]["WorkerMergeHunk"];
 export type WorkerMergeConflict = components["schemas"]["WorkerMergeConflict"];

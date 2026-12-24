@@ -1859,7 +1859,7 @@
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no applicable paths for this operation."
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
-      "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",
+      "branch_instruction": "Preview first, then resolve every conflict path, then promote.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} for `{{ paintedwolf.path }}`{% endif %}"
