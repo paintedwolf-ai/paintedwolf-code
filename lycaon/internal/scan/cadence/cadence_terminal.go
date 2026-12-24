@@ -178,11 +178,7 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 			}
 		}
 	}
-	recipients, err := c.proofRecipients(ctx, passID, root.RootID, fallbackSessionID)
-	if err != nil {
-		return err
-	}
-	var firstErr error
+	recipients, firstErr := c.proofRecipients(ctx, passID, root.RootID, fallbackSessionID)
 	for _, recipient := range recipients {
 		row := passRootProof(passID, root, answer, recipient)
 		if prev, found := stored[recipient.audience]; found &&
@@ -202,6 +198,7 @@ type proofRecipient struct {
 }
 
 // proofRecipients starts with the host, so passes no session asked for settle too.
+// With an error it still returns the recipients that could be read.
 func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackSessionID string) ([]proofRecipient, error) {
 	sessions, err := c.fullPasses.SessionIDsForPass(ctx, passID)
 	if err != nil {
@@ -211,6 +208,7 @@ func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackS
 		sessions = append(sessions, sid)
 	}
 	out := []proofRecipient{{audience: scanbase.PassCompletionAudience, visible: true}}
+	var unread error
 	for _, sid := range sessions {
 		audience := scanbase.SessionProofAudience(sid)
 		if audience == "" {
@@ -219,12 +217,13 @@ func (c *Service) proofRecipients(ctx context.Context, passID, rootID, fallbackS
 		visible := false
 		if c.RootVisible != nil {
 			if visible, err = c.RootVisible(ctx, sid, rootID); err != nil {
-				return nil, fmt.Errorf("read what session %s may see: %w", sid, err)
+				unread = errors.Join(unread, fmt.Errorf("read what session %s may see: %w", sid, err))
+				continue
 			}
 		}
 		out = append(out, proofRecipient{audience: audience, visible: visible})
 	}
-	return out, nil
+	return out, unread
 }
 
 func passRootProof(passID string, root scanbase.RequiredRoot, answer scanbase.PassRootAnswer, recipient proofRecipient) scanbase.PassRootProof {
