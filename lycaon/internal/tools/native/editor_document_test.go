@@ -34,8 +34,6 @@ type fakeEditorDocuments struct {
 	// moveOnce makes the first apply report a moved document and advance
 	// the text, the way a keystroke between read and apply does.
 	moveOnce func(doc *tools.EditorDocumentText)
-	// unsaved answers applies as held by the document but not saved.
-	unsaved bool
 	// alwaysMoved answers every apply as moved.
 	alwaysMoved bool
 	openErr     error
@@ -206,8 +204,8 @@ func (f *fakeEditorDocuments) ApplyAgentEdit(_ context.Context, _ string, edit t
 	}
 	doc.Text = edit.Content
 	doc.Revision++
-	doc.Dirty = f.unsaved
-	return tools.EditorDocumentApplied{Document: *doc, Saved: !f.unsaved}, nil
+	doc.Dirty = false
+	return tools.EditorDocumentApplied{Document: *doc, Saved: true}, nil
 }
 
 func editorCtx(dir string, documents tools.EditorDocuments) tools.ToolContext {
@@ -306,25 +304,6 @@ func TestWriteReportsADocumentThatKeepsChanging(t *testing.T) {
 	}
 	if len(docs.applied) != editorDocumentRetries {
 		t.Fatalf("applies = %d, want the retry budget", len(docs.applied))
-	}
-}
-
-// When disk moved outside the editor the document holds the edit unsaved,
-// and the receipt says so instead of claiming a save.
-func TestWriteStatesAnUnsavedLanding(t *testing.T) {
-	dir := t.TempDir()
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x\n"), 0o644))
-	docs := &fakeEditorDocuments{
-		docs:    map[string]*tools.EditorDocumentText{"r1/a.txt": openDoc("doc-a", "target\n", true)},
-		unsaved: true,
-	}
-	edit := &WriteTool{Boundary: nativefixture.Boundary(t)}
-	out, err := edit.Run(context.Background(), map[string]any{
-		"path": "a.txt", "content": "done\n",
-	}, editorCtx(dir, docs))
-	testutil.FailErr(t, "edit", err)
-	if !strings.Contains(out, "not saved to disk") || !strings.Contains(out, "waits for the person's merge") || !strings.Contains(out, "still holds its earlier content") {
-		t.Fatalf("receipt = %q, want the unsaved landing and the stale disk stated", out)
 	}
 }
 

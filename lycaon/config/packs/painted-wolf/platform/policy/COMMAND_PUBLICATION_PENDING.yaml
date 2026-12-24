@@ -3,19 +3,25 @@ id: COMMAND_PUBLICATION_PENDING
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.file_changed_outside, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_PUBLICATION_PENDING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_write_publication
-message: command stopped after an accepted edit could not be saved
-what: An edit was accepted but not published to disk{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %}.
-cause: The publication did not complete; the accepted edit remains retained.
+message: command stopped after an accepted edit was not saved
+what: The open document{% if paintedwolf.path %} {{ paintedwolf.path }}{% endif %} holds the edit; the file on disk still has its earlier content.
+cause: '{% if paintedwolf.file_changed_outside %}The file changed outside the editor, so the edit waits for the person to merge both.{% else %}Saving the file failed.{% endif %}'
 why: ''
-fix: Preserve the accepted edit; do not repeat it.
+fix: 'Do not repeat the edit. {% if paintedwolf.file_changed_outside %}Ask the person to merge the document in the editor.{% else %}Check why the file cannot be written.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: save-failed
     vars:
       tool: command
       path: config/app.json
+      file_changed_outside: false
+  - id: file-changed-outside
+    vars:
+      tool: command
+      path: config/app.json
+      file_changed_outside: true

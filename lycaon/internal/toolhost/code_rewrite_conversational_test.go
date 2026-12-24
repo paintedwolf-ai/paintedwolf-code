@@ -17,10 +17,12 @@ import (
 )
 
 type stubEditorDocs struct {
-	mu              sync.Mutex
-	docs            map[string]*tools.EditorDocumentText
-	diskPaths       map[string]string
-	reads           map[string]tools.EditorDocumentText
+	mu        sync.Mutex
+	docs      map[string]*tools.EditorDocumentText
+	diskPaths map[string]string
+	reads     map[string]tools.EditorDocumentText
+	// unsaved answers an edit of the document as held; the error is why its save failed, if one ran.
+	unsaved         map[string]error
 	applyCalls      int
 	readWholeCalled int
 	readSpansCalled int
@@ -31,6 +33,7 @@ func newStubEditorDocs() *stubEditorDocs {
 		docs:      map[string]*tools.EditorDocumentText{},
 		diskPaths: map[string]string{},
 		reads:     map[string]tools.EditorDocumentText{},
+		unsaved:   map[string]error{},
 	}
 }
 
@@ -137,6 +140,11 @@ func (s *stubEditorDocs) ApplyAgentEdit(_ context.Context, _ string, edit tools.
 		if doc.ID == edit.DocumentID {
 			doc.Revision++
 			doc.Text = edit.Content
+			if cause, held := s.unsaved[doc.ID]; held {
+				doc.Dirty = true
+				return tools.EditorDocumentApplied{Document: *doc, PublicationError: cause, HeldVersionID: "held-" + doc.ID}, nil
+			}
+			doc.Dirty = false
 			doc.BaseSHA256 = textfile.SHA256([]byte(edit.Content))
 			if diskPath := s.diskPaths[doc.ID]; diskPath != "" {
 				if err := os.WriteFile(diskPath, []byte(edit.Content), 0o644); err != nil {
