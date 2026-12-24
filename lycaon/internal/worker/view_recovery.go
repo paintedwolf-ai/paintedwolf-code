@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -44,8 +45,12 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 	}
 	var errs []error
 	for _, report := range reports {
-		task, ok := queue.Get(report.WorkerID)
-		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		task, err := recoveredTask(ctx, queue, report.WorkerID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("find the round of worker view %s: %w", report.WorkerID, err))
+			continue
+		}
+		if task == nil {
 			continue
 		}
 		if err := settleRecoveredTask(ctx, queue, branches, task, report); err != nil {
@@ -53,6 +58,27 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// recoveredTask returns the unfinished job in a recovered branch. A branch has the name of its job, or of
+// its worker's lane, which every round of the worker uses.
+func recoveredTask(ctx context.Context, queue WorkerQueue, branch string) (*api.WorkerTask, error) {
+	if task, ok := queue.Get(branch); ok && task != nil {
+		if task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+			return nil, nil
+		}
+		return task, nil
+	}
+	tasks, err := queue.List(ctx, "", api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusPending)
+	if err != nil {
+		return nil, err
+	}
+	for i := range tasks {
+		if root := strings.TrimSpace(tasks[i].WorkspaceRoot); root != "" && filepath.Base(root) == branch {
+			return &tasks[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches WorkerBranches, task *api.WorkerTask, report recovery.WorkerRuntimeReport) error {
