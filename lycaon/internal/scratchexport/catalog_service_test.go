@@ -2,10 +2,8 @@ package scratchexport
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"maps"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -21,6 +19,8 @@ import (
 func TestProjectSchemaFollowsCatalogProducersOverEveryEligibility(t *testing.T) {
 	catalog, err := toolschema.LoadBundled()
 	testutil.FailErr(t, "LoadBundled", err)
+	property, err := toolschema.SaveAsProperty()
+	testutil.FailErr(t, "save_as property", err)
 	declared := 0
 	for name, entry := range catalog.Tools {
 		if entry.SaveAs {
@@ -40,7 +40,7 @@ func TestProjectSchemaFollowsCatalogProducersOverEveryEligibility(t *testing.T) 
 				}
 				schema := map[string]any{"type": "object", "properties": props}
 				if prepopulated {
-					schema["properties"].(map[string]any)[SaveAsArgName] = SaveAsPropertySchema()
+					schema["properties"].(map[string]any)[SaveAsArgName] = property
 				}
 				live := ProjectSchema(name, schema, elig)
 				deferred := ProjectDeferredSchemas(map[string]map[string]any{name: schema}, elig)[name]
@@ -82,12 +82,12 @@ func TestProjectSchemaFollowsCatalogProducersOverEveryEligibility(t *testing.T) 
 	}
 }
 
-func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.T) {
+func TestServicePreflightFailClosedBeforeTheProducerRuns(t *testing.T) {
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
 	svc := NewService(NewSessionQuota(4096), nil)
 
-	// Nil authorizer MUST fail closed (absent authority) BEFORE invoking Frame.
+	// Nil authorizer must fail closed (absent authority) before invoking Frame.
 	frameCalled := false
 	_, err := svc.Publish(context.Background(), ServiceRequest{
 		SessionID:      "sess-nil-auth",
@@ -108,7 +108,7 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 		t.Fatalf("Frame ran despite nil authorizer")
 	}
 
-	// Ask/read-only write authorizer denies BEFORE invoking Frame.
+	// Ask/read-only write authorizer denies before invoking Frame.
 	_, err = svc.Publish(context.Background(), ServiceRequest{
 		SessionID:    "sess-ask",
 		InvocationID: "inv-ask-1",
@@ -134,36 +134,5 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 	allowAll := func(context.Context, scratch.Destination) error { return nil }
 	if _, err := svc.Preflight(context.Background(), scratchRoot, hostMetaRoot, "../escape.json", allowAll); !errors.Is(err, ErrInvalidDestination) {
 		t.Fatalf("traversal err = %v, want ErrInvalidDestination", err)
-	}
-
-	// DestinationEffect includes normalized path in preview, grant, conflict key, and audit.
-	// Every producer's effect names its own tool in the grant identity.
-	for producer := range producers() {
-		eff, err := scratch.BuildDestinationEffect(producer, "@scratch/reports/findings.jsonl")
-		testutil.FailErr(t, "BuildDestinationEffect "+producer, err)
-		if eff.GrantIdentity != "save_as:"+producer+":@scratch/reports/findings.jsonl" ||
-			!strings.Contains(eff.ApprovalPreview, producer) || eff.AuditFields["save_as_tool"] != producer {
-			t.Fatalf("%s: unexpected DestinationEffect: %+v", producer, eff)
-		}
-	}
-	eff, err := scratch.BuildDestinationEffect("command_output", "@scratch/reports/findings.jsonl")
-	testutil.FailErr(t, "BuildDestinationEffect", err)
-	if eff.NormalizedPath != "@scratch/reports/findings.jsonl" ||
-		eff.BatchConflictKey != "scratch_write:@scratch/reports/findings.jsonl" ||
-		!strings.Contains(eff.ApprovalPreview, "@scratch/reports/findings.jsonl") ||
-		eff.AuditFields["save_as_normalized"] != "@scratch/reports/findings.jsonl" {
-		t.Fatalf("unexpected DestinationEffect: %+v", eff)
-	}
-
-	// AttachExportFailure preserves original JSON result alongside export_error.
-	attached := AttachExportFailure(`{"status":"ok","items":[1,2]}`, "@scratch/out.json", ErrQuotaExceeded)
-	var parsed map[string]any
-	testutil.FailErr(t, "unmarshal attached JSON", json.Unmarshal([]byte(attached), &parsed))
-	if parsed["status"] != "ok" {
-		t.Fatalf("original status lost: %+v", parsed)
-	}
-	expErr, ok := parsed["export_error"].(map[string]any)
-	if !ok || expErr["code"] != "SCRATCH_EXPORT_QUOTA_EXCEEDED" {
-		t.Fatalf("missing structured export_error: %+v", parsed)
 	}
 }

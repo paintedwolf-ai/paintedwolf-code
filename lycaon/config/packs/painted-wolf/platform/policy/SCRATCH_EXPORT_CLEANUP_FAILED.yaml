@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_CLEANUP_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: Failed to clean up temporary scratch export state.
-what: The host could not remove temporary staging data after a scratch export interruption.
-cause: A filesystem cleanup error occurred while reconciling a temporary scratch export entry.
-why: Temporary staging entries remain under conservative custody until recovery reconciles them so quota and attribution stay accurate.
-fix: Use any preserved inline result without re-running a consuming or side-effecting operation. Wait for session recovery or omit save_as on any independently justified new call.
-instead: Use the preserved inline result without re-running the operation
+message: 'The result was not saved, and a temporary copy of it could not be removed from $scratch.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Call the tool without `save_as`.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

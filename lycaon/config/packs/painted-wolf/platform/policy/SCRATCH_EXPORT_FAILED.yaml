@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: The scratch export could not be completed.
-what: The host could not publish the requested save_as artifact to @scratch.
-cause: An export boundary or storage error prevented atomic publication.
-why: Scratch exports are published atomically and fail closed when publication cannot be verified.
-fix: Prioritize any preserved inline operation result without re-running a consuming or side-effecting operation. Only adjust save_as or omit it when a pre-execution rejection prevented execution or a new operation is independently justified.
-instead: Use the preserved inline result; omit save_as if rejected before execution
+message: 'The result was not saved to $scratch.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Call the tool without `save_as`.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

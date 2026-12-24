@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fsname"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // CheckNativeGitMetadataPath enforces native file-tool restrictions on direct .git
@@ -42,12 +43,9 @@ func normalizeGitRelPath(relPath string) string {
 	if rel == "" || rel == "." {
 		return ""
 	}
-	if strings.HasPrefix(rel, "@") {
-		if idx := strings.Index(rel, "/"); idx > 0 {
-			rel = rel[idx+1:]
-		} else {
-			return ""
-		}
+	rel, ok := projectroot.AddressedRel(rel)
+	if !ok {
+		return ""
 	}
 	rel = filepath.ToSlash(path.Clean("/" + rel))
 	rel = strings.TrimPrefix(rel, "/")
@@ -63,12 +61,9 @@ func IsGitInternalsWritePath(relPath string) (class string, denied bool) {
 	if rel == "" || rel == "." {
 		return "", false
 	}
-	if strings.HasPrefix(rel, "@") {
-		if idx := strings.Index(rel, "/"); idx > 0 {
-			rel = rel[idx+1:]
-		} else {
-			return "", false
-		}
+	rel, ok := projectroot.AddressedRel(rel)
+	if !ok {
+		return "", false
 	}
 	rel = filepath.ToSlash(path.Clean("/" + rel))
 	rel = strings.TrimPrefix(rel, "/")

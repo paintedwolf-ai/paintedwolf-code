@@ -2,9 +2,9 @@ package toolhost
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -33,6 +32,12 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 			Dir:      dir,
 			ReadOnly: entry.ReadOnly,
 		}
+		cfg.OnRead = func(readCtx context.Context, rel string) {
+			evidence.ReportContentFlow(readCtx, evidence.ContentFlow{Source: filepath.Join(dir, filepath.FromSlash(rel))})
+		}
+		cfg.OnWrite = func(writeCtx context.Context, rel string) {
+			evidence.ReportContentFlow(writeCtx, evidence.ContentFlow{Files: []string{filepath.Join(dir, filepath.FromSlash(rel))}})
+		}
 		if entry.Kind == projectpaths.PythonMountProject {
 			cfg = bindPythonRootPolicy(ctx, boundary, tc, cfg)
 		}
@@ -42,39 +47,27 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 			sessionID := strings.TrimSpace(tc.Identity.SessionID)
 			scratchExport := tc.Host.ScratchExport
 			out := tc.Effects.Out
-			cfg.AdmitPath = func(readCtx context.Context, rel string, write, directory bool) error {
+			var sources []string
+			cfg.AdmitPath = func(_ context.Context, rel string, write, directory bool) error {
 				if write || directory || strings.TrimSpace(rel) == "" {
 					return nil
 				}
-				evidence.ReportContentFlow(readCtx, evidence.ContentFlow{
-					Source: filepath.Join(cleanScratch, filepath.FromSlash(rel)),
-				})
 				if scratchExport == nil || metaDir == "" || sessionID == "" {
 					return nil
 				}
-				assessment, err := scratchExport.Inspect(metaDir, cleanScratch, sessionID, rel, true)
+				assessment, err := scratchExport.Inspect(metaDir, cleanScratch, sessionID, rel)
 				if err != nil {
 					return err
 				}
-				isExternal := (assessment.Found || assessment.PendingIntent) &&
-					(assessment.ExternalUntrusted ||
-						assessment.Custody == scratchexport.CustodyExternal ||
-						assessment.Custody == scratchexport.CustodyMixed ||
-						assessment.PendingIntent)
-				if isExternal && out != nil && strings.TrimSpace(out.RetrievedFrom) == "" {
-					if len(assessment.SourceURLs) > 0 {
-						out.RetrievedFrom = assessment.SourceURLs[0]
-					} else {
-						sourceTool := strings.TrimSpace(assessment.Record.SourceTool)
-						if sourceTool == "" {
-							sourceTool = "unknown"
+				if external := assessment.ExternalSources(); len(external) > 0 && out != nil {
+					out.WithLock(func(out *tools.ToolInvocationOut) {
+						for _, source := range external {
+							if !slices.Contains(sources, source) {
+								sources = append(sources, source)
+							}
 						}
-						custody := string(assessment.Custody)
-						if custody == "" {
-							custody = string(scratchexport.CustodyExternal)
-						}
-						out.RetrievedFrom = fmt.Sprintf("scratch-export:%s:%s", sourceTool, custody)
-					}
+						out.RetrievedFrom = strings.Join(sources, ", ")
+					})
 				}
 				return nil
 			}

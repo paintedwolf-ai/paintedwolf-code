@@ -170,15 +170,12 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	}
 
 	// 6. Full extracted document export (no offset/limit) saves full body with no inline body,
-	// records normalized SaveAsEffect on Effects.Out, and replays cleanly on the same tc.Invocation.ID!
+	// and replays cleanly on the same tc.Invocation.ID!
 	rawOut, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url full save_as", err)
-	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.NormalizedPath != "@scratch/full.txt" {
-		t.Fatalf("expected normalized SaveAsEffect recorded on Effects.Out, got %+v", baseCtx.Effects.Out.SaveAsEffect)
-	}
 	if strings.Contains(rawOut, "line-of-extracted-document-content") {
 		t.Fatalf("inline response leaked exported body: %s", rawOut)
 	}
@@ -186,7 +183,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		Saved scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal saved envelope", json.Unmarshal([]byte(rawOut), &receiptEnv))
-	if receiptEnv.Saved.Path != "@scratch/full.txt" || receiptEnv.Saved.Format != scratchexport.FormatText || !receiptEnv.Saved.Complete {
+	if receiptEnv.Saved.Path != "$scratch/full.txt" || receiptEnv.Saved.Format != scratchexport.FormatText || !receiptEnv.Saved.Complete {
 		t.Fatalf("unexpected saved summary: %+v", receiptEnv.Saved)
 	}
 	if hits.Load() != 1 {
@@ -232,7 +229,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	if string(savedBytes) != longBody {
 		t.Fatalf("saved full.txt length = %d, want %d", len(savedBytes), len(longBody))
 	}
-	assess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-fetch", "full.txt", true)
+	assess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-fetch", "full.txt")
 	testutil.FailErr(t, "inspect full.txt custody", err)
 	if !assess.Found || !assess.ExternalUntrusted || assess.Custody != scratchexport.CustodyExternal || !assess.ExactMappingValid {
 		t.Fatalf("unexpected custody for fetch_url export: %+v", assess)

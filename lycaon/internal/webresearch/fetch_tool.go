@@ -27,20 +27,7 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		rawURL, _ := args["url"].(string)
 		offset := intArg(args, "offset")
 		limit := intArg(args, "limit")
-		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
-		if saveErr != nil {
-			return "", saveErr
-		}
-		if hasSaveAs {
-			effect, replayed, err := tools.PreflightSaveAs(ctx, tctx, FetchURLToolName, saveAs)
-			if err != nil {
-				return "", err
-			}
-			if replayed != nil {
-				return tools.FormatReplayedSaveAs(replayed)
-			}
-			saveAs = effect.RelPath
-		}
+		saveAs := tctx.Execution.SaveAs
 		// Each remote host requires its own egress decision.
 		contest, _ := args["unredact"].(string)
 		dial := toolEgress{image: "fetch_url", origin: deps.addressOrigin(ctx, tctx, rawURL)}
@@ -60,20 +47,29 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if err != nil {
 			return "", mapFetchToolErr(err)
 		}
-		if host, denied := egressgate.Denied(ctx); denied {
-			return "", hostDeniedReject(host)
-		}
-		if fault, ok := SecretScreenFaulted(ctx); ok {
-			return "", secretScreenFaultReject(fault)
-		}
-		if denied, ok := SecretScreenDenied(ctx); ok {
-			return "", secretScreenRejectFromErr(denied)
+		if err := refusedRequest(ctx); err != nil {
+			return "", err
 		}
 		if deps.FetchWarmHook != nil && fetched != nil {
 			deps.FetchWarmHook(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID, fetched.URL, fetched.Title, projectDirFrom(tctx))
 		}
 		return appendSecretReceipt(ctx, out), nil
 	})
+}
+
+// refusedRequest returns the refusal the outbound gate or secret screening
+// recorded for this call, if any.
+func refusedRequest(ctx context.Context) error {
+	if host, denied := egressgate.Denied(ctx); denied {
+		return hostDeniedReject(host)
+	}
+	if fault, ok := SecretScreenFaulted(ctx); ok {
+		return secretScreenFaultReject(fault)
+	}
+	if denied, ok := SecretScreenDenied(ctx); ok {
+		return secretScreenRejectFromErr(denied)
+	}
+	return nil
 }
 
 // addressOrigin reports how the calling session or its chat came by exactly
@@ -177,6 +173,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	}
 	stateFetchStatus(a.Tctx, res.Status)
 	noteRetrievedFrom(a.Tctx, res.URL)
+	a.Tctx.KeepResult(res.Text, res.URL)
 	if a.SaveAs != "" {
 		var fallback string
 		if a.Offset > 0 && a.Limit > 0 {

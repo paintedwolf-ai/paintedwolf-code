@@ -98,20 +98,7 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
-		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
-		if saveErr != nil {
-			return "", saveErr
-		}
-		if hasSaveAs {
-			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, SnapshotToolName, saveAs)
-			if preErr != nil {
-				return "", preErr
-			}
-			if replayed != nil {
-				return tools.FormatReplayedSaveAs(replayed)
-			}
-			saveAs = effect.RelPath
-		}
+		saveAs := tctx.Execution.SaveAs
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
@@ -125,7 +112,7 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		stateProcess(tctx.Effects.Out, payload.State.Running)
 		out, _ := literaljson.Marshal(payload)
-		if hasSaveAs {
+		if saveAs != "" {
 			origin := scratchexport.OriginInput{
 				Custody:           scratchexport.CustodyMixed,
 				ExternalUntrusted: true,
@@ -234,6 +221,8 @@ func captureTerminalSnapshot(
 	}
 	payload.Receipt = terminalReceipt(SnapshotToolName, tctx, id, int64(res.Screen.CursorRow), terminalSnapshotBytes(payload))
 	payload.Receipt.Truncated = payload.Coverage.Truncated
+	kept, _ := literaljson.MarshalIndent(payload, "", "  ")
+	tctx.KeepResult(string(kept), "terminal:"+id)
 	return payload, nil
 }
 

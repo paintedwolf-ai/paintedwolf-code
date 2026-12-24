@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -53,7 +54,8 @@ func WithExchangeProvenanceObserver(ctx context.Context, fn func(ExchangeProvena
 }
 
 // ContentFlow is stored content an operation delivered: Source is what it
-// read, and Files, when set, now hold content derived from it.
+// read, and Files, when set, now hold content derived from it. Files without a
+// Source hold content derived from anything the operation read.
 type ContentFlow struct {
 	Source string
 	Files  []string
@@ -72,12 +74,36 @@ func WithContentFlowObserver(ctx context.Context, fn func(ContentFlow)) context.
 
 // ReportContentFlow notifies any observer attached to ctx.
 func ReportContentFlow(ctx context.Context, flow ContentFlow) {
-	if ctx == nil || flow.Source == "" {
+	if ctx == nil || (flow.Source == "" && len(flow.Files) == 0) {
 		return
 	}
 	if fn, ok := ctx.Value(contentFlowObserverKey{}).(func(ContentFlow)); ok && fn != nil {
 		fn(flow)
 	}
+}
+
+// FileTransfer puts the file or folder From at To, or removes it when To is
+// empty. Both paths are absolute.
+type FileTransfer struct {
+	From, To string
+}
+
+type fileTransferObserverKey struct{}
+
+// WithFileTransferObserver attaches the reader of file origins to ctx.
+func WithFileTransferObserver(ctx context.Context, begin func(FileTransfer) (func(done ...FileTransfer), error)) context.Context {
+	return context.WithValue(ctx, fileTransferObserverKey{}, begin)
+}
+
+// BeginFileTransfer reads the origin of every file that a transfer concerns.
+// The operation may start only when that succeeds. When it has ended, also with
+// an error, it calls the returned function with the transfers it made. One for
+// a folder stands for everything in it.
+func BeginFileTransfer(ctx context.Context, transfer FileTransfer) (func(done ...FileTransfer), error) {
+	if begin, ok := ctx.Value(fileTransferObserverKey{}).(func(FileTransfer) (func(done ...FileTransfer), error)); ok {
+		return begin(transfer)
+	}
+	return func(...FileTransfer) {}, nil
 }
 
 // ReportExchangeProvenance notifies any observer attached to ctx.
@@ -174,6 +200,9 @@ func programObservationExcerptBodies(rec Record) []string {
 	return output
 }
 
+// CustodyLookup returns the outside addresses a file came from.
+type CustodyLookup func(path string) []string
+
 // ProgramPublicationKey locates an unfinished publication.
 type ProgramPublicationKey struct {
 	SessionID string
@@ -190,6 +219,8 @@ type ProgramProvenanceTarget struct {
 // ProgramHTTPProvenance describes external HTTP deliveries and file-custody writes
 // observed during a command program run.
 type ProgramHTTPProvenance struct {
+	// SourceTool is the tool the record is about; empty means a command program.
+	SourceTool       string `json:",omitempty"`
 	ProgramID        string
 	UntrustedContent bool
 	ObservedURLs     []string
@@ -209,7 +240,7 @@ func BuildProgramHTTPRecord(roots CitationRoots, prov ProgramHTTPProvenance) Rec
 		Shape:            ShapeSurfaceSnapshot,
 		Fidelity:         FidelityStructured,
 		Surface:          SurfaceHTTP,
-		SourceTool:       "command",
+		SourceTool:       cmp.Or(prov.SourceTool, "command"),
 		UntrustedContent: prov.UntrustedContent,
 		Custody:          FileCustody{External: len(prov.CustodyPaths) > 0},
 	}

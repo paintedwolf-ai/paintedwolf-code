@@ -67,6 +67,20 @@ type HostRootConfig struct {
 	AdmitPath func(ctx context.Context, rel string, write, directory bool) error
 	// AdmitListLink checks the link's own name before directory enumeration.
 	AdmitListLink func(rel string) error
+	// OnRead and OnWrite report the files whose content was read or published.
+	OnRead, OnWrite func(ctx context.Context, rel string)
+}
+
+func (c HostRootConfig) noteRead(ctx context.Context, rel string) {
+	if c.OnRead != nil {
+		c.OnRead(ctx, cleanRelPath(rel))
+	}
+}
+
+func (c HostRootConfig) noteWrite(ctx context.Context, rel string) {
+	if c.OnWrite != nil {
+		c.OnWrite(ctx, cleanRelPath(rel))
+	}
 }
 
 // HostDocumentStore is the production DocumentStore backed by real workspace
@@ -180,6 +194,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
 		if ok {
+			root.noteRead(ctx, rel)
 			return snapshotFromEditorDraft(target, draft, linfo, lstatErr), pythonruntime.ErrnoSuccess
 		}
 	}
@@ -203,6 +218,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 	if err != nil {
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
+	root.noteRead(ctx, rel)
 	sha := SHA256Hex(data)
 	dev, ino, backingID, atime := statBackingMeta(linfo)
 	return DocumentSnapshot{
@@ -394,6 +410,7 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 		if handled {
+			root.noteWrite(ctx, rel)
 			return PublishResult{
 				CommittedRevision: rev,
 				BytesWritten:      int64(len(req.Bytes)),
@@ -403,7 +420,11 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	return s.door.ApplyFile(ctx, req)
+	result, err := s.door.ApplyFile(ctx, req)
+	if err == nil {
+		root.noteWrite(ctx, rel)
+	}
+	return result, err
 }
 
 func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error) {
@@ -453,7 +474,13 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	return s.door.RenamePath(ctx, req)
+	result, err := s.door.RenamePath(ctx, req)
+	// A move that wrote the target and could not remove the source fails after its write.
+	if err == nil || result.BytesWritten > 0 {
+		source.noteRead(ctx, req.Source.RelPath)
+		root.noteWrite(ctx, req.Target.RelPath)
+	}
+	return result, err
 }
 
 func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRequest) (PublishResult, error) {

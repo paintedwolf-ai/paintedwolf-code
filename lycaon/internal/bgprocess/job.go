@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -204,6 +205,10 @@ type ProgramReceipt struct {
 	StdoutRef       string
 	StderrRef       string
 	EffectCertainty string
+	// Result is the program's settled result without its output.
+	Result json.RawMessage
+	// Sources are the addresses that the program's output came from.
+	Sources []string
 	// SaveAsResponse carries the first bounded save_as settlement response
 	// (saved receipt or late export_error) when a backgrounded verify call settles.
 	SaveAsResponse string

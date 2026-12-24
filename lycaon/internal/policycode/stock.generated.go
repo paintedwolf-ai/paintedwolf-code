@@ -513,6 +513,7 @@ var stock = map[string]Code{
 	"SCRATCH_EXPORT_INVALID_DESTINATION":               {"SCRATCH_EXPORT_INVALID_DESTINATION", api.ToolResultUiVisibilityBenign},
 	"SCRATCH_EXPORT_INVALID_FORMAT":                    {"SCRATCH_EXPORT_INVALID_FORMAT", api.ToolResultUiVisibilityBenign},
 	"SCRATCH_EXPORT_NON_REGULAR_TARGET":                {"SCRATCH_EXPORT_NON_REGULAR_TARGET", api.ToolResultUiVisibilityBenign},
+	"SCRATCH_EXPORT_OPERATION_UNFINISHED":              {"SCRATCH_EXPORT_OPERATION_UNFINISHED", api.ToolResultUiVisibilityBenign},
 	"SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED":        {"SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED", api.ToolResultUiVisibilityBenign},
 	"SCRATCH_EXPORT_PARENT_MISSING":                    {"SCRATCH_EXPORT_PARENT_MISSING", api.ToolResultUiVisibilityBenign},
 	"SCRATCH_EXPORT_PARENT_NOT_DIRECTORY":              {"SCRATCH_EXPORT_PARENT_NOT_DIRECTORY", api.ToolResultUiVisibilityBenign},

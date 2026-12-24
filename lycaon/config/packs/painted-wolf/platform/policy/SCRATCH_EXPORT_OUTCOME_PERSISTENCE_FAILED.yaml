@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: Failed to persist the scratch export outcome record.
-what: The host could not durably record the scratch export outcome in session storage.
-cause: A persistence error occurred while saving the export receipt or failure outcome.
-why: Durable outcome recording prevents duplicate execution on replay and preserves bounded results.
-fix: Use the preserved inline result rather than re-running a consuming or side-effecting operation.
-instead: Use the preserved inline result without re-running the operation
+message: 'The host cannot confirm that this result was or will be saved to $scratch.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Look for the file in $scratch before you call the tool again.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

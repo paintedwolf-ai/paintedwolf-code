@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -21,6 +22,7 @@ import (
 
 type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
+	ResolveEffectiveMode(ctx context.Context, id string) (sessionstore.RootAuthority, error)
 }
 
 type Transcript interface {
@@ -67,7 +69,6 @@ func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionsc
 		profiles:        profiles,
 		captures:        captures,
 		execution:       execution,
-		scratchExport:   scratchexport.NewService(scratchexport.NewSessionQuota(256<<20), nil),
 	}
 }
 func (m *Service) SetProjects(projects Projects) { m.projects = projects }

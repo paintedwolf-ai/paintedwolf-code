@@ -11,14 +11,13 @@ import (
 type Format string
 
 const (
-	FormatText  Format = "text"
-	FormatJSONL Format = "jsonl"
-	FormatJSON  Format = "json"
+	FormatText Format = "text"
+	FormatJSON Format = "json"
 )
 
 // Valid reports whether f is a supported scratch export format.
 func (f Format) Valid() bool {
-	return f == FormatText || f == FormatJSONL || f == FormatJSON
+	return f == FormatText || f == FormatJSON
 }
 
 // FramedPayload is a boundary-safe, ceiling-bounded export body ready to stage.
@@ -32,9 +31,6 @@ type FramedPayload struct {
 	Rows              *int64
 	OriginalTotal     *int64
 	Continuation      any
-	// Origin, when non-nil, overrides PublishRequest.Origin so producers can
-	// bind provenance strictly to the records included after framing.
-	Origin *OriginInput
 }
 
 // FrameText bounds UTF-8 text to limit without splitting a multi-byte UTF-8

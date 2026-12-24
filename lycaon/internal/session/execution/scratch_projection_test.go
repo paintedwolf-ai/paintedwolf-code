@@ -15,7 +15,7 @@ func TestProspectiveScratchDescribesCapabilityWithoutCreatingFolders(t *testing.
 		t.Fatalf("scratch disabled: %q", got)
 	}
 	lifetime.SetScratch(scratch.New(state))
-	if got := lifetime.PromptScratchDir(t.Context(), sess); got != "@scratch" {
+	if got := lifetime.PromptScratchDir(t.Context(), sess); got != "$scratch" {
 		t.Fatalf("prospective scratch: %q", got)
 	}
 	entries, err := os.ReadDir(state)

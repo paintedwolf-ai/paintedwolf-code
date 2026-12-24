@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -81,13 +82,9 @@ func prepareCredentialCandidate(path string) (pathglob.Candidate, bool) {
 
 func normalizeCredentialRel(path string) (string, bool) {
 	rel := filepath.ToSlash(strings.TrimSpace(path))
-	if strings.HasPrefix(rel, "@") {
-		// A root-qualified path ("@web/.env") names the same repo-relative file.
-		idx := strings.Index(rel, "/")
-		if idx <= 0 {
-			return "", false
-		}
-		rel = rel[idx+1:]
+	rel, ok := projectroot.AddressedRel(rel)
+	if !ok {
+		return "", false
 	}
 	rel = strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+rel)), "/")
 	if rel == "" || rel == "." {

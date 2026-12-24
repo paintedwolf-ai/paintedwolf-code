@@ -17,7 +17,7 @@ instead: Branch on Code; never re-create scratch files inside an attached folder
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      path: '@scratch/notes.txt'
+      path: '$scratch/notes.txt'
       tool: read
   - id: command_word
     vars:

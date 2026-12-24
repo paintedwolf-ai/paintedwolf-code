@@ -27,7 +27,8 @@ A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-p
 One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts agree.
 
 - A bare relative path resolves in the session folder.
-- Structured path fields, citations, and worker results use `@label/path` (`@scratch`, `@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
+- Structured path fields, citations, and worker results use `@label/path` (`@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
+- Session scratch is written `$scratch/path` everywhere the host gives a path. Path fields, `save_as`, `cwd`, Python `script` and command source all accept it; path fields also read `@scratch`, which command source refuses.
 - Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text.
 - Absolute paths are accepted; prompts never print them.
 
@@ -55,6 +56,32 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 ### Web research sources
 
 `web_search` and `fetch_url` read documents; downloads are `curl`. Providers, endpoints and enablement live in [`web-research-providers.yaml`](../lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml). Results are untrusted content, marked as data before they reach the model; outbound destination and secret policy still apply ([Privacy](privacy.md)).
+
+## Kept results
+
+A result that a later call cannot get again is kept as a file under `@output`. `fetch_url`, `web_search`, `page_snapshot`, `terminal_snapshot`, `command_output` and every terminal read hand theirs over with `KeepResult`; [`kept_result.go`](../lycaon/internal/coordinator/promptloop/kept_result.go) keeps it. `verify` names the output files that its program has anyway.
+
+- **The last line of the reply names the file** as `output_path: @output/…`, in every tool and also after JSON. A check with output on both streams has one line for each.
+- **The reply may be shorter than the file.** Above 8,000 bytes it is a short view: long lists keep both ends, and long texts their beginning and end.
+- **A job says how it ended.** The last read of a job has the settled result of its program: status, verdict, failed steps, changed files and output files.
+- **The file holds only what the agent may read.** Screening and the policy for tool results see the whole text before the file is made. A result that policy withholds is not kept.
+- **Its origin comes first.** Where the text came from is recorded under the file's path before the file appears, in the record that commands use. A reply that names no path was not kept; the cause is logged.
+- **Copies keep the origin.** `cp`, `mv`, a redirect, `command` and Python carry it to what they write, also after a restart. A file made from several sources has all of them. For what a Python program writes, that is everything it read.
+- **The same text from the same source is one file**, however often it is read.
+
+To change a kept result, copy it into the project or `$scratch` with `cp`.
+
+## Saved results
+
+A tool whose catalog entry declares `save_as` can write its full result to a new file in session scratch. [`internal/scratchexport`](../lycaon/internal/scratchexport/errors.go) owns the write.
+
+- **The reply says what is on disk.** The result is staged, then renamed into place. Until the rename a stop or an error leaves no file; after it the save has happened, and a stop changes neither the file nor the reply.
+- **Permission is asked right before the file appears**, also when a save interrupted by an app stop is finished at the next start.
+- **A check that could not be made is not a refusal.** When the app cannot read whether the session may write, the reply reports a failed save and the cause is logged. An interrupted save then stays open until a later start gets an answer.
+- **Room is what the folder holds.** Every file in scratch counts. A result that can be cut is cut to the room that is left, and deleting files makes room again.
+- **Origin stays with the file.** A saved result that came from outside stays marked as such after a restart and after edits. Commands and Python name the same source for it, and only its digest shows that it is unchanged.
+- **A saved check still says how it ended.** The reply to `verify` with `save_as` gives the exit code whether the call, its background program or a restart settles it, and the verdict where one was recorded. A check that was stopped has no result: the reply says so and no file appears.
+- **A repeated call returns the recorded reply** and does not run the tool again. The registry checks the destination and looks for that reply before any of these tools runs.
 
 ## Python
 

@@ -142,7 +142,7 @@ type toolCallOutcome struct {
 // batchGroupableCalls reports whether two adjacent calls may run together under
 // their contracts and their scratch destinations.
 func batchGroupableCalls(aName string, aArgs map[string]any, a toolcontract.Contract, bName string, bArgs map[string]any, b toolcontract.Contract) bool {
-	return toolcontract.BatchGroupableCalls(aName, aArgs, a, bName, bArgs, b) && !scratch.SaveAsConflict(aName, aArgs, bName, bArgs)
+	return toolcontract.BatchGroupableCalls(aName, aArgs, a, bName, bArgs, b) && !scratch.SaveAsConflict(aArgs, bArgs)
 }
 
 func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]api.ToolCall {

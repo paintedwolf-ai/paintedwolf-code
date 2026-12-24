@@ -143,7 +143,7 @@ func TestCommandReviewConservesBoundPathsAcrossApprovalAndScreening(t *testing.T
 // the call carries an owner-bound path projection.
 func TestSaveAsDestinationIsAWriteTargetForEveryProducer(t *testing.T) {
 	t.Parallel()
-	const dest = "@scratch/out/result.json"
+	const dest = "$scratch/out/result.json"
 	want := hitl.NativePathTarget{Path: dest, Write: true}
 	producers := 0
 	for name, entry := range approvalCatalog(t).Tools {

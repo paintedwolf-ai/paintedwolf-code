@@ -86,8 +86,6 @@ type CommandSpecification struct {
 	// its selected operation mode declares otherwise.
 	ReadsWorktree *bool         `json:"reads_worktree,omitempty"`
 	Child         *ChildCommand `json:"child,omitempty"`
-	// Custody declares how a completed run moves file custody.
-	Custody string `json:"custody,omitempty"`
 	// PathFrame marks a command that runs on the frame's directory state.
 	PathFrame string `json:"path_frame,omitempty"`
 	// OptionGrammar names a host option grammar replacing the catalog default.

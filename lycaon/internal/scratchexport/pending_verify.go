@@ -1,20 +1,15 @@
 package scratchexport
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"path/filepath"
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
 
@@ -28,7 +23,7 @@ type VerifyOriginLookup interface {
 
 // PendingVerifyBinding binds one parked or backgrounded verify program to its
 // preflighted relative scratch destination and authoritative receipt digest
-// under host-owned metadata WITHOUT storing raw verify commands or arguments.
+// under host-owned metadata without storing raw verify commands or arguments.
 type PendingVerifyBinding struct {
 	SessionID    string `json:"session_id"`
 	InvocationID string `json:"invocation_id"`
@@ -48,17 +43,7 @@ func SavePendingVerifyBinding(hostMetaRoot string, rec PendingVerifyBinding) err
 	if strings.TrimSpace(hostMetaRoot) == "" || strings.TrimSpace(rec.ProgramID) == "" {
 		return fmt.Errorf("%w: host metadata root and program identity required", ErrOutcomePersistence)
 	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: hostMetaRoot, Rel: filepath.FromSlash(pendingVerifyRel(rec.ProgramID))},
-		Source:   bytes.NewReader(raw),
-		Mode:     0o600,
-		DirMode:  0o700,
-	})
-	if err != nil {
+	if err := writeRecord(hostMetaRoot, pendingVerifyRel(rec.ProgramID), rec, false); err != nil {
 		return fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
 	}
 	return nil
@@ -70,31 +55,9 @@ func LoadPendingVerifyBinding(hostMetaRoot, programID string) (PendingVerifyBind
 	if strings.TrimSpace(hostMetaRoot) == "" || strings.TrimSpace(programID) == "" {
 		return PendingVerifyBinding{}, false, nil
 	}
-	root, err := fseffect.OpenReadRoot(hostMetaRoot)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return PendingVerifyBinding{}, false, nil
-		}
-		return PendingVerifyBinding{}, false, err
-	}
-	defer func() { _ = root.Close() }()
-	f, err := root.Open(filepath.FromSlash(pendingVerifyRel(programID)))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return PendingVerifyBinding{}, false, nil
-		}
-		return PendingVerifyBinding{}, false, err
-	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, 64<<10))
-	if err != nil {
-		return PendingVerifyBinding{}, false, err
-	}
 	var rec PendingVerifyBinding
-	if err := json.Unmarshal(raw, &rec); err != nil {
-		return PendingVerifyBinding{}, false, err
-	}
-	return rec, true, nil
+	found, err := readRecord(hostMetaRoot, pendingVerifyRel(programID), &rec)
+	return rec, found, err
 }
 
 type refCountLock struct {
@@ -168,7 +131,7 @@ type PersistPendingRequest struct {
 }
 
 // PersistPending durably binds the destination to the authoritative verify
-// receipt BEFORE the async job starts or relinquishes control.
+// receipt before the async job starts or relinquishes control.
 func (c PendingVerifyCoordinator) PersistPending(ctx context.Context, req PersistPendingRequest) error {
 	destRel := strings.TrimSpace(req.DestRel)
 	if destRel == "" {
@@ -193,7 +156,10 @@ func (c PendingVerifyCoordinator) PersistPending(ctx context.Context, req Persis
 		return err
 	}
 	toolName, argsDigest, ok, recErr := c.OriginLookup.VerifyReceiptOrigin(ctx, sessionID, invID)
-	if recErr != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
+	if recErr != nil {
+		return fmt.Errorf("%w: read verify receipt: %w", ErrOutcomePersistence, recErr)
+	}
+	if !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
 		return fmt.Errorf("%w: authoritative verify receipt unavailable", ErrOutcomePersistence)
 	}
 	surfaceID := strings.TrimSpace(req.SurfaceID)
@@ -208,6 +174,16 @@ func (c PendingVerifyCoordinator) PersistPending(ctx context.Context, req Persis
 	})
 }
 
+// SettledCheck is the result of a verify call that has ended. Facts is what the
+// reply still says of it when Raw goes to a file. An unfinished check has no
+// result to save.
+type SettledCheck struct {
+	Raw        string
+	Facts      map[string]any
+	Truncated  bool
+	Unfinished bool
+}
+
 // SettleVerifyRequest carries the settled verify payload and occurrence context.
 type SettleVerifyRequest struct {
 	SessionID      string
@@ -218,8 +194,7 @@ type SettleVerifyRequest struct {
 	MetaDir        string
 	SpillCeiling   int64
 	SurfaceID      string
-	SettledRaw     string
-	Meta           map[string]any
+	Check          SettledCheck
 	CallAuthorizer func(context.Context, scratch.Destination) error
 }
 
@@ -227,7 +202,7 @@ type SettleVerifyRequest struct {
 func (c PendingVerifyCoordinator) SettlePending(ctx context.Context, req SettleVerifyRequest) string {
 	destRel := strings.TrimSpace(req.DestRel)
 	if destRel == "" {
-		return req.SettledRaw
+		return req.Check.Raw
 	}
 	if programID := strings.TrimSpace(req.ProgramID); programID != "" {
 		unlock := lockPendingVerify(programID)
@@ -237,12 +212,13 @@ func (c PendingVerifyCoordinator) SettlePending(ctx context.Context, req SettleV
 		ctx = c.WithSurface(ctx, strings.TrimSpace(req.SurfaceID))
 	}
 	auth := c.resolveAuthorizer(req.SessionID, req.CallAuthorizer)
-	return c.settleOnce(ctx, req.SessionID, req.InvocationID, req.ScratchDir, req.MetaDir, destRel, req.SpillCeiling, req.SettledRaw, req.Meta, auth)
+	return c.settleOnce(ctx, req.SessionID, req.InvocationID, req.SurfaceID, req.ScratchDir, req.MetaDir, destRel, req.SpillCeiling, req.Check, auth)
 }
 
 // SettleByProgramID loads a persisted pending-verify binding on restart or
 // duplicate delivery, verifies its authoritative receipt binding, and settles once.
-func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, sessionID, programID, parentReceiptID, settledRaw string) string {
+func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, sessionID, programID, parentReceiptID string, check SettledCheck) string {
+	settledRaw := check.Raw
 	if c.Service == nil || c.SessionDirs == nil {
 		return settledRaw
 	}
@@ -254,7 +230,10 @@ func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, session
 	defer unlock()
 
 	scratchDir, metaDir, exists, err := c.SessionDirs(ctx, sessionID)
-	if err != nil || !exists || strings.TrimSpace(metaDir) == "" || strings.TrimSpace(scratchDir) == "" {
+	if err != nil {
+		return AttachExportFailure(settledRaw, "", err)
+	}
+	if !exists || strings.TrimSpace(metaDir) == "" || strings.TrimSpace(scratchDir) == "" {
 		return settledRaw
 	}
 	rec, found, err := LoadPendingVerifyBinding(metaDir, programID)
@@ -273,15 +252,21 @@ func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, session
 		rec.SessionID != strings.TrimSpace(sessionID) ||
 		rec.ProgramID != programID ||
 		strings.TrimSpace(rec.InvocationID) == "" ||
-		rec.InvocationID != parentReceiptID ||
-		!c.verifyBinding(ctx, sessionID, parentReceiptID, dest.RelPath, rec.SurfaceID, rec.DestBinding) {
+		rec.InvocationID != parentReceiptID {
+		return AttachExportFailure(settledRaw, dest.RelPath, ErrWriteNotAuthorized)
+	}
+	bound, err := c.verifyBinding(ctx, sessionID, parentReceiptID, dest.RelPath, rec.SurfaceID, rec.DestBinding)
+	if err != nil {
+		return AttachExportFailure(settledRaw, dest.RelPath, err)
+	}
+	if !bound {
 		return AttachExportFailure(settledRaw, dest.RelPath, ErrWriteNotAuthorized)
 	}
 	if c.WithSurface != nil {
 		ctx = c.WithSurface(ctx, strings.TrimSpace(rec.SurfaceID))
 	}
 	auth := c.resolveAuthorizer(rec.SessionID, nil)
-	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, scratchDir, metaDir, dest.RelPath, rec.SpillCeiling, settledRaw, map[string]any{"tool": "verify"}, auth)
+	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, rec.SurfaceID, scratchDir, metaDir, dest.RelPath, rec.SpillCeiling, check, auth)
 }
 
 func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth func(context.Context, scratch.Destination) error) func(context.Context, scratch.Destination) error {
@@ -303,84 +288,83 @@ func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth f
 	}
 }
 
-func (c PendingVerifyCoordinator) verifyBinding(ctx context.Context, sessionID, receiptID, destRel, surfaceID, gotBinding string) bool {
+func (c PendingVerifyCoordinator) verifyBinding(ctx context.Context, sessionID, receiptID, destRel, surfaceID, gotBinding string) (bool, error) {
 	if c.OriginLookup == nil || strings.TrimSpace(gotBinding) == "" {
-		return false
+		return false, nil
 	}
 	toolName, argsDigest, ok, err := c.OriginLookup.VerifyReceiptOrigin(ctx, sessionID, receiptID)
-	if err != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
-		return false
+	if err != nil {
+		return false, fmt.Errorf("read verify receipt: %w", err)
 	}
-	return gotBinding == computeVerifyDestBinding(sessionID, receiptID, argsDigest, destRel, surfaceID)
+	if !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
+		return false, nil
+	}
+	return gotBinding == computeVerifyDestBinding(sessionID, receiptID, argsDigest, destRel, surfaceID), nil
 }
 
 func (c PendingVerifyCoordinator) settleOnce(
 	ctx context.Context,
-	sessionID, invocationID, scratchDir, metaDir, destRel string,
+	sessionID, invocationID, surfaceID, scratchDir, metaDir, destRel string,
 	spillCeiling int64,
-	settledRaw string,
-	meta map[string]any,
+	check SettledCheck,
 	auth func(context.Context, scratch.Destination) error,
 ) string {
+	settledRaw := check.Raw
 	if c.Service == nil {
 		return AttachExportFailure(settledRaw, destRel, ErrScratchUnavailable)
 	}
-	_, replayed, found, lookupErr := c.Service.LookupReplay(ctx, sessionID, invocationID, scratchDir, metaDir, destRel, auth)
-	if lookupErr != nil {
-		failedBody := AttachExportFailure(settledRaw, destRel, lookupErr)
-		if errors.Is(lookupErr, ErrWriteNotAuthorized) {
-			_ = c.Service.RecordTerminalDenial(ctx, metaDir, sessionID, invocationID, destRel, failedBody, lookupErr)
-		}
-		return failedBody
-	}
-	if found {
-		if strings.TrimSpace(replayed.ResponseBody) != "" {
-			return replayed.ResponseBody
-		}
-		if replayed.Receipt != nil {
-			if body, fmtErr := FormatSavedEnvelope(*replayed.Receipt, meta); fmtErr == nil && strings.TrimSpace(body) != "" {
-				return body
-			}
-		}
-	}
-	origin := OriginInput{
-		Custody:           CustodyMixed,
-		ExternalUntrusted: true,
-		SourceTool:        "verify",
-		ExactMappingValid: false,
-	}
-	if meta == nil {
-		meta = map[string]any{"tool": "verify"}
-	}
-	var settledProbe struct {
-		Truncated bool `json:"truncated"`
-	}
-	_ = json.Unmarshal([]byte(settledRaw), &settledProbe)
-	receipt, err := c.Service.Publish(ctx, ServiceRequest{
+	req := ServiceRequest{
 		SessionID:              sessionID,
 		InvocationID:           invocationID,
+		SurfaceID:              surfaceID,
 		ScratchRoot:            scratchDir,
 		HostMetaRoot:           metaDir,
 		Destination:            destRel,
 		ConfiguredSpillCeiling: spillCeiling,
-		Origin:                 origin,
-		AuthorizeWrite:         auth,
+		Origin: OriginInput{
+			Custody:           CustodyMixed,
+			ExternalUntrusted: true,
+			SourceTool:        "verify",
+		},
+		AuthorizeWrite: auth,
 		Frame: func(limit int64) (FramedPayload, error) {
-			return FrameJSONEnvelope(json.RawMessage(settledRaw), limit, settledProbe.Truncated, nil, nil, nil)
+			return FrameJSONEnvelope(json.RawMessage(settledRaw), limit, check.Truncated, nil, nil, nil)
 		},
 		FormatResponse: func(rec Receipt) (string, error) {
-			return FormatSavedEnvelope(rec, meta)
+			return FormatSavedEnvelope(rec, check.Facts)
 		},
 		FallbackResponse: func(exportErr error) string {
 			return AttachExportFailure(settledRaw, destRel, exportErr)
 		},
-	})
+	}
+	_, recorded, _, err := c.Service.LookupReplay(ctx, sessionID, invocationID, scratchDir, metaDir, destRel, auth)
+	refusal := err
+	if err == nil && check.Unfinished {
+		refusal = ErrOperationUnfinished
+	}
+	if errors.Is(refusal, ErrWriteNotAuthorized) || errors.Is(refusal, ErrOperationUnfinished) {
+		// The program has ended, so this is its one chance to save. A refusal is
+		// final, unless the file was saved before.
+		if recorded, err = c.Service.Refuse(ctx, req, refusal); err != nil {
+			err = refusal
+		}
+	}
 	if err != nil {
 		return AttachExportFailure(settledRaw, destRel, err)
 	}
-	body, fmtErr := FormatSavedEnvelope(receipt, meta)
-	if fmtErr != nil {
-		return AttachExportFailure(settledRaw, destRel, fmtErr)
+	if strings.TrimSpace(recorded.ResponseBody) != "" {
+		return recorded.ResponseBody
+	}
+	receipt, err := recorded.receipt()
+	if err != nil {
+		receipt, err = c.Service.Publish(ctx, req)
+	}
+	if err != nil {
+		return AttachExportFailure(settledRaw, destRel, err)
+	}
+	body, err := FormatSavedEnvelope(receipt, check.Facts)
+	if err != nil {
+		return AttachExportFailure(settledRaw, destRel, err)
 	}
 	return body
 }

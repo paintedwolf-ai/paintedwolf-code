@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_INVALID_FORMAT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: The requested scratch export format is invalid.
-what: The producer payload could not be framed in a supported scratch export format.
-cause: The export payload did not satisfy the declared text or JSON framing contract.
-why: Scratch exports enforce valid framing so downstream readers receive well-formed artifacts.
-fix: Use the preserved inline operation result without re-running a consuming or side-effecting operation, or omit save_as on independently justified new calls.
-instead: Use the preserved inline result or omit save_as
+message: 'This result cannot be saved as a text or JSON file.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Call the tool without `save_as`.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

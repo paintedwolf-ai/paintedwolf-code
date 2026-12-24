@@ -239,7 +239,7 @@ func TestStaleRootSpellingsRefuseWithCurrentFolders(t *testing.T) {
 		if reject == nil || reject.Code != policycode.RootNotAttached || reject.Data["root_label"] != "web" {
 			t.Fatalf("%s = %v", spelling, err)
 		}
-		if folders := reject.Data["attached_folders"].([]string); len(folders) != 2 || folders[0] != "@api (session folder)" || folders[1] != "@scratch" {
+		if folders := reject.Data["attached_folders"].([]string); len(folders) != 2 || folders[0] != "@api (session folder)" || folders[1] != "$scratch" {
 			t.Fatalf("%s folders = %v", spelling, folders)
 		}
 	}

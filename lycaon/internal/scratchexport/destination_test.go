@@ -19,10 +19,11 @@ func TestNormalizeDestination(t *testing.T) {
 		wantDis string
 		wantPar string
 	}{
-		{"report.json", "report.json", "@scratch/report.json", "."},
-		{"sub/findings.jsonl", "sub/findings.jsonl", "@scratch/sub/findings.jsonl", "sub"},
-		{"@scratch/nested/out.txt", "nested/out.txt", "@scratch/nested/out.txt", "nested"},
-		{"a/b/c.txt", "a/b/c.txt", "@scratch/a/b/c.txt", "a/b"},
+		{"report.json", "report.json", "$scratch/report.json", "."},
+		{"sub/findings.jsonl", "sub/findings.jsonl", "$scratch/sub/findings.jsonl", "sub"},
+		{"@scratch/nested/out.txt", "nested/out.txt", "$scratch/nested/out.txt", "nested"},
+		{"$scratch/nested/out.txt", "nested/out.txt", "$scratch/nested/out.txt", "nested"},
+		{"a/b/c.txt", "a/b/c.txt", "$scratch/a/b/c.txt", "a/b"},
 	}
 	for _, tc := range valid {
 		got, err := scratch.NormalizeDestination(tc.in)
@@ -43,6 +44,8 @@ func TestNormalizeDestination(t *testing.T) {
 		{"/etc/passwd", ErrInvalidDestination},
 		{"@scratch//etc/passwd", ErrInvalidDestination},
 		{"@scratch", ErrInvalidDestination},
+		{"$scratch", ErrInvalidDestination},
+		{"$output/out.txt", ErrInvalidDestination},
 		{"@output/body.txt", ErrInvalidDestination},
 		{"@repo/file.go", ErrInvalidDestination},
 		{"C:/windows/file.txt", ErrInvalidDestination},
@@ -127,5 +130,41 @@ func TestPreflightDestination(t *testing.T) {
 				t.Fatalf("%s: PreflightDestination(%q) = %v, want %v", tc.name, tc.dest, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestDestinationPlatformEscapesAndIdentity(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range []string{
+		"@scratch/report.txt:ads",
+		"@scratch/sub:stream/out.txt",
+		"@scratch/trailing-dot.",
+		"@scratch/trailing-space ",
+		"@scratch/dir./out.txt",
+		"@scratch/dir /out.txt",
+		"@scratch/a/../b.txt",
+		`@scratch/a\b.txt`,
+		"C:out.txt",
+	} {
+		if _, err := scratch.NormalizeDestination(bad); err == nil {
+			t.Errorf("NormalizeDestination(%q) succeeded, want rejection", bad)
+		}
+	}
+
+	normalized := func(raw string) scratch.Destination {
+		dest, err := scratch.NormalizeDestination(raw)
+		testutil.FailErr(t, "normalize "+raw, err)
+		return dest
+	}
+	want := normalized("reports/out.json")
+	if want.DisplayPath != "$scratch/reports/out.json" || want.RelPath != "reports/out.json" {
+		t.Fatalf("unexpected destination: %+v", want)
+	}
+	if got := normalized("@scratch/reports/out.json"); got != want {
+		t.Fatalf("equivalent destinations diverged: %+v and %+v", got, want)
+	}
+	if got := normalized("@scratch/reports/other.json"); got == want {
+		t.Fatalf("distinct destinations collided: %+v", got)
 	}
 }

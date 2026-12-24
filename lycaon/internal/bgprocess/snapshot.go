@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -223,6 +224,8 @@ type OutputSnapshot struct {
 	ExitObservation   *ExitObservation
 	ProgramStopCode   string
 	SaveAsResponse    string
+	ProgramResult     json.RawMessage
+	Sources           []string
 	Activity          *api.BackgroundProcessActivity
 	TerminationReason TerminationReason
 	Output            RawOutput
@@ -250,8 +253,11 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	awaiting := running && proc.personWaits > 0
 	observation, stopCode := proc.exitObservationLocked(), proc.programStopCode
 	var saveAsResponse string
+	var programResult json.RawMessage
+	var sources []string
 	if proc.programReceipt != nil {
-		saveAsResponse = proc.programReceipt.SaveAsResponse
+		receipt := proc.programReceipt
+		saveAsResponse, programResult, sources = receipt.SaveAsResponse, receipt.Result, receipt.Sources
 	}
 	activity := proc.settledActivityLocked()
 	var terminationReason TerminationReason
@@ -272,7 +278,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, SaveAsResponse: saveAsResponse, Activity: activity}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, SaveAsResponse: saveAsResponse, ProgramResult: programResult, Sources: sources, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.

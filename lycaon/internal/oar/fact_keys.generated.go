@@ -629,6 +629,7 @@ var (
 	KeyRuleUnitID                                 = NewFactKey[string]("paintedwolf.rule_unit_id", oarcore.TypeString)
 	KeySameCallRun                                = NewFactKey[int64]("same_call_run", oarcore.TypeInt)
 	KeySameCodeRejectRun                          = NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt)
+	KeySaveAsOperationRan                         = NewFactKey[bool]("paintedwolf.save_as_operation_ran", oarcore.TypeBool)
 	KeySavedOutputPaths                           = NewFactKey[[]string]("paintedwolf.saved_output_paths", oarcore.TypeListString)
 	KeyScanBaselineMissing                        = NewFactKey[bool]("paintedwolf.scan_baseline_missing", oarcore.TypeBool)
 	KeyScanID                                     = NewFactKey[string]("paintedwolf.scan_id", oarcore.TypeString)

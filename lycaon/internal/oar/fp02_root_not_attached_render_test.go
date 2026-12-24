@@ -55,7 +55,7 @@ func TestFP02RootNotAttachedPolicyBranchesOnAddressInCommand(t *testing.T) {
 		"path":                      "$web/src/main.go",
 		"root_label":                "web",
 		"root_status":               "removed",
-		"attached_folders":          []string{"@api (session folder)", "@scratch"},
+		"attached_folders":          []string{"@api (session folder)", "$scratch"},
 		"attached_folder_variables": []string{"$api (session folder)", "$scratch"},
 		"address_in_command":        true,
 	})

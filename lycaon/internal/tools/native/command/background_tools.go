@@ -43,20 +43,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", err
 	}
-	saveAs, hasSaveAs, err := tools.SaveAsArg(args)
-	if err != nil {
-		return "", err
-	}
-	if hasSaveAs {
-		effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, commandOutputToolName, saveAs)
-		if preErr != nil {
-			return "", preErr
-		}
-		if replayed != nil {
-			return tools.FormatReplayedSaveAs(replayed)
-		}
-		saveAs = effect.RelPath
-	}
+	saveAs := tctx.Execution.SaveAs
 	snapshot, err := t.Registry.Output.ReadCommandOutput(ctx, tctx.Identity.SessionID, handle, cursor)
 	if err != nil {
 		if errors.Is(err, bgprocess.ErrProcessNotFound) {
@@ -75,6 +62,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason, snapshot.SettledProcesses)
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
+	payload.ProgramResult = snapshot.ProgramResult
 	if strings.TrimSpace(snapshot.SaveAsResponse) != "" && json.Valid([]byte(snapshot.SaveAsResponse)) {
 		payload.SaveAsResult = json.RawMessage(snapshot.SaveAsResponse)
 	}
@@ -82,7 +70,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
-	if hasSaveAs {
+	if saveAs != "" {
 		origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: commandOutputToolName}
 		meta := commandOutputSaveAsMetadata(handle, cursor, payload)
 		facts := tools.SingleJSONExportFacts{
@@ -100,6 +88,11 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 		t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
 		snapshot.ExitObservation.Observe()
 		return resp, nil
+	}
+	if len(payload.Chunks) > 0 || !payload.Running {
+		// The job drops its oldest output, so a later read may not return this again.
+		kept, _ := literaljson.MarshalIndent(payload, "", "  ")
+		tctx.KeepResult(string(kept), append([]string{"command:" + handle}, snapshot.Sources...)...)
 	}
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
 	snapshot.ExitObservation.Observe()
@@ -249,9 +242,12 @@ func commandOutputOf(raw bgprocess.RawOutput, reason bgprocess.TerminationReason
 type commandOutputResult struct {
 	commandOutput
 	// ExecFailure is the run error the exit status does not carry.
-	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
-	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
-	SaveAsResult     json.RawMessage      `json:"save_as_result,omitempty"`
+	ExecFailure     *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
+	ProgramStopCode string               `json:"program_stop_code,omitempty"`
+	SaveAsResult    json.RawMessage      `json:"save_as_result,omitempty"`
+	// ProgramResult is the settled result of the job's program: its verdict,
+	// failed steps, changed files and output files.
+	ProgramResult    json.RawMessage      `json:"program_result,omitempty"`
 	SettledProcesses int                  `json:"settled_processes,omitempty"`
 	Network          []confine.EgressHost `json:"network,omitempty"`
 	confine.Report

@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_PARENT_NOT_DIRECTORY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: A parent component of the scratch export destination is not a directory.
-what: A path component before the final filename in @scratch is a regular file rather than a directory.
-cause: An existing file occupies the directory prefix of the requested save_as path.
-why: A file cannot contain child entries in @scratch.
-fix: If rejected before execution, choose a relative path under @scratch whose parent components are directories. If the operation already completed, use the preserved inline result without re-running it.
-instead: Use the preserved result if already run, or choose a path with directory parents
+message: 'Part of that path in $scratch is a file, not a folder.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Choose a path whose folders exist.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

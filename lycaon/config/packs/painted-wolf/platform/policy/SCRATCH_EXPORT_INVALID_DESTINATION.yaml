@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_INVALID_DESTINATION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: The requested save_as destination is invalid.
-what: The save_as path could not be normalized to a safe relative path inside @scratch.
-cause: The destination is empty, absolute, contains parent traversal, invalid characters, or an untrusted invocation identity.
-why: save_as only writes normalized relative paths inside the session's @scratch folder.
-fix: When rejected before execution, supply a simple relative filename such as report.json or subdir/output.txt inside @scratch. Do not re-run an already-completed operation.
-instead: Supply a normalized relative @scratch filename on pre-execution rejection
+message: '`save_as` needs a relative path to a new file inside $scratch, without `..`.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Use a path such as `report.json`, or `data/report.json` when `data` already exists in $scratch.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

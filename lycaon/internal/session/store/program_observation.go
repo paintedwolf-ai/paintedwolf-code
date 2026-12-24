@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
@@ -183,11 +184,9 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	return inserted, nil
 }
 
-// ExternalCustodyURLsForPaths returns external URLs associated with any of paths in sessionID.
-func (ev *sqlEvidence) ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error) {
-	if len(paths) == 0 {
-		return nil, nil
-	}
+// ExternalCustody reads the session's record of files that came from outside.
+// Each spelling of a path finds its own folder's record and no other's.
+func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.CustodyLookup, error) {
 	roots, err := sessionCitationRoots(ctx, ev.core.queries, sessionID, projectDir)
 	if err != nil {
 		return nil, err
@@ -196,15 +195,24 @@ func (ev *sqlEvidence) ExternalCustodyURLsForPaths(ctx context.Context, sessionI
 	if err != nil {
 		return nil, err
 	}
-	return evidence.ExternalCustodyURLs(metaLedger, custodyQueryKeys(roots, paths)), nil
+	return func(path string) []string {
+		return evidence.ExternalCustodyURLs(metaLedger, []string{evidence.CustodyKey(roots, path)})
+	}, nil
 }
 
-// custodyQueryKeys maps path tokens to the keys custody is indexed under, so
-// each spelling of a path finds its own folder's custody and no other's.
-func custodyQueryKeys(roots evidence.CitationRoots, paths []string) []string {
-	keys := make([]string, 0, len(paths))
-	for _, p := range paths {
-		keys = append(keys, evidence.CustodyKey(roots, p))
+// ExternalCustodyURLsForPaths returns the addresses that any of paths came from.
+func (ev *sqlEvidence) ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error) {
+	custody, err := ev.ExternalCustody(ctx, sessionID, projectDir)
+	if err != nil {
+		return nil, err
 	}
-	return keys
+	var urls []string
+	for _, path := range paths {
+		for _, url := range custody(path) {
+			if !slices.Contains(urls, url) {
+				urls = append(urls, url)
+			}
+		}
+	}
+	return urls, nil
 }

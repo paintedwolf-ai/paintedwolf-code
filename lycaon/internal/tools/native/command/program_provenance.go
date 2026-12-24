@@ -21,13 +21,14 @@ import (
 )
 
 type programCustodyReader interface {
-	ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error)
+	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.CustodyLookup, error)
 }
 
 type ProgramProvenance interface {
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
 	StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error
+	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	programCustodyReader
@@ -53,6 +54,8 @@ type opProvenanceTracker struct {
 	// networkURLs are destinations an external process of the op reached;
 	// what it read from them may be in any stream it wrote.
 	networkURLs []string
+	// writtenPaths are files the op itself wrote from whatever it read.
+	writtenPaths []string
 }
 
 type opTrackerContextKey struct{}
@@ -193,6 +196,14 @@ func (r *programRun) observeContentFlow(ctx context.Context, tracker *opProvenan
 	if r == nil || tracker == nil {
 		return
 	}
+	if flow.Source == "" {
+		tracker.mu.Lock()
+		for _, file := range flow.Files {
+			tracker.writtenPaths = appendUniqueProvenanceStrings(tracker.writtenPaths, r.normalizeProvenancePath("", file))
+		}
+		tracker.mu.Unlock()
+		return
+	}
 	source := r.normalizeProvenancePath("", flow.Source)
 	if source == "" {
 		return
@@ -269,6 +280,7 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	exchanges := append([]evidence.ExchangeProvenance(nil), tracker.exchanges...)
 	readPaths := append([]string(nil), tracker.readPaths...)
 	networkURLs := append([]string(nil), tracker.networkURLs...)
+	writtenPaths := append([]string(nil), tracker.writtenPaths...)
 	tracker.mu.Unlock()
 
 	var opExternalURLs []string
@@ -311,6 +323,16 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		streamURLs = urls
 	}
 	streamURLs = appendUniqueProvenanceStrings(streamURLs, networkURLs...)
+	if len(writtenPaths) > 0 {
+		// What went into these files is not known, so they get every source the op had.
+		sources := appendUniqueProvenanceStrings(slices.Clone(streamURLs), opExternalURLs...)
+		sources = appendUniqueProvenanceStrings(sources, r.pipedExternalURLs()...)
+		for _, path := range writtenPaths {
+			if len(sources) > 0 {
+				r.addCustodyFile(path, sources)
+			}
+		}
+	}
 	if len(streamURLs) > 0 {
 		if outWrote {
 			r.routeExternalStream(outClass, streamURLs)
@@ -429,6 +451,20 @@ func (r *programRun) clearCustodyFile(normPath string) {
 	r.provenance.clearedFiles[normPath] = true
 }
 
+// replaceCustodyFile gives a file the origin of its new content alone.
+func (r *programRun) replaceCustodyFile(normPath string, urls []string) {
+	r.clearCustodyFile(normPath)
+	if normPath == "" || len(urls) == 0 {
+		return
+	}
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if r.provenance.custodyFiles == nil {
+		r.provenance.custodyFiles = make(map[string][]string)
+	}
+	r.provenance.custodyFiles[normPath] = slices.Clone(urls)
+}
+
 func (r *programRun) recordCustodyError(err error) {
 	r.provenance.mu.Lock()
 	defer r.provenance.mu.Unlock()
@@ -474,7 +510,7 @@ func (run *programRun) programHTTPProvenance(ctx context.Context, store ProgramP
 	}
 	var clearedCandidates []string
 	for p, cleared := range run.provenance.clearedFiles {
-		if cleared && p != "" {
+		if cleared && p != "" && len(run.provenance.custodyFiles[p]) == 0 {
 			clearedCandidates = append(clearedCandidates, p)
 		}
 	}
@@ -482,21 +518,15 @@ func (run *programRun) programHTTPProvenance(ctx context.Context, store ProgramP
 	run.provenance.mu.Unlock()
 
 	commitCtx := context.WithoutCancel(ctx)
-	projDir := run.projectDir()
 	var clearedPaths []string
-	for _, path := range clearedCandidates {
-		sessions := []string{run.tc.Identity.SessionID}
-		if chatID := run.tc.ChatSessionID(); chatID != "" && chatID != run.tc.Identity.SessionID {
-			sessions = append(sessions, chatID)
+	if len(clearedCandidates) > 0 {
+		stored, err := run.storedCustodyFrom(commitCtx, store)
+		if err != nil {
+			return evidence.ProgramHTTPProvenance{}, err
 		}
-		for _, sessionID := range sessions {
-			existing, err := store.ExternalCustodyURLsForPaths(commitCtx, sessionID, projDir, []string{path})
-			if err != nil {
-				return evidence.ProgramHTTPProvenance{}, err
-			}
-			if len(existing) > 0 {
+		for _, path := range clearedCandidates {
+			if len(stored(path)) > 0 {
 				clearedPaths = append(clearedPaths, path)
-				break
 			}
 		}
 	}

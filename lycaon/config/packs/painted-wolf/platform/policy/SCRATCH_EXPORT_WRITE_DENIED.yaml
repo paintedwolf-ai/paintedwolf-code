@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_WRITE_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: Scratch export write authority was denied.
-what: The current session mode, worker scope, or write policy does not permit writing to @scratch.
-cause: The caller is in Ask mode, read-only worker posture, or lacks scratch write authority for this destination.
-why: save_as respects the same effective write posture and worker restrictions as other scratch writes.
-fix: Use any preserved inline result without re-running a consuming or side-effecting operation. Omit save_as for read-only inline inspection.
-instead: Omit save_as in read-only posture
+message: 'This session may not write to $scratch.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Call the tool without `save_as`.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

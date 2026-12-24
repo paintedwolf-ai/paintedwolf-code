@@ -92,20 +92,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 	if err := reg.Register("web_search", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		query, _ := args["query"].(string)
 		limit := intArg(args, "limit")
-		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
-		if saveErr != nil {
-			return "", saveErr
-		}
-		if hasSaveAs {
-			effect, replayed, err := tools.PreflightSaveAs(ctx, tctx, SearchToolName, saveAs)
-			if err != nil {
-				return "", err
-			}
-			if replayed != nil {
-				return tools.FormatReplayedSaveAs(replayed)
-			}
-			saveAs = effect.RelPath
-		}
+		saveAs := tctx.Execution.SaveAs
 		rawPeriod, _ := args["period"].(string)
 		period, err := ParsePeriod(rawPeriod)
 		if err != nil {
@@ -151,14 +138,8 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			SessionID:  tctx.Identity.SessionID,
 		})
 		result.Rerank = rerankLedger.Receipt()
-		if host, denied := egressgate.Denied(ctx); denied {
-			return "", hostDeniedReject(host)
-		}
-		if fault, ok := SecretScreenFaulted(ctx); ok {
-			return "", secretScreenFaultReject(fault)
-		}
-		if denied, ok := SecretScreenDenied(ctx); ok {
-			return "", secretScreenRejectFromErr(denied)
+		if err := refusedRequest(ctx); err != nil {
+			return "", err
 		}
 		if !result.OK && len(result.ProvidersSkipped) > 0 {
 			statuses := make([]string, 0, len(result.ProvidersSkipped))
@@ -206,7 +187,9 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WebSearchDuplicateQuery, map[string]any{"tool": SearchToolName}, nil)
 			}
 		}
-		if hasSaveAs {
+		// The provider's own words come from outside even when it found no page.
+		tctx.KeepResult(string(out), append([]string{SearchToolName}, hitURLs...)...)
+		if saveAs != "" {
 			return publishSearch(ctx, tctx, saveAs, string(out), query, period, result, hitURLs)
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil

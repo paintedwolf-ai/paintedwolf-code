@@ -90,9 +90,9 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		tc.Host.AuthorizeScratchWrite = func(context.Context, scratch.Destination) error { return nil }
 	}
 
-	// 1. Preflight traversal refusal rejects BEFORE executing verify (0 persistent execution records).
+	// 1. Preflight traversal refusal rejects before executing verify (0 persistent execution records).
 	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
-	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "../escape.json"}, tool.Run)
+	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "../escape.json"}, tools.WithSaveAs("verify", tool.Run))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ScratchExportInvalidDestination {
 		t.Fatalf("traversal err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
@@ -104,7 +104,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	// 2. Single synchronous verify run exports JSON to scratch while preserving
 	// out.SourceRun execution receipt and conservative CustodyMixed (opaque subprocess).
 	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
-	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
+	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify save_as", err)
 	if capturedInvID == "" {
 		t.Fatalf("expected programtest to mint a host tc.Invocation.ID")
@@ -121,7 +121,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		Saved   scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal verify saved envelope", json.Unmarshal([]byte(raw), &env))
-	if env.Tool != "verify" || env.Saved.Path != "@scratch/verify.json" || !env.Saved.Complete {
+	if env.Tool != "verify" || env.Saved.Path != "$scratch/verify.json" || !env.Saved.Complete {
 		t.Fatalf("unexpected verify saved envelope: %+v", env)
 	}
 	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "verify.json"))
@@ -129,17 +129,17 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	if !strings.Contains(string(savedBytes), "verify-ok") {
 		t.Fatalf("saved verify.json missing stdout: %s", string(savedBytes))
 	}
-	assess, err := svc.Inspect(hostMetaDir, scratchDir, f.Session, "verify.json", true)
+	assess, err := svc.Inspect(hostMetaDir, scratchDir, f.Session, "verify.json")
 	testutil.FailErr(t, "inspect verify.json custody", err)
 	if !assess.Found || assess.Custody != scratchexport.CustodyMixed || !assess.ExternalUntrusted || assess.ExactMappingValid {
 		t.Fatalf("verify.json must bind conservative CustodyMixed + ExternalUntrusted + ExactMappingValid=false: %+v", assess)
 	}
 
 	// 3. Same-occurrence replay after removing verify.json returns the recorded
-	// bounded response WITHOUT re-executing verify (persistent count stays 1!) or recreating the file!
+	// bounded response without re-executing verify (persistent count stays 1) or recreating the file.
 	testutil.FailErr(t, "remove verify.json", os.Remove(filepath.Join(scratchDir, "verify.json")))
 	replayInvID = capturedInvID
-	replayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
+	replayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify save_as replay", err)
 	if replayed != raw {
 		t.Fatalf("replayed verify response differed:\ngot:  %s\nwant: %s", replayed, raw)
@@ -152,12 +152,12 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	}
 
 	// 4. Late publication failure (tiny ceiling) preserves the original verify
-	// outcome with safe non-rerunning export_error (no raw host paths!) AND keeps
+	// outcome with safe non-rerunning export_error (no raw host paths) and keeps
 	// out.SourceRun intact; replaying that occurrence returns the recorded bounded
-	// response without re-executing verify (persistent count increments only once!).
+	// response without re-executing verify (persistent count increments only once).
 	execBeforeLate := countExecutions()
 	replayInvID, curMaxSpill, curOut = "", 16, &tools.ToolInvocationOut{}
-	lateRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
+	lateRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify late publication failure must preserve original outcome", err)
 	if !strings.Contains(lateRaw, "verify-ok") || !strings.Contains(lateRaw, `"export_error"`) {
 		t.Fatalf("late publication failure lost original verify result or export_error: %s", lateRaw)
@@ -171,11 +171,10 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 			Path               string `json:"path"`
 			OperationCompleted bool   `json:"operation_completed"`
 			RerunOperation     bool   `json:"rerun_operation"`
-			ExportAction       string `json:"export_action"`
 		} `json:"export_error"`
 	}
 	testutil.FailErr(t, "unmarshal verify late failure", json.Unmarshal([]byte(lateRaw), &lateVerifyEnv))
-	if !lateVerifyEnv.ExportError.OperationCompleted || lateVerifyEnv.ExportError.RerunOperation || lateVerifyEnv.ExportError.Path != "@scratch/verify-late.json" {
+	if !lateVerifyEnv.ExportError.OperationCompleted || lateVerifyEnv.ExportError.RerunOperation || lateVerifyEnv.ExportError.Path != "$scratch/verify-late.json" {
 		t.Fatalf("unexpected verify late export_error: %+v", lateVerifyEnv.ExportError)
 	}
 	if curOut.SourceRun == nil || curOut.SourceRun.Verdict != api.SourceVerdictPassed {
@@ -185,9 +184,9 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		t.Fatalf("late failure run recorded %d executions, want %d", n, execBeforeLate+1)
 	}
 	// Replay of the late-failed occurrence returns the recorded bounded outcome
-	// without re-executing verify!
+	// without re-executing verify.
 	replayInvID = capturedInvID
-	lateReplayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
+	lateReplayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify late failure replay", err)
 	if lateReplayed != lateRaw {
 		t.Fatalf("replayed late failure differed:\ngot:  %s\nwant: %s", lateReplayed, lateRaw)
@@ -196,9 +195,9 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		t.Fatalf("replay of late-failed verify re-executed producer: count=%d want %d", n, execBeforeLate+1)
 	}
 
-	// 5. Background verify response with NO durable pending-verify settlement owner
+	// 5. Background verify response with no durable pending-verify settlement owner
 	// (program_attend returns State:"running" without continuing/parking a pending
-	// verify binding) must NEVER be published as completed save_as success OR an
+	// verify binding) must never be published as completed save_as success OR an
 	// orphaned save_as_pending promise: it must fail explicitly with export_error
 	// and write no scratch file.
 	bgTool := &native.VerifyTool{
@@ -206,7 +205,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		DeclaredCommand: func(string) string { return "sleep 5 &" },
 	}
 	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
-	bgRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-bg.json"}, bgTool.Run)
+	bgRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-bg.json"}, tools.WithSaveAs("verify", bgTool.Run))
 	testutil.FailErr(t, "background verify save_as", err)
 	var bgEnv struct {
 		ProgramID     string `json:"program_id"`
@@ -240,7 +239,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 func TestUnsettledVerifyLifecycleDistinguishesHandlesAndSettledState(t *testing.T) {
 	t.Parallel()
 
-	// 1. RunningProgramResult top-level handle is retained AHEAD of ProgramID.
+	// 1. RunningProgramResult top-level handle is retained ahead of ProgramID.
 	rawRunning := `{"program_id":"prog-99","state":"running","handle":"job-handle-42"}`
 	unsettled, handle := native.UnsettledVerifyLifecycle(rawRunning, tools.ToolContext{
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
@@ -251,7 +250,7 @@ func TestUnsettledVerifyLifecycleDistinguishesHandlesAndSettledState(t *testing.
 		t.Fatalf("RunningProgramResult: got unsettled=%v handle=%q, want true job-handle-42", unsettled, handle)
 	}
 
-	// 2. Authoritative Completion.ResultHandle wins even when raw payload is NOT valid ProgramOutcome JSON!
+	// 2. Authoritative Completion.ResultHandle wins even when raw payload is not valid ProgramOutcome JSON.
 	unsettled, handle = native.UnsettledVerifyLifecycle(`not-json`, tools.ToolContext{
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
 			Completion:     &api.ToolCompletion{Operation: "verify", State: "parked", ResultHandle: "res-handle-77", ResourceID: "res-id-1"},
@@ -273,7 +272,7 @@ func TestUnsettledVerifyLifecycleDistinguishesHandlesAndSettledState(t *testing.
 	}
 
 	// 4. Fully settled verify with Process.Handle still populated (Running==false)
-	// MUST NOT remain pending indefinitely!
+	// must not remain pending indefinitely.
 	rawSettled := `{"program_id":"prog-55","state":"completed","outcome":"passed","status":0}`
 	unsettled, handle = native.UnsettledVerifyLifecycle(rawSettled, tools.ToolContext{
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
@@ -384,7 +383,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 				}
 				return nil
 			}
-			return verifyTool.Run(runCtx, callArgs, tc)
+			return tools.WithSaveAs("verify", verifyTool.Run)(runCtx, callArgs, tc)
 		})
 		return out, capturedInvID, err
 	}
@@ -393,9 +392,9 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 
 	// 1. Normal VerifyTool.Run parks past ParkThreshold, persists genuinely
-	// authorized pending metadata BEFORE relinquishing control (WITHOUT duplicating
-	// raw verify command/args!), publishes ONCE on settleParked, and preserves
-	// the exact first bounded response across duplicate ReceiptResult and restart!
+	// authorized pending metadata before relinquishing control (without duplicating
+	// raw verify command/args), publishes once on settleParked, and preserves
+	// the exact first bounded response across duplicate ReceiptResult and restart.
 	const cmdSentinel = "VERIFY_SECRET_SENTINEL_9981"
 	parkedRaw, invID1, err := invokeVerify(map[string]any{
 		"command":        "sleep 0.2 && echo " + cmdSentinel,
@@ -411,7 +410,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 	var parkedDoc command.ParkedProgramResult
 	testutil.FailErr(t, "unmarshal parked verify", json.Unmarshal([]byte(parkedRaw), &parkedDoc))
-	// Verify pending-verify metadata does NOT duplicate raw verify commands/arguments!
+	// Verify pending-verify metadata does not duplicate raw verify commands/arguments.
 	pendingMetaRaw, err := os.ReadFile(filepath.Join(metaDir, "pending-verify", parkedDoc.ProgramID+".json"))
 	testutil.FailErr(t, "read pending-verify metadata", err)
 	if strings.Contains(string(pendingMetaRaw), cmdSentinel) {
@@ -422,7 +421,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatal("expected ProgramParking lease for parked verify")
 	}
 	settled1 := testutil.Receive(t, "parked verify settles", lease1.settled)
-	if !strings.Contains(settled1, `"@scratch/verify-parked.json"`) || !strings.Contains(settled1, `"complete":true`) {
+	if !strings.Contains(settled1, `"$scratch/verify-parked.json"`) || !strings.Contains(settled1, `"complete":true`) {
 		t.Fatalf("parked verify settlement missing saved receipt: %s", settled1)
 	}
 	savedRaw, err := os.ReadFile(filepath.Join(scratchDir, "verify-parked.json"))
@@ -430,14 +429,14 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	if !strings.Contains(string(savedRaw), cmdSentinel) {
 		t.Fatalf("verify-parked.json missing command output: %s", string(savedRaw))
 	}
-	assess1, err := svc.Inspect(metaDir, scratchDir, f.Session, "verify-parked.json", true)
+	assess1, err := svc.Inspect(metaDir, scratchDir, f.Session, "verify-parked.json")
 	testutil.FailErr(t, "Inspect verify-parked.json", err)
 	if !assess1.Found || !assess1.ExternalUntrusted || assess1.ExactMappingValid {
 		t.Fatalf("unexpected verify custody: %+v", assess1)
 	}
 
 	// Duplicate ReceiptResult calls against the genuinely persisted pending record
-	// MUST return the exact first bounded response (NOT a bare program result!).
+	// must return the exact first bounded response (not a bare program result).
 	receiptOut1, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
 	testutil.FailErr(t, "ReceiptResult 1 on parked verify", err)
 	receiptOut2, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
@@ -446,12 +445,12 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("duplicate ReceiptResult lost first bounded response:\nsettled: %s\nrec1:    %s\nrec2:    %s", settled1, receiptOut1, receiptOut2)
 	}
 
-	// Revoked/read-only authority at restart fails closed without exposing raw host paths!
+	// Losing write permission later does not undo a save, so the reply stays.
 	authAllowed.Store(false)
 	revokedOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
 	testutil.FailErr(t, "ReceiptResult with revoked authority", err)
-	if !strings.Contains(revokedOut, `"SCRATCH_EXPORT_WRITE_DENIED"`) || strings.Contains(revokedOut, scratchDir) || strings.Contains(revokedOut, metaDir) {
-		t.Fatalf("revoked authority must fail closed without leaking host paths: %s", revokedOut)
+	if revokedOut != settled1 {
+		t.Fatalf("a saved check is reported differently once writing is refused: %s", revokedOut)
 	}
 	authAllowed.Store(true)
 
@@ -464,8 +463,8 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 
 	// 2. Late publication failure on parked verify settlement surfaces visibly
-	// alongside the completed operation outcome AND stays preserved across
-	// duplicate ReceiptResult calls!
+	// alongside the completed operation outcome and stays preserved across
+	// duplicate ReceiptResult calls.
 	parkedRaw2, _, err := invokeVerify(map[string]any{
 		"command":        "sleep 0.25 && echo verify-late-collision",
 		"save_as":        "verify-collision.json",
@@ -477,7 +476,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 	var parkedDoc2 command.ParkedProgramResult
 	testutil.FailErr(t, "unmarshal parked collision", json.Unmarshal([]byte(parkedRaw2), &parkedDoc2))
-	// Create collision AFTER verify parked, BEFORE it completes!
+	// Create collision after verify parked, before it completes.
 	testutil.FailErr(t, "seed late collision", os.WriteFile(filepath.Join(scratchDir, "verify-collision.json"), []byte("preexisting"), 0o600))
 	lease2 := parking.lastLease()
 	settled2 := testutil.Receive(t, "parked verify with late collision settles", lease2.settled)
@@ -492,7 +491,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	if string(stillThere) != "preexisting" {
 		t.Fatalf("late collision clobbered pre-existing file: %q", string(stillThere))
 	}
-	// Duplicate ReceiptResult preserves the exact late export_error response!
+	// Duplicate ReceiptResult preserves the exact late export_error response.
 	dupCollisionOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc2.ProgramID)
 	testutil.FailErr(t, "duplicate ReceiptResult after late collision", err)
 	if dupCollisionOut != settled2 {
@@ -500,7 +499,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 
 	// 3. Different valid destination with the same session/program/invocation IDs
-	// in the persisted pending record MUST fail closed against invocation_receipts.args_digest!
+	// in the persisted pending record must fail closed against invocation_receipts.args_digest.
 	tamperedDestPath := filepath.Join(metaDir, "pending-verify", parkedDoc.ProgramID+".json")
 	tamperedDestRaw, err := json.Marshal(map[string]any{
 		"session_id":    f.Session,
@@ -521,7 +520,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("different valid destination with same IDs must fail closed: %s", diffDestOut)
 	}
 
-	// 4. Mismatched occurrence identity in persisted pending record fails closed!
+	// 4. Mismatched occurrence identity in persisted pending record fails closed.
 	tamperedRaw, err := json.Marshal(map[string]any{
 		"session_id":    f.Session,
 		"invocation_id": "wrong-occurrence-id",
@@ -536,8 +535,8 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("mismatched occurrence must fail closed: %s", mismatchOut)
 	}
 
-	// 5. Previously denied settlement CANNOT become a later successful write
-	// even if write policy is subsequently re-enabled!
+	// 5. Previously denied settlement cannot become a later successful write
+	// even if write policy is subsequently re-enabled.
 	parkedDeniedRaw, _, err := invokeVerify(map[string]any{
 		"command":        "sleep 0.2 && echo verify-denied-terminal",
 		"save_as":        "verify-denied-terminal.json",
@@ -552,7 +551,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	if !strings.Contains(settledDenied, `"SCRATCH_EXPORT_WRITE_DENIED"`) {
 		t.Fatalf("expected SCRATCH_EXPORT_WRITE_DENIED on revoked settlement: %s", settledDenied)
 	}
-	// Now re-enable policy: ReceiptResult MUST replay the recorded denial and MUST NOT write!
+	// Now re-enable policy: ReceiptResult must replay the recorded denial and must not write.
 	authAllowed.Store(true)
 	replayedDenied, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDeniedDoc.ProgramID)
 	testutil.FailErr(t, "ReceiptResult after policy re-enabled", err)
@@ -563,9 +562,9 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("denied settlement wrote scratch file after policy change: %v", statErr)
 	}
 
-	// 6. Interrupted persistence of pending record BEFORE relinquishing control:
+	// 6. Interrupted persistence of pending record before relinquishing control:
 	// reports actual parked state + export_error with operation_completed=false,
-	// NO save_as_pending promise, and NO raw host paths!
+	// no save_as_pending promise, and no raw host paths.
 	// Place a regular file at <metaDir>/pending-verify so PreflightSaveAs succeeds
 	// while persistPendingVerifySaveAs fails when creating pending-verify/<id>.json.
 	blockedMeta := t.TempDir()
@@ -767,7 +766,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 
 	// Seed a real verify invocation receipt, then persist a pending verify
-	// binding with a SMALL configured spill ceiling (128 bytes) and settle via
+	// binding with a small configured spill ceiling (128 bytes) and settle via
 	// SettleByProgramID (simulating restart with no in-memory state).
 	args := map[string]any{"command": "echo big-verify-output", "save_as": "verify-small-cap.json"}
 	rec := beginVerifyReceipt("asst-small-cap", "call-small-cap", args)
@@ -796,9 +795,9 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 
 	// Settle across restart with an oversized whole verify envelope (> 128 bytes):
-	// must refuse atomically with SCRATCH_EXPORT_RECORD_TOO_LARGE without publishing any scratch file!
+	// must refuse atomically with SCRATCH_EXPORT_RECORD_TOO_LARGE without publishing any scratch file.
 	oversizedSettled := `{"program_id":"prog-small-cap","state":"completed","status":0,"stdout":"` + strings.Repeat("v", 256) + `","truncated":false}`
-	settledOut := coord.SettleByProgramID(ctx, f.Session, "prog-small-cap", rec.ID, oversizedSettled)
+	settledOut := coord.SettleByProgramID(ctx, f.Session, "prog-small-cap", rec.ID, command.ReadSettledCheck(oversizedSettled))
 	if !strings.Contains(settledOut, `"export_error"`) || !strings.Contains(settledOut, `"SCRATCH_EXPORT_RECORD_TOO_LARGE"`) || !strings.Contains(settledOut, `"operation_completed":true`) {
 		t.Fatalf("oversized verify envelope across restart did not fail atomically with SCRATCH_EXPORT_RECORD_TOO_LARGE: %s", settledOut)
 	}
@@ -807,7 +806,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 
 	// Normal ceiling complete envelope across restart: verify complete=true on
-	// BOTH initial settlement AND replay (789).
+	// both initial settlement and replay.
 	argsOK := map[string]any{"command": "echo ok-verify-output", "save_as": "verify-complete-cap.json"}
 	recOK := beginVerifyReceipt("asst-complete-cap", "call-complete-cap", argsOK)
 	testutil.FailErr(t, "PersistPending normal ceiling", coord.PersistPending(ctx, scratchexport.PersistPendingRequest{
@@ -820,8 +819,8 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 		SpillCeiling: 1 << 20,
 	}))
 	completeSettled := `{"program_id":"prog-complete-cap","state":"completed","status":0,"stdout":"ok-verify-output\n","truncated":false}`
-	firstOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, completeSettled)
-	replayOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, completeSettled)
+	firstOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, command.ReadSettledCheck(completeSettled))
+	replayOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, command.ReadSettledCheck(completeSettled))
 	var firstEnv, replayEnv struct {
 		Saved *struct {
 			Path     string `json:"path"`
@@ -830,7 +829,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 	testutil.FailErr(t, "decode first settled envelope", json.Unmarshal([]byte(firstOut), &firstEnv))
 	testutil.FailErr(t, "decode replay settled envelope", json.Unmarshal([]byte(replayOut), &replayEnv))
-	if firstEnv.Saved == nil || !firstEnv.Saved.Complete || firstEnv.Saved.Path != "@scratch/verify-complete-cap.json" {
+	if firstEnv.Saved == nil || !firstEnv.Saved.Complete || firstEnv.Saved.Path != "$scratch/verify-complete-cap.json" {
 		t.Fatalf("initial complete verify settlement did not report complete=true: %s", firstOut)
 	}
 	if replayEnv.Saved == nil || !replayEnv.Saved.Complete || replayOut != firstOut {
@@ -865,7 +864,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 		scratchDir := t.TempDir()
 		metaDir := t.TempDir()
 		blockerPath := filepath.Join(metaDir, "pending-verify")
-		// Block pending-verify before the first parkProgram attempt in BOTH cases
+		// Block pending-verify before the first parkProgram attempt in both cases
 		// so the first persistPendingVerify fails; in the fallback-settle case,
 		// onPark unblocks it right before returning ErrParkUnavailable so
 		// continueProgram's fallback persistence succeeds and settles once.
@@ -963,7 +962,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 			}
 		}
 
-		// Release program and await actual background job settlement BEFORE checking
+		// Release program and await actual background job settlement before checking
 		// publication state on disk.
 		releaseProgram()
 		_, _, waitErr := f.Runtime.Supervisor.Background.Lifecycle.Wait(ctx, f.Session, running.Handle)
@@ -1002,7 +1001,7 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 		}
 	}
 
-	// Known unsettled AND unknown non-empty states MUST fail closed as unsettled
+	// Known unsettled and unknown non-empty states must fail closed as unsettled
 	// so an unknown in-flight state is never published as complete.
 	for _, state := range []string{"parked", "held", "running", "background", "pending", "awaiting_approval", "future_inflight"} {
 		raw := `{"program_id":"p2","state":"` + state + `"}`
@@ -1012,7 +1011,7 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 		}
 	}
 
-	// Terminal parent with surviving BackgroundJobs MUST NOT remain unsettled
+	// Terminal parent with surviving BackgroundJobs must not remain unsettled
 	// (no durable pending-verify owner exists for a terminal parent).
 	for _, terminal := range api.CommandProgramStateTerminalValues() {
 		raw := `{"program_id":"p3","state":"` + string(terminal) + `","background_jobs":[{"handle":"bg-surviving-1"}]}`

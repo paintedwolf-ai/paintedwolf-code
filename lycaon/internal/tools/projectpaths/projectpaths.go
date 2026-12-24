@@ -459,11 +459,7 @@ func commandCwdInScratch(ctx context.Context, tctx tools.ToolContext, cwdArg str
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
-	display = "$" + projectroot.VirtualScratchLabel
-	if res.ScopeRel != "" {
-		display += "/" + res.ScopeRel
-	}
-	return res.Abs, display, nil
+	return res.Abs, res.DisplayPath, nil
 }
 
 // resolveSessionArea answers virtual and absolute names under the current
@@ -495,11 +491,12 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		return Resolved{}, false, err
 	}
 	scopeRel = filepath.ToSlash(scopeRel)
-	display := "@" + area
 	if scopeRel == "." {
 		scopeRel = ""
-	} else {
-		display += "/" + scopeRel
+	}
+	display := projectroot.ScratchAddress(scopeRel)
+	if area == projectroot.VirtualOutputLabel {
+		display = "@" + strings.TrimSuffix(area+"/"+scopeRel, "/")
 	}
 	if b != nil {
 		if op == sandbox.PathOpRead {

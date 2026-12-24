@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -406,7 +407,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 	scratchOnly := tc.Files.ResolveProtectedAttachment != nil && len(tc.Source.Roots) == 0 &&
 		tc.Source.WorkerBranchRoot == "" && tc.Host.SessionScratchDir != ""
 	if scratchOnly && cwd == "" {
-		cwd = "@scratch"
+		cwd = projectroot.ScratchAddress("")
 	}
 	paths, err := projectpaths.NewProgramPaths(ctx, r.Boundary, tc, cwd)
 	if err != nil {

@@ -195,7 +195,7 @@ func (f changedFiles) share(total, present int) int {
 // Stream windows are refitted whether or not there are changed files, since
 // JSON escaping alone can push the receipt over budget.
 func fitReceipt(ctx context.Context, run *programRun, staged screenedProgramOutputs, assembled ProgramOutcome, files changedFiles, facts receiptFacts) (ProgramOutcome, error) {
-	budget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
+	budget := run.outputBudget()
 	out := assembled
 	facts.reserveVerification(&out)
 	out.BackgroundJobs = facts.backgroundJobs

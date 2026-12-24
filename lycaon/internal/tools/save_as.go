@@ -13,8 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// SaveAsArg extracts the optional save_as string argument. A missing property
-// returns ("", false, nil) with zero behavioral effect.
+// SaveAsArg reads the optional save_as argument.
 func SaveAsArg(args map[string]any) (string, bool, error) {
 	if args == nil {
 		return "", false, nil
@@ -25,21 +24,14 @@ func SaveAsArg(args map[string]any) (string, bool, error) {
 	}
 	s, ok := raw.(string)
 	if !ok || strings.TrimSpace(s) == "" {
-		return "", true, &toolrejection.ToolReject{
-			Code: policycode.ToolArgsInvalid,
-			Data: map[string]any{
-				"field":  scratchexport.SaveAsArgName,
-				"reason": "save_as must be a non-empty relative path inside @scratch",
-			},
-		}
+		return "", true, MapSaveAsReject(s, fmt.Errorf("%w: save_as is not a non-empty string", scratchexport.ErrInvalidDestination))
 	}
 	return s, true, nil
 }
 
-// TrustedSaveAsInvocationID derives a non-reusable host occurrence ID for
-// save_as intents and replay. It uses the established host-minted
-// tc.Invocation.ID where available, or a trusted (MessageID, ToolCallID) pair;
-// it NEVER falls back to SessionID or a bare model-supplied ToolCallID alone.
+// TrustedSaveAsInvocationID identifies the call to its export records by the
+// host-minted invocation, or by message and tool call together. A tool call ID
+// alone is model-supplied and can repeat.
 func TrustedSaveAsInvocationID(tc ToolContext) (string, error) {
 	if inv := strings.TrimSpace(tc.Invocation.ID); inv != "" {
 		return inv, nil
@@ -52,36 +44,57 @@ func TrustedSaveAsInvocationID(tc ToolContext) (string, error) {
 	return "", fmt.Errorf("%w: trusted invocation identity (invocation.id or message_id+tool_call_id) is required", scratchexport.ErrInvalidDestination)
 }
 
-// PreflightSaveAs validates scratch availability, offered-schema currency
-// (rejecting stale offers), read-only/Ask posture, explicit scratch write
-// authority, trusted invocation identity, same-occurrence durable replay, and
-// the live rooted destination BEFORE invoking any consuming/effectful tool.
-// If the exact (session, invocation) occurrence already settled, it returns
-// the recorded ExportOutcome (preserving full bounded response, continuation,
-// metadata, warnings, and post-consumption export failures) without repeating
-// the producer or recreating a deleted working copy.
-func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratch.DestinationEffect, *scratchexport.ExportOutcome, error) {
+// WithSaveAs takes the first steps of save_as for the tool name: it refuses a
+// destination that cannot be written and answers a call that already exported
+// from its record. next runs only for a call that still has work to do, and
+// finds the destination in tc.Execution.SaveAs.
+func WithSaveAs(name string, next ToolHandler) ToolHandler {
+	return func(ctx context.Context, args map[string]any, tc ToolContext) (string, error) {
+		raw, asked, err := SaveAsArg(args)
+		if err != nil {
+			return "", err
+		}
+		tc.Execution.SaveAs = ""
+		if asked {
+			dest, recorded, err := PreflightSaveAs(ctx, tc, name, raw)
+			if err != nil {
+				return "", err
+			}
+			if recorded != nil {
+				return FormatReplayedSaveAs(recorded)
+			}
+			tc.Execution.SaveAs = dest.RelPath
+		}
+		return next(ctx, args, tc)
+	}
+}
+
+// PreflightSaveAs checks a save_as request before its tool runs. A call that
+// already exported returns its recorded outcome, and its tool must not run again.
+func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratch.Destination, *scratchexport.ExportOutcome, error) {
+	refuse := func(err error) (scratch.Destination, *scratchexport.ExportOutcome, error) {
+		return scratch.Destination{}, nil, MapSaveAsReject(rawDest, err)
+	}
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
-		return scratch.DestinationEffect{}, nil, &toolrejection.ToolReject{
+		return refuse(&toolrejection.ToolReject{
 			Code:         policycode.SessionScratchUnavailable,
 			BeforeEffect: true,
 			Data:         map[string]any{"path": scratchexport.SafeScratchDestDisplay(rawDest)},
-		}
+		})
 	}
 	if tc.Source.AskMode || tc.Source.ReadOnly {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: read-only or Ask posture forbids save_as", scratchexport.ErrWriteNotAuthorized))
+		return refuse(fmt.Errorf("%w: read-only or Ask posture forbids save_as", scratchexport.ErrWriteNotAuthorized))
 	}
-	// Reject stale or unoffered save_as when the turn's offered schema is frozen.
 	if toolName != "" && len(tc.Turn.TurnOfferedToolSchemas) > 0 {
 		if !offeredSchemaAllowsSaveAs(tc.Turn.TurnOfferedToolSchemas[toolName]) {
-			return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
+			return refuse(fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
 		}
 	}
 	invID, err := TrustedSaveAsInvocationID(tc)
 	if err != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
+		return refuse(err)
 	}
-	dest, replayedOutcome, replayed, replayErr := tc.Host.ScratchExport.LookupReplay(
+	dest, recorded, replayed, err := tc.Host.ScratchExport.LookupReplay(
 		ctx,
 		tc.Identity.SessionID,
 		invID,
@@ -90,22 +103,11 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 		rawDest,
 		tc.Host.AuthorizeScratchWrite,
 	)
-	if replayErr != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, replayErr)
+	if err != nil {
+		return refuse(err)
 	}
 	if replayed {
-		effect, effErr := scratch.BuildDestinationEffect(toolName, dest.RelPath)
-		if effErr != nil {
-			return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, effErr)
-		}
-		if tc.Effects.Out != nil {
-			tc.Effects.Out.mu.Lock()
-			copied := effect
-			tc.Effects.Out.SaveAsEffect = &copied
-			tc.Effects.Out.mu.Unlock()
-		}
-		out := replayedOutcome
-		return effect, &out, nil
+		return dest, &recorded, nil
 	}
 	dest, err = tc.Host.ScratchExport.Preflight(
 		ctx,
@@ -115,25 +117,12 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 		tc.Host.AuthorizeScratchWrite,
 	)
 	if err != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
+		return refuse(err)
 	}
-	effect, err := scratch.BuildDestinationEffect(toolName, dest.RelPath)
-	if err != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
-	}
-	if tc.Effects.Out != nil {
-		tc.Effects.Out.mu.Lock()
-		copied := effect
-		tc.Effects.Out.SaveAsEffect = &copied
-		tc.Effects.Out.mu.Unlock()
-	}
-	return effect, nil, nil
+	return dest, nil, nil
 }
 
-// FormatReplayedSaveAs renders a replayed ExportOutcome, preserving the exact
-// recorded bounded operation response (including continuation, metadata,
-// warnings, and post-consumption export failure fallbacks) so a prior export
-// failure on a successful operation never turns into a fresh tool rejection.
+// FormatReplayedSaveAs renders the reply the recorded call gave.
 func FormatReplayedSaveAs(outcome *scratchexport.ExportOutcome) (string, error) {
 	if outcome == nil {
 		return "", nil
@@ -159,10 +148,8 @@ func offeredSchemaAllowsSaveAs(schema map[string]any) bool {
 	return allowed
 }
 
-// PublishSaveAsWithResponse stages, frames, binds custody, and atomically
-// publishes a save_as export while persisting the full bounded ResponseBody
-// (or bounded post-consumption fallback) in ONE atomic outcome write,
-// eliminating any two-write gap between bare receipt and response fidelity.
+// PublishSaveAsWithResponse saves a result and records the reply with it, so a
+// repeated call gives the same reply.
 func PublishSaveAsWithResponse(
 	ctx context.Context,
 	tc ToolContext,
@@ -186,6 +173,7 @@ func PublishSaveAsWithResponse(
 	return tc.Host.ScratchExport.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              tc.Identity.SessionID,
 		InvocationID:           invID,
+		SurfaceID:              tc.Turn.TurnSurfaceID,
 		ScratchRoot:            tc.Host.SessionScratchDir,
 		HostMetaRoot:           tc.Host.SessionScratchExportMetaDir,
 		Destination:            rawDest,
@@ -199,11 +187,30 @@ func PublishSaveAsWithResponse(
 	})
 }
 
-// SingleJSONExportFacts carries authoritative producer framing facts for
-// PublishSingleJSONResponse so saved receipts distinguish producer truncation,
-// totals, row counts, and continuation from exporter clipping, and apply any
-// host post-formatting (such as redaction receipts or hints) uniformly across
-// normal delivery, saved envelopes, fallbacks, and replay.
+// RefuseSaveAs settles save_as for a completed operation whose result cannot be
+// written as a file, and returns the reply that says so.
+func RefuseSaveAs(ctx context.Context, tc ToolContext, rawDest, result string, cause error) string {
+	reply := scratchexport.AttachExportFailure(result, rawDest, cause)
+	invID, err := TrustedSaveAsInvocationID(tc)
+	if tc.Host.ScratchExport == nil || err != nil {
+		return reply
+	}
+	outcome, err := tc.Host.ScratchExport.Refuse(ctx, scratchexport.ServiceRequest{
+		SessionID:        tc.Identity.SessionID,
+		InvocationID:     invID,
+		ScratchRoot:      tc.Host.SessionScratchDir,
+		HostMetaRoot:     tc.Host.SessionScratchExportMetaDir,
+		Destination:      rawDest,
+		FallbackResponse: func(error) string { return reply },
+	}, cause)
+	if err != nil || outcome.ResponseBody == "" {
+		return reply
+	}
+	return outcome.ResponseBody
+}
+
+// SingleJSONExportFacts is what the producer knows about its result beyond the
+// bytes. PostFormat applies to every reply: saved, failed, and repeated.
 type SingleJSONExportFacts struct {
 	ProducerTruncated bool
 	OriginalTotal     *int64
@@ -212,13 +219,8 @@ type SingleJSONExportFacts struct {
 	PostFormat        func(string) string
 }
 
-// PublishSingleJSONResponse implements the shared single-response publisher
-// path: hands the immutable screened JSON bytes from one producer invocation
-// directly to scratch publication before inline shortening. Transformed JSON
-// envelopes are never marked as exact source mappings by default. Both
-// success envelopes and post-consumption export failure fallbacks are
-// persisted atomically in ONE outcome write (zero two-write gap), and a
-// persistence failure never discards the original operation outcome.
+// PublishSingleJSONResponse saves one JSON result whole and returns the reply. The
+// host serialized that JSON, so it is never an exact copy of a source.
 func PublishSingleJSONResponse(
 	ctx context.Context,
 	tc ToolContext,
@@ -228,26 +230,19 @@ func PublishSingleJSONResponse(
 	metadata map[string]any,
 	facts SingleJSONExportFacts,
 ) (string, error) {
-	// Never label a host-serialized JSON envelope as exact source by default.
 	origin.ExactMappingValid = false
-	for i := range origin.Ranges {
-		origin.Ranges[i].ExactMapping = false
-	}
 	applyPost := func(s string) string {
 		if facts.PostFormat != nil {
 			return facts.PostFormat(s)
 		}
 		return s
 	}
-	var formatted string
 	formatFn := func(receipt scratchexport.Receipt) (string, error) {
 		out, err := scratchexport.FormatSavedEnvelope(receipt, metadata)
 		if err != nil {
 			return "", err
 		}
-		out = applyPost(out)
-		formatted = out
-		return out, nil
+		return applyPost(out), nil
 	}
 	fallbackFn := func(exportErr error) string {
 		return applyPost(scratchexport.AttachExportFailure(rawJSON, rawDest, exportErr))
@@ -263,34 +258,13 @@ func PublishSingleJSONResponse(
 		)
 	}, formatFn, fallbackFn)
 	if err != nil {
-		// If publication succeeded on disk and only durable outcome recording
-		// failed (durable intentPublished remains on disk for recovery), still
-		// return the formatted saved envelope without losing the operation!
-		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
-			if formatted != "" {
-				return formatted, nil
-			}
-			out, fErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
-			if fErr != nil {
-				return "", fErr
-			}
-			return applyPost(out), nil
-		}
 		return fallbackFn(err), nil
 	}
-	if formatted != "" {
-		return formatted, nil
-	}
-	out, fErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
-	if fErr != nil {
-		return "", fErr
-	}
-	return applyPost(out), nil
+	return formatFn(receipt)
 }
 
-// MapSaveAsReject translates a scratchexport error into a structured,
-// provider-safe pre-execution ToolReject without exposing raw host paths or
-// raw err.Error() strings.
+// MapSaveAsReject turns an export error into the refusal of a call that has not
+// run. It carries no raw error text, which may name host paths.
 func MapSaveAsReject(rawDest string, err error) error {
 	if err == nil {
 		return nil
@@ -304,8 +278,7 @@ func MapSaveAsReject(rawDest string, err error) error {
 		BeforeEffect: true,
 		Retryable:    errors.Is(err, scratchexport.ErrInvalidDestination) || errors.Is(err, scratchexport.ErrParentMissing) || errors.Is(err, scratchexport.ErrDestinationExists),
 		Data: map[string]any{
-			"path":   scratchexport.SafeScratchDestDisplay(rawDest),
-			"detail": scratchexport.SafeRejectDetail(err),
+			"path": scratchexport.SafeScratchDestDisplay(rawDest),
 		},
 	}
 }

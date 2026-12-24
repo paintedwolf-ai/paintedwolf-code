@@ -147,6 +147,23 @@ func TestProgramContinuationPreservesSequenceAndOutput(t *testing.T) {
 			if !strings.HasSuffix(report, "\ntail:\n"+tail) || !strings.HasSuffix(wait, "\n\n"+report) {
 				t.Fatalf("completion tail=%q report=%q wait=%q", tail, report, wait)
 			}
+			read := &tools.ToolInvocationOut{}
+			reply, err := (&command.CommandOutputTool{Registry: f.Background}).Run(t.Context(), map[string]any{"handle": running.Handle},
+				tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.Session}, Effects: tools.InvocationEffects{Out: read}})
+			testutil.FailErr(t, "read the ended job", err)
+			if read.KeptResult == nil {
+				t.Fatal("the job's output was not kept")
+			}
+			for where, text := range map[string]string{"reply": reply, "kept file": read.KeptResult.Text} {
+				var ended struct {
+					ExitCode int                    `json:"exit_code"`
+					Program  command.ProgramOutcome `json:"program_result"`
+				}
+				testutil.FailErr(t, "decode "+where, json.Unmarshal([]byte(text), &ended))
+				if ended.ExitCode != status || ended.Program.ProgramID != running.ProgramID || ended.Program.Status != status || len(ended.Program.Outputs) == 0 {
+					t.Fatalf("%s does not say how the program ended: %s", where, text)
+				}
+			}
 			if out.SourceRun != nil || out.CommandProgram.State != "running" {
 				t.Fatal("completion changed returned call effects")
 			}

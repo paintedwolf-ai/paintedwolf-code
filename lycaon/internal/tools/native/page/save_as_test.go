@@ -59,7 +59,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 	testutil.FailErr(t, "pages.Open", err)
 
 	var captureCalls atomic.Int32
-	handler := snapshotHandlerWith(pages, nil, func(_ context.Context, _ *pagesession.Entry, opts browser.SnapshotOpts) (browser.CaptureResult, error) {
+	handler := tools.WithSaveAs(SnapshotToolName, snapshotHandlerWith(pages, nil, func(_ context.Context, _ *pagesession.Entry, opts browser.SnapshotOpts) (browser.CaptureResult, error) {
 		captureCalls.Add(1)
 		return browser.CaptureResult{
 			FinalURL: "https://app.example.test/dashboard",
@@ -71,7 +71,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 			State:    json.RawMessage(`{"url":"https://app.example.test/dashboard","title":"Dashboard"}`),
 			Snapshot: json.RawMessage(`{"title":"Dashboard","text":"rendered-dashboard-body"}`),
 		}, nil
-	})
+	}))
 	scratchDir := t.TempDir()
 	hostMetaDir := t.TempDir()
 	outcomes := &pageMemOutcomes{records: make(map[string]scratchexport.ExportOutcome)}
@@ -129,7 +129,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 		Saved    scratchexport.SavedSummary `json:"saved"`
 	}
 	testutil.FailErr(t, "unmarshal page saved envelope", json.Unmarshal([]byte(rawOut), &env))
-	if env.ID != entry.ID || env.FinalURL != "https://app.example.test/dashboard" || env.Mime != "image/png" || env.Width != 1280 || env.Height != 720 || env.Saved.Path != "@scratch/page-snap.json" || !env.Saved.Complete {
+	if env.ID != entry.ID || env.FinalURL != "https://app.example.test/dashboard" || env.Mime != "image/png" || env.Width != 1280 || env.Height != 720 || env.Saved.Path != "$scratch/page-snap.json" || !env.Saved.Complete {
 		t.Fatalf("unexpected page_snapshot saved envelope: %+v", env)
 	}
 	savedRaw, err := os.ReadFile(filepath.Join(scratchDir, "page-snap.json"))
@@ -137,7 +137,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 	if !strings.Contains(string(savedRaw), "rendered-dashboard-body") || !strings.Contains(string(savedRaw), `"mime":"image/png"`) {
 		t.Fatalf("saved page-snap.json missing native state/artifact fields: %s", string(savedRaw))
 	}
-	assess, err := svc.Inspect(hostMetaDir, scratchDir, "sess-page", "page-snap.json", true)
+	assess, err := svc.Inspect(hostMetaDir, scratchDir, "sess-page", "page-snap.json")
 	testutil.FailErr(t, "inspect page-snap.json custody", err)
 	if !assess.Found || assess.Custody != scratchexport.CustodyExternal || !assess.ExternalUntrusted || assess.ExactMappingValid {
 		t.Fatalf("unexpected page-snap.json custody: %+v", assess)

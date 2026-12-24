@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 const (
@@ -17,8 +18,6 @@ const (
 	// ExportInternalDirName is the host-reserved directory inside session scratch
 	// holding private same-filesystem staging files prior to atomic rename.
 	ExportInternalDirName = ".pw-export"
-
-	scratchVirtualPrefix = "@scratch/"
 )
 
 var (
@@ -33,24 +32,12 @@ var (
 type Destination struct {
 	// RelPath is the normalized slash-separated path relative to session scratch.
 	RelPath string
-	// DisplayPath is the model-facing @scratch/<rel> path.
+	// DisplayPath is the model-facing path, spelled by projectroot.ScratchAddress.
 	DisplayPath string
 	// ParentRel is the normalized parent directory relative to session scratch ("." for root).
 	ParentRel string
 	// BaseName is the final regular file name.
 	BaseName string
-}
-
-// DestinationEffect carries the normalized destination write effect for
-// approval preview, grant identity, batch conflict keys, and audit logs.
-// save_as is never a grant-neutral field.
-type DestinationEffect struct {
-	NormalizedPath   string
-	RelPath          string
-	BatchConflictKey string
-	GrantIdentity    string
-	ApprovalPreview  string
-	AuditFields      map[string]any
 }
 
 // NormalizeDestination validates and normalizes a save_as path without touching
@@ -72,14 +59,12 @@ func NormalizeDestination(raw string) (Destination, error) {
 	}
 
 	rel := raw
-	if strings.HasPrefix(rel, "@") {
-		if rel == "@scratch" {
-			return Destination{}, fmt.Errorf("%w: destination must name a file inside @scratch", ErrInvalidDestination)
+	area, inside, addressed := projectroot.SessionAddress(rel)
+	if strings.HasPrefix(rel, "@") || addressed {
+		if area != projectroot.VirtualScratchLabel {
+			return Destination{}, fmt.Errorf("%w: destination must stay inside session scratch", ErrInvalidDestination)
 		}
-		if !strings.HasPrefix(rel, scratchVirtualPrefix) {
-			return Destination{}, fmt.Errorf("%w: destination must stay inside @scratch", ErrInvalidDestination)
-		}
-		rel = strings.TrimPrefix(rel, scratchVirtualPrefix)
+		rel = inside
 	}
 
 	if rel == "" || strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" || hasDrivePrefix(rel) {
@@ -106,32 +91,9 @@ func NormalizeDestination(raw string) (Destination, error) {
 	}
 	return Destination{
 		RelPath:     normalized,
-		DisplayPath: scratchVirtualPrefix + normalized,
+		DisplayPath: projectroot.ScratchAddress(normalized),
 		ParentRel:   parentRel,
 		BaseName:    parts[len(parts)-1],
-	}, nil
-}
-
-// BuildDestinationEffect normalizes rawDest and derives the consistent preview,
-// approval/grant identity, batch conflict key, and audit fields for one save_as
-// destination write effect.
-func BuildDestinationEffect(toolName, rawDest string) (DestinationEffect, error) {
-	dest, err := NormalizeDestination(rawDest)
-	if err != nil {
-		return DestinationEffect{}, err
-	}
-	return DestinationEffect{
-		NormalizedPath:   dest.DisplayPath,
-		RelPath:          dest.RelPath,
-		BatchConflictKey: "scratch_write:" + dest.DisplayPath,
-		GrantIdentity:    fmt.Sprintf("save_as:%s:%s", toolName, dest.DisplayPath),
-		ApprovalPreview:  fmt.Sprintf("Create %s from %s result (no-clobber)", dest.DisplayPath, toolName),
-		AuditFields: map[string]any{
-			"save_as_normalized": dest.DisplayPath,
-			"save_as_rel_path":   dest.RelPath,
-			"save_as_tool":       toolName,
-			"save_as_effect":     "create_scratch_file",
-		},
 	}, nil
 }
 

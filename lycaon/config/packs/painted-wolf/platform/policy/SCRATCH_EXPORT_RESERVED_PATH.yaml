@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_RESERVED_PATH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: The requested save_as destination uses a host-reserved scratch path.
-what: Paths inside internal host-owned scratch subdirectories cannot be targeted by save_as.
-cause: The destination begins with or traverses a reserved host metadata or staging prefix.
-why: Host-owned scratch metadata and staging directories are isolated from model-controlled writes.
-fix: When rejected before execution, choose a normal relative filename outside reserved host directories in @scratch. Do not re-run an already-completed operation.
-instead: Choose a non-reserved relative @scratch filename on pre-execution rejection
+message: 'That path in $scratch is reserved for the host.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Choose another path.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

@@ -241,7 +241,7 @@ func (e *Executor) validateInvocation(
 		}
 		return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
 	} else if hasSaveAs {
-		if _, err := scratch.BuildDestinationEffect(qualifiedName, rawSaveAs); err != nil {
+		if _, err := scratch.NormalizeDestination(rawSaveAs); err != nil {
 			return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
 		}
 	}

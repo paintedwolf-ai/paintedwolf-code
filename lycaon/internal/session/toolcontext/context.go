@@ -2,6 +2,9 @@ package toolcontext
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -119,10 +122,7 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		}
 		if directories.Scratch != "" && directories.ExportMeta != "" {
 			tctx.Host.ScratchExport = m.scratchExport
-			// Always install an explicit write-door authorizer (never nil):
-			// verify root effective mode dynamically via sessionStore (not just
-			// the local session row) so a worker under an Ask root is denied
-			// even if its own row says Agent.
+			// The root session's mode decides, so a worker under an Ask root is denied.
 			sessionID := ""
 			if sess != nil {
 				sessionID = sess.ID
@@ -132,30 +132,30 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 				if sessionID == "" || sessionStore == nil {
 					return scratchexport.ErrWriteNotAuthorized
 				}
-				if resolver, ok := sessionStore.(interface {
-					ResolveEffectiveMode(context.Context, string) (sessionstore.RootAuthority, error)
-				}); ok && resolver != nil {
-					rootAuth, authErr := resolver.ResolveEffectiveMode(authCtx, sessionID)
-					if authErr != nil || rootAuth.RootSessionID == "" || rootAuth.Mode != api.SessionModeAgent {
-						return scratchexport.ErrWriteNotAuthorized
-					}
-					return nil
-				}
-				rootID := sessiontree.RootID(authCtx, sessionStore, sessionID)
-				if rootID == "" {
-					return scratchexport.ErrWriteNotAuthorized
-				}
-				rootSess, rootErr := sessionStore.Get(authCtx, rootID)
-				if rootErr != nil || rootSess == nil || rootSess.Mode != api.SessionModeAgent {
-					return scratchexport.ErrWriteNotAuthorized
-				}
-				return nil
+				return RequireAgentRoot(authCtx, sessionStore, sessionID)
 			}
 		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)
 	return tctx, nil
+}
+
+// RequireAgentRoot refuses a scratch write unless the root of sessionID exists
+// and is in Agent mode. A mode that could not be read is an error, not a refusal.
+func RequireAgentRoot(ctx context.Context, sessions interface {
+	ResolveEffectiveMode(ctx context.Context, id string) (sessionstore.RootAuthority, error)
+}, sessionID string) error {
+	root, err := sessions.ResolveEffectiveMode(ctx, sessionID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return scratchexport.ErrWriteNotAuthorized
+	case err != nil:
+		return fmt.Errorf("read root mode: %w", err)
+	case root.RootSessionID == "" || root.Mode != api.SessionModeAgent:
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	return nil
 }
 
 // AttachSkillReadRoots derives confinement read roots from the compiled machine or effective skills.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -151,6 +152,17 @@ func (t *CopyTool) Copy(ctx context.Context, in CopyInput, tctx tools.ToolContex
 
 // CopyPair retains operation use while the caller handles utility diagnostics.
 func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools.ToolContext) (result CopyResult, resultErr error) {
+	recordOrigins, err := evidence.BeginFileTransfer(ctx, evidence.FileTransfer{From: pair.From, To: pair.To})
+	if err != nil {
+		return result, fmt.Errorf("copy %s -> %s: %w", pair.From, pair.To, err)
+	}
+	defer func() {
+		made := make([]evidence.FileTransfer, len(result.Copied))
+		for i, copied := range result.Copied {
+			made[i] = evidence.FileTransfer{From: filepath.FromSlash(copied.From), To: filepath.FromSlash(copied.To)}
+		}
+		recordOrigins(made...)
+	}()
 	defer func() {
 		resultErr = errors.Join(resultErr, op.settlePending(ctx, tctx))
 	}()
@@ -180,7 +192,7 @@ func (op *CopyOperation) CopyPair(ctx context.Context, pair FilePair, tctx tools
 		}
 		limit = min(limit, op.caps.Bytes-op.used.Bytes)
 	}
-	err := op.copyFile(ctx, tctx, pair, limit, &result)
+	err = op.copyFile(ctx, tctx, pair, limit, &result)
 	if in.Recursive && len(result.Copied) > 0 {
 		op.used.Bytes += result.Copied[len(result.Copied)-1].Bytes
 	}

@@ -61,6 +61,15 @@ func IsSessionOutputResultPath(path string) bool {
 	return leaf == "body.txt" || leaf == "body.json"
 }
 
+// NameOutputs names the files that hold a result whole. Every tool's reply
+// ends with these lines, whatever its own form.
+func NameOutputs(content string, paths ...string) string {
+	if len(paths) == 0 {
+		return content
+	}
+	return strings.TrimRight(content, "\n") + "\noutput_path: " + strings.Join(paths, "\noutput_path: ") + "\n"
+}
+
 // InjectOutputView sets output_path and its representation, completeness, and
 // retained length on the JSON object body while preserving handle prefix and
 // host banner suffix.

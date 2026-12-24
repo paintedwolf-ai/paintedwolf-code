@@ -34,22 +34,34 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 		}
 		return content, false
 	}
-	for _, textBytes := range []int{1024, 256, 64, 0} {
+	fit := func(window, textBytes int) (string, bool) {
+		projected := budgetObject(original, window, textBytes, 0)
+		projected["wire_compacted"] = true
+		raw, err := literaljson.Marshal(projected)
+		out := prefix + string(raw) + suffix
+		return out, err == nil && len(out) <= maxBytes
+	}
+	for _, textBytes := range []int{wireTextStep, 256, 64, 0} {
 		for _, window := range []int{40, 20, 10, 5, 2, 1, 0} {
-			projected := budgetObject(original, window, textBytes, 0)
-			projected["wire_compacted"] = true
-			raw, err := literaljson.Marshal(projected)
-			if err != nil {
-				return content, false
+			out, ok := fit(window, textBytes)
+			if !ok {
+				continue
 			}
-			out := prefix + string(raw) + suffix
-			if len(out) <= maxBytes {
-				return out, true
+			// The room that the lists leave belongs to the texts.
+			for textBytes >= wireTextStep && textBytes < maxBytes {
+				textBytes += wireTextStep
+				if longer, ok := fit(window, textBytes); ok {
+					out = longer
+				}
 			}
+			return out, true
 		}
 	}
 	return content, false
 }
+
+// wireTextStep is the length at which texts give way before lists do.
+const wireTextStep = 1024
 
 // budgetObject keeps window items from each end of the arrays at depth,
 // halving the window at every level below. A deep tree then gives way before
@@ -87,7 +99,10 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 			out[key] = budgetObject(v, window, textBytes, depth+1)
 		case string:
 			if isBodyField(key) && len(v) > textBytes {
-				out[key] = runeclamp.CutBytes(v, textBytes)
+				out[key] = ""
+				if textBytes > 0 {
+					out[key] = runeclamp.ClampBytesMiddle(v, textBytes)
+				}
 				out[key+"_truncated"] = true
 				if _, exists := out[key+"_bytes"]; !exists {
 					out[key+"_bytes"] = len(v)

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/interactions"
@@ -18,9 +17,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -29,12 +26,10 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -190,7 +185,7 @@ func TestWireWaitRecoveryLiveOutputViewsLeavesReclaimedAndUnassignedAbsentWhileR
 		},
 	})
 
-	// Seed ONLY an existing live output status.json for sess-interrupted while
+	// Seed only an existing live output status.json for sess-interrupted while
 	// leaving its scratch folder reclaimed (absent), and leaving both scratch
 	// and output absent for sess-reclaimed and sess-unassigned.
 	interruptedOutDir := filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-interrupted")
@@ -371,181 +366,6 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	}
 }
 
-// recoveryExportSession is one session of the boot recovery fixture; an
-// interrupted session holds a publication renamed into scratch whose intent
-// was never settled.
-type recoveryExportSession struct {
-	id, name    string
-	interrupted bool
-	dirs        scratch.Directories
-	invocation  string
-	payloadSHA  string
-}
-
-// seedInterruptedExport writes a publication that crashed after rename: the
-// file is in scratch, its ready intent is in the session's export records,
-// and neither provenance nor outcome was recorded.
-func seedInterruptedExport(t *testing.T, database *db.Store, s *recoveryExportSession, payload []byte) {
-	t.Helper()
-	ctx := t.Context()
-	testutil.FailErr(t, "write interrupted copy", os.WriteFile(filepath.Join(s.dirs.Scratch, "interrupted.txt"), payload, 0o600))
-	fileVersion, payloadSHA, _, err := scratchexport.InspectFileVersionAndDigest(s.dirs.Scratch, "interrupted.txt")
-	testutil.FailErr(t, "inspect interrupted copy", err)
-	s.payloadSHA = payloadSHA
-	fetchContract, ok := toolcontract.Lookup("fetch_url")
-	if !ok {
-		t.Fatal("fetch_url contract missing")
-	}
-	fetchArgs := map[string]any{"url": "https://untrusted.example.test/doc", "save_as": "interrupted.txt"}
-	messageID, callID := "asst-interrupted-"+s.name, "call-interrupted-"+s.name
-	testutil.FailErr(t, "append assistant tool call", sessionstore.NewSQL(database).Transcript.AppendMessages(ctx, s.id, api.Message{
-		ID:        messageID,
-		Role:      api.MessageRoleAssistant,
-		ToolCalls: []api.ToolCall{{ID: callID, Name: "fetch_url", Args: fetchArgs}},
-	}))
-	invRec, err := invocation.NewSQLRecorder(database).Begin(ctx, invocation.Start{
-		ProjectID:          "proj-rec",
-		SessionID:          s.id,
-		AssistantMessageID: messageID,
-		ToolCallID:         callID,
-		ToolName:           "fetch_url",
-		Contract:           fetchContract,
-		Args:               fetchArgs,
-	})
-	testutil.FailErr(t, "begin interrupted receipt", err)
-	s.invocation = invRec.ID
-	intent := scratchexport.PublicationIntent{
-		IntentID:       "interrupted-" + s.name,
-		SessionID:      s.id,
-		InvocationID:   invRec.ID,
-		DestRel:        "interrupted.txt",
-		DisplayPath:    "@scratch/interrupted.txt",
-		StagedRel:      scratchexport.InternalDirName + "/stage/interrupted-" + s.name + ".tmp",
-		StagedIdentity: fileVersion.EntryIdentity,
-		StagedStat:     &fileVersion.Stat,
-		Format:         scratchexport.FormatText,
-		Bytes:          int64(len(payload)),
-		SHA256:         payloadSHA,
-		Complete:       true,
-		Origin: scratchexport.OriginInput{
-			Custody:           scratchexport.CustodyExternal,
-			ExternalUntrusted: true,
-			SourceTool:        "fetch_url",
-			SourceURLs:        []string{"https://untrusted.example.test/doc"},
-			ExactMappingValid: true,
-		},
-		ResponseBody: `{"saved":{"path":"@scratch/interrupted.txt","rel_path":"interrupted.txt","format":"text","complete":true}}`,
-		State:        "ready",
-	}
-	raw, err := json.Marshal(intent)
-	testutil.FailErr(t, "marshal ready intent", err)
-	testutil.FailErr(t, "mkdir intents", os.MkdirAll(filepath.Join(s.dirs.ExportMeta, "intents"), 0o700))
-	testutil.FailErr(t, "write ready intent", os.WriteFile(filepath.Join(s.dirs.ExportMeta, "intents", intent.IntentID+".json"), raw, 0o600))
-}
-
-// Serve-phase boot recovery reconciles every session that holds an interrupted
-// export, charges each exactly once across repeated boots, records a stable
-// outcome per occurrence, and leaves sessions without one untouched.
-func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing.T) {
-	ctx := t.Context()
-	stateRoot := t.TempDir()
-	database := testdbfixture.OpenPath(t, filepath.Join(stateRoot, "recovery.db"))
-	testdbseed.InsertProject(t, database, "proj-rec")
-	sessionsUnderTest := []*recoveryExportSession{
-		{id: "sess-a", name: "alpha", interrupted: true},
-		{id: "sess-b", name: "beta"},
-		{id: "sess-c", name: "gamma", interrupted: true},
-	}
-	names := recoveryTestNames{bySession: map[string]string{}, byName: map[string]string{}}
-	for _, s := range sessionsUnderTest {
-		testdbseed.InsertSession(t, database, s.id, "proj-rec")
-		names.bySession[s.id], names.byName[s.name] = s.name, s.id
-	}
-	folders := scratch.New(stateRoot)
-	folders.BindNames(names)
-
-	payload := []byte("external fetched payload\n")
-	metaRoots := map[string]string{}
-	for _, s := range sessionsUnderTest {
-		dirs, err := folders.Ensure(s.name)
-		testutil.FailErr(t, "ensure dirs "+s.id, err)
-		s.dirs = dirs
-		metaRoots[s.id] = dirs.ExportMeta
-		if s.interrupted {
-			seedInterruptedExport(t, database, s, payload)
-		} else {
-			testutil.FailErr(t, "write unrelated file", os.WriteFile(filepath.Join(dirs.Scratch, "other.txt"), []byte("untouched"), 0o600))
-		}
-	}
-
-	quota := scratchexport.NewSessionQuota(1024)
-	outcomes := scratchexport.FileOutcomes{MetaRoot: func(_ context.Context, sessionID string) (string, error) {
-		return metaRoots[sessionID], nil
-	}}
-	exportSvc := scratchexport.NewService(quota, outcomes)
-	execMgr := &execution.Lifetime{}
-	execMgr.SetScratch(folders)
-	tcSvc := toolcontext.New(nil, nil, nil, nil, nil, nil, execMgr)
-	tcSvc.SetScratchExport(exportSvc)
-	reg := bootrecovery.New()
-	b := &serveBuilder{
-		startup: startupBootstrap{ctx: ctx, recovery: reg},
-		storage: persistence.Runtime{
-			Database:  database,
-			Directory: stateRoot,
-			Sessions:  sessionstore.NewSQL(database),
-		},
-		sessions: &sessions.Runtime{
-			Manager: &session.Host{
-				Runner:      &turnexecution.Service{Execution: execMgr},
-				ToolContext: tcSvc,
-			},
-		},
-	}
-	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
-
-	firstBoot := map[string]scratchexport.ExportOutcome{}
-	for boot := range 2 {
-		report, err := reg.Run(ctx, bootrecovery.PhaseServe)
-		testutil.FailErr(t, "bootrecovery Run PhaseServe", err)
-		if degraded := report.Degraded(); len(degraded) != 0 {
-			t.Fatalf("boot %d degraded: %+v", boot+1, degraded)
-		}
-		for _, s := range sessionsUnderTest {
-			wantUsed := int64(0)
-			if s.interrupted {
-				wantUsed = int64(len(payload))
-			}
-			if used := quota.Used(s.id); used != wantUsed || quota.Reserved(s.id) != 0 {
-				t.Fatalf("boot %d %s: quota used=%d reserved=%d, want %d/0", boot+1, s.id, used, quota.Reserved(s.id), wantUsed)
-			}
-			if !s.interrupted {
-				got, err := os.ReadFile(filepath.Join(s.dirs.Scratch, "other.txt"))
-				testutil.FailErr(t, "read untouched file", err)
-				if string(got) != "untouched" {
-					t.Fatalf("boot %d changed %s scratch: %q", boot+1, s.id, got)
-				}
-				continue
-			}
-			custody, err := exportSvc.Inspect(s.dirs.ExportMeta, s.dirs.Scratch, s.id, "interrupted.txt", true)
-			testutil.FailErr(t, "Inspect recovered copy", err)
-			if !custody.Found || custody.PendingIntent || !custody.ExternalUntrusted {
-				t.Fatalf("boot %d %s: custody %+v", boot+1, s.id, custody)
-			}
-			outcome, found, err := outcomes.LookupExportOutcome(ctx, s.id, s.invocation)
-			testutil.FailErr(t, "lookup outcome", err)
-			if !found || !outcome.Succeeded || outcome.Receipt == nil || outcome.Receipt.SHA256 != s.payloadSHA {
-				t.Fatalf("boot %d %s: outcome found=%t %+v", boot+1, s.id, found, outcome)
-			}
-			if boot == 0 {
-				firstBoot[s.id] = outcome
-			} else if !reflect.DeepEqual(outcome, firstBoot[s.id]) {
-				t.Fatalf("%s outcome drifted across boots:\nfirst:  %+v\nsecond: %+v", s.id, firstBoot[s.id], outcome)
-			}
-		}
-	}
-}
-
 func withPolicy(b *serveBuilder, policy toolpolicy.Engine) scratchWriteAuthority {
 	authority := b.scratchWrites()
 	authority.policy = policy
@@ -568,8 +388,8 @@ func (s stubAppWritePolicy) IsOperationVisible(_ context.Context, _ *api.Session
 	return toolName == "write" && s.writeVisible
 }
 
-func (s stubAppWritePolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) bool {
-	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible
+func (s stubAppWritePolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) (bool, error) {
+	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible, nil
 }
 
 func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *testing.T) {
@@ -620,50 +440,112 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	validDest, err := scratch.NormalizeDestination("out.json")
 	testutil.FailErr(t, "normalize dest", err)
 
-	// 1. Invalid destination rejected.
-	if err := withPolicy(b, policy).authorize(ctx, "sess-agent", scratch.Destination{RelPath: "../escape.json"}); err == nil {
-		t.Fatal("expected invalid destination rejection")
-	}
-	// 2. Ask-mode root session denied.
+	// 1. Ask-mode root session denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 3. Worker whose own row says Agent AND write is visible, BUT effective root
-	// is Ask -> MUST BE DENIED via ResolveEffectiveMode!
+	// 2. Worker whose own row says Agent and write is visible, but effective root
+	// is Ask -> must be denied via ResolveEffectiveMode.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-under-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker under ask root err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 4. Worker under Agent root with visible write, BUT real read-only worker_jobs
-	// scope -> MUST BE DENIED!
+	// 3. Worker under Agent root with visible write, but real read-only worker_jobs
+	// scope -> must be denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-ro-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("read-only worker scope with visible write err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 5. Worker under Agent root with missing worker_jobs row (failed lookup) -> DENIED!
+	// 4. Worker under Agent root without a worker_jobs row -> denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-missing-job", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with missing job row err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 6. Worker with unwired policy fails closed!
+	// 5. Worker with unwired policy fails closed.
 	if err := b.scratchWrites().authorize(ctx, "sess-worker-rw-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 7. Worker under Agent root with real writable scope -> ALLOWED!
+	// 6. Worker under Agent root with real writable scope -> allowed.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-rw-scope", validDest); err != nil {
 		t.Fatalf("writable worker scope denied: %v", err)
 	}
-	// 8. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> ALLOWED!
+	// 7. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> allowed.
 	if err := b.scratchWrites().authorize(ctx, "sess-agent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("coordinator with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
 	if err := withPolicy(b, policy).authorize(ctx, "sess-agent", validDest); err != nil {
 		t.Fatalf("writable agent session denied: %v", err)
 	}
-	// 9. Unavailable authority (missing session) fails closed AND creates ZERO
-	// scratch directories under stateRoot!
+	// 8. A session that does not exist is denied, and the check creates zero
+	// scratch directories under stateRoot.
 	if err := b.scratchWrites().authorize(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("missing session err = %v, want ErrWriteNotAuthorized", err)
 	}
 	if _, statErr := os.Stat(enginepaths.ScratchRootUnder(stateRoot)); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("authorize must not provision scratch directories: %v", statErr)
+	}
+}
+
+type unreadableSessions struct {
+	sessionstore.SessionRepository
+	err error
+}
+
+func (s unreadableSessions) Get(context.Context, string) (*api.Session, error) { return nil, s.err }
+
+type unreadableWritePolicy struct {
+	stubAppWritePolicy
+	err error
+}
+
+func (p unreadableWritePolicy) IsScratchWriteAllowed(context.Context, *api.Session, string) (bool, error) {
+	return false, p.err
+}
+
+// Every stored fact the check needs, read with a fault, gives that fault and
+// never a refusal.
+func TestScratchWriteAuthorityKeepsAFaultApartFromARefusal(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "authz.db"))
+	closed := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "closed.db"))
+	testutil.FailErr(t, "close database", closed.Close())
+	testdbseed.InsertProject(t, database, "proj")
+	testdbseed.InsertSession(t, database, "root", "proj")
+	for id, scope := range map[string]string{"worker": `{"mode":"write"}`, "damaged": `{"mode":`} {
+		_, err := database.ExecContext(ctx, `
+			INSERT INTO sessions (id, project_id, mode, started, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at, activity_at)
+			SELECT ?, 'proj', NULL, 0, posture, 'root', 'root', owner_person_id, 'implementer', created_at, updated_at, activity_at
+			FROM sessions WHERE id = 'root'`, id)
+		testutil.FailErr(t, "insert worker "+id, err)
+		_, err = database.ExecContext(ctx, `
+			INSERT INTO worker_jobs (
+				id, project_id, parent_session_id, child_session_id, agent_type, status,
+				prompt, brief, files_json, scope_json, created_at
+			) VALUES (?, 'proj', 'root', ?, 'implementer', 'running', 'p', 'b', '[]', ?, '2026-01-01T00:00:00Z')`, "job-"+id, id, scope)
+		testutil.FailErr(t, "insert task of "+id, err)
+	}
+	dest, err := scratch.NormalizeDestination("out.json")
+	testutil.FailErr(t, "normalize", err)
+	intact := scratchWriteAuthority{database: database, sessions: sessionstore.NewSQL(database), policy: stubAppWritePolicy{writeVisible: true}}
+	testutil.FailErr(t, "authorize with every fact readable", intact.authorize(ctx, "worker", dest))
+
+	unread := errors.New("database unavailable")
+	for name, tc := range map[string]struct {
+		session string
+		fault   func(*scratchWriteAuthority)
+	}{
+		"root mode": {session: "worker", fault: func(a *scratchWriteAuthority) { a.sessions = sessionstore.NewSQL(closed) }},
+		"session": {session: "worker", fault: func(a *scratchWriteAuthority) {
+			a.sessions = &sessionstore.Repositories{Sessions: unreadableSessions{SessionRepository: a.sessions.Sessions, err: unread}}
+		}},
+		"policy": {session: "worker", fault: func(a *scratchWriteAuthority) { a.policy = unreadableWritePolicy{err: unread} }},
+		"task":   {session: "worker", fault: func(a *scratchWriteAuthority) { a.database = closed }},
+		"scope":  {session: "damaged", fault: func(*scratchWriteAuthority) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			authority := intact
+			tc.fault(&authority)
+			if err := authority.authorize(ctx, tc.session, dest); err == nil || errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+				t.Fatalf("unreadable %s: %v, want its fault", name, err)
+			}
+		})
 	}
 }
 
@@ -751,7 +633,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 		},
 	})
 	testutil.FailErr(t, "coordinator implement_investigate Publish", pubErr)
-	if pubRes.SavedPath != "@scratch/coord_ok.json" {
+	if pubRes.SavedPath != "$scratch/coord_ok.json" {
 		t.Fatalf("unexpected published path: %+v", pubRes)
 	}
 
@@ -838,11 +720,11 @@ func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Contex
 				SessionID: tcCase.sessionID, InvocationID: "inv-amb-" + tcCase.sessionID, ProgramID: "prog-amb-" + tcCase.sessionID,
 				DestRel: "amb.json", ScratchDir: sDir, MetaDir: mDir, SurfaceID: "",
 			}))
-			out := coord.SettleByProgramID(ambientCoordCtx, tcCase.sessionID, "prog-amb-"+tcCase.sessionID, "inv-amb-"+tcCase.sessionID, `{"verdict":"pass"}`)
+			out := coord.SettleByProgramID(ambientCoordCtx, tcCase.sessionID, "prog-amb-"+tcCase.sessionID, "inv-amb-"+tcCase.sessionID, scratchexport.SettledCheck{Raw: `{"verdict":"pass"}`})
 			var env map[string]any
 			testutil.FailErr(t, "unmarshal settled", json.Unmarshal([]byte(out), &env))
 			if tcCase.wantSaved {
-				if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "@scratch/amb.json" {
+				if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "$scratch/amb.json" {
 					t.Fatalf("expected saved receipt, got %s", out)
 				}
 			} else {

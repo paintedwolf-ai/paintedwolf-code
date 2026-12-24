@@ -2,16 +2,17 @@ package command
 
 import (
 	"context"
-	"fmt"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (r *programRun) scratchRelPath(normPath string) (string, bool) {
@@ -48,33 +49,6 @@ func (r *programRun) scratchRelPath(normPath string) (string, bool) {
 	return dest.RelPath, true
 }
 
-func scratchCustodyMarkers(assessment scratchexport.CustodyAssessment) []string {
-	if !assessment.Found && !assessment.PendingIntent {
-		return nil
-	}
-	isExternal := assessment.ExternalUntrusted ||
-		assessment.Custody == scratchexport.CustodyExternal ||
-		assessment.Custody == scratchexport.CustodyMixed ||
-		assessment.PendingIntent
-	if !isExternal {
-		return nil
-	}
-	var out []string
-	out = appendUniqueProvenanceStrings(out, assessment.SourceURLs...)
-	if len(out) == 0 {
-		sourceTool := strings.TrimSpace(assessment.Record.SourceTool)
-		if sourceTool == "" {
-			sourceTool = "unknown"
-		}
-		custody := string(assessment.Custody)
-		if custody == "" {
-			custody = string(scratchexport.CustodyExternal)
-		}
-		out = append(out, fmt.Sprintf("scratch-export:%s:%s", sourceTool, custody))
-	}
-	return out
-}
-
 func (r *programRun) inspectScratchCustody(rel string) (scratchexport.CustodyAssessment, bool, error) {
 	if r == nil || r.tc.Host.ScratchExport == nil {
 		return scratchexport.CustodyAssessment{}, false, nil
@@ -85,7 +59,7 @@ func (r *programRun) inspectScratchCustody(rel string) (scratchexport.CustodyAss
 	if scratchDir == "" || metaDir == "" || sessionID == "" {
 		return scratchexport.CustodyAssessment{}, false, nil
 	}
-	assessment, err := r.tc.Host.ScratchExport.Inspect(metaDir, scratchDir, sessionID, rel, true)
+	assessment, err := r.tc.Host.ScratchExport.Inspect(metaDir, scratchDir, sessionID, rel)
 	if err != nil {
 		return scratchexport.CustodyAssessment{}, false, err
 	}
@@ -93,166 +67,209 @@ func (r *programRun) inspectScratchCustody(rel string) (scratchexport.CustodyAss
 }
 
 func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
+	if len(normPaths) == 0 {
+		return nil, nil
+	}
+	stored, err := r.storedCustody(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var urls []string
-	var storeQueryPaths []string
-	r.provenance.mu.Lock()
 	for _, p := range normPaths {
-		if p == "" {
-			continue
-		}
-		if inProg, ok := r.provenance.custodyFiles[p]; ok && len(inProg) > 0 {
-			urls = appendUniqueProvenanceStrings(urls, inProg...)
-		} else if !r.provenance.clearedFiles[p] {
-			urls = appendUniqueProvenanceStrings(urls, r.treeCustodyLocked(p)...)
-		}
-		if r.provenance.clearedFiles == nil || !r.provenance.clearedFiles[p] {
-			storeQueryPaths = appendUniqueProvenanceStrings(storeQueryPaths, p)
-		}
-	}
-	r.provenance.mu.Unlock()
-
-	for _, p := range storeQueryPaths {
-		rel, ok := r.scratchRelPath(p)
-		if !ok {
-			continue
-		}
-		assessment, checked, err := r.inspectScratchCustody(rel)
+		saved, err := r.exportSources(p)
 		if err != nil {
 			return nil, err
 		}
-		if checked {
-			urls = appendUniqueProvenanceStrings(urls, scratchCustodyMarkers(assessment)...)
-		}
-	}
-
-	store := r.custody
-	if store == nil || len(storeQueryPaths) == 0 {
-		return urls, nil
-	}
-	projDir := r.projectDir()
-	sessionIDs := []string{r.tc.Identity.SessionID}
-	if chatID := r.tc.ChatSessionID(); chatID != "" && chatID != r.tc.Identity.SessionID {
-		sessionIDs = append(sessionIDs, chatID)
-	}
-	for _, sid := range sessionIDs {
-		if sid == "" {
-			continue
-		}
-		found, err := store.ExternalCustodyURLsForPaths(ctx, sid, projDir, storeQueryPaths)
-		if err != nil {
-			return nil, err
-		}
-		urls = appendUniqueProvenanceStrings(urls, found...)
+		urls = appendUniqueProvenanceStrings(urls, append(r.custodyOf(p, stored), saved...)...)
 	}
 	return urls, nil
 }
 
-type nativeFileCustody struct {
-	custody         string
-	sources         []string
-	destinations    []string
-	urls            []string
-	scratchSrc      *scratchexport.CustodyAssessment
-	scratchDestRels []string
+// exportSources is the origin on record with a saved result in scratch.
+func (r *programRun) exportSources(path string) ([]string, error) {
+	rel, scratchFile := r.scratchRelPath(path)
+	if !scratchFile || r.fileReplaced(path) {
+		return nil, nil
+	}
+	assessment, checked, err := r.inspectScratchCustody(rel)
+	if err != nil || !checked {
+		return nil, err
+	}
+	return assessment.ExternalSources(), nil
 }
 
-func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, targets []commandprogram.PathTarget) (nativeFileCustody, error) {
-	if r == nil || len(targets) == 0 {
-		return nativeFileCustody{}, nil
-	}
-	spec, _ := r.catalogCommand(name)
-	plan := nativeFileCustody{custody: spec.Custody}
-	switch spec.Custody {
-	case toolcontract.FileCustodyRemove:
-		for _, target := range targets {
-			plan.sources = append(plan.sources, r.normalizeProvenancePath("", target.Path))
+func (r *programRun) fileReplaced(path string) bool {
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	return r.provenance.clearedFiles[path]
+}
+
+// storedCustody reads what the session and its chat had recorded about files.
+func (r *programRun) storedCustody(ctx context.Context) (evidence.CustodyLookup, error) {
+	return r.storedCustodyFrom(ctx, r.custody)
+}
+
+func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustodyReader) (evidence.CustodyLookup, error) {
+	var lookups []evidence.CustodyLookup
+	for _, id := range slices.Compact([]string{r.tc.Identity.SessionID, r.tc.ChatSessionID()}) {
+		if id == "" || store == nil {
+			continue
 		}
-	case toolcontract.FileCustodyCopy, toolcontract.FileCustodyMove:
-		for _, target := range targets {
-			path := r.normalizeProvenancePath("", target.Path)
-			if path == "" {
+		lookup, err := store.ExternalCustody(ctx, id, r.projectDir())
+		if err != nil {
+			return nil, err
+		}
+		lookups = append(lookups, lookup)
+	}
+	return func(path string) []string {
+		var urls []string
+		for _, lookup := range lookups {
+			urls = appendUniqueProvenanceStrings(urls, lookup(path)...)
+		}
+		return urls
+	}, nil
+}
+
+// custodyOf adds what this program did to a file to what was stored about it.
+func (r *programRun) custodyOf(path string, stored evidence.CustodyLookup) []string {
+	if path == "" {
+		return nil
+	}
+	r.provenance.mu.Lock()
+	own := slices.Clone(r.provenance.custodyFiles[path])
+	cleared := r.provenance.clearedFiles[path]
+	if len(own) == 0 && !cleared {
+		own = slices.Clone(r.treeCustodyLocked(path))
+	}
+	r.provenance.mu.Unlock()
+	if cleared {
+		return own
+	}
+	return appendUniqueProvenanceStrings(own, stored(path)...)
+}
+
+// transferObserver follows the origin of files through the transfers of one
+// command. The stored record is read once.
+func (r *programRun) transferObserver(ctx context.Context) func(evidence.FileTransfer) (func(done ...evidence.FileTransfer), error) {
+	var stored evidence.CustodyLookup
+	return func(transfer evidence.FileTransfer) (func(done ...evidence.FileTransfer), error) {
+		if stored == nil {
+			lookup, err := r.storedCustody(ctx)
+			if err != nil {
+				return nil, err
+			}
+			stored = lookup
+		}
+		return r.beginFileTransfer(transfer, stored)
+	}
+}
+
+func (r *programRun) beginFileTransfer(transfer evidence.FileTransfer, stored evidence.CustodyLookup) (func(done ...evidence.FileTransfer), error) {
+	files, folder, err := transferredFiles(transfer.From)
+	if err != nil {
+		return nil, err
+	}
+	custody := func(path string) []string { return r.custodyOf(r.normalizeProvenancePath("", path), stored) }
+	origins := make(map[string][]string, len(files))
+	for _, file := range files {
+		saved, err := r.exportSources(r.normalizeProvenancePath("", file.path))
+		if err != nil {
+			return nil, err
+		}
+		origins[file.path] = appendUniqueProvenanceStrings(custody(file.path), saved...)
+		if file.target != "" {
+			origins[file.path] = appendUniqueProvenanceStrings(origins[file.path], custody(file.target)...)
+		}
+	}
+	// A folder that came from outside as a whole stays one entry.
+	var whole []string
+	fresh := false
+	if folder {
+		_, err := os.Lstat(transfer.To)
+		whole, fresh = custody(transfer.From), errors.Is(err, fs.ErrNotExist)
+	}
+	recordExport, err := r.beginExportTransfer(r.normalizeProvenancePath("", transfer.From), r.normalizeProvenancePath("", transfer.To))
+	if err != nil {
+		return nil, err
+	}
+	return func(done ...evidence.FileTransfer) {
+		if len(done) > 0 {
+			_, err := os.Lstat(transfer.From)
+			recordExport(errors.Is(err, fs.ErrNotExist))
+		}
+		if fresh && transfer.To != "" && len(whole) > 0 && len(done) > 0 {
+			r.addCustodyTree(r.normalizeProvenancePath("", transfer.To), whole)
+		}
+		for file, urls := range origins {
+			if len(urls) == 0 || slices.Equal(urls, whole) {
 				continue
 			}
-			if target.Write {
-				plan.destinations = appendUniqueProvenanceStrings(plan.destinations, path)
-			} else {
-				plan.sources = appendUniqueProvenanceStrings(plan.sources, path)
+			if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+				r.clearCustodyFile(r.normalizeProvenancePath("", file))
 			}
 		}
-		if len(plan.destinations) == 0 && len(targets) >= 2 {
-			if last := r.normalizeProvenancePath("", targets[len(targets)-1].Path); last != "" {
-				plan.destinations = []string{last}
-				plan.sources = nil
-				for _, target := range targets[:len(targets)-1] {
-					plan.sources = appendUniqueProvenanceStrings(plan.sources, r.normalizeProvenancePath("", target.Path))
+		give := func(file, to string) {
+			if urls := origins[file]; !slices.Equal(custody(to), urls) {
+				r.replaceCustodyFile(r.normalizeProvenancePath("", to), urls)
+			}
+		}
+		for _, made := range done {
+			if _, file := origins[made.From]; file {
+				give(made.From, made.To)
+				continue
+			}
+			for _, file := range files {
+				if rest, inside := strings.CutPrefix(file.path, made.From+string(filepath.Separator)); inside {
+					give(file.path, filepath.Join(made.To, rest))
 				}
 			}
 		}
-		urls, err := r.lookupCustodyURLs(ctx, plan.sources)
-		if err != nil {
-			return nativeFileCustody{}, err
-		}
-		plan.urls = urls
-		if len(plan.sources) == 1 {
-			if srcRel, ok := r.scratchRelPath(plan.sources[0]); ok {
-				assessment, checked, inspectErr := r.inspectScratchCustody(srcRel)
-				if inspectErr != nil {
-					return nativeFileCustody{}, inspectErr
-				}
-				if checked && assessment.Found {
-					copied := assessment
-					plan.scratchSrc = &copied
-					for _, dst := range plan.destinations {
-						if destRel, ok := r.scratchRelPath(dst); ok {
-							plan.scratchDestRels = appendUniqueProvenanceStrings(plan.scratchDestRels, destRel)
-						}
-					}
-				}
-			}
-		}
-	}
-	return plan, nil
+	}, nil
 }
 
-func (p nativeFileCustody) apply(run *programRun) {
-	if p.custody == toolcontract.FileCustodyRemove || p.custody == toolcontract.FileCustodyMove {
-		for _, source := range p.sources {
-			if !slices.Contains(p.destinations, source) {
-				run.clearCustodyFile(source)
-			}
-		}
+// beginExportTransfer does the same for the record of a saved result whose copy
+// stays in scratch.
+func (r *programRun) beginExportTransfer(source, destination string) (func(sourceGone bool), error) {
+	none := func(bool) {}
+	from, saved := r.scratchRelPath(source)
+	to, stays := r.scratchRelPath(destination)
+	if !saved || !stays {
+		return none, nil
 	}
-	for _, destination := range p.destinations {
-		if len(p.urls) > 0 {
-			run.addCustodyFile(destination, p.urls)
-		} else {
-			run.clearCustodyFile(destination)
-		}
+	assessment, checked, err := r.inspectScratchCustody(from)
+	if err != nil || !checked || !assessment.Found {
+		return none, err
 	}
-	if p.scratchSrc != nil && len(p.scratchDestRels) > 0 && run != nil && run.tc.Host.ScratchExport != nil {
-		scratchDir := strings.TrimSpace(run.tc.Host.SessionScratchDir)
-		metaDir := strings.TrimSpace(run.tc.Host.SessionScratchExportMetaDir)
-		if scratchDir != "" && metaDir != "" {
-			exactCopy := p.custody == toolcontract.FileCustodyCopy && !p.scratchSrc.Mutated && !p.scratchSrc.PendingIntent
-			for _, destRel := range p.scratchDestRels {
-				if _, err := run.tc.Host.ScratchExport.RecordDerivedCopy(metaDir, scratchDir, p.scratchSrc.Record, destRel, exactCopy); err != nil {
-					run.recordCustodyError(err)
-				}
-			}
+	return func(sourceGone bool) {
+		exact := !sourceGone && !assessment.Mutated && !assessment.PendingIntent
+		host := r.tc.Host
+		if _, err := host.ScratchExport.RecordDerivedCopy(strings.TrimSpace(host.SessionScratchExportMetaDir), strings.TrimSpace(host.SessionScratchDir), assessment.Record, to, exact); err != nil {
+			r.recordCustodyError(err)
 		}
-	}
+	}, nil
 }
 
-func (r *programRun) invokeWithFileCustody(ctx context.Context, action string, targets []commandprogram.PathTarget, invoke func() (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
-	plan, err := r.prepareNativeFileCustody(ctx, action, targets)
-	if err != nil {
-		result := ownerFailure(err)
-		result.EffectCertainty = toolcontract.EffectNone
-		return result, err
-	}
-	result, err := invoke()
-	if err == nil && result.Status == 0 {
-		plan.apply(r)
-	}
-	return result, err
+// transferredFile is a file at the source. A link's target gives a copy its content.
+type transferredFile struct{ path, target string }
+
+// transferredFiles lists the files at source: itself, or all that a folder holds.
+func transferredFiles(source string) (files []transferredFile, folder bool, err error) {
+	err = filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case path == source && errors.Is(err, fs.ErrNotExist):
+			return nil // The operation reports a missing source in its own words.
+		case err != nil:
+			return err
+		case entry.IsDir():
+			folder = true
+			return nil
+		}
+		file := transferredFile{path: path}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			file.target, _ = filepath.EvalSymlinks(path) // A dangling link has no content.
+		}
+		files = append(files, file)
+		return nil
+	})
+	return files, folder, err
 }

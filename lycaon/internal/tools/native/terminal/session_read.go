@@ -49,20 +49,7 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
-		saveAs, hasSaveAs, err := tools.SaveAsArg(args)
-		if err != nil {
-			return "", err
-		}
-		if hasSaveAs {
-			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, ReadToolName, saveAs)
-			if preErr != nil {
-				return "", preErr
-			}
-			if replayed != nil {
-				return tools.FormatReplayedSaveAs(replayed)
-			}
-			saveAs = effect.RelPath
-		}
+		saveAs := tctx.Execution.SaveAs
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
@@ -74,7 +61,7 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		stateProcess(tctx.Effects.Out, payload.Running)
 		out, _ := literaljson.Marshal(payload)
-		if hasSaveAs {
+		if saveAs != "" {
 			origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: ReadToolName}
 			meta := terminalReadSaveAsMetadata(in.ID, payload)
 			facts := tools.SingleJSONExportFacts{
@@ -157,6 +144,11 @@ func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolCo
 	}
 	out.Receipt = terminalReceipt(ReadToolName, tctx, id, res.StartCursor, res.BytesReturned)
 	out.Receipt.Truncated = out.Truncated
+	if out.Text != "" {
+		// The read moved the position, so nothing else returns this page again.
+		kept, _ := literaljson.MarshalIndent(out, "", "  ")
+		tctx.KeepResult(string(kept), "terminal:"+id)
+	}
 	return out, nil
 }
 

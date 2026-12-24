@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_HARD_LINK_REFUSED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: Scratch export refused a hard-linked target path.
-what: The target path in @scratch has multiple hard links and cannot be used for export.
-cause: A hard-linked entry was detected at or along the scratch export destination.
-why: Hard links can alias files across trust boundaries and violate exclusive scratch custody.
-fix: If rejected before execution, choose a fresh non-hard-linked relative destination inside @scratch. If an operation already completed, use the preserved inline result without re-running it.
-instead: Use the preserved result if already run, or choose a non-hard-linked @scratch path
+message: 'That path in $scratch names a file that has other hard links. It was not changed.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Choose a new path.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

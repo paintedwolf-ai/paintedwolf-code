@@ -101,8 +101,8 @@ func TestWebSearchSaveAsControlledSelectionReplayAndPreflight(t *testing.T) {
 		ResultCount int                        `json:"result_count"`
 	}
 	testutil.FailErr(t, "decode compact envelope", json.Unmarshal([]byte(raw), &env))
-	if env.Saved.Path != "@scratch/results.json" {
-		t.Fatalf("saved.path = %q, want @scratch/results.json", env.Saved.Path)
+	if env.Saved.Path != "$scratch/results.json" {
+		t.Fatalf("saved.path = %q, want $scratch/results.json", env.Saved.Path)
 	}
 	if env.Saved.Rows == nil || *env.Saved.Rows != 2 {
 		t.Fatalf("saved.rows = %v, want 2", env.Saved.Rows)
@@ -120,7 +120,7 @@ func TestWebSearchSaveAsControlledSelectionReplayAndPreflight(t *testing.T) {
 	}
 
 	// Verify external custody and source URLs at rest.
-	inspected, err := svc.Inspect(metaDir, scratchDir, "sess-search", "results.json", true)
+	inspected, err := svc.Inspect(metaDir, scratchDir, "sess-search", "results.json")
 	testutil.FailErr(t, "Inspect saved search export", err)
 	if !inspected.Found || inspected.Custody != scratchexport.CustodyExternal || !inspected.ExternalUntrusted {
 		t.Fatalf("expected external untrusted custody, got %+v", inspected)

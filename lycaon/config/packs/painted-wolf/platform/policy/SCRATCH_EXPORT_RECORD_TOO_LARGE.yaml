@@ -5,19 +5,20 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: save_as}
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.save_as_operation_ran]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_RECORD_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
-message: The export payload exceeds the configured scratch spill ceiling.
-what: A mandatory record or whole-envelope export is larger than the configured maximum export size.
-cause: The serialized payload could not fit within the active per-export byte limit.
-why: All-or-nothing envelopes fail atomically rather than writing truncated or invalid JSON to @scratch.
-fix: Use the preserved inline operation result without re-running a consuming or side-effecting operation. On independently justified new calls, narrow the scope or omit save_as.
-instead: Use the preserved inline result, or narrow scope / omit save_as on new calls
+message: 'This result is larger than one saved file may be, and a shortened copy would not be valid.'
+fix: '{% if paintedwolf.save_as_operation_ran %}The tool itself ran. Use its own result, and do not run it again only to get the file.{% else %}Ask for a smaller selection, or call the tool without `save_as`.{% endif %}'
 x-paintedwolf-scenarios:
-  - id: default
+  - id: refused_before_the_tool_ran
     vars:
       profile: coordinator
       tool: fetch_url
+  - id: tool_ran
+    vars:
+      profile: coordinator
+      tool: fetch_url
+      save_as_operation_ran: true

@@ -814,6 +814,10 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.secret_variable_admitted
    type: bool
+ - name: paintedwolf.save_as_operation_ran
+   type: bool
+   observation: The tool ran and only saving its result failed.
+   diagnostic: true
  - name: paintedwolf.python_guest
    type: bool
    diagnostic: true

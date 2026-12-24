@@ -67,6 +67,29 @@ type PublishRequest struct {
 	OutputDir      string
 }
 
+// ResultPath is the @output path the request's result is published at. One
+// occurrence in one session always has the same path, so a caller can record
+// what is known about the file before it exists.
+func (r PublishRequest) ResultPath() (string, error) {
+	if strings.TrimSpace(r.SessionID) == "" || strings.TrimSpace(r.OccurrenceKey) == "" {
+		return "", fmt.Errorf("%w: a result path needs a session and an occurrence", ErrOutputViewUnavailable)
+	}
+	ext, err := extensionForRepresentation(r.Representation, r.Complete)
+	if err != nil {
+		return "", err
+	}
+	rel, err := scratch.ResultOutput{HostID: r.resultHostID(), Extension: ext}.Path()
+	if err != nil {
+		return "", err
+	}
+	return "@output/" + rel, nil
+}
+
+func (r PublishRequest) resultHostID() string {
+	key := strings.TrimSpace(r.SessionID) + "\x00" + strings.TrimSpace(r.OccurrenceKey)
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
+}
+
 // View is a committed and materialized session output view.
 type View struct {
 	HostID         string
@@ -268,6 +291,7 @@ func (m *Manager) commitBinding(ctx context.Context, req PublishRequest, ext str
 	if strings.EqualFold(strings.TrimSpace(req.Origin), "reach") {
 		relPath, err = (scratch.ReachOutput{HostID: hostID}).Path()
 	} else {
+		hostID = req.resultHostID()
 		relPath, err = (scratch.ResultOutput{HostID: hostID, Extension: ext}).Path()
 	}
 	if err != nil {

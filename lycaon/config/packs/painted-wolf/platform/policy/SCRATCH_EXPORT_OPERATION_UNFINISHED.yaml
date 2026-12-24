@@ -1,0 +1,19 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_OPERATION_UNFINISHED
+kind: schema
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {argument: save_as}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_OPERATION_UNFINISHED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: 'The call stopped before it had a result, so nothing was saved to $scratch.'
+fix: 'This reply says why it stopped. Run it again if you still need the result.'
+x-paintedwolf-scenarios:
+  - id: stopped_check
+    vars:
+      profile: coordinator
+      tool: verify
