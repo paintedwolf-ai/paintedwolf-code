@@ -1,6 +1,7 @@
 package gitadmin
 
 import (
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -160,11 +161,31 @@ func (s *Handler) HandleGitPull(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := s.lockedMutationContext(r.Context(), target, nil, 0)
 	if err := mgr.PullRef(ctx, target.Repo.Toplevel, remote, ref); err != nil {
-		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitPullFailed, "Git could not pull from the upstream branch.", err)
+		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitPullFailed, pullFailureMessage(err), err)
 		return
 	}
 	s.ScheduleWorktreeRefresh(r.Context(), target.BaseProject.ID)
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
+}
+
+// pullFailureMessage says what to do when the fetch found nothing to take.
+func pullFailureMessage(err error) string {
+	var refusal *git.OperationError
+	if errors.As(err, &refusal) {
+		switch refusal.Reason {
+		case git.PullDetachedHead:
+			return "No branch is checked out, so there is nothing to pull into. Check out a branch and pull again."
+		case git.PullWithoutUpstream:
+			return "This branch has no upstream branch to pull from. Push it to create one."
+		case git.PullUpstreamMissing:
+			return "The upstream branch no longer exists on the remote, so nothing was pulled. Check out another branch, or push this one to create it again."
+		case git.PullRemoteWithoutRef:
+			return "The remote was fetched, but no branch was named to pull. Name the branch and pull again."
+		case git.PullSeveralBranches:
+			return "This branch has several upstream branches, so nothing was pulled. Set one upstream branch and pull again."
+		}
+	}
+	return "Git could not pull from the upstream branch."
 }
 
 // HandleCreateGitRepo initializes a new git repository in the named project root.
