@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -76,6 +77,9 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Stated names the columns of Equal whose value the statement itself
+	// states, instead of taking it from another relation's row.
+	Stated []string
 	// Columns names the columns the statement reads, or is nil when they are
 	// not known. A reader may leave any other column empty.
 	Columns map[string]bool
@@ -86,6 +90,9 @@ type Request struct {
 
 // Reads reports whether the statement may read a column.
 func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
+
+// States reports whether the statement states a column's value itself.
+func (r Request) States(column string) bool { return slices.Contains(r.Stated, column) }
 
 // First asks for the first Count rows ordered by By. Without By, any Count
 // rows answer the statement.

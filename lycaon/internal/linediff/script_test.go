@@ -1,4 +1,4 @@
-package sourceview
+package linediff
 
 import (
 	"errors"
@@ -14,7 +14,7 @@ import (
 // engine both diff presentations use.
 func TestDiffScriptComparesTransformedLinesAndBoundsItsStorage(t *testing.T) {
 	oldLines, newLines := []string{"a", "b", "c", "d"}, []string{"a", "B", "c", "d", "e"}
-	ops, err := DiffScript(oldLines, newLines, nil, 0)
+	ops, err := Script(oldLines, newLines, nil, 0)
 	testutil.FailErr(t, "compute bounded diff script", err)
 	var tags strings.Builder
 	for _, op := range ops {
@@ -24,22 +24,22 @@ func TestDiffScriptComparesTransformedLinesAndBoundsItsStorage(t *testing.T) {
 		t.Fatalf("script = %q %+v", tags.String(), ops)
 	}
 	fold := strings.EqualFold
-	folded, err := DiffScript(oldLines, newLines, fold, 0)
+	folded, err := Script(oldLines, newLines, fold, 0)
 	if err != nil || len(folded) != 5 || folded[1].Tag != ' ' || folded[1].Old != 1 || folded[1].New != 1 {
 		t.Fatalf("folded = %+v %v", folded, err)
 	}
 	// Unchanged edges do not enter the edit frontier, but the output script still owns capacity.
-	if _, err := DiffScript([]string{"x", "1", "y"}, []string{"x", "2", "y"}, nil, 81); err != nil {
+	if _, err := Script([]string{"x", "1", "y"}, []string{"x", "2", "y"}, nil, 81); err != nil {
 		t.Fatalf("trimmed comparison refused: %v", err)
 	}
-	if _, err := DiffScript([]string{"1", "2", "3"}, []string{"4", "5", "6"}, nil, 15); !errors.Is(err, ErrDiffTooLarge) {
+	if _, err := Script([]string{"1", "2", "3"}, []string{"4", "5", "6"}, nil, 15); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("table ceiling = %v", err)
 	}
-	hunks := DiffHunks(ops, 0, func(i int) bool { return ops[i].Tag != ' ' && i != 5 })
+	hunks := Hunks(ops, 0, func(i int) bool { return ops[i].Tag != ' ' && i != 5 })
 	if len(hunks) != 1 || hunks[0].OldStart != 2 || hunks[0].OldCount != 1 || hunks[0].NewCount != 1 {
 		t.Fatalf("hunks without the ignored addition = %+v", hunks)
 	}
-	far := DiffHunks(ops, 1, nil)
+	far := Hunks(ops, 1, nil)
 	if len(far) != 1 || far[0].StartOp != 0 || far[0].EndOp != 6 {
 		t.Fatalf("merged hunks = %+v", far)
 	}
@@ -57,7 +57,7 @@ func TestDiffScriptScatteredChangesInFiftyThousandLinesStayBounded(t *testing.T)
 	}
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	ops, err := DiffScript(oldLines, newLines, nil, 8<<20)
+	ops, err := Script(oldLines, newLines, nil, 8<<20)
 	runtime.ReadMemStats(&after)
 	testutil.FailErr(t, "compare scattered edits", err)
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 12<<20 {
@@ -86,13 +86,13 @@ func TestDiffScriptScatteredChangesInFiftyThousandLinesStayBounded(t *testing.T)
 	if strings.Join(old, "") != strings.Join(oldLines, "") || strings.Join(new, "") != strings.Join(newLines, "") || changes != 200 {
 		t.Fatalf("script lost input or edit count: old=%d new=%d changes=%d", len(old), len(new), changes)
 	}
-	if hunks := DiffHunks(ops, 3, nil); len(hunks) != 100 {
+	if hunks := Hunks(ops, 3, nil); len(hunks) != 100 {
 		t.Fatalf("hunks=%d", len(hunks))
 	}
 }
 
 func TestUnifiedDiffWithinStopsAtItsCeiling(t *testing.T) {
-	if _, err := UnifiedDiffWithin("from", "to", "1\n2\n3\n", "4\n5\n6\n", 3, 100); !errors.Is(err, ErrDiffTooLarge) {
+	if _, err := UnifiedWithin("from", "to", "1\n2\n3\n", "4\n5\n6\n", 3, 100); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v, want the edit search over its ceiling", err)
 	}
 	// Splitting these into lines would itself exceed the ceiling.
@@ -100,9 +100,9 @@ func TestUnifiedDiffWithinStopsAtItsCeiling(t *testing.T) {
 	other := "x" + newlines
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, err := UnifiedDiffWithin("from", "to", newlines, other, 3, 1<<20)
+	_, err := UnifiedWithin("from", "to", newlines, other, 3, 1<<20)
 	runtime.ReadMemStats(&after)
-	if !errors.Is(err, ErrDiffTooLarge) {
+	if !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v, want the line tables over the ceiling", err)
 	}
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
@@ -118,12 +118,12 @@ func TestUnifiedDiffWithinNeedsNoSearchWhenOneSideOnlyGrew(t *testing.T) {
 	}
 	grown.WriteString("tail\n")
 	cells := int64(20_006 * 10)
-	got, err := UnifiedDiffWithin("from", "to", "head\ntail\n", grown.String(), 3, cells)
+	got, err := UnifiedWithin("from", "to", "head\ntail\n", grown.String(), 3, cells)
 	testutil.FailErr(t, "growth", err)
 	if strings.Count(got, "\n+ ") != 20_000 || strings.Contains(got, "\n- ") {
 		t.Fatalf("diff has %d added lines", strings.Count(got, "\n+ "))
 	}
-	shrunk, err := UnifiedDiffWithin("from", "to", grown.String(), "head\ntail\n", 3, cells)
+	shrunk, err := UnifiedWithin("from", "to", grown.String(), "head\ntail\n", 3, cells)
 	testutil.FailErr(t, "shrinkage", err)
 	if strings.Count(shrunk, "\n- ") != 20_000 || strings.Contains(shrunk, "\n+ ") {
 		t.Fatalf("diff has %d removed lines", strings.Count(shrunk, "\n- "))
@@ -142,7 +142,7 @@ func TestUnifiedDiffWithinRendersHunks(t *testing.T) {
 		{"1\n2\n3\n4\n5\n6\n7\n8\n9\n", "1\nx\n3\n4\n5\n6\n7\ny\n9\n", "--- from\n+++ to\n@@ -1,9 +1,9 @@\n  1\n- 2\n+ x\n  3\n  4\n  5\n  6\n  7\n- 8\n+ y\n  9\n"},
 		{"same\n", "same\n\n", "--- from\n+++ to\n@@ -1,1 +1,2 @@\n  same\n+ \n"},
 	} {
-		got, err := UnifiedDiffWithin("from", "to", c.from, c.to, 3, 1<<20)
+		got, err := UnifiedWithin("from", "to", c.from, c.to, 3, 1<<20)
 		testutil.FailErr(t, "bounded diff", err)
 		if got != c.want {
 			t.Fatalf("%q to %q = %q, want %q", c.from, c.to, got, c.want)

@@ -115,7 +115,6 @@ type UncreditedRecordRead struct {
 	Relation     string
 	EvidenceKind string
 	Reason       string
-	DirectQuery  string
 }
 
 // StatementResult holds one completed statement's typed identity, status,
