@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
@@ -113,7 +114,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
 	}
-	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
+	if err := walk(ctx, out, root, lang, base); err != nil {
 		return err
 	}
 	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
@@ -124,7 +125,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 }
 
 // Keep stack growth proportional to depth, even for very wide lists.
-func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, comments bool, base int) error {
+func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, base int) error {
 	type cursor struct {
 		n         *ts.Node
 		next, idx int
@@ -160,7 +161,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		if child == nil || !child.IsNamed() && !child.IsError() {
 			continue
 		}
-		if comments && child.Type(lang) == "comment" {
+		if child.IsExtra() && strings.HasSuffix(child.Type(lang), "comment") {
 			if len(out.Comments) == cap(out.Comments) {
 				size := len(out.Comments) + max(8, len(out.Comments)/2)
 				if err := graph.AdmitSyntax(ctx, base+cap(out.Nodes)+size); err != nil {
