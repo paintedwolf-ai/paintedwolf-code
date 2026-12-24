@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net"
 	"os"
 	"regexp"
 	"slices"
@@ -47,9 +46,6 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 	wiring.AttachDefaultAmbient(t, f.h, f.ctx, f.sess.ID)
 	_, err := f.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = 'alpha' WHERE project_id = ?", f.sess.ProjectID)
 	testutil.FailErr(t, "label the folder", err)
-	port, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "open a port", err)
-	defer func() { testutil.FailErr(t, "close the port", port.Close()) }()
 
 	f.seed("main.go", "package main\n")
 	for _, text := range []string{"one\n", "one\ntwo\n"} {
@@ -63,6 +59,10 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 	f.start("writer", "implementer", "Write main", "main.go")
 	f.drain()
 	f.result("writer", 1)
+	f.scripts.Push("implementer", delivers("complete", "Main stays empty"))
+	f.run("instruct_worker", map[string]any{"worker": "writer", "instructions": "Say whether main does anything."})
+	f.drain()
+	f.result("writer", 2)
 
 	r := &recordsReader{workerFlow: f, bound: map[string]string{"WORD": "Read", "PATH": "notes.txt"}}
 	body := r.read("")
@@ -83,8 +83,8 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 		texts = append(texts, r.read(resource))
 	}
 	folder := []string{"source_changes", "source_lines", "source_diff"}
-	// Nothing holds a path once its worker has ended, and no workflow runs here.
-	empty := []string{"path_reservations", "workflow_run_details"}
+	// No worker holds a path any more, and no workflow or job of this session runs.
+	empty := []string{"path_reservations", "workflow_run_details", "listening_ports"}
 	var read []string
 	for _, text := range texts {
 		for _, block := range taughtSQL.FindAllStringSubmatch(text, -1) {
@@ -92,8 +92,8 @@ func TestSessionRecordsSkillQueriesRun(t *testing.T) {
 			if !slices.Contains(read, table) {
 				read = append(read, table)
 			}
-			rows := r.query(r.bind(block[1]), slices.Contains(folder, table))
-			if len(rows) == 0 && !slices.Contains(empty, table) {
+			rows, complete := r.query(r.bind(block[1]), slices.Contains(folder, table))
+			if len(rows) == 0 && complete && !slices.Contains(empty, table) {
 				t.Errorf("%s returns nothing: %s", table, block[1])
 			}
 			r.keep(rows)
@@ -189,8 +189,8 @@ func (r *recordsReader) keep(rows []map[string]any) {
 }
 
 // query runs sql in the taught command and in Python, which must agree on the
-// columns, and returns the command's rows.
-func (r *recordsReader) query(sql string, folder bool) []map[string]any {
+// columns, and returns the command's rows and whether the host says they are all.
+func (r *recordsReader) query(sql string, folder bool) ([]map[string]any, bool) {
 	r.t.Helper()
 	statement := strings.Replace(r.shell, "SELECT …", sql, 1)
 	database := "records.db"
@@ -200,7 +200,7 @@ func (r *recordsReader) query(sql string, folder bool) []map[string]any {
 	}
 	if out := coordinatorReads(r.t, r.h, r.scripts, r.sess.ID, statement); out.Refusal != nil || out.Status != 0 && out.Status != 3 {
 		r.t.Errorf("%s\nended with %+v", statement, out)
-		return nil
+		return nil, true
 	}
 	out := coordinatorReads(r.t, r.h, r.scripts, r.sess.ID, strings.Replace(statement, "-header", "-json", 1))
 	var shell []map[string]any
@@ -208,7 +208,7 @@ func (r *recordsReader) query(sql string, folder bool) []map[string]any {
 		testutil.FailErr(r.t, "decode the rows of "+sql, json.Unmarshal([]byte(text), &shell))
 	}
 	if r.python == "" {
-		return shell
+		return shell, out.Status == 0
 	}
 	code := taughtPython.ReplaceAllString(r.python, `${1}"`+database+`"${3}`) + fmt.Sprintf(`
     import json
@@ -223,5 +223,5 @@ func (r *recordsReader) query(sql string, folder bool) []map[string]any {
 	if (python.Rows == 0) != (len(shell) == 0) || len(shell) > 0 && !slices.Equal(python.Columns, slices.Sorted(maps.Keys(shell[0]))) {
 		r.t.Errorf("the two routes disagree on %s:\ncommand %v\nPython %+v", sql, shell, python)
 	}
-	return shell
+	return shell, out.Status == 0
 }
