@@ -354,6 +354,7 @@ type DeliveryEnvelope struct {
 	Change            *ChangeDescription `json:"change,omitempty"`
 	Overflow          *OverflowNotice    `json:"overflow,omitempty"`
 	Missed            *MissedInstants    `json:"missed,omitempty"`
+	Columns           []string           `json:"columns,omitempty"`
 	Rows              []Row              `json:"rows,omitempty"`
 	// RowBytes is the size of the rows as they were made, also once they are gone.
 	RowBytes              int64              `json:"-"`

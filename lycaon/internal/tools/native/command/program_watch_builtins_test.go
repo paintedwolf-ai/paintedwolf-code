@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -146,12 +147,12 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	if err != nil || res.Status != 0 {
 		t.Fatalf("wait satisfied failed: status=%d err=%v", res.Status, err)
 	}
-	var env queryengine.DeliveryEnvelope
+	var env watchFire
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &env); err != nil {
 		t.Fatalf("unmarshal wait stdout: %v (%s)", err, out.String())
 	}
-	if env.Reason != queryengine.DeliverySatisfied || len(env.Rows) != 1 {
-		t.Fatalf("expected DeliverySatisfied with 1 row, got reason=%s rows=%d", env.Reason, len(env.Rows))
+	if env.Reason != queryengine.DeliverySatisfied || !slices.Equal(env.Columns, []string{"finding_id", "state"}) || len(env.Rows) != 1 || len(env.Rows[0]) != 2 {
+		t.Fatalf("a wait prints %s", out.String())
 	}
 
 	// 2. `wait --preview` prints structured PreviewResult and registers nothing.

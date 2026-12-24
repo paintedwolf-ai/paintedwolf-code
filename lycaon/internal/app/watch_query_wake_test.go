@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -105,14 +104,16 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 
 	queried := run(`sqlite3 "$db/watched.db" "` + query + `"`)
 	for name, handle := range handles {
-		var delivery queryengine.DeliveryEnvelope
+		var delivery struct {
+			Complete bool       `json:"complete"`
+			Rows     [][]string `json:"rows"`
+		}
 		output := run("wait " + handle)
 		testutil.FailErr(t, "decode delivery "+output, json.Unmarshal([]byte(output), &delivery))
-		if !delivery.Complete || len(delivery.Rows) != 1 || len(delivery.Rows[0].Values) != 2 {
+		if !delivery.Complete || len(delivery.Rows) != 1 || len(delivery.Rows[0]) != 2 {
 			t.Fatalf("%s delivery = %s", name, output)
 		}
-		values := delivery.Rows[0].Values
-		if got := values[0].Text + "|" + values[1].Text; got != queried || queried != "watched-scan|complete" {
+		if got := strings.Join(delivery.Rows[0], "|"); got != queried || queried != "watched-scan|complete" {
 			t.Errorf("%s delivered %q, a query returns %q", name, got, queried)
 		}
 	}

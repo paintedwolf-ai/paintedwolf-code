@@ -74,6 +74,10 @@ func (e *Engine) buildEnvelope(
 	causalSet []string,
 ) DeliveryEnvelope {
 	told, size := fittingRows(rows)
+	var columns []string
+	if told > 0 {
+		columns = snap.Columns
+	}
 	total := len(rows)
 	rows = rows[:told]
 	return DeliveryEnvelope{
@@ -90,6 +94,7 @@ func (e *Engine) buildEnvelope(
 		DeliveredCount:        len(rows),
 		Change:                change,
 		Overflow:              overflow,
+		Columns:               columns,
 		Rows:                  rows,
 		Untrusted:             slices.ContainsFunc(rows, func(r Row) bool { return r.Untrusted }),
 		VisibilityFingerprint: sub.Route.VisibilityFingerprint,
@@ -166,7 +171,7 @@ func (e *Engine) reconsider(sub *Subscription) bool {
 
 func basisChangedInPlace(env DeliveryEnvelope, route RouteContext) DeliveryEnvelope {
 	env.Reason, env.VisibilityReason = DeliveryBasisChanged, VisReadGrantChanged
-	env.Rows, env.RetainedBodyHandle, env.OccurrenceKeys = nil, "", nil
+	env.Columns, env.Rows, env.RetainedBodyHandle, env.OccurrenceKeys = nil, nil, "", nil
 	env.TotalCount, env.DeliveredCount, env.CompactedCount, env.OmittedCount, env.RowBytes = 0, 0, 0, 0, 0
 	env.Change, env.Overflow, env.Missed = nil, nil, nil
 	env.VisibilityFingerprint = route.VisibilityFingerprint

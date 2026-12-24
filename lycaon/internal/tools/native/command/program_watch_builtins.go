@@ -405,14 +405,6 @@ func analyzeReqFromParsed(parsed queryengine.ParsedBuiltin, dest string) sqlshap
 	}
 }
 
-func formatEnvelopeOutput(env queryengine.DeliveryEnvelope) (string, error) {
-	b, err := literaljson.Marshal(env)
-	if err != nil {
-		return "", err
-	}
-	return string(b) + "\n", nil
-}
-
 // refusedQuery refuses cmd. A query whose first answer could not be read is not
 // one that cannot be watched, so it has a code of its own.
 func refusedQuery(cmd string, ref *sqlshape.Refusal) (toolcontract.ProducerResult, error) {
