@@ -109,16 +109,17 @@ func (a *ServeApp) Close() error {
 	cancelDrain()
 
 	// Resource release has its own budget; rejoin API work if the serve drain expired.
-	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), resourceReleaseTimeout)
-	defer cancelRelease()
-	if a.Server != nil {
-		if err := a.Server.WaitForBackground(releaseCtx); err != nil {
-			slog.Warn("background work did not reach a fixed point before resource release", "err", err)
-			return err
-		}
-	}
 	// Store shutdown retains its reserved cleanup floor.
-	err := a.resources.Close(releaseCtx)
+	err := a.resources.Release(context.Background(), func(ctx context.Context) error {
+		if a.Server == nil {
+			return nil
+		}
+		err := a.Server.WaitForBackground(ctx)
+		if err != nil {
+			slog.Warn("background work did not reach a fixed point before resource release", "err", err)
+		}
+		return err
+	})
 	a.runners.profileWG.Wait()
 	if err == nil {
 		a.DB = nil

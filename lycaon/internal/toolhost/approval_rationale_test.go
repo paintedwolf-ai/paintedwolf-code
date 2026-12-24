@@ -75,6 +75,7 @@ type checkpointEvent struct{ text string }
 
 type patchCapture struct {
 	events   chan checkpointEvent
+	patchErr error
 	resolved bool
 }
 
@@ -97,7 +98,7 @@ func (p *patchCapture) next(t *testing.T) checkpointEvent {
 
 func (p *patchCapture) PatchPendingToolApprovalAIRationale(_ context.Context, _, text, _ string) (bool, error) {
 	p.events <- checkpointEvent{text: text}
-	return !p.resolved, nil
+	return !p.resolved && p.patchErr == nil, p.patchErr
 }
 func (p *patchCapture) ClearPendingToolApprovalAIRationale(context.Context, string) error {
 	p.events <- checkpointEvent{}
@@ -245,7 +246,35 @@ func TestApprovalRationaleClearsTheSlotWhenOutputIsUnusable(t *testing.T) {
 	}
 }
 
-func TestApprovalRationaleDisabledTouchesNothing(t *testing.T) {
+func TestApprovalRationaleClearsTheSlotWhenItsAttemptIsCooling(t *testing.T) {
+	generator := &scriptedGenerator{out: "  **  "}
+	h := newHarness(t, generator)
+	attacher := toolhost.NewApprovalRationaleAttacher(h.deps)
+	attacher.AttachAsync(t.Context(), attachRequest("chk"))
+	if event := h.caps.next(t); event.text != "" {
+		t.Fatalf("unusable output patched %q", event.text)
+	}
+	h.scheduler.Wait(t.Context())
+	calls := len(generator.calls())
+	attacher.AttachAsync(t.Context(), attachRequest("chk"))
+	if event := h.caps.next(t); event.text != "" || len(generator.calls()) != calls {
+		t.Fatalf("a cooling attempt answered %+v after %d calls, want a clear without a call", event, len(generator.calls()))
+	}
+}
+
+func TestApprovalRationaleClearsTheSlotWhenTheCardRefusesTheSentence(t *testing.T) {
+	h := newHarness(t, &scriptedGenerator{out: "Pushes the reviewed commit."})
+	h.caps.patchErr = context.Canceled
+	toolhost.NewApprovalRationaleAttacher(h.deps).AttachAsync(t.Context(), attachRequest("chk"))
+	if event := h.caps.next(t); event.text == "" {
+		t.Fatal("the sentence was never offered to the card")
+	}
+	if event := h.caps.next(t); event.text != "" {
+		t.Fatalf("the card was patched again instead of cleared: %q", event.text)
+	}
+}
+
+func TestApprovalRationaleDisabledClearsWithoutACall(t *testing.T) {
 	generator := &scriptedGenerator{out: "Unused."}
 	h := newHarness(t, generator)
 	h.deps.EnabledFn = func() bool { return false }
@@ -254,10 +283,8 @@ func TestApprovalRationaleDisabledTouchesNothing(t *testing.T) {
 		t.Fatal("Enabled ignored the setting")
 	}
 	attacher.AttachAsync(context.Background(), attachRequest("chk"))
-	select {
-	case event := <-h.caps.events:
-		t.Fatalf("disabled attacher touched the checkpoint: %+v", event)
-	default:
+	if event := h.caps.next(t); event.text != "" {
+		t.Fatalf("disabled attacher explained the card: %q", event.text)
 	}
 	if len(generator.calls()) != 0 {
 		t.Fatal("disabled attacher called the model")

@@ -97,9 +97,12 @@ func NewStatusCache(loader statusLoader, opts ...StatusCacheOption) *StatusCache
 	return c
 }
 
-// Close refuses new background refreshes, cancels running ones and waits for them to end.
+// Stop refuses new background refreshes and cancels what runs.
+func (c *StatusCache) Stop() { c.refreshes.Stop() }
+
+// Close stops background refreshes and waits for it to end.
 func (c *StatusCache) Close(ctx context.Context) error {
-	c.refreshes.Stop()
+	c.Stop()
 	return c.refreshes.Wait(ctx)
 }
 

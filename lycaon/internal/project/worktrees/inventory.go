@@ -169,9 +169,12 @@ func New(database db.Handle, opts Options) *Inventory {
 	}
 }
 
-// Close refuses new refreshes, cancels running ones and waits for them to end.
+// Stop refuses new refreshes and cancels what runs.
+func (inv *Inventory) Stop() { inv.work.Stop() }
+
+// Close stops refreshes and waits for it to end.
 func (inv *Inventory) Close(ctx context.Context) error {
-	inv.work.Stop()
+	inv.Stop()
 	return inv.work.Wait(ctx)
 }
 

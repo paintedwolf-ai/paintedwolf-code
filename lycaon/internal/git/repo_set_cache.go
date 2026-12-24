@@ -76,9 +76,12 @@ func NewRepoSetCache(ttl time.Duration, opts ...RepoSetCacheOption) *RepoSetCach
 	return c
 }
 
-// Close refuses new background discovery, cancels what runs and waits for it to end.
+// Stop refuses new background discovery and cancels what runs.
+func (c *RepoSetCache) Stop() { c.refreshes.Stop() }
+
+// Close stops background discovery and waits for it to end.
 func (c *RepoSetCache) Close(ctx context.Context) error {
-	c.refreshes.Stop()
+	c.Stop()
 	return c.refreshes.Wait(ctx)
 }
 

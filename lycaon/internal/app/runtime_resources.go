@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -39,6 +40,22 @@ func (r *runtimeResources) Track(name string, order int, cleanup func(context.Co
 	}
 	_ = r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
 		return cleanup(ctx)
+	})
+}
+
+// trackReads cancels background reads early and joins them after the sweeps, just before the
+// store closes. A read stuck in the filesystem cannot be cancelled. It holds nothing back: once
+// its context has ended it starts no program and no transaction.
+func (r *runtimeResources) trackReads(name string, reads interface {
+	Stop()
+	Close(context.Context) error
+}) {
+	r.Track(name, 22, func(context.Context) error { reads.Stop(); return nil })
+	r.Track(name+"-join", 127, func(ctx context.Context) error {
+		if err := reads.Close(ctx); err != nil {
+			slog.WarnContext(ctx, "a cancelled read has not returned at shutdown", "reads", name, "err", err)
+		}
+		return nil
 	})
 }
 
@@ -93,6 +110,19 @@ func (r *runtimeResources) SetDB(database *db.Store) {
 	}
 	r.db = database
 	r.Track("database", 130, database.Shutdown)
+}
+
+// Release ends everything within resourceReleaseTimeout, for a quit and for a start that did not
+// finish. drain, when given, first joins work that still uses the resources.
+func (r *runtimeResources) Release(parent context.Context, drain func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), resourceReleaseTimeout)
+	defer cancel()
+	if drain != nil {
+		if err := drain(ctx); err != nil {
+			return err
+		}
+	}
+	return r.Close(ctx)
 }
 
 func (r *runtimeResources) Close(ctx context.Context) error {

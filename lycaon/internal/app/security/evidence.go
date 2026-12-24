@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
@@ -149,15 +150,19 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 		b.remember(remember)
 	}
 	// New evidence invalidates earlier screens.
-	harvest.OnGrowth(func(rootSessionID string, generation uint64) {
+	harvest.OnGrowth(func(growth secretharvest.Growth) {
 		if service := b.transcript.Load(); service != nil {
-			work, finish, err := b.sweeps.Begin(context.WithoutCancel(ctx))
+			work, finish, err := b.sweeps.begin(context.WithoutCancel(ctx), growth)
 			if err != nil {
+				if !growth.Durable {
+					slog.WarnContext(ctx, "a secret was learned after transcript sweeps had closed; stored rows may keep it",
+						"root_session_id", observability.ShortSessionID(growth.RootSessionID))
+				}
 				return
 			}
 			go func() {
 				defer finish()
-				service.SweepSessionTree(work, rootSessionID, generation)
+				service.SweepSessionTree(work, growth.RootSessionID, growth.Generation)
 			}()
 		}
 	})

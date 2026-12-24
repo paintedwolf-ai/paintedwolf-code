@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 type Runtime struct {
@@ -39,7 +38,7 @@ type Runtime struct {
 	trust                  atomic.Pointer[settings.TrustSurfacesStore]
 	remember               func(secretmatch.RememberFunc)
 	transcript             atomic.Pointer[transcript.Service]
-	sweeps                 workscope.Group
+	sweeps                 transcriptSweeps
 	Matcher                *secretmatch.Matcher
 	Ignores                *projectignore.SecretService
 	Harvest                *secretharvest.Runtime
@@ -75,16 +74,8 @@ func secretScreenProject(ctx context.Context) string {
 
 func (b *Runtime) BindTrust(trust *settings.TrustSurfacesStore) { b.trust.Store(trust) }
 
-// CloseSweeps refuses new transcript sweeps and lets running ones finish, since they remove
-// secrets from stored rows. When ctx ends first it cancels them.
-func (b *Runtime) CloseSweeps(ctx context.Context) error {
-	b.sweeps.Seal()
-	err := b.sweeps.Wait(ctx)
-	if err != nil {
-		b.sweeps.Stop()
-	}
-	return err
-}
+// CloseSweeps refuses new transcript sweeps and returns once none runs.
+func (b *Runtime) CloseSweeps(ctx context.Context) { b.sweeps.close(ctx) }
 
 // ReleaseRedactors detaches this runtime’s process screening callbacks.
 func (b *Runtime) ReleaseRedactors() {

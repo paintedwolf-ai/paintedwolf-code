@@ -82,7 +82,12 @@ func (a *approvalRationaleAttacher) Enabled() bool {
 }
 
 func (a *approvalRationaleAttacher) AttachAsync(ctx context.Context, req toolapproval.AIRationaleAttachRequest) {
-	if a == nil || strings.TrimSpace(req.CheckpointID) == "" || !a.Enabled() {
+	if a == nil || strings.TrimSpace(req.CheckpointID) == "" {
+		return
+	}
+	if !a.Enabled() {
+		// The setting can turn off after the card reserved its slot.
+		a.clear(ctx, req.CheckpointID)
 		return
 	}
 	// The read outlives the turn's wait; the provider bounds the call.
@@ -124,7 +129,8 @@ func (a *approvalRationaleAttacher) run(parent context.Context, req toolapproval
 		a.clear(ctx, req.CheckpointID)
 		return
 	}
-	if snap.Status == briefing.StatusComplete {
+	// A pending record settles through the router.
+	if snap.Status != briefing.StatusPending {
 		a.settle(ctx, identity.ProjectID, snap)
 	}
 }
@@ -155,7 +161,11 @@ func (a *approvalRationaleAttacher) settle(ctx context.Context, projectID string
 		return
 	}
 	applied, err := a.deps.Checkpoints.PatchPendingToolApprovalAIRationale(ctx, snap.TargetKey, text, snap.RecordID)
-	if err != nil || !applied || a.deps.Pins == nil {
+	if err != nil {
+		a.clear(ctx, snap.TargetKey)
+		return
+	}
+	if !applied || a.deps.Pins == nil {
 		return
 	}
 	_ = a.deps.Pins.PinCheckpoint(ctx, projectID, snap.TargetKey, snap.RecordID)

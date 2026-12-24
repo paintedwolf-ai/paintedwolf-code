@@ -51,7 +51,15 @@ type Runtime struct {
 	fp        *secretmatch.Fingerprinter
 	// generation increases when a tree gains evidence.
 	generation map[string]uint64
-	observers  []func(rootSessionID string, generation uint64)
+	observers  []func(Growth)
+}
+
+// Growth reports new evidence for one session tree.
+type Growth struct {
+	RootSessionID string
+	Generation    uint64
+	// Durable marks evidence the next start holds again and sweeps for by itself.
+	Durable bool
 }
 
 // NewRuntime returns an empty harvest store.
@@ -78,7 +86,7 @@ func (r *Runtime) SetProjectResolver(projectOf func(rootSessionID string) string
 }
 
 // OnGrowth registers an unlocked evidence-growth callback.
-func (r *Runtime) OnGrowth(fn func(rootSessionID string, generation uint64)) {
+func (r *Runtime) OnGrowth(fn func(Growth)) {
 	if r == nil || fn == nil {
 		return
 	}
@@ -87,19 +95,21 @@ func (r *Runtime) OnGrowth(fn func(rootSessionID string, generation uint64)) {
 	r.observers = append(r.observers, fn)
 }
 
-// Invalidate advances the same evidence clock when an external exact-match
+// Invalidate advances the same evidence clock when the durable exact-match
 // source changes, without copying project-wide credentials into every chat.
-func (r *Runtime) Invalidate(rootSessionID string) {
+func (r *Runtime) Invalidate(rootSessionID string) { r.advance(rootSessionID, true) }
+
+func (r *Runtime) advance(rootSessionID string, durable bool) {
 	if r == nil || strings.TrimSpace(rootSessionID) == "" {
 		return
 	}
 	r.mu.Lock()
 	r.generation[rootSessionID]++
 	generation := r.generation[rootSessionID]
-	observers := append([]func(string, uint64){}, r.observers...)
+	observers := append([]func(Growth){}, r.observers...)
 	r.mu.Unlock()
 	for _, observe := range observers {
-		observe(rootSessionID, generation)
+		observe(Growth{RootSessionID: rootSessionID, Generation: generation, Durable: durable})
 	}
 }
 
@@ -221,7 +231,7 @@ func (r *Runtime) add(rootSessionID string, values []Value) []Value {
 		out = append(out, v)
 	}
 	generation := r.generation[rootSessionID]
-	observers := make([]func(string, uint64), len(r.observers))
+	observers := make([]func(Growth), len(r.observers))
 	copy(observers, r.observers)
 	if added > 0 {
 		generation++
@@ -231,7 +241,7 @@ func (r *Runtime) add(rootSessionID string, values []Value) []Value {
 
 	if added > 0 {
 		for _, observe := range observers {
-			observe(rootSessionID, generation)
+			observe(Growth{RootSessionID: rootSessionID, Generation: generation})
 		}
 	}
 	return out

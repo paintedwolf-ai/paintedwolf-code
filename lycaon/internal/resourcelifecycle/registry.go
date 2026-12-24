@@ -194,6 +194,9 @@ func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) erro
 	if state.disposed {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for _, candidate := range state.tracked {
 		entries = append(entries, candidate)
 	}
@@ -203,10 +206,8 @@ func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) erro
 	var errs []error
 	failedTracked := make([]entry, 0)
 	for index, candidate := range entries {
-		err := ctx.Err()
-		if err == nil {
-			err = candidate.cleanup(ctx, scope)
-		}
+		// A context that ends midway stops nothing by itself: each cleanup says whether it drained.
+		err := candidate.cleanup(ctx, scope)
 		if err == nil {
 			continue
 		}
