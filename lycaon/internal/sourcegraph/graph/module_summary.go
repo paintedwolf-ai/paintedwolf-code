@@ -300,11 +300,20 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 }
 
 func (u *unit) calledAs(site int) called {
-	leaf := u.calledName(site)
+	_, member := u.receiver(site)
+	leaf := -1
+	if member >= 0 || !u.invokesReceiver(site) && !u.computed(u.callee(site)) {
+		leaf = u.calledName(site)
+	}
 	if leaf < 0 {
 		return called{line: u.nodes[site].Line}
 	}
-	return called{strings.Clone(lastSegment(u.name(leaf))), u.nodes[leaf].Line}
+	name := u.name(leaf)
+	// A command's dots, colons and slashes are part of its one name.
+	if !has("bash powershell", u.file.Lang) {
+		name = lastSegment(name)
+	}
+	return called{strings.Clone(name), u.nodes[leaf].Line}
 }
 
 func (c *Cache) dropModule(el *list.Element) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -593,7 +594,13 @@ func TestSummariesNameCallsAsTheNotesDo(t *testing.T) {
 			}
 			for path, text := range files {
 				for _, call := range fileoutline.AnalyzeText(t.Context(), path, []byte(text)).Calls {
-					want[graph.SummarySite{Path: path, Name: call.Name, Line: call.Line}]++
+					name := call.Name
+					// These notes keep what qualifies the name.
+					if lang := filekind.LanguageForPath(path); lang == "clojure" || lang == "perl" {
+						name = strings.TrimSuffix(name, ".")
+						name = name[strings.LastIndexAny(name, "./:&")+1:]
+					}
+					want[graph.SummarySite{Path: path, Name: name, Line: call.Line}]++
 				}
 			}
 			if !maps.Equal(got, want) {

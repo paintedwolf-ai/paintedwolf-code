@@ -122,6 +122,7 @@ func (u *unit) locate(at Place) (int, int) {
 const nameSeparators = ".:/\\"
 
 func lastSegment(name string) string {
+	name = strings.TrimRight(name, nameSeparators)
 	return name[strings.LastIndexAny(name, nameSeparators)+1:]
 }
 
@@ -253,9 +254,16 @@ func (d *document) calledAt(i int) int {
 }
 
 func (u *unit) calledName(site int) int {
-	_, root := u.receiver(site)
-	if root < 0 {
-		root = u.callee(site)
+	if _, member := u.receiver(site); member >= 0 {
+		return u.namedLeaf(member, u.name(member), true)
+	}
+	root := u.callee(site)
+	if u.file.Lang == "dart" && u.nodes[site].Kind == "new_expression" {
+		// The class follows the prefix of its import.
+		for next := u.next[root]; next != 0 && isName(u.nodes[next].Kind); next = u.next[root] {
+			root = next
+		}
+		return u.namedLeaf(root, u.name(root), true)
 	}
 	if root < 0 {
 		root = u.previous(site)
@@ -263,7 +271,25 @@ func (u *unit) calledName(site int) int {
 	if root < 0 {
 		return -1
 	}
-	return u.namedLeaf(root, u.target(site), true)
+	return u.namedLeaf(root, plainName(u.file.Lang, u.target(site)), true)
+}
+
+// plainName drops what a language writes around the name of a callee.
+func plainName(lang, target string) string {
+	switch lang {
+	case "c", "cpp":
+		if at := strings.LastIndex(target, "->"); at >= 0 {
+			target = target[at+len("->"):]
+		}
+		return strings.TrimPrefix(target, "template ")
+	case "julia":
+		return withoutArguments(target, '{', '}')
+	case "perl":
+		return strings.TrimPrefix(target, "&")
+	case "typescript", "vue":
+		return strings.TrimSuffix(target, "!")
+	}
+	return target
 }
 
 // plainReference binds a name used other than as a callee, together with the
