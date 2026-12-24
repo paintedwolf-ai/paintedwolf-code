@@ -104,11 +104,13 @@ exit "$2"
                 self.assertEqual(result.returncode, status, result.stderr)
                 cache = Path((self.work / "cache-path").read_text())
                 self.assertTrue((cache / "golangci-cache-test" / "diagnostic").is_file())
-                self.assertFalse(Path((self.work / "build-path").read_text()).exists())
+                run_dir = Path((self.work / "build-path").read_text()).parent
+                self.assertFalse(run_dir.exists(), result.stderr)
                 self.assertFalse((self.work / "build" / "lycaon-dev").exists())
                 self.assertTrue((parent_cache / "keep").is_file())
                 self.assertTrue((compiled / "object").is_file())
                 snapshots.append((self.work / "snapshot-path").read_text())
+                self.assertFalse(Path(snapshots[-1]).exists(), result.stderr)
         self.assertTrue((self.work / "cache-reused").exists())
         self.assertEqual(snapshots[0], snapshots[1])
         diagnostics = subprocess.run(["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "diagnostics-cache"],
