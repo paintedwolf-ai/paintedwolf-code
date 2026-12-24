@@ -19,10 +19,10 @@ import (
 )
 
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
+	reportPlacedFiles(ctx, res)
 	if err != nil {
 		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
-	reportPlacedFiles(ctx, res.Paths)
 	diag := strings.TrimSpace(res.Diagnostics)
 	diagnostics := io.Writer(out)
 	if p.command.spec.Name == "git add" {

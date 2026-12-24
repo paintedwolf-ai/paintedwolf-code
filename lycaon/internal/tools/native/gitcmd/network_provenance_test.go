@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -35,7 +36,7 @@ func TestNetworkReadsReportTheirRemotes(t *testing.T) {
 		t.Fatalf("local transfer reported as a network read: %+v", got)
 	}
 
-	if paths := mergedPaths("/work/repo", []string{"src/a.go", " ", "README.md"}); !slices.Equal(paths, []string{filepath.Join("/work/repo", "src", "a.go"), filepath.Join("/work/repo", "README.md")}) {
+	if paths := placedPaths("/work/repo", git.OperationResult{Attempted: true, Paths: []string{"src/a.go", " ", "README.md"}}); !slices.Equal(paths, []string{filepath.Join("/work/repo", "src", "a.go"), filepath.Join("/work/repo", "README.md")}) {
 		t.Fatalf("merged paths = %v", paths)
 	}
 }
@@ -61,13 +62,14 @@ func TestGitCommandsReportTheirObjectStore(t *testing.T) {
 
 	ctx, err := followObjects(base, "git add", filepath.Join(root, "sub"))
 	testutil.FailErr(t, "follow git add", err)
-	reportPlacedFiles(ctx, []string{"src/b.go"})
+	reportPlacedFiles(ctx, git.OperationResult{Attempted: true, Paths: []string{"src/b.go"}})
 	if !slices.Equal(reads, []string{store}) || len(changes) != 0 {
 		t.Fatalf("git add read %v and changed %+v", reads, changes)
 	}
 	ctx, err = followObjects(base, "git merge", filepath.Join(root, "sub"))
 	testutil.FailErr(t, "follow git merge", err)
-	reportPlacedFiles(ctx, []string{"src/a.go"})
+	reportPlacedFiles(ctx, git.OperationResult{Paths: []string{"src/refused.go"}})
+	reportPlacedFiles(ctx, git.OperationResult{Attempted: true, Paths: []string{"src/a.go"}})
 	if len(changes) != 1 || changes[0].Kind != evidence.FileJoined || changes[0].Path != filepath.Join(root, "src", "a.go") || !slices.Equal(changes[0].From, []string{store}) {
 		t.Fatalf("git merge changed %+v", changes)
 	}

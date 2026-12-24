@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -58,11 +59,14 @@ func provenanceURL(raw string) string {
 	return (&url.URL{Scheme: "ssh", Host: host, Path: "/" + strings.TrimPrefix(repoPath, "/")}).String()
 }
 
-// mergedPaths are the absolute paths a merge or rebase reviewed in the
-// repository rooted at repoRoot.
-func mergedPaths(repoRoot string, paths []string) []string {
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
+// placedPaths are the absolute paths of the files that an operation in the
+// repository rooted at repoRoot may have filled, even if it failed later.
+func placedPaths(repoRoot string, res git.OperationResult) []string {
+	if !res.Attempted {
+		return nil
+	}
+	out := make([]string, 0, len(res.Paths))
+	for _, p := range res.Paths {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, filepath.Join(repoRoot, filepath.FromSlash(p)))
 		}
@@ -96,16 +100,16 @@ func followObjects(ctx context.Context, command, dir string) (context.Context, e
 	if err != nil {
 		return nil, err
 	}
-	return context.WithValue(ctx, placedFilesKey{}, func(paths []string) {
-		for _, file := range mergedPaths(repo.Root, paths) {
+	return context.WithValue(ctx, placedFilesKey{}, func(res git.OperationResult) {
+		for _, file := range placedPaths(repo.Root, res) {
 			recordOrigins(evidence.FileChange{Kind: evidence.FileJoined, Path: file, From: []string{repo.CommonDir}})
 		}
 	}), nil
 }
 
-// reportPlacedFiles records the work-tree files a mutation filled.
-func reportPlacedFiles(ctx context.Context, paths []string) {
-	if report, ok := ctx.Value(placedFilesKey{}).(func([]string)); ok {
-		report(paths)
+// reportPlacedFiles records the work-tree files an operation filled.
+func reportPlacedFiles(ctx context.Context, res git.OperationResult) {
+	if report, ok := ctx.Value(placedFilesKey{}).(func(git.OperationResult)); ok {
+		report(res)
 	}
 }

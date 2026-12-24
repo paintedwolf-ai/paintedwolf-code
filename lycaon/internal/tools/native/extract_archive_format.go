@@ -110,17 +110,15 @@ func (b *extractBudget) makeFolder(ctx context.Context, tctx tools.ToolContext, 
 		}
 		top = dir
 	}
-	if _, err := mkdirAgentPath(ctx, tctx, target, 0o755); err != nil {
-		return err
-	}
-	if top != "" && !b.inNewFolder(top) {
+	created, err := mkdirAgentPath(ctx, tctx, target, 0o755)
+	if created > 0 && top != "" && !b.inNewFolder(top) {
 		if b.newFolders == nil {
 			b.newFolders = map[string]bool{}
 		}
 		b.newFolders[top] = true
 		b.made = append(b.made, evidence.FileChange{Path: top, Folder: true})
 	}
-	return nil
+	return err
 }
 
 func (b *extractBudget) inNewFolder(path string) bool {
@@ -425,9 +423,6 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		return err
 	}
 	budget.addEntry(rel, n)
-	if !budget.inNewFolder(target.Abs) {
-		budget.made = append(budget.made, evidence.FileChange{Path: target.Abs})
-	}
 	return nil
 }
 
@@ -448,6 +443,9 @@ func writeExtractFile(sink extractSink, target mutationTarget, r io.Reader, budg
 			}
 		},
 	})
+	if result.Publication.Committed() && !budget.inNewFolder(target.Abs) {
+		budget.made = append(budget.made, evidence.FileChange{Path: target.Abs})
+	}
 	if err != nil {
 		return 0, err
 	}

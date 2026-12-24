@@ -149,7 +149,7 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	failed = err != nil || result.Status != 0
 	// The merge or rebase places fetched content in the files it changed, and
 	// its summary names them.
-	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: mergedPaths(repo.Root, res.Paths)})
+	reportNetworkRead(ctx, admitted, networkRead{wroteStdout: out.written > 0, files: placedPaths(repo.Root, res)})
 	return result, err
 }
 

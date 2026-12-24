@@ -229,6 +229,9 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	if err != nil {
 		return settleRestoreError(err, stderr)
 	}
+	if worktree || !staged {
+		reportPlacedFiles(ctx, git.OperationResult{Attempted: true, Paths: paths})
+	}
 	if staged {
 		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, restored)
 	}

@@ -174,7 +174,14 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		if err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
-		if err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
+		err = renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy)
+		if err != nil {
+			// What stood at the destination may be gone although nothing took its place.
+			landed := evidence.FileChange{Kind: evidence.FileRemoved, Path: dstResolved.Abs, Folder: true}
+			if movedAway(srcResolved.Abs, dstResolved.Abs) {
+				landed = evidence.FileChange{Kind: evidence.FileMoved, Path: dstResolved.Abs, From: srcResolved.Abs}
+			}
+			recordOrigins(landed)
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		recordOrigins(evidence.FileChange{Kind: evidence.FileMoved, Path: dstResolved.Abs, From: []string{srcResolved.Abs}})
@@ -182,6 +189,13 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}
 	return result, nil
+}
+
+// movedAway reports whether a rename that failed later had put the entry in place.
+func movedAway(from, to string) bool {
+	_, fromErr := os.Lstat(from)
+	_, toErr := os.Lstat(to)
+	return os.IsNotExist(fromErr) && toErr == nil
 }
 
 // moveSource resolves a file source, or with directories a directory entry

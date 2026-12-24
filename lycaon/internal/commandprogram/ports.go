@@ -344,7 +344,8 @@ type StagedOutput interface {
 	Abandon(context.Context) error
 }
 
-// OutputPublished carries the owner's accepted and published revisions.
+// OutputPublished carries the owner's accepted and published revisions. Beside
+// an error it says that the output had been accepted before.
 type OutputPublished struct {
 	AcceptedRevision  string
 	PublishedRevision string
