@@ -2,12 +2,15 @@ package sourcecontracts
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -50,7 +53,7 @@ func newMovedDocuments(t *testing.T) *movedDocuments {
 	f := &movedDocuments{}
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
 	f.ledger, f.database = ledger, database
-	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
+	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), contractfixture.WithTestUserNotices(t), func(d *hostapi.Dependencies) {
 		f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 		f.mutations = d.Source.SourceMutations
 		f.editors.SetSourceMutations(f.mutations)
@@ -99,30 +102,28 @@ func (f *movedDocuments) current(t *testing.T, id string) *editordoc.Document {
 	return d
 }
 
-func (f *movedDocuments) post(t *testing.T, path string, body, out any) {
-	t.Helper()
-	w := contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+path, body)
-	if w.Code != http.StatusOK {
-		t.Fatalf("%s status=%d body=%s", path, w.Code, w.Body.String())
-	}
-	testutil.FailErr(t, "decode "+path, json.Unmarshal(w.Body.Bytes(), out))
-}
-
-func (f *movedDocuments) tryPersonRename(t *testing.T, from, to string) int {
+func (f *movedDocuments) tryPersonRename(t *testing.T, from, to string) *httptest.ResponseRecorder {
 	t.Helper()
 	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/rename", wire.RenameProjectSourceRequest{
 		OperationID: uuid.NewString(), RootID: f.project.Roots[0].ID, From: from, To: to,
-	}).Code
+	})
 }
 
 func (f *movedDocuments) personRenames(t *testing.T, from, to string) {
 	t.Helper()
-	if status := f.tryPersonRename(t, from, to); status != http.StatusOK {
-		t.Fatalf("rename status=%d", status)
+	if w := f.tryPersonRename(t, from, to); w.Code != http.StatusOK {
+		t.Fatalf("rename status=%d body=%s", w.Code, w.Body.String())
 	}
 }
 
 func (f *movedDocuments) personTravels(t *testing.T, direction string) {
+	t.Helper()
+	if w := f.tryPersonTravel(t, direction); w.Code != http.StatusOK {
+		t.Fatalf("%s status=%d body=%s", direction, w.Code, w.Body.String())
+	}
+}
+
+func (f *movedDocuments) tryPersonTravel(t *testing.T, direction string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
 	f.srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+f.project.ID+"/source/history", nil))
@@ -135,8 +136,8 @@ func (f *movedDocuments) personTravels(t *testing.T, direction string) {
 	if entry == nil {
 		t.Fatalf("nothing to %s: %s", direction, w.Body.String())
 	}
-	var moved wire.SourceHistoryMutationResponse
-	f.post(t, "/source/history/"+direction, wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: entry.ID}, &moved)
+	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/history/"+direction,
+		wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: entry.ID})
 }
 
 func (f *movedDocuments) agentMoves(t *testing.T, fromRoot int, from string, toRoot int, to string) error {
@@ -332,36 +333,131 @@ func TestOpenDocumentFollowsItsFileWhoeverMovesIt(t *testing.T) {
 	}
 }
 
+// moveEvents keeps the renames that the host announces.
+type moveEvents struct {
+	mu      sync.Mutex
+	renames []wire.SourceChange
+}
+
+func (e *moveEvents) SourceChanged(_ context.Context, event wire.SourceChangesEvent) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, change := range event.Changes {
+		if change.Op == wire.SourceChangeOpRename {
+			e.renames = append(e.renames, change)
+		}
+	}
+	return nil
+}
+
+func (e *moveEvents) SourceChangedTx(ctx context.Context, _ *sql.Tx, event wire.SourceChangesEvent) error {
+	return e.SourceChanged(ctx, event)
+}
+
+func (e *moveEvents) Deliver() {}
+
+// requireStaying checks which documents the last announced rename left behind.
+func (e *moveEvents) requireStaying(t *testing.T, want ...string) {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.renames) == 0 {
+		t.Fatal("no rename was announced")
+	}
+	if got := e.renames[len(e.renames)-1]; !slices.Equal(got.StayingDocuments, want) {
+		t.Fatalf("the move from %s to %s announced %q as staying, want %q", got.FromPath, got.Path, got.StayingDocuments, want)
+	}
+}
+
 // A path whose file is gone can still hold unsaved text. No move may take that
-// text away, nor the text that moves.
+// text away, nor the text that moves. The host refuses its own moves until the
+// person discards the waiting text; a program outside the host moves the file.
 func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
-	movers := map[string]func(*testing.T, *movedDocuments) (moved bool){
-		"person": func(t *testing.T, f *movedDocuments) bool {
-			return f.tryPersonRename(t, "a.txt", "b.txt") == http.StatusOK
-		},
-		"agent": func(t *testing.T, f *movedDocuments) bool { return f.agentMoves(t, 0, "a.txt", 0, "b.txt") == nil },
-		"program": func(t *testing.T, f *movedDocuments) bool {
+	refusal := func(t *testing.T, w *httptest.ResponseRecorder, waiting string) bool {
+		t.Helper()
+		if w.Code == http.StatusOK {
+			return true
+		}
+		var refused wire.ErrorResponse
+		testutil.FailErr(t, "decode the refusal", json.Unmarshal(w.Body.Bytes(), &refused))
+		if w.Code != http.StatusConflict || refused.Code != wire.ApiErrorCodeSourceHasUnsavedText || refused.Details["path"] != waiting {
+			t.Fatalf("refusal is %d %+v, want one that names %s", w.Code, refused, waiting)
+		}
+		return false
+	}
+	// Each mover brings the text typed in a.txt to another path and back or on.
+	movers := map[string]struct {
+		prepare func(*testing.T, *movedDocuments)
+		move    func(t *testing.T, f *movedDocuments, waiting string) (moved bool)
+		// at is where the moving document is before, to where the move takes it.
+		at, to  string
+		root    int
+		outside bool
+	}{
+		"person": {at: "a.txt", to: "b.txt", move: func(t *testing.T, f *movedDocuments, waiting string) bool {
+			return refusal(t, f.tryPersonRename(t, "a.txt", "b.txt"), waiting)
+		}},
+		"undo": {at: "b.txt", to: "a.txt", prepare: func(t *testing.T, f *movedDocuments) { f.personRenames(t, "a.txt", "b.txt") },
+			move: func(t *testing.T, f *movedDocuments, waiting string) bool {
+				return refusal(t, f.tryPersonTravel(t, "undo"), waiting)
+			}},
+		"redo": {at: "a.txt", to: "b.txt", prepare: func(t *testing.T, f *movedDocuments) {
+			f.personRenames(t, "a.txt", "b.txt")
+			f.personTravels(t, "undo")
+		}, move: func(t *testing.T, f *movedDocuments, waiting string) bool {
+			return refusal(t, f.tryPersonTravel(t, "redo"), waiting)
+		}},
+		"agent": {at: "a.txt", to: "b.txt", move: func(t *testing.T, f *movedDocuments, _ string) bool {
+			return f.agentMoves(t, 0, "a.txt", 0, "b.txt") == nil
+		}},
+		"agent to the other folder": {at: "a.txt", to: "b.txt", root: 1, move: func(t *testing.T, f *movedDocuments, _ string) bool {
+			moved := f.agentMoves(t, 0, "a.txt", 1, "b.txt") == nil
+			if _, err := os.Lstat(f.abs(1, "b.txt")); !moved && !os.IsNotExist(err) {
+				t.Fatalf("the refused move left a copy: %v", err)
+			}
+			return moved
+		}},
+		"program": {at: "a.txt", to: "b.txt", outside: true, move: func(t *testing.T, f *movedDocuments, _ string) bool {
 			f.programMoves(t, 0, "a.txt", 0, "b.txt", os.Rename)
 			return true
-		},
+		}},
 	}
-	for mover, move := range movers {
+	for mover, m := range movers {
 		t.Run(mover, func(t *testing.T) {
 			f := newMovedDocuments(t)
 			f.seed(t, 0, "a.txt", "saved a\n")
-			f.seed(t, 0, "b.txt", "saved b\n")
 			moving := f.typed(t, 0, "a.txt", "unsaved a\n")
-			waiting := f.typed(t, 0, "b.txt", "unsaved b\n")
-			testutil.FailErr(t, "remove the target file", os.Remove(f.abs(0, "b.txt")))
+			if m.prepare != nil {
+				m.prepare(t, f)
+			}
+			f.seed(t, m.root, m.to, "saved b\n")
+			waiting := f.typed(t, m.root, m.to, "unsaved b\n")
+			testutil.FailErr(t, "remove the target file", os.Remove(f.abs(m.root, m.to)))
 
-			if move(t, f) != (mover == "program") {
+			events := &moveEvents{}
+			t.Cleanup(sourcefeed.Bind(events))
+			if m.move(t, f, m.to) != m.outside {
 				t.Fatal("only a program outside the host may move a file onto unsaved text")
 			}
-			if got := f.current(t, moving.ID); got.Draft != "unsaved a\n" || got.Path != "a.txt" {
-				t.Fatalf("the moving document is at %s with %q", got.Path, got.Draft)
+			if got := f.current(t, moving.ID); got.Draft != "unsaved a\n" || got.Path != m.at || got.Absent != m.outside {
+				t.Fatalf("the moving document is at %s with %q, absent %v", got.Path, got.Draft, got.Absent)
 			}
-			if got := f.current(t, waiting.ID); got.Draft != "unsaved b\n" || got.Path != "b.txt" {
+			got := f.current(t, waiting.ID)
+			if got.Draft != "unsaved b\n" || got.Path != m.to {
 				t.Fatalf("the waiting document is at %s with %q", got.Path, got.Draft)
+			}
+			if m.outside {
+				events.requireStaying(t, m.at)
+				return
+			}
+			_, err := f.editors.Discard(t.Context(), waiting.ID, f.project.ID, editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: got.Revision})
+			testutil.FailErr(t, "discard the waiting text", err)
+			if !m.move(t, f, m.to) {
+				t.Fatal("the move is still refused after the text was discarded")
+			}
+			events.requireStaying(t)
+			if got := f.current(t, moving.ID); got.RootID != f.project.Roots[m.root].ID || got.Path != m.to || got.Draft != "unsaved a\n" || got.Absent {
+				t.Fatalf("after discarding, the document is at %s:%s with %q, absent %v", got.RootID, got.Path, got.Draft, got.Absent)
 			}
 		})
 	}

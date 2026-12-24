@@ -4,49 +4,98 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db/migrations"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
-	_ "modernc.org/sqlite"
 )
 
-// A rename whose file already moved takes its documents along before the
-// upgrade drops the record of it; one that never moved the file does not.
+// An installed version can stop between moving a file and taking its documents
+// along. The upgrade finishes that from the notes it left, before it drops them.
 func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
-	t.Parallel()
-	database, err := sql.Open("sqlite", ":memory:")
-	testutil.FailErr(t, "open database", err)
-	defer func() { _ = database.Close() }()
-	database.SetMaxOpenConns(1)
-	for _, statement := range []string{
-		`CREATE TABLE editor_documents (id TEXT PRIMARY KEY, project_id TEXT, branch_id TEXT, root_id TEXT, path TEXT, draft TEXT, revision INTEGER, UNIQUE(project_id, branch_id, root_id, path))`,
-		`CREATE TABLE editor_mutations (id TEXT PRIMARY KEY)`,
-		`CREATE TABLE source_mutations (id TEXT PRIMARY KEY, project_id TEXT, status TEXT)`,
-		`CREATE TABLE editor_retargets (id TEXT PRIMARY KEY, project_id TEXT, branch_id TEXT, root_id TEXT, from_path TEXT, to_path TEXT, source_operation_id TEXT, created_at TEXT)`,
-		`INSERT INTO source_mutations VALUES ('moved','p','committed'),('refused','p','failed')`,
-		`INSERT INTO editor_retargets VALUES ('1','p','','r','src','lib','moved','1'),('2','p','','r','kept.txt','other.txt','refused','2')`,
-		`INSERT INTO editor_documents VALUES
- ('below','p','','r','src/a.txt','unsaved a',1),
- ('beside','p','','r','src-notes.txt','unsaved b',1),
- ('blocked','p','','r','src/taken.txt','unsaved c',1),
- ('holder','p','','r','lib/taken.txt','unsaved d',1),
- ('kept','p','','r','kept.txt','unsaved e',1)`,
-	} {
-		_, err := database.ExecContext(t.Context(), statement)
-		testutil.FailErr(t, "seed database", err)
+	testutil.SkipIfRace(t, "single-goroutine corpus replay; test:full runs it")
+	const early, noted, late = "2026-10-02T12:00:00.5Z", "2026-10-02T12:00:00.51Z", "2026-10-02T12:00:00.512Z"
+	// The operations of the notes, in the order in which they were written.
+	notes := []struct{ operation, status, from, to string }{
+		{"file-1", "committed", "first.txt", "second.txt"},
+		{"file-2", "committed", "second.txt", "third.txt"},
+		{"folder", "committed", "früher", "später"},
+		{"refused", "failed", "kept.txt", "other.txt"},
 	}
-	tx, err := database.BeginTx(t.Context(), nil)
-	testutil.FailErr(t, "begin", err)
-	testutil.FailErr(t, "upgrade", migrations.DocumentEntries().Apply(t.Context(), tx))
-	testutil.FailErr(t, "commit", tx.Commit())
+	documents := []struct{ id, path, created, want string }{
+		{"twice", "first.txt", early, "third.txt"},
+		{"since", "second.txt", late, "second.txt"},
+		{"below", "früher/deep/a.txt", early, "später/deep/a.txt"},
+		{"beside", "früher-notes.txt", early, "früher-notes.txt"},
+		{"blocked", "früher/taken.txt", early, "früher/taken.txt"},
+		{"holder", "später/taken.txt", early, "später/taken.txt"},
+		{"refused", "kept.txt", early, "kept.txt"},
+	}
+	upgraded := 0
+	for _, path := range retirementCorpusStores(t) {
+		store := openCorpusCopy(t, path)
+		columns := corpusColumns(t, store)
+		if _, holds := columns["editor_retargets"]; !holds {
+			testutil.FailErr(t, "close corpus store", store.Close())
+			continue
+		}
+		upgraded++
+		exec := func(query string, args ...any) {
+			t.Helper()
+			_, err := store.ExecContext(t.Context(), query, args...)
+			testutil.FailErr(t, "seed "+path, err)
+		}
+		var model, project, root string
+		testutil.FailErr(t, "read a released document", store.QueryRowContext(t.Context(), `SELECT id, project_id, root_id FROM editor_documents ORDER BY id LIMIT 1`).Scan(&model, &project, &root))
+		for _, document := range documents {
+			changed := map[string]any{"id": document.id, "path": document.path, "created_at": document.created, "draft": "unsaved " + document.id, "dirty": 1}
+			insertLike(t, store, "editor_documents", columns["editor_documents"], model, changed)
+			exec(`INSERT INTO editor_mutations(branch_id,id,input_digest,document_id,project_id,file_id,root_id,path,expected_sha256,after_sha256,encoding,content,draft_revision,eol,status,created_at,updated_at,origin)
+ SELECT branch_id,'save-'||id,'digest',id,project_id,file_id,root_id,path,'','',encoding,draft,revision,eol,'prepared',created_at,created_at,'agent' FROM editor_documents WHERE id=?`, document.id)
+		}
+		for _, note := range notes {
+			exec(`INSERT INTO source_mutations(id,project_id,kind,input_digest,plan_json,status,response_json,created_at,updated_at) VALUES(?,?,'rename','digest','{}',?,'{}',?,?)`,
+				note.operation, project, note.status, noted, noted)
+			exec(`INSERT INTO editor_retargets(branch_id,id,project_id,root_id,source_operation_id,from_path,to_path,created_at) VALUES('',?,?,?,?,?,?,?)`,
+				"note-"+note.operation, project, root, note.operation, note.from, note.to, noted)
+		}
+		var file string
+		testutil.FailErr(t, "locate corpus copy", store.QueryRowContext(t.Context(), `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&file))
+		testutil.FailErr(t, "close corpus store", store.Close())
+		testutil.FailErr(t, "upgrade "+path, db.UpgradeStaged(t.Context(), file))
 
-	for id, want := range map[string][2]string{
-		"below": {"lib/a.txt", "unsaved a"}, "beside": {"src-notes.txt", "unsaved b"}, "blocked": {"src/taken.txt", "unsaved c"},
-		"holder": {"lib/taken.txt", "unsaved d"}, "kept": {"kept.txt", "unsaved e"},
-	} {
-		var got [2]string
-		testutil.FailErr(t, "read "+id, database.QueryRowContext(t.Context(), `SELECT path, draft FROM editor_documents WHERE id=?`, id).Scan(&got[0], &got[1]))
-		if got != want {
-			t.Fatalf("%s is %v, want %v", id, got, want)
+		current, err := db.OpenReadOnly(t.Context(), file)
+		testutil.FailErr(t, "open upgraded store", err)
+		for _, document := range documents {
+			var place, draft, save string
+			testutil.FailErr(t, "read "+document.id, current.QueryRowContext(t.Context(),
+				`SELECT d.path, d.draft, m.path FROM editor_documents d JOIN editor_mutations m ON m.document_id=d.id WHERE d.id=?`, document.id).Scan(&place, &draft, &save))
+			if place != document.want || save != document.want || draft != "unsaved "+document.id {
+				t.Errorf("%s: document %s is at %s with %q, its save at %s; want %s", path, document.id, place, draft, save, document.want)
+			}
+		}
+		testutil.FailErr(t, "close upgraded store", current.Close())
+	}
+	if upgraded == 0 {
+		t.Fatal("no released store has the notes")
+	}
+}
+
+// insertLike copies the row with an id under other values.
+func insertLike(t *testing.T, store *sql.DB, table string, columns []string, id string, changed map[string]any) {
+	t.Helper()
+	var names, values string
+	var args []any
+	for i, column := range columns {
+		if i > 0 {
+			names, values = names+",", values+","
+		}
+		names += column
+		if value, other := changed[column]; other {
+			values += "?"
+			args = append(args, value)
+		} else {
+			values += column
 		}
 	}
+	_, err := store.ExecContext(t.Context(), `INSERT INTO `+table+`(`+names+`) SELECT `+values+` FROM `+table+` WHERE id=?`, append(args, id)...)
+	testutil.FailErr(t, "copy a released row", err)
 }

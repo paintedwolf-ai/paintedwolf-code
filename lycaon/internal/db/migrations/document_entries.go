@@ -38,21 +38,22 @@ func DocumentEntries() Part {
 }
 
 // settleEditorRetargets moves the documents of each rename that reached disk.
-// A document stays where another one already holds the new path. Its unfinished
-// saves go with it.
+// A document stays where another one already holds the new path, and so does one
+// opened after the rename, which belongs to another file. Unfinished saves go
+// with their document.
 func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.branch_id, r.root_id, r.from_path, r.to_path
+	rows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.branch_id, r.root_id, r.from_path, r.to_path, r.created_at
  FROM editor_retargets r JOIN source_mutations m ON m.id=r.source_operation_id AND m.project_id=r.project_id
  WHERE m.status='committed' ORDER BY r.rowid`)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	type retarget struct{ project, branch, root, from, to string }
+	type retarget struct{ project, branch, root, from, to, at string }
 	var retargets []retarget
 	for rows.Next() {
 		var r retarget
-		if err := rows.Scan(&r.project, &r.branch, &r.root, &r.from, &r.to); err != nil {
+		if err := rows.Scan(&r.project, &r.branch, &r.root, &r.from, &r.to, &r.at); err != nil {
 			return err
 		}
 		retargets = append(retargets, r)
@@ -68,9 +69,10 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
  SET path=?1 || substr(d.path, length(?2)+1), revision=d.revision+1
  WHERE d.project_id=?3 AND d.branch_id=?4 AND d.root_id=?5
  AND (d.path=?2 OR substr(d.path, 1, length(?2)+1)=?2 || '/')
+ AND rtrim(d.created_at,'Z') <= rtrim(?6,'Z')
  AND NOT EXISTS (SELECT 1 FROM editor_documents o WHERE o.project_id=d.project_id AND o.branch_id=d.branch_id
   AND o.root_id=d.root_id AND o.path=?1 || substr(d.path, length(?2)+1))`,
-			r.to, r.from, r.project, r.branch, r.root); err != nil {
+			r.to, r.from, r.project, r.branch, r.root, r.at); err != nil {
 			return fmt.Errorf("settle a renamed editor document: %w", err)
 		}
 	}

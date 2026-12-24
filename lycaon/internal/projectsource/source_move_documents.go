@@ -3,8 +3,8 @@ package projectsource
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -105,7 +105,8 @@ func (s *SourceMutationService) unsettledMoves(ctx context.Context, projectID st
 
 // settleStoppedMoves records the moves that changed the disk and then stopped,
 // so a further move starts from recorded places. An operation that still runs
-// holds its paths and is left to finish.
+// is left to finish. One that cannot be finished keeps only its own paths
+// busy, through requireSettledPaths.
 func (s *SourceMutationService) settleStoppedMoves(ctx context.Context, projectID string) error {
 	rows, err := s.unsettledMoves(ctx, projectID)
 	if err != nil || len(rows) == 0 {
@@ -116,19 +117,11 @@ func (s *SourceMutationService) settleStoppedMoves(ctx context.Context, projectI
 		return err
 	}
 	for _, row := range rows {
-		if !row.Status.IsInFlight() || !row.Plan.moves() {
+		if !row.Status.IsInFlight() || !row.Plan.moves() || s.Paths.running(row.Plan) {
 			continue
 		}
-		release, err := s.Paths.reserveSourcePlan(row.Plan)
-		if errors.Is(err, ErrSourceBusy) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		release()
 		if err := s.recoverOne(ctx, row, memory); err != nil {
-			return fmt.Errorf("finish the earlier file operation %s: %w", row.ID, err)
+			slog.WarnContext(ctx, "finish an earlier file operation", "operation_id", row.ID, "err", err)
 		}
 	}
 	return nil

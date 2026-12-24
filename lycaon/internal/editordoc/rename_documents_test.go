@@ -26,7 +26,7 @@ func newStepFixture(t *testing.T) *stepFixture {
 	t.Helper()
 	fixture, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": "base\n"})
 	f := &stepFixture{agentFixture: fixture, mutations: projectsource.NewSourceMutationService(fixture.store.db, ledger)}
-	f.service.SetSourcePaths(f.mutations.Paths)
+	f.service.SetSourceMutations(f.mutations)
 	opened, err := f.service.Open(t.Context(), f.project, "a.txt", f.rootID, "", "window", nil)
 	testutil.FailErr(t, "open the file", err)
 	f.id = opened.ID
@@ -42,18 +42,9 @@ func (f *stepFixture) document(t *testing.T) *Document {
 	return d
 }
 
-// rename moves the file and leaves its document to follow.
-func (f *stepFixture) rename(t *testing.T) (id string) {
-	t.Helper()
-	operation := uuid.NewString()
-	_, err := f.mutations.Rename(t.Context(), operation, f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: "a.txt", To: "b.txt",
-		Prepare: func(ctx context.Context, plan projectsource.SourceRenamePlan) error {
-			var err error
-			id, err = f.service.PrepareRetarget(ctx, f.project, plan)
-			return err
-		}})
-	testutil.FailErr(t, "rename the file", err)
-	return id
+func (f *stepFixture) rename(ctx context.Context, operation, from, to string) error {
+	_, err := f.mutations.Rename(ctx, operation, f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: from, To: to})
+	return err
 }
 
 type documentView struct {
@@ -139,92 +130,119 @@ func (g stepGate) names(t *testing.T, query string) []string {
 	return names
 }
 
-// A rename that stopped after the document moved is over. A file opened at the
-// old path since then stays, and so does the moved document.
-func TestAStoppedRenameLeavesDocumentsOpenedSinceAlone(t *testing.T) {
+// A rename records the file's new place and its document's in one step. After a
+// failure at any write, the document is before or after that step; finishing the
+// rename then leaves what an undisturbed one does.
+func TestARenameTakesItsDocumentAlongOrLeavesItWhole(t *testing.T) {
 	whole := newStepFixture(t)
-	whole.rename(t)
 	tables := stepGate{f: whole}.names(t, `SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'`)
+	start := whole.view(t)
 	gate := newStepGate(t, whole, tables)
 	gate.exec(t, `UPDATE step_gate SET armed=1`)
-	testutil.FailErr(t, "follow without a failure", whole.service.ReconcilePendingRetargets(t.Context()))
+	testutil.FailErr(t, "rename without a failure", whole.rename(t.Context(), uuid.NewString(), "a.txt", "b.txt"))
 	targets, after := gate.targets(t), whole.view(t)
-	if len(targets) == 0 {
-		t.Fatal("following a rename wrote nothing")
+	if !slices.Contains(targets, "editor_documents") {
+		t.Fatalf("the rename wrote %v and no document", targets)
 	}
 	for i, target := range targets {
 		for at, moment := range []string{"writing", "committing"} {
 			t.Run(fmt.Sprintf("%s step %d %s", moment, i+1, target), func(t *testing.T) {
 				f := newStepFixture(t)
-				f.rename(t)
-				before, announced := f.view(t), len(*f.changes)
+				announced, operation := len(*f.changes), uuid.NewString()
 				gate := newStepGate(t, f, tables)
 				gate.exec(t, `UPDATE step_gate SET armed=1,refused=?,at_commit=?`, i+1, at)
-				if err := f.service.ReconcilePendingRetargets(t.Context()); err == nil {
-					t.Fatal("the rename hid a failed step")
-				}
+				_ = f.rename(t.Context(), operation, "a.txt", "b.txt") // Work after the record may absorb its own failure.
 				gate.exec(t, `UPDATE step_gate SET armed=0`)
-				if left := f.view(t); !left.equal(before) && !left.equal(after) {
-					t.Fatalf("a failed step left a state between\n  before %v\n  left   %v\n  after  %v", before, left, after)
+
+				left, d := f.view(t), f.document(t)
+				if !slices.Equal(left.documents, start.documents) && !slices.Equal(left.documents, after.documents) {
+					t.Fatalf("a failed step left a state between\n  before %v\n  left   %v\n  after  %v", start, left, after)
 				}
-				d := f.document(t)
 				for _, change := range (*f.changes)[announced:] {
 					if change.Document.Revision > d.Revision {
 						t.Fatalf("revision %d was announced, revision %d is stored", change.Document.Revision, d.Revision)
 					}
 				}
-				if d.Path == "b.txt" {
-					f.write(t, "a.txt", "new\n")
-					f.open(t, "a.txt")
+				testutil.FailErr(t, "finish what stopped", f.mutations.Recover(t.Context()))
+				if _, moved := f.view(t).files["b.txt"]; !moved {
+					testutil.FailErr(t, "repeat the rename", f.rename(t.Context(), operation, "a.txt", "b.txt"))
 				}
-				opened := len(f.view(t).documents)
-				testutil.FailErr(t, "finish the rename", f.service.ReconcilePendingRetargets(t.Context()))
-				left := f.view(t)
-				if got := f.document(t); len(left.documents) != opened || got.Path != "b.txt" || got.Draft != d.Draft {
-					t.Fatalf("the finished rename left %v", left)
+				if finished := f.view(t); !finished.equal(after) {
+					t.Fatalf("the finished rename left %v, want %v", finished, after)
 				}
 			})
 		}
 	}
 }
 
+// A rename can stop between the file and its record. Whatever moves the entry
+// next, and whatever appears at the old path since, the text goes with its file.
+func TestAStoppedRenameIsFinishedBeforeTheNext(t *testing.T) {
+	stopped := func(t *testing.T) *stepFixture {
+		f := newStepFixture(t)
+		f.exec(t, `CREATE TRIGGER stop_record BEFORE UPDATE OF path ON editor_documents BEGIN SELECT RAISE(ABORT,'stopped'); END`)
+		if err := f.rename(t.Context(), uuid.NewString(), "a.txt", "b.txt"); err == nil {
+			t.Fatal("the stopped rename reported success")
+		}
+		if _, moved := f.view(t).files["b.txt"]; !moved {
+			t.Fatal("the rename stopped before the file moved")
+		}
+		f.exec(t, `DROP TRIGGER stop_record`)
+		return f
+	}
+	requireText := func(t *testing.T, f *stepFixture, path string) {
+		t.Helper()
+		if d := f.document(t); d.Path != path || d.Draft != "base\nmine\n" || !d.Dirty || d.Absent {
+			t.Fatalf("the document is at %s with %q, dirty %v, absent %v; want %s", d.Path, d.Draft, d.Dirty, d.Absent, path)
+		}
+	}
+	t.Run("two renames in a row", func(t *testing.T) {
+		f := stopped(t)
+		testutil.FailErr(t, "rename again", f.rename(t.Context(), uuid.NewString(), "b.txt", "c.txt"))
+		requireText(t, f, "c.txt")
+	})
+	t.Run("a new file at the old path", func(t *testing.T) {
+		f := stopped(t)
+		f.write(t, "a.txt", "another file\n")
+		testutil.FailErr(t, "finish the rename", f.mutations.Recover(t.Context()))
+		requireText(t, f, "b.txt")
+		if fresh := f.open(t, "a.txt"); fresh.ID == f.id || fresh.Draft != "another file\n" {
+			t.Fatalf("the new file opens as %s with %q", fresh.ID, fresh.Draft)
+		}
+	})
+}
+
 // A document at the destination of a rename has no file there, but can hold
-// unsaved text. Neither that text nor the arriving one is lost, whenever it was
-// typed, for a file and for a folder.
-func TestARenameOntoUnsavedTextKeepsBothTexts(t *testing.T) {
+// unsaved text. The rename is refused as long as it does, also when the text
+// came between a request and its repetition.
+func TestARenameOntoUnsavedTextIsRefused(t *testing.T) {
 	for name, paths := range map[string]struct{ from, to, moving, waiting string }{
 		"a file":   {"a.txt", "b.txt", "a.txt", "b.txt"},
 		"a folder": {"früher", "später", "früher/deep/a.txt", "später/deep/a.txt"},
 	} {
-		for _, typed := range []string{"before the rename", "during the rename"} {
-			t.Run(name+" "+typed, func(t *testing.T) {
+		for _, repeated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, repeated request %v", name, repeated), func(t *testing.T) {
 				f := newStepFixture(t)
 				edit := func(path, text string) string {
 					testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Dir(filepath.Join(f.root, path)), 0o755))
 					f.write(t, path, "file\n")
-					d := f.open(t, path)
-					return f.typeInto(t, d.ID, text)
+					return f.typeInto(t, f.open(t, path).ID, text)
 				}
-				moving, waiting := edit(paths.moving, "moving\n"), ""
-				if typed == "before the rename" {
-					waiting = edit(paths.waiting, "waiting\n")
-					testutil.FailErr(t, "remove the destination", os.RemoveAll(filepath.Join(f.root, paths.to)))
-				}
-				_, err := f.mutations.Rename(t.Context(), uuid.NewString(), f.project, projectsource.SourceRenameRequest{RootID: f.rootID, From: paths.from, To: paths.to,
-					Prepare: func(ctx context.Context, plan projectsource.SourceRenamePlan) error {
-						_, err := f.service.PrepareRetarget(ctx, f.project, plan)
-						return err
-					}})
-				if typed == "before the rename" {
-					var unsaved *UnsavedTextError
-					if !errors.As(err, &unsaved) || unsaved.Path != paths.waiting {
-						t.Fatalf("the rename did not name the unsaved text: %v", err)
+				moving, operation := edit(paths.moving, "moving\n"), uuid.NewString()
+				if repeated {
+					f.exec(t, `CREATE TRIGGER stop_effect BEFORE UPDATE ON source_mutations BEGIN SELECT RAISE(ABORT,'stopped'); END`)
+					if err := f.rename(t.Context(), operation, paths.from, paths.to); err == nil {
+						t.Fatal("the stopped rename reported success")
 					}
-				} else {
-					testutil.FailErr(t, "rename", err)
-					waiting = f.typeInto(t, f.open(t, paths.waiting).ID, "waiting\n")
+					f.exec(t, `DROP TRIGGER stop_effect`)
 				}
-				testutil.FailErr(t, "let the documents follow", f.service.ReconcilePendingRetargets(t.Context()))
+				waiting := edit(paths.waiting, "waiting\n")
+				testutil.FailErr(t, "remove the destination", os.RemoveAll(filepath.Join(f.root, paths.to)))
+
+				var unsaved *projectsource.UnsavedTextError
+				if err := f.rename(t.Context(), operation, paths.from, paths.to); !errors.As(err, &unsaved) || unsaved.Path != paths.waiting {
+					t.Fatalf("the rename did not name the unsaved text: %v", err)
+				}
 				for id, want := range map[string]struct{ path, draft string }{moving: {paths.moving, "moving\n"}, waiting: {paths.waiting, "waiting\n"}} {
 					d, err := f.store.Get(t.Context(), id)
 					testutil.FailErr(t, "read a document after the rename", err)
@@ -232,22 +250,26 @@ func TestARenameOntoUnsavedTextKeepsBothTexts(t *testing.T) {
 						t.Fatalf("%s holds %q, want %s with %q", d.Path, d.Draft, want.path, want.draft)
 					}
 				}
+
+				d, err := f.store.Get(t.Context(), waiting)
+				testutil.FailErr(t, "read the waiting document", err)
+				_, err = f.service.Discard(t.Context(), waiting, f.project.ID, DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision})
+				testutil.FailErr(t, "discard the waiting text", err)
+				testutil.FailErr(t, "rename after discarding", f.rename(t.Context(), operation, paths.from, paths.to))
+				d, err = f.store.Get(t.Context(), moving)
+				testutil.FailErr(t, "read the moved document", err)
+				if d.Path != paths.waiting || d.Draft != "moving\n" {
+					t.Fatalf("after discarding, the document is at %s with %q", d.Path, d.Draft)
+				}
 			})
 		}
 	}
 }
 
-// Another request can finish a rename first. Following it again changes nothing
-// and is no failure.
-func TestARenameIsFollowedOnce(t *testing.T) {
-	f := newStepFixture(t)
-	id := f.rename(t)
-	testutil.FailErr(t, "follow through another request", f.service.ReconcilePendingRetargets(t.Context()))
-	want := f.document(t)
-	testutil.FailErr(t, "follow again", f.service.ReconcileRetarget(t.Context(), id))
-	if got := f.document(t); got.Path != "b.txt" || got.Revision != want.Revision {
-		t.Fatalf("the second pass moved the document to %q, revision %d; want %q, %d", got.Path, got.Revision, want.Path, want.Revision)
-	}
+func (f *stepFixture) exec(t *testing.T, query string) {
+	t.Helper()
+	_, err := f.store.db.ExecContext(t.Context(), query)
+	testutil.FailErr(t, "change the store", err)
 }
 
 func (f *stepFixture) typeInto(t *testing.T, id, text string) string {
