@@ -1,7 +1,8 @@
 # Discovery copy for the fixed Portable Python image's distributions.
 # internal/pythoncatalog validates it at load.
 # summaries: task phrase per normalized distribution name. A phrase names no
-#   other distribution, since that one may be absent.
+#   other distribution, since that one may be absent; summary_remarks add such a
+#   phrase and are shown only while the image ships the distribution they are with.
 # highlights: the groups the short summary lists, by normalized distribution
 #   name. The host drops what the image lacks and adds import names and phrases.
 # example_queries: suggested queries; only those that find an example are shown.
@@ -18,7 +19,7 @@ summaries:
   "openpyxl": "read, edit and chart Excel workbooks (.xlsx)"
   "pytest": "run Python tests"
   "tomlkit": "edit TOML files preserving formatting"
-  "ruamel-yaml": "round-trip YAML preserving comments and anchors"
+  "ruamel-yaml": "round-trip YAML preserving comments and anchors, or refuse duplicate keys with their line numbers"
   "packaging": "parse PEP 440 versions, specifiers and markers"
   "jsonschema": "validate JSON against Draft 2020-12 schemas"
   "asttokens": "map Python AST nodes to source token ranges"
@@ -77,13 +78,15 @@ summaries:
   "python-hcl2": "read Terraform blocks and HCL2 configurations as structured data"
   "jc": "parse saved diagnostic command output (ss, netstat, dig, clf) with explicit parser names"
   "dpkt": "reconstruct offline network timelines from saved pcap and pcapng captures"
-  "dnspython": "decode saved DNS wire messages and zone text offline (allow_include=False)"
+  "dnspython": "decode saved DNS wire messages and zone text offline"
   "asn1crypto": "inspect PEM/DER X.509 certificate metadata, SANs and SPKI fingerprints offline"
-  "drain3": "compare before/after unstructured log templates in memory (persistence_handler=None)"
+  "drain3": "compare before/after unstructured log templates in memory"
   "parse": "extract typed fields from repeated text log layouts and count unmatched lines"
   "pyelftools": "inspect saved ELF headers, architecture, DT_NEEDED and build ID cross-platform"
-  "numpy": "vectorized numerical arrays, linear algebra (lapack_lite) and FFT"
+  "numpy": "vectorized numerical arrays, linear algebra and FFT"
   "pandas": "typed CSV/tabular DataFrame joins, group-by aggregations and time-series analysis"
+summary_remarks:
+  html5lib: {with: beautifulsoup4, text: "and serve as the html5lib builder of BeautifulSoup"}
 highlights:
   - title: Documents
     distributions: [python-docx, python-pptx, openpyxl, reportlab, fpdf2, pypdf]
@@ -92,10 +95,10 @@ highlights:
   - title: Data formats and versions
     distributions: [xlrd, jproperties, license-expression, univers, graphql-core, tinycss2]
   - title: Calendars and time zones
-    distributions: [icalendar, tzdata, pytz, croniter]
+    distributions: [icalendar, tzdata, croniter]
   - title: Text, code and tokens
     distributions: [ftfy, pyjwt, pathspec, networkx, unidiff, sqlparse, ruamel-yaml]
-  - title: Saved evidence
+  - title: Saved captures, logs and binaries
     distributions: [jc, dpkt, dnspython, asn1crypto, drain3, parse, pyelftools]
   - title: Numbers and tables
     distributions: [numpy, pandas]
@@ -136,7 +139,7 @@ pages:
   summary: |
     Portable Python {{ version }} ({{ interpreter }} / {{ target }}) — {{ package_count }} public packages
     {%- if highlights %}
-    Notable offline capabilities, by import name:
+    Packages worth knowing, by import name:
     {%- for h in highlights %}
     - {{ h.title }}: {% for p in h.packages %}{{ p.import }} — {{ p.task }}{% if not forloop.Last %}; {% endif %}{% endfor %}.
     {%- endfor %}
@@ -144,9 +147,9 @@ pages:
     {%- if font_families %}
     Bundled Unicode fonts for PDF layout: {{ font_families }}.
     {%- endif %}
-    On-demand queries:
-    - Targeted help: query by task or import{% if queries %} (e.g. {{ queries }}){% endif %}.
-    - Full inventory: python -m pip list | list --format=json | show NAME | freeze.
+    Ask for more:
+    - Examples for a task, package or import: python -m portablepython.help QUERY{% if queries %} (e.g. {{ queries }}){% endif %}.
+    - Full inventory with imports, fonts and console scripts: python -m pip help. Names and versions: python -m pip list.
     - Project environments: `{{ external_route }}`.
   no_match: |
     No matching Portable Python package or example. Run `python -m pip list` for the full inventory.
@@ -158,6 +161,9 @@ pages:
   example: |
     ### {{ title }} ({{ id }})
     Tasks: {{ tasks }}
+    {%- if remark %}
+    Note: {{ remark }}
+    {%- endif %}
     ```python
     {{ snippet }}
     ```

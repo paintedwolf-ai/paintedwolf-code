@@ -26,6 +26,23 @@ type distributionHelp struct {
 	ManagedRequestGuidance string `yaml:"managed_request_guidance"`
 }
 
+// remark is a phrase that is true only while the image ships another distribution.
+type remark struct {
+	With string `yaml:"with"`
+	Text string `yaml:"text"`
+}
+
+func (r remark) valid() bool {
+	return r == remark{} || r.With != "" && r.With == NormalizeDistributionName(r.With) && strings.TrimSpace(r.Text) != ""
+}
+
+func (r remark) in(manifest ImageManifest) string {
+	if _, shipped := manifest.FindDistribution(r.With); !shipped {
+		return ""
+	}
+	return r.Text
+}
+
 type substitute struct {
 	Requested                []string          `yaml:"requested"`
 	Absence                  substituteAbsence `yaml:"absence"`
@@ -52,6 +69,7 @@ type helpPages struct {
 // distributionGuidance is the discovery text the pack declares per distribution.
 type distributionGuidance struct {
 	Summaries      map[string]string           `yaml:"summaries"`
+	SummaryRemarks map[string]remark           `yaml:"summary_remarks"`
 	Guidance       map[string]distributionHelp `yaml:"guidance"`
 	ImportAliases  map[string]string           `yaml:"import_aliases"`
 	Substitutes    []substitute                `yaml:"substitutes"`
@@ -69,6 +87,11 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 	for name, summary := range out.Summaries {
 		if name != NormalizeDistributionName(name) || strings.TrimSpace(summary) == "" {
 			return distributionGuidance{}, fmt.Errorf("distribution guidance: summary %q needs a normalized name and text", name)
+		}
+	}
+	for name, extra := range out.SummaryRemarks {
+		if out.Summaries[name] == "" || extra == (remark{}) || !extra.valid() {
+			return distributionGuidance{}, fmt.Errorf("distribution guidance: remark on %q needs a summary, a distribution and text", name)
 		}
 	}
 	for name, help := range out.Guidance {
@@ -106,6 +129,15 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 		}
 	}
 	return out, nil
+}
+
+// taskSummary returns the discovery phrase of a normalized distribution name.
+func (g distributionGuidance) taskSummary(manifest ImageManifest, name string) string {
+	summary := g.Summaries[name]
+	if extra := g.SummaryRemarks[name].in(manifest); extra != "" {
+		summary += " " + extra
+	}
+	return summary
 }
 
 // diagnoseSubstitute reports a requested name the image does not ship that a

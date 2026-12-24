@@ -58,6 +58,7 @@ func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
 		"unnormalized summary": "summaries: {Foo_Bar: x}\n",
 		"empty guidance":       "guidance: {requests: {text: \"\"}}\n",
 		"uppercase alias":      "import_aliases: {Foo: foo}\n",
+		"remark without text":  "summaries: {a: s}\nsummary_remarks: {a: {with: b}}\n",
 		"undeclared absence":   "substitutes: [{requested: [x], absence: gone, suggestion: s}]\n",
 		"repeated substitute":  "substitutes: [{requested: [x], absence: omitted, suggestion: s}, {requested: [x], absence: omitted, suggestion: s}]\n",
 	} {

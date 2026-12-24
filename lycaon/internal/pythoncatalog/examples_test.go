@@ -1,6 +1,10 @@
 package pythoncatalog
 
 import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -8,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The pack is the only source of examples: a replaced pack file leaves none
@@ -60,7 +65,7 @@ var ordinaryWords = []string{"markdown", "parse", "dns", "yaml"}
 // distribution that the image lacks.
 func TestWithheldDistributionIsNamedInNoHelp(t *testing.T) {
 	t.Parallel()
-	shipped := DefaultLaunchManifest()
+	shipped := lockedManifest(t)
 	var queries []string
 	for _, d := range shipped.Distributions {
 		queries = append(queries, d.NormalizedName)
@@ -96,6 +101,87 @@ func TestWithheldDistributionIsNamedInNoHelp(t *testing.T) {
 	}
 }
 
+// lockedManifest describes the image that the lock file builds.
+func lockedManifest(t *testing.T) ImageManifest {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "portable-python", "lock.json"))
+	testutil.FailErr(t, "read image lock", err)
+	var lock struct {
+		Distributions []DistributionRecord `json:"distributions"`
+	}
+	testutil.FailErr(t, "decode image lock", json.Unmarshal(data, &lock))
+	manifest := DefaultLaunchManifest()
+	manifest.Distributions = lock.Distributions
+	return manifest
+}
+
+// The host leaves out what the image lacks, so a misspelt name in the pack
+// would vanish without a word.
+func TestPackNamesOnlyWhatTheImageShips(t *testing.T) {
+	t.Parallel()
+	manifest := lockedManifest(t)
+	guidance := mustHelpText().guidance
+	names := slices.Concat(slices.Collect(maps.Keys(guidance.Summaries)), slices.Collect(maps.Keys(guidance.Guidance)))
+	for _, extra := range guidance.SummaryRemarks {
+		names = append(names, extra.With)
+	}
+	for _, group := range guidance.Highlights {
+		names = append(names, group.Distributions...)
+	}
+	for _, ex := range OnDemandExamples() {
+		if !exampleAvailableInManifest(manifest, ex) {
+			t.Errorf("example %s names %s%s, which the image lacks", ex.ID, ex.Distribution, ex.StdlibModule)
+		}
+		if ex.Remark.With != "" {
+			names = append(names, ex.Remark.With)
+		}
+	}
+	for _, name := range names {
+		if _, ok := manifest.FindDistribution(name); !ok {
+			t.Errorf("the pack names %s, which the image lacks", name)
+		}
+	}
+	for alias, target := range guidance.ImportAliases {
+		if _, ok := manifest.FindByImport(target); !ok {
+			t.Errorf("alias %s leads to %s, which the image lacks", alias, target)
+		}
+	}
+	for _, query := range guidance.ExampleQueries {
+		if _, matched := RenderPackageExamples(manifest, query); matched == 0 {
+			t.Errorf("suggested query %q finds no example", query)
+		}
+	}
+}
+
+// A remark about another distribution is shown and found exactly while the
+// image ships that distribution.
+func TestRemarksFollowTheDistributionTheyAreWith(t *testing.T) {
+	t.Parallel()
+	shipped := lockedManifest(t)
+	check := func(subject string, extra remark, page func(ImageManifest) string) {
+		t.Helper()
+		without := shipped
+		without.Distributions = slices.DeleteFunc(slices.Clone(shipped.Distributions), func(d DistributionRecord) bool {
+			return d.NormalizedName == extra.With
+		})
+		if !strings.Contains(page(shipped), extra.Text) || strings.Contains(page(without), extra.Text) {
+			t.Errorf("the remark on %s does not follow %s", subject, extra.With)
+		}
+	}
+	for name, extra := range mustHelpText().guidance.SummaryRemarks {
+		check(name, extra, RenderPackageHelp)
+	}
+	for _, ex := range OnDemandExamples() {
+		if ex.Remark == (remark{}) {
+			continue
+		}
+		check(ex.ID, ex.Remark, func(m ImageManifest) string {
+			text, _ := RenderPackageExamples(m, ex.Remark.Text)
+			return text
+		})
+	}
+}
+
 // An examples document breaking any declared rule is refused at load.
 func TestExamplesRefuseInvalidDeclarations(t *testing.T) {
 	const valid = "{id: a, title: A, distribution: a, tasks: [t], snippet: s}"
@@ -103,14 +189,15 @@ func TestExamplesRefuseInvalidDeclarations(t *testing.T) {
 		t.Fatalf("valid example refused: %v", err)
 	}
 	for name, entries := range map[string]string{
-		"unknown field":     "{id: a, title: A, distribution: a, tasks: [t], snippet: s, extra: 1}",
-		"no id":             "{title: A, distribution: a, tasks: [t], snippet: s}",
-		"no tasks":          "{id: a, title: A, distribution: a, snippet: s}",
-		"no snippet":        "{id: a, title: A, distribution: a, tasks: [t]}",
-		"no capability":     "{id: a, title: A, tasks: [t], snippet: s}",
-		"two capabilities":  "{id: a, title: A, distribution: a, stdlib_module: b, tasks: [t], snippet: s}",
-		"unnormalized name": "{id: a, title: A, distribution: A_B, tasks: [t], snippet: s}",
-		"repeated id":       valid + ", " + valid,
+		"unknown field":       "{id: a, title: A, distribution: a, tasks: [t], snippet: s, extra: 1}",
+		"no id":               "{title: A, distribution: a, tasks: [t], snippet: s}",
+		"no tasks":            "{id: a, title: A, distribution: a, snippet: s}",
+		"no snippet":          "{id: a, title: A, distribution: a, tasks: [t]}",
+		"no capability":       "{id: a, title: A, tasks: [t], snippet: s}",
+		"two capabilities":    "{id: a, title: A, distribution: a, stdlib_module: b, tasks: [t], snippet: s}",
+		"unnormalized name":   "{id: a, title: A, distribution: A_B, tasks: [t], snippet: s}",
+		"remark with no name": "{id: a, title: A, distribution: a, tasks: [t], snippet: s, remark: {text: r}}",
+		"repeated id":         valid + ", " + valid,
 	} {
 		if _, err := parseExamples([]byte("examples: [" + entries + "]\n")); err == nil {
 			t.Errorf("%s: accepted", name)
