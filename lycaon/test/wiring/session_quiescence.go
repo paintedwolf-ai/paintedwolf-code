@@ -17,7 +17,7 @@ func WaitForSessionIdleGate(t *testing.T, h *Harness, ctx context.Context, sessi
 	t.Helper()
 	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
 	testutil.WaitFor(t, "the session is quiescent", func() bool {
-		if loop.Admission.PromptExecutionActive(sessionID) || loop.Nudges.HasPendingLoopWakes(sessionID) || loop.Turns.Active(sessionID) {
+		if loop.Admission.PromptExecutionActive(sessionID) || loop.Nudges.ContinuationPending(ctx, sessionID) || loop.Turns.Active(sessionID) {
 			return false
 		}
 		sess, err := h.Store.Sessions.Get(ctx, sessionID)

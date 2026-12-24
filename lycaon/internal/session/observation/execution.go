@@ -102,7 +102,7 @@ func (m *Service) executionBlockers(ctx context.Context, s store.ExecutionSessio
 		add("session", s.ID)
 	}
 	admission, nudges := m.admission, m.nudges
-	if admission.PromptExecutionActive(s.ID) || (nudges.HasPendingLoopWakes(s.ID) && !m.turns.HostTurnBlocked(ctx, s.ID)) {
+	if admission.PromptExecutionActive(s.ID) || nudges.ContinuationPending(ctx, s.ID) {
 		add("continuation", s.ID)
 	}
 	occupied, err := workeroutcomes.ParentSessionRuntimeOccupied(ctx, m.workers, s.ProjectID, s.ID)

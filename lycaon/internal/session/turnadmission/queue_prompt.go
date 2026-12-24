@@ -65,7 +65,7 @@ func (m *Service) RoundComplete(ctx context.Context, sessionID string) bool {
 	if nudges == nil || cycles == nil {
 		return true
 	}
-	if nudges.HasPendingLoopWakes(sessionID) && !m.Turns.HostTurnBlocked(ctx, sessionID) {
+	if nudges.ContinuationPending(ctx, sessionID) {
 		return false
 	}
 	return cycles.WorkerCycleIsIdle(ctx, sessionID)

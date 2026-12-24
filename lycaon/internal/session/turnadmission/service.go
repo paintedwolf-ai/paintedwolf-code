@@ -26,7 +26,6 @@ type Runner interface {
 }
 type Turns interface {
 	ReportFailure(context.Context, string, error) error
-	HostTurnBlocked(context.Context, string) bool
 }
 type Settlement interface {
 	Drain(context.Context, string) error
@@ -34,7 +33,9 @@ type Settlement interface {
 type Submissions interface {
 	DrainPromptSubmissions(context.Context, string) error
 }
-type Nudges interface{ HasPendingLoopWakes(string) bool }
+type Nudges interface {
+	ContinuationPending(context.Context, string) bool
+}
 type Cycles interface {
 	WorkerCycleIsIdle(context.Context, string) bool
 }

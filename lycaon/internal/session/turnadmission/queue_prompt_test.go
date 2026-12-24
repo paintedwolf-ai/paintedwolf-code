@@ -91,7 +91,6 @@ func (r *recordingTurns) ReportFailure(_ context.Context, _ string, err error) e
 	r.reported = err
 	return err
 }
-func (*recordingTurns) HostTurnBlocked(context.Context, string) bool { return false }
 
 type recordingSettlement struct{ drained bool }
 

@@ -102,7 +102,7 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Coordinator.Loop.Runtime = runtime
 	m.Resources.Work.Coordinator = runtime
 	m.RewindRuntime.Coordinator = runtime
-	m.Observations = sessionobservation.New(store.Sessions, store.Submissions, runtime.CoordinatorLoop().Admission, runtime.CoordinatorLoop().Nudges, m.Runner.Turns)
+	m.Observations = sessionobservation.New(store.Sessions, store.Submissions, runtime.CoordinatorLoop().Admission, runtime.CoordinatorLoop().Nudges)
 	m.Processes.SetLoop(runtime.CoordinatorLoop().Waits, runtime.CoordinatorLoop().Nudges)
 	m.Admission.SetLoop(runtime.CoordinatorLoop().Nudges, runtime.CoordinatorLoop().Cycles)
 	m.ProjectControl.SetAnchors(runtime.Anchors())

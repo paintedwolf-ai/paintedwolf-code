@@ -521,6 +521,13 @@ func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	_, draining := l.pendingDrain.Load(sessionID)
 	return draining || q.hasPendingLocked() || q.retry.hasPending()
 }
+
+// ContinuationPending reports whether a queued wake is still to start a turn by
+// itself. A failed or interrupted turn holds its wakes until the next prompt.
+func (l *Nudges) ContinuationPending(ctx context.Context, sessionID string) bool {
+	return l.HasPendingLoopWakes(sessionID) && !l.Turns.hostTurnBlocked(ctx, sessionID)
+}
+
 func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDrain bool) {
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
 		return

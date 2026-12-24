@@ -15,9 +15,8 @@ type Submissions interface {
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 }
 type Admission interface{ PromptExecutionActive(string) bool }
-type Nudges interface{ HasPendingLoopWakes(string) bool }
-type Turns interface {
-	HostTurnBlocked(context.Context, string) bool
+type Nudges interface {
+	ContinuationPending(context.Context, string) bool
 }
 
 type Service struct {
@@ -25,12 +24,11 @@ type Service struct {
 	submissionStore Submissions
 	admission       Admission
 	nudges          Nudges
-	turns           Turns
 	workers         workeroutcomes.CycleLedger
 	checkpoints     ExecutionCheckpointSource
 }
 
-func New(sessionStore Sessions, submissionStore Submissions, admission Admission, nudges Nudges, turns Turns) *Service {
-	return &Service{sessionStore: sessionStore, submissionStore: submissionStore, admission: admission, nudges: nudges, turns: turns}
+func New(sessionStore Sessions, submissionStore Submissions, admission Admission, nudges Nudges) *Service {
+	return &Service{sessionStore: sessionStore, submissionStore: submissionStore, admission: admission, nudges: nudges}
 }
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workers = workers }
