@@ -16,6 +16,8 @@ var ErrCollision = errors.New("overlay entry collides with an existing entry")
 type CollisionError struct {
 	Catalog string
 	ID      string
+	// Index is the entry's place in its layer.
+	Index int
 }
 
 func (e *CollisionError) Error() string {
@@ -35,10 +37,10 @@ func AddNew[T any](catalog string, id func(T) string, bundled []T, layers ...[]T
 		out = append(out, entry)
 	}
 	for _, layer := range layers {
-		for _, entry := range layer {
+		for i, entry := range layer {
 			key := id(entry)
 			if _, ok := seen[key]; ok {
-				return nil, &CollisionError{Catalog: catalog, ID: key}
+				return nil, &CollisionError{Catalog: catalog, ID: key, Index: i}
 			}
 			seen[key] = struct{}{}
 			out = append(out, entry)

@@ -27,6 +27,7 @@ const (
 	SessionWorktreesDirName   = "session-worktrees"
 	SessionCheckpointsDirName = "session-checkpoints"
 	SSHDirName                = "ssh"
+	KeptProtectionsDirName    = "protections-last-read"
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
 	SessionOutputDirName      = "session-output"
@@ -96,6 +97,12 @@ func SourceCatalogCacheRootUnder(stateRoot string) string {
 // for the bundled OpenGrep engine, keyed by installed binary digest.
 func OpengrepRuntimeRootUnder(stateRoot string) string {
 	return filepath.Join(strings.TrimSpace(stateRoot), CacheDirName, OpengrepRuntimeDirName)
+}
+
+// KeptProtectionFilesRootUnder returns the last usable versions of the
+// protection lists a person keeps in the configuration directory.
+func KeptProtectionFilesRootUnder(stateRoot string) string {
+	return filepath.Join(strings.TrimSpace(stateRoot), KeptProtectionsDirName)
 }
 
 // PricingCacheRootUnder returns the pricing-feed disk cache directory.

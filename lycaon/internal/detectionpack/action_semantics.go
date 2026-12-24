@@ -1,10 +1,7 @@
 package detectionpack
 
 import (
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -13,8 +10,6 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
-
-const actionSemanticsFile = "detection-action-semantics.yaml"
 
 // ActionSemantics is trusted catalog enrichment for a structured action. The
 // catalog may only add review evidence; it never grants authority or suppresses
@@ -33,7 +28,6 @@ type ActionSemantics struct {
 // ActionSemanticsCatalog is the compiled bundled+device mapping catalog.
 type ActionSemanticsCatalog struct {
 	mappings []actionMapping
-	Warnings []string
 }
 
 type actionSemanticsDocument struct {
@@ -77,11 +71,6 @@ type actionMapping struct {
 	toolRE    *regexp.Regexp
 }
 
-// DeviceActionSemanticsPath returns the additive device overlay path.
-func DeviceActionSemanticsPath(configDir string) string {
-	return filepath.Join(configDir, actionSemanticsFile)
-}
-
 func readBundledActionSemantics() ([]actionMapping, explicitEndpoints, error) {
 	data, err := config.Read(config.DetectionActionSemantics)
 	if err != nil {
@@ -94,35 +83,25 @@ func readBundledActionSemantics() ([]actionMapping, explicitEndpoints, error) {
 	return mappings, endpoints, nil
 }
 
-// LoadActionSemantics retains the shipped mappings if the device layer is invalid.
-func LoadActionSemantics(configDir string) (*ActionSemanticsCatalog, error) {
+// LoadActionSemantics merges the person's own mappings into the shipped ones.
+func LoadActionSemantics(files *securityoverlay.DeviceFiles) (*ActionSemanticsCatalog, error) {
 	bundled, _, err := readBundledActionSemantics()
 	if err != nil {
 		return nil, err
 	}
 	cat := &ActionSemanticsCatalog{mappings: bundled}
-	if strings.TrimSpace(configDir) == "" {
-		return cat, nil
-	}
-	device, err := os.ReadFile(DeviceActionSemanticsPath(configDir)) // #nosec G304 -- device config root
-	if errors.Is(err, os.ErrNotExist) {
-		return cat, nil
-	}
-	if err != nil {
-		cat.Warnings = append(cat.Warnings, fmt.Sprintf("read device action semantics: %v", err))
-		return cat, nil
-	}
-	overlay, _, err := parseActionSemantics(device, "device")
-	if err != nil {
-		cat.Warnings = append(cat.Warnings, fmt.Sprintf("parse device action semantics: %v", err))
-		return cat, nil
-	}
-	merged, err := securityoverlay.AddNew(config.DetectionActionSemantics.String(), func(m actionMapping) string { return m.ID }, cat.mappings, overlay)
-	if err != nil {
-		cat.Warnings = append(cat.Warnings, err.Error())
-		return cat, nil
-	}
-	cat.mappings = merged
+	files.Read(securityoverlay.ActionSemantics, func(data []byte) error {
+		overlay, _, err := parseActionSemantics(data, "device")
+		if err != nil {
+			return err
+		}
+		merged, err := securityoverlay.AddNew(config.DetectionActionSemantics.String(), func(m actionMapping) string { return m.ID }, bundled, overlay)
+		if err != nil {
+			return securityoverlay.AtCollision(err, "mappings")
+		}
+		cat.mappings = merged
+		return nil
+	})
 	return cat, nil
 }
 
@@ -147,10 +126,10 @@ func parseActionSemantics(data []byte, source string) ([]actionMapping, explicit
 	for i, raw := range document.Mappings {
 		mapping, err := compileActionMapping(raw)
 		if err != nil {
-			return nil, explicitEndpoints{}, fmt.Errorf("%s mapping[%d]: %w", source, i, err)
+			return nil, explicitEndpoints{}, &securityoverlay.EntryError{At: []any{"mappings", i}, Err: fmt.Errorf("%s mapping[%d]: %w", source, i, err)}
 		}
 		if _, duplicate := seen[mapping.ID]; duplicate {
-			return nil, explicitEndpoints{}, fmt.Errorf("duplicate id %q", mapping.ID)
+			return nil, explicitEndpoints{}, &securityoverlay.EntryError{At: []any{"mappings", i}, Err: fmt.Errorf("duplicate id %q", mapping.ID)}
 		}
 		seen[mapping.ID] = struct{}{}
 		out = append(out, mapping)
