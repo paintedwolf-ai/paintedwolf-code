@@ -88,7 +88,7 @@ func TestProgramPublicationRecovery(t *testing.T) {
 		if len(ledger.Handles) != 1 {
 			t.Fatalf("settlement should create one record in %s, got %d", sessionID, len(ledger.Handles))
 		}
-		urls, err := st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"report.txt"})
+		urls, err := externalCustody(ctx, st, sessionID, target.ProjectDir, "report.txt")
 		testutil.FailErr(t, "read committed custody", err)
 		if !slices.Equal(urls, []string{url}) {
 			t.Fatalf("custody for %s = %v", sessionID, urls)
@@ -166,12 +166,12 @@ func TestDelayedProgramPublicationPreservesCustodyOrder(t *testing.T) {
 	testutil.FailErr(t, "commit newer staged publication first", st.Evidence.CommitProgramPublication(ctx, child.ID, "a-newer"))
 	testutil.FailErr(t, "commit older staged publication last", st.Evidence.CommitProgramPublication(ctx, child.ID, "z-older"))
 	for _, sessionID := range []string{chat.ID, child.ID} {
-		urls, err := st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"shared.txt"})
+		urls, err := externalCustody(ctx, st, sessionID, target.ProjectDir, "shared.txt")
 		testutil.FailErr(t, "read final staged custody", err)
 		if !slices.Equal(urls, []string{"https://example.invalid/newer"}) {
 			t.Fatalf("staged custody order for %s = %v", sessionID, urls)
 		}
-		urls, err = st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"replaced.txt"})
+		urls, err = externalCustody(ctx, st, sessionID, target.ProjectDir, "replaced.txt")
 		testutil.FailErr(t, "read final replacement custody", err)
 		if len(urls) != 0 {
 			t.Fatalf("delayed publication replaced later local custody for %s: %v", sessionID, urls)

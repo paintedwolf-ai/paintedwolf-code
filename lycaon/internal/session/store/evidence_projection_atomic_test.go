@@ -107,7 +107,7 @@ func TestProgramProvenanceRollsBackBothSessionLedgers(t *testing.T) {
 	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, prov)
 	testutil.FailErr(t, "commit both ledgers", err)
 	for _, sessionID := range []string{chat.ID, child.ID} {
-		urls, err := st.Evidence.ExternalCustodyURLsForPaths(ctx, sessionID, target.ProjectDir, []string{"file.txt"})
+		urls, err := externalCustody(ctx, st, sessionID, target.ProjectDir, "file.txt")
 		testutil.FailErr(t, "read committed custody", err)
 		if len(urls) != 1 || urls[0] != url {
 			t.Fatalf("custody for %s = %v", sessionID, urls)
