@@ -52,7 +52,7 @@ func newGitWatchFixture(t *testing.T) *gitWatchFixture {
 	}
 	f.watcher = &worktreeWatcher{root: root, watcher: f.platform, done: make(chan struct{}), watched: map[string]int{root: 1},
 		recursive: true, refs: refObserver{root: root, repositories: repositories, work: &work}, scope: sourcescope.New(root, sourcescope.Options{})}
-	f.watcher.refs.arm()
+	f.watcher.refs.arm(t.Context())
 	finished := make(chan struct{})
 	go func() { f.watcher.loop(t.Context(), nil); close(finished) }()
 	t.Cleanup(func() { close(f.watcher.done); <-finished; f.watcher.refs.close() })

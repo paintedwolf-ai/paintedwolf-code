@@ -308,7 +308,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	r.mu.Unlock()
 	// Observers ask the registry about the watch, and callers may hold locks that
 	// observers take, so the root's loop delivers what joining found.
-	changes := w.refs.follow()
+	changes := w.refs.follow(loopCtx)
 	// Reserve the exact opening epoch before returning so concurrent callers
 	// never sample a later CurrentEpoch or take a cut before the opening cut.
 	initial, reserved := w.debounce.NotifyOpeningResync(loopCtx, key, w.incarnation)

@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 )
 
-func (r *repositoryRefs) openStream() {
+func (r *repositoryRefs) openStream(ctx context.Context) {
 	stream, err := r.watches.open(r.surfaces.commonDir)
 	r.mu.Lock()
 	r.lost = err != nil
@@ -34,7 +34,7 @@ func (r *repositoryRefs) openStream() {
 	if stop == nil {
 		return
 	}
-	ctx, finish, err := r.watches.work.Begin(context.Background())
+	loopCtx, finish, err := r.watches.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
 		r.mu.Lock()
 		r.lost = true
@@ -43,7 +43,7 @@ func (r *repositoryRefs) openStream() {
 	}
 	go func() {
 		defer finish()
-		r.loop(ctx, current, stop, drains)
+		r.loop(loopCtx, current, stop, drains)
 	}()
 }
 
@@ -69,7 +69,11 @@ func (r *repositoryRefs) loop(ctx context.Context, stream PlatformWatcher, stop 
 			return
 		case drained := <-drains:
 			open := r.drain(ctx, stream)
+			// A stream that replaces another one runs before the repository was
+			// compared.
+			r.ops.Lock()
 			close(drained)
+			r.ops.Unlock()
 			if !open {
 				return
 			}
@@ -131,35 +135,30 @@ func (r *repositoryRefs) failed(ctx context.Context, err error) {
 // root's own barrier already ordered the kernel stream that all watches of a
 // nonrecursive platform share.
 func (r *repositoryRefs) settle(ctx context.Context) {
-	r.mu.Lock()
-	stream, stop, drains := r.stream, r.stop, r.drains
-	r.mu.Unlock()
-	if stream == nil {
-		return
-	}
-	if flusher, ok := stream.(flushingPlatformWatcher); ok && r.watches.recursive {
-		flusher.Flush(ctx)
-	}
-	drained := make(chan struct{})
-	select {
-	case drains <- drained:
+	for {
+		r.mu.Lock()
+		stream, stop, drains := r.stream, r.stop, r.drains
+		r.mu.Unlock()
+		if stream == nil {
+			return
+		}
+		if flusher, ok := stream.(flushingPlatformWatcher); ok && r.watches.recursive {
+			flusher.Flush(ctx)
+		}
+		drained := make(chan struct{})
 		select {
-		case <-drained:
+		case drains <- drained:
+			select {
+			case <-drained:
+			case <-ctx.Done():
+			}
+			return
+		case <-stop:
+			// The stream that replaced this one answers.
 		case <-ctx.Done():
 			return
 		}
-	case <-stop:
-	case <-ctx.Done():
-		return
 	}
-	r.awaitComparison()
-}
-
-// awaitComparison returns once the comparison in progress has ended. A stream
-// that replaces another one is running before the repository was compared.
-func (r *repositoryRefs) awaitComparison() {
-	r.ops.Lock()
-	defer r.ops.Unlock()
 }
 
 // followOwn registers the folders of a checkout's index and logs; the caller

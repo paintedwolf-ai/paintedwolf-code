@@ -39,19 +39,19 @@ type refObserver struct {
 
 // arm follows the repository that holds the root. A root without one arms again
 // when a .git entry appears.
-func (w *refObserver) arm() { deliver(context.Background(), w.follow()) }
+func (w *refObserver) arm(ctx context.Context) { deliver(ctx, w.follow(ctx)) }
 
 // follow arms and returns the changes it found. The caller delivers them while
 // it holds no lock, because observers may ask for the watch.
-func (w *refObserver) follow() []refChange {
+func (w *refObserver) follow(ctx context.Context) []refChange {
 	repository, joined := w.attach()
 	var changes []refChange
 	switch {
 	case repository == nil:
 	case joined:
-		changes = repository.reopenLost()
+		changes = repository.reopenLost(ctx)
 	default:
-		changes = repository.join(w)
+		changes = repository.join(ctx, w)
 	}
 	w.mu.Lock()
 	w.armed = true
@@ -99,7 +99,7 @@ func (w *refObserver) ownFiles() []string {
 	_ = filepath.WalkDir(w.surfaces.logs(), func(path string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil || entry == nil:
-			return nil
+			return nil //nolint:nilerr // WalkDir visitor: what went away meanwhile has no files.
 		case w.surfaces.repeatsRefs(path):
 			return fs.SkipDir
 		case !entry.IsDir():

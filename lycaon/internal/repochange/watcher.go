@@ -626,7 +626,7 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 	if ev.Op&fsnotify.Create != 0 && isDir && relSlash == ".git" {
 		// A repository appeared under a watched root; start watching
 		// its ref surfaces.
-		w.refs.arm()
+		w.refs.arm(ctx)
 	}
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive {
 		if w.scope.BoundaryDir(relSlash) == "" && !w.isWatchedBy(ev.Name, watchConsumerCatalog) {

@@ -114,14 +114,14 @@ func deliver(ctx context.Context, changes []refChange) {
 
 // join adds a checkout and returns what it found changed for the others. What
 // the checkout's files hold now is its starting point.
-func (r *repositoryRefs) join(reader *refObserver) []refChange {
+func (r *repositoryRefs) join(ctx context.Context, reader *refObserver) []refChange {
 	r.ops.Lock()
 	// A checkout that closed since it acquired the watch was dropped already.
 	if current, open := reader.watched(); !open || current != r {
 		r.ops.Unlock()
 		return nil
 	}
-	changes := r.reopenLocked()
+	changes := r.reopenLocked(ctx)
 	r.followOwn(reader)
 	reader.states = map[string]refFileState{}
 	for _, path := range reader.ownFiles() {
@@ -147,20 +147,20 @@ func (r *repositoryRefs) drop(reader *refObserver) {
 }
 
 // reopenLost replaces a stream that failed or whose folder was replaced.
-func (r *repositoryRefs) reopenLost() []refChange {
+func (r *repositoryRefs) reopenLost(ctx context.Context) []refChange {
 	r.ops.Lock()
 	defer r.ops.Unlock()
-	return r.reopenLocked()
+	return r.reopenLocked(ctx)
 }
 
-func (r *repositoryRefs) reopenLocked() []refChange {
+func (r *repositoryRefs) reopenLocked(ctx context.Context) []refChange {
 	r.mu.Lock()
 	live := r.closed || r.stream != nil && !r.lost
 	r.mu.Unlock()
 	if live {
 		return nil
 	}
-	r.openStream()
+	r.openStream(ctx)
 	return r.compareEverything()
 }
 
@@ -200,7 +200,7 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 	switch removed := ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && ev.Name == path; {
 	case path == r.surfaces.commonDir:
 		if removed {
-			changes = append(changes, r.replaced()...)
+			changes = append(changes, r.replaced(ctx)...)
 		}
 	case r.surfaces.own(path):
 	case r.surfaces.holdsFiles(path):
@@ -234,13 +234,13 @@ func (r *repositoryRefs) observe(ctx context.Context, ev fsnotify.Event) {
 
 // replaced handles a Git folder that was moved or deleted. One that is back
 // already gets a new watch here; otherwise the checkout arms again.
-func (r *repositoryRefs) replaced() []refChange {
+func (r *repositoryRefs) replaced(ctx context.Context) []refChange {
 	if !r.watches.recursive {
 		r.mu.Lock()
 		r.lost = true
 		r.mu.Unlock()
 		if isFolder(r.surfaces.commonDir) {
-			return r.reopenLocked()
+			return r.reopenLocked(ctx)
 		}
 	}
 	return r.compare(r.surfaces.commonDir)
@@ -360,7 +360,7 @@ func (r *repositoryRefs) compareUnwatched(ctx context.Context) {
 	r.mu.Unlock()
 	var changes []refChange
 	if lost {
-		changes = r.reopenLocked()
+		changes = r.reopenLocked(ctx)
 	} else if len(refused) > 0 {
 		covered := ""
 		for _, folder := range refused {

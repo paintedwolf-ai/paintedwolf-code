@@ -113,7 +113,7 @@ func (f *repositoryFixture) checkout(root string) *refObserver {
 	f.t.Helper()
 	refs := &refObserver{root: root, repositories: f.watches, work: &f.work}
 	f.t.Cleanup(refs.close)
-	refs.arm()
+	refs.arm(f.t.Context())
 	return refs
 }
 
@@ -318,7 +318,7 @@ func TestAReplacedGitFolderIsFollowedAgain(t *testing.T) {
 			refs.repository.observe(t.Context(), fsnotify.Event{Name: gitDir, Op: fsnotify.Remove})
 		}
 		testutil.FailErr(t, "restore Git folder", os.Rename(aside, gitDir))
-		refs.arm()
+		refs.arm(t.Context())
 		if back {
 			refs.repository.observe(t.Context(), fsnotify.Event{Name: gitDir, Op: fsnotify.Remove})
 		}
@@ -410,7 +410,7 @@ func TestACheckoutThatClosesBeforeItJoinsLeavesNoMember(t *testing.T) {
 			members[f.checkout(linked[0])] = struct{}{}
 			spent = f.watches.spentForTest()
 		}
-		if changes := repository.join(late); len(changes) != 0 {
+		if changes := repository.join(t.Context(), late); len(changes) != 0 {
 			t.Errorf("replaced %t: a closed checkout reported %d changes", replaced, len(changes))
 		}
 		if !maps.Equal(repository.readers, members) || f.watches.spentForTest() != spent {

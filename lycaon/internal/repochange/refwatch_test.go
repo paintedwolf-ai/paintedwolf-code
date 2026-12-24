@@ -188,13 +188,10 @@ func TestRefWatchReportsAFirstFetchAndANewTag(t *testing.T) {
 	for _, name := range []string{"refs/remotes/origin/feature/one", "refs/tags/v1"} {
 		var changed, moved atomic.Int32
 		unbind := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-			if ev.ProjectDir != root {
-				return
-			}
-			switch ev.Kind {
-			case repochange.RefsChanged:
+			if ev.ProjectDir == root && ev.Kind == repochange.RefsChanged {
 				changed.Add(1)
-			case repochange.HeadMoved:
+			}
+			if ev.ProjectDir == root && ev.Kind == repochange.HeadMoved {
 				moved.Add(1)
 			}
 		})

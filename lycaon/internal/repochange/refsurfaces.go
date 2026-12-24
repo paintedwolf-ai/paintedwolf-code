@@ -179,7 +179,7 @@ func (s refSurfaces) refsBelow(folder string, follow func(string)) []string {
 	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil || entry == nil:
-			return nil
+			return nil //nolint:nilerr // WalkDir visitor: what went away meanwhile has no refs.
 		case entry.IsDir() && !s.holdsRefs(path):
 			return fs.SkipDir
 		case entry.IsDir():
