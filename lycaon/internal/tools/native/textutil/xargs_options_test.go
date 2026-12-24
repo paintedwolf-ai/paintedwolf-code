@@ -130,7 +130,9 @@ func TestXargsOptionPairsAgainstGNU(t *testing.T) {
 		if err != nil && !errors.As(err, &exit) {
 			t.Fatalf("GNU xargs %q: %v", words, err)
 		}
-		return stdout.String(), stderr.String(), err == nil
+		// A build may be installed, and name itself, under a prefixed name.
+		said := strings.ReplaceAll(stderr.String(), filepath.Base(reference)+": ", "xargs: ")
+		return stdout.String(), said, err == nil
 	}
 	options := slices.DeleteFunc(xargsOptions(t), func(o xargsOption) bool { return o.key == "-J" }) // BSD only
 	command := []string{"printf", "<%s>", "[{}]"}
