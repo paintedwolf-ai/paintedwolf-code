@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workeridentity"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -149,7 +150,7 @@ func validateFiles(files map[string]string) error {
 // poller cannot claim these jobs; their ordinary overlay lifecycle remains intact.
 type VerifyWorker func(context.Context, *api.Session, *api.WorkerTask, string) (*tools.SourceRunCapture, error)
 
-func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, transcript sessionstore.TranscriptRepository, setup Setup, verify VerifyWorker) (Evidence, error) {
+func Prepare(ctx context.Context, queue worker.WorkerQueue, records *workerrecords.Store, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, transcript sessionstore.TranscriptRepository, setup Setup, verify VerifyWorker) (Evidence, error) {
 	if err := setup.Validate(); err != nil {
 		return Evidence{}, err
 	}
@@ -169,7 +170,7 @@ func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.Bra
 	}
 	evidence := Evidence{Overlays: []PreparedOverlay{}}
 	for _, overlay := range setup.Overlays {
-		prepared, err := prepareOverlay(ctx, queue, branches, sessions, parent, root, overlay, verify)
+		prepared, err := prepareOverlay(ctx, queue, records, branches, sessions, parent, root, overlay, verify)
 		if err != nil {
 			return evidence, err
 		}
@@ -183,14 +184,14 @@ func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.Bra
 	return evidence, replaceFiles(root.Path, setup.IntegrationFiles)
 }
 
-func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, verify VerifyWorker) (PreparedOverlay, error) {
+func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, records *workerrecords.Store, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, verify VerifyWorker) (PreparedOverlay, error) {
 	status, err := overlay.completionStatus()
 	if err != nil {
 		return PreparedOverlay{}, err
 	}
 	id := uuid.NewString()
 	paths := sortedPaths(overlay.Files)
-	child, err := enqueueFixtureWorker(ctx, queue, sessions, parent, root, overlay, id, paths)
+	child, err := enqueueFixtureWorker(ctx, queue, records, sessions, parent, root, overlay, id, paths)
 	if err != nil {
 		return PreparedOverlay{}, err
 	}
@@ -306,9 +307,19 @@ func replaceFiles(root string, files map[string]string) error {
 	return nil
 }
 
-func enqueueFixtureWorker(ctx context.Context, queue worker.WorkerQueue, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, id string, paths []string) (*api.Session, error) {
+// enqueueFixtureWorker records the worker, its job and first round, and its
+// child chat in the order a dispatched task does, so the store holds no job or
+// chat without the worker it belongs to.
+func enqueueFixtureWorker(ctx context.Context, queue worker.WorkerQueue, records *workerrecords.Store, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, id string, paths []string) (*api.Session, error) {
 	const agentType = "implementer"
-	_, err := queue.Enqueue(ctx, api.WorkerTask{
+	actor := workerrecords.Actor{SessionID: parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parent.ID}
+	created, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "fixture:" + id + ":worker"}, workerrecords.WorkerSpec{
+		AgentType: agentType, ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: overlay.Label},
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, err = queue.Enqueue(ctx, api.WorkerTask{
 		ID: id, ProjectID: parent.ProjectID, ParentSessionID: parent.ID,
 		WorkspaceRootID: root.ID, WorkspacePath: root.Path, AgentType: agentType,
 		Label:           workeridentity.DisplayLabel("", agentType, workeridentity.WorkspaceKey(parent.ProjectID, "", id)),
@@ -316,6 +327,11 @@ func enqueueFixtureWorker(ctx context.Context, queue worker.WorkerQueue, session
 		Brief: overlay.Label, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
 	})
 	if err != nil {
+		return nil, err
+	}
+	if _, err := records.AdmitRound(ctx, actor, workerrecords.Op{ID: "fixture:" + id + ":round"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: id, ExecutionTarget: string(api.ExecutionTargetRunner),
+	}); err != nil {
 		return nil, err
 	}
 	child, err := sessions.CreateChild(ctx, parent, api.SpawnChildRequest{

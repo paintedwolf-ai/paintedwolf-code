@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,6 +31,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 	parent, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{WorkspaceRootID: project.Roots[0].ID}, project.ID)
 	testutil.FailErr(t, "create parent", err)
 	queue := &fixtureQueue{SQLQueue: worker.NewSQLServices(database, 2).Queue}
+	records := workerrecords.New(database)
 	manager := workspace.NewManager(filepath.Join(testbaseline.DataDir(t, database), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	ledger := sourceledger.New(database, filepath.Join(testbaseline.DataDir(t, database), "source-content"), sourceledger.Timing{})
 	queue.Branches.SetBaselineStore(ledger.Baselines)
@@ -39,7 +41,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 		{Label: "Filter", Files: map[string]string{"catalog.py": "value = 'filter'\n"}},
 		{Label: "Page", ResultStatus: "partial", Files: map[string]string{"catalog.py": "value = 'page'\n"}},
 	}, IntegrationFiles: map[string]string{"preferences.json": "violet"}}
-	evidence, err := Prepare(t.Context(), queue, queue.Branches, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil)
+	evidence, err := Prepare(t.Context(), queue, records, queue.Branches, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare overlays", err)
 	if queue.pendingOutcomes != 0 {
 		t.Fatal("fixture exposed outcomes to the automatic coordinator wake path")
@@ -63,6 +65,16 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 		testutil.FailErr(t, "get child", err)
 		if child.ParentSessionID != parent.ID {
 			t.Fatalf("child parent: %s", child.ParentSessionID)
+		}
+		round, held, err := records.RoundByJob(t.Context(), prepared.JobID)
+		testutil.FailErr(t, "read the round of a prepared job", err)
+		if !held {
+			t.Fatalf("job %s belongs to no worker", prepared.JobID)
+		}
+		recorded, err := records.Worker(t.Context(), workerrecords.Actor{SessionID: parent.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parent.ID}, round.WorkerID)
+		testutil.FailErr(t, "read the worker of a prepared job", err)
+		if recorded.ChildSessionID != task.ChildSessionID || recorded.AgentType != task.AgentType {
+			t.Fatalf("worker %+v does not hold child chat %s", recorded, task.ChildSessionID)
 		}
 	}
 	service := &worker.MergeService{Queue: queue, Branches: queue.Branches, Store: worker.NewSQLStore(database), Projects: projects, Workspace: manager, DataDir: t.TempDir(), SourceLedger: ledger, SourceHistory: ledger.Walk}
@@ -95,7 +107,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 	if string(body) != "violet" {
 		t.Fatalf("user edit lost: %q", body)
 	}
-	if _, err := Prepare(t.Context(), queue, queue.Branches, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil); err == nil {
+	if _, err := Prepare(t.Context(), queue, records, queue.Branches, sessions.Sessions, parent, project.Roots[0], sessions.Transcript, setup, nil); err == nil {
 		t.Fatal("fixture reused an existing project")
 	}
 }
