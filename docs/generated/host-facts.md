@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 866 |
+| OAR host facts | 867 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 99 |
 | Reader fact families | 6 |
@@ -150,6 +150,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.can_page_snapshot` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.can_preview_overlay` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.can_read` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
+| `paintedwolf.can_recall` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.can_render_view` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `RENDER_ASSET_DENIED (copy)`, `RENDER_ASSET_TOO_LARGE (copy)`, `RENDER_ASSET_TYPE (copy)`, `RENDER_CANVAS_OVERFLOW (copy)`, `RENDER_HANDLE_NOT_FOUND (copy)` |
 | `paintedwolf.can_request_tools` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `COMMAND_EFFECT_NOT_ALLOWED (copy)` |
 | `paintedwolf.can_secret_generate` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
