@@ -1,8 +1,10 @@
 package invariants_test
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants/closure"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
@@ -33,4 +35,31 @@ func TestPromptVarsComeFromVars(t *testing.T) {
 		},
 	}
 	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":render:Reader.Facts")
+}
+
+// Code moved to another package leaves every form of its old path behind in
+// the rules that compare with it.
+func TestRulesNameMovedPaths(t *testing.T) {
+	t.Parallel()
+	const file = "test/contract/invariants/sample/rule.go"
+	support := map[string]string{"lycaon/internal/kept/kept.go": "package kept\n\ntype Record struct{}\n"}
+	for name, tc := range map[string]struct{ source, bad, good, key string }{
+		"directory":           {"var _ = inside(\"$\")", "internal/moved", "internal/kept", "internal/moved"},
+		"import path":         {"var _ = from(\"$\")", "github.com/lycaon/lycaon/internal/moved", "github.com/lycaon/lycaon/internal/kept", "internal/moved"},
+		"joined constant":     {"const root = \"github.com/lycaon/lycaon/internal/\"\n\nvar _ = from(root + \"$\")", "moved", "kept", "internal/moved"},
+		"file in site key":    {"var _ = at(\"$:run\")", "internal/kept/moved.go", "internal/kept/kept.go", "internal/kept/moved.go"},
+		"package symbol":      {"var _ = at(\"$\")", "internal/moved.Record", "internal/kept.Record", "internal/moved.Record"},
+		"pattern":             {"var _ = matching(\"$\")", "internal/moved/*.go", "internal/kept/*.go", "internal/moved/*.go"},
+		"directory of a verb": {"var _ = format(\"$/%s.go\")", "internal/moved", "internal/kept", "internal/moved"},
+		"beside a parameter":  {"const dir = \"internal/kept/\"\n\nfunc in(dir string) string { return dir + \"moved.go\" }\n\nvar _ = in(\"$\")", "internal/moved", "internal/kept", "internal/moved"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			line := 3 + strings.Count(tc.source, "\n")
+			argumentCase{
+				"rules-name-paths-that-exist", file, "package sample\n\n" + tc.source + "\n",
+				tc.bad, tc.good, line, support,
+			}.checkKey(t, closure.Family, tc.key)
+		})
+	}
 }

@@ -103,8 +103,8 @@ instead of each test walking and parsing the tree. The invariants contract,
 `snibtest.Check`. Each invariant states one repository property and why it
 matters. Name the anchors it requires and report violations at their source.
 Give each allowed use a key and a reason. Missing anchors, stale exemptions,
-unresolved references, invalid targets, unreadable inputs and empty required
-selections fail the check.
+unresolved references, invalid targets, unreadable inputs, empty required
+selections and repository paths that do not exist fail the check.
 
 Each rule carries an example that violates it and one that passes; no other
 test may have tests as its subject. How the engine loads, matches and fails is

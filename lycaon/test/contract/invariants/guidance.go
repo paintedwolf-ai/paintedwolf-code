@@ -41,7 +41,7 @@ func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 				out.QueuePendingTextSites = append(out.QueuePendingTextSites, ref.Pos)
 			}, queuePendingText)
 			StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				if Under(f, "internal/session", "internal/delegation", "internal/coordinator") &&
+				if Under(f, "internal/session", "internal/coordinator") &&
 					strings.Contains(value, "Code:") && (strings.Contains(value, "—") || strings.Contains(value, " - ")) {
 					out.InlineCodeNudgeLiterals = append(out.InlineCodeNudgeLiterals, lit.Pos())
 				}

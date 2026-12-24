@@ -30,6 +30,7 @@ var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invaria
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Runtime scanner assets stay outside guidance packs so the host can find them after installation.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
 	{Name: "harness-scripts-read-typed-closeout-observations", Claim: "Harness scripts read closeout observations from the typed pending field, so they do not depend on the text of a prompt.", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
+	{Name: "rules-name-paths-that-exist", Claim: "Every repository path that a rule names exists, so moving code cannot silently switch a rule off.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + rulesDir)}, Exempt: sampleProjectPaths, Check: rulesNamePathsThatExist},
 }}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)

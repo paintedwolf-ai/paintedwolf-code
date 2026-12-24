@@ -77,7 +77,7 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 		var schema requestObject
 		route := snib.InputSite{File: platformTools + "operation-schemas/edit.yaml", Key: client.route}
 		if client.route != "edit" {
-			route.File = "docs/openapi/openapi.yaml"
+			route.File = "docs/openapi.yaml"
 		}
 		if client.route == "edit" {
 			schema = edit.Schema
