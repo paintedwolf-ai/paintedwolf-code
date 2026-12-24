@@ -36,8 +36,9 @@ func TestStagedReviewPythonTransactionShapesAndTypedReceipt(t *testing.T) {
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
 conn = sqlite3.connect(p)
-conn.execute("INSERT INTO items VALUES(2, 'ctx_ok', 'v1')")
-conn.commit()
+with conn:
+    conn.execute("INSERT INTO items VALUES(2, 'ctx_ok', 'v1')")
+assert not conn.in_transaction
 conn.close()
 `},
 			ReadOnly:  true,
@@ -88,10 +89,11 @@ import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
 conn = sqlite3.connect(p)
 try:
-    conn.execute("INSERT INTO items VALUES(2, 'rolled_back', 'v1')")
-    raise RuntimeError("abort_tx")
+    with conn:
+        conn.execute("INSERT INTO items VALUES(2, 'rolled_back', 'v1')")
+        raise RuntimeError("abort_tx")
 except RuntimeError:
-    conn.execute("ROLLBACK")
+    assert not conn.in_transaction
 conn.close()
 `},
 			ReadOnly:  true,
@@ -128,10 +130,11 @@ conn.close()
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
 conn = sqlite3.connect(p)
-conn.execute("INSERT INTO items VALUES(?, ?, ?)", (2, 'ok_prefix', 'v1'))
+rows = [(2, 'ok_prefix', 'v1'), (3, 'seed', 'dup_name'), (4, 'never_reached', 'v1')]
 try:
-    conn.execute("INSERT INTO items VALUES(?, ?, ?)", (3, 'seed', 'dup_name'))
-except sqlite3.DatabaseError:
+    conn.executemany("INSERT INTO items VALUES(?, ?, ?)", rows)
+    raise AssertionError("executemany accepted a duplicate name")
+except sqlite3.IntegrityError:
     pass
 conn.commit()
 conn.close()
@@ -151,6 +154,12 @@ conn.close()
 		rev := resp.Databases.RootOutcomes[0].Review
 		if rev == nil || rev.Decision != shell.ReviewDecisionUnnecessary || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
+		}
+		if rev.PriorRows["items"] != 1 || rev.Digest == "" {
+			t.Fatalf("review does not describe the saved prefix: %+v", rev)
+		}
+		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items WHERE id IN (1, 2)"); got != 2 {
+			t.Fatalf("committed prefix rows = %d, want 2", got)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 2 {
 			t.Fatalf("committed rows = %d, want 2", got)
