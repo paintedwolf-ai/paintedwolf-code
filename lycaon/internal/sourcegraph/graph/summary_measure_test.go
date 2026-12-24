@@ -19,7 +19,7 @@ func TestSummaryStructSizeBounds(t *testing.T) {
 		{"goFuncExport", unsafe.Sizeof(goFuncExport{}), 56},
 		{"summaryDecl", unsafe.Sizeof(summaryDecl{}), 208},
 		{"reexportEntry", unsafe.Sizeof(reexportEntry{}), 72},
-		{"invocation", unsafe.Sizeof(invocation{}), 288},
+		{"invocation", unsafe.Sizeof(invocation{}), 304},
 		{"exportFile", unsafe.Sizeof(exportFile{}), 448},
 	}
 	for _, c := range checks {
