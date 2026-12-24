@@ -54,10 +54,8 @@ type Store struct {
 	onCapture func(abs string)
 	// onSurvey reports roots walked in full.
 	onSurvey func(root string)
-	// settleRoot, ensureRoot, and coverageComplete override repochange calls in white-box tests.
-	settleRoot       func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
-	ensureRoot       func(ctx context.Context, root string)
-	coverageComplete func(root string) bool
+	// settleRoot overrides the watcher barrier in white-box tests.
+	settleRoot func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
 
 	mu   sync.Mutex
 	jobs map[string]*buildJob
@@ -275,7 +273,7 @@ func jobResultFresh(ctx context.Context, s *Store, req Request, expectedScopeKey
 		return true
 	}
 	for _, root := range req.Roots {
-		if finished.exact && !storeCoverageComplete(s, root.Path) {
+		if finished.exact && !repochange.Coverage(root.Path).Complete {
 			return false
 		}
 		if s.deltas.moved(root.Path, deltaPlan{upTo: finished.coveredUpTo}) {

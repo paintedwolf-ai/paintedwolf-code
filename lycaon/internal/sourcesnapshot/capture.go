@@ -26,21 +26,10 @@ type rootCapture struct {
 	confirmRequired bool
 }
 
-func storeCoverageComplete(s *Store, path string) bool {
-	if s != nil && s.coverageComplete != nil {
-		return s.coverageComplete(path)
-	}
-	return repochange.Coverage(path).Complete
-}
-
 func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (Snapshot, uint64, bool, error) {
 	if !req.Unwatched {
 		for _, root := range req.Roots {
-			if s.ensureRoot != nil {
-				s.ensureRoot(ctx, root.Path)
-			} else {
-				repochange.EnsureRoot(ctx, root.Path)
-			}
+			repochange.EnsureRoot(ctx, root.Path)
 		}
 	}
 	rootRelease, err := s.acquireRootStorage(ctx, req.Roots, true)
@@ -85,7 +74,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			switch {
 			case c.unstableFiles():
 				moved = true
-			case req.Unwatched || capture.confirmRequired || !storeCoverageComplete(s, root.Path):
+			case req.Unwatched || capture.confirmRequired || !repochange.Coverage(root.Path).Complete:
 				// Incomplete watcher coverage or an unproven barrier requires a confirming survey.
 				if c.surveyed && !c.confirmed {
 					confirmReq := req
@@ -140,7 +129,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	for _, capture := range captures {
 		c := capture.candidate
 		unstable += len(c.unstable)
-		if len(c.unstable) > 0 || req.Unwatched || capture.confirmRequired || !storeCoverageComplete(s, c.root.Path) {
+		if len(c.unstable) > 0 || req.Unwatched || capture.confirmRequired || !repochange.Coverage(c.root.Path).Complete {
 			quality = CaptureObserved
 		}
 	}
@@ -407,7 +396,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 		}
 		for i, capture := range captures {
 			c := capture.candidate
-			exact := quality == CaptureExact && !capture.confirmRequired && storeCoverageComplete(s, c.root.Path)
+			exact := quality == CaptureExact && !capture.confirmRequired && repochange.Coverage(c.root.Path).Complete
 			if !exact {
 				allExact = false
 			}
