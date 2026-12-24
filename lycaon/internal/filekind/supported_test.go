@@ -23,6 +23,12 @@ func TestGrammarSupportFollowsTheCatalog(t *testing.T) {
 	if EmbedsScripts("") || slices.Contains(supported, "") {
 		t.Fatal("an unnamed grammar has support")
 	}
+	whole := func(config.Rel) ([]byte, error) {
+		return []byte("grammars: [{name: go, structural_navigation: true}]\n"), nil
+	}
+	if _, err := loadGrammarSupport(whole); err != nil {
+		t.Fatalf("complete catalog refused: %v", err)
+	}
 	for name, raw := range map[string]string{
 		"unregistered": "grammars: [{name: not-a-grammar, structural_navigation: true}]\n",
 		"repeated":     "grammars: [{name: go, structural_navigation: true}, {name: go, embedded_scripts: true}]\n",

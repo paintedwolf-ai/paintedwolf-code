@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -86,7 +87,7 @@ func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (Declarat
 		return DeclarationResult{
 			Rows:              []DeclarationRow{},
 			Incomplete:        true,
-			IncompleteReasons: []string{"warm_only_warming"},
+			IncompleteReasons: []IncompleteReason{ReasonWarming},
 			ParserVersion:     parserVersion,
 		}, true
 	}
@@ -94,7 +95,7 @@ func checkWarmOnlyEarly(store *Store, req Query, parserVersion string) (Declarat
 		return DeclarationResult{
 			Rows:              []DeclarationRow{},
 			Incomplete:        true,
-			IncompleteReasons: []string{"warm_only_uncovered"},
+			IncompleteReasons: []IncompleteReason{ReasonUncovered},
 			ParserVersion:     parserVersion,
 		}, true
 	}
@@ -189,14 +190,14 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	// Without a clean catalog only a tree walk can list the files, and a
 	// warm-only caller asked for what the store already proves.
 	if req.WarmOnly && !catalogClean {
-		reason := "warm_only_unproven"
+		reason := ReasonUnproven
 		if proof.valid() {
-			reason = "warm_only_uncovered"
+			reason = ReasonUncovered
 		}
 		return DeclarationResult{
 			Rows:              []DeclarationRow{},
 			Incomplete:        true,
-			IncompleteReasons: []string{reason},
+			IncompleteReasons: []IncompleteReason{reason},
 			ParserVersion:     parserVersion,
 		}, nil
 	}
@@ -208,7 +209,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		broadFiles          []DiscoveredFile
 		discoveryErrors     []DeclarationFileError
 		discoveryIncomplete bool
-		incompleteReasons   []string
+		incompleteReasons   []IncompleteReason
 		skippedByAdmits     bool
 		treeWalks           int
 		osRoot              *os.Root
@@ -291,10 +292,10 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		if catalogClean {
 			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
 		}
-		if (complete || req.AdmitsCacheKey != "") && currentProof(ctx, req, cleanIdx) == proof {
+		if complete && currentProof(ctx, req, cleanIdx) == proof {
 			store.recordCoverage(coverageSnapshot{
 				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: dirty.seq,
-				verifiedScope: req.Scope.Mask(), completeRoot: complete, admitsCacheKey: req.AdmitsCacheKey,
+				verifiedScope: req.Scope.Mask(),
 			})
 		}
 	}
@@ -330,8 +331,8 @@ func (m *Manager) reconcileStore(
 	admittedSet map[string]struct{},
 	draftPaths map[string]struct{},
 	discoveryIncomplete bool,
-	incompleteReasons []string,
-) (uint64, int, int, []DeclarationFileError, bool, []string, error) {
+	incompleteReasons []IncompleteReason,
+) (uint64, int, int, []DeclarationFileError, bool, []IncompleteReason, error) {
 	existing, maxGen, err := loadFiles(ctx, db)
 	if err != nil {
 		return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, err
@@ -368,7 +369,7 @@ func (m *Manager) reconcileStore(
 	if req.WarmOnly {
 		if len(stale) > 0 || len(tombstones) > 0 {
 			discoveryIncomplete = true
-			incompleteReasons = appendUniqueReason(incompleteReasons, "warm_only_uncovered")
+			incompleteReasons = appendUniqueReason(incompleteReasons, ReasonUncovered)
 		}
 	} else if len(stale) > 0 {
 		batchSize := req.MaxFilesPerBatch
@@ -481,7 +482,7 @@ func finalizeResult(
 	admittedSet map[string]struct{},
 	discoveryErrors []DeclarationFileError,
 	discoveryIncomplete bool,
-	incompleteReasons []string,
+	incompleteReasons []IncompleteReason,
 	filesScanned int,
 	filesReused int,
 	fastWarmPath bool,
@@ -493,7 +494,7 @@ func finalizeResult(
 		ParserVersion:     parserVersion,
 		Revision:          revision,
 		Incomplete:        discoveryIncomplete,
-		IncompleteReasons: append([]string(nil), incompleteReasons...),
+		IncompleteReasons: slices.Clone(incompleteReasons),
 		Errors:            append([]DeclarationFileError(nil), discoveryErrors...),
 	}
 	if len(discoveryErrors) > 0 {
@@ -520,12 +521,12 @@ func finalizeResult(
 			case DeclarationStateError:
 				result.Incomplete = true
 				result.FilesErrored++
-				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "parse_or_read_error")
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, ReasonParseOrReadError)
 				result.Errors = append(result.Errors, DeclarationFileError{Path: item.path, Error: item.errorMsg})
 			case DeclarationStateOversized:
 				result.Incomplete = true
 				result.FilesErrored++
-				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "file_oversized")
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, ReasonFileOversized)
 				result.Errors = append(result.Errors, DeclarationFileError{Path: item.path, Error: item.errorMsg})
 			case DeclarationStateComplete, DeclarationStateEmpty:
 			}
@@ -542,19 +543,19 @@ func finalizeResult(
 			rec, ok := existing[p]
 			if !ok {
 				result.Incomplete = true
-				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "uncovered_file")
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, ReasonUncoveredFile)
 				continue
 			}
 			switch rec.state {
 			case DeclarationStateError:
 				result.Incomplete = true
 				result.FilesErrored++
-				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "parse_or_read_error")
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, ReasonParseOrReadError)
 				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
 			case DeclarationStateOversized:
 				result.Incomplete = true
 				result.FilesErrored++
-				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "file_oversized")
+				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, ReasonFileOversized)
 				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
 			case DeclarationStateComplete, DeclarationStateEmpty:
 			}
@@ -646,7 +647,7 @@ func overlayDrafts(
 			}
 			result.Incomplete = true
 			result.FilesErrored++
-			result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "draft_parse_error")
+			result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, ReasonDraftParseError)
 			result.Errors = append(result.Errors, DeclarationFileError{
 				Path:  relPath,
 				Error: msg,

@@ -129,7 +129,7 @@ func (f *preflight) sql(ctx context.Context, text string, toks []string) error {
 		return errPreflightStop
 	}
 	var p *admit.Plan
-	err = sqlconn.MeterWithClock(ctx, f.s.store.c, sqlconn.StatementDeadline, f.s.deadlineAfter, func(context.Context) (err error) {
+	err = sqlconn.Meter(ctx, f.s.store.c, sqlconn.StatementDeadline, func(context.Context) (err error) {
 		p, err = f.s.compile(text, toks)
 		return err
 	})

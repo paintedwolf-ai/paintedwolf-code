@@ -536,7 +536,7 @@ func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID strin
 		return s.PackageHelp(), ctx.Err()
 	}
 	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], pythonruntime.DatabaseModule) || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
 		return ordinary, ctx.Err()
 	}
 	// A refused or revoked optional frame must not suppress ordinary

@@ -267,10 +267,8 @@ func (r *jqRun) reportError(err error, positioned bool) {
 	_, _ = fmt.Fprintf(r.inv.stderr, "jq: error (at %s): %s\n", where, err)
 }
 
-// jqArguments is jq's operand rule: the first operand is the filter unless
-// -f names a filter file; operands after --args or --jsonargs are
-// positional values; the rest are input files (stdin when none). With no
-// filter jq runs ".".
+// jqArgs is the program jq runs: the filter, its input files (stdin when
+// none) and its positional values. With no filter jq runs ".".
 type jqArgs struct {
 	query      string
 	files      commandprogram.Fields
@@ -278,8 +276,7 @@ type jqArgs struct {
 }
 
 func (inv *invocation) jqArguments() (*jqArgs, error) {
-	args := &jqArgs{}
-	haveQuery := false
+	args := &jqArgs{query: ".", files: inv.operands.files}
 	if file, ok := inv.valueField("-f"); ok {
 		captured, err := inv.captureSource(file)
 		var failure *unreadable
@@ -291,34 +288,20 @@ func (inv *invocation) jqArguments() (*jqArgs, error) {
 		if err != nil {
 			return nil, err
 		}
-		args.query, haveQuery = captured.text, true
+		args.query = captured.text
+	} else if inv.operands.query != nil {
+		args.query = inv.operands.query.Value
 	}
-	positional := ""
-	for _, item := range inv.argv.Items {
-		if item.Option != nil {
-			if item.Option.Key == "--args" || item.Option.Key == "--jsonargs" {
-				positional = item.Option.Key
-			}
+	for _, value := range inv.operands.positional {
+		if !value.json {
+			args.positional = append(args.positional, value.text)
 			continue
 		}
-		word := item.Operand.Value
-		switch {
-		case !haveQuery:
-			args.query, haveQuery = word, true
-		case positional == "--args":
-			args.positional = append(args.positional, word)
-		case positional == "--jsonargs":
-			decoded, err := nativejq.DecodeJSONStream([]byte(word))
-			if err != nil || len(decoded) != 1 {
-				return nil, &usageFailure{"Invalid JSON text passed to --jsonargs"}
-			}
-			args.positional = append(args.positional, decoded[0])
-		default:
-			args.files = append(args.files, *item.Operand)
+		decoded, err := nativejq.DecodeJSONStream([]byte(value.text))
+		if err != nil || len(decoded) != 1 {
+			return nil, &usageFailure{"Invalid JSON text passed to --jsonargs"}
 		}
-	}
-	if !haveQuery {
-		args.query = "."
+		args.positional = append(args.positional, decoded[0])
 	}
 	if len(args.files) == 0 {
 		args.files = commandprogram.Fields{{Value: "-"}}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,22 +28,21 @@ func blockedScope(t *testing.T) (context.Context, chan struct{}, *atomic.Int32) 
 	return WithAnalysisScope(ctx, "generation"), release, &calls
 }
 
-func requireDrained(t *testing.T, ctx context.Context, released int) {
+func requireDrained(t *testing.T, ctx context.Context) {
 	t.Helper()
 	g := ctx.Value(analysisKey{}).(*analysisScope)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.active != 0 || g.bytes != 0 || len(g.pending) != 0 || g.releases != released {
-		t.Fatalf("active=%d bytes=%d pending=%d releases=%d want %d", g.active, g.bytes, len(g.pending), g.releases, released)
+	if g.active != 0 || len(g.pending) != 0 {
+		t.Fatalf("active=%d pending=%d", g.active, len(g.pending))
 	}
 }
 
-// borrowedTags reads navigation facts as a borrower, the non-retaining path
-// scoped readers share, and projects them as file tags.
+// borrowedTags reads file tags as a borrower, the path scoped readers share.
 func borrowedTags(ctx context.Context, rel string, src []byte) (FileTagOutcome, error) {
 	entry := detectGrammar(ctx, filepath.Base(rel), src, filekind.DepthDeep)
 	var out FileTagOutcome
-	err := BorrowFacts(ctx, *entry, src, NavigationFacts, func(_ *gotreesitter.Tree, f TreeFacts) error {
+	err := BorrowFacts(ctx, *entry, src, func(_ *gotreesitter.Tree, f TreeFacts) error {
 		out = f.FileTags(rel, entry.Name, src)
 		return nil
 	})
@@ -56,36 +56,36 @@ func incompleteFailure(err error) bool {
 	return errors.As(err, &failure) && failure.Incomplete()
 }
 
-func TestMixedBorrowersShareWithoutDowngrading(t *testing.T) {
-	for _, first := range []FactScope{DefinitionFacts, NavigationFacts} {
+func TestScopedReadersShareOneParse(t *testing.T) {
+	for _, spansFirst := range []bool{true, false} {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, release, calls := blockedScope(t)
 			e := *grammars.DetectLanguageByName("go")
 			src := []byte("package p\nfunc Run() { next() }\n")
 			cold, err := borrowedTags(t.Context(), "sample.go", src)
-			testutil.FailErr(t, "cold navigation", err)
-			if len(cold.Calls) != 1 || len(cold.Units) == 0 || len(cold.Callables) == 0 {
+			testutil.FailErr(t, "unshared tags", err)
+			if len(cold.Definitions) != 1 {
 				t.Fatalf("incomplete control: %+v", cold)
 			}
 			var out FileTagOutcome
 			var defs []DefinitionSpan
 			var spansErr, visitErr, tagErr error
 			var borrowed TreeFacts
-			tag := func() { out, tagErr = borrowedTags(ctx, "sample.go", src) }
-			decl := func() { defs, _, _, spansErr = DefinitionSpans(ctx, "go", "sample.go", src) }
-			if first == DefinitionFacts {
-				go decl()
+			readers := []func(){
+				func() { defs, _, _, spansErr = DefinitionSpans(ctx, "go", "sample.go", src) },
+				func() { out, tagErr = borrowedTags(ctx, "sample.go", src) },
+			}
+			if !spansFirst {
+				slices.Reverse(readers)
+			}
+			for _, read := range readers {
+				go read()
 				synctest.Wait()
-				go tag()
-			} else {
-				go tag()
-				synctest.Wait()
-				go decl()
 			}
 			go func() {
-				visitErr = BorrowFacts(ctx, e, src, DefinitionFacts, func(tree *gotreesitter.Tree, f TreeFacts) error {
-					if tree.RootNode() == nil || len(f.Calls)+len(f.Units)+len(f.Callables) > 0 {
-						return errors.New("unexpected scope")
+				visitErr = BorrowFacts(ctx, e, src, func(tree *gotreesitter.Tree, f TreeFacts) error {
+					if tree.RootNode() == nil {
+						return errors.New("released tree")
 					}
 					borrowed = f
 					f.Definitions[0].Name = "private"
@@ -96,12 +96,12 @@ func TestMixedBorrowersShareWithoutDowngrading(t *testing.T) {
 			close(release)
 			synctest.Wait()
 			testutil.FailErr(t, "visit declaration tree", visitErr)
-			testutil.FailErr(t, "borrow navigation", tagErr)
+			testutil.FailErr(t, "borrow tags", tagErr)
 			testutil.FailErr(t, "project spans", spansErr)
 			if calls.Load() != 1 || !reflect.DeepEqual(cold, out) || !reflect.DeepEqual(cold.Definitions, defs) || borrowed.Definitions[0].Name != "private" {
-				t.Fatalf("lost projection or repeated host parse (%d): %+v, %+v", calls.Load(), defs, out)
+				t.Fatalf("lost projection or repeated parse (%d): %+v, %+v", calls.Load(), defs, out)
 			}
-			requireDrained(t, ctx, 1)
+			requireDrained(t, ctx)
 		})
 	}
 }
@@ -133,36 +133,15 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 		if calls.Load() != 2 || len(kept.Tags) != 1 || len(isolated.Tags) != 1 || kept.Tags[0].File != "kept.go" || isolated.Tags[0].File != "peer.go" {
 			t.Fatalf("scope collision or repeated work (%d): %+v %+v", calls.Load(), kept, isolated)
 		}
-		requireDrained(t, ctx, 1)
-		requireDrained(t, peer, 1)
-	})
-}
-
-func TestFailedNavigationStillYieldsDefinitions(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, release, calls := blockedScope(t)
-		src := []byte("<h1>Title</h1>" + strings.Repeat("<script>run()</script>\n", maxEmbeddedElements+1))
-		var out FileTagOutcome
-		var decl []DefinitionSpan
-		var err, navErr error
-		go func() { out, navErr = borrowedTags(ctx, "example.html", src) }()
-		synctest.Wait()
-		go func() { decl, _, _, err = DefinitionSpans(ctx, "html", "", src) }()
-		synctest.Wait()
-		close(release)
-		synctest.Wait()
-		testutil.FailErr(t, "read definitions despite exhausted navigation", err)
-		if calls.Load() != 1+maxEmbeddedElements || !incompleteFailure(navErr) || len(out.Units) > 0 || len(decl) == 0 {
-			t.Fatalf("hidden gap, extra parse or lost declarations (%d): %v %+v %+v", calls.Load(), navErr, out, decl)
-		}
-		requireDrained(t, ctx, maxEmbeddedElements+1)
+		requireDrained(t, ctx)
+		requireDrained(t, peer)
 	})
 }
 
 func TestScopeRejectsOvercommitAndSupportsReentry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, release, calls := blockedScope(t)
-		for i := range maxAnalysisFiles {
+		for i := range tsparse.MaxAnalysisFiles {
 			src := []byte("package p\nfunc " + string(rune('a'+i)) + "(){}\n")
 			go func() {
 				if tags, err := borrowedTags(ctx, "sample.go", src); err != nil || len(tags.Tags) != 1 {
@@ -176,18 +155,18 @@ func TestScopeRejectsOvercommitAndSupportsReentry(t *testing.T) {
 		}
 		close(release)
 		synctest.Wait()
-		requireDrained(t, ctx, maxAnalysisFiles)
+		requireDrained(t, ctx)
 		e := *grammars.DetectLanguageByName("go")
 		body := []byte("package p\nfunc Private(){}\n")
-		err := BorrowFacts(ctx, e, body, DefinitionFacts, func(_ *gotreesitter.Tree, _ TreeFacts) error {
+		err := BorrowFacts(ctx, e, body, func(_ *gotreesitter.Tree, _ TreeFacts) error {
 			_, _, _, err := DefinitionSpans(ctx, "go", "", body)
 			return err
 		})
 		testutil.FailErr(t, "reentrant visit", err)
-		if calls.Load() != maxAnalysisFiles+2 {
+		if calls.Load() != tsparse.MaxAnalysisFiles+2 {
 			t.Fatalf("unexpected parse count %d", calls.Load())
 		}
-		requireDrained(t, ctx, maxAnalysisFiles+2)
+		requireDrained(t, ctx)
 	})
 }
 
@@ -204,7 +183,7 @@ func TestParseFailureIsOwnedPerReader(t *testing.T) {
 		var results [2]error
 		for i := range results {
 			go func() {
-				results[i] = BorrowFacts(ctx, e, []byte("package p"), DefinitionFacts, func(*gotreesitter.Tree, TreeFacts) error { return errors.New("unexpected visitor") })
+				results[i] = BorrowFacts(ctx, e, []byte("package p"), func(*gotreesitter.Tree, TreeFacts) error { return errors.New("unexpected visitor") })
 			}()
 		}
 		synctest.Wait()
@@ -214,38 +193,20 @@ func TestParseFailureIsOwnedPerReader(t *testing.T) {
 		if parses.Load() != 1 || !errors.As(results[0], &a) || !errors.As(results[1], &b) || a == b || a.Reason != "panic" || b.Reason != a.Reason {
 			t.Fatalf("shared mutable parse failure or unexpected result: %v", results)
 		}
-		requireDrained(t, ctx, 0)
+		requireDrained(t, ctx)
 	})
-}
-
-func TestEmbeddedFailureIsNotAnEmptyCapture(t *testing.T) {
-	entry := *grammars.DetectLanguageByName("html")
-	src := []byte(strings.Repeat("<script></script>", maxEmbeddedElements+1) + "<script>emit()</script>")
-	var regions atomic.Int32
-	ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, _ []byte) {
-		if lang != entry.Language() {
-			regions.Add(1)
-			panic("fault in nested grammar")
-		}
-	}), "v1")
-	out, err := borrowedTags(ctx, "child.html", src)
-	var failure *tsparse.Failure
-	if !errors.As(err, &failure) || failure.Reason != "panic" || len(out.Units) != 0 || regions.Load() != 1 {
-		t.Fatalf("lost region failure: %v %+v, parses=%d", err, out, regions.Load())
-	}
-	requireDrained(t, ctx, 1)
 }
 
 func TestBorrowPanicAndSizeLimitRelease(t *testing.T) {
 	ctx := WithAnalysisScope(t.Context(), "v1")
 	entry := *grammars.DetectLanguageByName("go")
-	for i, body := range [][]byte{make([]byte, maxAnalysisBytes+1), []byte("package p")} {
-		err := BorrowFacts(ctx, entry, body, DefinitionFacts, func(*gotreesitter.Tree, TreeFacts) error { panic("projection failed") })
+	for i, body := range [][]byte{make([]byte, tsparse.MaxAnalysisBytes+1), []byte("package p")} {
+		err := BorrowFacts(ctx, entry, body, func(*gotreesitter.Tree, TreeFacts) error { panic("projection failed") })
 		var failure *tsparse.Failure
 		if !errors.As(err, &failure) || i == 0 && !failure.Incomplete() || i == 1 && failure.Reason != "panic" {
 			t.Fatalf("borrow failure %d: %v", i, err)
 		}
-		requireDrained(t, ctx, i)
+		requireDrained(t, ctx)
 	}
 }
 
@@ -279,13 +240,13 @@ func TestAttachRequiresMatchingLiveScope(t *testing.T) {
 	if _, err = AttachAnalysisScope(t.Context(), owner, "root-a.revision"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("reattached to released authority: %v", err)
 	}
-	requireDrained(t, owner, 0)
+	requireDrained(t, owner)
 }
 
-// navigationTags tags src through TagsFromBytesWithGrammar after the same
+// sourceTags tags src through TagsFromBytesWithGrammar after the same
 // grammar detection the file outline uses, releasing any retained tree.
-func navigationTags(ctx context.Context, rel string, src []byte) FileTagOutcome {
-	out, tree := TagsFromBytesWithGrammar(ctx, rel, src, detectGrammar(ctx, filepath.Base(strings.TrimSpace(rel)), src, filekind.DepthDeep), NavigationFacts)
+func sourceTags(ctx context.Context, rel string, src []byte) FileTagOutcome {
+	out, tree := TagsFromBytesWithGrammar(ctx, rel, src, detectGrammar(ctx, filepath.Base(strings.TrimSpace(rel)), src, filekind.DepthDeep))
 	if tree != nil {
 		tree.Release()
 	}

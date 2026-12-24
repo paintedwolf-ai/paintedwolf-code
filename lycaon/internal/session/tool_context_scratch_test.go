@@ -153,7 +153,7 @@ func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
 
 	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
 	turn.Lock()
-	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
+	err = f.mgr.Runner.Execution.ReclaimScratch(t.Context(), scratch.WorkFiles)
 	turn.Unlock()
 	testutil.FailErr(t, "reclaim scratch", err)
 
