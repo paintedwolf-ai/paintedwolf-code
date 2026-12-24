@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/project"
@@ -34,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -349,6 +351,73 @@ func TestWorkspacesNameWhatTheyWerePreparedFrom(t *testing.T) {
 	testutil.FailErr(t, "remove a project folder", os.RemoveAll(h.roots["root-b"]))
 	if row := rows(t, h.readers(coordinator).Workspaces)[0]; row.Kind != resultrelations.KindProject || row.State == resultrelations.StateLive {
 		t.Fatalf("a project missing a folder reads %+v", row)
+	}
+}
+
+// A workspace whose record is out of reach, and a project whose folders are,
+// are not known. Neither reads as gone, live or started from the project.
+func TestWhatCannotBeReachedIsNotKnown(t *testing.T) {
+	h := newHost(t)
+	base, child := h.hire(t, "base"), h.hire(t, "child")
+	h.round(t, base, nil, h.finish)
+	h.round(t, child, base, h.finish)
+	type answer struct {
+		kind, origin string
+		included     int
+		gaps         [3][]recordrelations.Incomplete
+	}
+	read := func() (out answer) {
+		t.Helper()
+		own := h.readers(child.session)
+		spaces, missing := listed(t, own.Workspaces)
+		origins, missingOrigins := listed(t, own.WorkspaceOrigins)
+		included, missingResults := listed(t, own.IncludedResults)
+		if len(spaces) != 1 || len(origins) != 1 {
+			t.Fatalf("a worker reads %+v and %+v", spaces, origins)
+		}
+		return answer{spaces[0].Kind, origins[0].Kind, len(included), [3][]recordrelations.Incomplete{missing, missingOrigins, missingResults}}
+	}
+	known := read()
+	if known.kind != resultrelations.KindStacked || known.origin != resultrelations.OriginResult || known.included != 1 || len(slices.Concat(known.gaps[:]...)) != 0 {
+		t.Fatalf("a stacked worker reads %+v", known)
+	}
+	record := enginepaths.MetaDirForBranchRoot(child.task.WorkspaceRoot)
+	testutil.FailErr(t, "put the record out of reach", os.Rename(record, record+".away"))
+	lost := read()
+	if lost.kind != resultrelations.Unknown || lost.origin != resultrelations.Unknown || lost.included != 0 {
+		t.Errorf("a workspace out of reach reads %+v", lost)
+	}
+	for i, gaps := range lost.gaps {
+		if len(gaps) != 1 {
+			t.Errorf("relation %d of a workspace out of reach misses %+v", i, gaps)
+		}
+	}
+	testutil.FailErr(t, "bring the record back", os.Rename(record+".away", record))
+	if again := read(); !reflect.DeepEqual(again, known) {
+		t.Errorf("a workspace that is back reads %+v, want %+v", again, known)
+	}
+
+	at := func(path string) []projectroot.RootRef {
+		return []projectroot.RootRef{{ID: "root-a", Path: path, IsPrimary: true}}
+	}
+	for name, tc := range map[string]struct {
+		roots []projectroot.RootRef
+		state string
+	}{
+		"the project cannot be read": {nil, resultrelations.Unknown},
+		"its volume is away":         {at(filepath.Join(t.TempDir(), "volume", "project")), resultrelations.Unknown},
+		"its folder was removed":     {at(filepath.Join(t.TempDir(), "project")), string(workerworkspace.StateGone)},
+		"its folder is there":        {at(t.TempDir()), resultrelations.StateLive},
+	} {
+		src := h.source
+		src.Roots = func(context.Context, *api.WorkerTask) []projectroot.RootRef { return tc.roots }
+		var readers recordrelations.Readers
+		resultrelations.Bind(&readers, src, recordrelations.Topology{SessionID: coordinator})
+		all, gaps := listed(t, readers.Workspaces)
+		i := slices.IndexFunc(all, func(row recordrelations.WorkspacesRow) bool { return row.Kind == resultrelations.KindProject })
+		if i < 0 || all[i].State != tc.state || (len(gaps) == 1) != (tc.state == resultrelations.Unknown) {
+			t.Errorf("%s: the project reads %+v, missing %+v", name, all, gaps)
+		}
 	}
 }
 
