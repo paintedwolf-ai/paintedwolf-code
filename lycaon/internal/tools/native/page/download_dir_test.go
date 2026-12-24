@@ -105,3 +105,24 @@ func TestCaptureDownloadDirRefusesFoldersTheUserDidNotChoose(t *testing.T) {
 	_, err = resolveCaptureDownloadDir(t.Context(), tctx, "missing")
 	requireDownloadDirReject(t, err, "not_a_directory")
 }
+
+// A capture reports the first file a person or rule refused. One that only failed
+// to arrive is told by its state.
+func TestCaptureReportsTheFirstRefusedDownload(t *testing.T) {
+	saved := browser.DownloadRecord{State: browser.DownloadCompleted}
+	lost := browser.DownloadRecord{State: browser.DownloadCanceled}
+	first := browser.DownloadRecord{State: browser.DownloadDenied, Refusal: &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied}}
+	second := browser.DownloadRecord{State: browser.DownloadDenied, Refusal: &toolrejection.ToolReject{Code: policycode.ApprovalDenied}}
+	for _, tc := range []struct {
+		downloads []browser.DownloadRecord
+		want      error
+	}{
+		{nil, nil},
+		{[]browser.DownloadRecord{saved, lost}, nil},
+		{[]browser.DownloadRecord{saved, lost, first, second}, first.Refusal},
+	} {
+		if got := refusedDownload(tc.downloads); !errors.Is(got, tc.want) {
+			t.Errorf("refusal of %+v = %v, want %v", tc.downloads, got, tc.want)
+		}
+	}
+}
