@@ -31,13 +31,22 @@ type PromoteConflict struct {
 	Hunks         []api.WorkerMergeHunk
 	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
-	// comparable means Primary and Branch are the text of files that were read,
-	// and Base is that of the file they started from, or there was none. Only
-	// such a conflict may be merged as text: an empty string also stands for a
-	// deleted file, a link and a version that was too large or not readable.
+	// comparable means Primary and Branch are the content of files that were
+	// read, and Base is that of the file they started from, or there was none.
+	// Only such a conflict may be merged by itself: an empty string also stands
+	// for a deleted file, a link and a version that was too large or not readable.
 	comparable bool
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
+}
+
+// baseDelta is what the worker changed since the base, or nothing when no base
+// is known: against an empty one the whole file would look added.
+func (c PromoteConflict) baseDelta() string {
+	if c.baseUnknown {
+		return ""
+	}
+	return BranchDelta(c.Base, c.Branch)
 }
 
 // promoteReasonUnreadable marks a path whose versions could not all be read.
@@ -237,13 +246,12 @@ func buildConflictDigest(conflicts []PromoteConflict) []api.WorkerPromoteConflic
 	for _, c := range conflicts {
 		tier := ClassifyConflictTier(c)
 		branchDelta := BranchDelta(c.Primary, c.Branch)
-		baseDelta := BranchDelta(c.Base, c.Branch)
 		out = append(out, tooloutput.BuildConflictDigestRow(
 			c.Path,
 			digestSummaryForConflict(c, tier),
 			c.Hunks,
 			shortenDeltaForInline(branchDelta),
-			shortenDeltaForInline(baseDelta),
+			shortenDeltaForInline(c.baseDelta()),
 			tier,
 		))
 	}

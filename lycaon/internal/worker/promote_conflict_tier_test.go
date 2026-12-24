@@ -128,6 +128,18 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 						}
 					}
 				}
+				// The worker's change is told only against a base that is known.
+				told := !hidden && workerState == "read" && (baseState == "read" || baseState == "absent")
+				assessment := PromoteAssessment{Conflicts: []PromoteConflict{got}}
+				for reader, delta := range map[string]string{
+					"menu":          projectConflictForOutput(got, PromoteDetailFull).BaseDelta,
+					"saved preview": buildPromoteSpillResult(api.WorkerMergeResult{}, assessment).Conflicts[0].BaseDelta,
+					"digest":        buildConflictDigest(assessment.Conflicts)[0].BaseDelta,
+				} {
+					if workerState == "read" && (delta != "") != told {
+						t.Errorf("%s: %s tells the worker's change as %q", state, reader, delta)
+					}
+				}
 				ready := readyResolutionForConflict(got)
 				// Only these edits, next to a base that was read, do not overlap.
 				merges := baseState == "read" && projectState == "read" && workerState == "read"
