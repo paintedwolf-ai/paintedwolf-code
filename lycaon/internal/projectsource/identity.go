@@ -16,8 +16,12 @@ type SourceMutationRecorder interface {
 	Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error)
 }
 
-type SourceHeadReader interface {
-	ResolveHeadByFile(context.Context, string, sourcebranch.ID, string) (sourceledger.BranchHead, error)
+// SourceHistoryReader resolves the retained states of logical files.
+type SourceHistoryReader interface {
+	ResolveHead(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (sourceledger.BranchHead, error)
+	ResolveHeadByFile(ctx context.Context, projectID string, branch sourcebranch.ID, fileID string) (sourceledger.BranchHead, error)
+	ResolveDeletedPath(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (sourceledger.DeletedPath, error)
+	ReadRestorableVersion(ctx context.Context, projectID, versionID string) (sourceledger.RestorableVersion, error)
 }
 
 type RecoveryStorage interface {

@@ -3,8 +3,8 @@ import type { SourceFileVersion } from "../../api/types.ts";
 import { focusedRestoreHunk } from "../../components/source/annotations/line-gutter.ts";
 import { editorScopeDiffOriginalDoc } from "../../components/source/diff/scope-diff.ts";
 import type { FileHistoryCommit } from "../history/file-history-model.ts";
-import { applyFileUndos, type FileMutationOutcome, type FileUndo } from "../commands/file-mutations.ts";
-import { revertFileToBaseline } from "../history/file-revert.ts";
+import { comparisonSelector } from "../../api/source-reader.ts";
+import { restoreComparisonStart, restoreFileVersion, type FileMutationOutcome, type FileVersionTarget } from "../commands/file-mutations.ts";
 import { showFileUndoToast } from "../history/file-undo-toast.ts";
 import { listedRestoreDisabledReason, restoreListedCommit, restoreRetainedVersion, versionRestoreDisabledReason } from "../history/file-version-restore.ts";
 import { type FileVersionView } from "../history/file-version.ts";
@@ -28,30 +28,29 @@ type RestorationDependencies = Pick<FilesScope, "projectId" | "client" | "source
 export function createFileRestoration({ projectId, client, sourceSessionId, activeBuffer,
   versionHistoryForBuffer, restoringVersion, setRestoringVersion, setSaveError,
   returnToCurrent, reloadBuffer, refreshScopeMarks }: RestorationDependencies) {
-  const notifyUndo = (label: string, undo: FileUndo | undefined) => {
-    if (!undo) return;
-    showFileUndoToast({ projectId: projectId(), label, undo: [undo] });
+  const notifyUndo = (label: string, undo: FileVersionTarget) => {
+    showFileUndoToast({ projectId: projectId(), label, undo });
   };
 
   const runFileRevert = async (rootId: string, path: string) => {
     const c = client();
     if (!c) return;
-    const baseline = scopeBaseline(projectId());
-    if (!baseline) {
+    if (!scopeBaseline(projectId())) {
       setSaveError("Choose a comparison to revert against.");
       return;
     }
     // Revert uses the file’s selected comparison baseline.
     const change = scopeEffectFor(projectId(), rootId, path);
-    const res = await revertFileToBaseline(c, projectId(), {
-      fileId: change?.fileId ?? "",
+    if (!change) {
+      setSaveError("No changes to this file in this view.");
+      return;
+    }
+    const res = await restoreComparisonStart(c, projectId(), {
+      comparison: comparisonSelector(scopeComparisonTarget(projectId(), rootId, path)),
       rootId,
       path,
-      baseline,
-      comparisonTarget: scopeComparisonTarget(projectId(), rootId, path),
-      tip: change?.tip ?? null,
-      sessionId: sourceSessionId(),
-    });
+      base: change.tip,
+    }, sourceSessionId());
     if (!res.ok) {
       setSaveError(res.conflict ? "Disk changed — review again." : res.error);
       return;
@@ -163,15 +162,10 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     settleVersionRestore(buffer, result);
   };
 
-  const runFileUndo = async (undos: FileUndo[]) => {
+  const runFileUndo = async (undo: FileVersionTarget) => {
     const c = client();
     if (!c) return;
-    const res = await applyFileUndos(
-      c,
-      projectId(),
-      undos,
-      sourceSessionId(),
-    );
+    const res = await restoreFileVersion(c, projectId(), undo, sourceSessionId());
     if (!res.ok) {
       setSaveError(res.conflict ? "Disk changed — review again." : res.error);
       return;

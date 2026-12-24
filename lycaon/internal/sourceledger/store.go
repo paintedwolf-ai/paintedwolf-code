@@ -154,6 +154,10 @@ type Recorder interface {
 // TrackInput identifies a file entering sparse history.
 type TrackInput struct {
 	ProjectID, RootID, Path string
+	// FileID names a logical file that has no state on this branch yet.
+	FileID string
+	// Absent tracks a path that holds no file.
+	Absent                  bool
 	BranchID                sourcebranch.ID
 	EntryKind               string
 	SHA256                  string
@@ -293,9 +297,13 @@ func normalizeTrackInput(in TrackInput) TrackInput {
 }
 
 func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack) (TrackedFile, error) {
-	head, err := q.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
-		ProjectID: in.ProjectID, BranchID: in.BranchID.String(), RootID: in.RootID, Path: in.Path,
-	})
+	var head db.SourceBranchHeads
+	err := error(sql.ErrNoRows)
+	if in.FileID == "" && !in.Absent {
+		head, err = q.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+			ProjectID: in.ProjectID, BranchID: in.BranchID.String(), RootID: in.RootID, Path: in.Path,
+		})
+	}
 	if err == nil && ((api.SourceVersionState(head.State) == api.SourceVersionStateDirectory) != (in.EntryKind == EntryKindDirectory) || (api.SourceVersionState(head.State) == api.SourceVersionStateLink) != (in.EntryKind == EntryKindLink)) {
 		err = sql.ErrNoRows
 	}
@@ -349,8 +357,8 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 		return TrackedFile{}, err
 	}
 	// Untouched worker paths inherit trunk file identity.
-	fileID, derivedFromVersionID := "", ""
-	if in.BranchID.IsWorker() {
+	fileID, derivedFromVersionID := in.FileID, ""
+	if fileID == "" && in.BranchID.IsWorker() {
 		trunk, trunkErr := q.GetTrunkSourceHeadByPath(ctx, db.GetTrunkSourceHeadByPathParams{
 			ProjectID: in.ProjectID, RootID: in.RootID, Path: in.Path,
 		})
@@ -370,7 +378,9 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 		}
 	}
 	state := api.SourceVersionStateUnresolved
-	if in.EntryKind == EntryKindDirectory {
+	if in.Absent {
+		state = api.SourceVersionStateAbsent
+	} else if in.EntryKind == EntryKindDirectory {
 		state = api.SourceVersionStateDirectory
 	} else if in.EntryKind == EntryKindLink && in.SHA256 != "" {
 		state = api.SourceVersionStateLink

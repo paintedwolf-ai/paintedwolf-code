@@ -290,7 +290,7 @@ export function GlobalSearchView(props: Props) {
               onRevertBatch={async (summary) => {
                 const client = getLycaonClient();
                 const projectId = props.originProjectId;
-                if (!client || !projectId) return { ok: 0, skipped: [], undos: [] };
+                if (!client || !projectId) return { ok: 0, skipped: [] };
                 const report = await revertReplaceBatch(
                   client,
                   projectId,

@@ -40,10 +40,11 @@ type SourceMutationService struct {
 
 func NewSourceMutationService(database db.Handle, ledger *sourceledger.Store) *SourceMutationService {
 	var recorder SourceMutationRecorder
-	var heads SourceHeadReader
+	var retained SourceHistoryReader
+	var tracker sourceledger.FileTracker
 	var objects RecoveryStorage
 	if ledger != nil {
-		recorder, heads, objects = ledger, ledger.History, ledger.Retention
+		recorder, retained, tracker, objects = ledger, ledger.History, ledger, ledger.Retention
 	}
 	journal := &SourceMutationJournal{db: database, people: peoplestore.New(database), memory: make(map[string]*sourceMutationRow)}
 	reclaim := &recoveryReclaimer{}
@@ -57,7 +58,7 @@ func NewSourceMutationService(database db.Handle, ledger *sourceledger.Store) *S
 		settlement: &sourceSettlement{db: database, recorder: recorder, Journal: journal, History: history},
 	}
 	history.onQuotaChanged = func() { scheduleReclamation(service) }
-	service.Versions = &SourceVersions{heads: heads, recorder: recorder, recovery: recovery, execute: service.execute}
+	service.Versions = &SourceVersions{history: retained, tracker: tracker, recorder: recorder, recovery: recovery, execute: service.execute}
 	if ledger != nil {
 		ledger.SetMutationScopeProvider(journal)
 	}

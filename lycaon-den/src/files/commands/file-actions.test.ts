@@ -1,332 +1,70 @@
-import { stubClient } from "../../test/client-fixture.ts";
 import { describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
-import type { SourceComparison } from "../../api/types.ts";
+import type { SourceTip } from "../../api/types.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import {
-  applyFilePutBatch,
-  applyFileUndo,
+  restoreCommitState,
+  restoreComparisonStart,
   restoreFileVersion,
   writeFileContent,
 } from "./file-mutations.ts";
-import {
-  historyUnavailableCopy,
-  isCreateDiff,
-  isTombstoneDiff,
-  planFileRevert,
-  revertFileToBaseline,
-} from "../history/file-revert.ts";
-import {
-  comparisonEndpoints,
-  type ComparisonEndpoints,
-} from "../source/source-comparison.ts";
 
-function comparison(
-  before: string,
-  after: string,
-  opts: { beforeAbsent?: boolean; afterAbsent?: boolean } = {},
-): SourceComparison {
-  const side = (content: string, absent: boolean) => ({
-    state: absent ? "absent" as const : "content" as const,
-    size_bytes: content.length,
-    availability: absent ? "absent" as const : "available" as const,
-    content,
-    ...(absent ? {} : { sha256: `sha-${content.length}` }),
+const base: SourceTip = { state: "content", sha256: "seen-sha" };
+const file = { rootId: "r1", path: "src/a.ts" };
+
+/** Every way Den restores a file, over the one host answer they share. */
+const restores = {
+  "a retained version": (answer: () => Promise<unknown>) => {
+    const send = vi.fn(answer);
+    return { send, run: () => restoreFileVersion(stubClient({ restoreProjectSourceVersion: send }), "p1",
+      { ...file, versionId: "version-1", fileId: "file-a", base }, "session-1") };
+  },
+  "a commit": (answer: () => Promise<unknown>) => {
+    const send = vi.fn(answer);
+    return { send, run: () => restoreCommitState(stubClient({ restoreProjectSourceCommitState: send }), "p1",
+      { ...file, commit: "abcdef1234567", fileId: "file-a", sourcePath: "src/a.ts", blobOid: "blob-1", base }, "session-1") };
+  },
+  "the start of a comparison": (answer: () => Promise<unknown>) => {
+    const send = vi.fn(answer);
+    return { send, run: () => restoreComparisonStart(stubClient({ restoreProjectSourceComparison: send }), "p1",
+      { ...file, comparison: { kind: "effect", effect_id: "effect-1" }, base }, "session-1") };
+  },
+};
+
+describe.each(Object.entries(restores))("restoring %s", (_name, restore) => {
+  it.each<[string, { state: string; sha256?: string }, SourceTip]>([
+    ["content", { state: "content", sha256: "restored-sha" }, { state: "content", sha256: "restored-sha" }],
+    ["no file", { state: "absent" }, { state: "absent" }],
+  ])("to %s states what the person saw and is undone through the replaced version", async (_state, response, undoBase) => {
+    const { send, run } = restore(async () => ({
+      ...response, previous_version_id: "version-replaced", file_id: "file-a", root_id: "r1", path: "src/a.ts", changed: true,
+    }));
+    const result = await run();
+    expect(send.mock.calls[0]).toContainEqual(expect.objectContaining({ root_id: "r1", path: "src/a.ts", base }));
+    expect(send.mock.calls[0]?.at(-1)).toBe("session-1");
+    expect(result).toMatchObject({
+      ok: true, undo: { ...file, versionId: "version-replaced", fileId: "file-a", base: undoBase },
+    });
   });
-  return {
-    truncated: false,
-    in_range: true,
-    before: side(before, opts.beforeAbsent === true),
-    after: side(after, opts.afterAbsent === true),
-    location_changed: false,
-  };
-}
 
-/** Narrows a fixture to its endpoints; the fixtures always have them. */
-function endpoints(diff: SourceComparison): ComparisonEndpoints {
-  const pair = comparisonEndpoints(diff);
-  expect(pair).not.toBeNull();
-  return pair!;
-}
+  it.each([[409, "source_write_conflict"], [404, "source_not_found"]] as const)("reports a file that changed since (%i)", async (status, code) => {
+    const { run } = restore(async () => { throw new LycaonApiError("Changed", status, code); });
+    expect(await run()).toEqual({ ok: false, conflict: true });
+  });
 
-describe("file actions", () => {
+  it("says why the host kept the file as it is", async () => {
+    const { run } = restore(async () => { throw new LycaonApiError("Exact content is unavailable", 422, "source_version_unavailable"); });
+    expect(await run()).toEqual({ ok: false, conflict: false, error: "Exact content is unavailable" });
+  });
+});
+
+describe("writing a file", () => {
   it("maps 409 to conflict without blind retry", async () => {
-    const client = stubClient({
-      replaceProjectSource: vi.fn().mockRejectedValue(
-        new LycaonApiError("Conflict", 409, "source_mutation_diverged"),
-      ),
-    });
-    const res = await writeFileContent(client, "p1", {
-      rootId: "r1",
-      path: "a.ts",
-      content: "x\n",
-      encoding: "utf-8",
-      baseSha256: "old",
+    const replaceProjectSource = vi.fn().mockRejectedValue(new LycaonApiError("Conflict", 409, "source_mutation_diverged"));
+    const res = await writeFileContent(stubClient({ replaceProjectSource }), "p1", {
+      rootId: "r1", path: "a.ts", content: "x\n", encoding: "utf-8", baseSha256: "old",
     });
     expect(res).toEqual({ ok: false, conflict: true });
+    expect(replaceProjectSource).toHaveBeenCalledTimes(1);
   });
-
-  it("maps a 404 restoring a version to conflict, same as a 409", async () => {
-    const restoreProjectSourceVersion = vi.fn().mockRejectedValue(
-      new LycaonApiError("Not Found", 404, "source_not_found"),
-    );
-    const client = stubClient({ restoreProjectSourceVersion });
-    const res = await restoreFileVersion(client, "p1", {
-      versionId: "version-1",
-      fileId: "file-a",
-      rootId: "r1",
-      path: "a.ts",
-      base: { state: "content", sha256: "after-sha" },
-    });
-    expect(res).toEqual({ ok: false, conflict: true });
-  });
-
-  it("reports batch skips for conflicts", async () => {
-    const put = vi
-      .fn()
-      .mockResolvedValueOnce({ sha256: "ok", size_bytes: 1 })
-      .mockRejectedValueOnce(new LycaonApiError("Conflict", 409, "source_mutation_diverged"));
-    const client = stubClient({ replaceProjectSource: put });
-    const report = await applyFilePutBatch(client, "p1", [
-      {
-        rootId: "r",
-        path: "a.ts",
-        content: "a\n",
-        encoding: "utf-8",
-        baseSha256: "1",
-        undoContent: "A\n",
-      },
-      {
-        rootId: "r",
-        path: "b.ts",
-        content: "b\n",
-        encoding: "utf-8",
-        baseSha256: "2",
-        undoContent: "B\n",
-      },
-    ]);
-    expect(report.ok).toBe(1);
-    expect(report.skipped).toEqual([{ path: "b.ts", reason: "changed since" }]);
-    expect(report.undos).toEqual([
-      {
-        kind: "put",
-        rootId: "r",
-        path: "a.ts",
-        content: "A\n",
-        encoding: "utf-8",
-        baseSha256: "ok",
-      },
-    ]);
-  });
-
-  it("exposes the history-unavailable copy", () => {
-    expect(historyUnavailableCopy()).toBe(
-      "This comparison has metadata, but its text content is unavailable.",
-    );
-    expect(historyUnavailableCopy({
-      ...comparison("old\n", "new\n"),
-      after: {
-        state: "content",
-        size_bytes: 4,
-        availability: "unavailable",
-        content: "",
-      },
-    })).toContain("unavailable");
-  });
-
-  it("classifies tombstone and create diffs", () => {
-    expect(
-      isTombstoneDiff(
-        endpoints(comparison("old\n", "", { afterAbsent: true })),
-        { state: "absent" },
-      ),
-    ).toBe(true);
-    expect(
-      isCreateDiff(endpoints(comparison("", "new\n", { beforeAbsent: true }))),
-    ).toBe(true);
-  });
-
-  it("plans a deleted-file revert as create", async () => {
-    const client = stubClient({
-      getProjectSourceComparison: vi.fn().mockResolvedValue(
-        comparison("kept\n", "", { afterAbsent: true }),
-      ),
-    });
-    const plan = await planFileRevert(client, "p1", {
-      fileId: "file-gone",
-      rootId: "r1",
-      path: "gone.ts",
-      baseline: "presentation",
-      tip: { state: "absent" },
-    });
-    expect(plan).toMatchObject({
-      ok: true,
-      member: { kind: "create", path: "gone.ts", content: "kept\n" },
-    });
-  });
-
-  it("plans a created-file revert as delete", async () => {
-    const client = stubClient({
-      getProjectSourceComparison: vi.fn().mockResolvedValue(
-        comparison("", "new\n", { beforeAbsent: true }),
-      ),
-    });
-    const plan = await planFileRevert(client, "p1", {
-      fileId: "file-new",
-      rootId: "r1",
-      path: "new.ts",
-      baseline: "presentation",
-    });
-    expect(plan).toMatchObject({
-      ok: true,
-      member: { kind: "delete", path: "new.ts" },
-    });
-  });
-
-  it("reverts a deleted file with create then put", async () => {
-    const client = stubClient({
-      getProjectSourceComparison: vi.fn().mockResolvedValue(
-        comparison("kept\n", "", { afterAbsent: true }),
-      ),
-      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "empty",
-        encoding: "utf-8",
-        content: "",
-      }),
-      replaceProjectSource: vi.fn().mockResolvedValue({ sha256: "full", size_bytes: 5 }),
-    });
-    const res = await revertFileToBaseline(client, "p1", {
-      fileId: "file-gone",
-      rootId: "r1",
-      path: "gone.ts",
-      baseline: "presentation",
-      tip: { state: "absent" },
-    });
-    expect(res).toMatchObject({
-      ok: true,
-      label: "Reverted gone.ts",
-      undo: { kind: "delete", path: "gone.ts" },
-    });
-    expect(client.createProjectSourceEntry).toHaveBeenCalled();
-    expect(client.replaceProjectSource).toHaveBeenCalled();
-  });
-
-  it("cleans up an empty create when the put conflicts", async () => {
-    const client = stubClient({
-      getProjectSourceComparison: vi.fn().mockResolvedValue(
-        comparison("kept\n", "", { afterAbsent: true }),
-      ),
-      createProjectSourceEntry: vi.fn().mockResolvedValue({ path: "gone.ts" }),
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "empty",
-        encoding: "utf-8",
-        content: "",
-      }),
-      replaceProjectSource: vi.fn().mockRejectedValue(
-        new LycaonApiError("Conflict", 409, "source_mutation_diverged"),
-      ),
-      deleteProjectSource: vi.fn().mockResolvedValue(undefined),
-    });
-    const res = await revertFileToBaseline(client, "p1", {
-      fileId: "file-gone",
-      rootId: "r1",
-      path: "gone.ts",
-      baseline: "presentation",
-      tip: { state: "absent" },
-    });
-    expect(res).toEqual({ ok: false, conflict: true });
-    expect(client.deleteProjectSource).toHaveBeenCalled();
-  });
-
-  it("undoes a deleted-file revert and remembers its bytes", async () => {
-    const client = stubClient({
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "full",
-        encoding: "utf-8",
-        content: "kept\n",
-      }),
-      deleteProjectSource: vi.fn().mockResolvedValue(undefined),
-    });
-    const res = await applyFileUndo(client, "p1", {
-      kind: "delete",
-      rootId: "r1",
-      path: "gone.ts",
-    });
-    expect(res).toMatchObject({
-      ok: true,
-      undo: { kind: "create", path: "gone.ts", content: "kept\n" },
-    });
-    expect(client.deleteProjectSource).toHaveBeenCalled();
-  });
-
-  it("does not delete when it cannot capture Undo bytes", async () => {
-    const client = stubClient({
-      getProjectSource: vi.fn().mockRejectedValue(new Error("read failed")),
-      deleteProjectSource: vi.fn(),
-    });
-    const res = await applyFileUndo(client, "p1", {
-      kind: "delete",
-      rootId: "r1",
-      path: "gone.ts",
-    });
-    expect(res).toEqual({ ok: false, conflict: false, error: "read failed" });
-    expect(client.deleteProjectSource).not.toHaveBeenCalled();
-  });
-
-  it("does not delete when live file encoding is missing", async () => {
-    const client = stubClient({
-      getProjectSource: vi.fn().mockResolvedValue({
-        sha256: "full",
-        content: "kept\n",
-      }),
-      deleteProjectSource: vi.fn(),
-    });
-    const res = await applyFileUndo(client, "p1", {
-      kind: "delete",
-      rootId: "r1",
-      path: "gone.ts",
-    });
-    expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
-    expect(client.deleteProjectSource).not.toHaveBeenCalled();
-  });
-
-  it("applies exact-version Undo through the version restore endpoint", async () => {
-    const restoreProjectSourceVersion = vi.fn().mockResolvedValue({
-      version_id: "version-before",
-      previous_version_id: "version-after",
-      file_id: "file-a",
-      root_id: "r1",
-      path: "a.ts",
-      state: "content",
-      sha256: "before-sha",
-      changed: true,
-    });
-    const client = stubClient({ restoreProjectSourceVersion });
-    const res = await applyFileUndo(client, "p1", {
-      kind: "version",
-      versionId: "version-before",
-      fileId: "file-a",
-      rootId: "r1",
-      path: "a.ts",
-      base: { state: "content", sha256: "after-sha" },
-    }, "session-1");
-    expect(restoreProjectSourceVersion).toHaveBeenCalledWith(
-      "p1",
-      "version-before",
-      expect.objectContaining({
-        file_id: "file-a",
-        base: { state: "content", sha256: "after-sha" },
-      }),
-      "session-1",
-    );
-    expect(res).toMatchObject({
-      ok: true,
-      undo: {
-        kind: "version",
-        versionId: "version-after",
-        base: { state: "content", sha256: "before-sha" },
-      },
-    });
-  });
-
 });

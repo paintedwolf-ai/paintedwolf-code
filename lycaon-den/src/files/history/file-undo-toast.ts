@@ -1,4 +1,4 @@
-import type { FileUndo } from "../commands/file-mutations.ts";
+import type { FileVersionTarget } from "../commands/file-mutations.ts";
 
 export const FILE_UNDO_TOAST_MS = 8_000;
 
@@ -6,7 +6,7 @@ export type FileUndoToast = {
   id: string;
   projectId: string;
   label: string;
-  undo: FileUndo[];
+  undo: FileVersionTarget;
 };
 
 type Entry = { toast: FileUndoToast; timer: ReturnType<typeof setTimeout> };

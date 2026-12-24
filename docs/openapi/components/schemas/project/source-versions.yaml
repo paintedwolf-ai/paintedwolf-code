@@ -241,7 +241,7 @@ components:
     SourceCommitRestoreResponse:
       x-go-generate: true
       type: object
-      required: [commit, file_id, root_id, path, state, changed]
+      required: [commit, previous_version_id, file_id, root_id, path, state, changed]
       additionalProperties: false
       properties:
         commit:
@@ -250,7 +250,7 @@ components:
         previous_version_id:
           type: string
           format: uuid
-          description: The retained pre-restore state, the exact Undo target.
+          description: The state the restore replaced. Restoring it undoes this restore exactly.
         file_id: {type: string, format: uuid}
         root_id: {type: string, format: uuid}
         path: {type: string}
@@ -258,6 +258,46 @@ components:
           $ref: ../source-tip-state.generated.yaml#/components/schemas/SourceTipState
         sha256: { x-go-name: "Sha256", type: string}
         changed: {type: boolean}
+    SourceComparisonRestoreRequest:
+      x-go-generate: true
+      type: object
+      required: [operation_id, root_id, path, comparison, base]
+      additionalProperties: false
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+          description: Idempotency key for this restore attempt.
+        root_id:
+          type: string
+          format: uuid
+          description: Attached project root that contains the working-file target.
+        path:
+          type: string
+          description: Current root-relative working-file path.
+        comparison:
+          $ref: ../source-views/comparison.yaml#/components/schemas/SourceComparisonSelector
+        base:
+          $ref: '#/components/schemas/SourceTip'
+    SourceComparisonRestoreResponse:
+      x-go-generate: true
+      type: object
+      required: [previous_version_id, file_id, root_id, path, state, changed]
+      additionalProperties: false
+      properties:
+        previous_version_id:
+          type: string
+          format: uuid
+          description: The state the restore replaced. Restoring it undoes this restore exactly.
+        file_id: {type: string, format: uuid}
+        root_id: {type: string, format: uuid}
+        path: {type: string}
+        state:
+          $ref: ../source-tip-state.generated.yaml#/components/schemas/SourceTipState
+        sha256: { x-go-name: "Sha256", type: string}
+        changed:
+          type: boolean
+          description: False when the start of the comparison already matched the working file.
     SourceVersionRestoreRequest:
       x-go-generate: true
       type: object
@@ -284,7 +324,7 @@ components:
     SourceVersionRestoreResponse:
       x-go-generate: true
       type: object
-      required: [version_id, file_id, root_id, path, state, changed]
+      required: [version_id, previous_version_id, file_id, root_id, path, state, changed]
       additionalProperties: false
       properties:
         version_id:
@@ -294,7 +334,7 @@ components:
         previous_version_id:
           type: string
           format: uuid
-          description: Exact pre-restore state for one-click Undo, when the logical file already had a primary-workspace head.
+          description: The state the restore replaced. Restoring it undoes this restore exactly.
         file_id: {type: string, format: uuid}
         root_id: {type: string, format: uuid}
         path: {type: string}

@@ -322,6 +322,7 @@ func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationGetProjectSourceRevisionReview, s.Sources.Review.HandleGetProjectSourceRevisionReview)
 	s.registerV1Operation(r, operationGetProjectSourceWalkSummary, s.Sources.History.HandleGetProjectSourceWalkSummary)
 	s.registerV1Operation(r, operationListProjectSourceVersions, s.Sources.History.HandleListProjectSourceVersions)
+	s.registerV1Operation(r, operationRestoreProjectSourceComparison, s.Sources.Mutations.HandleRestoreProjectSourceComparison)
 	s.registerV1Operation(r, operationRestoreProjectSourceVersion, s.Sources.Mutations.HandleRestoreProjectSourceVersion)
 	s.registerV1Operation(r, operationRestoreProjectSourceCommitState, s.Sources.Mutations.HandleRestoreProjectSourceCommitState)
 	s.registerV1Operation(r, operationGetFileBriefing, s.Sources.Briefings.HandleGetFileBriefing)

@@ -18,7 +18,8 @@ import (
 // SourceVersions verifies retained states before mutation admission.
 type SourceVersions struct {
 	recovery *sourceRecovery
-	heads    SourceHeadReader
+	history  SourceHistoryReader
+	tracker  sourceledger.FileTracker
 	recorder SourceMutationRecorder
 	execute  func(context.Context, string, string, string, sourceeffect.Memory, func() (*sourceMutationPlan, error)) (json.RawMessage, error)
 }
@@ -26,8 +27,9 @@ type SourceVersions struct {
 // SourceVersionRestoreRequest selects the state to make current.
 type SourceVersionRestoreRequest struct {
 	Version sourceledger.RestorableVersion
-	// Commit selects revision-backed provenance.
-	Commit    string
+	// GitObject names the commit or blob holding content no version retains.
+	GitObject string
+	// FileID is empty when the caller knows the file only by its path.
 	FileID    string
 	RootID    string
 	Path      string
@@ -37,6 +39,7 @@ type SourceVersionRestoreRequest struct {
 }
 
 // SourceVersionRestoreResult reports the new working-file state.
+// PreviousVersionID is restorable: a restore that could not be undone is refused.
 type SourceVersionRestoreResult struct {
 	VersionID         string
 	PreviousVersionID string
@@ -63,12 +66,8 @@ func (s *SourceVersions) Restore(
 	if p == nil || len(p.SourceRoots()) == 0 {
 		return nil, ErrSourceNoRoot
 	}
-	commit := strings.TrimSpace(req.Commit)
-	if (req.Version.ID == "") == (commit == "") {
-		return nil, sourceledger.ErrHistoryNotFound
-	}
-	if req.Version.ProjectID != p.SourceID() ||
-		strings.TrimSpace(req.FileID) == "" || req.Version.FileID != strings.TrimSpace(req.FileID) {
+	if req.Version.ProjectID != p.SourceID() || req.Version.FileID != req.FileID ||
+		(req.Version.ID != "" && req.FileID == "") {
 		return nil, sourceledger.ErrHistoryNotFound
 	}
 	if req.Version.State != api.SourceVersionStateContent &&
@@ -81,10 +80,10 @@ func (s *SourceVersions) Restore(
 	}
 
 	digest, err := sourceMutationDigest(struct {
-		ProjectID, VersionID, Commit, FileID, RootID, Path, BaseState, BaseSHA256, SessionID string
+		ProjectID, VersionID, GitObject, FileID, RootID, Path, BaseState, BaseSHA256, SessionID string
 		Turn                                                                                 int
 	}{
-		p.SourceID(), req.Version.ID, commit, req.FileID, req.RootID, req.Path,
+		p.SourceID(), req.Version.ID, req.GitObject, req.FileID, req.RootID, req.Path,
 		string(req.Base.State), strings.ToLower(strings.TrimSpace(req.Base.Sha256)),
 		req.SessionID, req.Turn,
 	})
@@ -134,20 +133,20 @@ func (s *SourceVersions) prepareSourceVersionRestore(
 			return nil, err
 		}
 	}
-	plan.FileID = req.FileID
 	plan.DerivedFromVersionID = req.Version.ID
 	plan.Cause = sourceledger.CauseVersionRestore
-	if strings.TrimSpace(req.Commit) != "" {
+	if req.GitObject != "" {
 		plan.Cause = sourceledger.CauseCommitRestore
 	}
 	plan.SessionID, plan.Turn = req.SessionID, req.Turn
-	previousVersionID, err := s.captureRestoreBaseVersion(ctx, p, req, plan)
+	base, err := s.retainRestoreBase(ctx, p, req, plan)
 	if err != nil {
 		return nil, err
 	}
+	plan.FileID = base.FileID
 	result := SourceVersionRestoreResult{
-		VersionID: req.Version.ID, FileID: req.FileID,
-		PreviousVersionID: previousVersionID,
+		VersionID: req.Version.ID, FileID: base.FileID,
+		PreviousVersionID: base.VersionID,
 		RootID:            plan.RootID, Path: plan.Path,
 		State: api.SourceTipState(req.Version.State), SHA256: req.Version.SHA256,
 		Changed: plan.Changed,
@@ -159,75 +158,87 @@ func (s *SourceVersions) prepareSourceVersionRestore(
 	return plan, nil
 }
 
-func (s *SourceVersions) captureRestoreBaseVersion(
+// retainRestoreBase makes the state being replaced a restorable version.
+func (s *SourceVersions) retainRestoreBase(
 	ctx context.Context,
 	p ProjectSource,
 	req SourceVersionRestoreRequest,
 	plan *sourceMutationPlan,
-) (string, error) {
+) (sourceledger.BranchHead, error) {
 	if s.recorder == nil {
-		return "", nil
+		return sourceledger.BranchHead{FileID: req.FileID}, nil
 	}
-	if req.Base.State == api.SourceTipStateAbsent {
-		head, err := s.heads.ResolveHeadByFile(ctx, p.SourceID(), sourcebranch.Trunk, req.FileID)
-		if errors.Is(err, sourceledger.ErrHistoryNotFound) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		if head.FileID != req.FileID {
-			return "", ErrSourceWriteConflict
-		}
-		if head.RootID != plan.RootID || head.Path != plan.Path {
-			return "", ErrSourceWriteConflict
-		}
-		if head.State != api.SourceVersionStateAbsent {
-			if err := s.recorder.Record(ctx, sourceledger.RecordInput{
-				RecordLocation: sourceledger.RecordLocation{RootID: plan.RootID, Path: plan.Path, EntryKind: sourceledger.EntryKindFile},
-				ProjectID:      p.SourceID(), FileID: req.FileID,
-				Op: api.SourceChangeOpDelete, Origin: api.SourceChangeOriginExternal,
-				BeforeSHA256: head.SHA256, Cause: sourceledger.CauseVersionRestoreBase}); err != nil {
-				return "", err
-			}
-			head, err = s.heads.ResolveHeadByFile(ctx, p.SourceID(), sourcebranch.Trunk, req.FileID)
-			if err != nil {
-				return "", err
-			}
-		}
-		return head.VersionID, nil
-	}
+	absent := req.Base.State == api.SourceTipStateAbsent
 	if plan.BeforeSize > sourceblob.MaxRevisionContentBytes {
-		return "", sourceledger.ErrVersionUnavailable
+		return sourceledger.BranchHead{}, sourceledger.ErrVersionUnavailable
 	}
-	head, err := s.heads.ResolveHeadByFile(ctx, p.SourceID(), sourcebranch.Trunk, req.FileID)
-	if err != nil && !errors.Is(err, sourceledger.ErrHistoryNotFound) {
-		return "", err
+	head, err := s.restoreBaseHead(ctx, p, req.FileID, plan, absent)
+	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
+		return s.trackRestoreBase(ctx, p, req.FileID, plan, absent)
 	}
-	if err == nil && (head.RootID != plan.RootID || head.Path != plan.Path) {
-		return "", ErrSourceWriteConflict
-	}
-	if err == nil && head.State == api.SourceVersionStateContent && head.SHA256 == plan.BaseSHA256 {
-		return head.VersionID, nil
-	}
-	beforeSHA := ""
-	if err == nil && head.State == api.SourceVersionStateContent {
-		beforeSHA = head.SHA256
-	}
-	if err := s.recorder.Record(ctx, sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: plan.RootID, Path: plan.Path, EntryKind: sourceledger.EntryKindFile},
-		ProjectID:      p.SourceID(), FileID: req.FileID,
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal,
-		BeforeSHA256: beforeSHA,
-		AfterSHA256:  plan.BaseSHA256, After: plan.Before, AfterSize: plan.BeforeSize,
-		Cause: sourceledger.CauseVersionRestoreBase}); err != nil {
-		return "", err
-	}
-	head, err = s.heads.ResolveHeadByFile(ctx, p.SourceID(), sourcebranch.Trunk, req.FileID)
 	if err != nil {
-		return "", err
+		return sourceledger.BranchHead{}, err
 	}
-	return head.VersionID, nil
+	if head.RootID != plan.RootID || head.Path != plan.Path {
+		return sourceledger.BranchHead{}, ErrSourceWriteConflict
+	}
+	matches := absent && head.State == api.SourceVersionStateAbsent ||
+		!absent && head.State == api.SourceVersionStateContent && head.SHA256 == plan.BaseSHA256
+	if matches {
+		_, err := s.history.ReadRestorableVersion(ctx, p.SourceID(), head.VersionID)
+		if err == nil || !errors.Is(err, sourceledger.ErrVersionUnavailable) {
+			return head, err
+		}
+	}
+	record := sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: plan.RootID, Path: plan.Path, EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      p.SourceID(), FileID: head.FileID,
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal,
+		BeforeSHA256: head.SHA256,
+		AfterSHA256:  plan.BaseSHA256, After: plan.Before, AfterSize: plan.BeforeSize,
+		Cause: sourceledger.CauseVersionRestoreBase,
+	}
+	if absent {
+		record.Op = api.SourceChangeOpDelete
+	}
+	if err := s.recorder.Record(ctx, record); err != nil {
+		return sourceledger.BranchHead{}, err
+	}
+	head, err = s.history.ResolveHeadByFile(ctx, p.SourceID(), sourcebranch.Trunk, head.FileID)
+	if err != nil {
+		return sourceledger.BranchHead{}, err
+	}
+	_, err = s.history.ReadRestorableVersion(ctx, p.SourceID(), head.VersionID)
+	return head, err
+}
+
+// restoreBaseHead finds the file's recorded state, by identity or by path.
+func (s *SourceVersions) restoreBaseHead(ctx context.Context, p ProjectSource, fileID string, plan *sourceMutationPlan, absent bool) (sourceledger.BranchHead, error) {
+	if fileID != "" {
+		return s.history.ResolveHeadByFile(ctx, p.SourceID(), sourcebranch.Trunk, fileID)
+	}
+	head, err := s.history.ResolveHead(ctx, p.SourceID(), sourcebranch.Trunk, plan.RootID, plan.Path)
+	if !absent || !errors.Is(err, sourceledger.ErrHistoryNotFound) {
+		return head, err
+	}
+	deleted, err := s.history.ResolveDeletedPath(ctx, p.SourceID(), sourcebranch.Trunk, plan.RootID, plan.Path)
+	if err != nil {
+		return sourceledger.BranchHead{}, err
+	}
+	return s.history.ResolveHeadByFile(ctx, p.SourceID(), sourcebranch.Trunk, deleted.FileID)
+}
+
+// trackRestoreBase starts the history of a file the trunk has not recorded.
+func (s *SourceVersions) trackRestoreBase(ctx context.Context, p ProjectSource, fileID string, plan *sourceMutationPlan, absent bool) (sourceledger.BranchHead, error) {
+	tracked, err := s.tracker.TrackFile(ctx, sourceledger.TrackInput{
+		ProjectID: p.SourceID(), RootID: plan.RootID, Path: plan.Path, FileID: fileID, Absent: absent,
+		SHA256: plan.BaseSHA256, Content: plan.Before, Size: plan.BeforeSize,
+	})
+	if err != nil {
+		return sourceledger.BranchHead{}, err
+	}
+	_, err = s.history.ReadRestorableVersion(ctx, p.SourceID(), tracked.VersionID)
+	return sourceledger.BranchHead{FileID: tracked.FileID, VersionID: tracked.VersionID}, err
 }
 
 func prepareRestoreOverAbsent(

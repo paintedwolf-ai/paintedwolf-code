@@ -305,11 +305,12 @@ func gitBlobComparisonSide(
 	if !ok {
 		return sourceledger.ComparisonSide{
 			State: wire.SourceVersionStateContent, Availability: wire.SourceContentAvailabilityUnavailable,
-			Reason: "content_unavailable",
+			Reason: "content_unavailable", GitObject: blobOID,
 		}
 	}
 	side := sourceledger.ComparisonSide{
-		State: wire.SourceVersionStateContent, SHA256: textfile.SHA256(raw), SizeBytes: int64(len(raw)),
+		GitObject: blobOID,
+		State:     wire.SourceVersionStateContent, SHA256: textfile.SHA256(raw), SizeBytes: int64(len(raw)),
 	}
 	doc, _, err := textfile.Open(raw, textfile.LimitsForRaw(projectsource.SourceReadMaxBytes))
 	if err != nil {
@@ -413,8 +414,8 @@ func (s *Mutations) HandleRestoreProjectSourceCommitState(w http.ResponseWriter,
 			State:  wire.SourceVersionStateContent,
 			SHA256: textfile.SHA256(raw), Content: raw,
 		},
-		Commit: commit,
-		FileID: strings.TrimSpace(req.FileID), RootID: strings.TrimSpace(req.RootID),
+		GitObject: commit,
+		FileID:    strings.TrimSpace(req.FileID), RootID: strings.TrimSpace(req.RootID),
 		Path: req.Path, Base: req.Base, SessionID: sessionID, Turn: turn,
 	})
 	switch {

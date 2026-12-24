@@ -83,6 +83,7 @@ var sourceRecipes = map[string]successRecipe{
 	"listProjectSourceVersions":          {prepare: sourceVersionsInputs},
 	"restoreProjectSourceVersion":        {prepare: sourceRestoreVersionInputs},
 	"getProjectSourceComparison":         {prepare: sourceComparisonInputs},
+	"restoreProjectSourceComparison":     {prepare: sourceRestoreComparisonInputs},
 	"digestSourceComparisons":            {prepare: sourceDigestInputs},
 	"listProjectSourceWalk":              {seed: sourceSeedWalk},
 	"completeProjectSourcePresentation":  {prepare: sourceCompletePresentationInputs},
@@ -1014,6 +1015,26 @@ func sourceComparisonInputs(ctx context.Context, s *conformanceSweep, _ *conform
 		return successInputs{}, err
 	}
 	return successInputs{query: map[string]string{"version_id": sourceString(versioned.versions[0], "id")}}, nil
+}
+
+func sourceRestoreComparisonInputs(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	root, err := sourceRootID(s)
+	if err != nil {
+		return successInputs{}, err
+	}
+	versioned, err := sourceVersionedFile(ctx, s)
+	if err != nil {
+		return successInputs{}, err
+	}
+	current, err := sourceDiskSHA(s, versioned.name)
+	if err != nil {
+		return successInputs{}, err
+	}
+	return successInputs{fields: map[string]any{
+		"operation_id": uuid.NewString(), "root_id": root, "path": versioned.name,
+		"comparison": map[string]any{"kind": "version", "version_id": sourceString(versioned.versions[0], "id")},
+		"base":       map[string]any{"state": "content", "sha256": current},
+	}}, nil
 }
 
 // sourceDigestInputs measures a recorded version; current sides are measured

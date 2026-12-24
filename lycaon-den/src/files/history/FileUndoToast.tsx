@@ -1,6 +1,6 @@
 import { Show, createEffect, createSignal, untrack } from "solid-js";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
-import type { FileUndo } from "../commands/file-mutations.ts";
+import type { FileVersionTarget } from "../commands/file-mutations.ts";
 import {
   dismissFileUndoToast,
   getFileUndoToast,
@@ -9,7 +9,7 @@ import {
 
 type Props = {
   projectId: string;
-  onUndo: (undo: FileUndo[]) => void;
+  onUndo: (undo: FileVersionTarget) => void;
 };
 
 export function FileUndoToast(props: Props) {

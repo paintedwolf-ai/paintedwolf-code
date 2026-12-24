@@ -3,6 +3,8 @@ import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeFileChanged } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceCommitRestoreResponse,
+  SourceComparisonRestoreResponse,
+  SourceComparisonSelector,
   SourceEncoding,
   SourceTip,
   SourceVersionRestoreResponse,
@@ -10,6 +12,7 @@ import type {
 import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import { fileBasename } from "../review/review-model.ts";
 
+/** A retained state of a file, and the state it replaces. */
 export type FileVersionTarget = {
   versionId: string;
   fileId: string;
@@ -18,35 +21,13 @@ export type FileVersionTarget = {
   base: SourceTip;
 };
 
-export type FileUndo =
-  | ({ kind: "version" } & FileVersionTarget)
-  | {
-      kind: "put";
-      rootId: string;
-      path: string;
-      content: string;
-      encoding: SourceEncoding;
-      baseSha256: string;
-    }
-  | {
-      kind: "create";
-      rootId: string;
-      path: string;
-      content: string;
-      encoding: SourceEncoding;
-    }
-  | {
-      kind: "delete";
-      rootId: string;
-      path: string;
-    };
-
 type FileMutationFailure =
   | { ok: false; conflict: true }
   | { ok: false; conflict: false; error: string };
 
+/** A restored file and the version that undoes the restore. */
 export type FileMutationOutcome =
-  | { ok: true; undo?: FileUndo; label: string }
+  | { ok: true; undo: FileVersionTarget; label: string }
   | FileMutationFailure;
 
 type FilePutResult =
@@ -84,54 +65,6 @@ export async function writeFileContent(
   }
 }
 
-export type FileBatchReport = {
-  ok: number;
-  skipped: Array<{ path: string; reason: string }>;
-  undos: FileUndo[];
-};
-
-export type FilePut = {
-  rootId: string;
-  path: string;
-  content: string;
-  encoding: SourceEncoding;
-  baseSha256: string;
-  undoContent: string;
-};
-
-export async function applyFilePutBatch(
-  client: LycaonClient,
-  projectId: string,
-  members: FilePut[],
-  onProgress?: (done: number, total: number) => void,
-  sessionId?: string,
-): Promise<FileBatchReport> {
-  const report: FileBatchReport = { ok: 0, skipped: [], undos: [] };
-  const total = members.length;
-  let done = 0;
-  for (const m of members) {
-    const res = await writeFileContent(client, projectId, m, sessionId);
-    done++;
-    onProgress?.(done, total);
-    if (res.ok) {
-      report.ok++;
-      report.undos.push({
-        kind: "put",
-        rootId: m.rootId,
-        path: m.path,
-        content: m.undoContent,
-        encoding: m.encoding,
-        baseSha256: res.sha256,
-      });
-    } else if (res.conflict) {
-      report.skipped.push({ path: m.path, reason: "changed since" });
-    } else {
-      report.skipped.push({ path: m.path, reason: res.error });
-    }
-  }
-  return report;
-}
-
 export function fileMutationError(
   err: unknown,
   fallback: string,
@@ -144,33 +77,50 @@ export function fileMutationError(
   };
 }
 
-type FileVersionRestoreResult =
-  | { ok: true; response: SourceVersionRestoreResponse }
-  | FileMutationFailure;
+async function restored(
+  request: Promise<SourceVersionRestoreResponse | SourceCommitRestoreResponse | SourceComparisonRestoreResponse>,
+  label: (name: string) => string,
+  fallback: string,
+): Promise<FileMutationOutcome> {
+  try {
+    const response = await request;
+    return {
+      ok: true,
+      undo: {
+        versionId: response.previous_version_id,
+        fileId: response.file_id,
+        rootId: response.root_id,
+        path: response.path,
+        base: response.state === SOURCE_TIP_STATE.CONTENT
+          ? { state: "content", sha256: response.sha256 }
+          : { state: "absent" },
+      },
+      label: label(fileBasename(response.path)),
+    };
+  } catch (err) {
+    return fileMutationError(err, fallback);
+  }
+}
 
-export async function restoreFileVersion(
+export function restoreFileVersion(
   client: LycaonClient,
   projectId: string,
   target: FileVersionTarget,
   sessionId?: string,
-): Promise<FileVersionRestoreResult> {
-  try {
-    const response = await client.restoreProjectSourceVersion(
-      projectId,
-      target.versionId,
-      {
-        operation_id: crypto.randomUUID(),
-        file_id: target.fileId,
-        root_id: target.rootId,
-        path: target.path,
-        base: target.base,
-      },
-      sessionId,
-    );
-    return { ok: true, response };
-  } catch (err) {
-    return fileMutationError(err, "Could not restore this version.");
-  }
+  label = (name: string) => `Restored ${name}`,
+): Promise<FileMutationOutcome> {
+  return restored(client.restoreProjectSourceVersion(
+    projectId,
+    target.versionId,
+    {
+      operation_id: crypto.randomUUID(),
+      file_id: target.fileId,
+      root_id: target.rootId,
+      path: target.path,
+      base: target.base,
+    },
+    sessionId,
+  ), label, "Could not restore this version.");
 }
 
 export type CommitRestoreTarget = {
@@ -183,261 +133,53 @@ export type CommitRestoreTarget = {
   base: SourceTip;
 };
 
-export type CommitRestoreResult =
-  | { ok: true; response: SourceCommitRestoreResponse }
-  | FileMutationFailure;
-
 /** Restores the file's bytes as one commit holds them, from the repository
  * object store, verified by the host before anything is written. */
-export async function restoreCommitState(
+export function restoreCommitState(
   client: LycaonClient,
   projectId: string,
   target: CommitRestoreTarget,
   sessionId?: string,
-): Promise<CommitRestoreResult> {
-  try {
-    const response = await client.restoreProjectSourceCommitState(
-      projectId,
-      target.commit,
-      {
-        operation_id: crypto.randomUUID(),
-        file_id: target.fileId,
-        root_id: target.rootId,
-        path: target.path,
-        source_path: target.sourcePath,
-        blob_oid: target.blobOid,
-        base: target.base,
-      },
-      sessionId,
-    );
-    return { ok: true, response };
-  } catch (err) {
-    return fileMutationError(err, "Could not restore this commit's bytes.");
-  }
+): Promise<FileMutationOutcome> {
+  return restored(client.restoreProjectSourceCommitState(
+    projectId,
+    target.commit,
+    {
+      operation_id: crypto.randomUUID(),
+      file_id: target.fileId,
+      root_id: target.rootId,
+      path: target.path,
+      source_path: target.sourcePath,
+      blob_oid: target.blobOid,
+      base: target.base,
+    },
+    sessionId,
+  ), (name) => `Restored ${name} from commit ${target.commit.slice(0, 7)}`, "Could not restore this commit's bytes.");
 }
 
-async function applyCreate(
+export type ComparisonRestoreTarget = {
+  comparison: SourceComparisonSelector;
+  rootId: string;
+  path: string;
+  base: SourceTip;
+};
+
+/** Makes the start of a comparison the working file; the host reads its bytes. */
+export function restoreComparisonStart(
   client: LycaonClient,
   projectId: string,
-  member: Extract<FileUndo, { kind: "create" }>,
+  target: ComparisonRestoreTarget,
   sessionId?: string,
-  label?: string,
 ): Promise<FileMutationOutcome> {
-  const name = fileBasename(member.path);
-  try {
-    await client.createProjectSourceEntry(
-      projectId,
-      {
-        operation_id: crypto.randomUUID(),
-        path: member.path,
-        kind: "file",
-        root_id: member.rootId || undefined,
-      },
-      sessionId,
-    );
-  } catch (err) {
-    return fileMutationError(err, "Could not recreate the file.");
-  }
-  let live;
-  try {
-    live = await client.getProjectSource(projectId, member.path, {
-      rootId: member.rootId || undefined,
-      sessionId,
-    });
-  } catch (err) {
-    await deleteQuietly(client, projectId, member, sessionId);
-    return fileMutationError(err, "Could not read the recreated file.");
-  }
-  const baseSha = live.sha256?.trim() || "";
-  const encoding = live.encoding ?? member.encoding;
-  if (!baseSha) {
-    await deleteQuietly(client, projectId, member, sessionId);
-    return { ok: false, conflict: false, error: "Could not write the recreated file." };
-  }
-  const put = await writeFileContent(
-    client,
+  return restored(client.restoreProjectSourceComparison(
     projectId,
     {
-      rootId: member.rootId,
-      path: member.path,
-      content: member.content,
-      encoding,
-      baseSha256: baseSha,
+      operation_id: crypto.randomUUID(),
+      root_id: target.rootId,
+      path: target.path,
+      comparison: target.comparison,
+      base: target.base,
     },
     sessionId,
-  );
-  if (!put.ok) {
-    await deleteQuietly(client, projectId, member, sessionId);
-    return put;
-  }
-  return {
-    ok: true,
-    undo: { kind: "delete", rootId: member.rootId, path: member.path },
-    label: label ?? `Created ${name}`,
-  };
-}
-
-async function deleteQuietly(
-  client: LycaonClient,
-  projectId: string,
-  member: { rootId: string; path: string },
-  sessionId?: string,
-): Promise<void> {
-  try {
-    await client.deleteProjectSource(projectId, member.path, {
-      operationId: crypto.randomUUID(),
-      rootId: member.rootId || undefined,
-      sessionId,
-    });
-  } catch {
-    // Rollback may fail after the create succeeds.
-  }
-}
-
-async function applyDelete(
-  client: LycaonClient,
-  projectId: string,
-  member: Extract<FileUndo, { kind: "delete" }>,
-  undoCreate: Extract<FileUndo, { kind: "create" }> | null,
-  sessionId?: string,
-  label?: string,
-): Promise<FileMutationOutcome> {
-  const name = fileBasename(member.path);
-  let nextUndo = undoCreate;
-  if (!nextUndo) {
-    try {
-      const live = await client.getProjectSource(projectId, member.path, {
-        rootId: member.rootId || undefined,
-        sessionId,
-      });
-      if (!live.encoding) {
-        return { ok: false, conflict: false, error: "Could not determine the file encoding." };
-      }
-      nextUndo = {
-        kind: "create",
-        rootId: member.rootId,
-        path: member.path,
-        content: live.content ?? "",
-        encoding: live.encoding,
-      };
-    } catch (err) {
-      return fileMutationError(err, "Could not read the file.");
-    }
-  }
-  try {
-    await client.deleteProjectSource(projectId, member.path, {
-      operationId: crypto.randomUUID(),
-      rootId: member.rootId || undefined,
-      sessionId,
-    });
-  } catch (err) {
-    return fileMutationError(err, "Could not delete the file.");
-  }
-  return {
-    ok: true,
-    undo: nextUndo,
-    label: label ?? `Deleted ${name}`,
-  };
-}
-
-async function applyPut(
-  client: LycaonClient,
-  projectId: string,
-  member: Extract<FileUndo, { kind: "put" }>,
-  undoContent: string,
-  label: string,
-  sessionId?: string,
-): Promise<FileMutationOutcome> {
-  const put = await writeFileContent(client, projectId, member, sessionId);
-  if (!put.ok) return put;
-  return {
-    ok: true,
-    undo: {
-      kind: "put",
-      rootId: member.rootId,
-      path: member.path,
-      content: undoContent,
-      encoding: member.encoding,
-      baseSha256: put.sha256,
-    },
-    label,
-  };
-}
-
-export async function applyFileUndos(
-  client: LycaonClient,
-  projectId: string,
-  members: readonly FileUndo[],
-  sessionId?: string,
-): Promise<FileMutationOutcome> {
-  if (members.length === 0) {
-    return { ok: false, conflict: false, error: "Nothing to undo." };
-  }
-  let last: FileMutationOutcome | null = null;
-  for (const member of members) {
-    last = await applyFileUndo(client, projectId, member, sessionId);
-    if (!last.ok) return last;
-  }
-  return last!;
-}
-
-export async function applyFileUndo(
-  client: LycaonClient,
-  projectId: string,
-  member: FileUndo,
-  sessionId?: string,
-  opts?: {
-    undoCreate?: Extract<FileUndo, { kind: "create" }>;
-    undoContent?: string;
-    label?: string;
-  },
-): Promise<FileMutationOutcome> {
-  const name = fileBasename(member.path);
-  if (member.kind === "version") {
-    const restored = await restoreFileVersion(
-      client,
-      projectId,
-      member,
-      sessionId,
-    );
-    if (!restored.ok) return restored;
-    const response = restored.response;
-    return {
-      ok: true,
-      undo: response.previous_version_id
-        ? {
-            kind: "version",
-            versionId: response.previous_version_id,
-            fileId: response.file_id,
-            rootId: response.root_id,
-            path: response.path,
-            base: response.state === SOURCE_TIP_STATE.CONTENT
-              ? { state: "content", sha256: response.sha256 }
-              : { state: "absent" },
-          }
-        : member,
-      label: `Restored ${name}`,
-    };
-  }
-  if (member.kind === "create") {
-    return applyCreate(client, projectId, member, sessionId, opts?.label);
-  }
-  if (member.kind === "delete") {
-    return applyDelete(
-      client,
-      projectId,
-      member,
-      opts?.undoCreate ?? null,
-      sessionId,
-      opts?.label,
-    );
-  }
-  return applyPut(
-    client,
-    projectId,
-    member,
-    opts?.undoContent ?? member.content,
-    opts?.label ?? `Updated ${name}`,
-    sessionId,
-  );
+  ), (name) => `Reverted ${name}`, "Could not revert the file.");
 }

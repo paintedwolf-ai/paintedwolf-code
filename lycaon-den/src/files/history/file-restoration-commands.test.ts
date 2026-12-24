@@ -2,6 +2,7 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LycaonClient } from "../../api/client.ts";
 import { applyEditorScopeDiff, scopeDiffExtension } from "../../components/source/diff/scope-diff.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { memoryDocumentOutbox } from "../../test/memory-document-outbox.ts";
@@ -12,32 +13,9 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { loadedBuffer, resetProjectFilesViewTest } from "../components/project-files-view-test-harness.ts";
 import { createFileRestoration } from "./file-restoration-commands.ts";
 import { getFileUndoToast } from "./file-undo-toast.ts";
-import { restoreRetainedVersion } from "./file-version-restore.ts";
-import type { FileVersionHistory, FileVersionView } from "./file-version.ts";
-
-vi.mock("./file-version-restore.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./file-version-restore.ts")>();
-  return {
-    ...actual,
-    restoreRetainedVersion: vi.fn(actual.restoreRetainedVersion),
-  };
-});
-
-function versionFixture(): FileVersionView {
-  return {
-    versionId: "version-old",
-    fileId: "file-main",
-    rootId: "r1",
-    path: "src/main.ts",
-    op: "write",
-    ts: "2026-08-23T10:00:00Z",
-    beforeAvailability: "available",
-    sha256: "older-sha",
-    sizeBytes: 6,
-    availability: "available",
-    source: { kind: "text", before: "oldest\n", after: "older\n" },
-  };
-}
+import { resetFilesStagePaneForTests, setSidebarScope } from "../review/review-pane.ts";
+import { resetScopeResolutionForTests, resolveScope } from "../tree/scope-resolution.ts";
+import type { FileVersionHistory } from "./file-version.ts";
 
 function readyHistory(sha256: string | null): FileVersionHistory {
   return {
@@ -55,66 +33,72 @@ function readyHistory(sha256: string | null): FileVersionHistory {
   };
 }
 
-describe("createFileRestoration undo toast handling", () => {
+describe("reverting a file", () => {
   beforeEach(resetProjectFilesViewTest);
+  afterEach(() => {
+    resetScopeResolutionForTests();
+    resetFilesStagePaneForTests();
+  });
 
-  it("shows an undo toast when version restore returns undo and skips it when undo is omitted", async () => {
-    const bufferWithEncoding = { ...loadedBuffer(), fileId: "file-main", encoding: "utf-8" as const };
-    const restoreWithVersion = vi.fn().mockResolvedValue({
-      version_id: "version-old",
-      previous_version_id: "version-prev",
-      file_id: bufferWithEncoding.fileId,
-      root_id: bufferWithEncoding.rootId,
-      path: bufferWithEncoding.path,
-      state: "content",
-      sha256: "older-sha",
-      changed: true,
-    });
-    const setRestoringVersion = vi.fn();
+  function commands(projectId: string, client: LycaonClient) {
     const setSaveError = vi.fn();
-    const returnToCurrent = vi.fn();
-    const reloadBuffer = vi.fn();
-    const refreshScopeMarks = vi.fn(async () => undefined);
-
-    const commandsWithUndo = createFileRestoration({
-      projectId: () => "project-with-undo",
-      client: () => stubClient({ restoreProjectSourceVersion: restoreWithVersion }),
+    return { setSaveError, ...createFileRestoration({
+      projectId: () => projectId,
+      client: () => client,
       sourceSessionId: () => undefined,
-      activeBuffer: () => bufferWithEncoding,
-      versionHistoryForBuffer: () => readyHistory(bufferWithEncoding.baseSha256),
+      activeBuffer: () => loadedBuffer(),
+      versionHistoryForBuffer: () => readyHistory(null),
       restoringVersion: () => false,
-      setRestoringVersion,
+      setRestoringVersion: vi.fn(),
       setSaveError,
-      returnToCurrent,
-      reloadBuffer,
-      refreshScopeMarks,
-    });
-    await commandsWithUndo.runSelectedVersionRestore(bufferWithEncoding, versionFixture());
-    expect(getFileUndoToast("project-with-undo")?.undo).toHaveLength(1);
+      returnToCurrent: vi.fn(),
+      reloadBuffer: vi.fn(),
+      refreshScopeMarks: vi.fn(async () => undefined),
+    }) };
+  }
 
-    vi.mocked(restoreRetainedVersion).mockResolvedValueOnce({
-      ok: true,
-      label: "Restored main.ts from version history",
-    });
-    const commandsWithoutUndo = createFileRestoration({
-      projectId: () => "project-no-undo",
-      client: () => stubClient(),
-      sourceSessionId: () => undefined,
-      activeBuffer: () => bufferWithEncoding,
-      versionHistoryForBuffer: () => readyHistory(bufferWithEncoding.baseSha256),
-      restoringVersion: () => false,
-      setRestoringVersion,
-      setSaveError,
-      returnToCurrent,
-      reloadBuffer,
-      refreshScopeMarks,
-    });
-    await commandsWithoutUndo.runSelectedVersionRestore(bufferWithEncoding, versionFixture());
-    expect(getFileUndoToast("project-no-undo")).toBeNull();
-    expect(setSaveError).toHaveBeenCalledWith(null);
-    expect(setSaveError).not.toHaveBeenCalledWith(expect.any(String));
-    expect(returnToCurrent).toHaveBeenCalledWith(bufferWithEncoding.key);
-    expect(reloadBuffer).toHaveBeenCalledWith(bufferWithEncoding.key);
+  it("offers the replaced version as undo, and undoes through it", async () => {
+    const response = { file_id: "file-main", root_id: "r1", path: "src/main.ts", state: "content", changed: true };
+    const restoreProjectSourceVersion = vi.fn()
+      .mockResolvedValueOnce({ ...response, version_id: "version-old", previous_version_id: "version-replaced", sha256: "older-sha" })
+      .mockResolvedValueOnce({ ...response, version_id: "version-replaced", previous_version_id: "version-old", sha256: "seen-sha" });
+    const buffer = { ...loadedBuffer(), fileId: "file-main" };
+    const run = commands("project-with-undo", stubClient({ restoreProjectSourceVersion }));
+    await run.runDeletedFileRestore({ ...buffer, baseSha256: "seen-sha" }, "version-old");
+    const undo = getFileUndoToast("project-with-undo")?.undo;
+    if (!undo) throw new Error("the restore offered no undo");
+    await run.runFileUndo(undo);
+    expect(restoreProjectSourceVersion).toHaveBeenLastCalledWith("project-with-undo", "version-replaced",
+      expect.objectContaining({ base: { state: "content", sha256: "older-sha" } }), undefined);
+  });
+
+  it("restores the start of the shown comparison over the shown state", async () => {
+    const project = "project-with-change";
+    setSidebarScope(project, { kind: "commit" });
+    await resolveScope(project, stubClient({
+      listProjectSourceWalk: async () => ({
+        files: [{
+          file_id: "file-main", root_id: "r1", path: "src/main.ts", effects: [], head_match: "differs",
+          changed_since_presented: false, unpresented_agent_effects: 0,
+          tip: { state: "content", sha256: "seen-sha" }, commit: { op: "write", head: "head-1", status: " M", availability: "available", history_truncated: false },
+        }],
+        baseline: "commit", git_changes: [], commands: [], turns: [], commit_available: true,
+      }),
+      listProjectSourceSeen: async () => ({ files: [] }),
+    }), null);
+    const restoreProjectSourceComparison = vi.fn(async () => ({
+      previous_version_id: "version-replaced", file_id: "file-main", root_id: "r1", path: "src/main.ts",
+      state: "content", sha256: "head-sha", changed: true,
+    }));
+    const run = commands(project, stubClient({ restoreProjectSourceComparison }));
+    await run.runFileRevert("r1", "src/main.ts");
+    expect(run.setSaveError).not.toHaveBeenCalled();
+    expect(restoreProjectSourceComparison).toHaveBeenCalledWith(project, expect.objectContaining({
+      root_id: "r1", path: "src/main.ts",
+      comparison: expect.objectContaining({ kind: "commit", root_id: "r1", path: "src/main.ts", expected_head: "head-1" }),
+      base: { state: "content", sha256: "seen-sha" },
+    }), undefined);
+    expect(getFileUndoToast(project)?.undo.versionId).toBe("version-replaced");
   });
 });
 

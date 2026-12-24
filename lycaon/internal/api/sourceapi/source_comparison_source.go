@@ -25,39 +25,38 @@ func (s *Comparisons) loadComparisonSource(ctx context.Context, p *project.Proje
 	if source.Chat != nil {
 		return s.loadChatComparison(ctx, p.ID, sessionID, *source.Chat)
 	}
-	if source.GitRange != nil {
-		diff, err := s.Review.loadGitRangeComparison(ctx, p, *source.GitRange)
-		if err != nil {
-			return wire.SourceComparison{}, err
-		}
-		return mapUnscreenedSourceComparison(diff), nil
-	}
-	var diff sourceledger.Comparison
-	var err error
-	switch {
-	case source.Effect != nil:
-		diff, err = s.SourceLedger.Comparisons.CompareEffect(ctx, p.ID, source.Effect.EffectID)
-	case source.Version != nil:
-		diff, err = s.SourceLedger.Comparisons.CompareVersions(ctx, p.ID, source.Version.VersionID)
-	case source.Scope != nil:
-		diff, err = s.loadScopeComparison(ctx, p, *source.Scope)
-	case source.Turn != nil:
-		diff, err = s.loadTurnComparison(ctx, p, *source.Turn)
-	case source.Reviewed != nil:
-		diff, err = s.loadReviewedComparison(ctx, p, *source.Reviewed)
-	case source.Commit != nil:
-		diff, err = s.loadCommitComparison(ctx, p, *source.Commit, trees)
-	case source.Blob != nil:
-		diff, err = s.loadBlobComparison(ctx, p, *source.Blob)
-	case source.GitChange != nil:
-		diff, err = s.loadGitChangeComparison(ctx, p, *source.GitChange)
-	default:
-		return wire.SourceComparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A retained comparison requires an active source view."}
-	}
+	diff, err := s.loadFileComparison(ctx, p, source, trees)
 	if err != nil {
 		return wire.SourceComparison{}, err
 	}
 	return mapUnscreenedSourceComparison(diff), nil
+}
+
+// loadFileComparison resolves the selectors whose endpoints are recorded or
+// committed states of one file.
+func (s *Comparisons) loadFileComparison(ctx context.Context, p *project.Project, source wire.SourceComparisonSelector, trees *commitTrees) (sourceledger.Comparison, error) {
+	switch {
+	case source.Effect != nil:
+		return s.SourceLedger.Comparisons.CompareEffect(ctx, p.ID, source.Effect.EffectID)
+	case source.Version != nil:
+		return s.SourceLedger.Comparisons.CompareVersions(ctx, p.ID, source.Version.VersionID)
+	case source.Scope != nil:
+		return s.loadScopeComparison(ctx, p, *source.Scope)
+	case source.Turn != nil:
+		return s.loadTurnComparison(ctx, p, *source.Turn)
+	case source.Reviewed != nil:
+		return s.loadReviewedComparison(ctx, p, *source.Reviewed)
+	case source.Commit != nil:
+		return s.loadCommitComparison(ctx, p, *source.Commit, trees)
+	case source.Blob != nil:
+		return s.loadBlobComparison(ctx, p, *source.Blob)
+	case source.GitChange != nil:
+		return s.loadGitChangeComparison(ctx, p, *source.GitChange)
+	case source.GitRange != nil:
+		return s.Review.loadGitRangeComparison(ctx, p, *source.GitRange)
+	default:
+		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A retained comparison requires an active source view."}
+	}
 }
 
 func loadTextComparison(source wire.TextComparisonSource) (wire.SourceComparison, error) {
