@@ -10,29 +10,17 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// FactScope selects projections before any navigation walk or embedded parse.
-type FactScope uint8
-
-const (
-	DefinitionFacts FactScope = iota
-	NavigationFacts
-)
-
 // TreeFacts owns its output. A grammar with no registered query has
 // HasTagger=false, distinct from a successful query with zero matches.
 type TreeFacts struct {
 	HasTagger   bool
 	Tags        []gotreesitter.Tag
 	Definitions []DefinitionSpan
-	Calls       []CallReference
-	Units       []StructuralUnit
-	Callables   []CallableFact
 }
 
 // AnalyzeTree borrows a live, exclusively held tree for the duration of the
-// call. Its owner must release it. No host parse is performed. NavigationFacts
-// may parse embedded scripts and styles. Errors never return partial facts.
-func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitter.Tree, scope FactScope) (facts TreeFacts, err error) {
+// call. Its owner must release it. Errors never return partial facts.
+func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitter.Tree) (facts TreeFacts, err error) {
 	size := 0
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -46,9 +34,6 @@ func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitt
 	if failure := tsparse.CancellationFailure(ctx, entry.Name, size); failure != nil {
 		return TreeFacts{}, failure
 	}
-	if scope != DefinitionFacts && scope != NavigationFacts {
-		return TreeFacts{}, errors.New("repomap: unknown fact scope")
-	}
 	slot := defaultTaggerCache.slot(entry)
 	if tree.Language() != slot.language {
 		return TreeFacts{}, errors.New("repomap: incompatible grammar")
@@ -59,7 +44,7 @@ func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitt
 	if slot.noTagger {
 		return TreeFacts{}, nil
 	}
-	facts, failure := slot.extract(ctx, entry.Name, tree, scope)
+	facts, failure := slot.extract(ctx, entry.Name, tree)
 	if failure != nil {
 		return TreeFacts{}, failure
 	}
@@ -78,31 +63,8 @@ func (s *taggerSlot) failure(name string, size int) *tsparse.Failure {
 	return &tsparse.Failure{Reason: "tagger_configuration", Language: name, SourceBytes: size, Cause: s.err, Detail: s.err.Error()}
 }
 
-func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree, scope FactScope) (TreeFacts, *tsparse.Failure) {
-	src := tree.Source()
+func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree) (TreeFacts, *tsparse.Failure) {
 	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(s.query, tree)}
 	facts.Definitions = definitionSpans(facts.Tags)
-	if scope == NavigationFacts {
-		return facts.navigation(ctx, name, tree, nil)
-	}
-	return facts, tsparse.CancellationFailure(ctx, name, len(src))
-}
-
-func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotreesitter.Tree, region RegionVisitor) (TreeFacts, *tsparse.Failure) {
-	src := tree.Source()
-	if ctx.Err() == nil {
-		lang := tree.Language()
-		facts.Calls = callReferences(name, lang, tree, src, facts.Tags, facts.Definitions)
-		var embedded embeddedAnalysis
-		facts.Units, embedded = extractStructuralUnits(ctx, name, lang, tree, src, facts.Definitions, region)
-		if embedded.failure != nil {
-			return TreeFacts{}, embedded.failure
-		}
-		if ctx.Err() == nil {
-			facts.Callables = extractCallableFacts(name, lang, tree, src, facts.Definitions)
-			facts.Calls = append(facts.Calls, embedded.calls...)
-			facts.Callables = append(facts.Callables, embedded.callables...)
-		}
-	}
-	return facts, tsparse.CancellationFailure(ctx, name, len(src))
+	return facts, tsparse.CancellationFailure(ctx, name, len(tree.Source()))
 }

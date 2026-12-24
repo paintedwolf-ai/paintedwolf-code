@@ -40,6 +40,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -185,7 +186,10 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *databaseFixture, hom
 			t.Fatalf("%s: %+v", probe.script, outcome)
 		}
 	}
-	exerciseDatabaseRecovery(t, ctx, f)
+	// Recovery follows the shipped text through the active catalog and
+	// through one named by the caller.
+	t.Run("recovery/active", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, nil) })
+	t.Run("recovery/named", func(t *testing.T) { runDatabaseRecovery(t, ctx, f, extpackstest.StockCatalog(t)) })
 	// Scope identity separates saved investigations. Confirm token binding
 	// in this empty view before staging the independent write journey.
 	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "{self}/**", "{job}/**", "source.go"}}
@@ -272,7 +276,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		return nil, prompts.DatabaseClaim{}, ""
 	}
 	if route == "ask" {
-		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, reader, claim.Operand) })
+		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, engine, claim.Operand) })
 	}
 	var example string
 	for i, segment := range strings.Split(rendered, "`") {
@@ -392,6 +396,15 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 			t.Fatalf("cross-root facts: %+v", joined)
 		}
 		t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", primary.RootID(), other.RootID(), joined.Stdout)
+		// The peer spells one definition like the callee here. The call still
+		// leads only to the definition it resolved to.
+		namesake := filepath.Join(peer, "namesake.go")
+		testutil.FailErr(t, "peer namesake", os.WriteFile(namesake, []byte("package peer\nfunc Callee() {}\n"), 0600))
+		leads := callComposedProgram(t, f, `sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.name=c.callee), (SELECT count(*) FROM calls c JOIN main.definitions d ON d.id=c.callee_id), (SELECT count(*) FROM calls c JOIN peer.definitions d ON d.id=c.callee_id)"`)
+		if leads.Status != 0 || leads.Stdout != "1|1|0\n" {
+			t.Fatalf("calls across equal spellings: %+v", leads)
+		}
+		testutil.FailErr(t, "remove namesake", os.Remove(namesake))
 		raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'select sum(i) from saved'")
 		testutil.FailErr(t, "query saved data", err)
 		var read command.ProgramOutcome

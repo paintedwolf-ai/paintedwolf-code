@@ -18,7 +18,7 @@ import (
 const (
 	sessionCeiling = 32 << 20
 	howlBytes      = 4 << 20
-	mainCacheBytes = 2 << 20 // PRAGMA cache_size=-2048
+	mainCacheBytes = 2 << 20
 	tempHeadroom   = 1 << 20
 	tempBytes      = sessionCeiling - howlBytes - mainCacheBytes - deliveryBytes
 	sessionBytes   = howlBytes + mainCacheBytes + tempHeadroom + deliveryBytes

@@ -39,8 +39,8 @@ def unused(): return 99
 		if got := c.query(t, downstream, 3); got != "5|12\n6|13\n7|17\n" {
 			t.Fatalf("wrong downstream consumers: %q", got)
 		}
-		if c.p.ParseCount() != 1 {
-			t.Fatalf("traversals parsed %d times", c.p.ParseCount())
+		if c.parses.Load() != 1 {
+			t.Fatalf("traversals parsed %d times", c.parses.Load())
 		}
 	}
 }

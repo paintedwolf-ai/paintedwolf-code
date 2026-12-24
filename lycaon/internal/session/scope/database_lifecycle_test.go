@@ -111,6 +111,7 @@ type databaseAuthorityStore struct {
 	root      api.Session
 	authority store.RootAuthority
 	err       error
+	jobErr    error
 }
 
 func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session, error) {
@@ -122,8 +123,8 @@ func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session
 func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
 	return s.authority, s.err
 }
-func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, error) {
-	return "job", 1, api.WorkerStatusRunning, nil
+func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
+	return "job", 1, api.WorkerStatusRunning, s.jobErr
 }
 
 func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
@@ -135,7 +136,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		t.Helper()
 		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
 		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
-		got, err := service.databaseAssignment(t.Context(), &worker)
+		got, err := service.databaseAssignment(t.Context(), &worker, "")
 		if err != nil || got.owner != source.root.ID || got.mode != source.root.Mode {
 			t.Fatalf("lost verified owner %+v", got)
 		}
@@ -166,8 +167,15 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		change(&invalid)
 		s := New(&invalid)
 		s.BindDatabaseWorkers(&invalid)
-		if _, err := s.databaseAssignment(t.Context(), &worker); err == nil {
+		if _, err := s.databaseAssignment(t.Context(), &worker, ""); err == nil {
 			t.Fatal("inconsistent or unavailable root admitted")
 		}
+	}
+	unread := *source
+	unread.jobErr = errors.New("worker store busy")
+	s := New(&unread)
+	s.BindDatabaseWorkers(&unread)
+	if _, err := s.databaseAssignment(t.Context(), &worker); !errors.Is(err, unread.jobErr) {
+		t.Fatal("unread assignment reported as missing", err)
 	}
 }

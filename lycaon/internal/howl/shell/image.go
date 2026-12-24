@@ -19,7 +19,7 @@ const ImageBytes = 8 << 20
 
 func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(context.Context, *sql.Conn) error) (err error) {
 	if len(b) > ImageBytes {
-		return errors.New("transfer quota")
+		return ErrQuota
 	}
 	d := sqlite.NewPrivateDriver()
 	defer d.ReleasePrivateModules()
@@ -54,7 +54,7 @@ func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(contex
 
 func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image []byte, canonical string, deps proof, err error) {
 	if s.policy.Reserved(name) {
-		return nil, "", nil, errors.New("protected table")
+		return nil, "", nil, fail(Unsupported, "protected table")
 	}
 	deps, err = s.objects(ctx, "main", name)
 	if err != nil {
@@ -63,7 +63,9 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image 
 	if err := s.authorize(ctx, deps); err != nil {
 		return nil, "", nil, err
 	}
-	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); err != nil {
+	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil, classify(UnknownObject, err)
+	} else if err != nil {
 		return nil, "", nil, err
 	}
 	err = s.withImage(ctx, nil, func(ctx context.Context, c *sql.Conn) error {
@@ -77,7 +79,7 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image 
 				return err
 			}
 			if len(image) == 0 || len(image) > ImageBytes {
-				return errors.New("transfer quota")
+				return ErrQuota
 			}
 			return nil
 		})
@@ -280,7 +282,7 @@ func createTable(ctx context.Context, to *sql.Conn, name string, policy admit.Po
 		}
 	}
 	if table == nil {
-		return nil, errors.New("missing portable table")
+		return nil, fail(UnknownObject, "missing portable table")
 	}
 	return table, nil
 }
@@ -291,7 +293,7 @@ func independentLayout(ctx context.Context, from *sql.Conn, name string) ([]decl
 		return nil, err
 	}
 	if external {
-		return nil, errors.New("cross-table constraints require a grouped transfer")
+		return nil, fail(Unsupported, "cross-table constraints require a grouped transfer")
 	}
 	return declarations(ctx, from, name)
 }

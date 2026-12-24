@@ -170,7 +170,7 @@ func (unboundWorkerTasks) List(context.Context, string, ...api.WorkerStatus) ([]
 	return nil, nil
 }
 
-func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, error) {
+func (unboundWorkerTasks) DatabaseAssignment(context.Context, string, string, string, string) (string, int64, api.WorkerStatus, error) {
 	return "", 0, "", howlworkspace.ErrUnavailable
 }
 

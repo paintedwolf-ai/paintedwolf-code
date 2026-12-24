@@ -18,6 +18,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// watcherReport is a delivered event whose changes all came from the watcher.
+func watcherReport(root string, paths ...string) repochange.Event {
+	event := repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged}
+	for _, path := range paths {
+		event.Changes = append(event.Changes, repochange.WorktreeChange{Path: path, Source: repochange.SourceWatcher})
+	}
+	return event
+}
+
 func TestProjectWatchOverflowPublishesOneInvalidation(t *testing.T) {
 	cap := &capturePub{}
 	t.Cleanup(Bind(cap))
@@ -135,6 +144,39 @@ func TestProjectWatchIgnoresHostMutationEvent(t *testing.T) {
 	}
 }
 
+// An outside edit can share a burst with a host write, in either order.
+func TestProjectWatchPublishesOutsideEditBesideHostWrite(t *testing.T) {
+	const outside, host = "outside.go", "host.go"
+	for _, order := range [][]string{{outside, host}, {host, outside}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			cap := &capturePub{}
+			t.Cleanup(Bind(cap))
+			root := t.TempDir()
+			w := &projectWatch{callbacks: &workscope.Group{}, projectID: "project-mixed-burst", roots: []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}}}
+			w.changes = newChangeConverger(time.Hour, time.Hour, w.flushExternalChanges)
+			t.Cleanup(repochange.RegisterObserver(w.observe))
+			// Nothing is due within the test, so both reports share one burst.
+			deliverBurst := repochange.UseDebounce(t.Context(), time.Hour)
+			for _, name := range order {
+				path := filepath.Join(root, name)
+				testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte("package p"), 0o644))
+				source := repochange.SourceWatcher
+				if name == host {
+					NoteHostWrite(path)
+					source = repochange.SourceMutation
+				}
+				repochange.NotifyWorktreeDebounced(t.Context(), root, []string{name}, source)
+			}
+			deliverBurst()
+			w.changes.close(t.Context())
+			published := cap.events()
+			if len(published) != 1 || published[0].Path != outside {
+				t.Fatalf("published %+v, want only %s", published, outside)
+			}
+		})
+	}
+}
+
 func TestProjectWatchFiltersHostWriteAtFlush(t *testing.T) {
 	cap := &capturePub{}
 	t.Cleanup(Bind(cap))
@@ -190,10 +232,7 @@ func TestProjectWatchPublishesWatcherResyncWithoutPaths(t *testing.T) {
 	}
 	w.changes = newChangeConverger(10*time.Millisecond, 50*time.Millisecond, w.flushExternalChanges)
 	t.Cleanup(func() { w.changes.close(t.Context()) })
-	w.observe(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged,
-		Paths: []string{"."}, Source: repochange.SourceWatcher,
-	})
+	w.observe(t.Context(), watcherReport(root, "."))
 	testutil.WaitFor(t, "one batch is published", func() bool { return len(cap.batches()) == 1 })
 	batches := cap.batches()
 	if !batches[0].Resync || len(batches[0].Changes) != 0 {
@@ -226,10 +265,7 @@ func TestProjectWatchFiltersGitMetadataSegments(t *testing.T) {
 	w := &projectWatch{callbacks: &workscope.Group{}, projectID: "metadata-filter", roots: []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}}}
 	w.changes = newChangeConverger(time.Hour, time.Hour, w.flushExternalChanges)
 	t.Cleanup(func() { w.changes.close(t.Context()) })
-	w.observe(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-		Paths: []string{".git", ".git/HEAD", "nested/.git/config", ".gitignore", ".github/workflows/build.yml", "nested/.gitkeep"},
-	})
+	w.observe(t.Context(), watcherReport(root, ".git", ".git/HEAD", "nested/.git/config", ".gitignore", ".github/workflows/build.yml", "nested/.gitkeep"))
 	w.changes.close(t.Context())
 	var paths []string
 	for _, event := range cap.events() {
@@ -256,10 +292,7 @@ func TestProjectWatchSuppressesPublishedWriteEcho(t *testing.T) {
 		WorkspaceKind: api.SourceWorkspaceKindProject, Path: "host.txt", AbsPath: filepath.Join(root.Path, "host.txt"),
 		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginUser,
 	})
-	w.observe(t.Context(), repochange.Event{
-		ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-		Paths: []string{"host.txt", "external.txt"},
-	})
+	w.observe(t.Context(), watcherReport(root.Path, "host.txt", "external.txt"))
 	w.changes.close(t.Context())
 	events := cap.events()
 	if len(events) != 2 || events[0].Path != "host.txt" || events[0].Origin != api.SourceChangeOriginUser ||

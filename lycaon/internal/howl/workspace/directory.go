@@ -126,7 +126,7 @@ func (d *Directory) open(ctx context.Context) error {
 	}
 	saved := false
 	if info != nil {
-		if err := d.inTurn(func() (err error) { saved, err = savedLedger(ctx, d.dir); return err }); err != nil {
+		if err := d.inTurn(ctx, "ro", func() (err error) { saved, err = savedLedger(ctx, d.dir); return err }); err != nil {
 			return err
 		}
 	}
@@ -159,17 +159,19 @@ func (d *Directory) open(ctx context.Context) error {
 
 // Only the spelling ledger is projected in memory. Activation records always
 // come from the authoritative backing store at the time of a managed open.
-func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result error) {
-	d.turn.Lock()
-	defer d.turn.Unlock()
+func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) error {
+	mode, to, from := "rw", "durable", "main"
+	if load {
+		mode, to, from = "ro", from, to
+	}
+	return d.inTurn(ctx, mode, func() error { return d.copyNames(ctx, db, mode, to, from) })
+}
+
+func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from string) (result error) {
 	if saved, err := savedLedger(ctx, d.dir); err != nil {
 		return err
 	} else if !saved {
 		return unreadable("missing ledger")
-	}
-	mode, to, from := "rw", "durable", "main"
-	if load {
-		mode, to, from = "ro", from, to
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -324,16 +326,24 @@ func (d *Directory) releaseLocked() {
 	}
 }
 
-func (d *Directory) inTurn(use func() error) error {
+// inTurn runs one operation on the saved ledger. Operations of this engine
+// take turns, so none meets another's journal, and a write waits for a copy.
+func (d *Directory) inTurn(ctx context.Context, mode string, use func() error) error {
 	d.turn.Lock()
 	defer d.turn.Unlock()
+	if mode != "ro" {
+		free, err := claimWrite(ctx, filepath.Join(d.dir, ledgerName))
+		if err != nil {
+			return err
+		}
+		defer free()
+	}
 	return use()
 }
 
-// useLedger is the one door to the saved ledger. Operations of this engine
-// take turns, so none meets another's journal.
+// useLedger opens the saved ledger for one operation.
 func (d *Directory) useLedger(ctx context.Context, mode string, use func(*sql.DB) error) error {
-	return d.inTurn(func() (err error) {
+	return d.inTurn(ctx, mode, func() (err error) {
 		db, err := openLedger(ctx, d.dir, mode)
 		if err != nil {
 			return Unreadable(err)
