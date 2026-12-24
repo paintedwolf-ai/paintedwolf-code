@@ -60,6 +60,7 @@ func TestOneActionAsksOnce(t *testing.T) {
 		"move away":                  "mv ~/.ssh/config moved.txt",
 		"change mode":                "chmod 700 ~/.ssh/config",
 		"script from a file":         "sed -i -f edit.sed ~/.ssh/config",
+		"two files":                  "sed -i 's/alpha/beta/' ~/.ssh/config ~/.ssh/authorized_keys",
 		"script names a second file": "sed -n -f second.sed ~/.ssh/config",
 	} {
 		for place, folder := range map[string]string{"inside the folder": home, "outside the folder": project} {
