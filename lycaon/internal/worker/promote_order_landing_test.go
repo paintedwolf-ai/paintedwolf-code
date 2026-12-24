@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/resultlineage"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -310,5 +312,47 @@ func TestAFileWithoutAnOrderShowsInTheOrderOfTheResult(t *testing.T) {
 	rows, whole := trial.settle([]string{"first.txt", "open.txt"}, nil)
 	if whole.Kind != api.WorkerPromoteOrderSequential || !slices.Equal(whole.Before, []string{"breaks"}) {
 		t.Errorf("the whole result is ordered %+v, and its files %+v", whole, rows)
+	}
+}
+
+// Results that change more than one composition holds are refused with how much
+// that is, whichever of them goes over.
+func TestComposingTooMuchSaysHowMuch(t *testing.T) {
+	store, err := checkpoint.NewStore(t.TempDir())
+	testutil.FailErr(t, "open store", err)
+	s := &storedResults{store: store, project: t.TempDir()}
+	base := checkpoint.FileVersion{Exists: true, Body: []byte("base\n")}
+	first := s.publish(t, "first", base, checkpoint.FileVersion{Exists: true, Body: []byte("first\n")})
+	second := s.publish(t, "second", base, checkpoint.FileVersion{Exists: true, Body: []byte("first\n")})
+	s.hold(t, base)
+	open := promotionstate.OpenResults{
+		SessionID: "chat", Tasks: []api.WorkerTask{first, second}, Files: promotionstate.Landings,
+		Shelved: func(string) bool { return false },
+		Lineage: resultlineage.New([]resultlineage.Result{{JobID: first.ID, Status: first.MergeStatus}, {JobID: second.ID, Status: second.MergeStatus}}, nil),
+	}
+	allowed := composedLimits
+	t.Cleanup(func() { composedLimits = allowed })
+	jobs := []string{first.ID, second.ID}
+	for name, c := range map[string]struct {
+		limit checkpoint.CompositionLimits
+		job   string
+		files int
+		bytes int64
+	}{
+		"files":           {checkpoint.CompositionLimits{Files: 1, Bytes: 100}, second.ID, 2, 12},
+		"bytes":           {checkpoint.CompositionLimits{Files: 10, Bytes: 11}, second.ID, 2, 12},
+		"the first alone": {checkpoint.CompositionLimits{Files: 10, Bytes: 5}, first.ID, 1, 6},
+	} {
+		composedLimits = c.limit
+		_, err := (&MergeService{}).Compose(t.Context(), open, jobs)
+		var refused *promotionstate.ComposeRefusedError
+		if !errors.As(err, &refused) || refused.Reason != promotionstate.ComposeTooLarge || refused.JobID != c.job ||
+			refused.Count != c.files || refused.Limit != c.limit.Files || refused.Bytes != c.bytes || refused.MaxBytes != c.limit.Bytes {
+			t.Errorf("over the limit of %s: %+v, %v", name, refused, err)
+		}
+	}
+	composedLimits = checkpoint.CompositionLimits{Files: 2, Bytes: 12}
+	if out, err := (&MergeService{}).Compose(t.Context(), open, jobs); err != nil || len(out.Results) != 2 {
+		t.Errorf("at the limit: %+v, %v", out, err)
 	}
 }

@@ -3,12 +3,14 @@ package resultrelations_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
@@ -164,14 +166,14 @@ func TestAPreviewThatCannotBeMadeSaysWhy(t *testing.T) {
 		session, asked string
 		expand         any
 		reason         promotionstate.ComposeReason
-		overlay        string
-		count          int
+		code           policycode.Code
+		data           map[string]any
 	}{
-		"a base left out":        {coordinator, b, int64(0), promotionstate.ComposeBaseMissing, base, 0},
-		"a landed result":        {coordinator, list(b, landed), nil, promotionstate.ComposeIneligible, landed, 0},
-		"no result of this chat": {coordinator, list("nobody.1"), nil, promotionstate.ComposeIneligible, "nobody.1", 0},
-		"nine with the base":     {coordinator, list(many...), nil, promotionstate.ComposeTooMany, "", 9},
-		"asked by a worker":      {a.session, base, nil, promotionstate.ComposeNotCoordinator, "", 0},
+		"a base left out":        {coordinator, b, int64(0), promotionstate.ComposeBaseMissing, policycode.OverlayPreviewBaseMissing, map[string]any{"overlay_id": base}},
+		"a landed result":        {coordinator, list(b, landed), nil, promotionstate.ComposeIneligible, policycode.OverlayPreviewUnavailable, map[string]any{"overlay_id": landed}},
+		"no result of this chat": {coordinator, list("nobody.1"), nil, promotionstate.ComposeIneligible, policycode.OverlayPreviewUnavailable, map[string]any{"overlay_id": "nobody.1"}},
+		"nine with the base":     {coordinator, list(many...), nil, promotionstate.ComposeTooMany, policycode.OverlayPreviewTooLarge, map[string]any{"count": 9, "limit": 8}},
+		"asked by a worker":      {a.session, base, nil, promotionstate.ComposeNotCoordinator, policycode.OverlayPreviewUnavailable, map[string]any{}},
 	} {
 		request := map[string]any{"overlay_ids": c.asked}
 		if c.expand != nil {
@@ -179,8 +181,13 @@ func TestAPreviewThatCannotBeMadeSaysWhy(t *testing.T) {
 		}
 		rows, _, err := h.readers(c.session).ResultPreview(t.Context(), recordrelations.Request{Equal: request})
 		var refused *resultrelations.PreviewRefusedError
-		if !errors.As(err, &refused) || refused.Reason != c.reason || refused.OverlayID != c.overlay || refused.Count != c.count || len(rows) != 0 {
+		if !errors.As(err, &refused) || len(rows) != 0 {
 			t.Errorf("%s: %+v, %v", name, rows, err)
+			continue
+		}
+		c.data["reason"] = string(c.reason)
+		if refused.RejectCode() != c.code || !maps.Equal(refused.RejectData(), c.data) {
+			t.Errorf("%s is refused as %s with %+v", name, refused.RejectCode(), refused.RejectData())
 		}
 	}
 	rows, _, err := h.readers(coordinator).ResultPreview(t.Context(), recordrelations.Request{Equal: map[string]any{"overlay_ids": list(b, base), "expand_lineage": int64(0)}})
