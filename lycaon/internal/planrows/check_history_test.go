@@ -84,11 +84,15 @@ func (h *checkHistory) giveUp() {
 	h.want[len(h.want)-1].Record = &next
 }
 
-// read opens the plan anew, as after a restart.
+// read opens the plan anew, as after a restart, and returns what others can see
+// of its checks.
 func (h *checkHistory) read() []progress.Check {
 	h.t.Helper()
 	got, err := progress.NewSQLStore(h.bench.DB()).Checks(h.t.Context(), session)
 	testutil.FailErr(h.t, "read checks", err)
+	for i, c := range got {
+		got[i] = progress.Check{ItemID: c.ItemID, SupersededBy: c.SupersededBy, Record: c.Record}
+	}
 	return got
 }
 

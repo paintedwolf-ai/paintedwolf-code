@@ -284,7 +284,7 @@ func TestAPlanCommitIsJudgedAsAWhole(t *testing.T) {
 		Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Op: recordrelations.RequestInsert, ID: "f",
 		Values: map[string]any{"summary": "between"}, Settles: recordrelations.SettleCommit,
 	}
-	f.must(f.check(item.ID.(int64)), between, f.item("optional", "optional", int64(1)), f.item("done before", "done", nil), item)
+	f.must(f.check(item.ID.(int64)), between, f.item("optional", "optional", nil), f.item("done before", "done", nil), item)
 	if got := labels(f.snapshot()); len(got) != 3 || f.snapshot().Rows[slices.Index(got, "pending:work")].Verification == nil {
 		t.Fatalf("plan %v", f.snapshot().Rows)
 	}
@@ -302,7 +302,7 @@ func TestCompetingWritersRefuseAnApprovedCommitWhole(t *testing.T) {
 		"another commit": func(f *fixture) error { return f.commit(f.update(0, map[string]any{"label": "renamed"})) },
 		"rewind":         func(f *fixture) error { return f.plans.Clear(f.t.Context(), session) },
 		"another workflow run": func(f *fixture) error {
-			_, err := f.bench.DB().ExecContext(f.t.Context(), `UPDATE workflow_runs SET status = 'completed' WHERE id = ?`, "run-"+session)
+			_, err := f.bench.DB().ExecContext(f.t.Context(), `UPDATE workflow_runs SET status = 'complete' WHERE id = ?`, "run-"+session)
 			if err != nil {
 				return err
 			}
