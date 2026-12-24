@@ -62,11 +62,11 @@ func TestStreamedCallsRebindImports(t *testing.T) {
 				input += uint64(len(text))
 			}
 			before := c.cache.Stats()
-			prior := c.p.ParseCount()
+			prior := c.parses.Load()
 			got := c.query(t, query, 3)
 			after := c.cache.Stats()
-			if got != step.want || c.p.ParseCount()-prior != parses || after.ModuleMisses-before.ModuleMisses != parses || after.ModuleHits-before.ModuleHits != uint64(2*len(w))-parses || after.InputBytes-before.InputBytes != input || after.SyntaxVisited-before.SyntaxVisited != syntax {
-				t.Fatalf("edit %q repeat %d: result %q parses=%d wanted %d files %d bytes %d nodes before=%+v after=%+v", step.text, repeat, got, c.p.ParseCount()-prior, parses, input, syntax, before, after)
+			if got != step.want || c.parses.Load()-prior != parses || after.ModuleMisses-before.ModuleMisses != parses || after.ModuleHits-before.ModuleHits != uint64(2*len(w))-parses || after.InputBytes-before.InputBytes != input || after.SyntaxVisited-before.SyntaxVisited != syntax {
+				t.Fatalf("edit %q repeat %d: result %q parses=%d wanted %d files %d bytes %d nodes before=%+v after=%+v", step.text, repeat, got, c.parses.Load()-prior, parses, input, syntax, before, after)
 			}
 			visits := after.GraphVisited - before.GraphVisited
 			// Every generation must link its summaries under the fresh
@@ -127,7 +127,7 @@ func TestCallDemandParityAcrossThresholdAndOrder(t *testing.T) {
 			} {
 				got := c.query(t, sql, status)
 				count := strings.Count(got, "app.g\n")
-				if count != strings.Count(sql, "SELECT caller")+strings.Count(sql, "SELECT c.caller") || c.p.ParseCount() != uint64(len(w)) {
+				if count != strings.Count(sql, "SELECT caller")+strings.Count(sql, "SELECT c.caller") || c.parses.Load() != uint64(len(w)) {
 					t.Fatalf("size=%d partial=%t %q yielded %q stats=%+v", size, partial, sql, got, c.cache.Stats())
 				}
 			}

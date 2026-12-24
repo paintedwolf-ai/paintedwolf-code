@@ -225,6 +225,9 @@ PORTABLE_PYTHON_COVERAGE_PACKAGES = {
     "internal/pythonnative",
     "internal/pythonruntime",
     "internal/toolhost",
+    "internal/tools/native",
+    "internal/tools/native/literal",
+    "internal/tools/projectpaths",
 }
 PORTABLE_PYTHON_COVERAGE_ROOT = "PW_PORTABLE_PYTHON_COVERAGE_ROOT"
 PORTABLE_PYTHON_MANIFEST = GO_DIR / "config/runtime/portable-python/bundled-manifest.yaml"

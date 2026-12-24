@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -17,17 +16,13 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-type Parser struct {
-	parses atomic.Uint64
-}
+type Parser struct{}
 
 func New() *Parser { return &Parser{} }
 
 func (p *Parser) Version() string {
 	return fmt.Sprintf("analysis/comments/%d", config.SourceGeneration())
 }
-
-func (p *Parser) ParseCount() uint64 { return p.parses.Load() }
 
 func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {
@@ -60,7 +55,7 @@ func (p *Parser) parse(ctx context.Context, f graph.File, src []byte, held *held
 		return p.project(ctx, *entry, src, 0, held, nil)
 	}
 	var listed []repomap.EmbeddedRegion
-	r, err := p.project(ctx, *entry, src, 0, held, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(f.Lang, tree) })
+	r, err := p.project(ctx, *entry, src, 0, held, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, tree) })
 	if err != nil {
 		return graph.Syntax{}, err
 	}
@@ -75,14 +70,8 @@ func (p *Parser) Scope(ctx context.Context) context.Context {
 	return p.FreshScope(ctx)
 }
 
-type observerKey struct{ parser *Parser }
-
 // FreshScope starts an independent acquisition for a new authorized generation.
 func (p *Parser) FreshScope(ctx context.Context) context.Context {
-	if ctx.Value(observerKey{p}) == nil {
-		ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
-		ctx = context.WithValue(ctx, observerKey{p}, true)
-	}
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
@@ -98,7 +87,7 @@ func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []by
 	if held != nil && held.tree.Language() == entry.Language() {
 		err = repomap.VisitTree(entry.Name, held.tree, repomap.TreeFacts{Definitions: held.definitions}, visit)
 	} else {
-		err = repomap.BorrowFacts(ctx, entry, src, repomap.DefinitionFacts, visit)
+		err = repomap.BorrowFacts(ctx, entry, src, visit)
 	}
 	if err != nil {
 		return graph.Syntax{}, err
@@ -111,7 +100,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	if root == nil {
 		return graph.ErrSyntax
 	}
-	lang, src := tree.Language(), tree.Source()
+	src := tree.Source()
 	health := syntaxhealth.AnalyzeWithTree(ctx, name, "", src, tsparse.Analysis, tree)
 	out.Malformed = health.Status != syntaxhealth.StatusClean
 	switch {
@@ -128,7 +117,7 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
 		return err
 	}
-	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
+	if err := walk(ctx, out, tree, name == "go" || name == "python", base); err != nil {
 		return err
 	}
 	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
@@ -139,7 +128,8 @@ func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.T
 }
 
 // Keep stack growth proportional to depth, even for very wide lists.
-func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, comments bool, base int) error {
+func walk(ctx context.Context, out *graph.Syntax, tree *ts.Tree, comments bool, base int) error {
+	root, lang, src := tree.RootNode(), tree.Language(), tree.Source()
 	// A cursor over a hidden rule has the graph node above it and its depth.
 	type cursor struct {
 		n                *ts.Node
@@ -152,7 +142,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		out.Nodes = append(out.Nodes, graph.Node{Kind: n.Type(lang), Field: field, Parent: parent,
 			Start: int(n.StartByte()), End: int(n.EndByte()), Line: int(pt.Row) + 1, Column: int(pt.Column) + 1})
 		if faulty {
-			out.Nodes[idx].Damage = repomap.DamageOf(n, lang)
+			out.Nodes[idx].Damage = repomap.DamageOf(n, lang, src)
 		}
 		return cursor{n: n, idx: idx, depth: depth}
 	}

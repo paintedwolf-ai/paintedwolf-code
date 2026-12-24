@@ -20,7 +20,6 @@ import (
 const (
 	analysisCacheMaxEntries = 512
 	analysisCacheByteBudget = 32 << 20
-	analysisCacheKeyVersion = "2"
 )
 
 type analysisCacheEntry struct {
@@ -183,7 +182,7 @@ func analysisCacheKey(filenameHint string, src []byte) string {
 	name := filepath.Base(strings.TrimSpace(filenameHint))
 	digest := sha256.Sum256(src)
 	cfg, err := tsparse.LoadConfig()
-	return fmt.Sprintf("%s\x00%s\x00%d:%v\x00%s", analysisCacheKeyVersion, name, cfg.AnalysisTimeoutMS, err, hex.EncodeToString(digest[:]))
+	return fmt.Sprintf("%s\x00%d:%v\x00%s", name, cfg.AnalysisTimeoutMS, err, hex.EncodeToString(digest[:]))
 }
 
 func analysisResultBytes(key string, result Result) int64 {
@@ -192,19 +191,7 @@ func analysisResultBytes(key string, result Result) int64 {
 		size += int64(32 + len(symbol.Kind) + len(symbol.Name))
 	}
 	for _, definition := range result.Definitions {
-		size += int64(88 + len(definition.Kind) + len(definition.Name))
-	}
-	for _, call := range result.Calls {
-		size += int64(64 + len(call.Name))
-	}
-	for _, unit := range result.Units {
-		size += int64(64 + len(unit.Kind) + len(unit.Name))
-	}
-	for _, callable := range result.Callables {
-		size += int64(96 + len(callable.Kind) + len(callable.Name) + len(callable.Scope) + len(callable.HeaderHash) + len(callable.BodyHash))
-	}
-	for _, gap := range result.EmbeddedGaps {
-		size += int64(64 + len(gap.Language))
+		size += int64(64 + len(definition.Kind) + len(definition.Name))
 	}
 	for _, diagnostic := range result.Errors {
 		size += int64(32 + len(diagnostic.Snippet) + len(diagnostic.Kind))
@@ -252,10 +239,6 @@ func cloneResult(result Result) Result {
 	}
 	cloned.Symbols = append([]Symbol(nil), result.Symbols...)
 	cloned.Definitions = append([]repomap.DefinitionSpan(nil), result.Definitions...)
-	cloned.Calls = append([]repomap.CallReference(nil), result.Calls...)
-	cloned.Units = append([]repomap.StructuralUnit(nil), result.Units...)
-	cloned.Callables = append([]repomap.CallableFact(nil), result.Callables...)
-	cloned.EmbeddedGaps = append([]repomap.EmbeddedGap(nil), result.EmbeddedGaps...)
 	cloned.Errors = append([]SyntaxDiagnostic(nil), result.Errors...)
 	if result.Parses != nil {
 		parses := *result.Parses

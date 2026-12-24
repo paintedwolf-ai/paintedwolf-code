@@ -260,29 +260,17 @@ func FileRevisionKey(info os.FileInfo) string {
 
 // DeclarationQuery selects declarations from a root's declaration inventory.
 type DeclarationQuery struct {
-	ProjectID        string
-	Root             Root
-	Scope            FileScope
-	SubtreePrefix    string
-	Name             string
-	Prefix           string
-	Subseq           string
-	FoldCase         bool
-	Drafts           declindex.DeclarationDraftOverlay
-	Extractor        declindex.DeclarationExtractor
-	Admits           func(relPath string) bool
-	AdmitsDir        func(relPath string) bool
-	AdmitsCacheKey   string
-	MaxFilesPerBatch int
-	MaxFileBytes     int64
-	WarmOnly         bool
-	Limit            int
-	RowBudget        func(rowBytes int64) error
-	// Unwatched checks every file, because the watch may not have caught up.
-	Unwatched bool
-	// MaxUnread is how many files ReadFacts may read before it answers. Zero
-	// sets no limit.
-	MaxUnread      int
+	ProjectID      string
+	Root           Root
+	Scope          FileScope
+	Name           string
+	Prefix         string
+	Subseq         string
+	FoldCase       bool
+	Extractor      declindex.DeclarationExtractor
+	Admits         func(relPath string) bool
+	WarmOnly       bool
+	Limit          int
 	backgroundWarm bool
 }
 
@@ -315,6 +303,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 				})
 			},
 			YieldBackground: yieldMetadata,
+			AwaitFile:       c.awaitReclaim,
 			StampOf:         fileStampOf,
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
@@ -381,7 +370,7 @@ func (i *cleanDeclIndex) ValidateCoverage(ctx context.Context) (uint64, uint64, 
 	return p.Instance, p.Revision, true
 }
 
-func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]declindex.DiscoveredFile, error) {
+func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context) ([]declindex.DiscoveredFile, error) {
 	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
 	var out []declindex.DiscoveredFile
 	after := ""
@@ -399,9 +388,6 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 		for _, e := range entries {
 			after = e.Path
 			if e.IsDir || e.IsSymlink {
-				continue
-			}
-			if !declindex.PathInSubtree(e.Path, subtree) {
 				continue
 			}
 			out = append(out, declindex.DiscoveredFile{
@@ -430,7 +416,7 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 		return
 	}
 	root = cleaned[0]
-	c.declManager().Warm(ctx, rootKey(projectID, root), projectID, root.ID, root.Path, extractor, func(runCtx context.Context) {
+	c.declManager().Warm(ctx, declarationTree(projectID, root), extractor, func(runCtx context.Context) {
 		_, _ = c.EnumerateDeclarations(runCtx, DeclarationQuery{
 			ProjectID:      projectID,
 			Root:           root,
@@ -439,6 +425,10 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 			backgroundWarm: true,
 		})
 	})
+}
+
+func declarationTree(projectID string, root Root) declindex.Tree {
+	return declindex.Tree{Key: rootKey(projectID, root), ProjectID: projectID, RootID: root.ID, RootPath: root.Path, Within: root.Within}
 }
 
 func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root Root) declindex.Query {
@@ -450,21 +440,18 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		capturedIdentity += policy.scope.Identity()
 	}
 	return declindex.Query{
-		ProjectID:      req.ProjectID,
-		RootID:         root.ID,
-		RootPath:       root.Path,
-		Scope:          toDeclScope(req.Scope),
-		SubtreePrefix:  req.SubtreePrefix,
-		Name:           req.Name,
-		Prefix:         req.Prefix,
-		Subseq:         req.Subseq,
-		FoldCase:       req.FoldCase,
-		Drafts:         req.Drafts,
-		Extractor:      req.Extractor,
-		Admits:         req.Admits,
-		AdmitsDir:      req.AdmitsDir,
-		AdmitsCacheKey: req.AdmitsCacheKey,
-		Boundary:       func(dir string) string { return policy.boundaryPath(dir, true) },
+		ProjectID: req.ProjectID,
+		RootID:    root.ID,
+		RootPath:  root.Path,
+		Within:    root.Within,
+		Scope:     toDeclScope(req.Scope),
+		Name:      req.Name,
+		Prefix:    req.Prefix,
+		Subseq:    req.Subseq,
+		FoldCase:  req.FoldCase,
+		Extractor: req.Extractor,
+		Admits:    req.Admits,
+		Boundary:  func(dir string) string { return policy.boundaryPath(dir, true) },
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.
@@ -508,7 +495,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			}
 			watchEpoch := epoch
 			if watchRoot != root.Path {
-				if c.isRootFenced(req.ProjectID, watchRoot) || !nestedDeclarationWatched(root) {
+				if c.isRootFenced(req.ProjectID, watchRoot) || !root.dirWatched(".") {
 					return declindex.WatchProof{}
 				}
 				watchEpoch = repochange.CurrentEpoch(watchRoot)
@@ -526,28 +513,10 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 				Valid:          true,
 			}
 		},
-		MaxFilesPerBatch: req.MaxFilesPerBatch,
-		MaxFileBytes:     req.MaxFileBytes,
-		WarmOnly:         req.WarmOnly,
-		Limit:            req.Limit,
-		RowBudget:        req.RowBudget,
-		BackgroundWarm:   req.backgroundWarm,
+		WarmOnly:       req.WarmOnly,
+		Limit:          req.Limit,
+		BackgroundWarm: req.backgroundWarm,
 	}
-}
-
-// A lexical child can resolve through a link outside the watch. Only
-// accept the directory at the same relative path under the physical root.
-func nestedDeclarationWatched(root Root) bool {
-	rel, err := filepath.Rel(root.Within, root.Path)
-	if err != nil || rel == "." || !filepath.IsLocal(rel) || !repochange.DirWatched(root.Within, filepath.ToSlash(rel)) {
-		return false
-	}
-	parent, err := filepath.EvalSymlinks(root.Within)
-	if err != nil {
-		return false
-	}
-	child, err := filepath.EvalSymlinks(root.Path)
-	return err == nil && child == filepath.Join(parent, rel)
 }
 
 // EnumerateDeclarations returns verified source declarations for req.Root.
@@ -566,67 +535,6 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
 }
 
-// ReadFacts gives read one current state of the stored facts of req's files.
-// What read learned holds only when ReadFacts returns no error. The admission
-// of req alone decides which files those are: the directories that the
-// declaration index leaves until asked for are read as well.
-func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, read func(declindex.FactSnapshot) error) (declindex.DeclarationResult, error) {
-	if err := ctx.Err(); err != nil {
-		return declindex.DeclarationResult{}, err
-	}
-	if c == nil {
-		return declindex.DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
-	}
-	cleaned, err := cleanRoots([]Root{req.Root})
-	if err != nil {
-		return declindex.DeclarationResult{}, err
-	}
-	root := cleaned[0]
-	if c.policyFor(ctx, root.Path).forRoot(root).rootOnDemand() {
-		return declindex.DeclarationResult{}, declindex.ErrUnfilled
-	}
-	query := c.toDeclQuery(ctx, req, root)
-	query.Boundary = nil
-	if req.Unwatched {
-		query.OpenCleanIndex, query.WatchState = nil, nil
-	}
-	return c.declManager().ReadFacts(ctx, rootKey(req.ProjectID, root), query, req.MaxUnread, read)
-}
-
-// FillFacts reads the files that req's stored facts lack in the background.
-func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery) {
-	cleaned, err := cleanRoots([]Root{req.Root})
-	if c == nil || err != nil {
-		return
-	}
-	root := cleaned[0]
-	req.MaxUnread, req.backgroundWarm = 0, true
-	c.declManager().Warm(ctx, rootKey(req.ProjectID, root), req.ProjectID, root.ID, root.Path, req.Extractor, func(runCtx context.Context) {
-		_, _ = c.ReadFacts(runCtx, req, func(declindex.FactSnapshot) error { return nil })
-	})
-}
-
-// QueryWarmDeclarationsWithSummary serves a single-snapshot warm declaration
-// aggregate summary and matching prefix rows when the root is already warm and clean.
-func (c *TreeStores) QueryWarmDeclarationsWithSummary(
-	ctx context.Context,
-	req DeclarationQuery,
-	extFields, lineNumber bool,
-) (declindex.WarmDeclarationPrefixResult, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	if c == nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, nil
-	}
-	cleaned, err := cleanRoots([]Root{req.Root})
-	if err != nil {
-		return declindex.WarmDeclarationPrefixResult{}, false, err
-	}
-	root := cleaned[0]
-	return c.declManager().QueryWarmWithSummary(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), extFields, lineNumber)
-}
-
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
 	c.declManager().Invalidate(func(storeRootPath string) bool {
 		_, affected := treeChangesForRoot(rootPath, storeRootPath, paths)
@@ -642,8 +550,40 @@ func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
 	c.declManager().Clear(ctx)
 }
 
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
-	c.declManager().ReleaseRoot(ctx, rootPath)
+// ReadFacts gives read one current state of the stored facts of req's files.
+func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, facts declindex.FactQuery, read func(declindex.FactSnapshot) error) (declindex.DeclarationResult, error) {
+	if err := ctx.Err(); err != nil {
+		return declindex.DeclarationResult{}, err
+	}
+	if c == nil {
+		return declindex.DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
+	}
+	cleaned, err := cleanRoots([]Root{req.Root})
+	if err != nil {
+		return declindex.DeclarationResult{}, err
+	}
+	root := cleaned[0]
+	if c.policyFor(ctx, root.Path).forRoot(root).rootOnDemand() {
+		return declindex.DeclarationResult{}, declindex.ErrUnfilled
+	}
+	return c.declManager().ReadFacts(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), facts, read)
+}
+
+// FillFacts reads the files that req's stored facts lack in the background.
+func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery, facts declindex.FactQuery) {
+	cleaned, err := cleanRoots([]Root{req.Root})
+	if c == nil || err != nil {
+		return
+	}
+	root := cleaned[0]
+	facts.MaxUnread, req.backgroundWarm = 0, true
+	c.declManager().Warm(ctx, declarationTree(req.ProjectID, root), req.Extractor, func(runCtx context.Context) {
+		_, _ = c.ReadFacts(runCtx, req, facts, func(declindex.FactSnapshot) error { return nil })
+	})
+}
+
+func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) error {
+	return c.declManager().ReleaseRoot(ctx, rootPath)
 }
 
 func (c *TreeStores) suspendProjectDeclarations(projectID string) {

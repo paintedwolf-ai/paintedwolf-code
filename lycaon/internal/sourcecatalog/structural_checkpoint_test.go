@@ -308,7 +308,7 @@ func TestStructuralCheckpointRetention(t *testing.T) {
 	testutil.FailErr(t, "age orphaned scratch", os.Chtimes(orphan, old, old))
 	fresh := filepath.Join(catalog.Trees.treeDir, "structural-scan-2.tmp")
 	testutil.FailErr(t, "write fresh scratch", os.WriteFile(fresh, []byte("spool"), 0o600))
-	removed, err := catalog.Trees.ReconcileTreeStores(t.Context())
+	removed, err := catalog.Trees.ReconcileTreeStores(t.Context(), nil)
 	testutil.FailErr(t, "reconcile structural caches", err)
 	if removed != 1 {
 		t.Fatalf("removed structural caches = %d", removed)

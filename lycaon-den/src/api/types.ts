@@ -8407,7 +8407,7 @@ export interface components {
             limit?: number;
             /** @description Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg) */
             count?: number;
-            /** @description Underlying failure for executor_error */
+            /** @description Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each */
             message?: string;
         };
         SearchInterpretation: {
@@ -18377,13 +18377,15 @@ export interface components {
          */
         SourceVerify: "stat" | "content";
         /**
-         * @description Closed set of rebuildable local-data bucket ids.
+         * @description Closed set of storage groups a person can measure and clear.
          * @enum {string}
          */
-        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch";
+        LocalDataBucketId: "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "worker_branches" | "session_scratch" | "investigations";
         LocalDataBucketStatus: {
             id: components["schemas"]["LocalDataBucketId"];
             present: boolean;
+            /** @description Whether the host makes this content again after it is cleared. Clearing any other group loses it. */
+            rebuildable: boolean;
             /**
              * Format: int64
              * @description Best-effort on-disk size; may be omitted when unknown
@@ -18430,7 +18432,7 @@ export interface components {
          * @description A store whose retained bytes Storage settings reports.
          * @enum {string}
          */
-        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch";
+        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch" | "investigations";
         HistoryStorageLane: {
             id: components["schemas"]["HistoryStorageLaneId"];
             /**

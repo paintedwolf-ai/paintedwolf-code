@@ -18,11 +18,11 @@ const (
 	journalSizeLimit = 64 << 20
 )
 
-// declarationStates is every persisted state. issueStates are the states
-// whose files carry no usable declarations; the partial index covers them.
+// declarationStates is every persisted state. issueStates are the states whose
+// files can miss declarations; the partial index covers them.
 var (
-	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStateError, DeclarationStateOversized}
-	issueStates       = []DeclarationState{DeclarationStateError, DeclarationStateOversized}
+	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStatePartial, DeclarationStateError, DeclarationStateOversized}
+	issueStates       = []DeclarationState{DeclarationStatePartial, DeclarationStateError, DeclarationStateOversized}
 	issueStateList    = sqlStateList(issueStates)
 	withIssueStates   = strings.NewReplacer("{issue_states}", issueStateList)
 
@@ -84,19 +84,10 @@ CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
 
 // openDB opens and initializes a declaration SQLite database in a single DDL transaction.
 func openDB(ctx context.Context, file string) (*sql.DB, error) {
-	return connectDB(ctx, file, true)
-}
-
-// Warm probes can lease an existing database but must not initialize one.
-func connectDB(ctx context.Context, file string, initialize bool) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: file}
-	mode := "rw"
-	if initialize {
-		mode = "rwc&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)"
-	}
 	db, err := catalogdb.OpenCatalog(u.String() + fmt.Sprintf(
-		"?mode=%s&_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
-		mode, busyTimeoutMS, journalSizeLimit,
+		"?mode=rwc&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)&_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
+		busyTimeoutMS, journalSizeLimit,
 	))
 	if err != nil {
 		return nil, err
@@ -106,9 +97,6 @@ func connectDB(ctx context.Context, file string, initialize bool) (*sql.DB, erro
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
-	}
-	if !initialize {
-		return db, nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -277,9 +265,6 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 			if err := putFacts(facts, u); err != nil {
 				return 0, nil, err
 			}
-			if u.state != DeclarationStateComplete {
-				continue
-			}
 			if err := batcher.Add(u.rows); err != nil {
 				return 0, nil, err
 			}
@@ -368,10 +353,6 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 				if err := putFacts(facts, u); err != nil {
 					return 0, nil, err
 				}
-				// Never persist declaration rows for errored/partial/oversized files.
-				if u.state != DeclarationStateComplete {
-					continue
-				}
 				if err := batcher.Add(u.rows); err != nil {
 					return 0, nil, err
 				}
@@ -413,7 +394,7 @@ func putFacts(w *filefacts.Writer, u fileUpdate) error {
 func (rec fileRecord) answersAs(parserVersion string, u fileUpdate) bool {
 	return rec.parserVersion == parserVersion && rec.state == u.state && rec.errorMsg == u.errorMsg &&
 		rec.contentSHA256 == u.contentSHA256 &&
-		(u.state != DeclarationStateComplete || rec.revisionKey == u.revisionKey)
+		(len(u.rows) == 0 || rec.revisionKey == u.revisionKey)
 }
 
 // settleFiles marks rows whose digest was confirmed after their margin. The
@@ -438,7 +419,7 @@ func settleFiles(ctx context.Context, db *sql.DB, recs []fileRecord) error {
 	return tx.Commit()
 }
 
-// loadFileIssues scans ONLY errored or oversized files via the partial
+// loadFileIssues scans only the files that can miss declarations via the partial
 // decl_files_issues index (0 rows on a healthy repository), avoiding an O(N)
 // full decl_files load on the warm selective fast path.
 func loadFileIssues(ctx context.Context, db *sql.DB) ([]fileIssue, error) {
@@ -581,11 +562,6 @@ func queryPersisted(ctx context.Context, q queryer, req Query, keep func(relPath
 		}
 		if !keep(r.Path) {
 			continue
-		}
-		if req.RowBudget != nil {
-			if err := req.RowBudget(DeclarationRowBytes(r)); err != nil {
-				return nil, examined, subseqSteps, err
-			}
 		}
 		out = append(out, r)
 	}

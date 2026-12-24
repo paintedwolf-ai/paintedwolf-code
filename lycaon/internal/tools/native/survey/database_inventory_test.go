@@ -3,6 +3,7 @@ package survey
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,7 +206,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					for _, rec := range tr.attempts {
 						ed := slices.Clone(rec.editor)
 						slices.Sort(ed)
-						if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+						if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
 							t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
 						}
 						if rec.discarded {
@@ -300,7 +301,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		}
 	})
 
-	t.Run("controlled_epoch_change_retries_once_and_discards", func(t *testing.T) {
+	t.Run("changed_file_retries_once_and_discards", func(t *testing.T) {
 		root, v, docs := setup(t)
 		var openBeforeRetry int
 		tr := attachScanTracker(v, docs, func(attempt int, path string) {
@@ -328,7 +329,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		for _, rec := range tr.attempts {
 			ed := slices.Clone(rec.editor)
 			slices.Sort(ed)
-			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
 				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
 			}
 		}
@@ -353,15 +354,18 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		}
 	})
 
-	t.Run("continued_epoch_change_bounded_retry_revokes", func(t *testing.T) {
+	t.Run("file_that_keeps_changing_revokes_after_one_retry", func(t *testing.T) {
 		root, v, docs := setup(t)
+		version := 0
 		tr := attachScanTracker(v, docs, func(_ int, path string) {
 			if filepath.Base(path) == "current.py" {
+				version++
+				testutil.FailErr(t, "update current.py", os.WriteFile(filepath.Join(root, "pkg", "current.py"), fmt.Appendf(nil, "version %d", version), 0o600))
 				repochangetest.Touch(t, root)
 			}
 		})
 		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
-			t.Fatalf("Files under continued epoch change = %v, want ErrRevoked", err)
+			t.Fatalf("Files of a file that keeps changing = %v, want ErrRevoked", err)
 		}
 		tr.finalizeUncommitted()
 		if len(tr.attempts) != 2 {
@@ -373,7 +377,7 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 			}
 			ed := slices.Clone(rec.editor)
 			slices.Sort(ed)
-			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(rec.disk, []string{"current.py"}) {
+			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
 				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
 			}
 		}
@@ -950,49 +954,53 @@ func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 	}
 }
 
-func TestDatabaseInventoryDelayedEpochAdvanceRetriesOnceThenRevokes(t *testing.T) {
-	root := t.TempDir()
-	ctx := t.Context()
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
-	tc := testfixture.Context(root)
-	tc.Identity.ProjectID = "p"
-
-	// A single delayed pre-scan watcher epoch advance during an unsettled live
-	// scan triggers one bounded confirming rescan and succeeds cleanly.
-	v, _, _ := scopedSource(t, root, tc)
-	defer v.Close()
-	v.Catalog = sourcecatalog.New()
-	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
-		return repochange.SettleUnproven
-	}
-	baseCapture := v.Capture
-	var passes int
-	v.Capture = func(c context.Context, p string) (sourceview.InventoryCapture, error) {
-		passes++
-		if passes == 1 {
-			repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
+// A watcher can report a write long after it happened. Such a report changes no
+// file that a view read, so it refuses nothing, whichever statement it reaches
+// and however the listing was made. A file that did change refuses the view.
+func TestLateReportsRefuseNothing(t *testing.T) {
+	for _, status := range []repochange.SettleStatus{repochange.SettleUnproven, repochange.SettleQuiet} {
+		for _, reported := range []string{"first statement", "between statements", "later statement"} {
+			for _, changed := range []bool{false, true} {
+				if changed && reported == "first statement" {
+					continue // The first statement reads again: see the retry test.
+				}
+				t.Run(fmt.Sprintf("%v/%s/changed=%v", status, reported, changed), func(t *testing.T) {
+					ctx, root := t.Context(), t.TempDir()
+					for _, name := range []string{"a.go", "b.go"} {
+						testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, name), []byte("package p\n"), 0o600))
+					}
+					repochangetest.Watch(t, root)
+					tc := testfixture.Context(root)
+					tc.Identity.ProjectID = "p"
+					v, _, _ := scopedSource(t, root, tc)
+					defer v.Close()
+					v.Catalog = sourcecatalog.New()
+					v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
+					report := func() {
+						if changed {
+							testutil.FailErr(t, "change", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p // changed\n"), 0o600))
+						}
+						repochange.Notify(ctx, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
+					}
+					capture, during := v.Capture, false
+					v.Capture = func(ctx context.Context, name string) (sourceview.InventoryCapture, error) {
+						if during {
+							report()
+						}
+						return capture(ctx, name)
+					}
+					during = reported == "first statement"
+					_, err := v.FilesAt(ctx, "a.go")
+					testutil.FailErr(t, "first statement", err)
+					if reported == "between statements" {
+						report()
+					}
+					during = reported == "later statement"
+					if _, err := v.Files(ctx); errors.Is(err, graph.ErrRevoked) != changed {
+						t.Fatalf("later statement: %v, want refused %v", err, changed)
+					}
+				})
+			}
 		}
-		return baseCapture(c, p)
-	}
-	files, err := v.Files(ctx)
-	testutil.FailErr(t, "single delayed epoch advance should confirm on retry", err)
-	if len(files) != 1 || files[0].Path != "a.go" || passes != 2 {
-		t.Fatalf("files=%+v passes=%d, want [a.go] and 2 passes", files, passes)
-	}
-
-	// Continuous epoch advances across both passes still fail closed.
-	v2, _, _ := scopedSource(t, root, tc)
-	defer v2.Close()
-	v2.Catalog = sourcecatalog.New()
-	v2.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
-		return repochange.SettleUnproven
-	}
-	baseCapture2 := v2.Capture
-	v2.Capture = func(c context.Context, p string) (sourceview.InventoryCapture, error) {
-		repochange.Notify(c, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
-		return baseCapture2(c, p)
-	}
-	if _, err := v2.Files(ctx); err == nil {
-		t.Fatal("expected continuous epoch advances to fail closed with ErrRevoked")
 	}
 }

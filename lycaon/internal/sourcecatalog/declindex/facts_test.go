@@ -17,6 +17,8 @@ type factExtractor struct{ version string }
 
 func (e factExtractor) ParserVersion() string { return e.version }
 
+func (factExtractor) Provides(context.Context, string, []byte) bool { return true }
+
 func (e factExtractor) ExtractDeclarations(_ context.Context, path string, content []byte) DeclarationExtraction {
 	text := string(content)
 	facts := &filefacts.File{Path: path, Lang: "go", Size: int64(len(content)), Decls: []filefacts.Decl{{Name: text}}}
@@ -32,10 +34,10 @@ func TestFactsFollowTheContentOfEachFile(t *testing.T) {
 		t.Helper()
 		testutil.FailErr(t, "write "+path, os.WriteFile(filepath.Join(dir, path), []byte(text), 0o644))
 	}
-	check := func(step, version string, drafts DeclarationDraftOverlay, want map[string]string) {
+	check := func(step, version string, drafts map[string][]byte, want map[string]string) {
 		t.Helper()
 		got := map[string]string{}
-		_, err := mgr.ReadFacts(t.Context(), "p|r", Query{ProjectID: "p", RootID: "r", RootPath: dir, Drafts: drafts, Extractor: factExtractor{version}}, 0, func(s FactSnapshot) error {
+		_, err := mgr.ReadFacts(t.Context(), "p|r", Query{ProjectID: "p", RootID: "r", RootPath: dir, Extractor: factExtractor{version}}, FactQuery{Drafts: drafts}, func(s FactSnapshot) error {
 			listed := map[string]bool{}
 			for _, f := range s.Files {
 				listed[f.Path] = true
@@ -63,7 +65,7 @@ func TestFactsFollowTheContentOfEachFile(t *testing.T) {
 	write("b.go", "two")
 	write("c.go", "broken")
 	check("fill", "1", nil, map[string]string{"a.go": "one", "b.go": "two", "c.go": "broken"})
-	check("unsaved text", "1", DeclarationDraftOverlay{"b.go": []byte("typed"), "d.go": []byte("new")},
+	check("unsaved text", "1", map[string][]byte{"b.go": []byte("typed"), "d.go": []byte("new")},
 		map[string]string{"a.go": "one", "b.go": "typed", "c.go": "broken", "d.go": "new"})
 	check("without it", "1", nil, map[string]string{"a.go": "one", "b.go": "two", "c.go": "broken"})
 	write("a.go", "other")

@@ -30,11 +30,13 @@ func boundedWorkers(background bool) int {
 
 // persistedRows verifies stored rows against live files.
 type persistedRows struct {
-	osRoot   *os.Root
-	opener   *rootFileOpener
-	stampOf  func(os.FileInfo) FileStamp
-	floorOf  func(*os.File) ChangeFloor
-	maxBytes int64
+	osRoot  *os.Root
+	opener  *rootFileOpener
+	stampOf func(os.FileInfo) FileStamp
+	floorOf func(*os.File) ChangeFloor
+	// keepFailures also accepts a stored failure to read or analyze a file that
+	// has not changed. A lookup that scans tries such a file again instead.
+	keepFailures bool
 }
 
 // verdict is the outcome of checking one stored row. settles marks a
@@ -48,12 +50,12 @@ type verdict struct {
 // matching metadata; a provisional row also needs a matching digest. Any error
 // or mismatch returns no reuse, so the caller scans the file again.
 func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
-	if rec.contentSHA256 == "" || rec.revisionKey == "" {
+	if rec.revisionKey == "" {
 		return verdict{}
 	}
-	// The stored outcome must suit this lookup's byte limit.
-	if (f.Size > p.maxBytes) != (rec.state == DeclarationStateOversized) {
-		return verdict{}
+	if rec.contentSHA256 == "" {
+		unchanged := f.RevisionKey == rec.revisionKey || f.CatalogMetaOnly && strings.HasPrefix(rec.revisionKey, f.RevisionKey)
+		return verdict{reuse: p.keepFailures && rec.state == DeclarationStateError && unchanged}
 	}
 	if f.CatalogMetaOnly {
 		if !strings.HasPrefix(rec.revisionKey, f.RevisionKey) {
@@ -62,9 +64,6 @@ func (p persistedRows) check(f DiscoveredFile, rec fileRecord) verdict {
 	} else {
 		if rec.revisionKey != f.RevisionKey {
 			return verdict{}
-		}
-		if f.ContentSHA256 != "" {
-			return verdict{reuse: rec.contentSHA256 == f.ContentSHA256}
 		}
 		if rec.settled {
 			return verdict{reuse: true}

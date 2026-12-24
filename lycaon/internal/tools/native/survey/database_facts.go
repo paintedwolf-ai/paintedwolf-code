@@ -79,9 +79,9 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 		return err
 	}
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
-	query := v.factQuery()
-	query.Drafts, query.Unwatched, query.MaxUnread = drafts, !v.catalogProven, maxUnreadFacts
-	_, err = v.Catalog.Trees.ReadFacts(ctx, query, func(s declindex.FactSnapshot) error {
+	query, facts := v.factQuery()
+	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, !v.catalogProven, maxUnreadFacts
+	_, err = v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
 		files, partial, err := v.storedFiles(s)
 		if err != nil {
 			return err
@@ -99,27 +99,29 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read 
 
 // factQuery selects the files that a question over everything can list. Only
 // their text tells the rest from those that state no language.
-func (v *DatabaseView) factQuery() sourcecatalog.DeclarationQuery {
+func (v *DatabaseView) factQuery() (sourcecatalog.DeclarationQuery, declindex.FactQuery) {
 	return sourcecatalog.DeclarationQuery{
-		ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
-		Scope:          sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
-		Admits:         func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
-		AdmitsDir:      func(name string) bool { return v.admits(scanSelection{}, name, true) },
-		AdmitsCacheKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
-	}
+			ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
+			Scope:  sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+			Admits: func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
+		}, declindex.FactQuery{
+			AdmitsDir: func(name string) bool { return v.admits(scanSelection{}, name, true) },
+			AdmitsKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
+		}
 }
 
 // fillFacts outlives the question, so it has a view of its own.
 func (v *DatabaseView) fillFacts(ctx context.Context) {
 	background := &DatabaseView{Root: v.Root, Tools: v.Tools, Scope: v.Scope}
 	background.ensureScope()
-	v.Catalog.Trees.FillFacts(ctx, background.factQuery())
+	query, facts := background.factQuery()
+	v.Catalog.Trees.FillFacts(ctx, query, facts)
 }
 
-func (v *DatabaseView) draftText(ctx context.Context) (declindex.DeclarationDraftOverlay, error) {
+func (v *DatabaseView) draftText(ctx context.Context) (map[string][]byte, error) {
 	drafts := v.selectDrafts(scanSelection{})
 	delete(drafts, "go.mod")
-	texts := make(declindex.DeclarationDraftOverlay, len(drafts))
+	texts := make(map[string][]byte, len(drafts))
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
 		item, added, err := v.pin(ctx, name)
 		if err != nil {

@@ -191,26 +191,22 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			suffix = method
 		}
 	}
-	for owner := d.owner[i]; ; owner = d.owner[owner] {
-		if d.unit.file.Lang == "python" {
-			// An enclosing class is not a closure for a method's free names.
-			if owner != d.owner[i] && d.definitions[owner].kind == "class" {
-				continue
-			}
-			if _, wildcard := d.imports[symbol{owner, "*"}]; wildcard {
-				return nil, relation.ReasonWildcardImport
-			}
+	for f := range d.frames(i) {
+		if f.open() {
+			return nil, relation.ReasonWildcardImport
 		}
-		k := symbol{owner, head}
-		if d.pyWrites[k] || runs == callform.Function && d.shadowed(k, i) {
+		if f.unsettled(head) {
+			return nil, relation.ReasonAmbiguousTarget
+		}
+		if d.pyWrites[symbol{f.owner, head}] || runs == callform.Function && f.shadowed(head, i) {
 			return nil, relation.ReasonShadowedBinding
 		}
-		local := d.symbols[k]
+		local := f.declared(head)
 		if !qualified {
 			local = d.visible(i, runs, local)
 		}
-		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if imp, ok := d.imports[k]; ok {
+		if f.owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
+			if imp, ok := f.imported(head); ok {
 				if len(local) > 0 {
 					return nil, relation.ReasonConflictingBinding
 				}
@@ -225,7 +221,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			}
 			return nil, relation.ReasonLexicalBinding
 		}
-		imp, ok := d.imports[k]
+		imp, ok := f.imported(head)
 		if ok && len(local) > 0 {
 			return nil, relation.ReasonConflictingBinding
 		}
@@ -244,9 +240,6 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 				return declsFor(d, matches), relation.ReasonStaticMember
 			}
 			return declsFor(d, local), relation.ReasonLexicalBinding
-		}
-		if owner == 0 {
-			break
 		}
 	}
 	if runs != callform.Function {
@@ -355,10 +348,7 @@ func (d *document) invoke(i int) {
 		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, d.analysis.layout.placed(d.unit.file, site.deferred))
 	}
 	if !proven(candidates, basis) {
-		listed := d.analysis.leaveOpen(at, target, candidates, basis, &d.candidateRemaining)
-		for _, dec := range candidates[:listed] {
-			d.observe(i, dec.id, true)
-		}
+		d.analysis.leaveOpen(at, target, candidates, basis, &d.candidateRemaining)
 		return
 	}
 	dec := candidates[0]
@@ -369,7 +359,6 @@ func (d *document) invoke(i int) {
 		}
 	}
 	r := d.analysis
-	d.observe(i, dec.id, false)
 	r.bound(at, dec, returned, use)
 	r.emit("refs", d.ids[i], target, dec.id, owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
 	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
@@ -419,9 +408,9 @@ func (a *analysis) bound(at callPlace, dec decl, returned any, use string) {
 	a.emit("calls", at.owner.qualified, dec.qualified, at.file.Path, int64(at.node.Line), returned, at.id, at.owner.id, dec.id, int64(at.node.Column), use, at.file.Lang)
 }
 
-// leaveOpen records a call that no declaration is proven for, and returns how
-// many of its options it lists.
-func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int) int {
+// leaveOpen records a call that no declaration is proven for. remaining is how
+// many options the file's calls may still list.
+func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int) {
 	limit := min(len(options), MaxCandidates, *remaining)
 	*remaining -= limit
 	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && at.file.Lang == "ql" && len(a.omissions) == 0
@@ -441,7 +430,6 @@ func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis re
 	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {
 		a.gapAt(at, rel, string(reason))
 	}
-	return limit
 }
 
 func (d *document) result(i int) (any, string) {
@@ -514,8 +502,8 @@ func (d *document) result(i int) (any, string) {
 
 // Lua local declarations take effect after the initializer and expire at
 // the end of the enclosing block. Parameters shadow the whole function.
-func (d *document) shadowed(k symbol, site int) bool {
-	masks := d.masks[k]
+func (f frame) shadowed(name string, site int) bool {
+	d, masks := f.doc, f.writes(name)
 	if len(masks) == 0 {
 		return false
 	}

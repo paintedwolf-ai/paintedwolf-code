@@ -197,7 +197,8 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 			return relation.Snapshot{}, err
 		}
 	}
-	if rows, ok := snapshot.Tables["snapshot"]; ok && (len(rows) != 1 || rows[0][0] != int64(relation.SchemaVersion) || rows[0][1] != snapshot.ID) {
+	metadata := m.objects["snapshot"]
+	if rows, ok := snapshot.Tables["snapshot"]; ok && (len(rows) != 1 || rows[0][metadata.Position("schema_version")] != int64(relation.SchemaVersion) || rows[0][metadata.Position("snapshot_id")] != snapshot.ID) {
 		return relation.Snapshot{}, errors.New("invalid snapshot metadata")
 	}
 	for _, name := range names {

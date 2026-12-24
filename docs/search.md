@@ -4,7 +4,7 @@ Search is one system with two depths: Crossbar for fast navigation and actions, 
 
 **Machine sources:** [`lycaon/internal/search`](../lycaon/internal/search) (parser, legs, issue codes, budgets, replace states) · [`lycaon/internal/symbolsearch`](../lycaon/internal/symbolsearch) (the symbol leg) · [`lycaon/internal/contribution`](../lycaon/internal/contribution) · [`lycaon-den/src/search`](../lycaon-den/src/search) · OpenAPI search paths and schemas
 
-**See also:** [Source navigation](source-navigation.md) · [Grounding](grounding.md) · [In-view find](den.md#in-view-find) · [Keyboard shortcuts](keyboard-shortcuts.md)
+**See also:** [Source navigation](source-navigation.md) · [Chat databases](chat-databases.md) · [Grounding](grounding.md) · [In-view find](den.md#in-view-find) · [Keyboard shortcuts](keyboard-shortcuts.md)
 
 ```mermaid
 flowchart LR
@@ -58,9 +58,19 @@ Each request has a wall clock, short for the first interactive answer and longer
 
 ## Symbol leg
 
-Declarations are a federated result kind, `kind:symbol`, found live by a third leg. A query gets the leg when it is one positive term with no whitespace and regex is off, because declaration names have no spaces. Only declarations answer (functions, methods, types, classes, constants); a mention never does.
+Declarations are a federated result kind, `kind:symbol`, with a leg of their own. A query gets the leg when it is one positive term with no whitespace and regex is off, because declaration names have no spaces. Only declarations answer (functions, methods, types, classes, constants); a mention never does.
 
-A per-root declaration inventory answers once it covers the search, and each hit it returns is checked against the live file. Until then content search nominates files and outline analysis confirms declarations, the same discovery Go to definition uses. The inventory reads a file again only when the file's metadata changed or cannot rule a change out. On macOS, changes that another program holds in a memory map stay out of the inventory until that program flushes them; opening or reading the file still shows its live content. A file with a parse error lists the declarations that were recognized and is not complete: one counts when its name stands outside every error and its header is whole. The outline, the inventory and the source graph read that one answer. Names rank by how they match, ignoring case: exact, then prefix, then word starts, then abbreviations, then substrings. The leg's clock is split between discovery and outlining, and unfinished work is kept as small disposable progress bound to the catalog generation and content epoch, so a retry advances without trusting old bytes. Warming can recover on its own; a terminal resource bound says so.
+Every project root has one declaration index, which a search uses once it covers what was asked. Each hit is checked against the live file. A stored row answers only while its file is proven unchanged: by the file's times and identity where the file system is measured to show every later write, and otherwise by comparing its content again. On macOS, changes that another program holds in a memory map stay out of the index until that program flushes them; opening or reading the file still shows its live content.
+
+A file that cannot be used takes away its own declarations only. A file whose language has no declarations is outside the index, whatever its size. A source file that is too large or cannot be read is named beside the answer. A file with a syntax error keeps the declarations that were recognized and is marked as partial: one counts when its own name and parameters are whole. The outline and the index read that one answer. The file is named beside a symbol search too, since a name in its damaged part would otherwise look absent. Such a file is analyzed again when it changes, not on every question. A failure that may pass, such as a file that could not be opened, is tried again by the next scan, and the other files are not read for it.
+
+Until the index covers a root, and for a query that asks for hidden or dependency files, content search nominates files and outline analysis confirms declarations, the same discovery Go to definition uses. Questions about calls and references belong to [chat databases](chat-databases.md#project-tables). Names rank by how they match, ignoring case: exact, then prefix, then word starts, then abbreviations, then substrings. The live leg's clock is split between discovery and outlining, and unfinished work is kept as small disposable progress bound to the catalog generation and content epoch, so a retry advances without trusting old bytes. Warming can recover on its own; a terminal resource bound says so.
+
+## Search utilities in programs
+
+`rg`, `find`, `fzf` and `readtags` in a [command program](tools.md) run in-process over the root-bound source catalog and need no host binary on `PATH`. `rg --files -0 | fzf --read0 -f 'fragment'` keeps filenames that hold a newline; add `--print0` when the matches go on to `xargs -0`. `readtags --project-tags -p -ne - Name` queries the project's generated declarations; `-t` reads a tags file, or stdin with `-t -`.
+
+`fzf` options that act on the host (listening, clipboard, popup, preview, callbacks, history writes) go through host-owned ports and refuse without a grant. `--listen` on TCP works on macOS, Linux and Windows under the ordinary listen authorization. On a Unix socket it needs Linux's held directory descriptors, and refuses elsewhere with `FZF_LISTEN_REFUSED/unix_socket_unsupported_platform`.
 
 ## Federation and the store projection
 

@@ -70,19 +70,12 @@ func compact(f File, src []byte, syn Syntax) (*unit, error) {
 	return u, nil
 }
 
-// RetainedBytes charges detached syntax only. Source data, navigation facts
-// and any host index are separate reservations.
-func (s Syntax) RetainedBytes() int64 {
-	n := int64(512 + cap(s.Comments)*32 + cap(s.Nodes)*80 + cap(s.Declarations)*48 + cap(s.Gaps)*32 + cap(s.Unread)*16)
-	for _, d := range s.Declarations {
+func (u *unit) bytes() int64 {
+	n := int64(512 + cap(u.comments)*32 + cap(u.nodes)*80 + cap(u.decls)*48)
+	for _, d := range u.decls {
 		n += int64(len(d.Kind) + len(d.Name))
 	}
-	return n
-}
-
-func (u *unit) bytes() int64 {
-	s := Syntax{Comments: u.comments, Nodes: u.nodes, Declarations: u.decls}
-	return s.RetainedBytes() + int64(len(u.file.Path)+len(u.text)+len(u.first)*16) + u.loss.bytes()
+	return n + int64(len(u.file.Path)+len(u.text)+len(u.first)*16) + u.loss.bytes()
 }
 
 func (u *unit) raw(i int) string {

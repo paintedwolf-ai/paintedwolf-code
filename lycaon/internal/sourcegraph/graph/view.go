@@ -13,11 +13,11 @@ import (
 
 const (
 	MaxFiles       = 50000
-	MaxFileBytes   = tsparse.MaxSourceBytes
+	MaxFileBytes   = tsparse.MaxAnalysisBytes
 	MaxHeaderBytes = 64 << 10
 	MaxNodes       = 200000
 	MaxCandidates  = 64
-	MaxWorkers     = 4
+	MaxWorkers     = tsparse.MaxAnalysisFiles
 )
 
 var (

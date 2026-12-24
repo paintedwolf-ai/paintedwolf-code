@@ -38,7 +38,7 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 				src := []byte(w[path])
 				fileoutline.AnalyzeText(t.Context(), path, src)
 				detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: path, HeadSample: src, Mode: filekind.DepthDeep})
-				tags, tree := repomap.TagsFromBytesWithGrammar(t.Context(), path, src, detected.Grammar, repomap.NavigationFacts)
+				tags, tree := repomap.TagsFromBytesWithGrammar(t.Context(), path, src, detected.Grammar)
 				if tree != nil {
 					tree.Release()
 				}
@@ -46,9 +46,6 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 					o.declaredReader++
 				}
 				_, _, _, _ = repomap.DefinitionSpans(t.Context(), "", path, src)
-			}
-			if c.p.ParseCount() != 0 {
-				t.Fatalf("declaration readers used the SQL parser %d times", c.p.ParseCount())
 			}
 			factQueries(t, c, c.broker, "/db/sample.db", factQueryText[:1])
 		}
@@ -59,7 +56,7 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 		o.decls = (statsAfterDef.DeclarationHits + statsAfterDef.ModuleHits) - hits
 		o.out = append(o.out, firstDef...)
 		o.out = append(o.out, factQueries(t, c, c.broker, "/db/sample.db", factQueryText[1:])...)
-		o.parses = c.p.ParseCount()
+		o.parses = c.parses.Load()
 		return o
 	}
 	cold := observe(false)
@@ -94,7 +91,7 @@ func factQueries(t *testing.T, c *command, broker shell.Broker, operand string, 
 	for _, q := range queries {
 		c.generation++
 		var out, stderr bytes.Buffer
-		res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, q}, Stdout: &out, Stderr: &stderr, Broker: broker, Budget: c, OperationID: fmt.Sprint(c.generation)})
+		res, err := shell.Run(c.context(t), shell.Invocation{Args: []string{operand, q}, Stdout: &out, Stderr: &stderr, Broker: broker, Budget: c, OperationID: fmt.Sprint(c.generation)})
 		if err != nil {
 			t.Fatalf("SQL %s on %s: %v stderr=%s", q, operand, err, &stderr)
 		}

@@ -41,12 +41,9 @@ func (s *staticCatalogMetaIndex) ValidateCoverage(context.Context) (uint64, uint
 	return s.instance, s.revision.Load(), true
 }
 
-func (s *staticCatalogMetaIndex) DiscoverFiles(_ context.Context, subtree string) ([]declindex.DiscoveredFile, error) {
+func (s *staticCatalogMetaIndex) DiscoverFiles(context.Context) ([]declindex.DiscoveredFile, error) {
 	out := make([]declindex.DiscoveredFile, 0, len(s.files))
 	for _, rel := range s.files {
-		if !declindex.PathInSubtree(rel, subtree) {
-			continue
-		}
 		info, err := os.Lstat(filepath.Join(s.rootDir, filepath.FromSlash(rel)))
 		if err != nil {
 			continue
@@ -63,9 +60,8 @@ func (s *staticCatalogMetaIndex) DiscoverFiles(_ context.Context, subtree string
 }
 
 // oracleAuthorizedDeclarations independently reads the authorized fixture files
-// directly from disk (with optional draft overlays) without consulting
-// sourcecatalog or declindex.
-func oracleAuthorizedDeclarations(t *testing.T, rootDir string, scope FileScope, drafts map[string]string) []string {
+// directly from disk without consulting sourcecatalog or declindex.
+func oracleAuthorizedDeclarations(t *testing.T, rootDir string, scope FileScope) []string {
 	t.Helper()
 	var names []string
 	err := filepath.WalkDir(rootDir, func(abs string, d fs.DirEntry, walkErr error) error {
@@ -86,17 +82,11 @@ func oracleAuthorizedDeclarations(t *testing.T, rootDir string, scope FileScope,
 		if scope.Audience != HumanAudience && agentMetadataPath(rel) {
 			return nil
 		}
-		var content string
-		if draft, ok := drafts[rel]; ok {
-			content = draft
-		} else {
-			raw, readErr := os.ReadFile(abs)
-			if readErr != nil {
-				return readErr
-			}
-			content = string(raw)
+		raw, readErr := os.ReadFile(abs)
+		if readErr != nil {
+			return readErr
 		}
-		for _, line := range strings.Split(content, "\n") {
+		for _, line := range strings.Split(string(raw), "\n") {
 			fields := strings.Fields(strings.TrimSpace(line))
 			if len(fields) >= 3 && fields[0] == "DECL" {
 				names = append(names, fields[2])
@@ -118,7 +108,7 @@ func rowNames(rows []declindex.DeclarationRow) []string {
 	return out
 }
 
-type f19DeclHarness struct {
+type declHarness struct {
 	rootDir         string
 	storeDir        string
 	target          string
@@ -128,7 +118,6 @@ type f19DeclHarness struct {
 	pinnedChanged   *atomic.Int64
 	settles         *atomic.Bool // whether every later change would show
 	onStamp         *atomic.Pointer[context.CancelFunc]
-	maxFileBytes    int64
 	ext             *stubDeclExtractor
 	mgr             *declindex.Manager
 	catIdx          *staticCatalogMetaIndex
@@ -139,7 +128,7 @@ type testFloor bool
 
 func (f testFloor) Settles(fspath.FileObservation) bool { return bool(f) }
 
-func newF19DeclManager(storeDir string, pinnedChanged *atomic.Int64, settles *atomic.Bool, onStamp *atomic.Pointer[context.CancelFunc]) *declindex.Manager {
+func newDeclManager(storeDir string, pinnedChanged *atomic.Int64, settles *atomic.Bool, onStamp *atomic.Pointer[context.CancelFunc]) *declindex.Manager {
 	return declindex.NewManager(declindex.Host{
 		DirPath:     func() (string, error) { return storeDir, nil },
 		ChangeFloor: func(*os.File) declindex.ChangeFloor { return testFloor(settles.Load()) },
@@ -168,7 +157,7 @@ func newF19DeclManager(storeDir string, pinnedChanged *atomic.Int64, settles *at
 	})
 }
 
-func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
+func newDeclHarness(t *testing.T, catalogMetaOnly bool) *declHarness {
 	t.Helper()
 	rootDir := t.TempDir()
 	storeDir := t.TempDir()
@@ -190,7 +179,7 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 		files:    []string{"same.go", ".hidden.go"},
 	}
 	catIdx.revision.Store(1)
-	h := &f19DeclHarness{
+	h := &declHarness{
 		rootDir:         rootDir,
 		storeDir:        storeDir,
 		target:          target,
@@ -201,7 +190,7 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 		settles:         settles,
 		onStamp:         onStamp,
 		ext:             &stubDeclExtractor{version: "f19-v1"},
-		mgr:             newF19DeclManager(storeDir, pinnedChanged, settles, onStamp),
+		mgr:             newDeclManager(storeDir, pinnedChanged, settles, onStamp),
 		catIdx:          catIdx,
 		catalogMetaOnly: catalogMetaOnly,
 	}
@@ -213,45 +202,36 @@ func newF19DeclHarness(t *testing.T, catalogMetaOnly bool) *f19DeclHarness {
 	return h
 }
 
-func (h *f19DeclHarness) reopenManager(t *testing.T) {
+func (h *declHarness) reopenManager(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "drain old manager", h.mgr.Drain(t.Context()))
-	h.mgr = newF19DeclManager(h.storeDir, h.pinnedChanged, h.settles, h.onStamp)
+	h.mgr = newDeclManager(h.storeDir, h.pinnedChanged, h.settles, h.onStamp)
 }
 
-func (h *f19DeclHarness) query(t *testing.T, drafts map[string]string) declindex.DeclarationResult {
+func (h *declHarness) query(t *testing.T) declindex.DeclarationResult {
 	t.Helper()
-	res, err := h.enumerate(t.Context(), drafts)
+	res, err := h.enumerate(t.Context())
 	testutil.FailErr(t, "enumerate", err)
 	return res
 }
 
 // opensDuring counts source files opened by one lookup.
-func (h *f19DeclHarness) opensDuring(t *testing.T) int64 {
+func (h *declHarness) opensDuring(t *testing.T) int64 {
 	t.Helper()
 	opens := workcount.For("catalog_declaration_file_opens")
 	before := opens.Count(h.rootID)
-	h.assertMatchesOracle(t, "counted lookup", h.query(t, nil), nil)
+	h.assertMatchesOracle(t, "counted lookup", h.query(t))
 	return opens.Count(h.rootID) - before
 }
 
-func (h *f19DeclHarness) enumerate(ctx context.Context, drafts map[string]string) (declindex.DeclarationResult, error) {
+func (h *declHarness) enumerate(ctx context.Context) (declindex.DeclarationResult, error) {
 	agentScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
-	var overlay declindex.DeclarationDraftOverlay
-	if len(drafts) > 0 {
-		overlay = make(declindex.DeclarationDraftOverlay, len(drafts))
-		for k, v := range drafts {
-			overlay[k] = []byte(v)
-		}
-	}
 	q := declindex.Query{
-		ProjectID:    "p1",
-		RootID:       h.rootID,
-		MaxFileBytes: h.maxFileBytes,
-		RootPath:     h.rootDir,
-		Scope:        toDeclScope(agentScope),
-		Drafts:       overlay,
-		Extractor:    h.ext,
+		ProjectID: "p1",
+		RootID:    h.rootID,
+		RootPath:  h.rootDir,
+		Scope:     toDeclScope(agentScope),
+		Extractor: h.ext,
 	}
 	if h.catalogMetaOnly {
 		h.catIdx.revision.Add(1)
@@ -262,24 +242,24 @@ func (h *f19DeclHarness) enumerate(ctx context.Context, drafts map[string]string
 	return h.mgr.Enumerate(ctx, "p1:r1", q)
 }
 
-func (h *f19DeclHarness) assertMatchesOracle(t *testing.T, label string, res declindex.DeclarationResult, drafts map[string]string) {
+func (h *declHarness) assertMatchesOracle(t *testing.T, label string, res declindex.DeclarationResult) {
 	t.Helper()
 	agentScope := FileScope{Audience: AgentAudience, IncludeHidden: false}
 	if res.Incomplete {
 		t.Fatalf("%s incomplete: %+v", label, res)
 	}
-	if got, want := rowNames(res.Rows), oracleAuthorizedDeclarations(t, h.rootDir, agentScope, drafts); !slices.Equal(got, want) {
+	if got, want := rowNames(res.Rows), oracleAuthorizedDeclarations(t, h.rootDir, agentScope); !slices.Equal(got, want) {
 		t.Fatalf("%s rows = %v, want %v", label, got, want)
 	}
 }
 
-func (h *f19DeclHarness) overwritePreservedMtime(t *testing.T, body string) {
+func (h *declHarness) overwritePreservedMtime(t *testing.T, body string) {
 	t.Helper()
 	testutil.FailErr(t, "in-place overwrite", os.WriteFile(h.target, []byte(body), 0o644))
 	testutil.FailErr(t, "preserve mtime", os.Chtimes(h.target, h.origMod, h.origMod))
 }
 
-func (h *f19DeclHarness) renameReplacePreservedMtime(t *testing.T, tmpName, body string) {
+func (h *declHarness) renameReplacePreservedMtime(t *testing.T, tmpName, body string) {
 	t.Helper()
 	tmp := filepath.Join(h.rootDir, tmpName)
 	testutil.FailErr(t, "write tmp", os.WriteFile(tmp, []byte(body), 0o644))
@@ -287,34 +267,34 @@ func (h *f19DeclHarness) renameReplacePreservedMtime(t *testing.T, tmpName, body
 	testutil.FailErr(t, "rename tmp", os.Rename(tmp, h.target))
 }
 
-func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
+func checkDeclarationMode(t *testing.T, catalogMetaOnly bool) {
 	t.Helper()
-	h := newF19DeclHarness(t, catalogMetaOnly)
+	h := newDeclHarness(t, catalogMetaOnly)
 	agedTick := time.Now().Add(-time.Hour).UnixNano()
 	h.pinnedChanged.Store(agedTick)
 	// Another program could change the file unseen, so rows stay provisional.
 	h.settles.Store(false)
 
 	// 1. Initial read matches independent oracle without tree walks under catalog-only discovery.
-	r1 := h.query(t, nil)
-	h.assertMatchesOracle(t, "initial", r1, nil)
+	r1 := h.query(t)
+	h.assertMatchesOracle(t, "initial", r1)
 	if catalogMetaOnly && r1.TreeWalks != 0 {
 		t.Fatalf("catalog-only initial TreeWalks = %d, want 0", r1.TreeWalks)
 	}
 
 	// 2. Unchanged warm read reuses cached declarations with 0 extractor parses.
 	callsBefore := h.ext.calls.Load()
-	rUnchanged := h.query(t, nil)
+	rUnchanged := h.query(t)
 	if rUnchanged.FilesScanned != 0 || h.ext.calls.Load() != callsBefore || rUnchanged.FilesReused != 1 {
 		t.Fatalf("unchanged read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
 			rUnchanged.FilesScanned, rUnchanged.FilesReused, h.ext.calls.Load()-callsBefore)
 	}
-	h.assertMatchesOracle(t, "unchanged", rUnchanged, nil)
+	h.assertMatchesOracle(t, "unchanged", rUnchanged)
 
 	// 3. In-place overwrite by such a program with identical size, mtime, ctime, mode, dev and ino: the digest catches it.
 	h.overwritePreservedMtime(t, "DECL function BBBB\n")
-	r2 := h.query(t, nil)
-	h.assertMatchesOracle(t, "after unseen in-place overwrite", r2, nil)
+	r2 := h.query(t)
+	h.assertMatchesOracle(t, "after unseen in-place overwrite", r2)
 	if r2.FilesScanned < 1 {
 		t.Fatalf("expected rescan after unseen overwrite, got FilesScanned=%d", r2.FilesScanned)
 	}
@@ -322,13 +302,13 @@ func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 	// 4. Manager reopen after identical-stamp in-place replacement (persisted content witness survives reopen).
 	h.overwritePreservedMtime(t, "DECL function R1R1\n")
 	h.reopenManager(t)
-	rReopen := h.query(t, nil)
-	h.assertMatchesOracle(t, "after manager reopen over identical-stamp replacement", rReopen, nil)
+	rReopen := h.query(t)
+	h.assertMatchesOracle(t, "after manager reopen over identical-stamp replacement", rReopen)
 	if rReopen.FilesScanned < 1 {
 		t.Fatalf("expected rescan after manager reopen over replacement, got FilesScanned=%d", rReopen.FilesScanned)
 	}
 	callsBefore = h.ext.calls.Load()
-	rReopenWarm := h.query(t, nil)
+	rReopenWarm := h.query(t)
 	if rReopenWarm.FilesScanned != 0 || h.ext.calls.Load() != callsBefore || rReopenWarm.FilesReused != 1 {
 		t.Fatalf("post-reopen warm read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
 			rReopenWarm.FilesScanned, rReopenWarm.FilesReused, h.ext.calls.Load()-callsBefore)
@@ -337,73 +317,69 @@ func checkF19DeclarationMode(t *testing.T, catalogMetaOnly bool) {
 	// 5. Absent persisted content witness forces revalidation instead of false-fresh reuse.
 	clearPersistedDigest(t, h)
 	h.overwritePreservedMtime(t, "DECL function W1W1\n")
-	rAbsentWitness := h.query(t, nil)
-	h.assertMatchesOracle(t, "after absent content witness", rAbsentWitness, nil)
+	rAbsentWitness := h.query(t)
+	h.assertMatchesOracle(t, "after absent content witness", rAbsentWitness)
 
 	// 6. Same-tick atomic rename replacement (new inode, same size, preserved mtime, same ctime, same mode).
 	h.renameReplacePreservedMtime(t, ".tmp_f19", "DECL function CCCC\n")
-	r3 := h.query(t, nil)
-	h.assertMatchesOracle(t, "after same-tick atomic rename", r3, nil)
+	r3 := h.query(t)
+	h.assertMatchesOracle(t, "after same-tick atomic rename", r3)
 	if r3.FilesScanned < 1 {
 		t.Fatalf("expected rescan after same-tick atomic rename, got FilesScanned=%d", r3.FilesScanned)
 	}
 
-	checkF19SingleScannerBeforePublish(t, h)
-	checkF19CompetingPublication(t, h)
-	checkF19IsolationDraftsAndRevocation(t, h)
+	checkSingleScannerBeforePublish(t, h)
+	checkCompetingPublication(t, h)
+	checkIsolationAndRevocation(t, h)
 }
 
-// checkF19SingleScannerBeforePublish exercises a single scanner whose target
-// file is overwritten in place with identical full metadata inside the
-// beforePublish interval (with no competing scanner). The prepublication
+// checkSingleScannerBeforePublish exercises a single scanner whose target
+// file is overwritten in place with identical full metadata after its read
+// (with no competing scanner). The prepublication
 // barrier must reject the stale row and digest so the initial consumer never
 // receives stale PRE1, and the next query must observe POST and settle cleanly.
-func checkF19SingleScannerBeforePublish(t *testing.T, h *f19DeclHarness) {
+func checkSingleScannerBeforePublish(t *testing.T, h *declHarness) {
 	t.Helper()
 	h.overwritePreservedMtime(t, "DECL function PRE1\n")
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
-	testutil.FailErr(t, "store for single-scanner beforePublish", err)
-
 	var replaced atomic.Bool
-	store.SetBeforePublish(func(_ []string) {
+	h.ext.afterRead = func(string) {
 		if replaced.CompareAndSwap(false, true) {
 			h.overwritePreservedMtime(t, "DECL function POST\n")
 		}
-	})
-	t.Cleanup(func() { store.SetBeforePublish(nil) })
+	}
 
-	rFirst := h.query(t, nil)
-	store.SetBeforePublish(nil)
+	rFirst := h.query(t)
+	h.ext.afterRead = nil
 	if !replaced.Load() {
-		t.Fatal("single-scanner beforePublish hook did not execute")
+		t.Fatal("the file was not read")
 	}
 	firstNames := rowNames(rFirst.Rows)
 	if slices.Contains(firstNames, "PRE1") {
-		t.Fatalf("single-scanner beforePublish published stale PRE1: incomplete=%v reasons=%v rows=%v",
+		t.Fatalf("single-scanner change after the read published stale PRE1: incomplete=%v reasons=%v rows=%v",
 			rFirst.Incomplete, rFirst.IncompleteReasons, firstNames)
 	}
 	if !rFirst.Incomplete && !slices.Equal(firstNames, []string{"POST"}) {
-		t.Fatalf("single-scanner beforePublish first answer = incomplete=%v reasons=%v rows=%v, want concurrent_modification uncertainty or [POST]",
+		t.Fatalf("single-scanner change after the read first answer = incomplete=%v reasons=%v rows=%v, want concurrent_modification uncertainty or [POST]",
 			rFirst.Incomplete, rFirst.IncompleteReasons, firstNames)
 	}
 	if rFirst.Incomplete && !slices.Contains(rFirst.IncompleteReasons, "concurrent_modification") {
-		t.Fatalf("single-scanner beforePublish incomplete reasons = %v, want concurrent_modification", rFirst.IncompleteReasons)
+		t.Fatalf("single-scanner change after the read incomplete reasons = %v, want concurrent_modification", rFirst.IncompleteReasons)
 	}
 
-	rRecovered := h.query(t, nil)
-	h.assertMatchesOracle(t, "after single-scanner beforePublish recovery", rRecovered, nil)
+	rRecovered := h.query(t)
+	h.assertMatchesOracle(t, "after single-scanner change after the read recovery", rRecovered)
 	callsBefore := h.ext.calls.Load()
-	rWarm := h.query(t, nil)
-	h.assertMatchesOracle(t, "warm reuse after beforePublish recovery", rWarm, nil)
+	rWarm := h.query(t)
+	h.assertMatchesOracle(t, "warm reuse after change after the read recovery", rWarm)
 	if rWarm.FilesScanned != 0 || h.ext.calls.Load() != callsBefore || rWarm.FilesReused != 1 {
-		t.Fatalf("post-beforePublish warm read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
+		t.Fatalf("after recovery warm read = scanned:%d reused:%d callsDelta:%d, want 0/1/0",
 			rWarm.FilesScanned, rWarm.FilesReused, h.ext.calls.Load()-callsBefore)
 	}
 }
 
-func clearPersistedDigest(t *testing.T, h *f19DeclHarness) {
+func clearPersistedDigest(t *testing.T, h *declHarness) {
 	t.Helper()
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
+	store, err := h.mgr.StoreFor(declindex.Tree{Key: "p1:r1", ProjectID: "p1", RootID: h.rootID, RootPath: h.rootDir})
 	testutil.FailErr(t, "store for digest clear", err)
 	dbFile := store.File()
 	h.reopenManager(t)
@@ -415,48 +391,44 @@ func clearPersistedDigest(t *testing.T, h *f19DeclHarness) {
 	testutil.FailErr(t, "close decl db", db.Close())
 }
 
-// checkF19CompetingPublication deterministically interleaves an older scan
-// paused at beforePublish with a newer scan over identical-metadata live bytes,
+// checkCompetingPublication deterministically interleaves an older scan
+// paused after its read with a newer scan over identical-metadata live bytes,
 // verifying that the winning generation's rows and content digest remain bound
 // together and never pair stale rows with a newer digest.
-func checkF19CompetingPublication(t *testing.T, h *f19DeclHarness) {
+func checkCompetingPublication(t *testing.T, h *declHarness) {
 	t.Helper()
 	h.overwritePreservedMtime(t, "DECL function OLD1\n")
-	store, err := h.mgr.StoreFor("p1:r1", "p1", h.rootID, h.rootDir)
-	testutil.FailErr(t, "store for competing publication", err)
-
 	paused := make(chan struct{})
 	release := make(chan struct{})
 	var hooked atomic.Bool
-	store.SetBeforePublish(func(_ []string) {
+	h.ext.afterRead = func(string) {
 		if hooked.CompareAndSwap(false, true) {
 			close(paused)
 			<-release
 		}
-	})
-	t.Cleanup(func() { store.SetBeforePublish(nil) })
+	}
 
 	w1Done := make(chan declindex.DeclarationResult, 1)
 	go func() {
-		w1Done <- h.query(t, nil)
+		w1Done <- h.query(t)
 	}()
 	<-paused
 
-	// While Writer 1 holds OLD1 at beforePublish, replace in-place with NEW2
+	// While Writer 1 holds OLD1, replace in-place with NEW2
 	// at identical full metadata and complete Writer 2.
 	h.overwritePreservedMtime(t, "DECL function NEW2\n")
-	r2 := h.query(t, nil)
-	h.assertMatchesOracle(t, "competing writer 2", r2, nil)
+	r2 := h.query(t)
+	h.assertMatchesOracle(t, "competing writer 2", r2)
 
 	close(release)
 	<-w1Done
-	store.SetBeforePublish(nil)
+	h.ext.afterRead = nil
 
 	// After both writers settle, the persisted generation must serve NEW2 with
 	// zero re-scans (proving rows and persisted content_sha256 both belong to NEW2).
 	callsBefore := h.ext.calls.Load()
-	rSettled := h.query(t, nil)
-	h.assertMatchesOracle(t, "settled after competing publication", rSettled, nil)
+	rSettled := h.query(t)
+	h.assertMatchesOracle(t, "settled after competing publication", rSettled)
 	if rSettled.FilesScanned != 0 || h.ext.calls.Load() != callsBefore {
 		t.Fatalf("settled competing publication rescanned: scanned=%d callsDelta=%d",
 			rSettled.FilesScanned, h.ext.calls.Load()-callsBefore)
@@ -464,35 +436,32 @@ func checkF19CompetingPublication(t *testing.T, h *f19DeclHarness) {
 
 	// A subsequent identical-metadata edit to NEW3 must still be detected.
 	h.overwritePreservedMtime(t, "DECL function NEW3\n")
-	rNext := h.query(t, nil)
-	h.assertMatchesOracle(t, "post-competing replacement", rNext, nil)
+	rNext := h.query(t)
+	h.assertMatchesOracle(t, "post-competing replacement", rNext)
 }
 
-func checkF19IsolationDraftsAndRevocation(t *testing.T, h *f19DeclHarness) {
+func checkIsolationAndRevocation(t *testing.T, h *declHarness) {
 	t.Helper()
 	// Mutating only an excluded file (.hidden.go) cannot alter authorized agent output.
 	testutil.FailErr(t, "replace excluded hidden", os.WriteFile(h.hidden, []byte("DECL function HID2\n"), 0o644))
 	testutil.FailErr(t, "preserve hidden mtime", os.Chtimes(h.hidden, h.origMod, h.origMod))
 	callsBefore := h.ext.calls.Load()
-	rExcluded := h.query(t, nil)
+	rExcluded := h.query(t)
 	if rExcluded.FilesScanned != 0 || h.ext.calls.Load() != callsBefore {
 		t.Fatalf("excluded-only edit caused scan: scanned=%d callsDelta=%d",
 			rExcluded.FilesScanned, h.ext.calls.Load()-callsBefore)
 	}
-	h.assertMatchesOracle(t, "after excluded-only edit", rExcluded, nil)
+	h.assertMatchesOracle(t, "after excluded-only edit", rExcluded)
 
-	// Draft overlay shadows disk replacement; clearing draft reveals current disk replacement.
-	drafts := map[string]string{"same.go": "DECL function DDDD\n"}
-	h.assertMatchesOracle(t, "with draft", h.query(t, drafts), drafts)
-	h.renameReplacePreservedMtime(t, ".tmp_f19_2", "DECL function EEEE\n")
-	h.assertMatchesOracle(t, "after clearing draft over replacement", h.query(t, nil), nil)
+	h.renameReplacePreservedMtime(t, ".tmp_2", "DECL function EEEE\n")
+	h.assertMatchesOracle(t, "after another replacement", h.query(t))
 
 	// Permission revocation fails closed even when CatalogMetaOnly still carries old (size, mtime).
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		h.pinnedChanged.Store(0)
 		testutil.FailErr(t, "chmod 0000", os.Chmod(h.target, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(h.target, 0o644) })
-		rRevoked := h.query(t, nil)
+		rRevoked := h.query(t)
 		hasReadFailure := slices.Contains(rRevoked.IncompleteReasons, "permission_denied") ||
 			slices.Contains(rRevoked.IncompleteReasons, "parse_or_read_error")
 		if !rRevoked.Incomplete || !hasReadFailure || len(rRevoked.Rows) != 0 {
@@ -502,33 +471,33 @@ func checkF19IsolationDraftsAndRevocation(t *testing.T, h *f19DeclHarness) {
 	}
 }
 
-// TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration proves that
+// TestDeclarationConsumerObservesCurrentAuthorizedGeneration proves that
 // declaration readers observe the current authorized source generation across
 // cold root walks and warm catalog-only (CatalogMetaOnly) discovery, including
 // identical-metadata in-place overwrites, manager reopens, absent content
 // witnesses, same-tick atomic rename replacements, competing publications,
-// excluded-file mutations, draft overlays, and permission revocations. It also
+// excluded-file mutations and permission revocations. It also
 // proves which files a lookup opens.
-func TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T) {
+func TestDeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T) {
 	t.Run("cold_walk", func(t *testing.T) {
-		checkF19DeclarationMode(t, false)
+		checkDeclarationMode(t, false)
 	})
 	t.Run("warm_catalog_meta_only", func(t *testing.T) {
-		checkF19DeclarationMode(t, true)
+		checkDeclarationMode(t, true)
 	})
 	for _, metaOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("settling/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
-			checkF19Settling(t, metaOnly)
+			checkSettling(t, metaOnly)
 		})
 		t.Run(fmt.Sprintf("exchange/catalog_meta_only=%t", metaOnly), func(t *testing.T) {
-			checkF19Exchange(t, metaOnly)
+			checkExchange(t, metaOnly)
 		})
 	}
-	t.Run("cancellation", checkF19CancellationBetweenFiles)
-	t.Run("invalidations_and_restart", checkF19InvalidationsNeverDecide)
+	t.Run("cancellation", checkCancellationBetweenFiles)
+	t.Run("invalidations_and_restart", checkInvalidationsNeverDecide)
 }
 
-func (h *f19DeclHarness) addFiles(t *testing.T, count int, body string) {
+func (h *declHarness) addFiles(t *testing.T, count int, body string) {
 	t.Helper()
 	for i := range count {
 		rel := fmt.Sprintf("extra%02d.go", i)
@@ -537,8 +506,8 @@ func (h *f19DeclHarness) addFiles(t *testing.T, count int, body string) {
 	}
 }
 
-func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
-	h := newF19DeclHarness(t, catalogMetaOnly)
+func checkSettling(t *testing.T, catalogMetaOnly bool) {
+	h := newDeclHarness(t, catalogMetaOnly)
 	h.addFiles(t, 2, "DECL function Extra\n")
 	const files = 3
 	opens := func(label string, want int64) {
@@ -550,7 +519,7 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	}
 
 	h.settles.Store(false)
-	h.query(t, nil)
+	h.query(t)
 	opens("a later change could hide", files)
 	opens("asked again", files)
 	h.settles.Store(true)
@@ -571,7 +540,7 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	unusable := func(body string, wantOpens, wantParses int64) {
 		t.Helper()
 		lookup := func() {
-			if res := h.query(t, nil); !res.Incomplete || res.FilesErrored != 1 {
+			if res := h.query(t); !res.Incomplete || res.FilesErrored != 1 {
 				t.Fatalf("%q = %+v, want one error", body, res)
 			}
 		}
@@ -587,21 +556,12 @@ func checkF19Settling(t *testing.T, catalogMetaOnly bool) {
 	}
 	unusable("BROKEN\n", 0, 0)
 	unusable("TIMEOUT\n", 1, 1)
-
-	// A settled oversized file is read again when the byte limit allows it.
-	writeDeclFile(t, h.rootDir, "extra01.go", "DECL function Big\n"+strings.Repeat("// padding\n", 20))
-	h.maxFileBytes = 64
-	if res := h.query(t, nil); !slices.Contains(res.IncompleteReasons, "file_oversized") {
-		t.Fatalf("small limit = %+v, want an oversized file", res)
-	}
-	h.maxFileBytes = 0
-	h.assertMatchesOracle(t, "after the limit rose", h.query(t, nil), nil)
 }
 
 // Some file systems keep every time of two files that change places, so only
 // the file number at each path tells them apart.
-func checkF19Exchange(t *testing.T, catalogMetaOnly bool) {
-	h := newF19DeclHarness(t, catalogMetaOnly)
+func checkExchange(t *testing.T, catalogMetaOnly bool) {
+	h := newDeclHarness(t, catalogMetaOnly)
 	h.pinnedChanged.Store(h.origMod.UnixNano())
 	h.addFiles(t, 1, "DECL function BBBB\n")
 	other := filepath.Join(h.rootDir, "extra00.go")
@@ -609,7 +569,7 @@ func checkF19Exchange(t *testing.T, catalogMetaOnly bool) {
 	expect := func(want map[string]string) {
 		t.Helper()
 		got := map[string]string{}
-		for _, row := range h.query(t, nil).Rows {
+		for _, row := range h.query(t).Rows {
 			got[row.Path] = row.Name
 		}
 		if !maps.Equal(got, want) {
@@ -628,19 +588,19 @@ func checkF19Exchange(t *testing.T, catalogMetaOnly bool) {
 	expect(map[string]string{"same.go": "BBBB", "extra00.go": "AAAA"})
 }
 
-func checkF19CancellationBetweenFiles(t *testing.T) {
-	h := newF19DeclHarness(t, true)
+func checkCancellationBetweenFiles(t *testing.T) {
+	h := newDeclHarness(t, true)
 	const extra = 200
 	h.addFiles(t, extra, "DECL function Extra\n")
 	h.settles.Store(false)
-	h.query(t, nil)
+	h.query(t)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	h.onStamp.Store(&cancel)
 	opens := workcount.For("catalog_declaration_file_opens")
 	before := opens.Count(h.rootID)
-	_, err := h.enumerate(ctx, nil)
+	_, err := h.enumerate(ctx)
 	h.onStamp.Store(nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled lookup = %v", err)
@@ -650,28 +610,28 @@ func checkF19CancellationBetweenFiles(t *testing.T) {
 	}
 }
 
-// checkF19InvalidationsNeverDecide shows that only a file's own state decides
+// checkInvalidationsNeverDecide shows that only a file's own state decides
 // whether it is read again, however many invalidations a store counted before
 // and after it was closed and opened.
-func checkF19InvalidationsNeverDecide(t *testing.T) {
+func checkInvalidationsNeverDecide(t *testing.T) {
 	for _, before := range []int{0, 3} {
 		for _, after := range []int{0, 1} {
 			for _, edit := range []bool{false, true} {
 				t.Run(fmt.Sprintf("before=%d/after=%d/edit=%t", before, after, edit), func(t *testing.T) {
-					h := newF19DeclHarness(t, false)
+					h := newDeclHarness(t, false)
 					h.addFiles(t, 1, "DECL function Extra\n")
 					invalidate := func(times int) {
 						for range times {
 							h.mgr.Invalidate(func(string) bool { return true })
 						}
 					}
-					h.query(t, nil)
+					h.query(t)
 					invalidate(before)
 					h.overwritePreservedMtime(t, "DECL function LATE\n")
-					h.query(t, nil)
+					h.query(t)
 
 					h.reopenManager(t)
-					h.query(t, nil)
+					h.query(t)
 					want := int64(0)
 					if edit {
 						h.renameReplacePreservedMtime(t, ".tmp_restart", "DECL function EDIT\n")
@@ -679,7 +639,7 @@ func checkF19InvalidationsNeverDecide(t *testing.T) {
 					}
 					invalidate(after)
 					parses := h.ext.calls.Load()
-					h.assertMatchesOracle(t, "after restart", h.query(t, nil), nil)
+					h.assertMatchesOracle(t, "after restart", h.query(t))
 					if got := h.ext.calls.Load() - parses; got != want {
 						t.Fatalf("parsed %d files, want %d", got, want)
 					}

@@ -32,6 +32,7 @@ type document struct {
 	bound []boundImport
 	ids   []string
 	owner []int
+	part  []int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -50,6 +51,35 @@ type binding struct {
 	doc                   *document
 	index                 int
 	kind, name, qualified string
+	at                    place
+}
+
+// place is where a name is spelled: bytes of one syntax node. The zero place
+// belongs to a name that the source does not spell on its own.
+type place struct{ node, start, end int }
+
+func (u *unit) whole(i int) place {
+	if i <= 0 {
+		return place{}
+	}
+	return place{i, u.nodes[i].Start, u.nodes[i].End}
+}
+
+// spelled finds a name that fills a node, alone, quoted or after a fixed lead.
+func (u *unit) spelled(i int, name, lead string) place {
+	at := u.whole(i)
+	switch raw := u.raw(i); {
+	case at.node == 0 || name == "":
+		return place{}
+	case raw == name:
+	case raw == `"`+name+`"` || raw == "'"+name+"'":
+		at.start, at.end = at.start+1, at.end-1
+	case lead != "" && raw == lead+name:
+		at.start += len(lead)
+	default:
+		return place{}
+	}
+	return at
 }
 
 func (b binding) id() string { return b.doc.ids[b.index] }
@@ -81,7 +111,7 @@ func dotted(f File, p string) string {
 
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
-	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
+	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n), part: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
@@ -123,10 +153,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			return err
 		}
 		if i != 0 {
-			d.owner[i] = d.owner[v.Parent]
-			if def, ok := d.definitions[v.Parent]; ok && has("function class macro", def.kind) {
-				d.owner[i] = v.Parent
-			}
+			d.place(i)
 		}
 		if root != "" {
 			d.ids[i] = nodeID(prefix, i, v)
@@ -135,7 +162,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			dartBodies[d.unit.next[i]] = i
 		}
 		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
-			d.owner[i] = dartBodies[i]
+			d.owner[i], d.part[i] = dartBodies[i], 0
 		}
 		if d.identify(i, tags[[2]int{v.Start, v.End}]) && i != 0 {
 			delete(tags, [2]int{v.Start, v.End})
@@ -190,7 +217,7 @@ func (d *document) identify(i int, tag Declaration) bool {
 	v := d.unit.nodes[i]
 	if i == 0 {
 		owner := qualify(d.unit.file, d.module, 0, "")
-		d.define(0, "module", owner, owner)
+		d.define(0, "module", owner, owner, place{})
 		return false
 	}
 	if d.analysis.request["nodes"] && isName(v.Kind) {
@@ -236,13 +263,13 @@ func (d *document) identify(i int, tag Declaration) bool {
 	case kind == "":
 		return false
 	}
+	named := d.unit.declarationName(i)
 	if name == "" && !unnamed {
-		j := d.unit.field(i, "name", "declarator", "operator")
-		if j < 0 && !has(functionValues, v.Kind) {
-			j = d.unit.firstName(i)
-		}
-		if j >= 0 && d.unit.nodes[j].Kind == "function_declarator" {
-			j = d.unit.field(j, "declarator")
+		j := named
+		if d.unit.field(i, "name", "declarator") < 0 {
+			if j = d.unit.field(i, "operator"); j < 0 && !has(functionValues, v.Kind) {
+				j = d.unit.firstName(i)
+			}
 		}
 		name = d.unit.name(j)
 	}
@@ -260,11 +287,17 @@ func (d *document) identify(i int, tag Declaration) bool {
 	if prefix != "" {
 		prefix += "."
 	}
-	d.define(i, kind, name, prefix+name)
+	var at place
+	if d.provider.scope == structural {
+		at = d.labelPlace(i, name)
+	} else if d.unit.raw(named) == name {
+		at = d.unit.whole(named)
+	}
+	d.define(i, kind, name, prefix+name, at)
 	return true
 }
-func (d *document) define(i int, kind, name, qualified string) {
-	b := binding{d, i, kind, name, qualified}
+func (d *document) define(i int, kind, name, qualified string, at place) {
+	b := binding{d, i, kind, name, qualified, at}
 	d.definitions[i] = b
 	v := d.unit.nodes[i]
 	d.decls[i] = decl{

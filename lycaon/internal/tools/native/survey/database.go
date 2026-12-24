@@ -232,7 +232,7 @@ func (v *DatabaseView) resetScan() {
 	v.indexErr = nil
 }
 
-func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDelayedEpochRetry bool) ([]graph.File, bool, error) {
+func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bool) ([]graph.File, bool, error) {
 	// Resolve the profile once per admitted scan. Recheck its scope before
 	// the first open. The graph retains the original context for every
 	// delivery barrier, including when this scan supplied cached results.
@@ -264,18 +264,12 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 		res.closeAdded(v.heldText())
 		return nil, false, ctxErr
 	}
-	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
+	if err := v.confirmRead(ctx, initial, res.added); err != nil {
 		res.closeAdded(v.heldText())
-		if allowDelayedEpochRetry && !v.catalogProven {
+		if again && errors.Is(err, graph.ErrRevoked) {
 			return nil, true, nil
 		}
-		return nil, false, graph.ErrRevoked
-	}
-	if !initial && !v.catalogProven {
-		if verifyErr := v.verifyContinuation(ctx); verifyErr != nil {
-			res.closeAdded(v.heldText())
-			return nil, false, verifyErr
-		}
+		return nil, false, err
 	}
 	maps.Copy(v.files, res.added)
 	v.module.blocked = res.moduleBlocked

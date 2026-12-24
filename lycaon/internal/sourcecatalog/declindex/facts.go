@@ -32,17 +32,41 @@ type FactSnapshot struct {
 // ErrUnfilled reports that too many files have no stored facts yet.
 var ErrUnfilled = errors.New("sourcecatalog: stored facts are incomplete")
 
+// FactQuery is what a question about facts says beside the files it selects.
+type FactQuery struct {
+	// AdmitsDir keeps a walk out of directories that hold no admitted file.
+	AdmitsDir func(relPath string) bool
+	// AdmitsKey names the admission of the files. What one question proved
+	// about them serves the next one with the same key.
+	AdmitsKey string
+	// Drafts holds the unsaved text of open documents by path.
+	Drafts map[string][]byte
+	// Unwatched checks every file, because the watch may not have caught up.
+	Unwatched bool
+	// MaxUnread is how many files may be read before the answer. With more to
+	// read there is ErrUnfilled. Zero sets no limit.
+	MaxUnread int
+	read      func(FactSnapshot) error
+}
+
 // ReadFacts brings the rows of req's files up to date and gives read one state
-// of them. What read learned holds only when ReadFacts returns no error. With
-// more than maxUnread files to read first it returns ErrUnfilled; zero reads all.
-func (m *Manager) ReadFacts(ctx context.Context, key string, req Query, maxUnread int, read func(FactSnapshot) error) (DeclarationResult, error) {
-	req.readFacts, req.maxUnread = read, maxUnread
+// of them. What read learned holds only when ReadFacts returns no error. The
+// admission alone decides which files those are, so directories that wait to be
+// asked for are read as well.
+func (m *Manager) ReadFacts(ctx context.Context, key string, req Query, facts FactQuery, read func(FactSnapshot) error) (DeclarationResult, error) {
+	facts.read = read
+	req.facts, req.Boundary = facts, nil
+	if facts.Unwatched {
+		req.OpenCleanIndex, req.WatchState = nil, nil
+	}
 	return m.Enumerate(ctx, key, req)
 }
 
 // readFacts puts the facts of unsaved documents into the transaction of the
 // question. It is always rolled back, so they are never stored.
-func readFacts(ctx context.Context, db *sql.DB, req Query, extractor DeclarationExtractor, drafts map[string][]byte, partial bool, keep func(relPath string) bool) (err error) {
+func readFacts(ctx context.Context, db *sql.DB, q FactQuery, extractor DeclarationExtractor, partial bool, keep, admits func(relPath string) bool) (err error) {
+	drafts := maps.Clone(q.Drafts)
+	maps.DeleteFunc(drafts, func(path string, _ []byte) bool { return !admits(path) })
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: len(drafts) == 0})
 	if err != nil {
 		return err
@@ -51,7 +75,7 @@ func readFacts(ctx context.Context, db *sql.DB, req Query, extractor Declaration
 
 	snapshot := FactSnapshot{Partial: partial}
 	if err := listFactFiles(ctx, tx, func(f FactFile) {
-		if keep(f.Path) {
+		if _, unsaved := drafts[f.Path]; !unsaved && keep(f.Path) {
 			snapshot.Files = append(snapshot.Files, f)
 		}
 	}); err != nil {
@@ -67,7 +91,7 @@ func readFacts(ctx context.Context, db *sql.DB, req Query, extractor Declaration
 	}
 	snapshot.Reader = filefacts.NewReader(ctx, tx)
 	defer func() { err = errors.Join(err, snapshot.Reader.Close()) }()
-	return req.readFacts(snapshot)
+	return q.read(snapshot)
 }
 
 func listFactFiles(ctx context.Context, tx *sql.Tx, visit func(FactFile)) error {

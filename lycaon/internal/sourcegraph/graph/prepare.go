@@ -10,12 +10,12 @@ import (
 
 // analyze keeps one analysis, built for exactly the relations, files and room
 // asked for. It is never extended: a statement gets the rows it would get alone.
-func (s *Source) analyze(ctx context.Context, want demand, prefix string, navigation *callIndex) error {
+func (s *Source) analyze(ctx context.Context, want demand, prefix string) error {
 	var ext *summaryView
 	if s.prefixBind != nil {
 		ext = s.prefixBind.index
 	}
-	if navigation == nil && s.live != nil && s.live.answers(want, prefix, ext, relation.Room(ctx)) {
+	if s.live != nil && s.live.answers(want, prefix, ext, relation.Room(ctx)) {
 		return nil
 	}
 	s.dropLive()
@@ -52,24 +52,8 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 			return err
 		}
 	}
-	if navigation != nil {
-		if err := navigation.declarations(ctx, s, a); err != nil {
-			return err
-		}
-		a.navigation = navigation
-	}
 	if err := a.resolve(ctx, s); err != nil {
 		return err
-	}
-	if navigation != nil {
-		a.navigation = nil
-		navigation.admit = nil
-		if navigation.err != nil {
-			return navigation.err
-		}
-		if err := s.valid(ctx); err != nil {
-			return err
-		}
 	}
 	s.callRowsBuilt += uint64(len(a.rows["calls"]))
 	a.finish()

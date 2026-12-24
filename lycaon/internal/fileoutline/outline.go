@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // Symbol is one structural entry with a 1-based line number.
@@ -42,14 +43,8 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// EmbeddedGaps are the script and style regions this outline does not cover.
-	EmbeddedGaps []repomap.EmbeddedGap `json:"embedded_gaps,omitempty"`
-	// Definitions, Calls, Units, and Callables retain internal source facts for
-	// navigation consumers and never appear on published wire or briefing payloads.
+	// Definitions carry source spans for callers in the process, not the wire.
 	Definitions []repomap.DefinitionSpan `json:"-"`
-	Calls       []repomap.CallReference  `json:"-"`
-	Units       []repomap.StructuralUnit `json:"-"`
-	Callables   []repomap.CallableFact   `json:"-"`
 }
 
 var markupStructureKinds = map[string]bool{
@@ -122,7 +117,7 @@ func BuildContent(ctx context.Context, relPath string, data []byte, sizeBytes in
 // AnalyzeText returns cached structural analysis for source bytes.
 func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	return processAnalysisCache.analyze(ctx, filenameHint, src, func() Result {
-		return analyzeText(ctx, filenameHint, src, repomap.NavigationFacts, nil)
+		return analyzeText(ctx, filenameHint, src, nil)
 	})
 }
 
@@ -130,14 +125,33 @@ func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 // found in it. It must not keep or release the tree.
 type TreeVisitor func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan)
 
-// AnalyzeDeclarations is AnalyzeText for a reader of whole projects. It leaves
-// out what only navigation needs, uses no cache, and lends the file's one parse
-// to visit. A file without a tree has no visit.
+// AnalyzeDeclarations is AnalyzeText for a reader of whole projects. It uses
+// no cache and lends the file's one parse to visit. A file without a tree has
+// no visit.
 func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte, visit TreeVisitor) Result {
-	return analyzeText(ctx, filenameHint, src, repomap.DefinitionFacts, visit)
+	return analyzeText(ctx, filenameHint, src, visit)
 }
 
-func analyzeText(ctx context.Context, filenameHint string, src []byte, scope repomap.FactScope, visit TreeVisitor) Result {
+// DeclarationGrammar returns the grammar whose definitions AnalyzeText reports
+// for these bytes. It is nil for a diff, a log, a Markdown document and a file
+// of no known language. The first bytes of a larger file are enough.
+func DeclarationGrammar(ctx context.Context, filenameHint string, src []byte) *grammars.LangEntry {
+	found, diff := detect(ctx, filepath.Base(strings.TrimSpace(filenameHint)), src)
+	if diff || found.Grammar == nil || found.Grammar.Name == "markdown" {
+		return nil
+	}
+	return found.Grammar
+}
+
+func detect(ctx context.Context, base string, src []byte) (found filekind.DetectResult, diff bool) {
+	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
+		return filekind.DetectResult{}, true
+	}
+	found = filekind.Detect(ctx, filekind.DetectReq{Filename: base, HeadSample: src, Mode: filekind.DepthDeep})
+	return found, found.Grammar != nil && found.Grammar.Name == "diff"
+}
+
+func analyzeText(ctx context.Context, filenameHint string, src []byte, visit TreeVisitor) Result {
 	text := string(src)
 	res := Result{
 		Kind:       api.OutlineKindSymbols,
@@ -146,16 +160,8 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte, scope rep
 		Symbols:    []Symbol{},
 	}
 	base := filepath.Base(strings.TrimSpace(filenameHint))
-	if ext := strings.ToLower(filepath.Ext(base)); ext == ".diff" || ext == ".patch" {
-		outlineDiff(&res, text)
-		return res
-	}
-	detectRes := filekind.Detect(ctx, filekind.DetectReq{
-		Filename:   base,
-		HeadSample: src,
-		Mode:       filekind.DepthDeep,
-	})
-	if detectRes.Grammar != nil && detectRes.Grammar.Name == "diff" {
+	detectRes, diff := detect(ctx, base, src)
+	if diff {
 		outlineDiff(&res, text)
 		return res
 	}
@@ -171,11 +177,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte, scope rep
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	if detectRes.Grammar != nil && filekind.EmbedsScripts(detectRes.Grammar.Name) {
-		// Navigation is what finds the scripts that have no facts.
-		scope = repomap.NavigationFacts
-	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, scope)
+	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
 	if tree != nil {
 		defer tree.Release()
 	}
@@ -208,10 +210,6 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
-	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
-	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
-	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
-	res.EmbeddedGaps = append([]repomap.EmbeddedGap(nil), outcome.Gaps...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {

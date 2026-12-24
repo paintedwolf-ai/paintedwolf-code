@@ -58,6 +58,26 @@ func (r Root) watchRoot() string {
 	return r.Path
 }
 
+// dirWatched reports whether the watcher of watchRoot sees changes in dir, a
+// folder of this tree. A tree inside another root can be reached through a link
+// that leads out of the watch, so its physical place must be the lexical one.
+func (r Root) dirWatched(dir string) bool {
+	if r.Within == "" {
+		return repochange.DirWatched(r.Path, dir)
+	}
+	rel, err := filepath.Rel(r.Within, r.Path)
+	if err != nil || !filepath.IsLocal(rel) || !filepath.IsLocal(filepath.FromSlash(dir)) ||
+		!repochange.DirWatched(r.Within, path.Join(filepath.ToSlash(rel), dir)) {
+		return false
+	}
+	outer, err := filepath.EvalSymlinks(r.Within)
+	if err != nil {
+		return false
+	}
+	inner, err := filepath.EvalSymlinks(r.Path)
+	return err == nil && inner == filepath.Join(outer, rel)
+}
+
 // Entry is one cataloged path below a root.
 type Entry struct {
 	RootID      string

@@ -85,7 +85,7 @@ func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
 		t.Run(fixture.language, func(t *testing.T) {
 			entry := *grammars.DetectLanguageByName(fixture.language)
 			src := []byte(fixture.source)
-			parsed := cache.tagWithOptions(t.Context(), entry, src, DefinitionFacts, true)
+			parsed := cache.tagWithOptions(t.Context(), entry, src, true)
 			if parsed.failure != nil || parsed.noTagger || parsed.tree == nil {
 				t.Fatalf("cached tag %s: %+v", fixture.language, parsed)
 			}
@@ -119,7 +119,7 @@ func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
 				parsesOp := uuid.NewString()
 				ctx := workcount.Operation(t.Context(), parsesOp)
 				entry := grammars.DetectLanguageByName(fixture.language)
-				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry, NavigationFacts)
+				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry)
 				if tree == nil {
 					t.Errorf("expected retained tree for %s", fixture.language)
 					return

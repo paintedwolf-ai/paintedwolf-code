@@ -71,7 +71,7 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 		if source.close == nil {
 			source.close = func() {}
 		}
-		source.work = captured.Work
+		source.work, source.seen = captured.Work, captured.Seen
 		if captured.Oversized {
 			source.oversized = true
 			source.header = captured.Header

@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	// A larger file cannot be parsed.
-	maxDeclarationFileBytes int64 = tsparse.MaxSourceBytes
+	// MaxFileBytes bounds the read of one file. A larger one cannot be parsed.
+	MaxFileBytes int64 = tsparse.MaxAnalysisBytes
 	// defaultDeclForegroundBatchSize bounds per-transaction batching on foreground scans.
 	defaultDeclForegroundBatchSize = 512
 )
@@ -42,24 +42,17 @@ func scanBatches(
 	stale []DiscoveredFile,
 	batchSize int,
 	backgroundWarm bool,
-) (int, uint64, []DeclarationFileError, []string, error) {
+) (int, uint64, []DeclarationFileError, []IncompleteReason, error) {
 	scanned := 0
 	var lastRev uint64
 	var pubErrors []DeclarationFileError
-	var pubReasons []string
+	var pubReasons []IncompleteReason
 
 	workers := boundedWorkers(backgroundWarm)
 
 	publishChunk := func(updates []fileUpdate) error {
 		if len(updates) == 0 {
 			return nil
-		}
-		if hook := store.beforePublish; hook != nil {
-			paths := make([]string, len(updates))
-			for i, u := range updates {
-				paths[i] = u.path
-			}
-			hook(paths)
 		}
 
 		// Pre-publish retirement/detach check.
@@ -68,7 +61,7 @@ func scanBatches(
 		}
 
 		// Pre-publish identity, revision, content, and authority recheck for each completed file.
-		verified, chunkPubErrs, chunkPubReasons := recheckChunk(stored, updates, admit.fresh(), workers)
+		verified, chunkPubErrs, chunkPubReasons := recheckChunk(ctx, stored, updates, admit.fresh(), workers)
 		pubErrors = append(pubErrors, chunkPubErrs...)
 		for _, r := range chunkPubReasons {
 			pubReasons = appendUniqueReason(pubReasons, r)
@@ -96,7 +89,7 @@ func scanBatches(
 	// Overlap one completed batch's pre-publish recheck and SQLite commit with
 	// the next batch's parallel file scan, preserving strict batch order,
 	// writeMu serialization, retirement/fencing checks, and cancellation recovery.
-	usePipeline := existingEmpty && !backgroundWarm && store.beforePublish == nil && len(stale) > batchSize
+	usePipeline := existingEmpty && !backgroundWarm && len(stale) > batchSize
 	var (
 		pubCh     chan []fileUpdate
 		pubDone   chan error
@@ -119,7 +112,7 @@ func scanBatches(
 			pubDone <- firstErr
 		}()
 	}
-	finishPipeline := func(scanErr error) (int, uint64, []DeclarationFileError, []string, error) {
+	finishPipeline := func(scanErr error) (int, uint64, []DeclarationFileError, []IncompleteReason, error) {
 		if usePipeline {
 			close(pubCh)
 			if pubErr := <-pubDone; pubErr != nil {
@@ -210,21 +203,22 @@ func scanChunk(
 }
 
 func recheckChunk(
+	ctx context.Context,
 	stored persistedRows,
 	updates []fileUpdate,
 	admit admission,
 	workers int,
-) ([]fileUpdate, []DeclarationFileError, []string) {
+) ([]fileUpdate, []DeclarationFileError, []IncompleteReason) {
 	// The caller's callbacks run on this goroutine only.
 	recheckErrs := make([]error, len(updates))
-	recheckReasons := make([]string, len(updates))
+	recheckReasons := make([]IncompleteReason, len(updates))
 	fsIndexes := make([]int, 0, len(updates))
 	for i, u := range updates {
-		if u.openedInfo == nil || (u.state != DeclarationStateComplete && u.state != DeclarationStateEmpty) {
+		if u.openedInfo == nil {
 			continue
 		}
 		if !admit.file(u.path) {
-			recheckReasons[i] = "authority_revoked"
+			recheckReasons[i] = ReasonAuthorityRevoked
 			recheckErrs[i] = errors.New("path no longer admitted before publication")
 			continue
 		}
@@ -232,17 +226,17 @@ func recheckChunk(
 	}
 
 	// Every file is rechecked: a cancelled lookup still keeps completed work.
-	eachIndex(context.Background(), len(fsIndexes), workers, func(i int) {
+	eachIndex(context.WithoutCancel(ctx), len(fsIndexes), workers, func(i int) {
 		idx := fsIndexes[i]
-		recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(stored.osRoot, stored.opener, updates[idx], stored.stampOf, stored.maxBytes)
+		recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(stored.osRoot, stored.opener, updates[idx], stored.stampOf)
 	})
 
 	verified := make([]fileUpdate, 0, len(updates))
 	var pubErrors []DeclarationFileError
-	var pubReasons []string
+	var pubReasons []IncompleteReason
 	for i, u := range updates {
 		if recheckErrs[i] != nil {
-			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, Error: recheckErrs[i].Error()})
+			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, State: DeclarationStateError, Error: failureText(recheckErrs[i])})
 			pubReasons = appendUniqueReason(pubReasons, recheckReasons[i])
 			continue
 		}
@@ -255,59 +249,59 @@ func recheckChunk(
 // filesystem identity (no symlink replacement), unchanged revision (size, mtime,
 // ctime), bounded authorized content digest, and read permission right before
 // SQLite publication.
-func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp, maxBytes int64) (string, error) {
+func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp) (IncompleteReason, error) {
 	fsPath := filepath.FromSlash(u.path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return "permission_denied", err
+			return ReasonPermissionDenied, err
 		}
 		if isSymlinkOrEscapeErr(err) {
-			return "symlink_or_nonregular", err
+			return ReasonNotRegular, err
 		}
-		return "concurrent_modification", err
+		return ReasonConcurrentModification, err
 	}
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
-		return "symlink_or_nonregular", fmt.Errorf("file replaced by symlink or non-regular entry before publication: %s", u.path)
+		return ReasonNotRegular, errors.New("file replaced by symlink or non-regular entry before publication")
 	}
 	if !sameRootFile(u.openedInfo, lstatInfo) {
-		return "concurrent_modification", fmt.Errorf("file identity changed before publication: %s", u.path)
+		return ReasonConcurrentModification, errors.New("file identity changed before publication")
 	}
 	// Re-open to verify read permission has not been revoked and validate
 	// bounded content bytes on the held descriptor before SQLite publication.
 	f, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return "permission_denied", err
+			return ReasonPermissionDenied, err
 		}
 		if isSymlinkOrEscapeErr(err) {
-			return "symlink_or_nonregular", err
+			return ReasonNotRegular, err
 		}
-		return "concurrent_modification", err
+		return ReasonConcurrentModification, err
 	}
 	defer func() { _ = f.Close() }()
 	fInfo, statErr := f.Stat()
 	if statErr != nil {
-		return "concurrent_modification", statErr
+		return ReasonConcurrentModification, statErr
 	}
 	if !fInfo.Mode().IsRegular() {
-		return "symlink_or_nonregular", fmt.Errorf("reopened entry is not a regular file before publication: %s", u.path)
+		return ReasonNotRegular, errors.New("reopened entry is not a regular file before publication")
 	}
 	if !os.SameFile(u.openedInfo, fInfo) {
-		return "concurrent_modification", fmt.Errorf("opened identity changed before publication: %s", u.path)
+		return ReasonConcurrentModification, errors.New("opened identity changed before publication")
 	}
-	if reason, err := validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf); err != nil {
+	if reason, err := validateRecheckedMetadata(u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf); err != nil {
 		return reason, err
 	}
 	if u.contentSHA256 == "" {
-		return "concurrent_modification", fmt.Errorf("missing content digest before publication: %s", u.path)
+		return "concurrent_modification", errors.New("missing content digest before publication")
 	}
-	data, readErr := readFileBounded(f, fInfo.Size(), maxBytes)
+	data, readErr := readFileBounded(f, fInfo.Size(), MaxFileBytes)
 	if readErr != nil {
 		return "concurrent_modification", readErr
 	}
 	if int64(len(data)) != u.readBytes || contentSHA256Hex(data) != u.contentSHA256 {
-		return "concurrent_modification", fmt.Errorf("file content modified before publication: %s", u.path)
+		return "concurrent_modification", errors.New("file content modified before publication")
 	}
 	return "", nil
 }
@@ -317,26 +311,25 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 // stamp so a same-inode edit occurring between Lstat and f.Stat cannot publish
 // stale declarations.
 func validateRecheckedMetadata(
-	path string,
 	openedInfo os.FileInfo,
 	readBytes int64,
 	lstatInfo os.FileInfo,
 	fInfo os.FileInfo,
 	stampOf func(os.FileInfo) FileStamp,
-) (string, error) {
+) (IncompleteReason, error) {
 	openedStamp := stampOf(openedInfo)
 	if lstatInfo.Size() != readBytes || stampOf(lstatInfo) != openedStamp {
-		return "concurrent_modification", fmt.Errorf("file modified before publication: %s", path)
+		return ReasonConcurrentModification, errors.New("file modified before publication")
 	}
 	if fInfo.Size() != readBytes || stampOf(fInfo) != openedStamp {
-		return "concurrent_modification", fmt.Errorf("reopened file modified before publication: %s", path)
+		return ReasonConcurrentModification, errors.New("reopened file modified before publication")
 	}
 	return "", nil
 }
 
-// scanOneFile performs a root-relative held read bounded by maxBytes, verifying
-// non-symlink regular file identity and never certifying oversized or errored
-// files as empty/complete.
+// scanOneFile performs a root-relative held read bounded by MaxFileBytes, verifying
+// non-symlink regular file identity and never certifying a source file that is
+// too large or cannot be analyzed as empty or complete.
 func scanOneFile(
 	ctx context.Context,
 	stored persistedRows,
@@ -344,7 +337,7 @@ func scanOneFile(
 	extractor DeclarationExtractor,
 	writeGen uint64,
 ) fileUpdate {
-	osRoot, opener, stampOf, maxBytes := stored.osRoot, stored.opener, stored.stampOf, stored.maxBytes
+	osRoot, opener, stampOf := stored.osRoot, stored.opener, stored.stampOf
 	u := fileUpdate{path: f.Path, revisionKey: f.RevisionKey, writeGen: writeGen}
 	failed := func(msg string) fileUpdate {
 		u.state, u.errorMsg = DeclarationStateError, msg
@@ -353,7 +346,7 @@ func scanOneFile(
 	fsPath := filepath.FromSlash(f.Path)
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
 	u.revisionKey = FormatRevisionKey(lstatInfo, stampOf(lstatInfo))
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
@@ -361,7 +354,7 @@ func scanOneFile(
 	}
 	file, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
 	defer func() { _ = file.Close() }()
 
@@ -369,7 +362,7 @@ func scanOneFile(
 	floor := stored.floorOf(file)
 	openedInfo, err := file.Stat()
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
 	settled := floor.Settles(fspath.ObserveFile(openedInfo))
 	u.revisionKey = FormatRevisionKey(openedInfo, stampOf(openedInfo))
@@ -378,24 +371,27 @@ func scanOneFile(
 	}
 
 	// The limit applies to the bytes read, since a file can grow after its stat.
-	data, err := readFileBounded(file, openedInfo.Size(), maxBytes)
+	data, err := readFileBounded(file, openedInfo.Size(), MaxFileBytes)
 	if err != nil {
-		return failed(err.Error())
+		return failed(failureText(err))
 	}
-	contentDigest := contentSHA256Hex(data)
-	if int64(len(data)) > maxBytes {
+	digest := contentSHA256Hex(data)
+	if int64(len(data)) > MaxFileBytes {
 		var size int64
-		if contentDigest, size, err = digestWithRest(data, file); err != nil {
-			return failed(err.Error())
+		if digest, size, err = digestWithRest(data, file); err != nil {
+			return failed(failureText(err))
 		}
 		if u.facts = extractor.ExtractDeclarations(ctx, f.Path, data).Facts; u.facts != nil {
 			u.facts.Size = size
 		}
+		u.state = DeclarationStateEmpty
+		if extractor.Provides(ctx, f.Path, data) {
+			u.state, u.errorMsg = DeclarationStateOversized, fmt.Sprintf("larger than %d bytes", MaxFileBytes)
+		}
 		if ctx.Err() != nil {
 			return fileUpdate{}
 		}
-		u.state, u.contentSHA256, u.settled = DeclarationStateOversized, contentDigest, settled
-		u.errorMsg = fmt.Sprintf("file exceeds declaration byte ceiling (%d bytes)", maxBytes)
+		u.contentSHA256, u.settled = digest, settled
 		return u
 	}
 
@@ -403,21 +399,18 @@ func scanOneFile(
 	if ctx.Err() != nil {
 		return fileUpdate{}
 	}
-	if failure := ext.failure(); failure != "" {
-		// Without a digest the row is never reused, so the file is tried again.
-		if ext.SyntaxError {
-			u.contentSHA256, u.settled, u.facts = contentDigest, settled, ext.Facts
-		}
-		return failed(failure)
+	u.state, u.errorMsg = ext.outcome()
+	if u.state == DeclarationStateError {
+		// Without a digest a scan tries the file again.
+		return u
 	}
-	u.contentSHA256, u.settled, u.facts = contentDigest, settled, ext.Facts
+	u.contentSHA256, u.settled, u.facts = digest, settled, ext.Facts
 	u.openedInfo, u.readBytes = openedInfo, int64(len(data))
-	u.state = DeclarationStateEmpty
 	if ext.Supported {
 		u.rows = buildExtractedRows(f.Path, u.revisionKey, ext.Declarations)
 	}
-	if len(u.rows) > 0 {
-		u.state = DeclarationStateComplete
+	if u.state == DeclarationStateComplete && len(u.rows) == 0 {
+		u.state = DeclarationStateEmpty
 	}
 	return u
 }
@@ -451,6 +444,15 @@ func digestWithRest(head []byte, file io.Reader) (string, int64, error) {
 	_, _ = h.Write(head)
 	n, err := io.Copy(h, file)
 	return hex.EncodeToString(h.Sum(nil)), int64(len(head)) + n, err
+}
+
+// failureText leaves out the path, which the report carries beside the message.
+func failureText(err error) string {
+	var onPath *os.PathError
+	if errors.As(err, &onPath) {
+		return onPath.Err.Error()
+	}
+	return err.Error()
 }
 
 func readFileBounded(file *os.File, sizeHint, maxBytes int64) ([]byte, error) {

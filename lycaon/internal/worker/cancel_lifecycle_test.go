@@ -166,23 +166,23 @@ func (*recordedCancellations) Terminal(context.Context, string, string) {}
 // records nothing from the failed read, and works when it is tried again.
 func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 	const reason = "fixture stopped"
-	for name, arrange := range map[string]func(q WorkerQueue, reads *failingReads, jobID string) (end func(context.Context) error, recorded func() int){
-		"a person cancels": func(q WorkerQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
+	for name, arrange := range map[string]func(queue *SQLQueue, reads *failingReads, jobID string) (end func(context.Context) error, recorded func() int){
+		"a person cancels": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			records := &recordedCancellations{}
-			service := &CancelService{Queue: q, Tasks: reads, Cancellations: records, Events: records}
+			service := &CancelService{Queue: queue, Tasks: reads, Cancellations: records, Events: records}
 			return func(ctx context.Context) error {
 				_, err := service.CancelJob(ctx, jobID, reason)
 				return err
 			}, func() int { return len(*records) }
 		},
-		"its workflow run stops": func(q WorkerQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
+		"its workflow run stops": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			records := &recordedCancellations{}
-			service := &RunStopService{Queue: q, Tasks: reads, Cancellations: records}
+			service := &RunStopService{Queue: queue, Tasks: reads, Cancellations: records}
 			return func(ctx context.Context) error {
 				return service.cancelTask(ctx, api.WorkerTask{ID: jobID, ParentSessionID: "parent", Status: api.WorkerStatusPending}, reason)
 			}, func() int { return len(*records) }
 		},
-		"the report is compiled": func(q WorkerQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
+		"the report is compiled": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			reports := 0
 			return func(ctx context.Context) error {
 				result, err := cancellationResultForJob(ctx, reads, jobID, ChangeReportDeps{})
@@ -192,9 +192,9 @@ func TestJobIsNotEndedFromAFailedRead(t *testing.T) {
 				return err
 			}, func() int { return reports }
 		},
-		"its runtime is released": func(q WorkerQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
+		"its runtime is released": func(queue *SQLQueue, reads *failingReads, jobID string) (func(context.Context) error, func() int) {
 			executor := &parkedRuntimeExecutor{}
-			poller := NewLocalWorkerPoller(q, reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+			poller := NewLocalWorkerPoller(queue, reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 			return func(ctx context.Context) error { return poller.Abort(ctx, jobID) }, func() int {
 				if executor.stopped == "" {
 					return 0

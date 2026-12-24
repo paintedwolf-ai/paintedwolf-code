@@ -1,7 +1,12 @@
 package gtsqueries
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -24,6 +29,16 @@ func allCuratedQueries() map[string]string {
 		merged[name] = query
 	}
 	return merged
+}
+
+// Digest names the queries of this build.
+func Digest() string {
+	queries := allCuratedQueries()
+	hash := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(queries)) {
+		_, _ = fmt.Fprintf(hash, "%d %s %d %s", len(name), name, len(queries[name]), queries[name])
+	}
+	return hex.EncodeToString(hash.Sum(nil)[:8])
 }
 
 func registerAll() {

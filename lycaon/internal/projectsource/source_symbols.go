@@ -79,12 +79,7 @@ func ListProjectSourceSymbols(ctx context.Context, p ProjectSource, req SourceSy
 	return SourceSymbolsResult{SHA256: read.SHA256, Symbols: symbols, Truncated: truncated}, nil
 }
 
-// SourceSymbolsForContent projects definitions into symbol categories.
-func SourceSymbolsForContent(ctx context.Context, relPath string, src []byte) ([]SourceSymbol, error) {
-	analysis := fileoutline.AnalyzeText(ctx, relPath, src)
-	return sourceSymbolsFromAnalysis(analysis)
-}
-
+// sourceSymbolsFromAnalysis projects definitions into symbol categories.
 func sourceSymbolsFromAnalysis(analysis fileoutline.Result) ([]SourceSymbol, error) {
 	if err := analysis.DefinitionError(); err != nil {
 		return nil, err

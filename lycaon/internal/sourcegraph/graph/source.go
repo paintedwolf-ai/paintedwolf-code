@@ -18,7 +18,6 @@ type Source struct {
 	// MaxFiles overrides the default MaxFiles cap when positive.
 	MaxFiles                    int
 	attach                      func(context.Context, Identity) (context.Context, error)
-	calls                       *callIndex
 	requirements                GoRequirements
 	moduleRead                  bool
 	inventoryDigest, baseDigest string
@@ -58,8 +57,7 @@ func NewSourceWithBudget(cache *Cache, view View, parser Parser, transient relat
 }
 
 // NewScopedSource binds one authorized acquisition cohort to an immutable view.
-// attach must retain the caller's cancellation and resource accounting. Only
-// graph preparation uses it. A foreground lookup never asks for source intake.
+// attach must retain the caller's cancellation and resource accounting.
 func NewScopedSource(cache *Cache, view View, parser Parser, transient relation.Budget, attach func(context.Context, Identity) (context.Context, error)) *Source {
 	s := NewSourceWithBudget(cache, view, parser, transient)
 	s.attach = attach
@@ -90,7 +88,6 @@ func (s *Source) Close() error {
 	s.attach = nil
 	s.dropSubset()
 	s.dropLive()
-	s.calls = nil
 	if s.compact != nil {
 		s.compact.releaseAllCallees()
 	}
@@ -294,7 +291,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 			s.prefixBind = &prefixBinding{prefix: prefix, index: ext}
 			defer func() { s.prefixBind = nil }()
 		}
-		if err := s.analyze(ctx, want, prefix, nil); err != nil {
+		if err := s.analyze(ctx, want, prefix); err != nil {
 			return relation.Snapshot{}, err
 		}
 		for k, v := range s.live.rows {
@@ -340,7 +337,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 func (s *Source) Trim() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.calls != nil {
+	if s.closed {
 		return false
 	}
 	kept := s.loaded || s.live != nil || s.subset != nil || s.answer.tables != ""
