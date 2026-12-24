@@ -533,11 +533,6 @@ func (s *Store) MarkResumeDelivered(ctx context.Context, leaseID string) error {
 	return err
 }
 
-// InterruptSession retires armed waits and undelivered coordinator results.
-func (s *Store) InterruptSession(ctx context.Context, sessionID, status string) error {
-	return s.RetireSession(ctx, sessionID, status, "session interruption")
-}
-
 // RetireSession records the local lifecycle event alongside the original wait reason.
 func (s *Store) RetireSession(ctx context.Context, sessionID, status, cause string) error {
 	if s == nil || s.DB == nil {
