@@ -24,6 +24,7 @@ type Sessions interface {
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
 	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
+	ChangeMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
@@ -35,11 +36,10 @@ type Transcript interface {
 	MessageEventsOutboxed() bool
 	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
-	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
-	ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
+	PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, change store.MessageChange, guard store.PromotionVersionGuard) (api.Message, bool, error)
+	RescreenMessage(ctx context.Context, sessionID, messageID string, change store.MessageChange) (api.Message, bool, error)
 	StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error
 	ToolResultMessageID(ctx context.Context, sessionID, toolCallID string) (string, error)
-	UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)
 }
 
 // StoredText screens the copies a session keeps.

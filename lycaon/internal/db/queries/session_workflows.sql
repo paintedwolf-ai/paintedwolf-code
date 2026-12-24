@@ -36,6 +36,14 @@ ON CONFLICT(session_id) DO UPDATE SET
     vars_json = excluded.vars_json,
     updated_at = excluded.updated_at;
 
+-- name: ListSessionsWaitingForBlueprint :many
+SELECT scaffold.session_id
+FROM session_workflow_scaffold AS scaffold
+JOIN sessions ON sessions.id = scaffold.session_id
+WHERE sessions.project_id = sqlc.arg(project_id)
+  AND json_extract(NULLIF(scaffold.vars_json, ''), CAST(sqlc.arg(field) AS TEXT)) = CAST(sqlc.arg(path) AS TEXT)
+ORDER BY scaffold.session_id;
+
 -- name: SaveRunManifest :exec
 INSERT INTO workflow_run_manifests (run_id, manifest_yaml) VALUES (?, ?);
 

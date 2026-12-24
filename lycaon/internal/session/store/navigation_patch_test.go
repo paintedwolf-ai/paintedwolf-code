@@ -47,3 +47,22 @@ func TestNavigationPatchPreservesMessageAndRejectsStaleResults(t *testing.T) {
 		t.Fatalf("navigation-only row reads a source context: %+v", read.SourceContext)
 	}
 }
+
+func TestReferencesFoundBeforeAViewWasStoredAreKept(t *testing.T) {
+	db := testdbfixture.Open(t, "navigation-view.db")
+	testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
+	s := NewSQL(db)
+	sess, err := s.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append", s.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{ID: "m", Role: api.MessageRoleUser, Content: "`a.go`"}))
+	read, err := s.Transcript.GetMessage(t.Context(), sess.ID, "m")
+	testutil.FailErr(t, "read message", err)
+	_, err = s.Transcript.PatchMessageViewContext(t.Context(), sess.ID, "m", api.ViewContext{Editors: []api.ViewEditor{}, Diffs: []api.ViewPath{}, Findings: []api.ViewFinding{}})
+	testutil.FailErr(t, "store view", err)
+	found := []api.NavigationReference{{Mention: "a.go", Path: "a.go", ProjectID: testdbseed.DefaultProjectID, ID: "ref-0", Syntax: "code", Status: api.NavigationPending}}
+	stored, err := s.Transcript.PatchMessageNavigation(t.Context(), sess.ID, "m", NavigationContentHash(read.Content), read.NavigationRefs, found)
+	testutil.FailErr(t, "store references", err)
+	if len(stored.NavigationRefs) != 1 || !hasView(stored) {
+		t.Fatalf("message = %+v, want its reference and its view", stored)
+	}
+}

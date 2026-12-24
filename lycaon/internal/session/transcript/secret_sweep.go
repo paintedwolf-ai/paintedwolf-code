@@ -18,25 +18,23 @@ import (
 
 // ApplyTrackedUserMessage publishes a managed reference for an unchanged opening message.
 func (m *Service) ApplyTrackedUserMessage(ctx context.Context, sessionID string, before, tracked api.Message) error {
-	existing, err := m.transcriptStore.GetMessage(ctx, sessionID, before.ID)
+	stored, changed, err := m.transcriptStore.RescreenMessage(ctx, sessionID, before.ID, func(msg *api.Message) (bool, error) {
+		if msg.Role != api.MessageRoleUser || msg.Origin != api.MessageOriginUser ||
+			msg.Seq != before.Seq || msg.Content != before.Content ||
+			!slices.Equal(msg.ContentParts, before.ContentParts) {
+			return false, nil
+		}
+		msg.Content, msg.ContentParts = tracked.Content, tracked.ContentParts
+		msg.HostSecretRedaction = tracked.HostSecretRedaction
+		return true, nil
+	})
 	if errors.Is(err, store.ErrMessageNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if existing.Role != api.MessageRoleUser || existing.Origin != api.MessageOriginUser ||
-		existing.Seq != before.Seq || existing.Content != before.Content ||
-		!slices.Equal(existing.ContentParts, before.ContentParts) {
-		return nil
-	}
-	existing.Content, existing.ContentParts = tracked.Content, tracked.ContentParts
-	existing.HostSecretRedaction = tracked.HostSecretRedaction
-	stored, err := m.transcriptStore.ReplaceScreenedMessageIfCurrent(ctx, sessionID, existing.ID, existing)
-	if err != nil {
-		return err
-	}
-	if stored.ID != "" {
+	if changed {
 		m.PublishPatch(ctx, sessionID, stored)
 	}
 	return nil
@@ -316,23 +314,27 @@ func (m *Service) sweepMessages(ctx context.Context, sessionID string, generatio
 	return rewritten, failed
 }
 
-// rescreenStoredMessage rewrites a row when current evidence changes it.
+// rescreenStoredMessage rewrites a row when current evidence changes it. A row
+// written since msg was read has passed the same screen on its way in.
 func (m *Service) rescreenStoredMessage(ctx context.Context, sessionID string, msg api.Message, generation uint64) (bool, error) {
-	screened, changed := m.redactMessageForStorage(ctx, msg)
-	if !changed {
+	if _, changed := m.redactMessageForStorage(ctx, msg); !changed {
 		return false, m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation)
 	}
-	// Seq advances so a client holding the earlier row accepts the rewrite; ord
-	// and ts are creation-time.
-	screened.Seq = msg.Seq + 1
-	if _, err := m.transcriptStore.ReplaceScreenedMessage(ctx, sessionID, msg.ID, screened); err != nil {
+	screened, rewritten, err := m.transcriptStore.RescreenMessage(ctx, sessionID, msg.ID, func(stored *api.Message) (bool, error) {
+		screened, changed := m.redactMessageForStorage(ctx, *stored)
+		*stored = screened
+		return changed, nil
+	})
+	if err != nil {
 		return false, err
 	}
 	if err := m.transcriptStore.StampMessageScreenGeneration(ctx, sessionID, msg.ID, generation); err != nil {
-		return true, err
+		return rewritten, err
 	}
-	// Observers render from the row, so a silent rewrite would leave a value on
-	// screen that the store no longer holds.
-	m.PublishPatch(ctx, sessionID, screened)
-	return true, nil
+	if rewritten {
+		// Observers render from the row, so a silent rewrite would leave a value on
+		// screen that the store no longer holds.
+		m.PublishPatch(ctx, sessionID, screened)
+	}
+	return rewritten, nil
 }

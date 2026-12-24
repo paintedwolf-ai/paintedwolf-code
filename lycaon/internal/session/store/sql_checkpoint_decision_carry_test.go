@@ -50,7 +50,7 @@ func TestUpdateMessageKeepsSettledCheckpointDecision(t *testing.T) {
 		ToolCallID: stored[0].ToolResult.ToolCallID,
 	}
 	enriched.EvidenceHandles = []string{"ev-1"}
-	_, err = s.Transcript.UpdateMessage(ctx, sess.ID, enriched.ID, enriched)
+	_, err = replaceMessage(ctx, s.Transcript, sess.ID, enriched.ID, enriched)
 	testutil.FailErr(t, "enrich tool row", err)
 
 	after, err := s.Transcript.GetMessages(ctx, sess.ID)

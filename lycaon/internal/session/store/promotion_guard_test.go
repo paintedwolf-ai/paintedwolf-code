@@ -25,11 +25,6 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 	seeded := progresstest.UpdateRows(t, progressStore, sess.ID, progress.UpdateRowSpec{ID: initialSeed.Rows[0].ID, State: progresstest.State("done")})
 	initialProgressVer := int64(seeded.DocumentVersion())
 
-	promoter, ok := st.Transcript.(store.GuardedMessagePromoter)
-	if !ok {
-		t.Fatal("sqlTranscript must implement GuardedMessagePromoter")
-	}
-
 	// Append a provisional internal assistant draft.
 	draft := api.Message{
 		ID:          "draft-report-1",
@@ -40,10 +35,12 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 	}
 	testutil.FailErr(t, "append provisional draft", st.Transcript.AppendMessages(ctx, sess.ID, draft))
 
-	promotePatch := draft
-	promotePatch.Visibility = api.MessageVisibilityTranscript
-	promotePatch.Kind = api.MessageKindCompletionReport
-	promotePatch.DraftStatus = api.DraftStatusCommitted
+	promote := func(msg *api.Message) (bool, error) {
+		msg.Visibility = api.MessageVisibilityTranscript
+		msg.Kind = api.MessageKindCompletionReport
+		msg.DraftStatus = api.DraftStatusCommitted
+		return true, nil
+	}
 
 	// Case 1: Second writer bumps sessions.worker_generation (e.g., new worker ordinal)
 	// AFTER eligibility was read at gen=0 and BEFORE PromoteMessageIfCurrent commits.
@@ -53,7 +50,7 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 	)
 	testutil.FailErr(t, "bump sessions.worker_generation", err)
 
-	_, err = promoter.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promotePatch, store.PromotionVersionGuard{
+	_, _, err = st.Transcript.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promote, store.PromotionVersionGuard{
 		WorkerGeneration: 0,
 		ProgressVersion:  initialProgressVer,
 		ProgressRootID:   sess.ID,
@@ -77,7 +74,7 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 		t.Fatal("expected progress document version to advance")
 	}
 
-	_, err = promoter.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promotePatch, store.PromotionVersionGuard{
+	_, _, err = st.Transcript.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promote, store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  initialProgressVer,
 		ProgressRootID:   sess.ID,
@@ -93,7 +90,7 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 
 	// Case 3: Matching current (workerGen=1, progressVer=updatedSnap.DocumentVersion())
 	// commits atomically and promotes the message to the transcript.
-	committed, err := promoter.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promotePatch, store.PromotionVersionGuard{
+	committed, _, err := st.Transcript.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promote, store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  int64(updatedSnap.DocumentVersion()),
 		ProgressRootID:   sess.ID,
@@ -109,7 +106,7 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 	}
 
 	// Case 4: Invalid negative guard versions fail closed without mutating the row.
-	_, err = promoter.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promotePatch, store.PromotionVersionGuard{
+	_, _, err = st.Transcript.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promote, store.PromotionVersionGuard{
 		WorkerGeneration: 1,
 		ProgressVersion:  -1,
 		ProgressRootID:   sess.ID,

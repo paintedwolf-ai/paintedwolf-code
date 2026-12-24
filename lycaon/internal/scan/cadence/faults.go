@@ -73,29 +73,22 @@ func scannerFaultCleared(row scanbase.SeriesRow, currentIdentity string) bool {
 func markUnavailableDispatch(ctx context.Context, c *Service, claimed scanbase.SeriesRow, fault *scancatalog.ConfigFaultError) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	row, err := c.series.GetSeries(ctx, claimed.CanonicalPath, claimed.ScannerID)
-	if err != nil {
-		slog.WarnContext(ctx, "read scan dispatch for unavailable mark", "scanner_id", claimed.ScannerID, "error", err)
-		return
-	}
-	if row == nil || row.DispatchToken != claimed.DispatchToken {
-		return
-	}
-	if claimed.DispatchPassID == "" {
-		holdDispatchedDesire(row)
-	}
-	row.DesiredPassID = ""
-	releaseClaim(row)
-	row.DirtySinceAt = time.Time{}
-	row.DueAt = time.Time{}
-	row.MaxDueAt = time.Time{}
-	row.ConsecutiveFailures = 0
-	row.UnavailableReason = fault.Reason
-	row.UnavailableDetail = fault.Error()
-	row.UnavailableContractIdentity = currentScannerFaultIdentity(ctx, c.Registry, row.CanonicalPath, row.ScannerID, row.Categories...)
-	row.UpdatedAt = nowUTC(c)
-	if err := c.series.UpsertSeries(ctx, *row); err != nil {
-		slog.WarnContext(ctx, "mark scan series unavailable", "scanner_id", row.ScannerID, "error", err)
+	identity := currentScannerFaultIdentity(ctx, c.Registry, claimed.CanonicalPath, claimed.ScannerID, claimed.Categories...)
+	if _, err := (claimBook{c: c}).settleClaim(ctx, claimed, func(row *scanbase.SeriesRow) {
+		if claimed.DispatchPassID == "" {
+			holdDispatchedDesire(row)
+		}
+		row.DesiredPassID = ""
+		releaseClaim(row)
+		row.DirtySinceAt = time.Time{}
+		row.DueAt = time.Time{}
+		row.MaxDueAt = time.Time{}
+		row.ConsecutiveFailures = 0
+		row.UnavailableReason = fault.Reason
+		row.UnavailableDetail = fault.Error()
+		row.UnavailableContractIdentity = identity
+	}); err != nil {
+		slog.WarnContext(ctx, "mark scan series unavailable", "scanner_id", claimed.ScannerID, "error", err)
 	}
 }
 
@@ -108,16 +101,19 @@ func refreshAvailabilityLocked(ctx context.Context, c *Service, row *scanbase.Se
 		return false, nil
 	}
 	now := nowUTC(c)
-	row.ClearUnavailable()
-	row.ConsecutiveFailures = 0
-	if !row.WantsDispatch() && row.LastCoveredSnapshotID == "" {
-		row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
-	}
-	if row.WantsDispatch() {
-		(seriesPlanner{c: c}).arm(row, now, 0)
-	}
-	row.UpdatedAt = now
-	if err := c.series.UpsertSeries(ctx, *row); err != nil {
+	planner := seriesPlanner{c: c}
+	if err := planner.change(ctx, row, func(row *scanbase.SeriesRow) bool {
+		row.ClearUnavailable()
+		row.ConsecutiveFailures = 0
+		if !row.WantsDispatch() && row.LastCoveredSnapshotID == "" {
+			row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
+		}
+		if row.WantsDispatch() {
+			planner.arm(row, now, 0)
+		}
+		row.UpdatedAt = now
+		return true
+	}); err != nil {
 		return false, err
 	}
 	return true, nil

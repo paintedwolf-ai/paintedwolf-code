@@ -28,9 +28,13 @@ func hasView(msg api.Message) bool {
 // carries one keeps it.
 func (s *sqlTranscript) PatchMessageViewContext(ctx context.Context, sessionID, messageID string, view api.ViewContext) (api.Message, error) {
 	core := s.core
-	unlock := core.lockMutation(sessionID)
-	defer unlock()
-	msg, err := s.GetMessage(ctx, sessionID, messageID)
+	tx, err := core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return api.Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := core.queries.WithTx(tx)
+	msg, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
 	if err != nil {
 		return api.Message{}, err
 	}
@@ -42,12 +46,6 @@ func (s *sqlTranscript) PatchMessageViewContext(ctx context.Context, sessionID, 
 	if err != nil {
 		return api.Message{}, err
 	}
-	tx, err := core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return api.Message{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	qtx := core.queries.WithTx(tx)
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
 		return api.Message{}, err

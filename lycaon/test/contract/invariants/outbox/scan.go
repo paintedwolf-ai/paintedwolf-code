@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/callgraph"
 )
 
 // outboxTree names the persistence layer of a module the outbox invariants scan.
@@ -138,7 +139,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 	if err != nil {
 		return nil, err
 	}
-	prog := tree.program(r.Types())
+	prog := callgraph.New(r.Types(), tree.module)
 	scan := &outboxScan{
 		announces:       map[*outboxFunc]bool{},
 		callerAnnounces: map[*outboxFunc]bool{},
@@ -150,7 +151,7 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 	}
 	byObj := map[*types.Func]*outboxFunc{}
 	direct := map[*outboxFunc]bool{}
-	for _, pkg := range prog.scanned {
+	for _, pkg := range prog.Scanned {
 		syntax := pkg.Syntax()
 		for i, file := range pkg.Files {
 			rel := file.Rel
@@ -178,11 +179,11 @@ func (tree outboxTree) scan(r *invariants.Run) (*outboxScan, error) {
 					if !ok {
 						return true
 					}
-					for _, target := range prog.callTargets(r, file, pkg.Info, call) {
+					for _, target := range prog.Targets(r, file, pkg.Info, call) {
 						info.targets = append(info.targets, target)
 						if tree.enqueue[target.FullName()] {
 							direct[info] = true
-							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(prog.fset, rel, call, held))
+							scan.enqueueSites = append(scan.enqueueSites, enqueueTxSite(prog.Fset, rel, call, held))
 						}
 						if tree.isQuery(target) {
 							for _, table := range queries[target.Name()] {
@@ -303,119 +304,6 @@ func isQueriesMethod(fn *types.Func) bool {
 	}
 	named, ok := typ.(*types.Named)
 	return ok && named.Obj().Name() == "Queries"
-}
-
-// outboxProgram indexes the type-checked module for call resolution.
-type outboxProgram struct {
-	fset    *token.FileSet
-	scanned []*invariants.TypedPackage
-	// byMethod indexes the module's concrete named types by method name.
-	byMethod map[string][]*types.Named
-	impls    map[implKey][]*types.Func
-}
-
-type implKey struct {
-	iface  *types.Interface
-	method string
-}
-
-// program indexes the module's internal and pkg packages; the scan covers
-// internal.
-func (tree outboxTree) program(typed *invariants.Program) *outboxProgram {
-	prog := &outboxProgram{fset: typed.Fset, byMethod: map[string][]*types.Named{}, impls: map[implKey][]*types.Func{}}
-	for _, path := range typed.Order {
-		pkg := typed.Packages[path]
-		if !strings.HasPrefix(path, tree.module+"/internal/") && !strings.HasPrefix(path, tree.module+"/pkg/") {
-			continue
-		}
-		prog.indexMethods(pkg.Types)
-		if strings.HasPrefix(path, tree.module+"/internal/") {
-			prog.scanned = append(prog.scanned, pkg)
-		}
-	}
-	return prog
-}
-
-func (prog *outboxProgram) indexMethods(pkg *types.Package) {
-	scope := pkg.Scope()
-	for _, name := range scope.Names() {
-		tn, ok := scope.Lookup(name).(*types.TypeName)
-		if !ok || tn.IsAlias() {
-			continue
-		}
-		named, ok := tn.Type().(*types.Named)
-		if !ok || types.IsInterface(named) || named.TypeParams().Len() > 0 {
-			continue
-		}
-		mset := types.NewMethodSet(types.NewPointer(named))
-		for i := range mset.Len() {
-			method := mset.At(i).Obj().Name()
-			prog.byMethod[method] = append(prog.byMethod[method], named)
-		}
-	}
-}
-
-// callTargets resolves one call to the functions it can run.
-func (prog *outboxProgram) callTargets(r *invariants.Run, file *invariants.GoFile, info *types.Info, call *ast.CallExpr) []*types.Func {
-	// Ask the run first so any unresolved call is recorded on r before fanning
-	// out interface receivers.
-	r.ResolveCall(file, call)
-	fun := ast.Unparen(call.Fun)
-	switch index := fun.(type) {
-	case *ast.IndexExpr:
-		fun = index.X
-	case *ast.IndexListExpr:
-		fun = index.X
-	}
-	var obj types.Object
-	var recv types.Type
-	switch fun := fun.(type) {
-	case *ast.Ident:
-		obj = info.Uses[fun]
-	case *ast.SelectorExpr:
-		if sel := info.Selections[fun]; sel != nil {
-			obj, recv = sel.Obj(), sel.Recv()
-		} else {
-			obj = info.Uses[fun.Sel]
-		}
-	}
-	fn, ok := obj.(*types.Func)
-	if !ok {
-		return nil
-	}
-	fn = fn.Origin()
-	if recv == nil || !types.IsInterface(recv) {
-		return []*types.Func{fn}
-	}
-	iface, ok := recv.Underlying().(*types.Interface)
-	if !ok {
-		return nil
-	}
-	return prog.implementations(iface, fn.Name())
-}
-
-// implementations are the module's methods an interface call can dispatch
-// to (class-hierarchy analysis over the scanned module's named types).
-func (prog *outboxProgram) implementations(iface *types.Interface, method string) []*types.Func {
-	key := implKey{iface: iface, method: method}
-	if out, ok := prog.impls[key]; ok {
-		return out
-	}
-	var out []*types.Func
-	seen := map[*types.Func]bool{}
-	for _, named := range prog.byMethod[method] {
-		ptr := types.NewPointer(named)
-		if !types.Implements(named, iface) && !types.Implements(ptr, iface) {
-			continue
-		}
-		obj, _, _ := types.LookupFieldOrMethod(ptr, true, named.Obj().Pkg(), method)
-		if fn, ok := obj.(*types.Func); ok && !seen[fn.Origin()] {
-			seen[fn.Origin()] = true
-			out = append(out, fn.Origin())
-		}
-	}
-	prog.impls[key] = out
-	return out
 }
 
 // heldTransactions names the *sql.Tx values a function holds: its own

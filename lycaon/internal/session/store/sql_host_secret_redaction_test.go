@@ -30,7 +30,7 @@ func TestHostSecretRedactionMetadataRoundTrips(t *testing.T) {
 	}
 	patched := got[0]
 	patched.HostSecretRedaction = api.NewHostSecretRedactionMeta([]api.RedactedSpan{{Field: "content", Start: 0, Length: 10, Kind: api.RedactionKindSecret}, {Field: "content", Start: 12, Length: 10, Kind: api.RedactionKindSecret}, {Field: "content", Start: 24, Length: 10, Kind: api.RedactionKindSecret}})
-	_, err = s.Transcript.UpdateMessage(context.Background(), sess.ID, patched.ID, patched)
+	_, err = replaceMessage(context.Background(), s.Transcript, sess.ID, patched.ID, patched)
 	testutil.FailErr(t, "update redaction metadata", err)
 	got, err = s.Transcript.GetMessages(context.Background(), sess.ID)
 	testutil.FailErr(t, "get updated messages", err)

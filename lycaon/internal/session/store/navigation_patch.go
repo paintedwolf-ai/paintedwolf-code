@@ -21,38 +21,32 @@ func NavigationContentHash(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PatchMessageNavigation changes only navigation under the message mutation lock.
+// PatchMessageNavigation changes only the references of a message whose text is still the one they were found in.
 func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error) {
 	core := s.core
-	unlock := core.lockMutation(sessionID)
-	defer unlock()
-	msg, err := s.GetMessage(ctx, sessionID, messageID)
-	if err != nil {
-		return api.Message{}, err
-	}
-	if NavigationContentHash(msg.Content) != contentHash {
-		return api.Message{}, ErrNavigationContentChanged
-	}
-	if !reflect.DeepEqual(msg.NavigationRefs, expected) || reflect.DeepEqual(msg.NavigationRefs, refs) {
-		return msg, nil
-	}
-	msg.NavigationRefs = refs
-	projectForScreen, err := core.queries.GetSessionProjectID(ctx, sessionID)
-	if err != nil {
-		return api.Message{}, err
-	}
-	msg = screenMessageForStore(messageScreenContext(ctx, projectForScreen, sessionID), msg)
-	encoded, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
-	if err != nil {
-		return api.Message{}, err
-	}
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
 		return api.Message{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := core.queries.WithTx(tx)
+	msg, err := readMessageByIDTx(ctx, qtx, sessionID, messageID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	if NavigationContentHash(msg.Content) != contentHash {
+		return api.Message{}, ErrNavigationContentChanged
+	}
+	if !sameReferences(msg.NavigationRefs, expected) || reflect.DeepEqual(msg.NavigationRefs, refs) {
+		return msg, nil
+	}
+	msg.NavigationRefs = refs
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return api.Message{}, err
+	}
+	msg = screenMessageForStore(messageScreenContext(ctx, projectID, sessionID), msg)
+	encoded, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
 	if err != nil {
 		return api.Message{}, err
 	}
@@ -75,4 +69,10 @@ func (s *sqlTranscript) PatchMessageNavigation(ctx context.Context, sessionID, m
 	}
 	core.outbox.Notify()
 	return msg, nil
+}
+
+// sameReferences compares what a message refers to. It treats a message without metadata like one whose metadata
+// lists no reference; storing a view makes the second of the first.
+func sameReferences(a, b []api.NavigationReference) bool {
+	return len(a) == 0 && len(b) == 0 || reflect.DeepEqual(a, b)
 }
