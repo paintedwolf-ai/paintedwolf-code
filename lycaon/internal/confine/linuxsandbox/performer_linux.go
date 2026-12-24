@@ -271,8 +271,10 @@ func servePathCalls(fd int) error {
 			continue
 		}
 		caller := -1
-		if decoded && call.Watched && len(dirs) == call.Dirs+1 {
-			caller, dirs = dirs[call.Dirs], dirs[:call.Dirs]
+		if decoded && call.Watched {
+			if decoded = len(dirs) == call.Dirs+1; decoded {
+				caller, dirs = dirs[call.Dirs], dirs[:call.Dirs]
+			}
 		}
 		result, opened := pathResult{Errno: int(unix.EINVAL)}, -1
 		if decoded && call.Dirs == len(dirs) {
