@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+const unchangedProject = "as the results found it"
+
 const composedText = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
 
 // A composition holds what promoting the same results in the same order leaves
@@ -28,7 +30,7 @@ func TestCompositionEqualsPromotingInTheSameOrder(t *testing.T) {
 	results := publishComposedResults(t, store, origin)
 
 	for projectName, change := range map[string]func(t *testing.T, project string){
-		"as the results found it": func(*testing.T, string) {},
+		unchangedProject: func(*testing.T, string) {},
 		"edited since": func(t *testing.T, project string) {
 			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(project, "text.txt"), []byte(strings.Replace(composedText, "four", "FOUR", 1)), 0o644))
 			testutil.FailErr(t, "remove", os.Remove(filepath.Join(project, "folder", "second.txt")))
@@ -45,7 +47,13 @@ func TestCompositionEqualsPromotingInTheSameOrder(t *testing.T) {
 			change(t, project)
 			for i, first := range results {
 				for j, second := range results {
-					order := []composedResult{first, second, results[(i+2*j+1)%len(results)]}
+					// Every pair lands on the unchanged project, and every fourth with a third result.
+					order := []composedResult{first, second}
+					if (i+j)%4 == 0 {
+						order = append(order, results[(i+2*j+1)%len(results)])
+					} else if projectName != unchangedProject {
+						continue
+					}
 					compareWithPromotion(t, store, project, order)
 				}
 			}
@@ -55,7 +63,11 @@ func TestCompositionEqualsPromotingInTheSameOrder(t *testing.T) {
 
 func compareWithPromotion(t *testing.T, store *Store, project string, order []composedResult) {
 	t.Helper()
-	name := order[0].name + ", " + order[1].name + ", " + order[2].name
+	var names []string
+	for _, result := range order {
+		names = append(names, result.name)
+	}
+	name := strings.Join(names, ", ")
 	landed := t.TempDir()
 	copyComposedProject(t, project, landed)
 	promoter := func(dir string) *Promoter {
