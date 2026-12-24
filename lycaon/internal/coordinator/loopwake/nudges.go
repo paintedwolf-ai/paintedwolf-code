@@ -216,8 +216,8 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		return
 	}
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
-	// A wake about a running worker is actionable while its job runs.
-	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
+	// Such a wake is actionable while workers run.
+	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.ActsBesideWorkers(wake)
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); readErr != nil {
 			l.deferForReadRetry(ctx, sessionID, pending, readErr)

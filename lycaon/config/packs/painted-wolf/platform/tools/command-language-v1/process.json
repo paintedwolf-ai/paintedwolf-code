@@ -299,7 +299,7 @@
       "aliases": [],
       "family": "process",
       "owner": "processes",
-      "argv": "subscribe [--new | --change [--on TRANSITIONS] [--key COLUMNS]] [--since start|retained|open] [--param LITERAL]... [--attach ALIAS=DATABASE]... [--preview] [--repeat] [--deliver collect|wake] [--expires TIME] [--standing] DATABASE \"SELECT\" | subscribe --stop|--pause|--resume HANDLE | subscribe --deliver collect|wake HANDLE",
+      "argv": "subscribe [--new | --change [--on TRANSITIONS] [--key COLUMNS]] [--since start|retained|open] [--param LITERAL]... [--attach ALIAS=DATABASE]... [--preview] [--repeat] [--deliver collect|wake] [--expires TIME] DATABASE \"SELECT\" | subscribe --stop|--pause|--resume HANDLE | subscribe --deliver collect|wake HANDLE",
       "forms": [
         {
           "spellings": [

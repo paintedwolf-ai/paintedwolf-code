@@ -386,6 +386,17 @@ func (j *journey) check() {
 	}
 }
 
+// checkOwed compares what the session is still owed with what it read: every
+// fire was owed once, and reading it settled that.
+func (j *journey) checkOwed() {
+	var owed, open int
+	testutil.FailErr(j.t, "count owed fires", j.database.QueryRowContext(j.t.Context(),
+		`SELECT count(*), count(*) FILTER (WHERE closed_at IS NULL) FROM owed_results WHERE kind = 'watch_fire'`).Scan(&owed, &open))
+	if open != 0 || owed != len(j.fires) {
+		j.t.Errorf("the session was owed %d fires, %d of them still, and read %d", owed, open, len(j.fires))
+	}
+}
+
 // Every change after the answer of a registration is told, and told once,
 // wherever a write or a stop of the host falls between two steps.
 func TestAChangeIsToldOnceWhereverWritesAndRestartsFall(t *testing.T) {
@@ -397,6 +408,8 @@ func TestAChangeIsToldOnceWhereverWritesAndRestartsFall(t *testing.T) {
 		if _, err := database.ExecContext(t.Context(), `DELETE FROM watch_query_subscriptions`); err != nil {
 			testutil.FailErr(t, "reset", err)
 		}
+		_, err := database.ExecContext(t.Context(), `DELETE FROM owed_results`)
+		testutil.FailErr(t, "reset owed results", err)
 		j.run()
 	}
 	for _, source := range []struct {
@@ -418,11 +431,13 @@ func TestAChangeIsToldOnceWhereverWritesAndRestartsFall(t *testing.T) {
 					whole := &journey{mode: source.mode, contract: source.contract, writes: writes, onlyRegistering: burst > 3}
 					run(t, whole)
 					whole.check()
+					whole.checkOwed()
 					for stop := 1; stop <= whole.step; stop++ {
 						j := &journey{mode: source.mode, contract: source.contract, writes: writes, onlyRegistering: burst > 3, stopAt: stop}
 						run(t, j)
 						if j.registered {
 							j.check()
+							j.checkOwed()
 						}
 						if t.Failed() {
 							t.Fatalf("%d writes from step %d, host stopped at step %d (%s): %v", burst, first, stop, j.names[stop-1], j.names)

@@ -47,7 +47,15 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 	}
 	retained := queryengine.NewSQLRetainedBodyStoreStrict(b.storage.Database, nil, screenFn)
 	store := queryengine.NewSQLStoreWithRetained(b.storage.Database, retained)
-	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, nil)
+	// A fire asks for its turn once it is offered, and again when a wait that
+	// held it ended.
+	ask := func(sessionID string) {
+		if b.sessions != nil && b.sessions.Manager != nil {
+			b.sessions.Manager.Coordinator.Owed.Ask(context.Background(), sessionID)
+		}
+	}
+	arbiter := queryengine.NewSQLDeliveryArbiter(b.storage.Database, retained, func(env queryengine.DeliveryEnvelope) { ask(env.RecipientSessionID) })
+	arbiter.OnRelease(ask)
 
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
 		hostDB:      b.storage.Database,
@@ -90,6 +98,10 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 			}
 			return time.Duration(sec) * time.Second
 		})
+	}
+
+	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Coordinator.Owed != nil {
+		b.sessions.Manager.Coordinator.Owed.Unread = arbiter.Waiting
 	}
 
 	pump.engine = engine

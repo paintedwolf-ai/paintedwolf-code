@@ -1,0 +1,1 @@
+Subscription `{{ watch_handle }}` has {{ watch_unread }} unread {% if watch_unread == 1 %}result{% else %}results{% endif %}. `wait {{ watch_handle }}` prints {% if watch_unread == 1 %}it{% else %}the oldest, and each further `wait` the next{% endif %} at once.

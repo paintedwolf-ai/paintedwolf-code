@@ -42,7 +42,6 @@ type ParsedBuiltin struct {
 	Repeat   bool
 	Deliver  string // collect | wake
 	Expires  string
-	Standing bool
 }
 
 // ParseWaitArgs parses the arguments following `wait` (argv[1:]).
@@ -235,7 +234,7 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 				return ParsedBuiltin{}, nil, fmt.Errorf("--deliver requires collect or wake")
 			}
 			i++
-			if args[i] != "collect" && args[i] != "wake" {
+			if args[i] != DeliverCollect && args[i] != DeliverWake {
 				return ParsedBuiltin{}, nil, fmt.Errorf("invalid --deliver mode %q", args[i])
 			}
 			out.Deliver = args[i]
@@ -251,11 +250,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 				return ParsedBuiltin{}, nil, fmt.Errorf("invalid --expires value %q", args[i])
 			}
 			out.Expires = args[i]
-		case "--standing":
-			if kind != BuiltinSubscribe {
-				return ParsedBuiltin{}, nil, fmt.Errorf("--standing is valid only for subscribe")
-			}
-			out.Standing = true
 		default:
 			if strings.HasPrefix(a, "-") && len(positional) == 0 {
 				return ParsedBuiltin{}, nil, fmt.Errorf("unknown flag %q", a)

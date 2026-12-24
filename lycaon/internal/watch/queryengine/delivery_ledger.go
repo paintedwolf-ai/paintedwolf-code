@@ -2,6 +2,7 @@ package queryengine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 )
 
 // SQLDeliveryArbiter offers a subscription's fires to the waits of its session.
@@ -21,8 +23,8 @@ type SQLDeliveryArbiter struct {
 	db       db.Handle
 	retained RetainedBodyStore
 	onEffect func(DeliveryEnvelope)
-	// released is told which session's wait is done with a fire.
-	released func(sessionID string)
+	// released are told which session's wait is done with a fire.
+	released []func(sessionID string)
 
 	mu        sync.Mutex
 	nextToken int64
@@ -76,19 +78,8 @@ func (a *SQLDeliveryArbiter) Present(ctx context.Context, reservationID string, 
 		a.unstored[reservationID] = env
 		a.mu.Unlock()
 	}
-	// The recorded envelope says how its rows are stored. Only one without rows
-	// may have changed since, such as one a narrowed grant emptied.
-	res, err := a.db.ExecContext(ctx, `
-UPDATE watch_query_deliveries
-SET offered_at = ?1, visibility_fingerprint = ?2,
-    envelope_json = CASE WHEN ?3 THEN envelope_json ELSE ?4 END
-WHERE presentation_id = ?5 AND offered_at IS NULL`,
-		time.Now().UTC().Format(time.RFC3339Nano), env.VisibilityFingerprint, keepStored, string(envelope), reservationID)
-	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil || affected == 0 {
+	offeredNow, err := a.offer(ctx, reservationID, env, string(envelope), keepStored)
+	if err != nil || !offeredNow {
 		return err
 	}
 	if a.onEffect != nil {
@@ -98,8 +89,66 @@ WHERE presentation_id = ?5 AND offered_at IS NULL`,
 	return nil
 }
 
-// OnRelease sets what runs when a wait of a session is done with a fire.
-func (a *SQLDeliveryArbiter) OnRelease(released func(sessionID string)) { a.released = released }
+// offer marks the fire offered and records that its session was not told of it.
+func (a *SQLDeliveryArbiter) offer(ctx context.Context, id string, env DeliveryEnvelope, envelope string, keepStored bool) (offered bool, err error) {
+	at := time.Now().UTC()
+	err = db.InTx(ctx, a.db, db.New(a.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		// The recorded envelope says how its rows are stored. Only one without rows
+		// may have changed since, such as one a narrowed grant emptied.
+		res, err := tx.ExecContext(ctx, `
+UPDATE watch_query_deliveries
+SET offered_at = ?1, visibility_fingerprint = ?2,
+    envelope_json = CASE WHEN ?3 THEN envelope_json ELSE ?4 END
+WHERE presentation_id = ?5 AND offered_at IS NULL`,
+			at.Format(time.RFC3339Nano), env.VisibilityFingerprint, keepStored, envelope, id)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil || affected == 0 {
+			return err
+		}
+		offered = true
+		var sessionID, mode string
+		if err := tx.QueryRowContext(ctx, `
+SELECT fire.session_id, sub.delivery_mode
+FROM watch_query_deliveries fire JOIN watch_query_subscriptions sub ON sub.watch_id = fire.watch_id
+WHERE fire.presentation_id = ?1`, id).Scan(&sessionID, &mode); err != nil {
+			return err
+		}
+		return owedresults.OpenWatchFireTx(ctx, tx, sessionID, id, mode == DeliverWake, at)
+	})
+	return offered && err == nil, err
+}
+
+// OnRelease adds what runs when a wait of a session is done with a fire.
+func (a *SQLDeliveryArbiter) OnRelease(released func(sessionID string)) {
+	a.released = append(a.released, released)
+}
+
+// Waiting counts the offered fires of handle that no message has shown and no
+// wait holds.
+func (a *SQLDeliveryArbiter) Waiting(ctx context.Context, sessionID, handle string) (waiting int, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rows, err := a.db.QueryContext(ctx, `
+SELECT presentation_id FROM watch_query_deliveries
+WHERE handle = ?1 AND session_id = ?2 AND offered_at IS NOT NULL AND shown_at IS NULL`, handle, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return 0, err
+		}
+		if !a.reserved[id] {
+			waiting++
+		}
+	}
+	return waiting, rows.Err()
+}
 
 // TakeBack forgets the rows held in memory for a fire that is withdrawn. It
 // returns false while a wait holds the fire.
@@ -236,7 +285,7 @@ func (a *SQLDeliveryArbiter) release(ctx context.Context, id, handle, sessionID 
 		return
 	}
 	a.wake(handle)
-	if a.released != nil {
-		a.released(sessionID)
+	for _, released := range a.released {
+		released(sessionID)
 	}
 }

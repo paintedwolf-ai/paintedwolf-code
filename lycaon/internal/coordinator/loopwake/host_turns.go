@@ -122,7 +122,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		pending.ticket.Record(state, reason, "", "")
 		return true
 	}
-	if pending.completingJobID == "" && !anchor.AboutRunningWorker(wake) && !pending.env.HasWorkerDecision() {
+	if pending.completingJobID == "" && !anchor.ActsBesideWorkers(wake) && !pending.env.HasWorkerDecision() {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
 			retryErr = readErr
 			return false

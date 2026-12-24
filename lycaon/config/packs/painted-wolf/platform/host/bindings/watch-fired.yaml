@@ -1,0 +1,11 @@
+# Inform Binding. Anchor catalog is lifecycle SSOT.
+'on': watch.fired
+selector:
+  surface: coordinator
+effect: inform
+render: coordinator-watch-fired
+tier: builtin
+invariants:
+  trigger_class: wait_trigger
+  fires_in:
+  - the first opening after a subscription of the session fires, unless a wait showed the fire

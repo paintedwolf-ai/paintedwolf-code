@@ -388,7 +388,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 
 	deliveryMode := in.DeliveryMode
 	if deliveryMode == "" {
-		deliveryMode = "wake"
+		deliveryMode = DeliverWake
 	}
 	now := e.clock.Now()
 	sub := &Subscription{
@@ -1055,7 +1055,7 @@ func (e *Engine) setPaused(ctx context.Context, sub *Subscription, paused bool) 
 // SetDeliveryModeForRoute updates delivery_mode ("collect" or "wake") for a
 // live subscription owned by caller.
 func (e *Engine) SetDeliveryModeForRoute(ctx context.Context, caller RouteContext, handle, deliveryMode string) error {
-	if deliveryMode != "collect" && deliveryMode != "wake" {
+	if deliveryMode != DeliverCollect && deliveryMode != DeliverWake {
 		return fmt.Errorf("invalid delivery mode %q", deliveryMode)
 	}
 	if caller.SessionID == "" || caller.OwnerID == "" {

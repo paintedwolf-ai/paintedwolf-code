@@ -6933,7 +6933,7 @@ CREATE TABLE owed_results (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN (
         -- values:internal/owedresults.Kind
-        'worker_result', 'worker_question', 'scan', 'process'
+        'worker_result', 'worker_question', 'scan', 'process', 'watch_fire'
     )),
     source_id TEXT NOT NULL CHECK (source_id != ''),
     attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),

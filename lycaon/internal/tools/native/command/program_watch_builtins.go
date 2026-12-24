@@ -145,6 +145,8 @@ func (p *EngineWatchPort) WaitQuery(ctx context.Context, parsed queryengine.Pars
 		Route:   route,
 		Request: analyzeReqFromParsed(parsed, p.Destination),
 		Repeat:  false,
+		// The wait itself prints the answer, so nothing needs to start a turn.
+		DeliveryMode: queryengine.DeliverCollect,
 	})
 	if ref != nil || err != nil {
 		return WatchWaitResult{}, ref, err
@@ -324,7 +326,6 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 		Repeat:       parsed.Repeat,
 		DeliveryMode: parsed.Deliver,
 		ExpiresAt:    expiresAt,
-		Standing:     parsed.Standing,
 	})
 	if ref != nil || err != nil {
 		return WatchSubscribeResult{}, ref, err
@@ -400,7 +401,6 @@ func analyzeReqFromParsed(parsed queryengine.ParsedBuiltin, dest string) sqlshap
 		On:          parsed.On,
 		Keys:        parsed.Keys,
 		Since:       parsed.Since,
-		Standing:    parsed.Standing,
 		Destination: dest,
 	}
 }

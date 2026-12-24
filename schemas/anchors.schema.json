@@ -86,14 +86,15 @@
         "loop_wake": {
           "type": "array",
           "uniqueItems": true,
-          "description": "Declared effects of this anchor on the coordinator loop. inform: an inform here always wakes the loop. nudge: a nudge here always wakes the loop when it settles a worker job. breaks_sleep: ends a host-driven sleep. running_worker: concerns a still-running worker job, actionable before it settles.",
+          "description": "Declared effects of this anchor on the coordinator loop. inform: an inform here always wakes the loop. nudge: a nudge here always wakes the loop when it settles a worker job. breaks_sleep: ends a host-driven sleep. running_worker: concerns a still-running worker job, actionable before it settles. beside_workers: actionable while the workers of the session run.",
           "items": {
             "type": "string",
             "enum": [
               "inform",
               "nudge",
               "breaks_sleep",
-              "running_worker"
+              "running_worker",
+              "beside_workers"
             ]
           }
         }

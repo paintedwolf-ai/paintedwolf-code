@@ -321,6 +321,13 @@ type RetainedBodyStore interface {
 	DeleteRetainedRows(ctx context.Context, handle string) error
 }
 
+// How a subscription's fires reach the session: with its next turn, or by
+// starting one.
+const (
+	DeliverCollect = "collect"
+	DeliverWake    = "wake"
+)
+
 // PresentationArbiter owns recipient-visible presentation under a stable
 // reservation ID so acknowledgement loss after presentation never produces a
 // duplicate recipient-visible effect (SD22 §5).
@@ -329,7 +336,7 @@ type PresentationArbiter interface {
 	// TakeBack forgets an offer that is withdrawn. It returns false while a wait
 	// holds the fire.
 	TakeBack(reservationID string) bool
-	// OnRelease sets what runs when a wait of a session is done with a fire.
+	// OnRelease adds what runs when a wait of a session is done with a fire.
 	OnRelease(func(sessionID string))
 }
 

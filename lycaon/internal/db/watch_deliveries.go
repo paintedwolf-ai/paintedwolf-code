@@ -20,6 +20,13 @@ WHERE presentation_id = ?3 AND session_id = ?4 AND offered_at IS NOT NULL AND sh
 			timelayout.Format(at), messageID, fire, sessionID); err != nil {
 			return fmt.Errorf("close shown subscription fire: %w", err)
 		}
+		// Reading a fire also tells of it.
+		if _, err := New(tx).CloseOwedResult(ctx, CloseOwedResultParams{
+			ClosedAt: NullString(timelayout.Format(at)), ClosedBy: NullString("wait"), ClosedRef: NullString(messageID),
+			SessionID: sessionID, Kind: "watch_fire", SourceID: fire,
+		}); err != nil {
+			return fmt.Errorf("close owed subscription fire: %w", err)
+		}
 	}
 	return nil
 }
