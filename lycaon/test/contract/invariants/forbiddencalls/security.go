@@ -59,8 +59,8 @@ var security = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/detectionpack") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == "Equivalents" {
-					r.ReportAt(id.Pos(), f.Rel, "reads Equivalents")
+				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Equivalents" {
+					r.ReportAt(sel.Sel.Pos(), f.Rel, "reads Equivalents")
 				}
 				return true
 			})

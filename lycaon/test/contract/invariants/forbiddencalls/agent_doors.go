@@ -214,9 +214,6 @@ func carriesCatalog(t types.Type) bool {
 // preparesExtension reports a step that the extension subsystem takes itself;
 // a handler submits one typed intent and leaves the steps to it.
 func preparesExtension(ref invariants.Reference) bool {
-	if ref.Object.Recv == "EffectiveCatalog" && ref.Object.Name == "WithOmitted" {
-		return true
-	}
 	if ref.ObjKind != invariants.ObjFunc {
 		return false
 	}
@@ -242,12 +239,15 @@ var extensionTransactions = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/api/extensionadmin/extensions.go"), invariants.Func("internal/extpacks", "PrepareInstall"), invariants.Func("internal/extpacks", "AcquireIntentLocks")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
-			r.PackageRefs(f, f.Syntax(), extpacksPkg, func(ref invariants.Reference) {
-				if !preparesExtension(ref) {
-					return
-				}
+			report := func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
+			}
+			r.PackageRefs(f, f.Syntax(), extpacksPkg, func(ref invariants.Reference) {
+				if preparesExtension(ref) {
+					report(ref)
+				}
 			})
+			r.RefsTo(f, f.Syntax(), report, invariants.Identity{Pkg: extpacksPkg, Recv: "EffectiveCatalog", Name: "WithOmitted"})
 		}
 	},
 }, {
