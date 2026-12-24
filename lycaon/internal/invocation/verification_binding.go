@@ -116,10 +116,6 @@ type ProgramStanding struct {
 	ChildReceiptID string
 }
 
-func (p ProgramStanding) active() bool {
-	return p.State == db.InvocationProgramStateRunning || p.State == db.InvocationProgramStateWaiting
-}
-
 // VerificationRun is a run of a check. Program is given while the run's end is
 // not recorded, and nil when its program is gone.
 type VerificationRun struct {
@@ -129,7 +125,7 @@ type VerificationRun struct {
 
 // Running reports whether the run's program can still end.
 func (r VerificationRun) Running() bool {
-	return r.EndedAt.IsZero() && r.Program != nil && r.Program.active()
+	return r.EndedAt.IsZero() && r.Program != nil && r.Program.State.IsActive()
 }
 
 // unstarted reports whether the run ended before the host ran anything of it.
