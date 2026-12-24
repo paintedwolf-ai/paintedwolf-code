@@ -282,9 +282,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	if row.AskAllowed {
 		b.WriteString(", AskAllowed: true")
 	}
-	if row.WritesPaths {
-		b.WriteString(", WritesPaths: true")
-	}
 	if row.ChunkablePayload {
 		b.WriteString(", ChunkablePayload: true")
 	}
@@ -330,6 +327,14 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	}
 	b.WriteString("},\n")
 	return nil
+}
+
+func writeToolSet(b *bytes.Buffer, name string, tools []string) {
+	b.WriteString("var " + name + " = map[string]struct{}{\n")
+	for _, tool := range tools {
+		b.WriteString("\t" + strconv.Quote(tool) + ": {},\n")
+	}
+	b.WriteString("}\n\n")
 }
 
 func writeStringListField(b *bytes.Buffer, field string, values []string) {
@@ -392,13 +397,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
-	b.WriteString("var compiledMutatesContent = map[string]struct{}{\n")
-	for _, tool := range cfg.ContentMutatingTools() {
-		b.WriteString("\t")
-		b.WriteString(strconv.Quote(tool))
-		b.WriteString(": {},\n")
-	}
-	b.WriteString("}\n\n")
+	writeToolSet(b, "compiledMutatesContent", cfg.ContentMutatingTools())
+	b.WriteString("// Path mutations include host-produced tools without contract rows.\n")
+	writeToolSet(b, "compiledMutatesPath", cfg.PathMutatingTools())
 	b.WriteString("// Unlisted tools are unclassified; declared \"none\" tools have no path capability.\n")
 	b.WriteString("var compiledMultiRoot = map[string]MultiRootCapability{\n")
 	multiRoot := cfg.MultiRootTools()

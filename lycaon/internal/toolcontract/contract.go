@@ -224,8 +224,6 @@ type Contract struct {
 	Lifecycle             Lifecycle
 	AskAllowed            bool
 	Capabilities          Capability
-	// WritesPaths marks a tool that writes the paths its own arguments name.
-	WritesPaths bool
 	// ChunkablePayload allows argument payloads to be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral preserves the read-only streak for bookkeeping calls.
@@ -320,12 +318,6 @@ func (c Contract) MutatesWorld() bool {
 func Lookup(name string) (Contract, bool) {
 	contract, ok := compiledContracts[name]
 	return contract.Clone(), ok
-}
-
-// WritesDeclaredPaths reports whether a tool writes the paths its own arguments
-// name. A tool without a contract, or without that fact, names them to read.
-func WritesDeclaredPaths(tool string) bool {
-	return compiledContracts[strings.TrimSpace(tool)].WritesPaths
 }
 
 // Concurrent reports whether the contract admits sibling execution.
