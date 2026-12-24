@@ -10,6 +10,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -227,6 +228,50 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	}
 	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("canceled worker = %+v", task)
+	}
+}
+
+// A worker that waits is parked, not prompted again, when the attempt that
+// began its wait could not read it.
+func TestAWaitingWorkerIsNotPromptedAgainAfterAFailedRead(t *testing.T) {
+	database := &testdbfixture.FailOnce{Handle: testdbfixture.Open(t, "store.db")}
+	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	queue := NewSQLServices(database, 1).Queue
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "wait for service", Brief: "Wait for service",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue the worker", err)
+	waits := &awaitstore.Store{DB: database}
+	runner := &fakePromptRunner{prompt: func(ctx context.Context, sessionID, _ string) (*promptresult.Result, error) {
+		_, err := waits.Arm(ctx, awaitstore.Lease{
+			SessionID: sessionID, RootSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, WorkerJobID: jobID,
+			ToolCallID: "wait-call", ProfileID: "implement", Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}},
+		})
+		database.Arm("wait_leases", 1)
+		return &promptresult.Result{MessageID: "msg-1"}, err
+	}}
+	executor := newTestWorkerExecutor(t, runner)
+	executor.ChildSessions, executor.Waits = queue, waits
+	attempt := func() (api.WorkerResult, error) {
+		claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim the worker", err)
+		result, err := executor.Execute(t.Context(), *claimed, WorkerRunContext{ProjectDir: "/p"})
+		if err != nil {
+			_, _, settleErr := settleFailedClaim(t.Context(), queue, claimed, err)
+			testutil.FailErr(t, "settle the attempt", settleErr)
+		}
+		return result, err
+	}
+	if _, err := attempt(); !testdbfixture.IsArmedFailure(err) {
+		t.Fatalf("the first attempt ended with %v", err)
+	}
+	result, err := attempt()
+	testutil.FailErr(t, "run the second attempt", err)
+	if result.Status != string(api.WorkerStatusWaiting) || len(runner.promptCalls) != 1 {
+		t.Fatalf("after %d prompts the worker is %q", len(runner.promptCalls), result.Status)
 	}
 }
 
