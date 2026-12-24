@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissions"
 	"github.com/lycaon/lycaon/internal/session/turnadmission"
 	"github.com/lycaon/lycaon/internal/session/turnclock"
@@ -158,27 +160,27 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				return m.Runtime.Kicks().HasQueuedKick(sessionID, kickID)
 			},
 			WorkflowObligationsOpen: m.Guidance.WorkflowObligationsOpen,
-			WorkerName: func(ctx context.Context, jobID string) string {
+			WorkerName: func(ctx context.Context, jobID string) (string, error) {
 				if m == nil || m.WorkerNames == nil {
-					return ""
+					return "", nil
 				}
-				name, ok, err := m.WorkerNames(ctx, jobID)
-				if err != nil || !ok {
-					return ""
-				}
-				return name
+				name, _, err := m.WorkerNames(ctx, jobID)
+				return name, err
 			},
 			ObserveCompletion: m.Results.ObserveCompletion,
-			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) bool {
+			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) (bool, error) {
 				if m == nil {
-					return false
+					return false, nil
 				}
 				sess, err := m.SessionStore.Get(ctx, sessionID)
-				if err != nil || sess == nil {
-					return false
+				if errors.Is(err, store.ErrSessionNotFound) || err == nil && sess == nil {
+					return false, nil
 				}
-				state := m.State.ForSession(ctx, sess)
-				return len(state.PendingOverlayIDs) > 0
+				if err != nil {
+					return false, err
+				}
+				reading, err := m.State.ReadParent(ctx, sess)
+				return len(reading.PendingOverlayJobs) > 0, err
 			},
 			ScanCycleOpen: func(ctx context.Context, sessionID string) bool {
 				return m != nil && m.ScanInFlight != nil && m.ScanInFlight(ctx, sessionID)

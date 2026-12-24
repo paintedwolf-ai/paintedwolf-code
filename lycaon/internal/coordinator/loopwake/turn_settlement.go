@@ -382,7 +382,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 
 	// Unmet phase obligations re-arm a workflow wake instead of the awaiting-user park.
 	if cycleIdle && l.Facts.workflowObligationsOpen(ctx, sessionID) {
-		overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+		overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 		l.enterSleep(ctx, sessionID, sleepArm{
 			until:          l.nowUTC().Add(defaultWorkflowObligationInterval),
 			reason:         "workflow obligations open",
@@ -468,7 +468,7 @@ func (l *Waits) resolveIneligibleTurnComplete(
 	// An unread state is neither idle nor busy: the settlement is held until the
 	// store answers, and reported if only a repair can make it readable.
 	if readErr != nil || !elig.Known || facts.ProgressReadUnknown {
-		if needsRepair(readErr) || elig.Unknown != nil && needsRepair(elig.Unknown) {
+		if NeedsRepair(readErr) || elig.Unknown != nil && NeedsRepair(elig.Unknown) {
 			return UserTurnReadFailed
 		}
 		if l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID) {
@@ -522,7 +522,7 @@ func (l *Waits) installIdleAfterHostSleep(
 			return l.drainAfterIdleRace(ctx, sessionID, facts, elig, "pre_register_version_changed")
 		}
 	}
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	l.enterSleep(ctx, sessionID, sleepArm{
 		until:          l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
 		reason:         idleAfterHostReason,

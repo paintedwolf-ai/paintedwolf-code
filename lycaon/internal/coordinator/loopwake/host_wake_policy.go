@@ -81,17 +81,20 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	// Always-wake facts bypass worker-idle gating.
 	// Dormant terminal transitions do not start another model turn.
 	if isAlwaysWakeInform(in.Inform) || (isAlwaysWakeNudge(in.Wake) && strings.TrimSpace(in.CompletingJobID) != "") {
-		if l.workflowRunFinished(ctx, in.SessionID) && !l.Subscriptions.overlayPromoteDue(ctx, in.SessionID) && !in.Env.HasWorkerDecision() {
+		finished := l.workflowRunFinished(ctx, in.SessionID)
+		if in.Env.HasWorkerDecision() || !finished && !phaseAdvancedWake(in) {
+			return "", false
+		}
+		if due, err := l.Subscriptions.OverlayPromoteDue(ctx, in.SessionID); err != nil {
+			return api.WakeReasonLookupFailed, true
+		} else if due {
+			return "", false
+		}
+		if finished {
 			return api.WakeReasonWorkflowTerminal, true
 		}
-		if phaseAdvancedWake(in) &&
-			!l.Subscriptions.overlayPromoteDue(ctx, in.SessionID) &&
-			!in.Env.HasWorkerDecision() {
-			if reason := l.actionabilityReason(ctx, in); reason != "" {
-				return reason, true
-			}
-		}
-		return "", false
+		reason := l.actionabilityReason(ctx, in)
+		return reason, reason != ""
 	}
 	live := l.coordinatorBatchState(ctx, in.SessionID)
 	if isStaleBatchSeq(live, in.Env) {
@@ -106,7 +109,9 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 		l.Waits.disarmTimerOnClosedBatch(ctx, in.SessionID, live)
 		return api.WakeReasonBatchClosed, true
 	}
-	if l.Subscriptions.overlayPromoteDue(ctx, in.SessionID) {
+	if due, err := l.Subscriptions.OverlayPromoteDue(ctx, in.SessionID); err != nil {
+		return api.WakeReasonLookupFailed, true
+	} else if due {
 		return "", false
 	}
 	// A worker decision stays actionable during sibling work.
@@ -115,6 +120,9 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	}
 	reason := l.actionabilityReason(ctx, in)
 	if in.Wake == anchor.WaitTimerFired {
+		if reason == api.WakeReasonLookupFailed {
+			return reason, true
+		}
 		if reason != "" {
 			l.Waits.DisarmTimerBackstop(ctx, in.SessionID)
 			return reason, true

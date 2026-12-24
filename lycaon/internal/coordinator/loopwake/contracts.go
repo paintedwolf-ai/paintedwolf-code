@@ -58,10 +58,10 @@ type LoopWakeSignalDeps struct {
 	BoardWillForceInject      func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool
 	HasQueuedKick             func(sessionID, kickID string) bool
 	WorkflowObligationsOpen   func(ctx context.Context, sessionID string) bool
-	HostWakeOverlayPromoteDue func(ctx context.Context, sessionID string) bool
+	HostWakeOverlayPromoteDue func(ctx context.Context, sessionID string) (bool, error)
 	// WorkerName names the worker whose round a job runs, which is how
 	// waits address workers.
-	WorkerName func(ctx context.Context, jobID string) string
+	WorkerName func(ctx context.Context, jobID string) (string, error)
 	// ObserveCompletion is the one reader of whether a job still owes the
 	// coordinator a wake, and of the attempt that owes it, for both live
 	// admission and restart recovery. An error means live state could not be

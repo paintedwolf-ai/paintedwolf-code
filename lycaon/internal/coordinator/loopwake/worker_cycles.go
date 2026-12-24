@@ -2,10 +2,13 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,6 +52,9 @@ func (l *WorkerCycles) ReadParent(ctx context.Context, sessionID string) (worker
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
 	}
 	sess, err := deps.GetSession(ctx, sessionID)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return workeroutcomes.ParentReading{Known: true}, false, nil
+	}
 	if err != nil {
 		unk := unknownReadError(err, nil, sessionID, "session lookup failed")
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk

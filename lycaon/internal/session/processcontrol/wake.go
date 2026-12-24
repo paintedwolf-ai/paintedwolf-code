@@ -107,10 +107,21 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Code:         completion.ProgramStop.Code,
 		Report:       digest,
 	}
-	observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
-	if err != nil {
-		return
-	}
+	isWorker := sess != nil && sess.IsWorkerChild()
+	m.recordOrHold(ctx, func(ctx context.Context) error {
+		observed, err := m.recordReport(ctx, completion.SessionID, fact, completion.FinishedAt, publishedAt, completion.ExitObservation.Observed())
+		if err != nil {
+			return err
+		}
+		m.announceCompletion(ctx, completion, fact, publishedAt, observed, isWorker)
+		return nil
+	})
+}
+
+// announceCompletion tells the waits, watches or the session itself that a
+// command's report is stored.
+func (m *Service) announceCompletion(ctx context.Context, completion bgprocess.Completion, fact watch.ProcessCompletionFact, publishedAt time.Time, observed, isWorker bool) {
+	handle, occID := fact.Handle, fact.OccurrenceID
 	observeProcessReportDelivery(completion.SessionID, handle, occID, completion.ToolCallID, publishedAt)
 	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 		SessionID:  completion.SessionID,
@@ -123,7 +134,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	})
 	env := anchor.Envelope{
 		Subject:                 handle,
-		CommandCompletionDigest: digest,
+		CommandCompletionDigest: fact.Report,
 	}
 	if completion.ExitObservation != nil {
 		env.CommandExitObservation = completion.ExitObservation
@@ -137,7 +148,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	}
 
 	if m.watches != nil {
-		pres, _ := m.watches.RecordProcessCompletion(ctx, completion.SessionID, fact)
+		pres := m.recordWatched(ctx, completion.SessionID, fact)
 		if pres.TransferredKick {
 			m.dropQueuedProcessKick(completion.SessionID, handle)
 		}
@@ -153,7 +164,7 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if stoppedQuietly || observed || completion.ExitObservation.Observed() {
 		return
 	}
-	if sess == nil || !sess.IsWorkerChild() {
+	if !isWorker {
 		if m.watches != nil {
 			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
 			if err == nil && !dec.Granted {
@@ -206,7 +217,7 @@ func (m *Service) claimDirectProcessWait(ctx context.Context, sessionID, occID, 
 	if dec.TransferredKick {
 		m.dropQueuedProcessKick(sessionID, handle)
 	}
-	_, _ = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
+	m.recordWatched(ctx, sessionID, fact)
 }
 
 func (m *Service) dropQueuedProcessKick(sessionID, handle string) {

@@ -118,7 +118,7 @@ func (l *Waits) parkForActiveHoldWithMeta(ctx context.Context, sessionID string,
 		return true
 	}
 	maxSleep := l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep())
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	if l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
 		l.enterSleep(ctx, sessionID, sleepArm{
 			until:    maxSleep,
@@ -485,7 +485,7 @@ func (l *Waits) ParkForHostObligation(ctx context.Context, sessionID string) {
 	if sessionID == "" || !l.Facts.sessionHostObligationHeld(ctx, sessionID) {
 		return
 	}
-	overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
+	overlayPromoteDue := l.Subscriptions.overlayMayBeDue(ctx, sessionID)
 	l.enterSleep(ctx, sessionID, sleepArm{
 		until:    l.nowUTC().Add(l.Facts.sessionLimits(ctx, sessionID).CoordinatorMaxSleep()),
 		reason:   l.Facts.hostObligationParkReason(ctx, sessionID),

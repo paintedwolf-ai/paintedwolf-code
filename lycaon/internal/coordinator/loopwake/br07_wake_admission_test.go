@@ -77,13 +77,13 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 		}
 		return owed
 	})
-	f.deps.WorkerName = func(_ context.Context, jobID string) string {
+	f.deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if st, ok := jobs[jobID]; ok {
-			return st.worker
+			return st.worker, nil
 		}
-		return ""
+		return "", nil
 	}
 	f.deps.ObserveCompletion = observeOwed(completionOwed)
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
@@ -259,7 +259,7 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	anchor.SetDefaultRegistry(reg)
 	bus.SetRegistry(reg)
 
-	f.deps.WorkerName = func(_ context.Context, _ string) string { return "app-builder" }
+	f.deps.WorkerName = func(context.Context, string) (string, error) { return "app-builder", nil }
 	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -378,13 +378,13 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 		}
 		return owed
 	})
-	h.f.deps.WorkerName = func(_ context.Context, jobID string) string {
+	h.f.deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if st, ok := h.byID[jobID]; ok {
-			return st.worker
+			return st.worker, nil
 		}
-		return ""
+		return "", nil
 	}
 	h.f.deps.ObserveCompletion = observeOwed(h.completionOwed)
 	h.f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
@@ -618,7 +618,7 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 		decisionPending: true,
 	}
 
-	f.deps.WorkerName = func(_ context.Context, _ string) string { return job.worker }
+	f.deps.WorkerName = func(context.Context, string) (string, error) { return job.worker, nil }
 	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, _ string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()

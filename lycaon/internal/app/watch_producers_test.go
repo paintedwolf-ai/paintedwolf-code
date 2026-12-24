@@ -167,7 +167,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("coordinator watch state = %+v", snap)
 	}
 	assertWorkerWatchSettlement(t, b, ws, parent.ID)
-	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
+	gotParent, _, gotJob, err := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
+	testutil.FailErr(t, "resolve the worker", err)
 	if gotParent != parent.ID || gotJob != "job-p1" {
 		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
 	}
@@ -289,7 +290,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	mgr := b.sessions.Manager
 	mgr.Coordinator.Workers.OnWatchTerminal(t.Context(), parent.ID, "job-1")
-	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "fixer", "notice", "notice", "occ-1", "working")
+	mgr.Coordinator.Workers.OnWatchRunning(t.Context(), parent.ID, "job-1", "notice", "notice", "occ-1", "working")
 	_ = mgr.Coordinator.Scans.OnWatchScanFinished(t.Context(), parent.ID, api.CodeScan{
 		ID:            "scan-1",
 		Status:        api.CodeScanStatusComplete,

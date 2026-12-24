@@ -103,15 +103,15 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		h.promptCount.Add(1)
 		return &promptresult.Result{}, nil
 	}
-	deps.WorkerName = func(_ context.Context, jobID string) string {
+	deps.WorkerName = func(_ context.Context, jobID string) (string, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for _, w := range h.reading.Workers {
 			if w.Key.JobID == jobID {
-				return w.Key.WorkerName
+				return w.Key.WorkerName, nil
 			}
 		}
-		return ""
+		return "", nil
 	}
 	h.deps = deps
 	h.loop.SetDeps(deps)

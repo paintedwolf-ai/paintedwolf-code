@@ -256,10 +256,9 @@ func TestDisarmingLastSubscriptionEndsTheWait(t *testing.T) {
 	leaseMatchesSleep(t, "after disarm to empty", loop, rec, "sess")
 
 	// The ended wait accepts later worker wakes.
-	if !loop.Subscriptions.waitWakeAccepted(
-		context.Background(), "sess", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished,
-		"", "job-1", anchor.Envelope{},
-	) {
+	if _, accepted, _ := loop.Subscriptions.waitWakeAccepted(t.Context(), "sess", pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, inform: anchor.WorkerTaskFinished, completingJobID: "job-1",
+	}); !accepted {
 		t.Fatal("a wake must be accepted once the wait has ended")
 	}
 }

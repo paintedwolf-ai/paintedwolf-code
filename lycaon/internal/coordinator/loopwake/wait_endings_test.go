@@ -1,4 +1,4 @@
-package app
+package loopwake_test
 
 import (
 	"context"
@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -38,7 +39,10 @@ type endingFixture struct {
 	t        *testing.T
 	worker   bool
 	database *db.Store
+	// faults is the database as the engine sees it.
+	faults   *testdbfixture.FailOnce
 	waits    *awaitstore.Store
+	watches  *watch.Store
 	records  *workerrecords.Store
 	workerID string
 	queue    *worker.SQLQueue
@@ -51,14 +55,38 @@ type endingFixture struct {
 	// why it cannot be read.
 	chat    map[string]string
 	chatErr error
-	// published counts the openings and ends of the session's visible waits.
-	published atomic.Int32
+	// visible counts the session's visible waits: opened, not yet ended.
+	visible atomic.Int32
+	// stop ends what the running engine does for its waits.
+	stop context.CancelFunc
+	// workers is what the session's workers do now, finished whether one is done.
+	workers    workeroutcomes.ParentReading
+	finished   bool
+	overlayDue bool
+	// commandDone holds once the background command has ended.
+	commandDone bool
+	// program is the parked command, if the session waits on one.
+	program tools.ParkedProgram
+	// probed marks a wait whose condition the engine asks for itself.
+	probed bool
+	// opened counts the results that turns opened with.
+	opened int
+}
+
+// ask is a read the host makes for the engine.
+func (f *endingFixture) ask(ctx context.Context) error {
+	var answer int
+	return f.faults.QueryRowContext(ctx, `SELECT 1`).Scan(&answer)
 }
 
 func newEndingFixture(t *testing.T, ofWorker bool) *endingFixture {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
-	f := &endingFixture{t: t, worker: ofWorker, database: database, waits: &awaitstore.Store{DB: database}, records: workerrecords.New(database), chat: map[string]string{}}
+	faults := &testdbfixture.FailOnce{Handle: database}
+	f := &endingFixture{
+		t: t, worker: ofWorker, database: database, faults: faults, waits: &awaitstore.Store{DB: faults},
+		records: workerrecords.New(database), chat: map[string]string{}, workers: workeroutcomes.ParentReading{Known: true},
+	}
 	if !ofWorker {
 		testdbseed.InsertSession(t, database, endingSession, testdbseed.DefaultProjectID)
 		f.start()
@@ -84,32 +112,65 @@ var coordinatorActor = workerrecords.Actor{SessionID: "coord", Role: workerrecor
 // start begins an engine over the stored state, as a restarted host does.
 func (f *endingFixture) start() {
 	f.t.Helper()
-	f.queue = workertest.OnDatabase(f.t, f.database, 1)
+	f.queue = workertest.OnDatabase(f.t, f.faults, 1)
 	f.loop = loopwake.NewLoopEngine()
 	f.loop.Subscriptions.SetWaitStore(f.waits)
+	f.watches = watch.NewStore(f.faults, nil, func(context.Context, watch.Registration) (bool, watch.AuthorityReason, error) { return true, "", nil })
+	f.loop.Subscriptions.SetWatchStore(f.watches)
 	f.loop.SetDeps(loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-			return workeroutcomes.ParentReading{Known: true}, nil
+		ParentWorkerReading: func(ctx context.Context, _ *api.Session) (workeroutcomes.ParentReading, error) {
+			if err := f.ask(ctx); err != nil {
+				return workeroutcomes.ParentReading{}, err
+			}
+			return f.workers, nil
 		},
-		GetSession: func(context.Context, string) (*api.Session, error) {
-			return &api.Session{ID: endingSession, Status: api.SessionStatusIdle}, nil
+		GetSession: func(ctx context.Context, _ string) (*api.Session, error) {
+			return &api.Session{ID: endingSession, Status: api.SessionStatusIdle}, f.ask(ctx)
 		},
-		HasMessage: func(_ context.Context, _, messageID string) (bool, error) {
+		HasMessage: func(ctx context.Context, _, messageID string) (bool, error) {
 			_, has := f.chat[messageID]
-			return has, f.chatErr
+			return has, errors.Join(f.chatErr, f.ask(ctx))
 		},
-		PublishWaitLease: func(context.Context, string, loopwake.WaitLease) { f.published.Add(1) },
-		RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
-			f.resumed = append(f.resumed, delivery)
+		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
+			WorkerName: func(ctx context.Context, _ string) (string, error) { return "builder", f.ask(ctx) },
+			ObserveCompletion: func(ctx context.Context, _, _ string) (workeroutcomes.CompletionObservation, error) {
+				return workeroutcomes.CompletionObservation{Owed: f.finished}, f.ask(ctx)
+			},
+			HostWakeOverlayPromoteDue: func(ctx context.Context, _ string) (bool, error) { return f.overlayDue, f.ask(ctx) },
+		},
+		LoopProcessDeps: loopwake.LoopProcessDeps{
+			ProcessState:  func(string, string) (known, running bool) { return true, !f.commandDone },
+			ProcessReport: func(string, string) (string, bool) { return endingResult, f.commandDone },
+		},
+		PublishWaitLease: func(_ context.Context, _ string, lease loopwake.WaitLease) {
+			if lease.Active {
+				f.visible.Add(1)
+				return
+			}
+			f.visible.Add(-1)
+		},
+		RunWaitResume: func(ctx context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
+			if err := f.ask(ctx); err != nil {
+				return nil, err
+			}
 			f.chat[delivery.LeaseID] = delivery.Condition.Report
-			return &promptresult.Result{}, delivery.Admitted()
+			if err := delivery.Admitted(); err != nil {
+				return nil, err
+			}
+			f.resumed = append(f.resumed, delivery)
+			return &promptresult.Result{}, nil
 		},
 	})
 	loop := f.loop
 	f.t.Cleanup(func() { loop.ForgetSession(context.Background(), endingSession) })
 	f.queue.SetWaitLoop(loop.Subscriptions)
+	f.watches.SetLeaseWakeHandler(func(ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
+		if lease.WorkerJobID == "" {
+			loop.Deliveries.NotifyWatchLeaseResolved(ctx, lease.SessionID, lease.ID, winner)
+		}
+	})
 }
 
 func (f *endingFixture) exec(query string, args ...any) {
@@ -186,19 +247,26 @@ func (f *endingFixture) openTurn(refused error) error {
 			f.t.Errorf("wait %s was delivered twice", ended.MessageID)
 		}
 		f.chat[ended.MessageID] = ended.Condition.Report
+		f.opened++
 		return nil
 	})
 }
 
-func (f *endingFixture) armWait(deadline time.Time) string {
-	f.t.Helper()
+func (f *endingFixture) lease(conditions ...awaitstore.Condition) awaitstore.Lease {
 	lease := awaitstore.Lease{
-		SessionID: endingSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", ProfileID: "implementer", Deadline: deadline,
-		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"command-1"}}},
+		SessionID: endingSession, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", ProfileID: "implementer",
+		Conditions: conditions,
 	}
 	if f.worker {
 		lease.WorkerJobID = endingJob
 	}
+	return lease
+}
+
+func (f *endingFixture) armWait(deadline time.Time) string {
+	f.t.Helper()
+	lease := f.lease(awaitstore.Condition{Kind: "process_done", Handles: []string{"command-1"}})
+	lease.Deadline = deadline
 	armed, err := f.waits.Arm(f.t.Context(), lease)
 	testutil.FailErr(f.t, "arm the wait", err)
 	f.parkJob()
@@ -452,7 +520,7 @@ func TestAChatsDeadlineArrivesAfterTheStoreRefusedIt(t *testing.T) {
 	leaseID := f.armWait(time.Now().Add(time.Hour))
 	f.refused(func() {
 		f.loop.Waits.EnterSleep(t.Context(), endingSession, time.Now(), "wait", []loopwake.WaitTrigger{loopwake.WaitTriggerTimer}, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
-		testutil.WaitFor(t, "the deadline to fire", func() bool { return f.published.Load() == 2 })
+		testutil.WaitFor(t, "the deadline to fire", func() bool { return f.visible.Load() == 0 })
 		f.join()
 	})
 	f.pass()

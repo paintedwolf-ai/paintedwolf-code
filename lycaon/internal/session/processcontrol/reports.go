@@ -36,6 +36,27 @@ func (m *Service) recordReport(ctx context.Context, sessionID string, fact watch
 	return observed, err
 }
 
+// recordOrHold runs record until the store has taken it.
+func (m *Service) recordOrHold(ctx context.Context, record func(context.Context) error) {
+	if m.watches == nil {
+		_ = record(ctx)
+		return
+	}
+	m.watches.RecordOrHold(ctx, record)
+}
+
+// recordWatched tells the session's watches that a command finished.
+func (m *Service) recordWatched(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact) (presented watch.ProcessPresentationOutcome) {
+	if m.watches == nil {
+		return presented
+	}
+	m.watches.RecordOrHold(ctx, func(ctx context.Context) (err error) {
+		presented, err = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
+		return err
+	})
+	return presented
+}
+
 // ProcessCompletion reads the terminal fact for one exact session handle.
 func (m *Service) ProcessCompletion(ctx context.Context, sessionID, handle string) (watch.ProcessCompletionFact, bool, error) {
 	handle = strings.TrimSpace(handle)

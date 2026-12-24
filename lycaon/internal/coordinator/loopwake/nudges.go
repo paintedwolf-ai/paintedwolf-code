@@ -2,7 +2,7 @@ package loopwake
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -238,7 +238,14 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	state, reason, _ := l.Admission.decision(ctx, sessionID, dispatchWake)
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, dispatchWake)
+	if reason == api.WakeReasonLookupFailed {
+		if admErr == nil {
+			admErr = errors.New("host wake admission lookup failed")
+		}
+		l.holdUnread(ctx, sessionID, pending, admErr)
+		return
+	}
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
@@ -259,7 +266,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	// Prompt execution defers actionability until the wake drains.
 	if !busy && !blocked {
 		if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
-			if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(completingJobID) != "") {
+			if reason == api.WakeReasonLookupFailed {
 				l.holdUnread(ctx, sessionID, pending, l.actionabilityUnread(ctx, sessionID))
 				return
 			}

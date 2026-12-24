@@ -33,10 +33,10 @@ type unreadState struct {
 	reported bool
 }
 
-// needsRepair reports whether asking the store again cannot answer: a stored
+// NeedsRepair reports whether asking the store again cannot answer: a stored
 // value does not decode, a worker's workspace waits to be recovered, or the
 // host has no worker state to read.
-func needsRepair(err error) bool {
+func NeedsRepair(err error) bool {
 	if unknown, ok := workeroutcomes.IsReadUnknown(err); ok &&
 		(unknown.Kind == workeroutcomes.ReadUnknownRecoveryRequired || unknown.Kind == workeroutcomes.ReadUnknownMissingDependencies) {
 		return true
@@ -47,7 +47,7 @@ func needsRepair(err error) bool {
 // holdUnread keeps a wake whose state could not be read. The person hears only
 // of state that needs repair; the wake stays held for when it is repaired.
 func (l *Nudges) holdUnread(ctx context.Context, sessionID string, wake pendingLoopWake, cause error) {
-	repair := needsRepair(cause)
+	repair := NeedsRepair(cause)
 	if !l.hold(sessionID, &wake, !repair) {
 		return
 	}
@@ -75,7 +75,7 @@ func (l *Nudges) RetrySettlementCheck(sessionID string, cause error) UserTurnCon
 // caller settles the turn itself if the state needs repair.
 func (l *Nudges) retrySettlementRead(sessionID string, wake *pendingLoopWake, cause error) UserTurnContinuation {
 	switch {
-	case needsRepair(cause):
+	case NeedsRepair(cause):
 		return UserTurnReadFailed
 	case l.hold(sessionID, wake, true):
 		return UserTurnSettleOnQuiescence
@@ -200,10 +200,25 @@ func (l *Nudges) actionabilityUnread(ctx context.Context, sessionID string) erro
 }
 
 // AskAgain asks the store for all it could not take or answer: the endings of
-// waits, and the wakes whose state could not be read.
+// waits and their delivery, what their watches saw, and the wakes whose state
+// could not be read.
 func (l *WaitSubscriptions) AskAgain(ctx context.Context) {
+	if watches := l.WatchStore(); watches != nil {
+		watches.AskAgain(ctx)
+	}
 	l.recordEndings(ctx)
+	l.Deliveries.askAgain(ctx)
 	l.Nudges.askAgain(ctx)
+}
+
+// RecordOrHold tells the session's waits and watches of something that
+// happened, again at each pass until what it needs can be read.
+func (l *WaitSubscriptions) RecordOrHold(ctx context.Context, record func(context.Context) error) {
+	if watches := l.WatchStore(); watches != nil {
+		watches.RecordOrHold(ctx, record)
+		return
+	}
+	_ = record(ctx)
 }
 
 // recheckRecoveredWait judges a recovered wait on all workers whose state could
@@ -218,7 +233,7 @@ func (l *WaitSubscriptions) recheckRecoveredWait(ctx context.Context, sessionID 
 	if err == nil {
 		return
 	}
-	if !needsRepair(err) {
+	if !NeedsRepair(err) {
 		l.Nudges.hold(sessionID, &pending, true)
 		return
 	}

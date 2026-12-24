@@ -543,7 +543,7 @@ func TestDeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 			return workeroutcomes.ParentReading{Known: true}, nil
 		}
-		deps.WorkerName = func(context.Context, string) string { return "auditor" }
+		deps.WorkerName = func(context.Context, string) (string, error) { return "auditor", nil }
 		var deliveredJobs []string
 		var mu sync.Mutex
 		deps.RunPrompt = func(_ context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {

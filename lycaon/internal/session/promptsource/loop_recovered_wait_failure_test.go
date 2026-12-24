@@ -365,7 +365,7 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	})
 
 	// Phase 1: missing durable ProjectID + faulted session lookup -> explicit error,
-	// no silent consumption, no model wake, no unbounded retry.
+	// no silent consumption, no model wake, no attempt before the next pass.
 	testutil.FailErr(t, "first RecoverWaitLeases with faulted store", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
 	testutil.WaitFor(t, "failure hook invoked once", func() bool { return hookCalls.Load() == 1 })
 	drainRecoveryWork(t, fresh)
@@ -392,7 +392,7 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 
 	// Phase 2: SessionStore recovers -> fallback lookup resolves ProjectID and delivers once.
 	faulted.fail.Store(false)
-	testutil.FailErr(t, "second RecoverWaitLeases after store recovery", loopwake.RecoverWaitLeases(t.Context(), fresh.Subscriptions, awaitDB))
+	fresh.Subscriptions.AskAgain(t.Context())
 	assertSessionHostErrorEvent(t, sub, sess.ID, sess.ProjectID, report)
 	drainRecoveryWork(t, fresh)
 	assertNoSessionEvents(t, "recovered fallback duplicate check", sub)
