@@ -119,7 +119,11 @@ func TestSessionRecordsSkillFollowsRules(t *testing.T) {
 	r := &recordsReader{workerFlow: f}
 	taught := func() map[string]recordrelations.Kind {
 		tables := map[string]recordrelations.Kind{}
-		for _, block := range taughtSQL.FindAllStringSubmatch(r.read(""), -1) {
+		text := r.read("")
+		for _, resource := range stockSkill(t, recordsSkill).MarkdownResources() {
+			text += "\n" + r.read(resource)
+		}
+		for _, block := range taughtSQL.FindAllStringSubmatch(text, -1) {
 			name := queriedTable.FindStringSubmatch(block[1])[1]
 			rel, ok := recordrelations.Lookup(name)
 			if !ok {
