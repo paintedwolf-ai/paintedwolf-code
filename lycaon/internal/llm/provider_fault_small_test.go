@@ -312,7 +312,7 @@ func TestModelScreenAnnouncesReferencesItWrites(t *testing.T) {
 		t.Fatalf("tool definition = %q", got.Tools[0].Description)
 	}
 	notice := got.Messages[len(got.Messages)-1]
-	if notice.Kind != api.MessageKindHostSecretRedactionNotice || notice.Content != HostSecretRedactionNotice(false, true) {
+	if notice.Kind != api.MessageKindHostSecretRedactionNotice || notice.Content != HostSecretRedactionNotice(t.Context(), false, true) {
 		t.Fatalf("notice = %+v", notice)
 	}
 }
@@ -330,7 +330,7 @@ func TestModelScreenAnnouncesAReferenceOnlyInAToolDefinition(t *testing.T) {
 	got := redactModelRequest(t.Context(), matcher, req, keepOnlyReferences)
 
 	notice := got.Messages[len(got.Messages)-1]
-	if len(got.Messages) != 2 || notice.Content != HostSecretRedactionNotice(false, true) {
+	if len(got.Messages) != 2 || notice.Content != HostSecretRedactionNotice(t.Context(), false, true) {
 		t.Fatalf("messages = %+v", got.Messages)
 	}
 }

@@ -91,6 +91,8 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
 
+`command_scope: records`, on a profile or a surface, limits `command` to the host's records and the attached skill files. It is resolved once per call and carried by the invocation, so path resolution, file tests, globs, redirections and jobs refuse everything else, however a program asks. Such a call only reads. A project without a folder always runs under it.
+
 Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
 
 Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.

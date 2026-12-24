@@ -62,7 +62,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"repair_targets":                   true, // citation repair: rejected occurrences by repair ID
 	"document_citation_targets":        true, // citation repair: rejected finding where entries
 	"resume_work_allowed":              true,
-	"can_recall":                       true, // recall in the closed turn's offered tools (promptloop rejectCloseoutGrounding)
 	"offenders_omitted":                true, // report-document repair: guidance.OffenderHintData
 	"offending_keys":                   true, // report-document repair: unread key names
 	"allowed_top_level_keys":           true, // report-document repair: allowed top-level report fence keys

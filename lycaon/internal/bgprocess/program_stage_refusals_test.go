@@ -29,6 +29,8 @@ func (l *recordingLease) OnRefusal(fn func()) {
 	l.listeners = append(l.listeners, fn)
 }
 
+func (l *recordingLease) LineageID() string { return "" }
+
 func (l *recordingLease) refuse(operation, target string, recovery confine.RefusalRecovery) {
 	l.mu.Lock()
 	l.refusals.Refusals = append(l.refusals.Refusals, confine.SandboxRefusal{Operation: operation, Target: target, Count: 1, Recovery: recovery})

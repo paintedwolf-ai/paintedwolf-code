@@ -184,7 +184,7 @@ func TestRenderSkillPreloadUsesLiveCoordinatorSurfaceAndPackConfig(t *testing.T)
 		skill: &skills.Skill{
 			Name:   "orchestrate",
 			PackID: "example/pack",
-			Body:   "cmd:{% if profile_has_command %}yes{% else %}no{% endif %} cfg:{{ configuration.mode }}",
+			Body:   "cmd:{% if command_records_only %}records{% elif profile_has_command %}yes{% else %}no{% endif %} cfg:{{ configuration.mode }}",
 		},
 		skillScore: 3.6,
 	}
@@ -202,7 +202,7 @@ func TestRenderSkillPreloadUsesLiveCoordinatorSurfaceAndPackConfig(t *testing.T)
 
 	m.renderSkillPreload(t.Context(), "s3", tools.ToolContext{Turn: tools.InvocationTurn{TurnSurfaceID: "workflow_compose"}}, decision)
 	got = m.SkillPreload("s3")
-	if got == nil || got.Body != "cmd:no cfg:bounded" {
+	if got == nil || got.Body != "cmd:records cfg:bounded" {
 		t.Fatalf("workflow_compose surface preload = %#v", got)
 	}
 }

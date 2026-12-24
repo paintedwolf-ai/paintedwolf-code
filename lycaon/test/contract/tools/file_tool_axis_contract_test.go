@@ -23,11 +23,13 @@ func TestFileToolFactHasOneSource(t *testing.T) {
 		t.Fatal("no_folder_allowlist is empty")
 	}
 
-	for _, rootCount := range []int{0, 1} {
-		caps := fileFacts(t, rootCount, allowlist)
+	// Without a folder, command reaches only host records. With one it reaches files.
+	otherTools := slices.DeleteFunc(slices.Clone(allowlist), prompts.IsProjectFileTool)
+	for rootCount, tools := range [][]string{allowlist, otherTools} {
+		caps := fileFacts(t, rootCount, tools)
 		if caps.HasFileTools {
 			t.Errorf("has_file_tools is true at root_count=%d for no-folder allowlist (%s)",
-				rootCount, strings.Join(allowlist, ", "))
+				rootCount, strings.Join(tools, ", "))
 		}
 		if caps.HasWorkspaceRoots != (rootCount > 0) {
 			t.Errorf("has_workspace_roots=%v at root_count=%d", caps.HasWorkspaceRoots, rootCount)

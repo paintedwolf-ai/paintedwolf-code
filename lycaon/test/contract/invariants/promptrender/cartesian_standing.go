@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -58,8 +59,8 @@ func runCoordinatorPromptAndProcedureMatrix(
 			checkPythonFloor("coordinator:"+st.ID, auth, sum)
 		}
 		if st.SessionMode == api.SessionModeAgent && st.RootCount == 0 && st.WorkflowState == hoststate.WorkflowWorkersInFlight {
-			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] || auth.Reader.Held()["command"] {
-				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"], auth.Reader.Held()["command"]))
+			if st.TurnProfile.SurfaceID != "implement_park" || auth.Reader.Held()["pack_board"] || !auth.Reader.Held()[toolcontract.ReachCommandRecordsOnly] {
+				sum.Violations = append(sum.Violations, fmt.Sprintf("0-root WorkflowWorkersInFlight resolved to surface=%q pack_board=%t records-only command=%t", st.TurnProfile.SurfaceID, auth.Reader.Held()["pack_board"], auth.Reader.Held()[toolcontract.ReachCommandRecordsOnly]))
 			} else {
 				sum.FolderlessParkVerified = true
 			}
@@ -79,6 +80,12 @@ func runCoordinatorPromptAndProcedureMatrix(
 				unitCat: uc,
 			}
 			bundles[bKey] = bundle
+		}
+		if err := checkDatabaseCartesian(ctx, bundle.engine, st.ID, bKey, st.SessionMode, auth, cache, sum); err != nil {
+			return err
+		}
+		if err := observeTemporaryStorage(ctx, bundle.engine, "coordinator:"+st.ID, auth, sum); err != nil {
+			return err
 		}
 		resolveNamed := resolver.forCoordinatorState(st)
 		stSkills, sErr := overlaySkills(s, st.Overlay)
@@ -527,15 +534,10 @@ func runCoordinatorStandingBoundaryVariants(
 		}
 		vars["host_unconfined"] = tr.ExecutionModeEntered == "orchestrate"
 		vars["agent_host_resources_omitted"] = 2
-		boundaryRoots := []map[string]any{
+		prompts.SetWorkspaceRootRows(vars, []map[string]any{
 			{"variable": "checkout", "label": "checkout", "is_active": true},
 			{"variable": "config", "label": "Config", "requires_exact_approval": true},
-		}
-		vars["workspace_roots"] = boundaryRoots
-		vars["workspace_roots_omitted_count"] = 1
-		if sibling := prompts.SiblingRootVariable(boundaryRoots); sibling != "" {
-			vars["sibling_root_variable"] = sibling
-		}
+		}, 1)
 		if tr.ExecutionModeEntered == "orchestrate" {
 			vars["full_skill_catalog"] = false
 			vars["surface_card_label"] = "orchestrate"
@@ -646,6 +648,12 @@ func runWorkerPersonaAndInjectMatrix(
 			wRev = ws.Overlay.Catalog.Revision
 		}
 		if !mutInAsk {
+			if err := checkDatabaseCartesian(ctx, wEngine, ws.ID, wRev, ws.ParentSessionMode, auth, cache, sum); err != nil {
+				return err
+			}
+			if err := observeTemporaryStorage(ctx, wEngine, "worker:"+ws.ID, auth, sum); err != nil {
+				return err
+			}
 			wSkills, sErr := overlaySkills(s, ws.Overlay)
 			if sErr != nil {
 				return sErr

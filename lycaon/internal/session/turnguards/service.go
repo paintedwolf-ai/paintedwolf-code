@@ -9,8 +9,11 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repoinfo"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
@@ -48,6 +51,7 @@ type Workspace interface {
 	SettingsPath(context.Context, *api.Session) string
 	RootCount(context.Context, *api.Session) int
 	SettingsRoots(context.Context, *api.Session) []string
+	DatabaseFrame(context.Context, *api.Session, string) *workspace.Frame
 }
 type WorkflowDomains struct {
 	Ambient    WorkflowAmbient
@@ -84,6 +88,7 @@ type PlanCloseoutChecker interface {
 
 type Service struct {
 	PythonSource        func(context.Context, *api.Session) toolcontract.PythonSource
+	RecordTopology      func(context.Context, *api.Session) (recordrelations.Topology, error)
 	store               Sessions
 	progress            Progress
 	closeouts           *closeouts.Service
@@ -138,7 +143,11 @@ func (m *Service) ProgramReach(ctx context.Context, profileID, surfaceID string)
 	if !ok {
 		return nil
 	}
-	programs, err := source.ProgramReach(ctx, platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID})
+	filter, err := m.programFilter(ctx, profileID, surfaceID)
+	if err != nil {
+		return nil
+	}
+	programs, err := source.ProgramReach(ctx, filter)
 	if err != nil {
 		return nil
 	}
@@ -154,11 +163,38 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 	if !ok {
 		return toolreach.TableFromPrograms(m.ProgramReach(ctx, profileID, surfaceID))
 	}
-	table, err := source.ProgramTable(ctx, platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID})
+	filter, err := m.programFilter(ctx, profileID, surfaceID)
+	if err != nil {
+		return nil
+	}
+	table, err := source.ProgramTable(ctx, filter)
 	if err != nil {
 		return nil
 	}
 	return table
+}
+
+// programFilter names the turn of the session in ctx, when there is one.
+func (m *Service) programFilter(ctx context.Context, profileID, surfaceID string) (platform.ToolFilter, error) {
+	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID}
+	sessionID := sandbox.SessionIDFromContext(ctx)
+	if sessionID == "" {
+		return filter, nil
+	}
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return filter, err
+	}
+	filter.ProjectID = sess.ProjectID
+	filter.Rootless = m.Workspace.RootCount(ctx, sess) == 0
+	if filter.ProjectDir, err = m.Workspace.ActivePath(ctx, sess); err != nil {
+		return filter, err
+	}
+	if filter.RecordTopology, err = m.RecordTopology(ctx, sess); err != nil {
+		return filter, err
+	}
+	filter.RecordsDatabase = m.Workspace.DatabaseFrame(ctx, sess, profileID).RecordsOperand()
+	return filter, nil
 }
 
 func (m *Service) SetRules(rules toolpolicy.RuleEvaluator) { m.rules = rules }

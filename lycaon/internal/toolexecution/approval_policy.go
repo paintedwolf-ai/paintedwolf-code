@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,9 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -44,12 +48,29 @@ func (p *ApprovalPolicyEngine) WatchConditions(profileID string) []string {
 	return p.profile.WatchConditions(profileID)
 }
 
-// CommandEffects delegates to the underlying profile policy engine.
-func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID string) (toolcontract.CommandEffects, error) {
+// CommandAuthority delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) CommandAuthority(ctx context.Context, profileID string) (sandbox.CommandAuthority, error) {
 	if p == nil || p.profile == nil {
-		return 0, nil
+		return sandbox.CommandAuthority{}, nil
 	}
-	return p.profile.CommandEffects(ctx, profileID)
+	return p.profile.CommandAuthority(ctx, profileID)
+}
+
+// TurnRecordsReach is what a turn under profileID may read of the host records,
+// by the same rules and profile that decide the read itself.
+func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID string, limit recordrelations.CommandScope, scope hitl.ActionScope, topology recordrelations.Topology) (recordrelations.Reach, error) {
+	if p == nil || p.profile == nil {
+		return recordrelations.Reach{}, recordaccess.ErrUnavailable
+	}
+	denied, asked, err := recordaccess.KindRules(ctx, p.gate, scope)
+	if err != nil {
+		return recordrelations.Reach{}, err
+	}
+	reach, ok := p.profile.RecordsReach(ctx, scope.SessionID, profileID, limit, denied, asked, topology)
+	if !ok {
+		return recordrelations.Reach{}, recordaccess.ErrUnavailable
+	}
+	return reach, nil
 }
 
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).
@@ -241,7 +262,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
-			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
+			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,

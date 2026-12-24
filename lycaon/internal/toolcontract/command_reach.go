@@ -15,6 +15,10 @@ const (
 	ReachCommandExternalExecSelector = "command_external_exec_selector"
 	ReachCommandNetworkEgress        = "command_network_egress"
 	ReachCommandDeniedPrefix         = "command_denied:"
+	// ReachCommandRecordsOnly leaves only the forms named under
+	// ReachCommandRecordsFormPrefix.
+	ReachCommandRecordsOnly       = "command_records_only"
+	ReachCommandRecordsFormPrefix = "command_records_form:"
 )
 
 // ReachCommandMarks returns every synthetic command effect-axis mark.
@@ -37,6 +41,15 @@ func ReachMarks(holdsCommand bool, effects CommandEffects) map[string]bool {
 	}
 	if effects.Allows(commandEffectBit(CommandNetworkEgress)) {
 		out[ReachCommandNetworkEgress] = true
+	}
+	return out
+}
+
+// RecordsOnlyMarks returns the reach marks of a command that runs only forms.
+func RecordsOnlyMarks(forms []string) map[string]bool {
+	out := map[string]bool{ReachCommandRecordsOnly: true}
+	for _, form := range forms {
+		out[ReachCommandRecordsFormPrefix+form] = true
 	}
 	return out
 }
@@ -83,6 +96,7 @@ type CommandReach struct {
 	aliasForm      map[string]string
 	commandAliases map[string][]string
 	externalForm   string
+	portablePython []string
 }
 
 // CommandReachCatalogError refuses command reach over a catalog that cannot
@@ -140,6 +154,9 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 	for _, spec := range language.Commands {
 		out.commands[spec.Name] = true
 		out.specs[spec.Name] = spec
+		if spec.Family == PortablePythonFamily {
+			out.portablePython = append(out.portablePython, spec.Name)
+		}
 		if ids, ok := identities[spec.Name]; ok {
 			out.identities[spec.Name] = ids
 		} else {
@@ -220,18 +237,14 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 	if !held["command"] {
 		return false
 	}
-	forms, ok := t.retired[name]
-	if !ok {
-		switch {
-		case t.commands[name]:
-			forms = []string{name}
-		case t.formTool[name] != "":
-			forms = []string{name}
-		case t.aliasForm[name] != "":
-			forms = []string{t.aliasForm[name]}
-		default:
-			return false
-		}
+	var forms []string
+	switch {
+	case t.commands[name], t.formTool[name] != "":
+		forms = []string{name}
+	case t.aliasForm[name] != "":
+		forms = []string{t.aliasForm[name]}
+	default:
+		forms = t.retired[name]
 	}
 	allowed := heldCommandEffects(held)
 	for _, form := range forms {
@@ -244,11 +257,35 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		if t.formDenied(form, held) {
 			continue
 		}
+		if held[ReachCommandRecordsOnly] && !held[ReachCommandRecordsFormPrefix+form] {
+			continue
+		}
 		if spec, found := t.specs[form]; found && specAllowsEffects(spec, allowed) {
 			return true
 		}
 	}
 	return false
+}
+
+// PortablePythonFamily is the catalog family whose commands run in the
+// Portable Python guest. A read-only run gets a private temporary folder in
+// place of the session's program temporary folder.
+const PortablePythonFamily = "python"
+
+// PortablePythonPrograms lists, in catalog order, the Portable Python commands
+// a reader with held can run.
+func PortablePythonPrograms(held map[string]bool) []string {
+	lang, err := loadCommandReachTables()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, name := range lang.portablePython {
+		if CommandLanguageReachable(name, held) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (t *CommandReach) formDenied(form string, held map[string]bool) bool {

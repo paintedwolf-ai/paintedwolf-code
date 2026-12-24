@@ -145,7 +145,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 	case "watch_control":
 		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
 	case toolcontract.ToolPython:
-		effects := e.commandEffectsForFilter(ctx, filter)
+		effects := e.commandAuthorityForFilter(ctx, filter).Effects
 		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
 		meta = tools.ProjectPythonDescription(meta, authority.ResolvesSecrets)
 	case "command":
@@ -156,7 +156,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				}
 			}
 		}
-		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden)
+		meta = ProjectCommandMeta(meta, e.commandAuthorityForFilter(ctx, filter).Effects, e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
 				CommandHideProgress: true,
@@ -167,6 +167,17 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		}
 	}
 	return meta
+}
+
+func (e *Metadata) commandProgramAllowed(ctx context.Context, filter platform.ToolFilter, command string) bool {
+	source, ok := e.policy.(interface {
+		CommandOperationAllowed(context.Context, string, string, string) (bool, error)
+	})
+	if !ok {
+		return true
+	}
+	allowed, err := source.CommandOperationAllowed(ctx, filter.ProfileID, "", command)
+	return err == nil && allowed
 }
 
 // ProfileCanPark reports whether the request can wait on its originating command.

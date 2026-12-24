@@ -16,7 +16,7 @@ Model prose is useful communication but weak authority. It can omit context, con
 
 Evidence-producing tool results mint durable records addressed by append-only handles (`kind#ordinal`). A kind is an open category declared by the producing tool's catalog; a shape is the closed resolution behavior (file region, URL, command, artifact, opaque observation). A failed command or Git effect may mint an outcome receipt that records the failure and never establishes success.
 
-The transcript is presentation history; the evidence ledger is the resolution substrate. Output is screened for secrets before either commits. Compaction may drop a tool row from the model's context but never rewrites the evidence row, which stays addressable through [`recall`](tools.md#recall), so prompt optimization cannot weaken auditability.
+The transcript is presentation history; the evidence ledger is the resolution substrate. Output is screened for secrets before either commits. Compaction may drop a tool row from the model's context but never rewrites the evidence row, which stays addressable in the session records, so prompt optimization cannot weaken auditability.
 
 Observation identity and file currency are separate. An exact handle keeps resolving its captured body after the file changes; an unqualified path resolves only current observations. The host never substitutes a newer body to make a contradictory historical citation pass. Supersession never invalidates a command, Git, or scan receipt merely because its output mentions the file. A `command#` handle proves that execution and its status; it grants no source read authority and supplies no verification verdict.
 

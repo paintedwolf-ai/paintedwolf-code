@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -100,7 +101,7 @@ func TestCommandFailureLoopAdmitsRecordedSourceRepair(t *testing.T) {
 			tctx.Source.SourceLedger = ledger
 			tctx.Source.Observations = ledger.Inventory
 			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: tctx.Identity.Agent, Tools: map[string]bool{"command": true}}})
-			runner := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: boundary, Background: newTestBackgroundRegistry(t)}
+			runner := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: boundary, Background: newTestBackgroundRegistry(t), Programs: programtest.Authority(boundary, tctx.Identity.Agent)}
 			args := map[string]any{"command": "test -f ready.txt"}
 			if mode == "terminal" {
 				args["terminal_capture"] = map[string]any{}

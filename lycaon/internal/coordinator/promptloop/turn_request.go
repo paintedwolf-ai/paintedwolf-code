@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
@@ -34,6 +35,7 @@ type coordinatorTurnRequest struct {
 	// TranscriptEstimate is the pre-call token estimate.
 	TranscriptEstimate int
 	ToolPlan           toolsurface.Plan
+	Programs           *toolreach.ProgramTable
 	WorkerRoster       tools.TurnWorkerRoster
 }
 
@@ -171,7 +173,7 @@ func (l *modelTurn) buildTurnRequest(
 		candidate.toolPlan.Immediate("request_tools") && l.Context.Deps.RequiredLoadedTools != nil {
 		required := l.Context.requiredDeferredTools(sess)
 		if hasOptionalToolsBeyond(candidate.projection.loadedTools, required) {
-			if fitErr := l.Deps.PreviewFitRequest(ctx, sess, history, prefit); fitErr != nil {
+			if fitErr := l.Deps.PreviewFitRequest(toolreach.WithRequest(ctx, candidate.reach()), sess, history, prefit); fitErr != nil {
 				var tooSmall *failure.ProviderContextTooSmallError
 				if errors.As(fitErr, &tooSmall) {
 					slog.InfoContext(ctx, "optional preloaded tools exceeded context budget; rebuilding with required tool projection",
@@ -194,11 +196,18 @@ type turnCandidate struct {
 	turnTools      []tools.ToolMeta
 	callable       []tools.ToolMeta
 	toolPlan       toolsurface.Plan
+	programs       *toolreach.ProgramTable
 	surfaceID      string
 	toolUse        modelcall.ToolUse
 	reader         prompts.Reader
 	procedureTools []string
 	messages       []api.Message
+}
+
+// reach is what the reader of this request can call.
+func (c turnCandidate) reach() toolreach.Request {
+	projected := c.projection.Projection(c.callable)
+	return toolreach.Freeze(projected.Offered, c.toolPlan).WithProgramTable(c.programs).WithSchemas(projected.ProjectedSchemas)
 }
 
 func sortedToolSetKeys(set map[string]bool) []string {
@@ -310,6 +319,7 @@ func (l *modelTurn) buildTurnCandidate(
 		turnTools:      turnTools,
 		callable:       callable,
 		toolPlan:       toolPlan,
+		programs:       l.programReach(ctx, sessionID, profileID, surfaceID),
 		surfaceID:      surfaceID,
 		toolUse:        toolUse,
 		reader:         reader,
@@ -367,7 +377,7 @@ func (l *modelTurn) finalizeTurnCandidate(
 	if l.Deps.FitRequest != nil {
 		var err error
 		fitCtx, fitSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryFit, observability.PhaseOwner{}, nil)
-		req, err = l.Deps.FitRequest(fitCtx, sess, history, req)
+		req, err = l.Deps.FitRequest(toolreach.WithRequest(fitCtx, candidate.reach()), sess, history, req)
 		fitSpan.End(err)
 		if err != nil {
 			return coordinatorTurnRequest{}, err
@@ -388,6 +398,7 @@ func (l *modelTurn) finalizeTurnCandidate(
 		SurfaceID:          candidate.surfaceID,
 		TranscriptEstimate: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
 		ToolPlan:           candidate.toolPlan,
+		Programs:           candidate.programs,
 		WorkerRoster:       candidate.projection.WorkerRoster,
 	}, nil
 }

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -31,7 +31,7 @@ func mustCommandEffect(classes ...toolcontract.CommandEffectClass) toolcontract.
 // ProjectCommandMeta returns a projected copy of meta with its description and
 // argument schema narrowed to the admitted command effects, without mutating
 // the input ToolMeta.
-func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects, externalHidden bool) tools.ToolMeta {
+func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects, externalHidden, canPipeRead bool) tools.ToolMeta {
 	out := meta
 	out.DescriptionEffects = maps.Clone(meta.DescriptionEffects)
 	out.Tags = slices.Clone(meta.Tags)
@@ -52,6 +52,9 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	}
 	if effects.Allows(commandEffectExternalExec) {
 		appendFragment("external_exec")
+		if canPipeRead {
+			appendFragment("external_exec_read")
+		}
 		if !externalHidden {
 			appendFragment("external_exec_selector")
 		}
@@ -67,26 +70,12 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	return out
 }
 
-func (e *Metadata) commandEffectsForFilter(ctx context.Context, filter platform.ToolFilter) toolcontract.CommandEffects {
-	if e == nil || e.policy == nil {
-		return 0
-	}
-	if _, allowed, err := e.FreezeCommandEffects(ctx, filter); err == nil {
-		return allowed
-	}
-	source, ok := e.policy.(interface {
-		CommandEffects(context.Context, string) (toolcontract.CommandEffects, error)
-	})
-	if !ok {
-		return 0
-	}
-	profileEffects, err := source.CommandEffects(ctx, filter.ProfileID)
+// commandAuthorityForFilter is what the offered command schema describes. It
+// describes nothing when the authority cannot be had.
+func (e *Metadata) commandAuthorityForFilter(ctx context.Context, filter platform.ToolFilter) sandbox.CommandAuthority {
+	_, authority, err := e.FreezeCommandAuthority(ctx, filter)
 	if err != nil {
-		return 0
+		return sandbox.CommandAuthority{}
 	}
-	allowed, err := surfacecatalog.RestrictCommandEffects(profileEffects, filter.SurfaceID)
-	if err != nil {
-		return 0
-	}
-	return allowed
+	return authority
 }

@@ -1,0 +1,291 @@
+package graph
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+)
+
+// Evaluate history lazily, using the same authority and parser budget. IDs
+// never cross snapshots without a correspondence row.
+func (s *Source) compare(ctx context.Context, out rows) error {
+	for _, name := range historical {
+		out[name] = nil
+	}
+	out["coverage"] = append([][]any(nil), out["coverage"]...)
+	out["diagnostics"] = append([][]any(nil), out["diagnostics"]...)
+	h, ok := s.view.(History)
+	if !ok {
+		return missingBase(out)
+	}
+	view, err := h.Base(ctx)
+	if errors.Is(err, ErrRevoked) {
+		return err
+	}
+	if err != nil || view == nil {
+		return missingBase(out)
+	}
+	id := view.Identity()
+	if id.RootID != s.id.RootID || id.Visibility != s.id.Visibility {
+		return ErrRevoked
+	}
+	if id.SnapshotID == s.id.SnapshotID {
+		return missingBase(out)
+	}
+	mark := len(s.releases)
+	defer func() {
+		if s.base == nil {
+			s.rollback(mark)
+		}
+	}()
+	base := NewSourceWithBudget(s.cache, view, s.parser, s.transient)
+	snapshot, err := base.Load(s.freshScope(ctx), []string{"calls", "returns"})
+	if err != nil {
+		_ = base.Close()
+		return err
+	}
+	s.releases = append(s.releases, func() { _ = base.Close() })
+	out["base_calls"] = snapshot.Tables["calls"]
+	for _, a := range []*analysis{base.live, s.live} {
+		for _, d := range a.docs {
+			if err := s.charge(ctx, int64(768*len(d.definitions)+128*len(d.unit.nodes))); err != nil {
+				return err
+			}
+		}
+	}
+	before, after := declarationSets(base.live), declarationSets(s.live)
+	complete := true
+	for _, facts := range []rows{s.live.rows, snapshot.Tables} {
+		for _, row := range facts["coverage"] {
+			if row[2] == int64(0) && has("definitions files", row[1].(string)) {
+				complete = false
+			}
+		}
+	}
+	moduleChanges(out, base.live, s.live, complete)
+	complete = compareDeclarations(out, before, after, complete)
+	valuesComplete := seedChanges(out, base.live, s.live)
+	if !complete {
+		out.add("diagnostics", "uncertain_declarations", "comparison", "changes", nil, nil, nil, nil, nil, nil)
+	}
+	out.add("comparison", id.SnapshotID, s.id.SnapshotID, s.id.Label, bit(complete))
+	for _, name := range historical {
+		certain := complete
+		if name == "changed_values" {
+			certain = certain && valuesComplete
+		}
+		if name == "base_calls" {
+			for _, r := range snapshot.Tables["coverage"] {
+				if r[1] == "calls" && r[2] == int64(0) {
+					certain = false
+				}
+			}
+		}
+		out.add("coverage", "", name, bit(certain), int64(len(out[name])), nil)
+	}
+	if err := view.Validate(ctx); err != nil {
+		return err
+	}
+	s.base = view
+	s.baseDigest = snapshot.ContentDigest
+	return nil
+}
+
+func missingBase(r rows) error {
+	for _, name := range historical {
+		r.add("coverage", "", name, int64(0), int64(0), nil)
+		r.add("diagnostics", "history_unavailable", "comparison", name, nil, nil, nil, nil, nil, nil)
+	}
+	return nil
+}
+
+func declarationSets(a *analysis) map[string][]binding {
+	out := make(map[string][]binding)
+	for _, d := range a.docs {
+		for i := 1; i < len(d.unit.nodes); i++ {
+			if b, ok := d.definitions[i]; ok {
+				k := fingerprint(d.unit.file.Path, b.kind, b.qualified)
+				out[k] = append(out[k], b)
+			}
+		}
+	}
+	return out
+}
+
+// Identical authorized inputs share a grammar generation. Repeated names can
+// only inherit their ordinal identity when the whole file and every projected
+// declaration span agree. One changed byte invalidates this shortcut.
+func sameDeclarations(old, next []binding) bool {
+	if len(old) != len(next) || len(old) == 0 {
+		return false
+	}
+	for i, b := range old {
+		n := next[i]
+		if b.doc.unit.file != n.doc.unit.file || b.index != n.index || b.doc.unit.nodes[b.index] != n.doc.unit.nodes[n.index] || b.name != n.name {
+			return false
+		}
+	}
+	return true
+}
+
+func compareDeclarations(out rows, before, after map[string][]binding, complete bool) bool {
+	paired := map[string]bool{}
+	certain := complete
+	// First match stable declaration ancestry. A repeated qualified name
+	// requires a separate signature proof and cannot be paired by its order.
+	for _, k := range slices.Sorted(maps.Keys(before)) {
+		old, next := before[k], after[k]
+		if len(old) > 1 && sameDeclarations(old, next) {
+			for i, b := range old {
+				paired[b.id()] = true
+				paired[next[i].id()] = true
+				out.add("definition_pairs", b.id(), next[i].id(), "matched")
+			}
+			delete(before, k)
+			delete(after, k)
+			continue
+		}
+		if len(old) != 1 || len(next) > 1 {
+			certain = false
+			for _, b := range old {
+				change(out, b, binding{}, "uncertain", "ambiguous")
+			}
+			for _, b := range next {
+				change(out, binding{}, b, "uncertain", "ambiguous")
+			}
+			delete(before, k)
+			delete(after, k)
+			continue
+		}
+		if len(next) == 0 {
+			continue
+		}
+		b, r := old[0], next[0]
+		if b.doc.unit.nodes[b.index].Kind != r.doc.unit.nodes[r.index].Kind {
+			certain = false
+			change(out, b, r, "uncertain", "different_construct")
+		} else {
+			paired[b.id()] = true
+			paired[r.id()] = true
+			out.add("definition_pairs", b.id(), r.id(), "matched")
+			if b.doc.unit.raw(b.index) != r.doc.unit.raw(r.index) {
+				change(out, b, r, "modified", "matched")
+			}
+		}
+		delete(before, k)
+		delete(after, k)
+	}
+	// A move preserves the complete declaration. A rename preserves the
+	// surrounding declaration bytes and ancestry, excluding only the name.
+	if complete {
+		for _, kind := range []string{"moved", "renamed"} {
+			left, right := signatures(before, kind, paired), signatures(after, kind, paired)
+			for _, key := range slices.Sorted(maps.Keys(left)) {
+				l, r := left[key], right[key]
+				if len(l) == 0 || len(r) == 0 {
+					continue
+				}
+				if len(l) != 1 || len(r) != 1 {
+					certain = false
+					for _, k := range l {
+						change(out, before[k][0], binding{}, "uncertain", "ambiguous")
+						delete(before, k)
+					}
+					for _, k := range r {
+						change(out, binding{}, after[k][0], "uncertain", "ambiguous")
+						delete(after, k)
+					}
+					continue
+				}
+				b, n := before[l[0]][0], after[r[0]][0]
+				out.add("definition_pairs", b.id(), n.id(), kind)
+				change(out, b, n, kind, "matched")
+				delete(before, l[0])
+				delete(after, r[0])
+			}
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(before)) {
+		for _, b := range before[k] {
+			if complete {
+				change(out, b, binding{}, "removed", "unmatched")
+			} else {
+				change(out, b, binding{}, "uncertain", "missing")
+			}
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(after)) {
+		for _, b := range after[k] {
+			if complete && len(after[k]) == 1 {
+				change(out, binding{}, b, "added", "unmatched")
+			} else {
+				certain = false
+				change(out, binding{}, b, "uncertain", "ambiguous")
+			}
+		}
+	}
+	return certain
+}
+
+func signatures(groups map[string][]binding, kind string, paired map[string]bool) map[string][]string {
+	result := map[string][]string{}
+	for _, k := range slices.Sorted(maps.Keys(groups)) {
+		if len(groups[k]) != 1 {
+			continue
+		}
+		b := groups[k][0]
+		d := b.doc
+		owner := d.owner[b.index]
+		if b.kind != "function" || owner != 0 && (kind != "renamed" || !paired[d.ids[owner]]) {
+			continue
+		}
+		n := d.unit.nodes[b.index]
+		key := fingerprint(d.unit.file.Lang, n.Kind, b.name, d.unit.raw(b.index))
+		if kind == "renamed" {
+			j := d.unit.declarationName(b.index)
+			if j <= 0 || d.unit.raw(j) != b.name {
+				continue
+			}
+			name := d.unit.nodes[j]
+			if name.Start < n.Start || name.End > n.End {
+				continue
+			}
+			key = fingerprint(d.unit.file.Lang, d.unit.file.Path, d.definitions[owner].qualified, n.Kind, d.unit.text[n.Start:name.Start], d.unit.text[name.End:n.End])
+		}
+		result[key] = append(result[key], k)
+	}
+	return result
+}
+
+func change(out rows, old, new binding, kind, state string) {
+	var oldID, newID, oldName, oldPath, newPath, oldLine, newLine any
+	name := new.qualified
+	if old.doc != nil {
+		oldID, oldName, oldPath, oldLine = old.id(), old.qualified, old.doc.unit.file.Path, int64(old.doc.unit.nodes[old.index].Line)
+		if name == "" {
+			name = old.qualified
+		}
+	}
+	if new.doc != nil {
+		newID, newPath, newLine = new.id(), new.doc.unit.file.Path, int64(new.doc.unit.nodes[new.index].Line)
+	}
+	id := fingerprint(kind, name, old.qualified)
+	if new.doc != nil {
+		id = fingerprint(id, new.id())
+	} else {
+		id = fingerprint(id, old.id())
+	}
+	out.add("changes", id, kind, name, newPath, newLine, oldID, newID, oldName, oldPath, oldLine, state)
+}
+
+// History and private preview overlays are different generations even when
+// individual file digests match. They cannot inherit a pending live parse.
+func (s *Source) freshScope(ctx context.Context) context.Context {
+	if scoped, ok := s.parser.(interface {
+		FreshScope(context.Context) context.Context
+	}); ok {
+		return scoped.FreshScope(ctx)
+	}
+	return ctx
+}

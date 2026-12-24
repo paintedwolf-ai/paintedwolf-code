@@ -613,7 +613,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
 		// Simulate pre-adoption truncated canonical history containing notices for 1..31
 		// (opener ord 2 retained, tail starts at ord 32).
-		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 32, canonical[1:2])
+		preNotices, err := omissionNoticesInRange(t.Context(), 0, 32, canonical[1:2])
 		testutil.FailErr(t, "render pre-adoption notices", err)
 		if len(preNotices) == 0 {
 			t.Fatal("expected pre-adoption omission notices")
@@ -655,7 +655,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
 		// Pre-adoption history had notices for 1..99 (tail starts at ord 100).
-		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 100, canonical[1:2])
+		preNotices, err := omissionNoticesInRange(t.Context(), 0, 100, canonical[1:2])
 		testutil.FailErr(t, "render pre-adoption notices", err)
 		preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
 		preHistory = insertHistoryCoverageNotices(preHistory, preNotices, 100)
@@ -714,7 +714,7 @@ func TestApplyViewSplitsPostViewOmissionsAroundRetainedRow(t *testing.T) {
 				}
 				preHistory = append(preHistory, canonical[i])
 			}
-			notice, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 1, 99)
+			notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99)
 			testutil.FailErr(t, "render pre-adoption notice", err)
 			preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
 
@@ -751,7 +751,7 @@ func TestApplyViewReturnsAuthoritativeHistoryOnNoticeRenderFailure(t *testing.T)
 	canonical := seedTurn(t, sqlStore, sess.ID, 60, "body") // ord 1..122
 
 	// Pre-adoption history has straddling notice [1..99] and tail 100+.
-	notice, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 1, 99)
+	notice, err := omissionNotice(t.Context(), historyCoverageNoticeID, 1, 99)
 	testutil.FailErr(t, "render pre-adoption notice", err)
 	preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
 	preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
@@ -796,7 +796,7 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
 			svc, sqlStore, sess := newTurnSession(t, cfg)
 			sess.ProviderID, sess.Model = "fixture", "large"
-			svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+			svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 
 			rows := make([]api.Message, 0, 110)
 			for ord := 1; ord <= 110; ord++ {
@@ -856,7 +856,7 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 					continue
 				}
 				signals = append(signals, m.HostSignalID)
-				if strings.Contains(m.Content, "recall(") {
+				if strings.Contains(m.Content, "sqlite3") || strings.Contains(m.Content, "recall(") {
 					t.Fatalf("stale callable recall guidance leaked: %q", m.Content)
 				}
 				if len(m.ContentParts) > 0 && m.ContentParts[0].Source == api.ContentSourceAuthorityNotice {
@@ -889,7 +889,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	sess.ProviderID, sess.Model = "fixture", "large"
-	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	svc.recordsReadable = func(context.Context, *api.Session) bool { return true }
 
 	rows := make([]api.Message, 0, 110)
 	for ord := 1; ord <= 110; ord++ {
@@ -908,7 +908,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 		}},
 	}))
 
-	earlierNotice, err := omissionNoticeForRecall(t.Context(), true, historyCoverageNoticeID+":61:79", 61, 79)
+	earlierNotice, err := omissionNotice(t.Context(), historyCoverageNoticeID+":61:79", 61, 79)
 	testutil.FailErr(t, "render earlier bounded notice", err)
 	unboundedNotice := api.Message{
 		ID:            historyCoverageNoticeID,
@@ -958,7 +958,7 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 		t.Fatalf("second notice signal = %q, want 81..99", fitted.Messages[idxBare].HostSignalID)
 	}
 	for _, idx := range []int{idx61, idxBare} {
-		if strings.Contains(fitted.Messages[idx].Content, "recall(") {
+		if strings.Contains(fitted.Messages[idx].Content, "sqlite3") || strings.Contains(fitted.Messages[idx].Content, "recall(") {
 			t.Fatalf("stale callable recall text leaked in notice %s: %q", fitted.Messages[idx].ID, fitted.Messages[idx].Content)
 		}
 	}

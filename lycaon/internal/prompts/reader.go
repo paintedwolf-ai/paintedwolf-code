@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -44,6 +45,10 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
+	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
+	DeniedRecordKinds map[recordrelations.Kind]bool
+	// RecordsDatabase is the quoted command word for the session records.
+	RecordsDatabase string
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -57,8 +62,8 @@ type TurnProjection struct {
 	ProjectedSchemas map[string]map[string]any
 	// Declared projects the profile's or surface's declared tools for a render
 	// without a model request: NewReader compiles the plan from the host's
-	// profiles and root count, promotes Offered, and nil Offered offers the
-	// plan's immediate tools.
+	// profiles and root count, promotes Offered, nil Offered offers the plan's
+	// immediate tools, and the records take the word of an unrenamed namespace.
 	Declared bool
 }
 
@@ -72,8 +77,10 @@ type Reader struct {
 	surfaceID   string
 	offered     []string
 	requestable []string
-	effects     toolcontract.CommandEffects
+	authority   sandbox.CommandAuthority
+	recordReach recordrelations.Reach
 	held        map[string]bool
+	reachable   map[string]bool
 	mints       map[string]bool
 	selection   promptunit.Selection
 	facts       map[string]any
@@ -119,6 +126,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 	host.SessionMode = string(sessionMode)
+	if turn.Declared && host.RecordsDatabase == "" {
+		host.RecordsDatabase = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
+	}
 	resolved := turn
 	resolved.ProfileID, resolved.SurfaceID, resolved.Plan, resolved.Offered = profileID, surfaceID, plan, offeredNames
 
@@ -126,7 +136,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if profileID == CoordinatorProfileID || surfaceID != "" {
 		hostKind = promptunit.HostCoordinator
 	}
-	effects, err := surfacecatalog.AdmittedCommandEffects(host.Profiles, profileID, surfaceID)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(host.Profiles, profileID, surfaceID, host.RootCount == 0)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -138,9 +148,15 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
-	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
+	held := readerProfileHeldSet(profile, toolNameSet(offered), authority, host.CommandExternalHidden)
+	reachable := held
+	if len(requestable) > 0 {
+		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), authority, host.CommandExternalHidden)
+	}
+	recordReach := sandbox.ProfileReach(profile, nil, authority.Scope, host.DeniedRecordKinds, nil,
+		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, authority, recordReach)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -160,8 +176,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		surfaceID:   surfaceID,
 		offered:     offered,
 		requestable: requestable,
-		effects:     effects,
+		authority:   authority,
+		recordReach: recordReach,
 		held:        held,
+		reachable:   reachable,
 		mints:       evidenceMints(held),
 		selection: promptunit.Selection{
 			Host: hostKind,
@@ -171,7 +189,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		facts:       facts,
 		factTools:   factTools,
 		schemas:     effectiveSchemas,
-		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, host, resolved),
+		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, authority, effectiveSchemas, host, resolved),
 	}, nil
 }
 
@@ -319,7 +337,7 @@ func readerSessionMode(raw string) (api.SessionMode, error) {
 func readerProfileHeldSet(
 	profile sandbox.ToolProfile,
 	tools map[string]bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	externalHidden bool,
 ) map[string]bool {
 	held := make(map[string]bool, len(tools)+4)
@@ -328,16 +346,19 @@ func readerProfileHeldSet(
 			held[name] = true
 		}
 	}
-	for mark, ok := range toolcontract.ReachMarks(held["command"], effects) {
+	for mark, ok := range toolcontract.ReachMarks(held["command"], authority.Effects) {
 		if ok {
 			held[mark] = true
 		}
+	}
+	if held["command"] && authority.Scope == recordrelations.CommandScopeRecords {
+		maps.Copy(held, toolcontract.RecordsOnlyMarks(recordrelations.RecordsCommandForms()))
 	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)
 	}
 	if len(profile.DenyTools) > 0 {
-		for mark, ok := range toolcontract.DeniedCommandMarks(held, effects, profile.ToolDenied) {
+		for mark, ok := range toolcontract.DeniedCommandMarks(held, authority.Effects, profile.ToolDenied) {
 			if ok {
 				held[mark] = true
 			}
@@ -362,6 +383,14 @@ func (r Reader) WithVision(vision bool) Reader {
 	} else {
 		r.fingerprint += ":v0"
 	}
+	return r
+}
+
+// WithWorkspaceRoots returns a copy of r carrying the given workspace_roots
+// rows in its fact map.
+func (r Reader) WithWorkspaceRoots(rows []map[string]any) Reader {
+	r.facts = maps.Clone(r.facts)
+	r.facts["workspace_roots"] = rows
 	return r
 }
 
@@ -390,10 +419,23 @@ func (r Reader) Offered() []string { return slices.Clone(r.offered) }
 func (r Reader) Requestable() []string { return slices.Clone(r.requestable) }
 
 // Effects returns the command effects admitted for this reader.
-func (r Reader) Effects() toolcontract.CommandEffects { return r.effects }
+func (r Reader) Effects() toolcontract.CommandEffects { return r.authority.Effects }
 
-// Held returns the reach set: offered tools plus command reach marks.
+// Held returns the tool and command reach set currently held by this reader.
 func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
+
+// Reachable returns the tool and command reach set covering both held and
+// requestable tools once loaded.
+func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
+
+// CanReadRecordRelation reports whether r can read the named typed record
+// relation via sqlite3 under its record-kind and command-scope reach.
+func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
+	if !r.Valid() || !r.CanReachProgram("sqlite3") {
+		return false
+	}
+	return r.recordReach.CanRead(name)
+}
 
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {
@@ -441,7 +483,7 @@ func computeReaderFingerprint(
 	mode string,
 	offered, requestable []string,
 	commandOnFloor bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	effectiveSchemas map[string]map[string]any,
 	host HostFacts,
 	turn TurnProjection,
@@ -460,6 +502,7 @@ func computeReaderFingerprint(
 		ProjectedSchemasDigest map[string]string
 		CommandOnFloor         bool
 		Effects                uint8
+		CommandScope           recordrelations.CommandScope
 		RootCount              int
 		HasGit                 bool
 		HasAnyGitRoot          bool
@@ -484,7 +527,8 @@ func computeReaderFingerprint(
 		ExplicitProjected:      turn.ProjectedSchemas != nil,
 		ProjectedSchemasDigest: projectedSchemasDigest(offered, effectiveSchemas),
 		CommandOnFloor:         commandOnFloor,
-		Effects:                uint8(effects),
+		Effects:                uint8(authority.Effects),
+		CommandScope:           authority.Scope,
 		RootCount:              host.RootCount,
 		HasGit:                 host.HasGit,
 		HasAnyGitRoot:          host.HasGit || host.HasAnyGitRoot,

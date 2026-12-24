@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -77,9 +78,12 @@ func commandReach(t *testing.T, profiles []sandbox.ToolProfile, profileID, surfa
 	if profileID == "" {
 		profileID = prompts.CoordinatorProfileID
 	}
-	effects, err := surfacecatalog.AdmittedCommandEffects(profiles, profileID, surfaceID)
-	testutil.FailErr(t, "admitted command effects", err)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(profiles, profileID, surfaceID, false)
+	testutil.FailErr(t, "admitted command authority", err)
 	held := map[string]bool{}
+	if authority.Scope == recordrelations.CommandScopeRecords {
+		held = toolcontract.RecordsOnlyMarks(recordrelations.RecordsCommandForms())
+	}
 	for class, markers := range map[toolcontract.CommandEffectClass][]string{
 		toolcontract.CommandMutation:      {toolcontract.ReachCommandMutation},
 		toolcontract.CommandExternalExec:  {toolcontract.ReachCommandExternalExec, toolcontract.ReachCommandExternalExecSelector},
@@ -87,7 +91,7 @@ func commandReach(t *testing.T, profiles []sandbox.ToolProfile, profileID, surfa
 	} {
 		want, err := toolcontract.NewCommandEffects(class)
 		testutil.FailErr(t, "command effect", err)
-		if effects.Allows(want) {
+		if authority.Effects.Allows(want) {
 			for _, m := range markers {
 				held[m] = true
 			}

@@ -6,6 +6,7 @@ import "github.com/lycaon/lycaon/internal/confine"
 func (tc *ToolContext) BeginInvocation() {
 	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = false, false, false
 	tc.Execution.executionPermit = nil
+	tc.Execution.observesHost = false
 	tc.Execution.currentActionReview = nil
 	tc.Effects.Secrets = nil
 	tc.Files.ApprovedFileAccess = nil
@@ -36,6 +37,19 @@ func (tc *ToolContext) InheritExecutionApproval(parent ToolContext, executionID 
 		processControl: reviewed.processControl, credentialStore: reviewed.credentialStore, hostExecution: reviewed.hostExecution,
 		stage: true,
 	}
+}
+
+// InheritHostObservation lets a step of a reviewed call see what the call's
+// approved process control covers. It carries no authority to signal.
+func (tc *ToolContext) InheritHostObservation(parent ToolContext) {
+	tc.Execution.observesHost = parent.ObservesHostProcesses()
+}
+
+// ObservesHostProcesses reports whether this call's approval covers processes
+// the session did not start.
+func (tc ToolContext) ObservesHostProcesses() bool {
+	permit := tc.Execution.executionPermit
+	return tc.Execution.observesHost || permit != nil && permit.processControl
 }
 
 // HTTPRequestEgressAttribution builds the confine.EgressCommand shared by

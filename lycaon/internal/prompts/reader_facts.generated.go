@@ -31,6 +31,8 @@ var declaredReaderFactScalarNames = []string{
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
+	"command_records_only",
+	"coordination_records",
 	"execution_mode",
 	"has_any_git_root",
 	"has_file_tools",
@@ -42,6 +44,7 @@ var declaredReaderFactScalarNames = []string{
 	"multi_root",
 	"native_edit_limit_mib",
 	"on_worker_branch",
+	"private_tmp_programs",
 	"profile_can_park_command",
 	"profile_command_external_exec",
 	"profile_command_mutation",
@@ -81,7 +84,9 @@ var declaredReaderFactScalarNames = []string{
 	"runner_socks_proxy_tools",
 	"runner_write_root_tools",
 	"secret_process_env_admitted",
+	"secret_records",
 	"session_mode",
+	"session_records",
 	"session_scratch_dir",
 	"surface_card_label",
 	"surface_card_rule",
@@ -130,6 +135,8 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"command_external_hidden":            {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":             {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                   {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
+	"command_records_only":               {Name: "command_records_only", Type: "bool", States: "Command runs only the forms open to a reader without project access on this turn."},
+	"coordination_records":               {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
 	"execution_mode":                     {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"has_any_git_root":                   {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
 	"has_file_tools":                     {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
@@ -141,6 +148,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"multi_root":                         {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
 	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
 	"on_worker_branch":                   {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
+	"private_tmp_programs":               {Name: "private_tmp_programs", Type: "[]string", States: "Reachable command programs that run in Portable Python on a read-only surface, where each run gets a private temporary folder instead of the session program temporary folder."},
 	"profile_can_park_command":           {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
@@ -180,7 +188,9 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"runner_socks_proxy_tools":           {Name: "runner_socks_proxy_tools", Type: "[]string", States: "Offered tools whose projected schema accepts socks_proxy."},
 	"runner_write_root_tools":            {Name: "runner_write_root_tools", Type: "[]string", States: "Offered host-runner tools that can write inside workspace roots."},
 	"secret_process_env_admitted":        {Name: "secret_process_env_admitted", Type: "bool", States: "A tool in runner_secret_variable_tools admits external execution so NAME=\"$VAR\" ./program is usable."},
+	"secret_records":                     {Name: "secret_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can list managed secrets there; empty otherwise."},
 	"session_mode":                       {Name: "session_mode", Type: "string", States: "Active session mode (agent or ask)."},
+	"session_records":                    {Name: "session_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query messages and observations there; empty otherwise."},
 	"session_scratch_dir":                {Name: "session_scratch_dir", Type: "string", States: "Session-private scratch directory path when allocated."},
 	"surface_card_label":                 {Name: "surface_card_label", Type: "string", States: "Human-readable label for the active coordinator surface card."},
 	"surface_card_rule":                  {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
@@ -258,6 +268,8 @@ var (
 	ReaderFactCommandExternalHidden          = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown           = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                 = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
+	ReaderFactCommandRecordsOnly             = ReaderScalarKey[bool]{Name: "command_records_only", Type: "bool"}
+	ReaderFactCoordinationRecords            = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
 	ReaderFactExecutionMode                  = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
 	ReaderFactHasAnyGitRoot                  = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
 	ReaderFactHasFileTools                   = ReaderScalarKey[bool]{Name: "has_file_tools", Type: "bool"}
@@ -269,6 +281,7 @@ var (
 	ReaderFactMultiRoot                      = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
 	ReaderFactNativeEditLimitMiB             = ReaderScalarKey[int]{Name: "native_edit_limit_mib", Type: "int"}
 	ReaderFactOnWorkerBranch                 = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
+	ReaderFactPrivateTmpPrograms             = ReaderScalarKey[[]string]{Name: "private_tmp_programs", Type: "[]string"}
 	ReaderFactProfileCanParkCommand          = ReaderScalarKey[bool]{Name: "profile_can_park_command", Type: "bool"}
 	ReaderFactProfileCommandExternalExec     = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
 	ReaderFactProfileCommandMutation         = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}
@@ -308,7 +321,9 @@ var (
 	ReaderFactRunnerSocksProxyTools          = ReaderScalarKey[[]string]{Name: "runner_socks_proxy_tools", Type: "[]string"}
 	ReaderFactRunnerWriteRootTools           = ReaderScalarKey[[]string]{Name: "runner_write_root_tools", Type: "[]string"}
 	ReaderFactSecretProcessEnvAdmitted       = ReaderScalarKey[bool]{Name: "secret_process_env_admitted", Type: "bool"}
+	ReaderFactSecretRecords                  = ReaderScalarKey[string]{Name: "secret_records", Type: "string"}
 	ReaderFactSessionMode                    = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
+	ReaderFactSessionRecords                 = ReaderScalarKey[string]{Name: "session_records", Type: "string"}
 	ReaderFactSessionScratchDir              = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
 	ReaderFactSurfaceCardLabel               = ReaderScalarKey[string]{Name: "surface_card_label", Type: "string"}
 	ReaderFactSurfaceCardRule                = ReaderScalarKey[string]{Name: "surface_card_rule", Type: "string"}

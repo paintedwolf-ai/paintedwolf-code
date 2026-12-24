@@ -3,6 +3,7 @@ package contract
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -54,8 +55,8 @@ func TestProfileToolTier_readOnlyProfilesDenyMutations(t *testing.T) {
 			}
 		}
 		if id == "web_research" {
-			if profileGrants(prof, "command") {
-				t.Fatalf("%s must not grant command", id)
+			if prof.CommandScope != recordrelations.CommandScopeRecords || prof.CommandEffects != readOnly {
+				t.Fatalf("%s command scope=%q effects=%v, want read-only host records", id, prof.CommandScope, prof.CommandEffects.Classes())
 			}
 			continue
 		}

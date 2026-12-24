@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -78,8 +79,9 @@ type AgentToolSurfaceData struct {
 	Skills      []AgentSkillView
 	RejectCodes []AgentRejectCodeView
 	WriteGlobs  []string
-	// CommandEffects bounds what command may do on this profile.
+	// CommandEffects and CommandScope bound what command may do on this profile.
 	CommandEffects  toolcontract.CommandEffects
+	CommandScope    recordrelations.CommandScope
 	CommandDeferred bool
 }
 
@@ -205,6 +207,7 @@ func LoadAgentToolSurface(toolProfileID string, visibleTools []string, hintCodes
 		WriteGlobs:  append([]string(nil), profile.WriteGlobs...),
 		// Read-only profiles offer command for inspection only.
 		CommandEffects:  profile.CommandEffects,
+		CommandScope:    profile.CommandScope,
 		CommandDeferred: profile.ToolDeferred("command"),
 	}, nil
 }

@@ -15,12 +15,6 @@ why: Session keeps running; ground completion claims in observed evidence
 fix: 'Ground further claims in observed evidence and any required worker summaries. Inspect the actual missing references or delivery state; do not spawn redundant work to clear an advisory. {{ paintedwolf.next_steps }}'
 instead: Keep going; ground claims in observed evidence or worker_summary tags
 x-paintedwolf-scenarios:
-  - id: recall_callable
-    vars:
-      can_recall: true
-  - id: recall_not_callable
-    vars:
-      can_recall: false
   - id: default
     vars:
       detail: bad args

@@ -234,7 +234,7 @@ func TestPendingEnrichmentAdoptedOnRealRestartAndSpillOwnership(t *testing.T) {
 		sessionStore:    restartedStore.Sessions,
 		transcriptStore: restartedStore.Transcript,
 		compactionStore: restartedStore.Compaction,
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
+		recordsReadable: func(context.Context, *api.Session) bool { return true },
 	}
 	restartedSess, err := restartedStore.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "get session after restart", err)
@@ -317,7 +317,7 @@ func TestPendingEnrichmentFirstSerializedRequestAtCutAndRollback(t *testing.T) {
 		SummaryThroughOrd: extendedRow.Ord,
 		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: promotedSummary, StartOrd: canonical[0].Ord, EndOrd: extendedRow.Ord}}},
 	}
-	renderedText, err := compaction.RenderContinuation(ctx, promotedRecord, true, 0)
+	renderedText, err := compaction.RenderContinuation(ctx, promotedRecord, 0)
 	testutil.FailErr(t, "render promoted continuation", err)
 	staged, err := sqlStore.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, store.PendingCompactionEnrichment{
 		SourceGeneration:  1,
@@ -533,7 +533,7 @@ func TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation(t *
 		sessionStore:    restartedStore.Sessions,
 		transcriptStore: restartedStore.Transcript,
 		compactionStore: restartedStore.Compaction,
-		recallAvailable: func(context.Context, *api.Session) bool { return true },
+		recordsReadable: func(context.Context, *api.Session) bool { return true },
 	}
 	restartedSess, err := restartedStore.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "get session after restart", err)

@@ -621,7 +621,7 @@ func resolveCoordinatorSeed(
 	if err != nil {
 		return CoordinatorState{}, err
 	}
-	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID, len(roots) == 0)
 	if err != nil {
 		return CoordinatorState{}, err
 	}
@@ -642,7 +642,7 @@ func resolveCoordinatorSeed(
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
-		TurnProfile: tp, Plan: plan, CommandEffects: cmdEffects, DirectWorkReturns: directWorkReturns,
+		TurnProfile: tp, Plan: plan, CommandEffects: authority.Effects, DirectWorkReturns: directWorkReturns,
 		Loaded: loaded, Overlay: overlay,
 		Excluded: excludedReason != "", ExcludedReason: excludedReason,
 	}, nil

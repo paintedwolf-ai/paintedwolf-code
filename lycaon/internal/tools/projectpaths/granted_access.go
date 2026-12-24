@@ -33,6 +33,37 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 	if !ok {
 		return Resolved{}, false
 	}
+	return resolveUnderAccess(access, abs)
+}
+
+// resolveSkillFile places an absolute path beneath one of the reader's skill
+// folders.
+func resolveSkillFile(tctx tools.ToolContext, modelPath string) (Resolved, bool) {
+	if !filepath.IsAbs(modelPath) {
+		return Resolved{}, false
+	}
+	abs := pathgrant.Canonical(modelPath)
+	access, ok := skillAccess(tctx, abs)
+	if !ok {
+		return Resolved{}, false
+	}
+	return resolveUnderAccess(access, abs)
+}
+
+func skillAccess(tctx tools.ToolContext, abs string) (Access, bool) {
+	if abs == "" {
+		return Access{}, false
+	}
+	for _, root := range tctx.Files.ReadRoots {
+		canonicalRoot := pathgrant.Canonical(root)
+		if canonicalRoot != "" && confine.PathAtOrUnder(abs, canonicalRoot) {
+			return Access{Path: canonicalRoot, Tree: true}, true
+		}
+	}
+	return Access{}, false
+}
+
+func resolveUnderAccess(access Access, abs string) (Resolved, bool) {
 	anchor := pathgrant.Canonical(access.Path)
 	if anchor == "" {
 		return Resolved{}, false
@@ -110,6 +141,9 @@ func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access
 			continue
 		}
 		return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
+	}
+	if !write {
+		return skillAccess(tctx, abs)
 	}
 	return Access{}, false
 }

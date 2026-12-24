@@ -22,6 +22,9 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 	}
 	vars := map[string]any{"project_dir": sess.WorkspacePath}
 	if roots, _, activePath, omitted, ok := p.workspaceRootsForTurn(ctx, sess, turn); ok {
+		if project := p.deps.ProjectDatabases; project != nil {
+			roots = project(ctx, sess.ID, frame.Machine.ProfileID, roots)
+		}
 		mergeWorkspaceRootTurnVars(vars, roots, activePath, omitted)
 	}
 	coordinator := surface.IsCoordinatorSession(sess)
@@ -83,7 +86,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	}
 	messages = contextAssembler.interleaveSkillGuidance(ctx, sess, frame.Machine.ProfileID, frame, history, turn, messages)
 	// Pending scan guidance is delivered only by a real turn.
-	out = llm.AppendHostSecretRedactionNotice(append(out, messages...))
+	out = llm.AppendHostSecretRedactionNotice(ctx, append(out, messages...))
 	markPromptCacheBreakpoints(out, standing, len(out)-1)
 	return transcript.ProjectFor(contentAudience(sess, turn.SurfaceID), deduplicateProjectGuidance(out)), nil
 }

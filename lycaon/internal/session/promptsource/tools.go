@@ -97,7 +97,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		}
 		handle, patched, err := m.EvidenceStore.CommitEvidenceToolResult(ctx, sessionID, projectDir, toolName, args, content)
 		if err == nil && handle != "" {
-			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, content)
+			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, content, evidence.Origin{SessionID: sessionID, Handle: handle})
 		}
 		return handle, patched, err
 	}
@@ -129,8 +129,8 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 // shareCustodyWithChat records in the chat's ledger the external custody a
 // worker's tool result placed on workspace paths, so the chat reading those
 // files later knows where their content came from. The chat did not read the
-// content itself, so this is custody, not ingestion.
-func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) error {
+// content itself, so this is custody, not ingestion. source names the result.
+func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string, source evidence.Origin) error {
 	chatID := sessiontree.RootID(ctx, m.SessionStore, sessionID)
 	if chatID == "" || chatID == sessionID {
 		return nil
@@ -143,6 +143,7 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
 		ObservedURLs: evidence.ObservedURLsForRecord(rec),
 		CustodyPaths: paths,
+		Origin:       source,
 	})
 	return err
 }

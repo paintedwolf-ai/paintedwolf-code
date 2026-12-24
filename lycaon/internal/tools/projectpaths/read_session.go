@@ -40,7 +40,7 @@ func (s *ReadSession) Observe(observer ReadObserver) {
 
 // NewReadSession admits tctx's attached roots for the reads of one call.
 func NewReadSession(b *sandbox.Boundary, tctx tools.ToolContext) *ReadSession {
-	admitted := strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" && len(tctx.Source.Roots) > 0 &&
+	admitted := !tctx.Source.RecordsOnly() && strings.TrimSpace(tctx.Source.WorkerBranchRoot) == "" && len(tctx.Source.Roots) > 0 &&
 		tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)) == nil
 	return &ReadSession{boundary: b, tctx: tctx, admitted: admitted, roots: map[string]*fseffect.ReadRoot{}}
 }
@@ -50,6 +50,13 @@ func (s *ReadSession) Resolve(ctx context.Context, modelPath string) (Resolved, 
 	if resolved, ok, err := s.resolveBeneathRoot(ctx, modelPath); ok {
 		return resolved, err
 	}
+	return s.ResolveChecked(ctx, modelPath)
+}
+
+// ResolveChecked retains the complete per-path checks of ResolveRead for
+// captures that need the current root history and control-plane decision.
+// Only attached-root admission is shared by the enclosing read session.
+func (s *ReadSession) ResolveChecked(ctx context.Context, modelPath string) (Resolved, error) {
 	if s.admitted {
 		return resolveUnderAdmittedRoots(ctx, s.boundary, s.tctx, modelPath, sandbox.PathOpRead)
 	}
@@ -135,7 +142,7 @@ func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, er
 	if err != nil {
 		return nil, err
 	}
-	file, err := root.Open(loc.Rel)
+	file, err := OpenSessionFile(ctx, s.tctx, resolved, root)
 	if err != nil {
 		return nil, err
 	}

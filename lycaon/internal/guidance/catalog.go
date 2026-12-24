@@ -3,9 +3,11 @@ package guidance
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -26,6 +28,7 @@ const (
 	UtilitySessionTitleSystemRef   = "utility/session-title-system"
 	UtilityProjectNameSystemRef    = "utility/project-name-system"
 	UtilityTodayLineRef            = "utility/today-line"
+	UtilitySecretReplacementsRef   = "utility/secret-replacements"
 	UtilityCommandOutputOmittedRef = "utility/command-output-omitted"
 	SurveyJQZoomRef                = "survey/jq-zoom"
 	SurveyGrepEmptyTextRef         = "survey/grep-empty-text"
@@ -54,6 +57,19 @@ func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, om
 		return "", fmt.Errorf("%s rendered no notice", UtilityCommandOutputOmittedRef)
 	}
 	return block, nil
+}
+
+// SecretReplacementNotice states what the host replaced in one request copy. A
+// render failure leaves the bare marker.
+func SecretReplacementNotice(ctx context.Context, redactions, references bool) string {
+	text, err := prompts.RenderUtilityPrompt(ctx, UtilitySecretReplacementsRef, map[string]any{
+		"redactions": redactions, "references": references,
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "secret replacement notice render", "error", err)
+		return hostmarker.SecretsReplaced
+	}
+	return text
 }
 
 // RenderTodayLine renders the date-awareness preamble for lite-model calls.

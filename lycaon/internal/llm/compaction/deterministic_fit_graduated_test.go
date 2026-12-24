@@ -39,7 +39,7 @@ func TestDeterministicFitDropsOnlyWhatIsNeeded(t *testing.T) {
 
 	// Budget that requires shedding roughly ten rows.
 	budget := total - perRow*10
-	out := DeterministicFitWithReserve(fitCfg(), msgs, budget, 0)
+	out := DeterministicFitWithReserve(t.Context(), fitCfg(), msgs, budget, 0)
 
 	if got := EstimateMessagesTokens(out); got > budget {
 		t.Fatalf("fit returned %d tokens over budget %d", got, budget)
@@ -65,7 +65,7 @@ func TestDeterministicFitHonorsBudgetAndFloorAcrossScales(t *testing.T) {
 	total := EstimateMessagesTokens(msgs)
 	for _, frac := range []int{95, 75, 50, 25, 10, 2} {
 		budget := total * frac / 100
-		out := DeterministicFitWithReserve(fitCfg(), msgs, budget, 0)
+		out := DeterministicFitWithReserve(t.Context(), fitCfg(), msgs, budget, 0)
 		got := EstimateMessagesTokens(out)
 		retained := len(out) - countTrimNotices(out)
 		if got > budget && retained > fitCfg().KeepRecentMessages {
@@ -102,7 +102,7 @@ func TestDeterministicFitKeepsRetainedWindowStableWhileGrowing(t *testing.T) {
 		msgs[i].Content = fitDistinctBody(i)
 	}
 
-	base := DeterministicFitWithReserve(cfg, msgs, budget, 0)
+	base := DeterministicFitWithReserve(t.Context(), cfg, msgs, budget, 0)
 	baseHead := firstRetained(base)
 	moves := 0
 	grown := msgs
@@ -113,7 +113,7 @@ func TestDeterministicFitKeepsRetainedWindowStableWhileGrowing(t *testing.T) {
 		}, ContextMessage{
 			Role: string(api.MessageRoleTool), Content: fitDistinctBody(1001 + turn*2),
 		})
-		got := firstRetained(DeterministicFitWithReserve(cfg, grown, budget, 0))
+		got := firstRetained(DeterministicFitWithReserve(t.Context(), cfg, grown, budget, 0))
 		if got != baseHead {
 			moves++
 			baseHead = got
@@ -132,7 +132,7 @@ func TestDeterministicFitMonotonicInBudget(t *testing.T) {
 	total := EstimateMessagesTokens(msgs)
 	prev := len(msgs) + 1
 	for frac := 100; frac >= 10; frac -= 10 {
-		out := DeterministicFitWithReserve(fitCfg(), msgs, total*frac/100, 0)
+		out := DeterministicFitWithReserve(t.Context(), fitCfg(), msgs, total*frac/100, 0)
 		if len(out) > prev {
 			t.Fatalf("frac %d%% kept %d rows, more than the looser budget's %d", frac, len(out), prev)
 		}
@@ -148,7 +148,7 @@ func TestDeterministicFitPreservesCheckpointHead(t *testing.T) {
 		{Role: string(api.MessageRoleAssistant), Content: "summary of prior work"},
 	}, fitRows(100)...)
 
-	out := DeterministicFitWithReserve(fitCfg(), msgs, EstimateMessagesTokens(msgs)/4, 0)
+	out := DeterministicFitWithReserve(t.Context(), fitCfg(), msgs, EstimateMessagesTokens(msgs)/4, 0)
 	if len(out) < 2 {
 		t.Fatalf("fit returned %d rows", len(out))
 	}
@@ -163,7 +163,7 @@ func TestDeterministicFitPreservesCheckpointHead(t *testing.T) {
 // An already-fitting history is returned untouched.
 func TestDeterministicFitNoopWhenUnderBudget(t *testing.T) {
 	msgs := fitRows(20)
-	out := DeterministicFitWithReserve(fitCfg(), msgs, EstimateMessagesTokens(msgs)+1000, 0)
+	out := DeterministicFitWithReserve(t.Context(), fitCfg(), msgs, EstimateMessagesTokens(msgs)+1000, 0)
 	if len(out) != len(msgs) {
 		t.Fatalf("kept %d of %d rows while under budget", len(out), len(msgs))
 	}
@@ -176,7 +176,7 @@ func TestDeterministicFitStripsLeadingToolRows(t *testing.T) {
 	for i := 40; i < 45; i++ {
 		msgs[i].Role = string(api.MessageRoleTool)
 	}
-	out := DeterministicFitWithReserve(fitCfg(), msgs, EstimateMessagesTokens(msgs)/2, 0)
+	out := DeterministicFitWithReserve(t.Context(), fitCfg(), msgs, EstimateMessagesTokens(msgs)/2, 0)
 	if len(out) > 0 && out[0].Role == string(api.MessageRoleTool) {
 		t.Fatal("fit left a leading tool row")
 	}
@@ -186,7 +186,7 @@ func TestDeterministicFitStripsLeadingToolRows(t *testing.T) {
 // KeepRecentMessages rather than emptying the history.
 func TestDeterministicFitFloorsAtKeepRecent(t *testing.T) {
 	msgs := fitRows(200)
-	out := DeterministicFitWithReserve(fitCfg(), msgs, 1, 0)
+	out := DeterministicFitWithReserve(t.Context(), fitCfg(), msgs, 1, 0)
 	if len(out) == 0 {
 		t.Fatal("fit emptied the history")
 	}
@@ -223,14 +223,14 @@ func TestDeterministicFitAnchorsToStableOrdinals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out := DeterministicFitWithReserve(fitCfg(), rows, budget, tc.reserve)
+			out := DeterministicFitWithReserve(t.Context(), fitCfg(), rows, budget, tc.reserve)
 			if got := first(out); got != tc.want {
 				t.Fatalf("first retained ordinal = %d, want %d", got, tc.want)
 			}
 		})
 	}
 	// The same ordinal anchor survives a shorter reconstructed slice.
-	if got := first(DeterministicFitWithReserve(fitCfg(), rows[5:], EstimateMessagesTokens(rows[5:])-5*perRow, 0)); got != 32 {
+	if got := first(DeterministicFitWithReserve(t.Context(), fitCfg(), rows[5:], EstimateMessagesTokens(rows[5:])-5*perRow, 0)); got != 32 {
 		t.Fatalf("anchor moved with the slice: %d", got)
 	}
 }
@@ -246,7 +246,7 @@ func TestDeterministicFitLeavesNoInterleavedOrphan(t *testing.T) {
 	rows[32].Role, rows[32].ToolCallID = string(api.MessageRoleTool), "p2"
 	perRow := EstimateMessagesTokens(rows[:1])
 	cfg := CompactionConfig{KeepRecentMessages: 2}
-	out := DeterministicFitWithReserve(cfg, rows, EstimateMessagesTokens(rows)-30*perRow, 0)
+	out := DeterministicFitWithReserve(t.Context(), cfg, rows, EstimateMessagesTokens(rows)-30*perRow, 0)
 	calls := map[string]bool{}
 	for _, row := range out {
 		for _, call := range row.ToolCalls {
@@ -274,7 +274,7 @@ func TestDeterministicFitBlockRoundingStopsAtActiveTurnBoundary(t *testing.T) {
 	}
 	perRow := EstimateMessagesTokens(rows[1:2])
 	budget := EstimateMessagesTokens(rows) - perRow
-	out := DeterministicFitWithReserve(fitCfg(), rows, budget, 4*perRow)
+	out := DeterministicFitWithReserve(t.Context(), fitCfg(), rows, budget, 4*perRow)
 	for _, row := range out {
 		if row.Ord == 22 {
 			return
@@ -319,7 +319,7 @@ func assertCompleteToolExchanges(t *testing.T, msgs []ContextMessage) {
 }
 
 func TestDeterministicFitWithReserve_Feasible16MessageCollision(t *testing.T) {
-	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice(t.Context())})
 	cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
 	var msgs []ContextMessage
 	for i := range 11 {
@@ -340,7 +340,7 @@ func TestDeterministicFitWithReserve_Feasible16MessageCollision(t *testing.T) {
 		t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", allCost, maxTokens)
 	}
 
-	out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+	out := DeterministicFitWithReserve(t.Context(), cfg, msgs, maxTokens, reserve)
 	assertCompleteToolExchanges(t, out)
 	if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
 		t.Fatalf("fit kept %d tokens, want <= %d (maxTokens=%d reserve=%d); KeepRecentMessages/blockCap defeated reserve",
@@ -356,7 +356,7 @@ func TestDeterministicFitWithReserve_Feasible16MessageCollision(t *testing.T) {
 }
 
 func TestDeterministicFitWithReserve_PreservesCheckpointPinnedAndNotice(t *testing.T) {
-	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice(t.Context())})
 	cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
 	head := []ContextMessage{
 		{ID: "ckpt", Role: string(api.MessageRoleUser), Content: "checkpoint", ContextMessageCompaction: ContextMessageCompaction{CompactionCheckpoint: true}},
@@ -393,7 +393,7 @@ func TestDeterministicFitWithReserve_PreservesCheckpointPinnedAndNotice(t *testi
 		t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", got, maxTokens)
 	}
 
-	out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+	out := DeterministicFitWithReserve(t.Context(), cfg, msgs, maxTokens, reserve)
 	assertCompleteToolExchanges(t, out)
 	if len(out) < 3 || !out[0].CompactionCheckpoint || out[1].ID != "sum" {
 		t.Fatalf("checkpoint head not preserved: %+v", out[:min(3, len(out))])
@@ -417,7 +417,7 @@ func TestDeterministicFitWithReserve_PreservesCheckpointPinnedAndNotice(t *testi
 }
 
 func TestDeterministicFitWithReserve_VariableSizeParallelTools(t *testing.T) {
-	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice(t.Context())})
 	cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
 	var msgs []ContextMessage
 	ord := int64(1)
@@ -447,7 +447,7 @@ func TestDeterministicFitWithReserve_VariableSizeParallelTools(t *testing.T) {
 		t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", allCost, maxTokens)
 	}
 
-	out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+	out := DeterministicFitWithReserve(t.Context(), cfg, msgs, maxTokens, reserve)
 	assertCompleteToolExchanges(t, out)
 	if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
 		t.Fatalf("variable-size fit kept %d tokens, want <= %d", got, maxTokens-reserve)
@@ -460,7 +460,7 @@ func TestDeterministicFitWithReserve_VariableSizeParallelTools(t *testing.T) {
 }
 
 func TestDeterministicFitWithReserve_InfeasibleReserveDegradesGracefully(t *testing.T) {
-	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice(t.Context())})
 	cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
 	opener := ContextMessage{
 		Ord:           1,
@@ -485,7 +485,7 @@ func TestDeterministicFitWithReserve_InfeasibleReserveDegradesGracefully(t *test
 		t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", got, maxTokens)
 	}
 
-	out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+	out := DeterministicFitWithReserve(t.Context(), cfg, msgs, maxTokens, reserve)
 	assertCompleteToolExchanges(t, out)
 	if got := EstimateMessagesTokens(out); got > maxTokens {
 		t.Fatalf("infeasible reserve exceeded hard budget: %d > %d", got, maxTokens)
@@ -515,7 +515,7 @@ func TestDeterministicFitWithReserve_NoPrematureMovementWhenUnderMaxTokens(t *te
 	maxTokens := total + 50
 	reserve := total / 2
 
-	out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+	out := DeterministicFitWithReserve(t.Context(), cfg, msgs, maxTokens, reserve)
 	if len(out) != len(msgs) || countTrimNotices(out) != 0 {
 		t.Fatalf("premature cut when under maxTokens: got %d msgs (%d notices), want %d (0 notices)",
 			len(out), countTrimNotices(out), len(msgs))
@@ -528,7 +528,7 @@ func TestDeterministicFitWithReserve_NoLowerGridAnchorRounding(t *testing.T) {
 	// target 39 (Ord 40, leaving 41 rows), blockCap 64. Nearest anchor Ord 32 (drop 31)
 	// would leave 49 rows (short of reserve), while jumping to Ord 64 (drop 63) would
 	// leave just 17 rows (gratuitous loss). Must retain exact 41 rows starting at Ord 40.
-	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice(t.Context())})
 	cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
 	rows := make([]ContextMessage, 0, 80)
 	// Use equal-cost rows larger than noticeCost/2 (~100 tokens each) so
@@ -550,7 +550,7 @@ func TestDeterministicFitWithReserve_NoLowerGridAnchorRounding(t *testing.T) {
 		t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", got, maxTokens)
 	}
 
-	out := DeterministicFitWithReserve(cfg, rows, maxTokens, reserve)
+	out := DeterministicFitWithReserve(t.Context(), cfg, rows, maxTokens, reserve)
 	if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
 		t.Fatalf("fit kept %d tokens, want <= %d (lower grid anchor Ord 32 defeated reserve)", got, maxTokens-reserve)
 	}

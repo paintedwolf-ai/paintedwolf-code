@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -392,6 +393,11 @@ func checkLiveProgramProgress(ctx context.Context, provider ProgramProgressFacts
 }
 
 func nativeAdmissionFailure(err error, certainty toolcontract.EffectCertainty) toolcontract.ProducerResult {
+	// A direct refusal carries the pre-effect decision of this stage only.
+	// Do not infer certainty from one member of a joined error.
+	if direct := errornode.Direct[*toolrejection.ToolReject](err); direct != nil && direct.BeforeEffect {
+		certainty = toolcontract.EffectNone
+	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: certainty}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil {
 		result.Terminal, result.StopCode = toolcontract.ProducerRefused, rejected.Code
@@ -459,7 +465,7 @@ func nativeCommandPrefix(spec toolcontract.CommandSpecification, command string,
 // operation. Domain owners still perform their own effect-boundary checks.
 func (e *Executor) recheckNativeOwnerAdmission(ctx context.Context, frame ProgramFrame, profile string, bound toolcontract.BoundOperation, progressFacts ProgramProgressFacts, tc tools.ToolContext) error {
 	definition, invocation := bound.Definition(), bound.Invocation()
-	current, err := e.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: profile, SurfaceID: tc.Turn.TurnSurfaceID}, []toolcontract.OperationDefinition{definition})
+	current, err := e.Metadata.FreezeProgramSurface(ctx, ProgramFilter(tc), []toolcontract.OperationDefinition{definition})
 	if err != nil {
 		return err
 	}

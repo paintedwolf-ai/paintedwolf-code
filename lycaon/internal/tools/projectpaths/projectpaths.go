@@ -20,6 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // Resolved anchors a model path under an attached or approved root.
@@ -77,8 +79,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveGitStage checks staging scope without applying content-write policy or recording file edits.
-func ResolveGitStage(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+// ResolveReview checks staging scope without applying content-write policy or recording file edits.
+func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {
 		return Resolved{}, err
@@ -100,6 +102,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 	if err != nil {
 		return Resolved{}, err
 	}
+	if err := checkResolvedLink(ctx, tctx, resolved); err != nil {
+		return Resolved{}, err
+	}
 	// Resolution can expose repository metadata hidden by its input spelling.
 	if class, denied := repositoryMetadataClass(resolved.ScopeRel); denied {
 		return Resolved{}, gitInternalsWriteReject(resolved.DisplayPath, class)
@@ -111,13 +116,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 func ChildResolved(tctx tools.ToolContext, parent Resolved, rel string) Resolved {
 	abs := filepath.Join(parent.Abs, rel)
 	scopeRel := projectroot.ScopeRel(parent.Root, abs)
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: QualifyAbs(tctx, parent.Root, abs),
-		ScopeRel:    scopeRel,
-		Root:        parent.Root,
-		External:    parent.External,
-	}
+	child := parent
+	child.Abs, child.DisplayPath, child.ScopeRel = abs, QualifyAbs(tctx, parent.Root, abs), scopeRel
+	return child
 }
 
 // IsSpecialMutationRel reports whether rel names repository metadata or recovery paths.
@@ -171,6 +172,9 @@ func workspaceRoots(tctx tools.ToolContext) []string {
 }
 
 func resolve(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string, op sandbox.PathOp) (Resolved, error) {
+	if tctx.Source.RecordsOnly() {
+		return resolveRecordsOnly(tctx, modelPath, op)
+	}
 	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
 		return Resolved{}, reject
 	}
@@ -279,6 +283,17 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	}, nil
 }
 
+// resolveRecordsOnly is path authority for a reader of host records: it reads
+// skill files, and no other file exists for it.
+func resolveRecordsOnly(tctx tools.ToolContext, modelPath string, op sandbox.PathOp) (Resolved, error) {
+	if op == sandbox.PathOpRead {
+		if skill, ok := resolveSkillFile(tctx, modelPath); ok {
+			return skill, nil
+		}
+	}
+	return Resolved{}, recordaccess.OutsideRecords(tctx, modelPath)
+}
+
 func actionRootPaths(tctx tools.ToolContext) []string {
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
 		return []string{branch}
@@ -355,6 +370,9 @@ func readOnlyWriteReject(path string) error {
 
 // UnionDiscoveryRoots returns roots for a union walk when modelPath is a union sentinel.
 func UnionDiscoveryRoots(ctx context.Context, tctx tools.ToolContext, modelPath string) ([]projectroot.RootRef, error) {
+	if tctx.Source.RecordsOnly() {
+		return nil, recordaccess.OutsideRecords(tctx, modelPath)
+	}
 	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
 		return nil, reject
 	}
@@ -401,9 +419,16 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 // attached/draft folders plus scratch and output. Each value follows the
 // caller's own resolution (workers with a branch receive their branch
 // directories) via tools.CallerRootDir. The outside namespace receives no
-// variable.
+// variable, and a reader of host records alone receives only the database
+// folder's.
 func FolderVariables(tctx tools.ToolContext) map[string]string {
 	vars := make(map[string]string, len(tctx.Source.Roots)+2)
+	if f := tctx.Host.Databases; f != nil {
+		vars[f.Namespace()] = DatabaseDir(tctx)
+	}
+	if tctx.Source.RecordsOnly() {
+		return vars
+	}
 	for _, r := range tctx.Source.Roots {
 		if r.Outside || r.Path == "" || r.Variable == "" {
 			continue
@@ -425,6 +450,9 @@ func FolderVariables(tctx tools.ToolContext) map[string]string {
 
 // CommandCwd resolves a process directory within its attached root or session scratch.
 func CommandCwd(ctx context.Context, tctx tools.ToolContext, cwdArg string) (abs, display string, err error) {
+	if tctx.Source.RecordsOnly() {
+		return "", "", recordaccess.OutsideRecords(tctx, cwdArg)
+	}
 	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
 		return "", "", reject
 	}
@@ -536,7 +564,9 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 	} else {
 		display += "/" + scopeRel
 	}
-	if b != nil {
+	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	isVersionRead := toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/")
+	if b != nil && !isVersionRead {
 		if op == sandbox.PathOpRead {
 			err = b.AssertReadScope(ctx, dir, scopeRel, tctx.ProfileID())
 		} else {
@@ -546,7 +576,25 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			return Resolved{}, false, err
 		}
 	}
-	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
+	if isVersionRead {
+		// A version is authorized as the source file it holds, not as a file
+		// under @output/versions/, so project read rules apply to its real path.
+		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
+		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
+			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
+				return Resolved{}, true, vnr.ToolReject("read")
+			}
+			if errors.Is(mErr, os.ErrNotExist) {
+				// Reserve @output/versions/ against generic @output/ fallback so a
+				// newly ineligible reader never reads a previously materialized file.
+				return Resolved{}, true, &toolrejection.ToolReject{
+					Code: policycode.ReadPathNotFound,
+					Data: map[string]any{"path": display, "tool": "read"},
+				}
+			}
+			return Resolved{}, true, mErr
+		}
+	}
 	if host := strings.TrimSpace(tctx.Host.HostDataDir); toolOutput && host != "" && dir == filepath.Clean(host) && tooloutput.IsAgentWireSpillRel(scopeRel) {
 		// Spill files keep the host-data identity their bare spelling uses.
 		rootID = hostDataRootID
