@@ -3,6 +3,7 @@ package shell
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"strings"
 
@@ -41,7 +42,7 @@ func (b *batch) push(ch byte) error {
 // consumed it.
 func (b *batch) take(ch byte) (bool, error) {
 	p, err := b.src.Peek(1)
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		return false, nil
 	}
 	if err != nil || p[0] != ch {
@@ -58,7 +59,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 			return err
 		}
 		ch, err := b.src.ReadByte()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -74,7 +75,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					break
 				}
 				ch, err = b.src.ReadByte()
-				if err == io.EOF {
+				if errors.Is(err, io.EOF) {
 					break
 				}
 				if err != nil {
