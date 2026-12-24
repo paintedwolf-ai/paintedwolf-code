@@ -20,11 +20,11 @@ func TestAnInterruptedOperationKeepsFilesWithoutAUTF8Name(t *testing.T) {
 		name         string
 		start, abort []string
 	}{
-		{"merge", []string{"git", "merge", "topic"}, []string{"git", "merge", "--abort"}},
-		{"merge, then reset", []string{"git", "merge", "topic"}, []string{"git", "reset", "--hard"}},
-		{"cherry-pick", []string{"git", "cherry-pick", "topic"}, []string{"git", "cherry-pick", "--abort"}},
+		{"merge", []string{"git", "merge", "incoming"}, []string{"git", "merge", "--abort"}},
+		{"merge, then reset", []string{"git", "merge", "incoming"}, []string{"git", "reset", "--hard"}},
+		{"cherry-pick", []string{"git", "cherry-pick", "incoming"}, []string{"git", "cherry-pick", "--abort"}},
 		{"revert", []string{"git", "revert", "--no-edit", "undone"}, []string{"git", "revert", "--abort"}},
-		{"rebase", []string{"git", "rebase", "base"}, []string{"git", "rebase", "--abort"}},
+		{"rebase", []string{"git", "rebase", "upstream"}, []string{"git", "rebase", "--abort"}},
 	}
 	for _, op := range operations {
 		for _, state := range []struct {
@@ -56,11 +56,11 @@ func TestAnInterruptedOperationKeepsFilesWithoutAUTF8Name(t *testing.T) {
 				}
 				testutil.FailErr(t, "write a file with a Latin-1 name", err)
 				commit("first", "first", "1", "8")
-				h.git("branch", "start")
+				h.git("branch", "fork")
 				// Each operation applies "other" where a.txt has moved on.
-				h.git("switch", "-q", "-c", "topic")
+				h.git("switch", "-q", "-c", "incoming")
 				commit("other", "other", "other", "8")
-				h.git("switch", "-q", "-c", "ours", "start")
+				h.git("switch", "-q", "-c", "current", "fork")
 				change := func(name, first string) {
 					last := "8"
 					switch state.ours {
@@ -73,14 +73,14 @@ func TestAnInterruptedOperationKeepsFilesWithoutAUTF8Name(t *testing.T) {
 				}
 				switch op.name {
 				case "revert":
-					h.git("switch", "-q", "-c", "history", "start")
+					h.git("switch", "-q", "-c", "history", "fork")
 					commit("undone", "undone", "undone", "8")
 					h.git("tag", "undone")
 					change("later", "undone")
 				case "rebase":
-					h.git("switch", "-q", "-c", "base")
+					h.git("switch", "-q", "-c", "upstream")
 					change("base", "1")
-					h.git("switch", "-q", "topic")
+					h.git("switch", "-q", "incoming")
 				default:
 					change("ours", "1")
 				}
