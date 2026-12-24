@@ -527,13 +527,6 @@ export function createAppStore(
     bufferHydrationMessageEvent(event) {
       setState((draft) => { draft.chatHydrationBuffer = [...draft.chatHydrationBuffer, event]; });
     },
-    takeHydrationBuffer() {
-      const buffered = state.chatHydrationBuffer;
-      if (buffered.length > 0) {
-        setState((draft) => { draft.chatHydrationBuffer = []; });
-      }
-      return buffered;
-    },
     clearChatForSessionSwitch(hydrationLock) {
       clearTranscriptEntryMemory();
       clearVisualArtifactSessionMemory();
@@ -583,8 +576,13 @@ export function createAppStore(
         draft.chatHydrationLock = hydrationLock?.trim() || undefined;
       });
     },
-    completeChatSessionHydration() {
-      setState((draft) => { delete draft.chatHydrationLock; });
+    completeChatSessionHydration(replay) {
+      const buffered = state.chatHydrationBuffer;
+      setState((draft) => {
+        delete draft.chatHydrationLock;
+        draft.chatHydrationBuffer = [];
+      });
+      for (const event of buffered) replay(event);
     },
     resetChatForSessionSwitch() {
       clearTranscriptEntryMemory();

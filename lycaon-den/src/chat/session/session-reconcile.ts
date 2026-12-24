@@ -88,8 +88,6 @@ export async function reconcileRecentsWithStores(
 
 export type ReconcileActiveScopeOptions = {
   onSessionGone?: (scope: SessionScope) => void | Promise<void>;
-  /** Keep the cached transcript visible during refresh. */
-  resumeVisible?: boolean;
   /** Reject writes from superseded navigation. */
   shouldApply?: () => boolean;
   /** Marks hydration started by the active session switch. */
@@ -104,15 +102,9 @@ function stillForegroundSession(appStore: AppStore, sessionId: string): boolean 
   return appStore.state.currentSession?.id?.trim() === sessionId.trim();
 }
 
-/** Reports whether the hydration lock admits this session. */
-function hydrationLockAllows(appStore: AppStore, sessionId: string): boolean {
-  const lock = appStore.state.chatHydrationLock?.trim();
-  return !lock || lock === sessionId;
-}
-
 const bootstrapRequests = new WeakMap<AppStore, object>();
 
-/** Reconcile active-session state from one bootstrap. */
+/** Reconcile active-session state from one bootstrap; the transcript stays visible meanwhile. */
 export async function reconcileActiveScope(
   appStore: AppStore,
   client: LycaonClient,
@@ -133,21 +125,14 @@ export async function reconcileActiveScope(
 
   if (!matchesView()) return;
 
-  const resumeVisible = opts?.resumeVisible === true;
-  if (resumeVisible) {
-    const lock = appStore.state.chatHydrationLock?.trim();
-    // A wildcard lock belongs to a cross-project switch.
-    if (lock === "*" && !opts?.fromSessionSwitch) {
-      return;
-    }
-    // A session lock belongs to its navigation.
-    if (lock && lock !== "*" && lock !== sessionId) {
-      return;
-    }
-    if (lock !== sessionId) {
-      appStore.actions.beginSessionResumeSwitch(sessionId);
-      epoch = appStore.state.sessionViewEpoch;
-    }
+  const lock = appStore.state.chatHydrationLock?.trim();
+  // A wildcard lock belongs to a cross-project switch.
+  if (lock === "*" && !opts?.fromSessionSwitch) return;
+  // A session lock belongs to its navigation.
+  if (lock && lock !== "*" && lock !== sessionId) return;
+  if (lock !== sessionId) {
+    appStore.actions.beginSessionResumeSwitch(sessionId);
+    epoch = appStore.state.sessionViewEpoch;
   }
 
   const request = {};
@@ -166,10 +151,6 @@ export async function reconcileActiveScope(
       throw new Error(`reconcile session ${sessionId} belongs to project ${actualProjectId}, expected ${projectId}`);
     }
     epoch = installSessionBootstrapChrome(appStore, bootstrap);
-    if (opts?.resumeEvents !== false) {
-      resumeProjectEventsAfter(bootstrap.event_cursor);
-    }
-    if (!shouldApply()) return;
     await applySessionTranscriptSnapshot(
       appStore,
       client,
@@ -179,10 +160,10 @@ export async function reconcileActiveScope(
       projects,
     );
     if (!shouldApply()) return;
+    // Events up to the cursor may be skipped only once the transcript that holds them is shown.
+    if (opts?.resumeEvents !== false) resumeProjectEventsAfter(bootstrap.event_cursor);
     applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
-    if (resumeVisible && hydrationLockAllows(appStore, sessionId)) {
-      completeChatHydrationAndReplay(appStore);
-    }
+    completeChatHydrationAndReplay(appStore);
     rememberSessionChatFromStore(appStore);
     if (projectDir) void refreshBoard(appStore, client, projectDir, projects, sessionId, {
       includeGit: true,
@@ -197,8 +178,8 @@ export async function reconcileActiveScope(
       }
       if (!shouldApply()) return;
       appStore.actions.resetChatForSessionSwitch();
-    } else if (resumeVisible && hydrationLockAllows(appStore, sessionId)) {
-      appStore.actions.completeChatSessionHydration();
+    } else {
+      completeChatHydrationAndReplay(appStore);
     }
     throw err;
   }

@@ -307,7 +307,6 @@ export async function resumeChatSession(
       if (appStore.state.currentSession?.id?.trim() === sid) {
         if (recents) registerRecentTitle(recents, cached.session);
         const reconciled = await reconcileActiveScope(appStore, client, projects, {
-          resumeVisible: true,
           fromSessionSwitch: true,
           shouldApply,
           signal: opts?.signal,

@@ -58,7 +58,6 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
     if (appStore.state.currentSession?.id) {
       await reconcileActiveScope(appStore, client, projectsRegistry(), {
         onSessionGone: handleSessionGone,
-        resumeVisible: true,
         shouldApply: () => generation === host.generation && host.client === client,
       }).catch(() => undefined);
     }
@@ -192,7 +191,6 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
       } else if (appStore.state.currentSession?.id) {
         await reconcileActiveScope(appStore, client, projectsRegistry(), {
           onSessionGone: handleSessionGone,
-          resumeVisible: true,
           shouldApply: () => generation === host.generation && host.client === client,
         }).catch(() => undefined);
       }
