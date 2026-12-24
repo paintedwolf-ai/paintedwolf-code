@@ -158,6 +158,18 @@ class RecordTests(unittest.TestCase):
 
 
 class LifecycleTests(GoFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if os.name == "nt":
+            return
+        tools = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tools.cleanup)
+        cls.launch = Path(tools.name) / "launch"
+        # Each fixture has empty module and build caches; the enclosing run's hold the modules.
+        subprocess.run(["go", "build", "-tags", "launchmain", "-o", str(cls.launch), "./internal/exec/testdata/launch"],
+                       cwd=SCRIPT.parent.parent / "lycaon", check=True)
+
     def setUp(self):
         super().setUp()
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
@@ -254,9 +266,7 @@ class LifecycleTests(GoFixture):
 
     @unittest.skipIf(os.name == "nt", "requires inherited POSIX file locks")
     def test_a_program_the_product_started_is_found_after_it_leaves_its_session(self):
-        launch, ready = self.root / "launch", self.root / "ready"
-        subprocess.run(["go", "build", "-tags", "launchmain", "-o", str(launch), "./internal/exec/testdata/launch"],
-                       cwd=SCRIPT.parent.parent / "lycaon", check=True)
+        ready = self.root / "ready"
         program = ("import os, signal, sys, time\n"
                    "from pathlib import Path\n"
                    "if os.fork(): time.sleep(3600)\n"
@@ -269,7 +279,7 @@ class LifecycleTests(GoFixture):
                    "while True: time.sleep(.05)")
         running = self.start("product launch",
                              "import os, subprocess, sys\n"
-                             f"subprocess.run([{str(launch)!r}, sys.executable, '-c', {program!r}, {str(ready)!r}],\n"
+                             f"subprocess.run([{str(self.launch)!r}, sys.executable, '-c', {program!r}, {str(ready)!r}],\n"
                              "               pass_fds=(int(os.environ['PW_TEST_EXECUTION_FD']),), check=True)")
         self.await_state(ready.exists, processes=(running,))
         escaped = int(ready.read_text())
