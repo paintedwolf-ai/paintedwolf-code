@@ -61,7 +61,7 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 			Kind: recordrelations.CoordinationKind,
 			Write: &recordrelations.WriteSpec{
 				Operations: []recordrelations.WriteOperation{
-					{ID: "workers.start", ReleasedTools: []string{"delegate_dispatch"}},
+					{ID: "workers.insert", ReleasedTools: []string{"delegate_dispatch"}},
 				},
 			},
 		},
@@ -82,8 +82,8 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 		t.Fatal("RecordsReach returned !ok for narrowed implement")
 	}
 	if reach.AllowedWriteOperation(recordrelations.CoordinationKind, "path_reservations.reserve") ||
-		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.start") {
-		t.Fatal("v1.0.2 overlay must remove path_reservations.reserve and workers.start")
+		reach.AllowedWriteOperation(recordrelations.CoordinationKind, "workers.insert") {
+		t.Fatal("v1.0.2 overlay must remove path_reservations.reserve and workers.insert")
 	}
 	if !reach.AllowedWriteOperation(recordrelations.CoordinationKind, "deliveries.insert") ||
 		!reach.AllowedWriteOperation(recordrelations.CoordinationKind, "shared_findings.insert") {

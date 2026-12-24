@@ -94,8 +94,23 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
+// roundFacts reads what the state is derived from about a worker's latest round.
+type roundFacts func(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round, dispositions map[string]workerrecords.Disposition) (*workerstate.Round, error)
+
 // Read derives one worker's state.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
+	return r.read(ctx, actor, w, r.round)
+}
+
+// readWithin derives the state from the rows of the caller's transaction. It
+// names no approval that a running round waits for, which is kept elsewhere and
+// changes nothing that the worker admits.
+func (r Reader) readWithin(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
+	r.Records = records
+	return r.read(ctx, actor, w, r.admittedRound)
+}
+
+func (r Reader) read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, latestRound roundFacts) (Snapshot, error) {
 	snap := Snapshot{Worker: w, Dispositions: map[string]workerrecords.Disposition{}}
 	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
 	if err != nil {
@@ -145,7 +160,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		}
 	}
 	if latest, ok := snap.Latest(); ok {
-		f.Latest, err = r.round(ctx, w, latest, snap.Dispositions)
+		f.Latest, err = latestRound(ctx, w, latest, snap.Dispositions)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -369,7 +384,19 @@ func PrerequisitePending(ctx context.Context, producerState func(context.Context
 	return false, nil
 }
 
+// round reads the latest round, and why a running one is not advancing.
 func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round, dispositions map[string]workerrecords.Disposition) (*workerstate.Round, error) {
+	out, err := r.admittedRound(ctx, w, latest, dispositions)
+	if err != nil || out.Settled || w.ChildSessionID == "" || r.ApprovalWait == nil {
+		return out, err
+	}
+	out.ApprovalWait = r.ApprovalWait(ctx, w.ChildSessionID)
+	return out, nil
+}
+
+// admittedRound reads the facts of the latest round that decide what the worker
+// admits.
+func (r Reader) admittedRound(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round, dispositions map[string]workerrecords.Disposition) (*workerstate.Round, error) {
 	job, found := r.job(latest.JobID)
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
@@ -406,9 +433,6 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 		default:
 			return nil, fmt.Errorf("workerops: unknown worker status %q", job.Status)
 		}
-	}
-	if child != "" && r.ApprovalWait != nil {
-		out.ApprovalWait = r.ApprovalWait(ctx, child)
 	}
 	return out, nil
 }
